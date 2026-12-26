@@ -76,7 +76,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -360,6 +360,7 @@ const service = new WorkflowService({
   reviewNominatorClass: async (projectId, actorId) => nominatorClass(await currentIdentity(), await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId, actorId),
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
   projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+  improvementTasks: async projectId => improvementSettings(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId),
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),
@@ -1159,7 +1160,7 @@ const groupAnswerDeps: Omit<GroupAnswerDeps, "store"> = {
   subjectsFor: (projectId, actorId) => recipientSubjects(projectId, actorId, decisionRecipientPrincipals),
   now: clock.now,
 };
-const messagePump = runner ? new SessionMessagePump({ service: messageService, runtime: () => runner.nativeAdapter(),
+const messagePump = runner ? new SessionMessagePump({ service: messageService, runtime: () => runner.nativeAdapter(), attachments: () => sessionMedia,
   lock: sessionSteerLock,
   resumeRefusal: { ...defaultResumeRefusalPolicy, record: refusal => refusalSink(refusal),
     remedy: async refusal => (await runner.replaceProvider("codex", () => codexWorkInFlight(pool, refusal.messageId))) ? "replaced" : "skipped" },
@@ -1569,7 +1570,7 @@ const directInput = runner && integrations.runtime?.enabled ? createDirectInputS
   currentProjectWriter, currentSessionExecutionAuthority,
   attachments: { check: (projectId, sessionId, ids, supportsImages, label) => sessionMedia.checkInputs(projectId, sessionId, ids, supportsImages, label),
     place: (projectId, sessionId, ids) => sessionMedia.placeInputs(projectId, sessionId, ids),
-    record: (projectId, inputId, ids) => sessionMedia.recordInput(projectId, inputId, ids), idsOf: (projectId, inputId) => sessionMedia.inputAttachmentIds(projectId, inputId),
+    idsOf: (projectId, inputId) => sessionMedia.inputAttachmentIds(projectId, inputId),
     consumed: (projectId, ids, inputId) => sessionMedia.consumed(projectId, ids, inputId) },
   allowedCwd: async (projectId,cwd) => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
@@ -1605,7 +1606,8 @@ const seatService = new SeatService({ uow, directInput, canWrite: lease.canWrite
   execute: (principal, command, claim) => service.execute(principal, command as Parameters<typeof service.execute>[1], [], undefined, claim, true, false),
   authority: messageSendAuthority,
   revision: async () => JSON.stringify([await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), await currentIdentity()]),
-  identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor, troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
+  identities: currentIdentity, posted: () => { void messagePump?.nudge(); }, signer: sessionLineBusinessActor,
+  ...(runner ? { takesImages: session => runner.imageInputOf(session) } : {}), troubles: (projectId, sessionId) => engineTroubles.of(projectId, sessionId),
   grants: async projectId => {
     const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     // Read when it comes to them: a seat is shown, and keeps what is said to it, while one of the sections is wrong.

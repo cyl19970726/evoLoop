@@ -433,16 +433,18 @@ export class SessionTimelineService {
     const associations=await this.sources(scope.projectId,scope.sessionId,turns);
     const bindings=await this.inputBindings(principal,scope,live.entries,associations.found,read,live.turns);
     const direct=await this.directBindings(principal,scope,live.entries,read);
-    const contexts=turnContexts(live.entries);
+    const contexts=turnContexts(live.entries),said=new Map<string,string>();
     const entries=live.entries.map(raw=>{
       const source=raw.turnId?associations.found.get(raw.turnId)??null:null;
       const origin=originOf(source);
       if(raw.kind==='message'&&raw.role==='input'){
         if(raw.turnId&&associations.ambiguous.has(raw.turnId))return nativeInputNotice(raw,'multiple-sources');
         const steer=this.projectDirectInput(principal,scope,raw,source,direct.get(raw.clientId??''));
-        if(steer)return steer;
-        return this.projectInput(raw,source,source?.kind==='message'?associations.messages.get(source.messageId):undefined,
+        if(steer){said.set(steer.id,raw.clientId!);return steer}
+        const projected=this.projectInput(raw,source,source?.kind==='message'?associations.messages.get(source.messageId):undefined,
           raw.turnId?bindings.get(raw.turnId):undefined,raw.turnId?contexts.get(raw.turnId):undefined);
+        if(projected.kind==='message'&&source?.kind==='message')said.set(projected.id,source.messageId);
+        return projected;
       }
       return {...publicEntry(raw,principal,scope.projectId,scope.sessionId!),origin,...(raw.kind==='message'&&raw.role==='assistant'?{
         author:{kind:'session' as const,id:scope.sessionId,label:scope.title}}:{})};
@@ -451,7 +453,7 @@ export class SessionTimelineService {
     const times=await this.wordTimes(scope,turns,associations);
     let outEntries:WorkspaceEntry[]=entries,outTurns=live.turns.map(turn=>withUsage({...turn,origin:originOf(associations.found.get(turn.id)??null)},observation));
     if(this.deps.enrich&&this.mayReadFullNative(principal,scope.projectId,scope.sessionId)){
-      const more=await this.deps.enrich.enrich({projectId:scope.projectId,sessionId:scope.sessionId,title:scope.title,entries,turns:outTurns,pages:null})
+      const more=await this.deps.enrich.enrich({projectId:scope.projectId,sessionId:scope.sessionId,title:scope.title,entries,turns:outTurns,pages:null,said})
         .catch(()=>null);
       if(more){outEntries=more.entries;outTurns=more.turns}
     }
@@ -561,6 +563,7 @@ export class SessionTimelineService {
     const processing=new Map(page.processing.map(p=>[p.messageId,p]));
     const displayed=new Set<string>();
     let entries:WorkspaceEntry[]=[],turns:WorkspaceTurn[]=[];
+    const said=new Map<string,string>();
     if(native){
       const contexts=turnContexts(native.entries);
       entries=native.entries.flatMap((raw):WorkspaceEntry[]=>{
@@ -569,11 +572,11 @@ export class SessionTimelineService {
         if(raw.kind==='message'&&raw.role==='input'){
           if(raw.turnId&&associations.ambiguous.has(raw.turnId))return [nativeInputNotice(raw,'multiple-sources')];
           const steer=this.projectDirectInput(principal,scope,raw,source,direct.get(raw.clientId??''));
-          if(steer)return [steer];
+          if(steer){said.set(steer.id,raw.clientId!);return [steer]}
           const projected=this.projectInput(raw,source,
             source?.kind==='message'?associations.messages.get(source.messageId):undefined,
             raw.turnId?bindings.get(raw.turnId):undefined,raw.turnId?contexts.get(raw.turnId):undefined);
-          if(projected.kind==='message'&&source?.kind==='message')displayed.add(source.messageId);
+          if(projected.kind==='message'&&source?.kind==='message'){displayed.add(source.messageId);said.set(projected.id,source.messageId)}
           return [projected];
         }
         const entry=publicEntry(raw,principal,scope.projectId,scope.sessionId!);
@@ -603,7 +606,8 @@ export class SessionTimelineService {
     }
     const times=await this.wordTimes(scope,[...new Set([...entries,...turns.map(turn=>({turnId:turn.id})),...pendingById.values()]
       .flatMap(value=>value.turnId?[value.turnId]:[]))],associations);
-    const pending=[...pendingById.values()].map(entry=>sentIn(times,entry,entry.turnId));
+    let pending=[...pendingById.values()].map(entry=>sentIn(times,entry,entry.turnId));
+    if(this.deps.enrich&&fullNative&&scope.sessionId)pending=await this.deps.enrich.waiting(projectId,scope.sessionId,pending);
     // Recheck project observation and the exact owned binding after asynchronous native and PG reads.
     const current=await this.scope(principal,projectId,key);
     if(current.sessionId!==scope.sessionId||current.threadId!==scope.threadId||
@@ -612,7 +616,7 @@ export class SessionTimelineService {
     // Until it is woven in, the newest page has given none.
     let outEntries=entries,outTurns=turns,given=nativeCursor===undefined?{from:Date.parse(now),at:Date.parse(now)}:givenPages(decode(query.cursor!).given);
     if(this.deps.enrich&&fullNative&&scope.sessionId){
-      const more=await this.deps.enrich.enrich({projectId,sessionId:scope.sessionId,title:scope.title,entries,turns,
+      const more=await this.deps.enrich.enrich({projectId,sessionId:scope.sessionId,title:scope.title,entries,turns,said,
         pages:query.turnId||query.itemId||query.source==='messages'?null:query.cursor?'slice':'latest',
         given,last:!!native&&!native.nextCursor}).catch(()=>null);
       if(more){outEntries=more.entries;outTurns=more.turns;given=more.given}

@@ -1,5 +1,6 @@
 import { teamSessionSql } from "./own-sessions.js";
 import { isAssignmentNoticeSql } from "./assignment-notices.js";
+import { attachedMedia, attachMedia, carryMedia, mediaOf, type MediaRow } from "./chat-media.js";
 import { readRecoveryHold, readUnsettledTurn } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
@@ -7,6 +8,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { SeatLeftReason, SeatMessageRecord, SeatRecord, SeatSessionChange, SeatTenureRecord, SeatTransaction, SeatTransfer,
   SeatWorkItem } from "@evoloop/contracts/seats";
+import type { SessionMediaRecord } from "@evoloop/contracts/session-media";
 import { readTeam, type Team } from "@evoloop/contracts/team-spec";
 
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
@@ -22,6 +24,8 @@ const message = (r: QueryResultRow): SeatMessageRecord => ({ projectId: r.projec
   context: r.context_task_id ? { taskId: r.context_task_id, taskRevisionId: r.context_task_revision_id } : null,
   state: r.state, delivery: r.delivery, sessionId: r.session_id, sessionMessageId: r.session_message_id, held: r.held,
   waitCode: r.wait_code, whenBusy: r.when_busy, orderedAt: iso(r.ordered_at), version: r.version, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at) });
+
+const publicMedia = ({ storageKey: _file, thumbKey: _thumb, contentHash: _hash, ...record }: MediaRow): SessionMediaRecord => record;
 
 /** Records that point at one exact message; such a message stays where it is when a seat changes its main Session. */
 const SYSTEM_TRACKED = ["connector_message_link", "decision_request_delivery", "delivery_acceptance_queue",
@@ -91,6 +95,17 @@ export class PgSeats implements SeatTransaction {
       ORDER BY seat_id,ordered_at,position`, [this.projectId, seatId]);
     return r.rows.map(message);
   }
+  async attachments(wordsId: string): Promise<SessionMediaRecord[]> {
+    return ((await attachedMedia(this.client, this.projectId, [wordsId])).get(wordsId) ?? []).map(publicMedia);
+  }
+  async media(sessionId: string, mediaIds: string[]): Promise<SessionMediaRecord[]> {
+    // A sweep that is taking one of them is waited for, so that it is seen as gone here.
+    const r = await this.client.query(`SELECT * FROM session_media WHERE project_id=$1 AND session_id=$2 AND media_id=ANY($3::uuid[])
+      ORDER BY created_at,media_id FOR SHARE`, [this.projectId, sessionId, mediaIds]);
+    return r.rows.map(row => publicMedia(mediaOf(row)));
+  }
+  async attach(wordsId: string, mediaIds: string[]) { await attachMedia(this.client, this.projectId, wordsId, mediaIds); }
+  async carryAttachments(fromId: string, toId: string, sessionId: string) { await carryMedia(this.client, this.projectId, fromId, toId, sessionId); }
   async interjection(sessionId: string, inputId: string) {
     // A refused steer has a message under its own ID exactly when its words were queued instead (see PgDirectInputs).
     const { rows: [row] } = await this.client.query(`SELECT d.state, d.state='rejected' AND EXISTS(SELECT 1 FROM session_message m
@@ -189,6 +204,17 @@ export class PgSeats implements SeatTransaction {
       if (item.leftReason) { transfers.push({ fromMessageId: item.messageId, toMessageId: null, leftReason: item.leftReason }); continue; }
       transfers.push({ fromMessageId: item.messageId, toMessageId: await this.move(change, item.messageId), leftReason: null });
     }
+    // Words still kept here take theirs to the new Session too, under a new ID: the one they were saved with goes on naming what the
+    // request named, so a repeat of it is still that request.
+    for (const item of (await this.client.query(`SELECT message_id,coalesce(session_message_id,message_id) AS words_id FROM agent_seat_message w
+        WHERE project_id=$1 AND seat_id=$2 AND state='held' AND EXISTS(SELECT 1 FROM direct_input_attachment a JOIN session_media m
+          ON m.project_id=a.project_id AND m.media_id=a.media_id WHERE a.project_id=w.project_id AND a.input_id=coalesce(w.session_message_id,w.message_id)
+            AND m.session_id<>$3)`, [this.projectId, change.seatId, change.sessionId])).rows) {
+      const next = randomUUID();
+      await this.carryAttachments(item.words_id, next, change.sessionId);
+      await this.client.query(`UPDATE agent_seat_message SET session_message_id=$3,version=version+1,updated_at=GREATEST(updated_at,$4)
+        WHERE project_id=$1 AND message_id=$2`, [this.projectId, item.message_id, next, change.at]);
+    }
     await this.appendTenure(change, current.currentSeq + 1, transfers, true);
     return transfers;
   }
@@ -213,6 +239,7 @@ export class PgSeats implements SeatTransaction {
         blocked_reason='已转到接手的会话。' WHERE project_id=$1 AND message_id=$2 AND state='queued'
       RETURNING sender_actor_id,sender_origin,content,context_task_id,context_task_revision_id,created_at`, [this.projectId, messageId, change.at]);
     if (!old) throw new DomainError("VERSION_CONFLICT", "message changed while the seat was changing its Session");
+    await this.carryAttachments(messageId, next, change.sessionId);
     // The same words keep one row however often they move.
     const updated = await this.client.query(`UPDATE agent_seat_message SET state='held',delivery=NULL,session_id=NULL,session_message_id=$3,
         held=NULL,held_code=NULL,wait_code=NULL,version=version+1,updated_at=GREATEST(updated_at,$4)

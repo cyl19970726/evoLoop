@@ -5,6 +5,7 @@ import { squadsTooEarly } from "@evoloop/contracts/team-spec";
 import type { WorkflowDependencies } from "./index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
+import { assertImprovementAgreed } from "./improvement-gate.js";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -154,6 +155,8 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     if (!tx.sessionLines) fail("CAPABILITY_UNAVAILABLE", "Session lines unavailable");
     await tx.sessionLines.assertNotQueuedInLine(task.id, operationId);
     await assertTaskDispatchAvailable(tx, task, operationId);
+    // One that a Flow took over has no parts from its method page, so the refusal above does not see it.
+    await assertImprovementAgreed(tx, task, operationId);
     await store.append({ projectId, taskId: task.id, taskRevisionId: task.currentRevisionId, version,
       teamVersion: current.version, recipientActorId: to.actorId, assignedBy: actorId, actorId, at, state: "assigned", note: c.reason });
   } else {
