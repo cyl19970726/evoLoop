@@ -15,6 +15,7 @@ import { SessionMessagePump } from "../../../apps/coordinator/src/session-messag
 import { SessionLinePump, type SessionLinePumpDeps } from "../../../apps/coordinator/src/session-line/pump.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
 import { PgSessionMessages } from "../src/session-messages.ts";
+import { refreshSessionStalls } from "../src/session-attention.ts";
 import { AcceptanceRelayService } from "../../../apps/coordinator/src/acceptance-relay/service.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -1004,6 +1005,93 @@ test("follow-up 2: SESSION_INPUT_BUSY on the confirmation request keeps the entr
   const other = await entryOf(u);
   assert.equal(other.state, "suspended"); assert.match(other.suspendReason!, /^MESSAGE_UNDELIVERED: .*GRANT_MISSING/);
 });
+
+// ---- a release: the instance winds down, then goes on -------------------------------------------------------------------------------
+test("an entry whose turn comes while the instance winds down waits with its request, and goes on by itself afterwards", async () => {
+  await cleanLine();
+  let draining = true;
+  const native = messagePump(() => draining), line = makePump();
+  const { taskId, messageId } = await askedEntry("Its turn came during a release");
+  await native.tick();
+  assert.match((await messageRow(messageId)).blocked_reason, /^DRAINING:/);
+  await ticks(line, 3);
+  const held = await entryOf(taskId);
+  assert.deepEqual([held.state, held.suspendReason], ["starting", null], "nobody has to resume it");
+  draining = false;
+  await native.tick();
+  assert.equal((await messageRow(messageId)).state, "processing");
+  await confirmTask(taskId); await finishTurn(messageId); await ticks(line);
+  assert.equal((await entryOf(taskId)).state, "started");
+  assert.equal(native.started.length, 1, "asked once");
+  await finishRun((await runsOf(taskId))[0]!.id); await ticks(line, 2);
+});
+
+test("what was said before an entry goes before it, also when both waited for the instance to go on", async () => {
+  await cleanLine();
+  let draining = true;
+  const native = messagePump(() => draining), line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+  const said = await postQueuedAt("2026-12-14T08:43:16Z"), taskId = await newTask("Arranged after it");
+  await atTime("2026-12-14T08:44:04Z", () => append(taskId));
+  await native.tick();
+  assert.match((await messageRow(said)).blocked_reason, /^DRAINING:/);
+  await ticks(line, 2);
+  assert.equal((await entryOf(taskId)).state, "queued");
+  draining = false;
+  // The line looks first after the release: the words still carry the reason they waited for.
+  await line.tick();
+  assert.equal((await entryOf(taskId)).state, "queued");
+  await native.tick();
+  assert.equal((await messageRow(said)).state, "processing");
+  await finishTurn(said); await line.tick();
+  assert.equal((await entryOf(taskId)).state, "starting");
+  await cleanLine();
+});
+
+test("an entry does not wait behind words that need somebody, nor behind words whose interjection is not known", async () => {
+  await cleanLine();
+  const said = await postQueuedAt("2026-12-14T08:43:16Z"), taskId = await newTask("Goes past them");
+  await atTime("2026-12-14T08:44:04Z", () => append(taskId));
+  const line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+  const older = () => workflow.hasOlderQueuedMessage(lead, p, session, "2026-12-14T08:44:04Z");
+  for (const [reason, waits] of [["DRAINING: later", true], ["MESSAGE_GRANT_MISSING: no grant", false], ["DRAINING: later", true]] as const) {
+    await queueMessages.noteBlocked(p, said, reason);
+    assert.equal(await older(), waits, reason);
+  }
+  await pool.query(`INSERT INTO session_direct_input(project_id,session_id,input_id,operation_id,actor_id,content,mode,source_kind,source_id,expected_turn_id,from_message_id,state,version,created_at,updated_at)
+    VALUES($1,$2,$3,$4,'lead','said','steer','message',$5,'turn-gone',$6,'unknown',1,now(),now())`, [p, session, randomUUID(), randomUUID(), randomUUID(), said]);
+  assert.equal(await older(), false);
+  await line.tick();
+  assert.equal((await entryOf(taskId)).state, "starting");
+  await cleanLine();
+});
+
+test("nobody is told of an idle Session with work in its queue while the instance winds down, nor in the first minutes after", async () => {
+  await cleanLine();
+  const taskId = await newTask("Waits for the release");
+  await append(taskId);
+  const told = async () => (await pool.query("SELECT 1 FROM session_stall_incident WHERE project_id=$1 AND session_id=$2 AND cause='idle_queue' AND resolved_at IS NULL", [p, session])).rowCount;
+  const inTenMinutes = new Date(Date.now() + 600_000);
+  const drain = (state: string, at: number) => pool.query("UPDATE instance_drain SET state=$1,version=version+1,changed_at=$2", [state, new Date(inTenMinutes.getTime() - at * 60_000)]);
+  try {
+    for (const [state, minutesAgo, count] of [["draining", 9, 0], ["active", 1, 0], ["active", 6, 1]] as const) {
+      await drain(state, minutesAgo);
+      await refreshSessionStalls(pool, 30, null, inTenMinutes);
+      assert.equal(await told(), count, `${state}, ${minutesAgo} minutes ago`);
+    }
+  } finally { await pool.query("UPDATE instance_drain SET state='active',version=1"); }
+  await cleanLine();
+});
+
+for (const code of ["RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY"])
+  test(`an entry waits while its request does for ${code}, which is over by itself`, async () => {
+    await cleanLine();
+    const { taskId, messageId } = await askedEntry(`Waits for ${code}`);
+    await queueMessages.noteBlocked(p, messageId, `${code}: later`);
+    assert.equal((await messageRow(messageId)).blocked_reason, `${code}: later`);
+    await ticks(makePump(), 2);
+    assert.equal((await entryOf(taskId)).state, "starting");
+    await cleanLine();
+  });
 
 test("a confirmation request the provider had no room for keeps the entry waiting for its next try, up to the delivery limit", async () => {
   await cleanLine();
