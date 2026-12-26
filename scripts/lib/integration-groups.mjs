@@ -64,7 +64,7 @@ export async function integrationGroups(root, baseName, shardSize) {
 
 /**
  * The databases one job of several takes: dealt in turn, a database whole. Each is in exactly one job, and each job computes the same deal.
- * There is no table of times to keep: dealt this way the two halves came within a tenth of each other, as near as dealing by recorded time.
+ * There is no table of times to keep: by the times of one CI run, two halves dealt this way differ by a tenth.
  */
 export function dealtTo(group, groups) {
   const mine = group ? groups.filter((_, index) => index % group.total === group.index - 1) : groups;
