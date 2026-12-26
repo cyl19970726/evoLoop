@@ -141,7 +141,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.deepEqual((await sent("own.pullRequest")).map((asked: any) => asked.id), [uuid(605)]);
     assert.equal(await page.getByRole("dialog").count(), 0, "nothing is being ended");
     // Pushed, and the pull request not found: tried again too, and not the button that ends the Session.
-    for (const [index, problem] of ["推上去了，但没找到开着的 PR，可能已经关了或者合了。", "推上去了，但查不到 PR（gh 没装、没登录或读不到）。"].entries()) {
+    for (const [index, problem] of ["推上去了，但 PR 可能已经关了或者合了。", "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。"].entries()) {
       await push(page, "resource:ownSessions", read([{ ...failed, problem, version: 2 + index }]));
       await page.getByRole("status").filter({ hasText: problem }).locator("..").getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
       assert.equal(await page.getByRole("button", { name: "重看" }).count(), 0, problem);
@@ -641,6 +641,65 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await dialog.getByRole("button", { name: "结束会话" }).click();
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal((await sent("own.end"))[0].end.how, "plain");
+  });
+
+  const openPr = (state: string) => ({ number: 12, url: "https://example.com/pull/12", state });
+
+  await t.test("the way that commits says it brings the pull request up to date only while that one is open", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
+    await ends(page, standing);
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" });
+    await dialog.getByRole("button", { name: /提交并创建 PR/ }).waitFor({ timeout: 5_000 });
+    for (const [index, [state, words]] of ([["open", "提交并更新 PR"], ["closed", "提交并创建 PR"], ["merged", "提交并创建 PR"]] as const).entries()) {
+      await push(page, "resource:ownSessions", read([session(5, "核对口径", { pullRequest: openPr(state), version: 2 + index })]));
+      await dialog.getByRole("button", { name: new RegExp(words) }).waitFor({ timeout: 5_000 });
+      assert.equal(await dialog.getByRole("button", { name: /提交并/ }).count(), 1, state);
+    }
+  });
+
+  await t.test("a commit made to end it that did not get through is gone on with from the box, not by itself", async t => {
+    const stuck = (version: number) => read([session(5, "核对口径", { pullRequest: openPr("open"), problem: "PR 没更新成：GitHub 上还是旧的一版。", version })]);
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { pullRequest: openPr("open") })]) } });
+    await ends(page, standing);
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" });
+    await dialog.getByRole("button", { name: /提交并更新 PR/ }).click();
+    await dialog.waitFor({ state: "detached", timeout: 5_000 });
+    await push(page, "resource:ownSessions", stuck(2));
+    const line = page.getByRole("status").filter({ hasText: "没更新成" }).locator("..");
+    await line.getByRole("button", { name: "接着结束" }).click();
+    await dialog.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("own.pullRequest")).length, 0, "the box is opened; nothing is said to it");
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    assert.equal(await line.getByRole("button", { name: "再试一次" }).count(), 0);
+    // The window remembers it only while it lives: opened again, the line is as it always was.
+    await page.reload();
+    await page.getByRole("navigation", { name: "我的会话" }).waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", stuck(3));
+    await enter(page, "核对口径");
+    await line.getByRole("button", { name: "再试一次" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the longest of its yellow lines folds without leaving a word or two on the second", async t => {
+    const problem = "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { problem })]) } });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+    await enter(page, "核对口径");
+    const said = page.getByRole("status").filter({ hasText: "查不到 PR" });
+    await said.waitFor({ timeout: 5_000 });
+    const widths = await said.evaluate((element: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rows = new Map<number, number>();
+      for (const box of range.getClientRects()) rows.set(Math.round(box.top), (rows.get(Math.round(box.top)) ?? 0) + box.width);
+      return [...rows.values()];
+    });
+    assert.ok(widths.length >= 1 && widths.every(width => width >= widths[0]! * 0.5), `no short last row: ${widths}`);
+    assert.equal(await said.evaluate((element: Element) => getComputedStyle(element).textWrapStyle), "balance");
   });
 
   await t.test("one that only looks says so at its head and opens on the code, not on an empty list of changes", async t => {
