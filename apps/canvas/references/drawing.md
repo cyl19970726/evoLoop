@@ -3,9 +3,11 @@
 ## Settle these first
 
 - **Who reads it, and what will they decide afterwards?** If you cannot write that sentence, do not draw yet.
-- **One finding for each board.** The title is the finding, a whole sentence: "A refund takes three steps, and the second one sticks", not "Refund flow". Read alone, the titles of a row tell the whole story. On a narrow board, a phone, the name on the wall has room for eight characters.
+- **One finding for each board.** The title is the finding, a whole sentence: "A refund takes three steps, and the second one sticks", not "Refund flow". Read alone, the titles of a row tell the whole story. The finding stands on the board, in its `<h1>`. The `title` in the index is only its name on the wall and in lists: two to eight characters, "Seven steps", "A choice", or it is cut off with "…".
 - **The whole first, then the parts.** The first board shows how many parts there are, how they connect and how far things have come. Each later one enlarges one place.
-- **One row, one level.** Give each row a heading with a `title1` note. Three or four boards in a row, the weightiest first.
+- **One group, one question.** What is it, how far has it come, how does it look in use, what is next. Give each group a heading with a `title1` note. Two to four boards in a group, the weightiest first.
+- **The subject is there on every board.** If the wall is about the parcel locker in a block of flats, then every screen, every story shows what the locker did at this step. A board on which one cannot find it is about something else.
+- **What is stored on one board is what is read on another.** One example runs through the whole wall, the same case, the same figures, so that a person can follow it from the first board to the last.
 - **Nothing to fill space.** Every element answers a question the reader has. If a board feels empty, enlarge the picture. If you think something should be added that nobody asked for, say so in words instead of drawing it.
 
 ## Every board
@@ -31,17 +33,18 @@ Records, figures and comparisons by feature are a real `<table>`: people can add
 
 ## Sizes and places
 
-- About 1280 wide, 1600 for a structure, height by content; boards in a row are about equally high. Phone 390 × 844, slide 1920 × 1080.
-- Text 17px, labels 15px, nothing below 13px, titles 32px and up. People mostly see a board first on a wall made small: the title must still be read at a third of its size.
-- 80px between boards, 120px between rows. A row's heading stands at least 60px above the boards, because their names are written in that gap.
+- **All boards of a wall have one size**: 1440 × 900. Only when the board is the thing itself does it have another: a phone 390 × 844 that people click through, a slide 1920 × 1080, a sheet of paper.
+- Text 22 to 26px, titles 42 and up, nothing below 20px on a board 1440 wide. People see a board first on a wall made small: the title must still be read at a third of its size.
+- **The wall is about as wide as a screen, not a tower.** Groups stand side by side in two or three rows; a group of four is two by two. 80px between boards side by side, 200px between two rows of one group, because the names of the lower ones stand in that gap, and 240px between groups side by side.
+- A group's heading has a `size` of 120 to 150 on a wall of six thousand pixels: it is what one reads when the whole wall is on the screen. Its `y` is the top of its boards minus three times its size, and that much room is left free under the boards above.
 - To be printed: A4 is 794 × 1123, with 72px kept clear inside the edge, text 16px, lines 1px or more, and it must still read in greys. A poster has one line one can read across a room.
-- Colours, letter sizes and what each thing looks like come from [looks.md](looks.md). Precise, never cute.
+- Colours, and what each thing looks like: [looks.md](looks.md). Precise, never cute.
 
 ## Look at your own drawing
 
 `check` sees only what is cut off, overlapping, too small, too pale or wholly covered. The rest you have to see yourself:
 
-1. The whole wall: is what you see first what matters most? Are the rows apart?
+1. The whole wall: is what you see first what matters most? Are the groups apart? Can you read every heading and every name?
 2. Each board at full size: do lines meet the middle of the edges they join? Is everything that should line up on one line? Is any place empty, any place crowded? Does a bar at the bottom cover a button?
 3. The titles alone: do they tell the whole story? Where it breaks, a board is missing or a title states no finding.
 4. A reader who knows nothing of it: start another agent, give it only the pictures, and let it say what each board tells and what it does not understand. Where it is wrong, change the drawing instead of explaining.

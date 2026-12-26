@@ -13,7 +13,7 @@ A canvas is a folder: `canvas.json` says where each board is, and each board is 
 C=<the folder of this SKILL.md>/bin/canvas.mjs   # needs Node 24; pictures and the check also need Chrome
 D=<the canvas folder>                            # anywhere; if `new` says it will go along into git and you do not want that, put it where git does not look
 node $C new $D --title "what this canvas is about"
-node $C add $D Main.dc.html --title "what this board finds" --w 1280 --h 720
+node $C add $D Main.dc.html --title "what this board finds" --w 1440 --h 900
 node $C open $D                                  # prints an address, http://127.0.0.1:…, for the person
 ```
 
@@ -22,10 +22,10 @@ node $C open $D                                  # prints an address, http://127
 1. **Know what the person should understand.** List the boards, one sentence of finding for each. Copy out the figures that matter and the decisions the person has to make, line by line, and check the finished drawing against that list. If something that would change the result is open and the person is there, ask one question made from their material; otherwise decide, and say in one line what you assumed.
 2. **Read before you draw**, all that apply:
    - [drawing.md](references/drawing.md): how a thing is made clear. Always.
-   - [looks.md](references/looks.md): how it is made to look good. Always. Open [looks/all.png](references/looks/all.png) with your image tool, choose ONE look for the whole wall, and read the source of that one sample.
-   - [diagrams.md](references/diagrams.md): FIRST for structures, layers and flows. Without it these come out as a page of small pale boxes.
+   - [looks.md](references/looks.md): how it is made to look good. Always. **Before the first board, write down what each colour stands for, what all boards share, and what each thing looks like.** The colours come from the subject, not from the samples.
+   - [diagrams.md](references/diagrams.md): FIRST for structures, layers and flows. Without it these come out as a page of small boxes.
    - [format.md](references/format.md): how the files are written. Before your first board, and for anything people can click.
-3. **Open it, then fill it.** `add` the boards with their titles and places, `open`, then write one after the other. The person can watch it grow.
+3. **Open it, then fill it.** `add` the boards with their titles and places, `open`, then write. **The first board is finished before the second is begun**: draw it, look at its picture, change it until it is good, for it settles the colours, the letters and the parts of all the others. Then two or three at a time, each looked at before the next. The person can watch it grow.
 4. **Write files.** Write and change the `.dc.html` files directly; the open page follows by itself. To put a board into an area or behind another one, `add` and `move` take `--in AREA` and `--after BOARD`; `list` shows areas and boards, and in which boards a word stands.
 5. **Check it before you say it is done.**
    - `check` finds words cut off, overlapping, running over the edge of their card, too small or too pale, empty places left in, lines and words that are covered, and boards of nothing but boxes and words. Work until nothing is marked “必须改”. Where it says “整个看不见”, it is right if you cannot find the thing in the picture: look which one it means.

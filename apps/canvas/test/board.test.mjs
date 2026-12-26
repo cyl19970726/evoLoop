@@ -136,6 +136,17 @@ test("the index is made whole and keeps what it does not know", () => {
   assert.ok(!format.overlap(index.boards["a.html"], index.boards["new.html"]), "a board nobody placed is put where nothing is");
 });
 
+test("where headings stand side by side, the boards under one are read before those under the next", () => {
+  const at = (x, y) => ({ x, y, w: 100, h: 100 }), head = (x, y) => ({ kind: "title1", x, y, text: "讲什么", size: 20 });
+  // Two groups of two by two, side by side; under both a third one; a board above every heading.
+  const boards = { "left3.html": at(0, 200), "right1.html": at(300, 50), "left1.html": at(0, 50), "right4.html": at(420, 200), "left2.html": at(120, 50), "right2.html": at(420, 50), "left4.html": at(120, 200), "right3.html": at(300, 200), "low1.html": at(0, 400), "low2.html": at(300, 400), "top.html": at(300, -200) };
+  const index = { pages: [], order: Object.keys(boards), boards, notes: { b: head(300, 0), a: head(0, 0), c: head(0, 350) } };
+  const wanted = ["top", "left1", "left2", "left3", "left4", "right1", "right2", "right3", "right4", "low1", "low2"].map(name => `${name}.html`);
+  assert.deepEqual(format.reading(index), wanted);
+  assert.deepEqual([...format.numbers(index)], wanted.map((file, i) => [file, i + 1]), "and so they are numbered");
+  assert.deepEqual(format.reading({ ...index, notes: { a: head(0, 0), c: head(0, 350) } }).slice(0, 5), ["top.html", "left1.html", "left2.html", "right1.html", "right2.html"], "with one heading to a row it is row by row, as ever");
+});
+
 test("a board is called by the number its title starts with, and no two by the same", () => {
   const titles = ["67 · 谁来做", "3 步退款", "2.5 倍", "10:30 开会", "2 · 乙", "67 · 副本", "5、丙", "没有编号"], files = titles.map((_, i) => `b${i}.html`);
   const index = { pages: [], order: files, boards: Object.fromEntries(files.map((file, i) => [file, { x: i * 200, y: 0, w: 100, h: 100, title: titles[i] }])), notes: {} };
