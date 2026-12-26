@@ -24,6 +24,8 @@ test("a mistake in projectTimeZones counts as not written, says where it is, and
   const said = "Invalid projectTimeZones configuration, these count as not written: ";
   assert.deepEqual(await read([{ projectId: one, timeZone: "Asia/Shangai" }, good]), [[good], `${said}0.timeZone: not an IANA time zone name`]);
   assert.deepEqual(await read([{ projectId: one, timeZone: "UTC" }, good, { projectId: one, timeZone: "Asia/Tokyo" }]), [[good], `${said}0: more than one for this project; 2: more than one for this project`]);
+  assert.deepEqual(await read([{ projectId: one, timeZone: "Asia/Shangai" }, good, { projectId: one.toUpperCase(), timeZone: "Asia/Tokyo" }]),
+    [[good], `${said}0.timeZone: not an IANA time zone name; 2: more than one for this project`], "the old one does not stand in for the new one that is wrong");
   for (const entry of [{ projectId: one }, { projectId: one, timeZone: 8 }, { projectId: "one", timeZone: "UTC" }, { projectId: one, timeZone: "UTC", zone: 1 }, null]) {
     const [zones, error] = await read([entry, good]); assert.deepEqual(zones, [good]); assert.match(String(error), /these count as not written: 0/);
   }
@@ -35,7 +37,10 @@ test("a change holds from the next reading on; a mistake is said once; while the
   const logged: string[] = [], zone = projectTimeZoneReader(await load(), load, line => { logged.push(line); });
   assert.deepEqual([await zone(one), await zone(one.toUpperCase()), await zone(two)], ["Asia/Shanghai", "Asia/Shanghai", null]);
   write([{ projectId: one, timeZone: "Asia/Tokyo" }]); assert.equal(await zone(one), "Asia/Tokyo");
-  writeFileSync(file, "{ half a file"); assert.equal(await zone(one), "Asia/Tokyo"); assert.deepEqual(logged, []);
+  const unread = "The private configuration cannot be read: the time zones of the projects are those it said last.";
+  writeFileSync(file, "{ half a file"); assert.deepEqual([await zone(one), await zone(one), logged.splice(0)], ["Asia/Tokyo", "Asia/Tokyo", [unread]]);
+  writeFileSync(file, JSON.stringify({ projectOwners: "nobody", projectTimeZones: [{ projectId: one, timeZone: "UTC" }] })); assert.deepEqual([await zone(one), logged], ["Asia/Tokyo", []], "a mistake elsewhere in the file, and it was said already");
+  write([{ projectId: one, timeZone: "Asia/Tokyo" }]); await zone(one); writeFileSync(file, ""); await zone(one); assert.deepEqual(logged.splice(0), [unread], "read in between: said again");
   write([{ projectId: one, timeZone: "nowhere" }]); assert.deepEqual([await zone(one), await zone(one)], [null, null]); assert.equal(logged.length, 1); assert.doesNotMatch(logged[0]!, /nowhere/);
   write(); assert.equal(await zone(one), null); assert.equal(logged.length, 1);
   // It was wrong already when the service started.

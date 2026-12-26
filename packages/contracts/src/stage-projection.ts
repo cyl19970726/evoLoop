@@ -18,7 +18,7 @@ export function isValidTimeZone(name: string): boolean {
   try { new Intl.DateTimeFormat("en-CA", { timeZone: name }); return true; } catch { return false; }
 }
 
-/** `timeZone` is an IANA name; omitted means UTC. A name the runtime does not know is refused at the entrance. */
+/** `timeZone` is an IANA name; omitted means the project's own, and UTC when none is written for it. A name the runtime does not know is refused at the entrance. */
 export const stageProjectionQuerySchema = z.object({
   timeZone: z.string().min(1).max(64).refine(isValidTimeZone, "timeZone is not an IANA time zone name").optional(),
 }).strict();
