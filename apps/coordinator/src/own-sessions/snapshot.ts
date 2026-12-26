@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import { liveOwnSessions } from "@evoloop/adapter-postgres/own-sessions";
+import { PULL_REQUEST_FORMAT } from "./pull-request-words.js";
 
 /** The rule of a look-only own Session (docs/architecture/own-sessions.md §4). A request, not a lock. */
 export const LOOK_ONLY_INSTRUCTIONS = "这个会话只看代码：不要改任何文件，也不要提交。";
@@ -21,7 +22,11 @@ export class OwnSessionSnapshot {
   private readonly lookOnly = new Set<string>();
   /** The directory of every own Session seen since the service started; never taken out either: only its opener reads it (docs/architecture/own-sessions.md §3). */
   private readonly places = new Set<string>();
-  constructor(private readonly pool: Pick<Pool, "query">) {}
+  /** Every Session seen that writes in a repository, as the ones above. */
+  private readonly writing = new Set<string>();
+  /** The projects that name who tries their pull requests: only there is a Session told what a pull request has to say. */
+  private tried: ReadonlySet<string> = new Set();
+  constructor(private readonly pool: Pick<Pool, "query">, private readonly triedProjects?: () => Promise<Iterable<string>>) {}
   readonly records = (): readonly OwnSessionRecord[] => this.current;
   /** Throws when the records cannot be read; what was there before then no longer stands for anything. */
   readonly refresh = async (): Promise<void> => {
@@ -31,7 +36,10 @@ export class OwnSessionSnapshot {
       this.openers.set(`${value.projectId}/${value.sessionId}`, value.owner);
       this.places.add(value.cwd);
       if (value.mode === "look") this.lookOnly.add(`${value.projectId}/${value.sessionId}`);
+      else if (value.repository) this.writing.add(`${value.projectId}/${value.sessionId}`);
     }
+    // A configuration that cannot be read for a moment takes nothing away either.
+    this.tried = new Set(await this.triedProjects?.().catch(() => this.tried));
   };
   openerOf(projectId: string, sessionId: string): string | null { return this.openers.get(`${projectId}/${sessionId}`) ?? null; }
   hasRole(projectId: string, roleId: string): boolean {
@@ -48,7 +56,8 @@ export class OwnSessionSnapshot {
    * failed does not take the rule away, and never holds up anybody's Turn.
    */
   instructionsOf(projectId: string, sessionId: string): string | null {
-    return this.lookOnly.has(`${projectId}/${sessionId}`) ? LOOK_ONLY_INSTRUCTIONS : null;
+    const id = `${projectId}/${sessionId}`;
+    return this.lookOnly.has(id) ? LOOK_ONLY_INSTRUCTIONS : this.tried.has(projectId) && this.writing.has(id) ? PULL_REQUEST_FORMAT : null;
   }
   /** Those directories, also while the records cannot be read: a team seat's Session never leads there. */
   directories(): string[] { return [...this.places]; }

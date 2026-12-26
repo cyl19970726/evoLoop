@@ -1,13 +1,11 @@
-/** 正在做 and 今天办完的: who is on what and how far, and what got finished today. */
+/** 正在做: who is on what and how far. */
 import type { ReactNode } from "react";
 import type { TaskDetail } from "@evoloop/contracts";
-import { Check, Circle } from "lucide-react";
 import type { OpenWork } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
 import { stateNow } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
-import { placeOf } from "../goals/look";
-import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
+import type { GoalMap } from "../../../shared/goal-map";
 import { standingOf } from "../task/model";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
@@ -77,21 +75,6 @@ export function Doing({ tasks, details, map, others, offline, now, memberOfRole,
           </li>
         );
       })}
-    </ul>
-  );
-}
-
-/** `standing` null: the goal map has not said where it stands. Only what was really used gets the tick. */
-export function Done({ items }: { items: Array<{ id: string; title: string; standing: GoalMapTask | null }> }) {
-  return (
-    <ul className={`${box} grid min-[1100px]:grid-cols-2 px-2 py-1.5`}>
-      {items.map(item => (
-        <li key={item.id} className="flex min-h-[34px] items-center gap-2.5 px-2">
-          {item.standing?.place === "used" ? <Check size={13} aria-hidden="true" className="flex-none text-(--role-green)" /> : <Circle size={11} aria-hidden="true" className="mx-px flex-none text-(--role-green)" />}
-          <span className="min-w-0 flex-1 truncate">{item.title}</span>
-          <span className="flex-none text-label text-text-secondary">{item.standing ? placeOf(item.standing) : "还没读到"}</span>
-        </li>
-      ))}
     </ul>
   );
 }

@@ -30,10 +30,13 @@ const working = async () => {
   return { id, sessionId: view.sessionId as string };
 };
 const back = async (since: number, within = 5000) => { while (await health() !== 200) { assert.ok(Date.now() - since < within, `not back after ${within} ms:\n${serviceLog().slice(-1500)}`); await wait(50); } };
-/** Something of the service's is in the middle of a transaction, and stays there: it asks for a table that is kept from it. */
+/**
+ * Something of the service's is in the middle of a transaction, and stays there: it asks for a table that is kept from it. One table only: with a
+ * second one to wait for while the first is held, this and a transaction that has the second already would wait for each other.
+ */
 const halfWay = async (t: TestContext) => {
   const client = await connect(); client.on("error", () => {}); t.after(() => client.end().catch(() => {}));
-  await client.query("BEGIN"); await client.query("LOCK TABLE runtime_session, session_message IN ACCESS EXCLUSIVE MODE");
+  await client.query("BEGIN"); await client.query("LOCK TABLE runtime_session IN ACCESS EXCLUSIVE MODE");
   await until("held up", () => rows("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='relation' AND xact_start IS NOT NULL"), found => found.length > 0);
 };
 /** Asks for the lock like another service: it waits for it in line, and has it the moment it is free. */
