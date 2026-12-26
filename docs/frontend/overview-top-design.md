@@ -1,5 +1,7 @@
 # 总览顶部重做：设计（已确认）
 
+位置：[全图第七层“模型、电脑、渠道”里的网页工作台](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[历史依据 · 视觉语言：深色仪表](visual-language-design.md) ｜ 下一页：[历史依据 · 里程碑改读本项目的阶段](milestones-design.md)
+
 > **历史依据。** 这是当时的设计提案，记那一次怎样定的；代码注释引用它作为当时的依据，所以留在原处。现行规则见[工作台是怎么设计出来的](design.md)和[前端文档入口](README.md#历史依据)列出的各篇，两边不一样时以那几篇为准（[DEC-069](../decisions.md#用户已确定的方向)）。
 
 > **已被取代（2026-11-23，Task 523938fb）。** 本文的“重要里程碑”块和 `GET /api/projects/:projectId/milestones` 已被仓库内的 `docs/frontend/milestones-design.md`和 11-23 的总览首屏重做取代，旧块和旧接口已下线；现行做法见[总览页面](pages/overview.md)。本文保留作历史依据，不再修改。

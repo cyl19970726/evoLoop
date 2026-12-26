@@ -1,5 +1,7 @@
 # 运行时修复与 Claude Agent SDK 适配：实施规划
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[Codex 与 Claude 运行时并存](runtime-coexistence-codex-claude-20261108.md) ｜ 下一页：[会话间通信与 DeepSeek 执行模型](session-communication-and-deepseek-20261108.md)
+
 > 性质：实施规划提案，**不是采纳决定**。代码基线为 `main@d8f60eb`，日期 2026-11-08。§1 的事项拍板以后，应登记到[决定记录](../decisions.md)。
 >
 > 输入文档，下文用简称：

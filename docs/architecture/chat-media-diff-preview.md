@@ -1,5 +1,7 @@
 # 对话里的图片、附件、文件、改动、PR 与页面
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[桌面客户端的数据层](desktop-data-layer.md) ｜ 下一页：[会话现场：改动、目录、进程和检查](session-scene.md)
+
 这一页回答“在和 Agent 对话时，页面怎样看到它看过的图、传给它图和文件、读它工作目录里的文件、看每一轮改了什么、看 PR 与检查、看它画出来的页面”：数据存在哪、谁能读、有多大、删除时怎样清理，以及这些读取为什么不会变成越权通道。
 
 依据是 `apps/coordinator/src/chat-media/`（`media.ts` 图片、附件与文件读取，`diffs.ts` 每轮改动，`pull-requests.ts`，`pages.ts`，`enrich.ts` 把这些并进时间线，`routes.ts`），合同在 `packages/contracts/src/session-media.ts`、`turn-diffs.ts`、`pull-requests.ts`、`published-pages.ts`，存取在 `packages/adapter-postgres/src/chat-media.ts`，表在迁移 173、174。时间线合同见[接口与协作合同](contracts.md)，运行时差异见 [Session 运行时](session-runtime.md)。

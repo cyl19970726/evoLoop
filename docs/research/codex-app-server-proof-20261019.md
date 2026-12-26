@@ -1,5 +1,7 @@
 # Codex 集成实测：执行、恢复与认知接收
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[Codex App Server 调查](codex-app-server-20261019.md) ｜ 下一页：[Codex 适配器审计](codex-adapter-audit-20261108.md)
+
 > 2026-10-20 纳入补记：本文保留 2026-10-19 的隔离实验范围与当时设计。Task/Schedule 当前权威已按 DEC-018 改为 evoLoop PostgreSQL，飞书仅为 connector；本实验的飞书/Wiki 夹具不表示这些生产路径已接通。本次协调仅重跑离线协议检查，不重跑四轮模型任务或桌面消费。
 
 > 2026-10-19 · 隔离实验已运行，生产接入未部署。接续[首次协议调查](codex-app-server-20261019.md)。本次用实验夹具代替飞书任务，外置生产 Wiki 和定时器未接通；它们仍服从[现行架构边界](../architecture/codex-integration.md)。

@@ -1,5 +1,7 @@
 # 本机运行与恢复
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[文档维护](documentation.md) ｜ 下一页：[组织复盘观察期修复](organization-review-period-repair.md)
+
 本页说明怎样在一台机器上运行和恢复 evoLoop：环境与启动、身份与集成配置、运行时、备份与恢复。新实例当前打开了什么、用过什么，以[阶段路线的当前基线](../roadmap.md#当前基线)为准；部署形态见[部署与迁移](../architecture/deployment.md)。各项运行机制的打开与核对步骤见[运行接线手册](runtime-operations.md)。
 
 ## 环境与启动

@@ -1,5 +1,7 @@
 # Session 运行时
 
+位置：[全图第七层“模型、电脑、渠道”](../product/core-model.md#七-模型电脑渠道) ｜ 上一页：[Hub](hub.md) ｜ 下一页：[Codex 接入](codex-integration.md)
+
 这一页回答：一个 Session 从创建到关闭，系统在每一步做什么；执行中来的消息怎样处理；失败、失联和停止之后怎样恢复；Codex 与 Claude 两种运行时有什么不同。读者是要改运行时代码，或要查清“这个 Session 为什么卡住、为什么没收到消息”的开发者和 Agent。读完应该能从 Session 状态、恢复门和消息记录判断它停在哪一步、在等谁。
 
 本页只写代码里现在成立的行为和默认值。新实例上打开了哪些配置、用过什么、验收到哪一步，见[阶段路线的当前基线](../roadmap.md#当前基线)。Codex 协议握手、版本指纹和历史读取见 [Codex 接入](codex-integration.md)；表结构见[存储 · 运行侧](storage.md#4-运行侧sessionrun证据调度与通知)；命令和回执合同见[领域合同 · 职责与 Session](contracts.md#sessionruntime运行时端口) 与[调度与恢复](contracts.md#调度与恢复)。

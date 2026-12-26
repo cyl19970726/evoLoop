@@ -1,5 +1,7 @@
 # Hub 账号、邀请与项目成员
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[群助手 harness](group-assistant-harness.md) ｜ 下一页：[Session 运行时](session-runtime.md)
+
 这一页回答：Hub 是什么、为什么单独做；它和协调服务（coordinator）各管什么；账号、邀请、登录、令牌和服务身份怎样工作；一台机器怎样加入 Hub，请求怎样经 Hub 按项目转发到机器上；工作台怎样经 Hub 登录。读者是要改 Hub、接入一台新机器，或排查登录与转发问题的开发者和 Agent。读完应该能说出一个请求从浏览器或 CLI 出发，经过哪几道检查、在哪一步被谁拒绝、拒绝原因记在哪里。
 
 本页落实 [DEC-048](../decisions.md)（[issue #219](https://github.com/cyl19970726/evoLoop/issues/219) 的第一期 H1）。代码在 `apps/hub`（Hub）和 `apps/coordinator/src/hub/`（机器一侧的连接器与验签），共用的格式在 `packages/contracts/src/machine.ts`。Hub 的表见[存储逻辑 · Hub 的数据库](storage.md#5-hub-的数据库)，协调服务里的三类权限和 `Principal` 见[领域合同 · 身份与对象权限](contracts.md#身份与对象权限)，部署形态见[部署与迁移](deployment.md)，本机起 Hub 和加入机器的命令见[本机运行](../development/local-run.md)。各项能力在正式实例上部署、用到哪一步，不在本页维护，见[阶段路线](../roadmap.md)。

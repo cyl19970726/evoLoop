@@ -1,5 +1,7 @@
 # 研究与探索
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[Task 定时复制：实施前分析](../references/task-timing-copy-design.md) ｜ 下一页：[产品文档评估与改进](product-docs-evaluation-20261020.md)
+
 这里保存 evoLoop 的选型调查、机制分析、实验方案、实际结果和改造建议。**探索比验证更宽：我们既要判断一个方案是否有效，也要发现值得问什么、如何解释失败、下一步应该改变什么。** 原验证目录已归入这里，后续探索统一使用此入口。
 
 研究报告是有日期、范围和依据的记录。当前正式约定仍由[产品定义](../product/definition.md)、[架构](../architecture/overview.md)、[开发规范](../development/standards.md)与[决定记录](../decisions.md)维护；原始会话仍在开发仓库外。

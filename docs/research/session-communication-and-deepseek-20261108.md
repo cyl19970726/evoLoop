@@ -1,5 +1,7 @@
 # 会话间通信、跨运行时消息与 DeepSeek 执行模型（研究，2026-11-08）
 
+位置：依据和研究记录，不是现行正文，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[运行时修复与 Claude 接入计划](runtime-fix-and-claude-plan-20261108.md) ｜ 下一页：[运行时后续目标](runtime-next-goals-20261108.md)
+
 > 状态：研究与设计提议，**未被采纳为当前约定**。当前约定仍以[决定记录](../decisions.md)、[Codex 接入](../architecture/codex-integration.md)和[契约](../architecture/contracts.md)为准。本文同时记录 Claude 适配器对真实 CLI 的一致性验证结果。
 
 ## 0. 问题与结论

@@ -1,5 +1,7 @@
 # 文档维护与公开阅读
 
+位置：开发 evoLoop 用的手册，不在[全图](../product/core-model.md)的某一层 ｜ 上一页：[高风险 PR 的架构审核](merge-architecture-review.md) ｜ 下一页：[运行本机首片](local-run.md)
+
 状态：2026-10-20 统一，2026-11-09 改验收人并增加吸收检查。本文是文档归属、修订与站点检查的唯一流程正文；新增、合并、统一改写、整块移出页面和改标题的具体步骤，以及各大组回答什么问题，见项目内 `.agents/skills/evoloop-docs/SKILL.md`；一次变更的入口见[贡献指南](../../CONTRIBUTING.md)，证据分级与交付口径见[开发规范](standards.md#证据与交付)。
 
 ## 文档在做什么

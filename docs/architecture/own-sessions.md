@@ -1,5 +1,7 @@
 # 自己开的会话
 
+位置：[全图第六层“规矩和账”](../product/core-model.md#六-规矩和账) ｜ 上一页：[席位和聊天](agent-seats.md) ｜ 下一页：[群助手 harness](group-assistant-harness.md)
+
 这一页回答：使用者自己开一个会话聊需求或改代码时，服务记什么、建什么、给哪些接口，收尾时怎样不丢东西。读者是改客户端这一页和这部分服务的开发者。
 
 **状态：服务端和桌面客户端页面都已实现**（[DEC-072](../decisions.md#用户已确定的方向)），还没有真实使用记录。隔离试场里用真引擎加真客户端走过几轮。类型在 `packages/contracts/src/own-sessions.ts`，代码在 `apps/coordinator/src/own-sessions/`。装上这版不会打开这个功能，要在私有配置里写明。
