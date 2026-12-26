@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import type { OwnSessionWork } from "@evoloop/contracts/own-sessions";
-import { as, at, leader, ok, origin, projectId, restart, rows, serviceLog, tokens, until, wait } from "./own-session-harness.js";
+import { as, at, leader, ok, origin, over, projectId, restart, rows, serviceLog, tokens, until, wait } from "./own-session-harness.js";
 
 const tester = "只管任务和文档的席位", sender = "requirements", address = (number: number) => `https://github.com/example/app/pull/${number}`;
 const configuration = () => JSON.parse(readFileSync(at("integrations.json"), "utf8"));
@@ -26,7 +26,7 @@ async function opened(number: number, check: string) {
   says(number, check);
   const id = randomUUID();
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "改一下导出", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const view = await until("open and idle", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "idle");
+  const view = await over(id);
   await rows("UPDATE own_session SET pull_request_number=$3,pull_request_url=$4,pull_request_state='open',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, id, number, address(number)]);
   return { id, sessionId: view.sessionId as string, number };
 }

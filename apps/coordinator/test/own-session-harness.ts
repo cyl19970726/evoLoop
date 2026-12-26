@@ -144,6 +144,17 @@ export async function rows<T = Record<string, any>>(sql: string, values: unknown
   const client = new pg.Client({ connectionString: databaseUrl }); await client.connect();
   try { return (await client.query(sql, values)).rows as T[]; } finally { await client.end(); }
 }
+/**
+ * All that was said to an own Session has had its Turn, and that is over. `idle` alone does not say so: it is also what an open Session answers
+ * while words still wait for theirs to begin. Words put into a Turn that goes on have none of their own: that one is waited for.
+ */
+export const over = async (id: string) => {
+  await until("a Turn for all that was said, and over", () => rows<{ content: string; delivery: string | null; turn: string | null }>(`SELECT w.content, w.delivery, p.state AS turn
+    FROM own_session s JOIN agent_seat_message w ON w.project_id=s.project_id AND w.seat_id=s.seat_id AND w.state<>'cancelled'
+    LEFT JOIN session_message_processing p ON p.project_id=w.project_id AND p.message_id=w.session_message_id WHERE s.own_session_id=$1`, [id]),
+  said => said.length > 0 && said.every(({ delivery, turn }) => delivery === "interjected" || turn === "completed" || turn === "failed"));
+  return until("open and idle", () => ok(`/own-sessions/${id}`), view => view.state === "open" && view.activity === "idle");
+};
 export const routes = (): Array<{ method: string; url: string }> => [...new Set(readFileSync(at("routes.jsonl"), "utf8").trim().split("\n"))].map(line => JSON.parse(line));
 export const serviceLog = () => log;
 /** What was counted for this Session. */
