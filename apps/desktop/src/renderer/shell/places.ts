@@ -1,5 +1,5 @@
 /** Where the reader is. A place is listed in the sidebar only when its page exists: add the page in Shell.tsx, then the line here. */
-export type Place = { kind: "today" } | { kind: "goals" } | { kind: "agent"; /** TeamMember.id */ id: string }
+export type Place = { kind: "today" } | { kind: "goals" } | { kind: "team" } | { kind: "agent"; /** TeamMember.id */ id: string }
   /** `from`: where going back leads. */
   /** `spread`: over the whole window. Kept with the place, so that going back finds it as it was left. */
   | { kind: "task"; id: string; from: Place; spread?: boolean }
@@ -9,7 +9,8 @@ export type Place = { kind: "today" } | { kind: "goals" } | { kind: "agent"; /**
 export const places = [
   { kind: "today", name: "今天", icon: "today" },
   { kind: "goals", name: "目标与任务", icon: "task" },
-  // 文档, 团队, 日程: not made yet.
+  // 文档, 日程: not made yet.
+  { kind: "team", name: "团队", icon: "team" },
 ] as const;
 
 export const samePlace = (a: Place, b: Place): boolean => a.kind === b.kind && ("id" in a ? a.id : "") === ("id" in b ? b.id : "");

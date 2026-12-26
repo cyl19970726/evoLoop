@@ -99,7 +99,7 @@ const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, 
  * What is counted by the day of the project's zone: read again when the zone turns out to be another. The zone is the service's set-up too, and
  * changed while it is up: it is asked for again now and then, and when the window is seen again.
  */
-const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }];
+const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const zoneEveryMs = 300_000;
 /**
  * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project

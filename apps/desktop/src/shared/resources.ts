@@ -19,6 +19,7 @@ import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { GoalMap } from "./goal-map";
 import type { TeamView } from "./team";
+import type { TeamDay } from "./team-day";
 
 export interface OpenWork {
   /** The most urgent first: at most 1000. */
@@ -71,6 +72,8 @@ export interface ResourceTypes {
   goalMap: GoalMap;
   openWork: OpenWork;
   closings: DayClosings;
+  /** What each agent was at today, and when. */
+  teamDay: TeamDay;
   role: RoleRecord;
   discussion: DiscussionRecord;
   /** `id` is the Session's id, not its key. */
@@ -102,7 +105,7 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
 export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "document", "goal", "role", "discussion", "session", "recovery", "inputs", "seat"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];

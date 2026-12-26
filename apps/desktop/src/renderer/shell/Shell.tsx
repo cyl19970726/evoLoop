@@ -9,6 +9,7 @@ import { SessionPage } from "../pages/session/SessionPage";
 import { SweepTaken } from "../pages/task/Sweep";
 import { TypedKeeper } from "../pages/task/Typed";
 import { useSettleAsks, useSettleKept } from "../pages/task/send";
+import { TeamPage } from "../pages/team/TeamPage";
 import { TodayPage } from "../pages/TodayPage";
 import { places, type Place } from "./places";
 import { Sidebar } from "./Sidebar";
@@ -32,6 +33,7 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
     : places.find(item => item.kind === at.kind)!.name;
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
+    if (place.kind === "team") return <TeamPage onOpenAgent={openAgent} onOpenTask={openTask} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
     if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onNew={() => setPlace({ kind: "new-session" })} />;
     if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask}

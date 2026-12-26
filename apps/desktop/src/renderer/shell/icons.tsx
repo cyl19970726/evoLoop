@@ -7,6 +7,7 @@ const shapes = {
   back: <path d="M10 3.5L5.5 8l4.5 4.5" />,
   down: <path d="M4 6l4 4 4-4" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,
+  team: <><circle cx="8" cy="4.5" r="1.7" /><circle cx="4" cy="11.5" r="1.7" /><circle cx="12" cy="11.5" r="1.7" /><path d="M8 6.2V8M8 8H4v1.8M8 8h4v1.8" /></>,
   pane: <><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M10 3v10" /></>,
   more: <path d="M4 8h.01M8 8h.01M12 8h.01" strokeWidth="2.4" />,
 } satisfies Record<string, ReactNode>;

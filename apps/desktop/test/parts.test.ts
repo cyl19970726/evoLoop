@@ -37,11 +37,11 @@ test("every kind of object the service reports makes something stale that a page
   assert.deepEqual(names, {
     task: [`task:${uuid(1)}`, `taskAssignment:${uuid(1)}`, `taskLine:${uuid(1)}`, `taskPullRequests:${uuid(1)}`, `taskRevisions:${uuid(1)}`, `taskHandoffs:${uuid(1)}`, `taskWork:${uuid(1)}`, "tasks:", "openWork:", "closings:", "milestones:", "goalMap:"], document: [`document:${uuid(1)}`, "documents:"], goal: [`goal:${uuid(1)}`, "goals:", "goalMap:"], stage: ["stages:", "milestones:", "decisions:", "goalMap:"],
     role: [`role:${uuid(1)}`, "team:", "decisions:", "goalMap:"], discussion: [`discussion:${uuid(1)}`, "decisions:", "goalMap:"], session: [...of(1), "team:"],
-    message: of(2), direct_input: of(2), run: of(2), seat: ["ownSessions:", `seat:${uuid(1)}`, "team:"],
+    message: [...of(2), "teamDay:"], direct_input: [...of(2), "teamDay:"], run: [...of(2), "teamDay:"], seat: ["ownSessions:", `seat:${uuid(1)}`, "team:"],
   });
   // Words said to a seat that change are reported as something of its Session's, naming the seat.
-  assert.deepEqual(affectedBy({ ...event("message"), seatId: uuid(3) }).map(item => `${item.ref.name}:${refKey(item.ref)}`), [`seat:${uuid(3)}`, "ownSessions:", ...of(2)]);
-  assert.deepEqual(affectedBy({ kind: "session.state", seq: 1, at: "", sessionId: uuid(2), sessionKey: `owned:${uuid(2)}`, seatId: uuid(3), state: "working" }).map(item => item.ref.name), ["ownSessions", "session", "recovery", "inputs"], "whether one of one's own runs is in their list");
+  assert.deepEqual(affectedBy({ ...event("message"), seatId: uuid(3) }).map(item => `${item.ref.name}:${refKey(item.ref)}`), [`seat:${uuid(3)}`, "ownSessions:", ...of(2), "teamDay:"]);
+  assert.deepEqual(affectedBy({ kind: "session.state", seq: 1, at: "", sessionId: uuid(2), sessionKey: `owned:${uuid(2)}`, seatId: uuid(3), state: "working" }).map(item => item.ref.name), ["ownSessions", "session", "recovery", "inputs", "teamDay"], "whether one of one's own runs is in their list");
   assert.deepEqual(Object.keys(sources).sort(), [...listNames, ...objectNames].sort(), "every name has a place it is read from");
 });
 

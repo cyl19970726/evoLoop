@@ -10,7 +10,7 @@ import { sinceStop, stateOfStop, type StopState } from "../../../shared/waiting"
 export { sinceStop };
 
 /** `state` null: the reason is not read yet, or could not be. `cause`: what stopped it in a few words, when it is known. */
-export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null; /** One stop: an agent stopped again is another one. */ id: string }
+export interface Stop { member: TeamMember; sessionId: string; state: StopState | null; why: string | null; cause: string | null; /** When it came to stand; null: not known. */ since: string | null; /** One stop: an agent stopped again is another one. */ id: string }
 
 /** `stops` fills as the reasons are read. `own`: stopped by the one here, who only has to say something; those are no stops to end. */
 export function useStops() {
@@ -22,7 +22,7 @@ export function useStops() {
     // Read now, and nothing holds it any more.
     if (known?.gate && known.gate.phase !== "blocked") return [];
     const hold = known?.hold ?? null;
-    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopTitle(known?.gate?.failureCategory),
+    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopTitle(known?.gate?.failureCategory), since: known?.gate?.blockedSince ?? null,
       state: stateOfStop(known, mayRelease) }];
   });
   const own = new Set(stops.filter(stop => stop.state === "words").map(stop => stop.sessionId));

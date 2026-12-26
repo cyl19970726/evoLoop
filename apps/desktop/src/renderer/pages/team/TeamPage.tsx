@@ -1,0 +1,117 @@
+/**
+ * 团队 (canvas board 84): who was at what today and when, what each is at now, and first of all who stands still. There are no groups of agents yet,
+ * so they are one list, in the order of the sidebar. What has no facts behind it is not drawn.
+ */
+import { useEffect, useState } from "react";
+import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
+import { axisOf, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
+import { everyMinute, midnightOf, turned } from "../../../shared/day";
+import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { PageHead } from "../../shell/PageHead";
+import { memberNow } from "../../shell/state";
+import { Age, NothingYet } from "../ReadState";
+import { since, waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
+import { useStops, type Stop } from "../today/useStops";
+import { Bars, Hours, useTrack } from "./Track";
+
+const faces = ["blue", "teal", "violet", "green", "amber"] as const;
+/** Always the same for one agent, whoever else is in the list. */
+const faceOf = (id: string) => `var(--role-${faces[[...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 0) % faces.length]!})`;
+const columns = "grid grid-cols-[minmax(96px,158px)_minmax(150px,1.9fr)_minmax(110px,1fr)_36px] gap-x-[18px] px-4";
+
+interface Row { member: TeamMember; turns: DayTurn[]; stop: Stop | null; asked: Waiting | null; at: DayTurn | null }
+
+/** What it is at now, in the colour of how that goes. Pressed, it opens what is meant. */
+function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAgent, onOpenTask }: { row: Row; waiting: ReadonlySet<string>; own: ReadonlySet<string>; offline: boolean; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void }) {
+  const { asks, stuck, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline;
+  const words = stop ? `停住了${stop.cause ? `：${stop.cause}` : ""}` : asks ? asked ? `等你定：${waitingTitle(asked)}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
+  const task = !stop && !asks && !stuck && works ? at?.taskId : null;
+  if (!words) return <span />;
+  return (
+    <button type="button" title={words} onClick={() => task ? onOpenTask(task) : onOpenAgent(member.id)}
+      className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks || stuck ? "text-warning" : works ? "" : "text-text-secondary"}`}>
+      <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span>
+    </button>
+  );
+}
+
+/** One line for each that stands still, before everything else. */
+function Standing({ stop, lead, now, onOpenAgent }: { stop: Stop; lead: TeamMember | undefined; now: number; onOpenAgent: (id: string) => void }) {
+  const { member } = stop, why = stop.why ?? stop.cause, other = lead && lead.id !== member.id ? lead : null;
+  return (
+    <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
+      <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
+      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b>{why && <span className="text-text-secondary">，{why}</span>}</p>
+      <button type="button" onClick={() => onOpenAgent((other ?? member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
+        {other ? `看${other.name}怎么处理` : "去看"}
+      </button>
+    </li>
+  );
+}
+
+export function TeamPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
+  const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
+  const teamRead = useResource("team"), dayRead = useResource("teamDay"), decisions = useResource("decisions").data, { stops, own } = useStops();
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => everyMinute(setClock), []);
+  // The day turned, or is counted by another zone now: nothing of it is today's. Asked again when the link comes back, as no event says so.
+  const past = turned(dayRead.data, clock, zone), day = past || !zone ? null : dayRead.data;
+  useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "teamDay" } }); }, [past, link, spaceId]);
+  const [track, room, fits] = useTrack();
+  const team = teamRead.data;
+  if (!team) return <><PageHead title="团队" /><NothingYet read={teamRead} thing="团队" /></>;
+
+  const readAt = day && dayRead.readAt ? Date.parse(dayRead.readAt) : 0, now = Math.max(clock, readAt), start = zone ? midnightOf(now, zone).getTime() : now;
+  // What goes on is known up to the last reading when there is no connection, and up to the last event that came when the day was not read to its end.
+  const known = !day ? now : day.whole ? offline ? readAt : now : Math.max(start, ...day.turns.map(turn => Date.parse(turn.last)));
+  const waiting = sessionsWaitingForYou(decisions), asked = decisions ? waitingInOrder(stillWaiting(decisions, new Date(now))) : [];
+  const ownerOf = (turn: DayTurn) => team.members.find(member => member.sessionIds.includes(turn.sessionId))?.id ?? day?.owners[turn.sessionId];
+  const turns = new Map<string, DayTurn[]>();
+  for (const turn of day?.turns ?? []) { const owner = ownerOf(turn); if (owner) turns.set(owner, [...turns.get(owner) ?? [], turn]); }
+  const rows = team.members.map((member): Row & { bars: ReturnType<typeof stretchesOf> } => {
+    const theirs = turns.get(member.id) ?? [], stop = stops.find(item => item.member.id === member.id) ?? null;
+    const one = asked.find(item => { const session = waitingSession(item); return !!session && member.sessionIds.includes(session); }) ?? null;
+    // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
+    const works = (session: string) => session !== member.sessionId || member.state === "working";
+    const at = theirs.filter(turn => turn.to === null && !turn.waits && works(turn.sessionId)).sort((a, b) => a.from.localeCompare(b.from)).at(-1) ?? null;
+    return { member, turns: theirs, stop, asked: one, at, bars: !day ? [] : stretchesOf(theirs, { start, at: known, works,
+      asks: one && { since: Date.parse(waitingSince(one)), holds: one.kind === "turn" }, stopped: stop?.since ? { since: Date.parse(stop.since) } : null }) };
+  });
+  const axis = axisOf(rows.map(row => row.bars), start, now), lead = team.members.find(member => member.lead);
+  const missed = !day && (dayRead.freshness === "failed" || dayRead.freshness === "saved") ? "今天各段没读到" : day && !day.whole ? "没读全，正在接着读" : null;
+
+  return (
+    <div className="appear flex min-h-0 flex-1 flex-col">
+      <PageHead title="团队"><Age read={dayRead.data && !past ? dayRead : teamRead} />{missed && <span role="status" className="text-caption text-warning">{missed}</span>}</PageHead>
+      <div className="flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-3.5 px-7 py-4">
+          {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} lead={lead} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
+          <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
+            <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
+              <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone && <Hours axis={axis} width={room} fits={fits} zone={zone} />}</div><span>现在</span><span className="text-right">件数</span>
+            </div>
+            <ul>
+              {rows.map(row => {
+                const { member, bars } = row, count = tasksOf(row.turns);
+                return (
+                  <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border`}>
+                    <button type="button" onClick={() => onOpenAgent(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
+                      <span aria-hidden="true" style={{ color: faceOf(member.id) }} className="flex size-[26px] flex-none items-center justify-center rounded-[7px] border border-line-strong bg-selected text-caption font-semibold">{[...member.name][0]}</span>
+                      <span className="min-w-0 leading-[1.3]">
+                        <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
+                        {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
+                      </span>
+                    </button>
+                    <div className={`relative ${day ? "border-r border-text-secondary/55" : ""}`}>{zone && <Bars bars={bars} axis={axis} width={room} fits={fits} zone={zone} offline={offline} now={now} onOpenTask={onOpenTask} />}</div>
+                    <Now row={row} waiting={waiting} own={own} offline={offline} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} />
+                    <span className="self-center text-right tabular-nums">{count > 0 && count}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -8,7 +8,9 @@ import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resourc
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam } from "./team";
 import type { TeamView } from "../shared/team";
+import type { TeamDay } from "../shared/team-day";
 import { readClosings, readOpenWork, readZone } from "./today";
+import { readTeamDay } from "./team-day";
 import { computerZone } from "../shared/day";
 
 interface Source {
@@ -99,6 +101,7 @@ export const sources: Record<ResourceName, Source> = {
   goalMap: { read: inZone("/goal-map") },
   openWork: { read: readOpenWork },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
+  teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole },
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
@@ -127,7 +130,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
   // A stop, a release and an answer are each reported only as something of the Session's.
   const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }) : [];
   if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
-  if (event.kind === "session.state") return session(event.sessionId);
+  if (event.kind === "session.state") return [...session(event.sessionId), ...stale({ name: "teamDay" })];
   const { objectId: id, revision: version } = event;
   switch (event.objectType) {
     // A Task's state, phase or place in a stage: each of the three readings of 今天 is made of these. Nothing else makes all three stale.
@@ -141,7 +144,8 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
     case "seat": return stale({ name: "seat", id }, { name: "team" });
     case "session": return [...session(id), ...stale({ name: "team" })];
-    case "message": case "direct_input": case "run": return session(event.sessionId);
+    // When a Turn begins and when it ends: nothing else is heard of it.
+    case "message": case "direct_input": case "run": return [...session(event.sessionId), ...stale({ name: "teamDay" })];
     default: return [];
   }
 }
