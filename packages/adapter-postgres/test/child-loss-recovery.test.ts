@@ -35,7 +35,9 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const p = randomUUID(), role = randomUUID(), roleRev = randomUUID();
 const lead: Principal = { actorId: "lead", projectIds: [p], permissions: ["task", "document", "session", "management"], decisions: true };
 const human: Principal = { actorId: "human-actor", projectIds: [p], permissions: ["task", "document", "session"] };
-const clock = { now: () => new Date().toISOString() };
+/** So many minutes ago is what the services take for now while it is set. */
+let minutesBehind = 0;
+const clock = { now: () => new Date(Date.now() - minutesBehind * 60_000).toISOString() };
 const deps = { uow, clock, ids: { next: randomUUID }, hasher: { hash } };
 const workflow = new WorkflowService(deps);
 const runtime = new RuntimeWorkflowService(deps);
@@ -118,7 +120,9 @@ const childLoss = (firstLossReason: NativeChildDiagnosticRecord["firstLossReason
 
 /** A Turn of the Session is running when its child is lost; after the restart native history reads it back as interrupted. */
 async function interruptedByLoss(firstLossReason: NativeChildDiagnosticRecord["firstLossReason"], sessionId?: string,
-  options: { from?: Principal; fromSession?: string; stoppedFirst?: boolean; readBack?: "interrupted" | "unknown" | "none" } = {}) {
+  options: { from?: Principal; fromSession?: string; stoppedFirst?: boolean; readBack?: "interrupted" | "unknown" | "none";
+    /** How long ago the message behind it was said. */
+    nextWaited?: number } = {}) {
   await settleOthers();
   const s = sessionId ?? await newSession();
   const original = await queueMessage(s, `original work ${randomUUID()}`, options.from);
@@ -132,7 +136,8 @@ async function interruptedByLoss(firstLossReason: NativeChildDiagnosticRecord["f
     nativeTurnId: processing!.nativeTurnId, expectedMessageVersion: message.version, expectedProcessingVersion: processing!.version, reason: "stopped by a person" });
   const loss = childLoss(firstLossReason);
   await loss.seen();
-  const next = await queueMessage(s, `next work ${randomUUID()}`);
+  minutesBehind = options.nextWaited ?? 0;
+  const next = await queueMessage(s, `next work ${randomUUID()}`).finally(() => { minutesBehind = 0; });
   await loss.exited();
   const turn = turns.get(processing!.nativeTurnId!)!;
   if (options.readBack === "none") return { s, original, next, startId: loss.startId, blockedSince: NaN };
@@ -399,8 +404,9 @@ test("with an outlet the on-call has the loss, the requirements Session and the 
   assert.deepEqual(page.posts, []);
 });
 
-/** The on-call has had the open alert of this Session for so many minutes. */
-const onCallFor = async (sessionId: string, minutes: number) => assert.equal((await pool.query(`UPDATE ops_alert SET open_delivered_at=now()-$3::int*interval '1 minute'
+/** The on-call has had the open alert of this Session for so many minutes; it was opened no later than it got through. */
+const onCallFor = async (sessionId: string, minutes: number) => assert.equal((await pool.query(`UPDATE ops_alert SET open_delivered_at=now()-$3::int*interval '1 minute',
+    opened_at=LEAST(opened_at,now()-$3::int*interval '1 minute')
   WHERE project_id=$1 AND subject=$2 AND kind='child_loss_block' AND state='open' AND open_delivered_at IS NOT NULL`, [p, sessionId, minutes])).rowCount, 1);
 
 for (const [what, readBack] of [["its gate closed", "interrupted"], ["its Turn never read back", "none"]] as const)
@@ -681,14 +687,12 @@ async function told(options: { requirements?: boolean; onCallFirstMs?: number } 
 }
 /** What is looked at when the gate has been closed for so many minutes. */
 const stallsAt = (minutes: number) => refreshSessionStalls(pool, 10, null, new Date(Date.now() + minutes * 60_000));
-const olderBy = (messageId: string, minutes: number) => pool.query("UPDATE session_message SET created_at=created_at-$2::int*interval '1 minute' WHERE message_id=$1", [messageId, minutes]);
 const openStall = async (sessionId: string) => (await pool.query("SELECT attention_id,source_id FROM session_stall_incident WHERE session_id=$1 AND resolved_at IS NULL", [sessionId])).rows[0];
 
 for (const [whom, requirements] of [["the Leader", false], ["the requirements Session", true]] as const)
   test(`the loss that stopped a Session and the stuck Session are one notice to ${whom}, after the half hour of the on-call, also with a message that has waited longer`, async () => {
     for (const waited of [0, 3]) {
-      const { s, original, next } = await interruptedByLoss("protocol_error");
-      await olderBy(next, waited);
+      const { s, original, next } = await interruptedByLoss("protocol_error", undefined, { nextWaited: waited });
       await alerts().tick();
       const heard = await told({ requirements });
       // The message comes up first, a minute or two before the gate has been closed for the ten a stall takes.
@@ -708,8 +712,7 @@ for (const [whom, requirements] of [["the Leader", false], ["the requirements Se
   });
 
 test("a message that waited long before the loss gives the on-call its time first; an outlet that fails has the loss told at once, and once", async () => {
-  const { s, next } = await interruptedByLoss("protocol_error");
-  await olderBy(next, 15);
+  const { s, next } = await interruptedByLoss("protocol_error", undefined, { nextWaited: 15 });
   const heard = await told({ requirements: true });
   await stallsAt(0);
   assert.equal((await openStall(s)).source_id, next);
@@ -721,8 +724,7 @@ test("a message that waited long before the loss gives the on-call its time firs
 });
 
 test("a Turn that is never read back is told by the loss itself, and the queue behind it is no second notice", async () => {
-  const { s, next } = await interruptedByLoss("protocol_error", undefined, { readBack: "none" });
-  await olderBy(next, 15);
+  const { s } = await interruptedByLoss("protocol_error", undefined, { readBack: "none", nextWaited: 15 });
   await alerts({ childLossMinAgeMs: 0 }).tick();
   const heard = await told({ requirements: true });
   await stallsAt(0); await onCallFor(s, 29);
@@ -734,8 +736,7 @@ test("a Turn that is never read back is told by the loss itself, and the queue b
 });
 
 test("a stuck Session told before the loss was another matter: the loss is still told after the half hour", async () => {
-  const { s, next, blockedSince } = await interruptedByLoss("protocol_error");
-  await olderBy(next, 15);
+  const { s, blockedSince } = await interruptedByLoss("protocol_error", undefined, { nextWaited: 15 });
   await alerts().tick();
   const heard = await told({ requirements: true });
   await stallsAt(0);
