@@ -25,6 +25,12 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --own
 
 对任一开发席位说“有哪些场面”。改动和命令是真的：文件真改、测试真跑、服务真开、提交和推送真做。只有目录在试场里的工作树才动。
 
+## 交付以后的页面
+
+空的试场里没有交付过的任务。`work.mjs <目录> make 金额 "金额不换行" 1` 造一件一分钟后该去用的，再用 `accept`、`redeliver`、`handclose`、`close`、`say` 往下走，`peek` 看它在图上哪儿。用法写在文件开头。被拒就退出码 1，把服务的话印出来。
+
+`shell/` 是看不见窗口的客户端外壳，由 `scripts/ops/try-pr.mjs up … --desktop` 起，不单独用。
+
 ## 真引擎（`--real`）
 
 用真的 Codex 0.170.0 代替假引擎，经本机一个会说 Responses 接口的网关问模型，不需要 ChatGPT 登录。**花的是使用者的模型额度**：一次试用控制在十来轮以内。默认不开，`CI` 里直接拒绝。只支持 macOS。

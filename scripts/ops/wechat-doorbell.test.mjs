@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { acquireLock, configFrom, interfaces, poll, stableId, storage } from './wechat-doorbell.mjs';
 
 const projectId = '00000000-0000-4000-8000-000000000001';
@@ -627,7 +628,7 @@ test('configured doorbell reports a Python failure or malformed status before th
         '        out.write(json.dumps(body["health"]) + "\\n")',
         '    print(json.dumps({"status": "applied", "entityId": body["groupId"]}))',
       ].join('\n'), { mode: 0o700 });
-      const run = (...flags) => spawnSync(process.execPath, [new URL('./wechat-doorbell.mjs', import.meta.url).pathname,
+      const run = (...flags) => spawnSync(process.execPath, [fileURLToPath(new URL('./wechat-doorbell.mjs', import.meta.url)),
         '--config', path('config.json'), ...flags], { encoding: 'utf8', timeout: 5000 });
       assert.equal(run('--once').status, 0);
       writeFileSync(path('fail'), '');
@@ -690,7 +691,7 @@ test('entry point reads a configured Python tool and queues only the generated f
     'print(json.dumps({"inputId":a[a.index("--input")+1],"via":"message","messageState":"queued"}))',
   ].join('\n'), { mode: 0o700 });
   const once = (...flags) => {
-    const result = spawnSync(process.execPath, [new URL('./wechat-doorbell.mjs', import.meta.url).pathname,
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./wechat-doorbell.mjs', import.meta.url)),
       '--config', path('config.json'), '--once', ...flags], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;

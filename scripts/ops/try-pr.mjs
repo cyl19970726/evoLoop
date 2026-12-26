@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 // Opens the version of one pull request on this machine, so that whoever checks it independently can use it in a browser, and puts everything
 // back afterwards. One at a time.
-//   try-pr.mjs up <PR number> --head <40 hex commit>   checks, takes the machine's place for heavy work, worktree, build, stand; prints the address
+//   try-pr.mjs up <PR number> --head <40 hex commit> [--desktop]
+//                                                      checks, takes the machine's place for heavy work, worktree, build, stand; prints the address.
+//                                                      --desktop: also its desktop client, in a window nobody sees, for `seat-browser attach`
 //   try-pr.mjs status                                  what is open, who holds the place, what was left behind
 //   try-pr.mjs down                                    ends what `up` started and deletes what it made
 // Run it from the INSTALLED version, never from the pull request: the pull request must not decide how it is tried. What is tried (the service and
-// its stand, apps/desktop/scripts/stand) does come from the pull request.
+// its stand, apps/desktop/scripts/stand) does come from the pull request; the shell around its client (…/stand/shell) does not.
 //
 // Only pull requests of the configured repository itself: it is public, and code from outside does not run on this machine.
 // Everything `up` makes is written down BEFORE it is made (<workspace>/try-pr.json), so what a killed `up` left is known for its own and cleared by
@@ -23,12 +25,13 @@ import { fileURLToPath } from "node:url";
 import { availableDiskBytes } from "../lib/disk-space.mjs";
 
 const GIB = 1024 ** 3;
-export const LIMITS = { freeToOpen: 10 * GIB, freeToStay: 7 * GIB, openForMs: 2 * 60 * 60_000, openingForMs: 30 * 60_000, answerForMs: 10_000, lookEveryMs: 5_000 };
+export const LIMITS = { freeToOpen: 10 * GIB, freeToStay: 7 * GIB, openForMs: 2 * 60 * 60_000, openingForMs: 30 * 60_000, answerForMs: 10_000, clientForMs: 30_000, lookEveryMs: 5_000 };
 const here = fileURLToPath(import.meta.url), repoRoot = resolve(dirname(here), "../..");
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const gib = bytes => (bytes / GIB).toFixed(1);
 /** Two processes that a clearing does not begin by ending: the one beside an open stand, and the one ending the stand. */
 export const WATCHING = "盯磁盘和时间";
+const CLIENT = "客户端";
 const ENDING_STAND = "收试场";
 
 /** Not opened: nothing was made. `later`: nothing is wrong with the pull request, the place is taken. */
@@ -208,7 +211,7 @@ async function step(run, why, file, args, options = {}) {
   if (problem) throw new Error(`没看成：“${why}”没做成（${problem}）。记录在 ${files(config).log}`);
 }
 
-export async function up({ config, number, head, limits = LIMITS, free = availableDiskBytes, say = console.log, run = {}, watcher = startWatcher }) {
+export async function up({ config, number, head, desktop = false, limits = LIMITS, free = availableDiskBytes, say = console.log, run = {}, watcher = startWatcher }) {
   return alone(config, async () => {
     const { record: recordFile, last } = files(config), before = readJson(recordFile);
     if (before?.state === "open" && watched(before) && Date.now() - Date.parse(before.openedAt) < limits.openForMs)
@@ -224,8 +227,9 @@ export async function up({ config, number, head, limits = LIMITS, free = availab
     git(config, "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main");
     git(config, "fetch", "--no-tags", "--no-write-fetch-head", "origin", `refs/pull/${number}/head`);
     try { git(config, "cat-file", "-e", `${head}^{commit}`); } catch { throw new Refused(`没开：取不到提交 ${head}`); }
-    const other = checkDependencies(config, head, git(config, "merge-base", found.baseRefOid, head).trim(), found.state === "MERGED");
+    const base = git(config, "merge-base", found.baseRefOid, head).trim(), other = checkDependencies(config, head, base, found.state === "MERGED");
     if (other) throw new Refused(other);
+    if (!desktop && git(config, "diff", "--name-only", base, head, "--", "apps/desktop").trim()) throw new Refused("没开：这个 PR 改了桌面端，要加 --desktop 一起开");
     const dir = join(config.workspace, `pr-${number}`);
     if (lstatSync(dir, { throwIfNoEntry: false })) throw new Refused(`没开：${dir} 已经在了，不是我记过的，没动它。先看看是谁的`);
 
@@ -239,11 +243,15 @@ export async function up({ config, number, head, limits = LIMITS, free = availab
       // A clone shares its blocks with the original until something is changed; only macOS has it under this name.
       await step(run, "克隆依赖", "cp", [...(process.platform === "darwin" ? ["-c", "-R"] : ["-R", "--reflink=auto"]), join(config.seed, "node_modules"), join(record.worktree, "node_modules")]);
       await step(run, "打包", "npm", ["run", "build"], { cwd: record.worktree });
+      if (desktop) await step(run, "打包客户端", "npm", ["run", "build", "--workspace", "@evoloop/desktop"], { cwd: record.worktree });
       await step(run, STARTING_STAND, process.execPath, [...standScript, "up", record.stand, "--own"], { cwd: record.worktree });
       const { origin } = readJson(join(record.stand, "stand.json")) ?? {};
       const answers = !!origin && await fetch(`${origin}/health`, { signal: AbortSignal.timeout(limits.answerForMs) }).then(reply => reply.ok, () => false);
       if (run.stopped) throw new Error(run.stopped);
       if (!answers) throw new Error("没看成：试场说起好了，网页地址没有回应");
+      if (desktop) record.client = await startClient(run);
+      // Its last question may have been answered after all.
+      if (run.stopped) throw new Error(run.stopped);
       Object.assign(record, { state: "open", step: null, origin, logins: writeLogins(record), openedAt: new Date().toISOString() });
       // It looks at the disk and the clock from here on. Without it nothing may stay open.
       const watching = watcher(record.id);
@@ -267,6 +275,30 @@ function writeLogins(record) {
     const file = join(record.dir, name); writeFileSync(file, one.token, { mode: 0o600 });
     return [{ who, file }];
   });
+}
+
+/** The pull request's client in the shell of this version. Its data, its keys and its window are its own; only its debugging port, on this machine, says it is there. */
+async function startClient(run) {
+  const { config, record, limits } = run, electron = join(record.worktree, "node_modules/electron"), dir = join(record.dir, "client"), log = join(record.dir, "log"), before = statSync(log).size;
+  record.step = "起客户端";
+  mkdirSync(dir, { mode: 0o700 });
+  const out = openSync(log, "a", 0o600);
+  const child = spawn(join(electron, "dist", readFileSync(join(electron, "path.txt"), "utf8").trim()), [join(repoRoot, "apps/desktop/scripts/stand/shell"), `--user-data-dir=${join(dir, "data")}`, "--use-mock-keychain", "--remote-debugging-port=0"],
+    { cwd: record.worktree, detached: true, stdio: ["ignore", out, out], env: { ...environment(config, record), EVOLOOP_SHELL_APP: join(record.worktree, "apps/desktop/dist/main.cjs"), EVOLOOP_SHELL_DIR: dir } });
+  closeSync(out);
+  let ended = null;
+  child.once("error", error => { ended = error.message; }); child.once("exit", (code, signal) => { ended ??= `退出码 ${code ?? signal}`; });
+  child.unref();
+  const started = child.pid ? startedAt(child.pid) : null;
+  if (started) record.processes.push({ pid: child.pid, started, why: CLIENT });
+  save(config, record);
+  // By the clock, and each question for itself: a window that hangs takes the call and says nothing, and until this is over nobody looks at the disk.
+  for (const until = Date.now() + limits.clientForMs; Date.now() < until && !run.stopped; await wait(100)) {
+    if (ended) throw new Error(`没看成：“起客户端”没做成（${ended}）。记录在 ${files(config).log}`);
+    const port = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(readFileSync(log).subarray(before).toString())?.[1];
+    if (port && await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1_000) }).then(async reply => (await reply.json()).some(one => one.type === "page"), () => false)) return { port: Number(port), dir };
+  }
+  throw new Error(run.stopped ?? `没看成：客户端 ${Math.round(limits.clientForMs / 1000)} 秒没有打开窗口。记录在 ${files(config).log}`);
 }
 
 /** For two hours anybody of this user can read what it was started with, so it is given the way to its tools and its file, and nothing else. */
@@ -374,7 +406,14 @@ export async function watch({ config, id, limits = LIMITS, free = availableDiskB
 export function status({ config, say = console.log, free = availableDiskBytes }) {
   const { record: recordFile, last } = files(config), record = readJson(recordFile), before = readJson(last);
   if (!record) say("没有开着的");
-  else if (record.state === "open") { say(`开着：PR ${record.number}，提交 ${record.head}，${record.openedAt} 开的`); say(`网页 ${record.origin}`); for (const { who, file } of record.logins ?? []) say(`用${who}登录：--token-file ${file}`); if (!watched(record)) say("没人盯着磁盘和时间了，看完马上 down"); }
+  else if (record.state === "open") {
+    say(`开着：PR ${record.number}，提交 ${record.head}，${record.openedAt} 开的`); say(`网页 ${record.origin}`);
+    if (record.client && !record.processes.some(one => one.why === CLIENT && same(one))) say("客户端已经退了，网页还开着。要再看客户端，down 以后重新开");
+    else if (record.client) say(`客户端 seat-browser attach ${record.client.port}（窗口看不见；现在会弹到窗口外面的那几样都记在 ${join(record.client.dir, "outside.log")}）`);
+    say(`试场目录 ${record.stand}`);
+    for (const { who, file } of record.logins ?? []) say(`用${who}登录：--token-file ${file}`);
+    if (!watched(record)) say("没人盯着磁盘和时间了，看完马上 down");
+  }
   else if (record.state === "clearing") say(`PR ${record.number} ${same(readJson(files(config).busy)) ? "正在收" : "收到一半断了，down 一次接着收"}`);
   else if (record.state === "stuck") say(`PR ${record.number} 没收干净：${record.stuck}。目录 ${record.dir} 和重活位都留着，弄好以后再 down 一次`);
   else say(`PR ${record.number} 开到“${record.step}”。${same(readJson(files(config).busy)) ? "正在开" : "开它的那条命令已经不在了，down 一次收掉"}`);
@@ -386,16 +425,16 @@ export function status({ config, say = console.log, free = availableDiskBytes })
 
 const isMain = () => { try { return realpathSync(here) === realpathSync(process.argv[1]); } catch { return false; } };
 if (isMain()) {
-  const [action, ...rest] = process.argv.slice(2), usage = "用法：try-pr.mjs up <PR 号> --head <40 位提交> | status | down";
+  const [action, ...rest] = process.argv.slice(2), usage = "用法：try-pr.mjs up <PR 号> --head <40 位提交> [--desktop] | status | down";
   try {
-    const number = Number(rest[0]), head = rest[1] === "--head" ? rest[2] : undefined;
-    if (!["up", "status", "down", "watch"].includes(action) || action === "up" && (!Number.isSafeInteger(number) || number < 1 || !/^[0-9a-f]{40}$/.test(head ?? "") || rest.length !== 3)) { console.error(usage); process.exit(2); }
+    const number = Number(rest[0]), head = rest[1] === "--head" ? rest[2] : undefined, desktop = rest[3] === "--desktop";
+    if (!["up", "status", "down", "watch"].includes(action) || action === "up" && (!Number.isSafeInteger(number) || number < 1 || !/^[0-9a-f]{40}$/.test(head ?? "") || rest.length !== (desktop ? 4 : 3))) { console.error(usage); process.exit(2); }
     const config = loadConfig(process.env.EVOLOOP_TRY_PR_CONFIG);
     if (action === "up") {
       // Asked to stop, it stops the step it is at and clears up like after any other failure.
       const run = {};
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => { run.stopped ??= `没看成：开到一半被叫停（${signal}）`; });
-      await up({ config, number, head, run });
+      await up({ config, number, head, desktop, run });
       status({ config });
     } else if (action === "down") await down({ config });
     else if (action === "watch") await watch({ config, id: rest[0] });

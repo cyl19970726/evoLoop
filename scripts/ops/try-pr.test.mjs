@@ -1,6 +1,6 @@
 // The command is run for real against a small repository of the test's own: real git, npm and processes; `gh`, the build and the stand are made up.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
@@ -20,7 +20,7 @@ const written = file => existsSync(file) ? readFileSync(file, "utf8").split("\n"
 after(async () => { process.env.PATH = path; for (const f of made) endOurs(f.processes()); rmSync(base, { recursive: true, force: true }); });
 const until = async (what, look) => { for (let tries = 0; tries < 200; tries += 1) { if (await look()) return; await wait(50); } assert.fail(`waited too long: ${what}`); };
 
-// In the build and the stand below: writes a process down, in the given files, with when it started.
+// In the build, the stand and the client below: writes a process down, in the given files, with when it started.
 const NOTE = `import { startedAt } from ${JSON.stringify(new URL("./try-pr.mjs", import.meta.url).href)};
 const note = (pid, ...files) => { const line = JSON.stringify({ pid, started: startedAt(pid) }) + "\\n"; for (const file of files) appendFileSync(file, line); };`;
 const BUILD = `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -53,16 +53,26 @@ if (mode === "stays") { console.error("数据库没停下（进程 1）"); proce
 for (const { pid, started } of readFileSync(root + "/own", "utf8").split("\\n").filter(Boolean).map(line => JSON.parse(line))) if (started && startedAt(pid) === started) try { process.kill(pid, "SIGKILL"); } catch {}
 rmSync(root, { recursive: true, force: true });`;
 
+/** Stands in for Electron: it says where it listens, as Chromium does, and answers with its window. */
+const CLIENT = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"; import { createServer } from "node:http";
+${NOTE}
+const control = readFileSync("control", "utf8"), mode = existsSync(control + "/client") ? readFileSync(control + "/client", "utf8") : "";
+note(process.pid, control + "/processes"); writeFileSync(control + "/client.json", JSON.stringify({ args: process.argv.slice(2), env: process.env }));
+if (mode === "fail") { console.error("no window"); process.exit(3); }
+const server = createServer((request, response) => mode === "mute" || (writeFileSync(control + "/asked", ""), setTimeout(() => response.end(JSON.stringify([{ type: "page", url: "evoloop-desktop://app/" }])), mode === "late" ? 700 : 0))).listen(0, "127.0.0.1", () => console.error("DevTools listening on ws://127.0.0.1:" + server.address().port + "/devtools/browser/one"));`;
+
 /** A repository with PR 1, its clone, a seed with dependencies, a workspace and a lock nobody holds. */
 function fixture() {
   const root = mkdtempSync(join(base, "f")), at = name => join(root, name), git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  for (const dir of ["w", "control", "bin", "seed/node_modules/tsx", "src/apps/desktop/scripts/stand"]) mkdirSync(at(dir), { recursive: true });
+  for (const dir of ["w", "control", "bin", "seed/node_modules/tsx", "seed/node_modules/electron/dist", "src/apps/desktop/scripts/stand"]) mkdirSync(at(dir), { recursive: true });
   const lock = version => JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "apps/one": {}, "node_modules/one": { link: true, resolved: "apps/one" }, "node_modules/tsx": { version }, "node_modules/for-another-system": { version: "1.0.0", optional: true, os: [`!${process.platform}`] } } });
   const install = version => { mkdirSync(at("seed/node_modules/tsx"), { recursive: true }); writeFileSync(at("seed/node_modules/tsx/package.json"), JSON.stringify({ name: "tsx", version, type: "module", exports: "./index.js" })); };
   writeFileSync(at("seed/node_modules/tsx/index.js"), ""); install("1.0.0"); symlinkSync("../apps/one", at("seed/node_modules/one"));
+  writeFileSync(at("seed/node_modules/electron/path.txt"), "run"); writeFileSync(at("seed/node_modules/electron/dist/client.mjs"), CLIENT); writeFileSync(at("seed/node_modules/electron/dist/run"), `#!/bin/sh\nexec node "$(dirname "$0")/client.mjs" "$@"\n`, { mode: 0o755 });
   const src = at("src"), write = (name, text) => writeFileSync(join(src, name), text);
   git(src, "init", "-q", "-b", "main");
-  write("package.json", JSON.stringify({ name: "tried", private: true, scripts: { build: "node build.mjs" } })); write("build.mjs", BUILD); write("control", at("control")); write("package-lock.json", lock("1.0.0"));
+  write("package.json", JSON.stringify({ name: "tried", private: true, workspaces: ["apps/desktop"], scripts: { build: "node build.mjs" } }));
+  write("apps/desktop/package.json", JSON.stringify({ name: "@evoloop/desktop", version: "0.0.0", scripts: { build: "node build.mjs" } })); write("apps/desktop/build.mjs", `import { existsSync, mkdirSync, writeFileSync } from "node:fs"; if (existsSync("broken")) process.exit(1); mkdirSync("dist", { recursive: true }); writeFileSync("dist/main.cjs", "");`); write("build.mjs", BUILD); write("control", at("control")); write("package-lock.json", lock("1.0.0"));
   write("apps/desktop/scripts/stand/stand.ts", STAND);
   const commit = message => { git(src, "add", "-A"); git(src, "commit", "-q", "-m", message); return git(src, "rev-parse", "HEAD"); };
   const start = commit("main");
@@ -159,6 +169,56 @@ test("opened, used and put back: the commit that was asked for, no token anywher
   await assert.rejects(f.up(), error => error.later && /已经开着 PR 1/.test(error.message));
   await f.down(); assert.match(f.said.at(-1), /收好了.*重活位放开了/); await nothingLeft(f); await f.down(); assert.match(f.said.at(-1), /没有开着的/);
   const kept = readFileSync(f.at("w/try-pr-last.log"), "utf8"); assert.match(kept, /said by mistake/); assert.doesNotMatch([kept, said, JSON.stringify(record), readFileSync(f.at("w/try-pr-last.json"), "utf8"), ...f.said].join("\n"), /secret-token/);
+});
+
+test("with its desktop client: in this version's shell, with data of its own, ended with the rest; one that changes the client is not opened without it", async () => {
+  const f = fixture(); f.git(f.src, "checkout", "-q", "pr"); f.write("apps/desktop/changed", "x"); f.head = f.commit("the client"); f.git(f.src, "update-ref", "refs/pull/1/head", f.head); f.answer();
+  await assert.rejects(f.up(), /改了桌面端，要加 --desktop/); await nothingLeft(f);
+  process.env.GH_TOKEN = "a-login-of-this-machine"; try { await f.up({ desktop: true }); } finally { delete process.env.GH_TOKEN; }
+  const { client, dir, worktree } = f.record(), { args, env } = JSON.parse(readFileSync(f.at("control/client.json"), "utf8"));
+  assert.deepEqual(args, [fileURLToPath(new URL("../../apps/desktop/scripts/stand/shell", import.meta.url)), `--user-data-dir=${join(dir, "client/data")}`, "--use-mock-keychain", "--remote-debugging-port=0"]);
+  assert.equal(env.EVOLOOP_SHELL_APP, join(worktree, "apps/desktop/dist/main.cjs")); assert.ok(existsSync(env.EVOLOOP_SHELL_APP)); assert.equal(env.EVOLOOP_SHELL_DIR, client.dir); assert.equal(env.GH_TOKEN, undefined);
+  assert.match(f.status(), new RegExp(`客户端 seat-browser attach ${client.port}（`)); await f.down(); await nothingLeft(f);
+  const plain = fixture(); await plain.up(); assert.equal(plain.record().client, undefined); assert.ok(!existsSync(join(plain.record().worktree, "apps/desktop/dist")), "not built for nothing"); assert.doesNotMatch(plain.status(), /客户端/); await plain.down(); await nothingLeft(plain);
+  const broken = fixture(); broken.git(broken.src, "checkout", "-q", "pr"); broken.write("apps/desktop/broken", ""); broken.head = broken.commit("breaks"); broken.git(broken.src, "update-ref", "refs/pull/1/head", broken.head); broken.answer();
+  await assert.rejects(broken.up({ desktop: true }), /“打包客户端”没做成/); await nothingLeft(broken);
+  const shut = fixture(); shut.mode("client", "fail"); await assert.rejects(shut.up({ desktop: true }), /“起客户端”没做成（退出码 3）/); await nothingLeft(shut);
+  assert.match(readFileSync(shut.at("w/try-pr-last.log"), "utf8"), /no window/);
+  // Its window hangs: the port takes the call and says nothing. Neither that nor being asked to stop meanwhile holds the place.
+  const mute = fixture(); mute.mode("client", "mute"); let began = Date.now(); await assert.rejects(mute.up({ desktop: true, limits: { ...LIMITS, clientForMs: 1000 } }), /没看成：客户端.*没有打开窗口/); assert.ok(Date.now() - began < 20_000); await nothingLeft(mute);
+  const late = fixture(), run = {}; late.mode("client", "mute"); const opening = late.up({ desktop: true, run }); void until("the client is up", () => existsSync(late.at("control/client.json"))).then(() => { run.stopped = "没看成：开到一半被叫停"; began = Date.now(); });
+  await assert.rejects(opening, /被叫停/); assert.ok(Date.now() - began < 15_000); await nothingLeft(late);
+  // Asked to stop while it answers after all: it is not left open.
+  const last = fixture(), stopping = {}; last.mode("client", "late"); void until("the client is asked", () => existsSync(last.at("control/asked"))).then(() => { stopping.stopped = "没看成：开到一半被叫停"; });
+  await assert.rejects(last.up({ desktop: true, run: stopping }), /被叫停/); await nothingLeft(last);
+  // It went by itself while the rest is open.
+  const gone = fixture(); await gone.up({ desktop: true }); assert.doesNotMatch(gone.status(), /退了/); const own = gone.record().processes.find(one => one.why === "客户端").pid; process.kill(own, "SIGKILL"); await until("the client is gone", () => !alive(own));
+  assert.match(gone.status(), /客户端已经退了/); assert.doesNotMatch(gone.status(), /attach/); await gone.down(); await nothingLeft(gone);
+});
+
+test("in the shell nobody agrees to anything or is disturbed, and a client whose data is not this trial's own is ended", () => {
+  const dir = mkdtempSync("/tmp/tp-"), at = name => join(dir, name), shell = fileURLToPath(new URL("../../apps/desktop/scripts/stand/shell/main.cjs", import.meta.url));
+  try {
+    writeFileSync(at("electron.cjs"), `const paths = {}, app = { requestSingleInstanceLock() { console.log("asked for the lock in " + paths.userData); return true; }, setActivationPolicy() {}, dock: {}, focus() { throw new Error("focus"); }, setPath: (name, to) => { paths[name] = to; }, getPath: name => paths[name] };
+      const outside = () => { throw new Error("left the window"); }; class Notification { constructor(said) { Object.assign(this, said); } show() { outside(); } } class BrowserWindow { static getAllWindows() { return []; } focus() { outside(); } }
+      const electron = { app, BrowserWindow, Notification, shell: { openExternal: outside }, dialog: { showMessageBox: outside, showMessageBoxSync: outside, showErrorBox: outside, showOpenDialog: outside, showSaveDialog: outside } };
+      const module_ = require("node:module"), load = module_._load; module_._load = (name, ...rest) => name === "electron" ? electron : load(name, ...rest);`);
+    const run = (name, code) => { writeFileSync(at(name), code); return spawnSync(process.execPath, ["-r", at("electron.cjs"), shell], { env: { PATH: process.env.PATH, EVOLOOP_SHELL_APP: at(name), EVOLOOP_SHELL_DIR: dir }, encoding: "utf8" }); };
+    const asked = run("asks.cjs", `const { app, BrowserWindow, dialog, Notification, shell } = require("electron"); (async () => {
+      const window = new BrowserWindow(); app.focus(); window.focus(); new Notification({ title: "Done", body: "it is" }).show(); await shell.openExternal("https://example.com/"); dialog.showErrorBox("Broken", "badly");
+      console.log(JSON.stringify([await dialog.showMessageBox(window, { message: "Delete?", buttons: ["Delete", "Keep"], cancelId: 1 }), await dialog.showMessageBox({ message: "Delete?", buttons: ["Delete"] }),
+        dialog.showMessageBoxSync({ message: "Quit?", cancelId: 2 }), await dialog.showOpenDialog({}), await dialog.showSaveDialog(window, {})])); })();`);
+    assert.equal(asked.status, 0, asked.stderr);
+    assert.deepEqual(JSON.parse(asked.stdout), [{ response: 1, checkboxChecked: false }, { response: -1, checkboxChecked: false }, 2, { canceled: true, filePaths: [] }, { canceled: true, filePath: "" }]);
+    const said = readFileSync(at("outside.log"), "utf8"); for (const one of ["notification Done: it is", "open outside https://example.com/", "error box Broken: badly", "Delete?", "Quit?"]) assert.ok(said.includes(one), said);
+    // The client asks for the lock of its data directory as it is loaded, and an open client of whoever sits here would answer by coming to the front.
+    for (const name of ["userData", "sessionData"]) for (const to of ["/tmp/somebody-elses", `${dir}/../somebody-elses`]) {
+      const theirs = run("theirs.cjs", `const { app } = require("electron"); app.setPath("${name}", "${to}"); app.requestSingleInstanceLock(); setTimeout(() => console.log("went on"), 20);`);
+      assert.equal(theirs.status, 1); assert.equal(theirs.stdout, "", "gone before it asked for anything"); assert.match(theirs.stderr, /not this trial's/);
+    }
+    const inner = run("inner.cjs", `const { app } = require("electron"), { join } = require("node:path"); app.setPath("userData", join(app.getPath("userData"), "inner")); app.setPath("logs", "/tmp/elsewhere"); app.requestSingleInstanceLock();`);
+    assert.equal(inner.status, 0, inner.stderr); assert.match(inner.stdout, /asked for the lock in .*data\/inner/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a step that fails clears up first: the code, the dependencies, the build, the database, the service, an address that does not answer", async () => {

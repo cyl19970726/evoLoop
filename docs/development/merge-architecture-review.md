@@ -107,7 +107,7 @@ evoloop command run review.json
 
 别的都齐了，只差这一步，才问。每个试过的提交问一次，答案是“可以上线”或“先不改”。
 
-- 改了关卡自己（`bin/merge-gate`、`bin/release`、`scripts/release/`），或者改了手册页（`.agents/skills/method-*`）。这张表写在 `scripts/release/ask-first.mjs`，跟着装好的程序走，PR 改不到正在判它的那一份。没写进表的仓库，一律不自己合。
+- 改了关卡自己（`bin/merge-gate`、`bin/release`、`scripts/release/`，和给它报审核事实的 `apps/coordinator/src/merge-review.ts`），或者改了手册页（`.agents/skills/method-*`）。这张表写在 `scripts/release/ask-first.mjs`，跟着装好的程序走，PR 改不到正在判它的那一份。没写进表的仓库，一律不自己合。
 - 架构审写了放松检查。结论下面别的行提到“放松检查”，也原样拿去问。
 - PR 正文没写“碰钱：没有”“退得回去：能”这两行。要写在看得见的正文里，写在注释或代码块里不算。
 - PR 正文里别的地方提到“碰钱”“退得回去”“退不回去”，又不是上面那两句，就把那一行原样拿去问，写在标题、表格、注释、代码块里都一样。所以正文别处不要写这几个词。
