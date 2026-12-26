@@ -12,13 +12,17 @@ const reason = "使用者在客户端按了停下";
 /** A message in one of these states may still be on its way to a Turn. */
 const coming = new Set<SessionMessageRecord["state"]>(["queued", "processing"]);
 type Listed = Pick<SessionMessageRecord, "id" | "state"> & { processing?: SessionMessageProcessing | null };
+interface Words { message: SessionMessageRecord; processing: SessionMessageProcessing | null }
 
-export interface StopTiming { waitMs?: number; everyMs?: number }
+export interface StopTiming { waitMs?: number; everyMs?: number; againMs?: number }
 /** `turnId`: the Turn asked to stop, null when none could be told. `runId`: a Task's run was stopped, and this is it. */
 export interface Stopped { turnId: string | null; runId?: string }
 
 const ended = () => new ServiceError(409, "TURN_ENDED", "那一轮已经结束了。");
 const notBegun = () => new ServiceError(409, "TURN_NOT_STARTED", "它还没开始，停不了。等一下再按。");
+
+const wordsOf = (api: Api, projectId: string, messageId: string): Promise<Words> => api.read<Words>(projectPath(projectId, `/session-messages/${messageId}`));
+const over = (processing: SessionMessageProcessing): boolean => processing.state !== "running" && processing.state !== "dispatching";
 
 const codeOf = (error: unknown): string | null => error instanceof ServiceError ? error.code : null;
 
@@ -36,9 +40,9 @@ async function stopRun(api: Api, projectId: string, runId: string): Promise<Stop
 /** Asks the Turn that answers these words to stop, by their record as it is at this moment, and says which Turn that is. */
 async function stopWords(api: Api, projectId: string, sessionId: string, messageId: string): Promise<Stopped> {
   for (let moved = 0;;) {
-    const { message, processing } = await api.read<{ message: SessionMessageRecord; processing: SessionMessageProcessing | null }>(projectPath(projectId, `/session-messages/${messageId}`));
+    const { message, processing } = await wordsOf(api, projectId, messageId);
     const turnId = processing?.nativeTurnId;
-    if (processing && processing.state !== "running" && processing.state !== "dispatching") throw ended();
+    if (processing && over(processing)) throw ended();
     if (!turnId) throw notBegun();
     if (processing.interruptOperationId) return { turnId };
     try {
@@ -50,32 +54,62 @@ async function stopWords(api: Api, projectId: string, sessionId: string, message
 }
 
 /**
+ * Goes through the words of a Session, newest first, to the ones being answered (`running`). None are: the ones whose turn is next, which are the
+ * oldest still waiting. Any number may stand before those being answered, waiting, withdrawn or put into this very Turn, so only the end of the
+ * list says there are none.
+ */
+async function lookFor(api: Api, projectId: string, sessionId: string, seen: string | undefined): Promise<{ running: string } | { next: string | null }> {
+  const path = projectPath(projectId, `/session-work/${encodeURIComponent(`owned:${sessionId}`)}/messages?limit=50`);
+  let next: string | null = null, cursor: string | null = null;
+  do {
+    const page: { items: Listed[]; nextCursor?: string | null } = await api.read(cursor ? `${path}&cursor=${encodeURIComponent(cursor)}` : path);
+    for (const { id, state, processing } of page.items) {
+      const turnId = processing?.nativeTurnId, running = processing?.state === "running" && !!turnId;
+      if (seen && turnId && (turnId === seen ? over(processing) : running)) throw ended();
+      if (running) return { running: id };
+      if (coming.has(state)) next = id;
+    }
+    cursor = page.nextCursor ?? null;
+  } while (cursor);
+  return { next };
+}
+
+/**
  * `turnId`: the Turn asked to stop; null when nothing was being answered. Throws when it could not be asked. `seen` is the Turn the person was
  * looking at: another one that has begun since is not stopped in its place.
  */
-export async function stopTurn(api: Api, projectId: string, sessionId: string, runId: string | undefined, seen?: string, { waitMs = 15_000, everyMs = 200 }: StopTiming = {}): Promise<Stopped> {
+export async function stopTurn(api: Api, projectId: string, sessionId: string, runId: string | undefined, seen?: string, { waitMs = 15_000, everyMs = 200, againMs = 2000 }: StopTiming = {}): Promise<Stopped> {
   if (runId) return stopRun(api, projectId, runId);
   const until = Date.now() + waitMs;
-  for (;;) {
-    const { items } = await api.read<{ items: Listed[] }>(projectPath(projectId, `/session-work/${encodeURIComponent(`owned:${sessionId}`)}/messages?limit=20`));
-    const its = seen && items.find(item => item.processing?.nativeTurnId === seen)?.processing;
-    if (its && its.state !== "running" && its.state !== "dispatching") throw ended();
-    const running = items.find(item => item.processing?.state === "running" && item.processing.nativeTurnId);
-    if (running) {
-      if (seen && running.processing!.nativeTurnId !== seen) throw ended();
-      return stopWords(api, projectId, sessionId, running.id);
+  for (let next: string | null = null, looked = 0;;) {
+    // Some that wait hold nobody up, and others go past them: so the list is gone through again now and then.
+    if (next === null || Date.now() - looked >= againMs) {
+      looked = Date.now();
+      const found = await lookFor(api, projectId, sessionId, seen);
+      if ("running" in found) return stopWords(api, projectId, sessionId, found.running);
+      if (found.next === null) return { turnId: null };
+      next = found.next;
+    } else {
+      const { message, processing } = await wordsOf(api, projectId, next);
+      // One that nobody knows the end of is not said to have ended.
+      if (processing && over(processing) && processing.state !== "unknown") throw ended();
+      if (processing?.state === "running" && processing.nativeTurnId) {
+        if (seen && processing.nativeTurnId !== seen) throw ended();
+        return stopWords(api, projectId, sessionId, next);
+      }
+      // Withdrawn, or put into another Turn.
+      if (!coming.has(message.state)) { next = null; continue; }
     }
-    if (!items.some(item => coming.has(item.state))) return { turnId: null };
     // Sent a moment ago and no Turn yet: it is stopped as soon as there is one.
     if (Date.now() >= until) throw notBegun();
-    await new Promise(next => setTimeout(next, everyMs));
+    await new Promise(wake => setTimeout(wake, everyMs));
   }
 }
 
 /**
  * Asked from where the conversation is not read (今天): stops what the board says the Session is at now, a Task's run or the words it answers, and
  * nothing that only comes after it. At nothing, nothing is stopped. What began after `since` is not what the person saw: that one is over.
- * The words are taken by their own id: the list of a Session's words is short, and those that wait stand before the one being answered.
+ * The words are taken by their own id, which the board gives: there is nothing to look for.
  */
 export async function stopCurrent(api: Api, projectId: string, sessionId: string, since: string): Promise<Stopped> {
   const board = await api.read<WorkBoardSnapshot>(projectPath(projectId, "/work-board")), current = board.sessions.find(session => session.sessionId === sessionId)?.current;
