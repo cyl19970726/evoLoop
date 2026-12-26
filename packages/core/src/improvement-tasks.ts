@@ -115,6 +115,8 @@ export function agreedText(content: string): string {
   const text = content.replace(/\r\n?/g, "\n").trimEnd(), moves = dateLine(partsOf(text))?.at;
   return text.split("\n").map((line, at) => at === moves ? "" : line).join("\n").trimEnd();
 }
+/** The same with what is accepted: written as a paragraph, it stands beside the text and not in it. */
+export const agreedTo = (task: { content: string; acceptance: string }): string => JSON.stringify([agreedText(task.content), task.acceptance.trim()]);
 
 export type SeatKind = "lead" | "cognition" | "other";
 /** Whose seat it is, by its Role. Null when the Role says neither: it may be the Leader's, so it is never taken for another. */

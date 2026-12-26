@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contentWithAcceptance } from "../src/live-use.js";
 import { assertAfterCloseLine } from "../src/required-lines.js";
-import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
+import { agreedText, agreedTo, improvementGaps, readImprovement, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
 
 const body = (more: Record<string, string | null> = {}) => Object.entries({
   出自哪件真事: "上周三夜班的一次交接。", 什么毛病: "同一个问题被问了两遍。",
@@ -132,6 +132,9 @@ test("what was agreed to is the whole text but the date it goes in, and nothing 
   assert.notEqual(agreedText(body({ 哪天装: "2027-02-03\n### 改哪一样\n哪一类：规矩" })), agreed);
   const table = (row: string) => `${body()}\n\n[//]: # (evoloop:acceptance)\n## 怎样算完成\n\n${row}\n\n[//]: # (/evoloop:acceptance)\n`;
   assert.notEqual(agreedText(table("1. 第一行就是")), agreed, "the acceptance table is part of it"); assert.notEqual(agreedText(table("1. 改成：别的一套")), agreedText(table("1. 第一行就是")));
+  const task = { content: body(), acceptance: "第一行就是已经问过什么" };
+  assert.notEqual(agreedTo({ ...task, acceptance: "随便写一行就行" }), agreedTo(task), "written beside it, it is part of it too");
+  assert.equal(agreedTo({ ...task, content: body({ 哪天装: "2027-02-05" }) }), agreedTo(task));
 });
 
 test("a Role is the Leader's by its template or because the project's notices go to it; one with neither template nor class is not known", () => {

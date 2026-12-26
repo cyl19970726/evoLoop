@@ -389,6 +389,13 @@ test("changed while it waited in the line, it stops there and says so; another d
   assert.equal((await task(changed)).state, "todo");
   await clear(changed);
 
+  const easier = await create();
+  await apply(await queue(easier));
+  await apply(await update(easier, { acceptance: "随便写一行就行" }), night);
+  await pump.tick(); await pump.tick();
+  assert.match((await entryOf(easier)).suspend_reason, /^IMPROVEMENT_NOT_AGREED: .*验收又改过/);
+  await clear(easier);
+
   const later = await create();
   await apply(await queue(later));
   await apply(await update(later, { content: text({ day: day(4) }) }), night);

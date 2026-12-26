@@ -25,7 +25,7 @@ export interface ImprovementChase {
 }
 export interface ImprovementWatch {
   sender: string; owner: string; everyMs: number;
-  ask: { taskId: string; title: string; requestId: string; why: string; content: string }[];
+  ask: { taskId: string; title: string; requestId: string; why: string; content: string; acceptance: string }[];
   /** Requests for a yes that still ask what is to be asked. */
   standing: string[];
   chase: ImprovementChase[];
@@ -72,7 +72,8 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     if (task.state === "in_progress") {
       const { delivery } = item;
       if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), null, delivery.createdAt, delivery); }
-      else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery, held.mark); }
+      // Counted from when it was found bad, so not from another confirmation either: that would tell the same one again at once.
+      else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery); }
       else if (delivery?.now === "handed_in") {
         const consumer = (await reader.getTaskProposal(task.id))?.consumer;
         add(consumer ? named(consumer) : null, "no_checker", delivery.createdAt, delivery);
@@ -86,7 +87,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const lacks = (await improvementLacks(reader, task, change, settings)).length > 0, entry = await reader.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
     const { by, why } = whoAgrees(change, { seats, leaderNames }), byUser = !lacks && by === "user" && entry?.sourceActorId !== settings.owner;
     const answer = byUser ? await userSaid(reader, task, settings, leaders, hash) : null;
-    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content });
+    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance });
     if (answer?.said === "open") watch.standing.push(answer.requestId!);
     // With the user, or turned down by them: nobody else has to move, and the Leader was told what they said.
     if (answer && ["ask", "open", "refused"].includes(answer.said)) continue;

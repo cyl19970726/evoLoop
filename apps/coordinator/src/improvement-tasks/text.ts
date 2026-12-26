@@ -1,7 +1,7 @@
 // What the service says about an 改进任务 that stands still. Who can do what is said first; the command an agent needs stands on its own last line. No
 // "so many days late": the same message may be tried again tomorrow.
 import type { DecisionReaderBrief } from "@evoloop/contracts/decision-requests";
-import { BLOCK_END, BLOCK_START } from "@evoloop/contracts/acceptance-block";
+import { BLOCK_END, BLOCK_HEADING, BLOCK_START, stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import { AGREE, beijing, briefAbout, NOT_NOW, type ImprovementChase, type ImprovementWatch } from "@evoloop/core";
 
 const cut = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
@@ -43,7 +43,7 @@ export function leaderText(projectId: string, chase: ImprovementChase, reached: 
 
 export interface Question { subject: string; question: string; readerBrief: DecisionReaderBrief }
 type Leader = { ready: boolean } | null;
-const passedOn = (leader: Leader): string => leader?.ready ? "你怎么答，会转给统筹去办。" : leader ? "统筹的会话现在没开，你的答复等它开了再转过去。" : "没有登记统筹的会话，你的答复转不过去，要你自己告诉统筹。";
+const passedOn = (leader: Leader): string => leader?.ready ? "你怎么答，会转给统筹去办。" : leader ? "统筹的会话现在没开，你的答复等它开了再转过去。" : "系统送不进统筹的会话，你的答复转不过去，要你自己告诉统筹。";
 /** The page shows the brief first and the whole question under it. */
 const ask = (asks: string, chase: ImprovementChase, facts: string[], more: string[] = []): Question => ({ subject: cut(`${asks}：${chase.title}`, 240), question: cut([...facts, ...more].filter(Boolean).join("\n"), 4000),
   readerBrief: briefAbout(asks, chase.title, facts) });
@@ -57,13 +57,15 @@ export function userQuestion(chase: ImprovementChase, reached: { first: boolean;
 /** It is the user who has to move. */
 export function userFirst(chase: ImprovementChase, leader: Leader): Question {
   if (chase.stage === "look") return ask("到日子该看了", chase, [`${stands(chase)}约的是你看。`, `到${cut(chase.look!.plan.where, 300)}看一眼，再到桌面客户端里这件任务的页面上记“好用”或者“不好用”。`, `看不成，就在这里选一个。${passedOn(leader)}`]);
-  if (chase.handedIn) return ask("改进任务等你核", chase, [`${stands(chase)}约的是你核。`, "到装的地方看一眼：是不是真装上了，和正文写的一不一样。再到桌面客户端里这件任务的页面上，逐处点“看到了”或者“不对”。", `核不了，就在这里选一个。${passedOn(leader)}`]);
-  return ask(chase.stage === "undo" ? "改进任务该撤了" : "改进任务没动", chase, [`${stands(chase)}它在你手上。`, chase.stage === "undo" ? "把装的地方换回原样，再告诉统筹。" : "装好了，就在桌面客户端里这件任务的页面上写清装在哪，按“交结果”。", `做不了，就在这里选一个。${passedOn(leader)}`]);
+  if (chase.handedIn) return ask("改进任务等你核", chase, [`${stands(chase)}约的是你核。`, "到装的地方看一眼：是不是真装上了，和正文写的一不一样。再到桌面客户端里这件任务的页面上，逐处点“看到了”或者“不对”，再按下面的按钮交上去。", `核不了，就在这里选一个。${passedOn(leader)}`]);
+  return ask(chase.stage === "undo" ? "改进任务该撤了" : "改进任务没动", chase, [`${stands(chase)}它在你手上。`, chase.stage === "undo" ? "把装的地方换回原样，再告诉统筹。" : "装好了，就告诉统筹装在哪、什么时候装的，由统筹登记。", `做不了，就在这里选一个。${passedOn(leader)}`]);
 }
 
 /** What is asked before anybody starts. The whole text goes with it, the acceptance table too: that is what they say yes to. */
 export function agreeQuestion(item: ImprovementWatch["ask"][number], leader: Leader): Question {
-  const text = item.content.split("\n").filter(line => ![BLOCK_START, BLOCK_END].includes(line.trim())).join("\n").trim(), room = 3000, asks = "改进任务要你点头";
+  // Written as a paragraph, the acceptance is not in the text: it goes under it, for they say yes to that as well.
+  const whole = stripAcceptanceBlock(item.content) === item.content.trimEnd() ? `${item.content.trimEnd()}\n\n${BLOCK_HEADING}\n\n${item.acceptance.trim()}` : item.content;
+  const text = whole.split("\n").filter(line => ![BLOCK_START, BLOCK_END].includes(line.trim())).join("\n").trim(), room = 3000, asks = "改进任务要你点头";
   const why = `为什么要问你：${cut(item.why, 300)}。`, changes = [...text.matchAll(/^\s*(?:[-*+]\s+)?改成\s*[:：]\s*(\S.*)$/gm)];
   return { subject: cut(`${asks}：${item.title}`, 240), readerBrief: briefAbout(asks, item.title, [changes.length === 1 ? `改成：${changes[0]![1]}` : "", why, `答“${AGREE}”，统筹才能派出去；答“${NOT_NOW}”，就先不动`]),
     question: lines(why, `答“${AGREE}”，统筹才能派出去；一次只试一处，到日子有人回来看，不好就撤。答“${NOT_NOW}”，就先不动。`, !leader?.ready && passedOn(leader),

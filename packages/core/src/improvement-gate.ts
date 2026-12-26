@@ -5,7 +5,7 @@
 import type { ImprovementSettings, Task } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { DecisionRequest } from "@evoloop/contracts/decision-requests";
-import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Improvement, type Seat } from "./improvement-tasks.js";
+import { agreedTo, improvementGaps, readImprovement, seatKind, whoAgrees, type Improvement, type Seat } from "./improvement-tasks.js";
 import { liveUseStore, stripAcceptanceBlock } from "./live-use.js";
 import { wantedParts } from "./task-parts.js";
 
@@ -57,7 +57,7 @@ export async function userSaid(tx: Reader, task: Task, settings: ImprovementSett
   const ours = (request: DecisionRequest) => request.requestedBy === sender && request.requestedFrom === settings.owner && request.taskId === task.id &&
     (request.state === "withdrawn" || request.version === (request.state === "answered" ? 2 : 1));
   for (let turn = 0; turn < 20; turn++) {
-    const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedText(task.content)), turn), request = await store.getDecisionRequest(requestId);
+    const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedTo(task)), turn), request = await store.getDecisionRequest(requestId);
     if (!request) return { said: "ask", requestId, at: null };
     // The text went away and came back, or the id was taken: the next one.
     if (!ours(request) || request.state === "withdrawn" && request.withdrawnReason === MOVED_ON) continue;
@@ -80,8 +80,8 @@ async function givenOutBy(tx: Transaction, task: Task, operationId: string): Pro
   }
   if (entry.source !== "leader") throw new DomainError("IMPROVEMENT_NOT_AGREED", "这件改进任务是系统自动排进队伍的，没有人点过头。先拿出队伍（line.remove），再请统筹或者使用者本人来派。");
   const then = (await tx.listTaskRevisions(task.id)).filter(revision => revision.createdAt <= entry.appendedAt).sort((a, b) => a.version - b.version).at(-1);
-  if (!then || agreedText(then.content) !== agreedText(task.content))
-    throw new DomainError("IMPROVEMENT_NOT_AGREED", "派了以后，这件改进任务的正文又改过，点头的不是现在这一份。先拿出队伍（line.remove），看过再派一次。");
+  if (!then || agreedTo(then) !== agreedTo(task))
+    throw new DomainError("IMPROVEMENT_NOT_AGREED", "派了以后，这件改进任务的正文或者验收又改过，点头的不是现在这一份。先拿出队伍（line.remove），看过再派一次。");
   return { actorId: entry.sourceActorId, fromLine: true };
 }
 

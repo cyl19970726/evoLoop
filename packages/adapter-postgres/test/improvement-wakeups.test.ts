@@ -604,6 +604,28 @@ test("the acceptance is part of what the user says yes to: they see it, another 
   assert.deepEqual(names(await told()), ["user"]);
 });
 
+test("accepted by a paragraph beside the text: the user sees that too, and another one is asked about", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [asked] = await told();
+  assert.match(asked!.text, /## 怎样算完成\n\n装的地方看得到新写法/);
+  await answer(asked!.id, "可以改");
+  const it = await task(taskId);
+  await apply({ type: "task.update", taskId, expectedVersion: it.version, title: it.title, content: it.content, owner: it.owner, reason: "改验收", acceptance: "随便写一行就行" });
+  await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
+  const [again] = await told();
+  assert.equal(again!.to, "user"); assert.match(again!.text, /随便写一行就行/);
+});
+
+test("found bad, and whoever takes it out says only then that they have it: they are not told the same a second time", async () => {
+  const taskId = await create();
+  await apply(await start(taskId)); await assign(taskId, "night"); await handIn(taskId); await check(taskId);
+  pass(9 * DAY); await told(); await conclude(taskId, "bad");
+  pass(DAY); assert.deepEqual(names(await told()), ["night"]);
+  const assignment = (await uow.read(projectId, reader => reader.sessionAssignments!.getTaskSessionAssignment(taskId)))!;
+  await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: (await task(taskId)).version, evidence: "读过了" }, night);
+  assert.deepEqual(await told(), []);
+  pass(DAY); assert.deepEqual(names(await told()), ["lead"], "and it goes on from there");
+});
+
 test("a name that goes on for ever does not keep the user from being asked", async () => {
   const taskId = await create(text({ who: "没有这个人".repeat(120), kind: "规矩" })), [asked] = await told();
   assert.equal((await request(asked!.id)).task_id, taskId); assert.ok(asked!.text.length < 4300);
