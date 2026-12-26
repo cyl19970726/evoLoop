@@ -32,6 +32,8 @@ async function toTab(page: any, name: "任务" | "PR") {
   await page.getByRole("tab", { name }).click();
   return page.getByRole("tabpanel", { name });
 }
+/** What is written under 试: who, and when. */
+const tried = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("listitem").nth(1).innerText();
 const marks = (panel: any) => panel.getByRole("list", { name: "走到哪" }).getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label")));
 
 test("the desktop pages: the 任务 tab of a session's pull request", { skip, timeout: 120_000 }, async t => {
@@ -72,6 +74,10 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await push(page, `resource:task:${taskId}`, read({ ...detail, deliveries: [delivery(1), delivery(2), delivery(3)] }));
     await panel.getByText("前一版：", { exact: false }).first().waitFor({ timeout: 5_000 });
     assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
+    // And the time the one before was tried is not put under the trial of this one.
+    await push(page, "resource:ownSessions", read([session({ work: work("trying"), version: 5 })]));
+    await panel.getByRole("status").filter({ hasText: "在试新的一版" }).waitFor({ timeout: 5_000 });
+    assert.match(await tried(panel), /^试\s+独立体验$/);
   });
 
   await t.test("the steps come from the service as they change; one this client does not know is only explained", async t => {
@@ -135,6 +141,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const first = panel.getByRole("list", { name: "逐条" }).getByRole("listitem").first();
     assert.match(await first.innerText(), /键盘弹出来[\s\S]*正式站上横过来就挡住/);
     assert.deepEqual(await first.getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["看过：完", "看过：没过"]);
+    // Under 试 stands when it was tried, not when it was looked at again once installed.
+    assert.match(await tried(panel), /^试\s+独立体验，16:13$/);
     await panel.getByRole("button", { name: "登录页移动端修复" }).click();
     await page.getByRole("region", { name: "说明和验收" }).waitFor({ timeout: 5_000 });
   });
