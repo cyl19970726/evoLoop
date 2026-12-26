@@ -527,7 +527,7 @@ Task 详情把正文和验收之外的组织事实直接标在当前页：计划
 | --- | --- |
 | 先写目的 | 写任务的 skill 要求第一段写目的；服务不检查 |
 | 任务记方法 | 已实现：`method` 字段，随任务修订保存 |
-| 一类的方法 | 三份，都在试行：`method-prototype-ui`（照原型改界面）、`method-daily-use`（当天独立亲用）、`method-change-software`（改软件，默认交一个 PR） |
+| 一类的方法 | 四份，都在试行：`method-prototype-ui`（照原型改界面）、`method-daily-use`（当天独立亲用）、`method-change-software`（改软件，默认交一个 PR）、`method-improve-one-thing`（改进任务，默认交一份文档；开工前[多一道门](../architecture/contracts.md#改进任务开工前的一道门)，默认关着） |
 | 执行者、验收者同一份方法 | 已实现：派单和验收交接都带同一份的固定版本 |
 | 使用者看头几项 | 已实现：关闭时发“看一眼结果”；要先配置由谁来看 |
 | 教训写回这一类 | 写进了复盘 skill，由人执行；还没有跑过一轮 |

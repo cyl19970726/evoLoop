@@ -1,4 +1,5 @@
 import type { SeatBlock, SeatHoldCode, SeatWaitCode } from "@evoloop/contracts/seats";
+import type { SessionMediaRecord } from "@evoloop/contracts/session-media";
 import type { RecoveryHold } from "@evoloop/contracts/session-messages";
 
 /** What a person sees when their words are kept: plain short sentences, with no codes, interface names or file names. */
@@ -23,6 +24,8 @@ const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
   PROVIDER_HELD: ["模型额度或登录暂停了，会话停着。", "恢复后，话会按先后顺序自动送过去。"],
   TURN_UNSETTLED: ["上一轮中断了，正在核对。", "核对完放行这个会话，话会按先后顺序送过去。"],
   EARLIER_MESSAGE_HELD: ["排在前一句后面，会自己送出。", "前一句一直没送出时，先看它卡在哪。"],
+  MEDIA_NOT_STORED: ["这句话带的图或文件已经不在了，没有送出。", "撤回这句话，重新贴一次再发。"],
+  IMAGE_INPUT_UNSUPPORTED: ["这句话带着图，现在这个会话的引擎看不了图，没有送出。", "撤回这句话，去掉图再发。", "或者给席位换一个看得了图的主会话，话会自动送过去。"],
   RECIPIENT_UNIDENTIFIED: ["还认不出接手的会话用哪个身份收话，话暂时送不进去。", "把同一职责里不用的旧会话关掉，话会自动送过去。", "或者请实例管理员给接手的会话单独配一个身份。"],
 };
 
@@ -30,6 +33,15 @@ export function seatBlock(code: SeatHoldCode): SeatBlock {
   const [reason, ...actions] = BLOCKS[code];
   return { code, reason, actions };
 }
+
+/** What the words carry that cannot go to this Session now, said before anything is handed over; null: nothing. `takesImages` null: not known yet. */
+export function attachmentBlock(carried: SessionMediaRecord[], takesImages: boolean | null): SeatBlock | null {
+  const gone = carried.find(item => item.state !== "stored");
+  if (gone) return { ...seatBlock("MEDIA_NOT_STORED"), reason: `这句话带的「${gone.name}」已经不在了，没有送出。` };
+  return takesImages === false && carried.some(item => item.kind === "image") ? seatBlock("IMAGE_INPUT_UNSUPPORTED") : null;
+}
+/** Kept for what they carry, which no waiting changes: what the sender says after them goes on, as it does in a Session's queue. */
+export const letsOthersPass = (held: { code: SeatHoldCode } | null): boolean => held?.code === "MEDIA_NOT_STORED" || held?.code === "IMAGE_INPUT_UNSUPPORTED";
 
 /**
  * A stopped or recovering Session, in the words that fit why. Changing the main Session is suggested only where it helps: when
@@ -55,6 +67,8 @@ export const WAITING: Record<SeatWaitCode, string> = {
   RECOVERY_IN_PROGRESS: "会话放行后还在恢复中；话已经排队，恢复好就读。",
   TURN_UNSETTLED: "上一轮中断了，正在核对；话已经排队。",
   RATE_LIMITED: "模型服务一时没有容量，会自动再试。话已经排队，轮到时读。",
+  MEDIA_NOT_STORED: "这句话带的图或文件不在了，或者读不出来，没有送。撤回它，重新贴一次再发。",
+  IMAGE_INPUT_UNSUPPORTED: "这句话带着图，这个会话的引擎现在看不了图，没有送。撤回它，去掉图再发。",
 };
 
 export const UNCONFIRMED = { code: "DELIVERY_UNCONFIRMED" as const, reason: "这句插话还没确认对方收到没有。",

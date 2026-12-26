@@ -73,7 +73,7 @@ Task 头说明当前目标和状态；接受任务或改变执行语义（目标
 - `revision_number` 在每份文档内从 1 连续编号，`(project_id, document_id, revision_number)` 唯一，也是修订列表分页的索引。插入前触发器锁住文档行、取已有最大值加 1；调用方显式给出序号会被拒绝（`23514`），所以逐行导入历史时不会悄悄换掉源主机的序号，导入方式须另定。完整的 `pg_dump`/`pg_restore` 不受影响：触发器在 post-data 段、表数据载入之后才创建（已用 `pg_restore --list` 核对顺序）。迁移 069 沿 `previous_revision_id` 链回填，不是单链（分叉、多个根或断链）的文档按 `created_at, revision_id` 编号。发布前的检查与发布后的 `VACUUM` 见[发布新版本](deployment.md#2-发布新版本)。
 - 缺失资源后补或原件修改要形成新修订；相同原件重新可达只追加观察，不改正文和 hash。历史下载也受当前权限约束。
 
-文档的用途 `kind` 可空，取值 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`；状态 `status` 是 `draft`、`published`、`archived`。`issue`、`report`、`organization_review`、`brief` 可以记下产生它的 Task 修订和 Run（`origin_*`，Task 两列要么都有要么都空）。迁移 119 只把标题恰为“每日简报 ＋日期”的 `report` 改成 `brief`，版本不变。
+文档的用途 `kind` 可空，取值 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`；状态 `status` 是 `draft`、`published`、`archived`。`issue`、`report`、`organization_review`、`brief` 可以记下产生它的 Task 修订和 Run（`origin_*`，Task 两列要么都有要么都空）。迁移 119 只把标题恰为“每日简报 ＋日期”的 `report` 改成 `brief`，版本不变。`report_day` 是哪一天的日报，可空，只有 `report` 能写（迁移 218）。
 
 ### 关系：导航链接和固定依据分开
 
@@ -125,7 +125,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `decision_request_delivery` | 170 | 答复或到期后送回发起会话的记录：每条请求一行，固定消息编号和操作编号，状态 `pending`/`posted`/`blocked`/`skipped`、目标会话、是否送到原会话、原因、尝试次数、投递时间。“会话已读”不存这里，取自该消息的处理记录 |
 | `business_domain` / `_revision` | 026 | 业务领域及负责的 Role、路由理由和授权证据；`task.domain_id` 指向它，旧 Task 为空 |
 | `discussion` / `discussion_event` | 011、028 | 讨论（`allocation`、`direction`）及其事件（`prepared`、`handoff`、`decision`、`action`）；任务协作沿用这套日志并加 `collaboration_*` 列，正文仍在 DocumentRevision |
-| `process_document` | 001、012、017、119 | 见上 |
+| `process_document` | 001、012、017、119、218 | 见上 |
 | `document_revision` | 001、005、045、069 | 见上；`organization_review`（jsonb）是组织复核文档的结构化内容 |
 | `document_decision` | 001 | 文档修订的批准决定，不可变 |
 | `document_blob_ref` | 005 | 修订的主文件（`main`）或资源（`asset`，带相对路径）登记：内容 SHA-256、大小（不超过 16 MiB）、媒体类型；每个修订一个主文件，资源路径在修订内唯一；不可变 |
@@ -253,7 +253,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `turn_diffs` / `turn_diff_files` | 173 | 每个 Turn 自己的改动：文件数、增删行数、是否截断与完成；每个文件一行（路径、改动类型、增删行数、补丁，补丁过大时为空并标注） |
 | `published_pages` | 173 | Agent 发布的页面：标题、内容高度、HTML 正文（≤ 512 KB；撤回或过期后清空）、发布者、过期时间（默认 7 天）、撤回时间与撤回者 |
 | `published_page_links` | 173 | 打开页面的链接：只存令牌的哈希，种类（发布者的 / 登录读者按需生成的 15 分钟短链接）与过期时间；页面撤回时全部删除 |
-| `direct_input_attachment` | 173 | 即时输入预留时所带的附件编号；同一输入编号带不同附件重试时据此判冲突 |
+| `direct_input_attachment` | 173 | 一句话所带的附件编号：即时输入、排队的消息、留在席位名下的话，都按这句话当时的编号记；同一编号带不同附件重试时据此判冲突 |
 | `pull_request_status` | 174 | 项目里某个 PR 最近一次读到的快照与读取时间、最近一次失败原因；只是缓存，不是合并依据 |
 
 ## 5. Hub 的数据库

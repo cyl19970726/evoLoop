@@ -44,7 +44,7 @@
   - **旧链接**：文档正文、交付登记、消息里保存的 `#/p/…` 链接继续可用。打开带 `#/…` 的地址（书签、粘贴、Agent 只读浏览器）时先换成对应路径；渲染保存的链接时用 `appPath()` 改写为路径。合同和数据库里的保存格式不变。团队页的旧地址 `/runtime?view=roles|discussions` 与 `/runtime?session={含冒号的键}` 由 `shared/routes.ts` 的 `legacyTeamAddress` 改写到 `/roles`、`/discussions`、`/sessions`；`/runtime?session={UUID}` 就是“运行与接入”里选中该受管智能体的地址。
   - **站内跳转**：`shared/navigation.ts` 是唯一入口：`navigate()`、`currentPath()`、`onNavigate()`；只改地址栏、不通知页面的视图状态（筛选、展开项）用 `replaceQuietly()`。站内 `<a href="/p/…">` 的点击统一转成历史导航，不整页刷新，所以内存里的登录不丢；带修饰键、新标签页、下载和外站链接不拦。
   - **离开项目**：有未提交草稿时先确认，前进后退同样拦截。
-  - **拆包**：每个页面是单独的 chunk，首屏只带登录门与共用代码，外壳（`app/shell/`）登录后再加载。首屏 JS 预算以 `apps/workbench/bundle-budget.json` 为准（现为 gzip 170 KB；拆包前单包 392 KB，历次调整写在该文件的 `note` 里），由 `bundle-budget.test.ts` 对构建产物检查。往首屏加代码前先检查能否按需加载。实测首屏体积确实增加时才提高预算，在同一改动里说明原因，预算最多比实测体积高 2 KB（2048 字节）。
+  - **拆包**：每个页面是单独的 chunk，首屏只带登录门与共用代码，外壳（`app/shell/`）登录后再加载。首屏 JS 预算以 `apps/workbench/bundle-budget.json` 为准（现为 gzip 136.5 KB；拆包前单包 392 KB，历次调整写在该文件的 `note` 里），由 `bundle-budget.test.ts` 对构建产物检查。往首屏加代码前先检查能否按需加载。命令的校验（`commandSchema`）不在首屏：它跟外壳一起取（登录页画出来就开始取），`app/recoveryIntent.ts` 用到时再引，取不下来那条命令就不发；首屏的模块不直接引 `@evoloop/contracts` 根上的值，只引类型。实测首屏体积确实增加时才提高预算，在同一改动里说明原因，预算最多比实测体积高 2 KB（2048 字节）。
   - **旧标签页与分块取不到**：发布后旧的 chunk 文件会消失，令牌只在页面内存里所以旧标签页会一直开着，打开没访问过的页面就取不到分块。页面边界（`app/PageBoundary.tsx`）认出这类错误（`app/chunkLoad.tsx` 的 `isChunkLoadError`），单独显示“工作台已经更新到新版本，这一页需要刷新后才能打开。刷新后需要重新输入访问令牌。”，带“刷新页面”和“重试”，原始错误放在可展开的详情里；**不自动刷新**（会丢令牌）。React.lazy 会记住第一次失败，所以页面分块经 `lazyChunk` 加载：点“重试”或再次进入该页面时先 `resetChunks()`，下一次渲染重新请求分块，只有再次失败才显示该状态。测试：`chunk-load.test.ts`、`chunk-load-failure-browser.test.ts`（1440 与 390 宽）。
   - **服务**：coordinator 对 `/p/*` 和 `/ui` 返回 `index.html`，`/api` 与静态资源不受影响；Vite 开发服务默认同样回退。页面声明 `/favicon.svg`；Safari 还会探测 `/favicon.ico`、`/apple-touch-icon.png` 和 `/apple-touch-icon-precomposed.png`，这三条统一重定向到同一图标，避免每个页面留下三个静默 404。
 - **原目标**：页面改为路由组件（布局路由承载外壳），筛选与排序用路由的 search 校验写进地址栏。以后要服务端渲染，可在同一套路由上换 TanStack Start。
@@ -125,7 +125,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 | --- | --- | --- |
 | 样式 | 已达成（#229 PR10）：旧的全局 CSS、领域 CSS、旧变量名和 `data-legacy` 区域都已删除。工作台只有样式入口 `main.css`，依次引入 token、Tailwind 主题与工具类、tw-animate-css 和 `@evoloop/ui/base.css`，不写规则；页面全部用工具类引用 token。`base.css` 在 `base` 层给整页做基础重置并设元素默认值（字体与行高、文字颜色、背景、等宽数字、焦点框、选中底色、减少动效），任何工具类都能覆盖它。`data-ui` 已不影响样式，现有标记留作“用组件库绘制”的标识，少数测试和选择器靠它定位，新页面不必再加。`style-budget.test.ts` 检查颜色字面量只在 `tokens.css`、工作台不写 CSS 规则、源码没有 `data-legacy` | Tailwind v4 + shadcn/ui（DEC-036），token 只在 `@evoloop/ui` 定义，见[设计基础](foundations.md) |
 | 动效 | 无统一做法 | Radix `data-state` + tw-animate-css；列表与布局用 Motion（`motion` 包）；尊重 `prefers-reduced-motion` |
-| 构建 | 已达成（#229 PR4a、PR5）：按路由拆包，每页一个 chunk；首屏只有登录门，外壳登录后加载；Markdown、Mermaid 与组件样例页按需加载。首屏 JS 预算以 `bundle-budget.json` 为准（gzip 170 KB），见上文“拆包” | 保持在预算内；提高预算要在同一改动里写明理由 |
+| 构建 | 已达成（#229 PR4a、PR5）：按路由拆包，每页一个 chunk；首屏只有登录门，外壳登录后加载；Markdown、Mermaid 与组件样例页按需加载。首屏 JS 预算以 `bundle-budget.json` 为准（gzip 136.5 KB），见上文“拆包” | 保持在预算内；提高预算要在同一改动里写明理由 |
 
 第三方组件来源与许可证记在 `apps/workbench/THIRD_PARTY.md`。
 
