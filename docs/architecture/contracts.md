@@ -120,6 +120,7 @@
 | `document.adopt` | `document` | 是 |
 | `document.archive` | `document` | 是 |
 | `document.publish` | `document` | 是 |
+| `document.reportDay.set` | `document` | 是 |
 | `document.restore` | `document` | 是 |
 | `runtime.handoff.record` | `session` | 否 |
 | `session.input.reply` | `session` | 否 |
@@ -833,7 +834,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 命令或查询 | 合同 |
 | --- | --- |
-| `flow.configure` | 管理决定权。按 `name` 和 `expectedVersion` 追加一版；`spec: null` 退役这个名字，历史保留。写入时核对当前团队版本里每个成员名都存在且绑定了 Session，并记下所核的团队版本；再核对没有别的现行 Flow 认领同一种任务。拒绝码 `FLOW_MEMBER_INVALID`、`FLOW_KIND_CLAIMED`、`VERSION_CONFLICT`、`FLOW_NOT_FOUND`。它照常经 `POST /api/commands` 提交，但和 `team.configure` 一样不在共享的 `commandSchema` 里：工作台首屏用那份合同核对每条命令，而工作台不写团队也不写 Flow。服务、协调器和 CLI 按 `type` 改用 `manifestCommandSchema`（`@evoloop/contracts/manifests`） |
+| `flow.configure` | 管理决定权。按 `name` 和 `expectedVersion` 追加一版；`spec: null` 退役这个名字，历史保留。写入时核对当前团队版本里每个成员名都存在且绑定了 Session，并记下所核的团队版本；再核对没有别的现行 Flow 认领同一种任务。拒绝码 `FLOW_MEMBER_INVALID`、`FLOW_KIND_CLAIMED`、`VERSION_CONFLICT`、`FLOW_NOT_FOUND`。它照常经 `POST /api/commands` 提交，但和 `team.configure` 一样不在共享的 `commandSchema` 里：工作台用那份合同核对自己发的每条命令，而工作台不写团队也不写 Flow。服务、协调器和 CLI 按 `type` 改用 `manifestCommandSchema`（`@evoloop/contracts/manifests`） |
 | 项目下的 `GET /flows` | 每个名字的最新一版，退役的 `spec` 为 `null` |
 
 存储是只追加的 `flow_revision`（迁移 160），视图 `flow_current` 取每个名字的最新一版。
