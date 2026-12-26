@@ -152,8 +152,10 @@ export function teamHasPlanned(current: Team | null, planned: Team, name: string
     if (c.to !== name && !c.from.includes(name)) return true;
     return (current.channels ?? []).some(k => !("between" in k) && k.to === c.to && k.steer === c.steer && k.start === c.start && c.from.every(f => k.from.includes(f)));
   });
-  // In a squad, whichever: one renamed since, or another it was moved to, is how the team wants it and not a step left undone.
-  const squadsDone = !(planned.squads ?? []).some(s => s.members.includes(name)) || (current.squads ?? []).some(s => squadPeople(s).includes(name));
+  // In a squad, whichever: one renamed since, or another it was moved to, is how the team wants it and not a step left undone. Nor is a squad
+  // dissolved since; it is left out only while someone it was put with is in a squad.
+  const inSquad = (names: string[]) => (current.squads ?? []).some(s => squadPeople(s).some(n => names.includes(n)));
+  const squadsDone = inSquad([name]) || !(planned.squads ?? []).some(s => s.members.includes(name) && inSquad(squadPeople(s).filter(n => n !== name)));
   return routesDone && channelsDone && squadsDone;
 }
 

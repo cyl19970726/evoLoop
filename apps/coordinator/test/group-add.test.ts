@@ -69,6 +69,10 @@ test("the new assistant joins the template's squad, and the plan says what the s
   assert.equal(teamHasPlanned({ ...planned, squads: spec.squads }, planned, added.name, added.sessionId!), false);
   // Renamed or moved since: the team's own choice, and nothing left to do.
   assert.equal(teamHasPlanned({ ...planned, squads: [{ name: "assistants", members: [added.name] }] }, planned, added.name, added.sessionId!), true);
+  // The squad was dissolved since: there is none to put it in. Renamed without it, it is still left out.
+  for (const squads of [undefined, [{ name: "others", members: ["desk"] }]])
+    assert.equal(teamHasPlanned({ ...planned, squads }, planned, added.name, added.sessionId!), true);
+  assert.equal(teamHasPlanned({ ...planned, squads: [{ name: "assistants", members: ["group-a"] }] }, planned, added.name, added.sessionId!), false);
   assert.equal(workOutPlan(input(), facts).team!.lines.length, 3, "a team without squads is told what it always was");
 });
 
