@@ -125,7 +125,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `decision_request_delivery` | 170 | 答复或到期后送回发起会话的记录：每条请求一行，固定消息编号和操作编号，状态 `pending`/`posted`/`blocked`/`skipped`、目标会话、是否送到原会话、原因、尝试次数、投递时间。“会话已读”不存这里，取自该消息的处理记录 |
 | `business_domain` / `_revision` | 026 | 业务领域及负责的 Role、路由理由和授权证据；`task.domain_id` 指向它，旧 Task 为空 |
 | `discussion` / `discussion_event` | 011、028 | 讨论（`allocation`、`direction`）及其事件（`prepared`、`handoff`、`decision`、`action`）；任务协作沿用这套日志并加 `collaboration_*` 列，正文仍在 DocumentRevision |
-| `process_document` | 001、012、017、119 | 见上 |
+| `process_document` | 001、012、017、119、218 | 见上 |
 | `document_revision` | 001、005、045、069 | 见上；`organization_review`（jsonb）是组织复核文档的结构化内容 |
 | `document_decision` | 001 | 文档修订的批准决定，不可变 |
 | `document_blob_ref` | 005 | 修订的主文件（`main`）或资源（`asset`，带相对路径）登记：内容 SHA-256、大小（不超过 16 MiB）、媒体类型；每个修订一个主文件，资源路径在修订内唯一；不可变 |

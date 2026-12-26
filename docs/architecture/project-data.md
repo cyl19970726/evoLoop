@@ -146,6 +146,8 @@ Run 结束、交付、实际使用、验收关闭是四件事，各有记录：`
 
 **简报** 是类型 `brief` 的 Document；标题为“每日简报 日期”的旧 report 已归入这一类型，版本不变。文档列表按当前修订时间倒序，用（时间，编号）游标分页，标题搜索和类型筛选都在服务端。“交付报告”（`delivery_report`）不是存储类型，而是被某项任务的交付当作产物的 report；“其他报告”（`other_report`）是类型为 report 且不在其中的文档。
 
+**日报** 还是 report，多记一格是哪一天的（`report_day`，读出来是 `reportDay`，`YYYY-MM-DD`；没写的没有这一格）。写了的列在 `daily_report`：按那一天从新到旧，同一天的几份都列，交付过的也在；`delivery_report` 和 `other_report` 里不再列它。`document.create` 可以带 `reportDay`，只收 report。已有的 report 用 `document.reportDay.set` 补上、改掉或去掉（`null`），要文档的决定权和理由；只递增文档版本，不产生新修订，正文和交付都不动。交付报告必写的那一行，日报照样要有。不从标题猜：标题里带“日报”的多半是讲日报的记录，旧文档升级后这一格都是空的。
+
 **组织复盘** 是类型 `organization_review` 的 Document，每轮一份。`document_revision.organization_review` 只保存观察起止、时区和可选的上一轮固定文档引用，随修订不可变。正文、HTML 和资源仍走普通原件合同，不把结论、团队图或改进方案拆成固定数据结构，也不在正文里注入机器分类标记。按类型查询的列表返回当前修订元数据；同一 `document_id` 能从文档库和组织复盘列表进入同一个阅读器。
 
 - 新一轮新建文档；同轮勘误保留旧修订和理由。早期的 report 可以在有据修订时归为组织复盘，保留同一 ID 和历史。

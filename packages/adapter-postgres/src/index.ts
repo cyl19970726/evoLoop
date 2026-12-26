@@ -74,7 +74,7 @@ type Row = QueryResultRow;
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const rowProject = (r: Row): Project => ({ id: r.project_id, title: r.title, createdAt: iso(r.created_at) });
 const rowDocument = (r: Row): Document => ({ projectId: r.project_id, id: r.document_id, title: r.title, version: r.version, currentRevisionId: r.current_revision_id, adoptedRevisionId: r.adopted_revision_id, kind: r.kind, status: r.status, primaryTaskId: r.primary_task_id ?? null,
-  ...(r.organization_review ? { organizationReview: r.organization_review } : {}),
+  ...(r.organization_review ? { organizationReview: r.organization_review } : {}), ...(r.report_day ? { reportDay: r.report_day_text } : {}),
   ...(r.kind === "organization_review" && r.document_created_at ? { createdAt: iso(r.document_created_at), updatedAt: iso(r.document_updated_at) } : {}),
   origin: r.origin_task_id ? { taskId: r.origin_task_id, taskRevisionId: r.origin_task_revision_id, runId: r.origin_run_id ?? null } : null });
 const rowDocumentRevisionFields = (r: Row): Omit<DocumentRevision, "body"> => ({ projectId: r.project_id, documentId: r.document_id, id: r.revision_id,
@@ -106,20 +106,22 @@ function decodeDocumentRevisionCursor(value: string, projectId: string, document
     throw new DomainError("INVALID_CURSOR", "文档修订游标无效或不属于这份文档；请从第一页重新读取");
   }
 }
-interface DocumentListCursor { v: 1; t: string; id: string }
+/** `d`: the day of a daily report, in the list of those alone. */
+interface DocumentListCursor { v: 1; t: string; id: string; d?: string }
 const encodeDocumentListCursor = (value: DocumentListCursor): string => Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
-function decodeDocumentListCursor(value: string): DocumentListCursor {
+function decodeDocumentListCursor(value: string, daily: boolean): DocumentListCursor {
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Record<string, unknown>;
     if (parsed.v !== 1 || typeof parsed.t !== "string" || typeof parsed.id !== "string" ||
       !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(parsed.t) ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed.id)) throw new Error("shape");
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed.id) ||
+      (daily ? typeof parsed.d !== "string" || !/^\d{4}-\d\d-\d\d$/.test(parsed.d) : parsed.d !== undefined)) throw new Error("shape");
     return parsed as unknown as DocumentListCursor;
   } catch {
     throw new DomainError("INVALID_CURSOR", "文档列表游标无效；请从第一页重新读取");
   }
 }
-const documentProjection = `SELECT d.*, t.task_id AS primary_task_id, current_revision.organization_review,
+const documentProjection = `SELECT d.*, d.report_day::text AS report_day_text, t.task_id AS primary_task_id, current_revision.organization_review,
   current_revision.created_at AS document_updated_at,
   CASE WHEN d.kind='organization_review' THEN (SELECT min(history.created_at) FROM document_revision history
     WHERE history.project_id=d.project_id AND history.document_id=d.document_id) END AS document_created_at
@@ -660,31 +662,34 @@ export class PgReader implements Reader {
   /**
    * Newest current revision first, ties by document id, paged by a (time, id) cursor: a page boundary never repeats or skips a
    * document. A document that gains a revision moves to the front on the next read. 交付报告 is a relation (a Delivery names the
-   * document as its artifact, the same two spellings listDocumentTaskReferences reads), not a stored kind.
+   * document as its artifact, the same two spellings listDocumentTaskReferences reads), not a stored kind. 日报 are the reports that say
+   * which day they are of: by that day first, delivered or not, and in neither 交付报告 nor 其他报告.
    */
   async listDocuments(limit: number, cursor?: string, kind?: DocumentListKind,
     status?: DocumentStatusFilter, search?: string): Promise<Page<Document>> {
     pageLimit(limit);
-    const after = cursor === undefined ? null : decodeDocumentListCursor(cursor);
-    const stored = kind === "delivery_report" || kind === "other_report" ? null : kind ?? null;
+    const daily = kind === "daily_report", after = cursor === undefined ? null : decodeDocumentListCursor(cursor, daily);
+    const derived = daily || kind === "delivery_report" || kind === "other_report", stored = derived ? null : kind ?? null;
     const needle = search?.trim() ? search.trim() : null;
     const r = await this.client.query(`SELECT x.*, to_char(x.document_updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS sort_key
       FROM (${documentProjection}
       WHERE d.project_id=$1
-        AND ($2::timestamptz IS NULL OR (current_revision.created_at, d.document_id) < ($2::timestamptz, $6::uuid))
+        AND ($2::timestamptz IS NULL OR ${daily ? "(d.report_day, current_revision.created_at, d.document_id) < ($9::date, $2::timestamptz, $6::uuid)"
+          : "(current_revision.created_at, d.document_id) < ($2::timestamptz, $6::uuid)"})
         AND ($4::text IS NULL OR d.kind=$4::text)
         AND ($5::text IS NULL OR ($5::text='active' AND d.status<>'archived') OR d.status=$5::text)
         AND ($7::text IS NULL OR position(lower($7::text) in lower(d.title)) > 0)
-        AND ($8::text IS NULL OR ($8::text='delivery_report') = EXISTS (SELECT 1 FROM delivery dl
+        AND ($8::text IS NULL OR ($8::text='daily_report') = (d.report_day IS NOT NULL))
+        AND ($8::text IS NULL OR $8::text='daily_report' OR ($8::text='delivery_report') = EXISTS (SELECT 1 FROM delivery dl
           WHERE dl.project_id=d.project_id AND (starts_with(dl.artifact_ref, 'document:' || d.document_id::text || '@')
             OR starts_with(dl.artifact_ref, '#/p/' || d.project_id::text || '/documents/' || d.document_id::text || '?revision='))))
         AND ($8::text IS DISTINCT FROM 'other_report' OR d.kind='report')
-      ORDER BY current_revision.created_at DESC, d.document_id DESC LIMIT $3) x
-      ORDER BY x.document_updated_at DESC, x.document_id DESC`,
+      ORDER BY ${daily ? "d.report_day DESC, " : ""}current_revision.created_at DESC, d.document_id DESC LIMIT $3) x
+      ORDER BY ${daily ? "x.report_day DESC, " : ""}x.document_updated_at DESC, x.document_id DESC`,
     [this.projectId, after?.t ?? null, limit + 1, stored, status ?? null, after?.id ?? null, needle,
-      kind === "delivery_report" || kind === "other_report" ? kind : null]);
+      derived ? kind : null, ...(daily ? [after?.d ?? null] : [])]);
     return page(r.rows, limit, row => ({ ...rowDocument(row), updatedAt: iso(row.document_updated_at) }),
-      x => encodeDocumentListCursor({ v: 1, t: x.sort_key, id: x.document_id }));
+      x => encodeDocumentListCursor({ v: 1, t: x.sort_key, id: x.document_id, ...(daily ? { d: x.report_day_text } : {}) }));
   }
   async getTask(id: string): Promise<Task | null> {
     const r = await this.client.query(`SELECT t.*,dr.body AS content,tr.state AS legacy_state,
@@ -1004,7 +1009,8 @@ class PgTransaction extends PgReader implements Transaction {
   }
   async insertDocument(d: Document): Promise<void> {
     this.assertScope(d.projectId);
-    await this.client.query("INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,adopted_revision_id,kind,status,origin_task_id,origin_task_revision_id,origin_run_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)", [this.projectId, d.id, d.title, d.version, d.currentRevisionId, d.adoptedRevisionId, d.kind, d.status, d.origin?.taskId ?? null, d.origin?.taskRevisionId ?? null, d.origin?.runId ?? null]);
+    // The day is named only where there is one: Documents are also stored in databases of before migration 218, by the tests of what migrates them.
+    await this.client.query(`INSERT INTO process_document(project_id,document_id,title,version,current_revision_id,adopted_revision_id,kind,status,origin_task_id,origin_task_revision_id,origin_run_id${d.reportDay ? ",report_day" : ""}) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11${d.reportDay ? ",$12" : ""})`, [this.projectId, d.id, d.title, d.version, d.currentRevisionId, d.adoptedRevisionId, d.kind, d.status, d.origin?.taskId ?? null, d.origin?.taskRevisionId ?? null, d.origin?.runId ?? null, ...(d.reportDay ? [d.reportDay] : [])]);
   }
   async insertDocumentRevision(r: DocumentRevision): Promise<void> {
     this.assertScope(r.projectId);
@@ -1016,7 +1022,7 @@ class PgTransaction extends PgReader implements Transaction {
   }
   async updateDocument(d: Document, expectedVersion: number): Promise<void> {
     this.assertScope(d.projectId);
-    const r = await this.client.query("UPDATE process_document SET title=$3, version=$4, current_revision_id=$5, adopted_revision_id=$6,kind=$8,status=$9 WHERE project_id=$1 AND document_id=$2 AND version=$7 RETURNING version", [this.projectId, d.id, d.title, d.version, d.currentRevisionId, d.adoptedRevisionId, expectedVersion, d.kind, d.status]);
+    const r = await this.client.query("UPDATE process_document SET title=$3, version=$4, current_revision_id=$5, adopted_revision_id=$6,kind=$8,status=$9,report_day=$10 WHERE project_id=$1 AND document_id=$2 AND version=$7 RETURNING version", [this.projectId, d.id, d.title, d.version, d.currentRevisionId, d.adoptedRevisionId, expectedVersion, d.kind, d.status, d.reportDay ?? null]);
     if (!r.rowCount) throw await this.versionConflict("process_document", "document_id", d.id);
   }
   async insertTask(t: Task): Promise<void> {

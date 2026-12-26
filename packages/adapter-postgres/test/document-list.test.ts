@@ -3,10 +3,13 @@
 import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { runner } from "node-pg-migrate";
 import { WorkflowService } from "@evoloop/core";
-import type { Document, Principal } from "@evoloop/contracts";
+import type { Document, DocumentListKind, DocumentStatusFilter, Principal } from "@evoloop/contracts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -60,7 +63,7 @@ async function stamp(entries: Array<{ documentId: string; at: string }>) {
     await c.query("ALTER TABLE document_revision ENABLE TRIGGER immutable_document_revision");
   } finally { c.release(); }
 }
-async function readAll(...args: Parameters<typeof list>): Promise<Document[]> {
+async function readAll(...args: [kind?: DocumentListKind, status?: DocumentStatusFilter, search?: string]): Promise<Document[]> {
   const out: Document[] = []; let cursor: string | undefined;
   do {
     const page = await workflow.listDocuments(lead, p, 3, cursor, ...args);
@@ -116,6 +119,116 @@ test("type filters: 简报, 交付报告 (a Delivery names it) and 其他报告 
   // The count the table shows is the server's: the sum over delivery_report + other_report covers every report, with no overlap.
   const reports = await ids("report"), delivery = await ids("delivery_report"), other = await ids("other_report");
   assert.equal(other.length, reports.filter(id => !delivery.includes(id)).length);
+});
+
+/** A Task whose Delivery names this report as what it hands in. */
+async function deliver(report: { documentId: string; revisionId: string }, body: string) {
+  const taskId = randomUUID();
+  await apply({ type: "task.create", taskId, title: "写日报", content: "# Work\n\n关闭后下一步：无", acceptance: "ok", owner: role });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "start" });
+  const task = (await uow.read(p, r => r.getTask(taskId)))!;
+  await apply({ type: "delivery.record", taskId, expectedVersion: task.version, artifactRef: `document:${report.documentId}@${report.revisionId}`,
+    artifactRevision: report.revisionId, contentHash: hash(body), technicalResult: "passed", technicalEvidence: "ok", reason: "deliver" });
+}
+const refused = async (command: Record<string, unknown>, who: Principal = lead) =>
+  await workflow.execute(who, { projectId: p, operationId: randomUUID(), ...command } as never) as { status: string; code?: string; message?: string };
+
+test("日报: the reports that say which day they are of, the latest day first, every one of a day, delivered or not, and in no other report list", async () => {
+  const days = ["2026-12-20", "2026-12-23", "2026-12-21", "2026-12-23", "2026-12-22"];
+  const made = [];
+  for (const [i, reportDay] of days.entries()) made.push(await save(`跑群 ${i}`, "report", { reportDay }));
+  const untold = await save("开发日报 2026-12-23 的核对记录", "report");
+  // Written in another order than their days, and two of one day: the later written comes first.
+  await stamp(made.map((d, i) => ({ documentId: d.documentId, at: `2026-12-2${9 - i}T00:00:00.5Z` })));
+  await deliver(made[1]!, "# 跑群 1");
+  const daily = await readAll("daily_report");
+  assert.deepEqual(daily.map(d => [d.title, d.reportDay]), [["跑群 1", "2026-12-23"], ["跑群 3", "2026-12-23"], ["跑群 4", "2026-12-22"], ["跑群 2", "2026-12-21"], ["跑群 0", "2026-12-20"]]);
+  assert.deepEqual((await readAll("daily_report", undefined, "跑群 3")).map(d => d.title), ["跑群 3"]);
+  const titles = async (kind: "report" | "delivery_report" | "other_report") => (await readAll(kind)).map(d => d.title).filter(title => /跑群|核对记录/.test(title));
+  assert.deepEqual([await titles("delivery_report"), await titles("other_report")], [[], ["开发日报 2026-12-23 的核对记录"]]);
+  assert.equal((await titles("report")).length, 6, "they are reports all the same");
+  assert.equal((await workflow.getDocument(lead, p, made[0]!.documentId)).document.reportDay, "2026-12-20");
+  assert.equal("reportDay" in (await workflow.getDocument(lead, p, untold.documentId)).document, false);
+  // A place in one list is no place in the other: their orders differ.
+  const [ordinary, byDay] = [(await list(1)).nextCursor!, (await list(1, undefined, "daily_report")).nextCursor!];
+  await assert.rejects(() => list(1, ordinary, "daily_report"), { code: "INVALID_CURSOR" });
+  await assert.rejects(() => list(1, byDay), { code: "INVALID_CURSOR" });
+});
+
+test("a daily report handed in still needs the line for the next time", async () => {
+  await save("少一行的日报", "report", { reportDay: "2026-12-19" });
+  const check = (body: string) => workflow.checkRequiredLines({ type: "delivery.record", projectId: p, contentHash: hash(body) });
+  await assert.rejects(check("# 少一行的日报"), { code: "REPORT_NEXT_TIME_LINE_REQUIRED" });
+});
+
+test("only a report says which day it is of", async () => {
+  for (const kind of ["issue", "brief", "spec", null]) {
+    const answer = await refused({ type: "document.create", documentId: randomUUID(), title: "不是报告", body: "# x", kind, reportDay: "2026-12-23" });
+    assert.deepEqual([answer.status, answer.code], ["rejected", "REPORT_DAY_NOT_A_REPORT"], String(kind));
+    assert.match(answer.message!, /报告/);
+  }
+  const brief = await save("说明图", "brief");
+  assert.equal((await refused({ type: "document.reportDay.set", documentId: brief.documentId, expectedVersion: 1, reportDay: "2026-12-23", reason: "补上" })).code, "REPORT_DAY_NOT_A_REPORT");
+  for (const reportDay of ["2026-02-30", "12-23", "今天"])
+    await assert.rejects(refused({ type: "document.create", documentId: randomUUID(), title: "x", body: "# x", kind: "report", reportDay }), { code: "INVALID_COMMAND" });
+  await assert.rejects(pool.query("UPDATE process_document SET version=version+1,report_day='2026-12-23' WHERE project_id=$1 AND document_id=$2", [p, brief.documentId]), /document_report_day_on_reports/);
+});
+
+test("the day of a report is added, changed and taken away with a reason and the right to decide: no new revision, and what was delivered stays", async () => {
+  const report = await save("旧的日报", "report"), { documentId } = report;
+  await deliver(report, "# 旧的日报");
+  const set = (reportDay: string | null, expectedVersion: number) => ({ type: "document.reportDay.set", documentId, expectedVersion, reportDay, reason: "补上是哪一天的" });
+  const where = async () => { const found: string[] = [];
+    for (const kind of ["daily_report", "delivery_report", "other_report"] as const) if ((await readAll(kind)).some(d => d.id === documentId)) found.push(kind);
+    return found; };
+  assert.deepEqual(await where(), ["delivery_report"]);
+  await assert.rejects(refused(set("2026-12-18", 1), { ...lead, actorId: "writer", decisions: false }), { code: "FORBIDDEN" });
+  await assert.rejects(refused({ ...set("2026-12-18", 1), reason: " " }), { code: "INVALID_COMMAND" });
+  const before = (await workflow.getDocument(lead, p, documentId)).document;
+  await apply(set("2026-12-18", 1));
+  assert.deepEqual(await where(), ["daily_report"]);
+  assert.deepEqual((await workflow.getDocument(lead, p, documentId)).document, { ...before, version: 2, reportDay: "2026-12-18" });
+  assert.equal((await refused(set("2026-12-18", 2))).code, "INVALID_STATE");
+  assert.equal((await refused(set("2026-12-17", 1))).code, "VERSION_CONFLICT");
+  await apply(set("2026-12-17", 2));
+  // Everything else that happens to it leaves the day alone.
+  await apply({ type: "document.archive", documentId, expectedVersion: 3, reason: "收起来" });
+  await apply({ type: "document.restore", documentId, expectedVersion: 4, reason: "拿回来" });
+  assert.equal((await workflow.getDocument(lead, p, documentId)).document.reportDay, "2026-12-17");
+  await apply(set(null, 5));
+  assert.deepEqual(await where(), ["delivery_report"]);
+  assert.equal((await refused(set(null, 6))).code, "INVALID_STATE");
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM document_revision WHERE project_id=$1 AND document_id=$2", [p, documentId])).rows[0].n, 1);
+  await apply(set("2026-12-16", 6));
+  await apply({ type: "document.revise", documentId, expectedVersion: 7, body: "# 改过的日报", reason: "补数字" });
+  assert.equal((await workflow.getDocument(lead, p, documentId)).document.reportDay, "2026-12-16");
+});
+
+test("a database of before: no report gets a day from its title, and every list is what it was", async () => {
+  const old = `${schema}_old`, dir = fileURLToPath(new URL("../migrations/", import.meta.url));
+  const names = readdirSync(dir).filter(name => /^\d{3}_.*\.mjs$/.test(name)).sort();
+  const step = (count: number) => runner({ databaseUrl: url!, dir, migrationsTable: "pgmigrations", schema: old, createSchema: true, createMigrationsSchema: true,
+    direction: "up", singleTransaction: true, count, log: () => {} });
+  const db = new pg.Pool({ connectionString: url, options: `-c search_path=${old}` }), project = randomUUID(), ids = [randomUUID(), randomUUID()].sort();
+  try {
+    await step(names.findIndex(name => /_report_day\.mjs$/.test(name)));
+    const oldUow = new PostgresUnitOfWork(db), at = "2026-12-01T00:00:00.000Z";
+    await oldUow.transaction(project, async tx => {
+      await tx.insertProject({ id: project, title: "old", createdAt: at });
+      for (const [i, id] of ids.entries()) {
+        const revisionId = randomUUID(), body = `# ${i}`;
+        await tx.insertDocument({ projectId: project, id, title: `日报 2026-12-0${i + 1}`, version: 1, currentRevisionId: revisionId, adoptedRevisionId: null, kind: i ? "brief" : "report", status: "draft" });
+        await tx.insertDocumentRevision({ projectId: project, documentId: id, id: revisionId, body, format: "markdown", mediaType: "text/markdown", originalName: "old.md", payloadRef: null,
+          entrypoint: null, assetsManifest: [], contentHash: hash(body), author: "lead", createdAt: at, previousRevisionId: null, reason: "Initial draft" });
+      }
+    });
+    const rows = async () => (await db.query("SELECT to_jsonb(d) - 'report_day' AS row FROM process_document d ORDER BY document_id")).rows;
+    const before = await rows();
+    await migrate(url!, old);
+    assert.deepEqual(await rows(), before);
+    const of = (kind: "daily_report" | "other_report" | "brief") => oldUow.read(project, async r => (await r.listDocuments(10, undefined, kind)).items.map(d => d.id));
+    assert.deepEqual([await of("daily_report"), await of("other_report"), await of("brief")], [[], [ids[0]], [ids[1]]]);
+  } finally { await db.query(`DROP SCHEMA IF EXISTS "${old}" CASCADE`); await db.end(); }
 });
 
 test("search covers every document by title, combines with a type as an intersection, and treats % and _ as plain text", async () => {
