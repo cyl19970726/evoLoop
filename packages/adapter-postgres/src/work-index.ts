@@ -427,11 +427,11 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
   if (phase !== "awaiting_assignment" || !notice?.reason || notice.reason === ASSIGNED_TO_SELF) return otherwise;
   return notice.state === "delivered" ? `已通知到，${notice.reason}` : `还没通知到：${notice.reason}`;
 }
-/** What the service wrote on the Task about the own Session that has it; it stays written when the Session has handed in. */
+/** What the service wrote on the Task about the own Session that has it. It counts for the revision it was written on: handing in makes another. */
 const ownSessionSays = (row: QueryResultRow, phase: LeaderWorkPhase): string | null =>
   row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework" ? null : row.follow_up_action;
 export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => ownSessionSays(row, phase) === ownSessionIsDoingIt;
-/** It is not given to anybody else meanwhile. Or the Session is stuck. */
+/** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
   if (ownSessionSays(row, phase) === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给组长：等组长定换什么做法，或者取消";
   if (!ownSessionHasIt(row, phase)) return null;

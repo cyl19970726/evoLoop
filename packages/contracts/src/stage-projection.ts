@@ -69,7 +69,7 @@ export function taskBucket(task: Pick<StageProjectionTask, "phase" | "state">): 
 
 /**
  * Whether a stage waits for somebody to look back on it (等你回看): its day is over, or all there was to do under it is done, before its day too.
- * Cancelled Tasks do not count: a stage with nothing but those has nothing to look back on.
+ * Cancelled Tasks do not count before its day: a stage with nothing but those has nothing to look back on until then.
  */
 export function stageAwaitsReview(stage: Pick<StageProjectionStage, "state" | "status" | "latestReview" | "tasks">): boolean {
   if (stage.status === "overdue_awaiting_review") return true;
