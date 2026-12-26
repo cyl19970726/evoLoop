@@ -22,8 +22,12 @@ const current = () => git("rev-parse", "--abbrev-ref", "HEAD");
 const shown = pr => {
   const head = git("ls-remote", "origin", `refs/heads/${pr.headRefName}`).split("\t")[0] || pr.headRefOid;
   const commits = head ? git("rev-list", `origin/${pr.baseRefName}..${head}`).split("\n").filter(Boolean).map(oid => ({ oid })) : [];
+  // What is on the pull request: the branch against where it left the base.
+  const files = head ? git("-c", "core.quotepath=false", "diff", "--numstat", "--no-renames", `origin/${pr.baseRefName}...${head}`).split("\n").filter(Boolean)
+    .map(line => { const [added, removed, path] = line.split("\t"); return { path, additions: Number(added) || 0, deletions: Number(removed) || 0 }; }) : [];
+  const sum = key => files.reduce((total, file) => total + file[key], 0);
   // Once merged it keeps the commits it brought, which are no longer ahead of the base.
-  const whole = { ...pr, headRefOid: head, commits, statusCheckRollup: [], isDraft: false, ...(pr.merged ?? {}) };
+  const whole = { ...pr, headRefOid: head, commits, files, changedFiles: files.length, additions: sum("additions"), deletions: sum("deletions"), statusCheckRollup: [], isDraft: false, ...(pr.merged ?? {}) };
   const fields = value("--json");
   return fields ? Object.fromEntries(fields.split(",").map(name => [name, whole[name] ?? null])) : whole;
 };
