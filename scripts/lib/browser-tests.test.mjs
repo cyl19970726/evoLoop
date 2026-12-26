@@ -126,5 +126,5 @@ test("CI runs every group, and `browser` is green only when all of them are", ()
   assert.match(summary, /needs: \[browser-shard\]/);
   assert.match(summary, /RESULT: \$\{\{ needs\.browser-shard\.result \}\}/);
   assert.match(summary, /\[ "\$RESULT" = "success" \]/);
-  assert.match(app, /needs: \[unit, integration, browser, new-tests\]/);
+  assert.match(app, /needs: \[unit-shard, integration-shard, browser-shard, new-tests\]/);
 });
