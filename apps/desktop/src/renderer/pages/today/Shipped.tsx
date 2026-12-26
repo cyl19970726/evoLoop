@@ -42,8 +42,8 @@ function Row({ item, detail, onSeen }: { item: ShippedItem; detail: TaskDetail |
   return (
     <li className="flex min-h-[45px] items-center gap-3 border-t border-border px-3.5 py-2 first:border-t-0">
       <Mark mark={mark} />
-      <span className="min-w-0 flex-[2] truncate font-semibold">{item.title}</span>
-      <span className={`line-clamp-2 min-w-0 flex-[3] text-label [overflow-wrap:anywhere] ${unchecked !== null ? "text-warning" : "text-text-secondary"}`}>{words}</span>
+      <span className="w-[28%] max-w-[224px] flex-none truncate font-semibold">{item.title}</span>
+      <span className={`line-clamp-2 min-w-0 flex-1 text-label [overflow-wrap:anywhere] ${unchecked !== null ? "text-warning" : "text-text-secondary"}`}>{words}</span>
       <span className="w-[44px] flex-none text-right text-caption tabular-nums text-muted-foreground">{when}</span>
     </li>
   );

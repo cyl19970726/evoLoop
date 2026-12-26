@@ -1,5 +1,5 @@
 /**
- * 今天 (canvas boards Today and 79): what waits for the person first, answered where it is; then what is being done, what went live today, and
+ * 今天 (canvas boards Today and 79): what waits for the person first, answered where it is; then what went live today, what is being done, and
  * the goals. A block with no facts behind it is not drawn.
  */
 import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
@@ -226,14 +226,14 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
           {standing.length > 0 && <Section name="停住了"><StoppedList stops={standing} onOpenAgent={onOpenAgent} /></Section>}
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
+              {(shipped.length > 0 || closed?.more || closedOld || closedMissed) && <Section name="今天上线的" count={doneWhole ? shipped.length : undefined}>
+                {shipped.length > 0 && <Shipped items={shippedShown} details={known} onSeen={onSeen} />}
+                {closedMissed ? <Missed /> : closedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={closed?.more === true} open={allDone} onToggle={() => setAllDone(value => !value)} />}
+              </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}
                 note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
                 {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={link === "offline" || link === "stopped"} onSeen={onSeen} details={details} map={mapRead.data} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
-              </Section>}
-              {(shipped.length > 0 || closed?.more || closedOld || closedMissed) && <Section name="今天上线的" count={doneWhole ? shipped.length : undefined}>
-                {shipped.length > 0 && <Shipped items={shippedShown} details={known} onSeen={onSeen} />}
-                {closedMissed ? <Missed /> : closedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={closed?.more === true} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>
                 <ul className="overflow-hidden rounded-lg border border-border bg-card">
