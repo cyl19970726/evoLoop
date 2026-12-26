@@ -59,6 +59,8 @@ test("the agent page's header and right column draw the drawing's figures from r
     await page.getByRole("menuitem", { name: /运行环境与诊断/ }).click();
     const fold = page.locator("[data-agent-diagnostics]").filter({ visible: true }).first();
     await fold.locator("[data-state=open]").first().waitFor();
+    // The fold is drawn top down as its cards are read: its last row is in once all of it is.
+    await fold.getByRole("button", { name: "记录、来源与原始标识" }).waitFor();
     return fold;
   };
 
