@@ -747,7 +747,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
         const long = range.getBoundingClientRect().width;
         element.style.whiteSpace = "";
         element.style.flex = "none";
-        element.style.width = `${Math.floor(long - long / element.textContent!.length)}px`;
+        element.style.width = `${Math.ceil(long - long / element.textContent!.length)}px`;
         const text = element.firstChild as Text, on: number[] = [];
         for (let at = 0, top = -Infinity; at < text.length; at += 1) {
           range.setStart(text, at);
