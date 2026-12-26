@@ -7,7 +7,7 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { CanvasError, Folder, canvasRoot, changedBetween, tellThread } from "./service/folder.mjs";
+import { CanvasError, Folder, changedBetween, ownCanvas, tellThread } from "./service/folder.mjs";
 import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, tidy, writeIndex } from "./board/format.mjs";
 import { stillPage } from "./board/page.mjs";
 import { bundle } from "./picture/bundle.mjs";
@@ -209,7 +209,7 @@ async function run(/** @type {string[]} */ args) {
   if (name === "new") {
     if (!dir) throw new CanvasError("要一个文件夹", "USE");
     const root = resolve(dir);
-    const had = canvasRoot(root);
+    const had = ownCanvas(root);
     if (had) return say(`${had} 已经是一张画布了`), 0;
     await mkdir(root, { recursive: true });
     await writeFile(join(root, INDEX), writeIndex({ v: 3, title: String(values.title || basename(root)), pages: [], boards: {}, order: [], notes: {} }), { flag: "wx" });

@@ -15,10 +15,16 @@ export const LIMITS = { board: 2 * 1024 * 1024, asset: 16 * 1024 * 1024, boards:
 
 export class CanvasError extends Error { constructor(/** @type {string} */ message, /** @type {string} */ code = "BAD") { super(message); this.code = code; } }
 
-/** The folder that holds the index: the one named; its `project/`, as Claude's own canvases have it; or the only one right inside that does, as in what was taken along. @param {string} dir */
+const here = (/** @type {string} */ path) => existsSync(join(path, INDEX));
+/** The folder that is a canvas itself: it holds the index, or its `project/` does, as Claude's own canvases have it, or the `canvas/` beside the page of what was taken along. @param {string} dir */
+export function ownCanvas(dir) {
+  const at = resolve(dir), own = [at, join(at, "project"), ...existsSync(join(at, "index.html")) ? [join(at, "canvas")] : []].find(here);
+  return own ? realpathSync(own) : null;
+}
+/** The canvas that is meant by a folder: its own, or the only one right inside. @param {string} dir */
 export function canvasRoot(dir) {
-  const at = resolve(dir), here = (/** @type {string} */ path) => existsSync(join(path, INDEX));
-  for (const own of [at, join(at, "project")]) if (here(own)) return realpathSync(own);
+  const at = resolve(dir), own = ownCanvas(at);
+  if (own) return own;
   const inside = statSync(at, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(at, { withFileTypes: true }).filter(one => one.isDirectory() && !one.name.startsWith(".") && here(join(at, one.name))) : [];
   if (inside.length > 1) throw new CanvasError(`${at} 里有几张画布：${inside.map(one => one.name).join("、")}。说是哪一张`, "WHICH");
   return inside.length ? realpathSync(join(at, inside[0].name)) : null;

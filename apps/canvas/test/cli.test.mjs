@@ -63,6 +63,16 @@ test("a folder that holds one canvas is that canvas, one that holds several asks
   await assert.rejects(canvas("export", room, "P.dc.html", "--format", "folder", "--out", join(room, "带走")), error => error.code === 2 && /整张画布/.test(error.stderr));
 });
 
+test("a new canvas is made where it was asked for, whatever lies beside or inside", async () => {
+  const canvas = (...args) => run(process.execPath, [program, ...args], { env });
+  for (const inside of [["甲"], ["甲", "乙"]]) {
+    const wall = join(await fresh(), "墙"); for (const name of inside) await canvas("new", join(wall, name));
+    assert.equal((await canvas("new", wall)).stdout.split("\n")[0], wall);
+    await canvas("add", wall, "B.dc.html", "--title", "墙自己的一块");
+    assert.ok(existsSync(join(wall, "B.dc.html"))); for (const name of inside) assert.ok(!existsSync(join(wall, name, "B.dc.html")), name);
+  }
+});
+
 test("a canvas from nothing to a folder to give away, and back", { skip: chrome ? false : "no Chrome on this machine", timeout: 120_000 }, async () => {
   const dir = join(await fresh(), "退款"), out = join(await fresh(), "带走"), canvas = async (...args) => (await run(process.execPath, [program, ...args], { env })).stdout;
   await canvas("new", dir, "--title", "退款改版");
@@ -87,4 +97,5 @@ test("a canvas from nothing to a folder to give away, and back", { skip: chrome 
   assert.match(page, /退款要走三步/); assert.doesNotMatch(page, /<script/, "to be read without a program");
   await canvas("check", out);
   await assert.rejects(canvas("export", dir, "--format", "folder", "--out", out), /已经有东西/);
+  assert.match(await canvas("new", out), /canvas 已经是一张画布了/, "what was taken along is one already");
 });
