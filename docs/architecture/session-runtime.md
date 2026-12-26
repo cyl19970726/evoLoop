@@ -258,7 +258,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 | 运行时连接丢失 | 原生子进程退出或连接断开；协调服务保留首次丢失与确认退出两条诊断 | Codex 子进程的退出已被观察到时，协调服务自己恢复（见下）。其他情况、或自动恢复停止后：有权者请求 `runtime.recover` 重建连接，再按原 Run 的 Turn 历史和完成时间用 `runtime.reconcile` 对账。离线时不能把数据库里的 `running` 直接结算。 |
 | 原 Thread 被其他宿主占用 | `thread/resume` 明确返回同一 Thread 的 `-32600 active writer`，且还没有调用 `turn/start` | 在原 Run 或消息处理上保存 `preTurnProof`（证明这次确实还没发出 Turn 的凭证），恢复门保持 `blocked`。确认原 Thread 的写入权已交还后，复核者调用 `pre-turn-continue`，在**原 Thread** 上继续，不新建 Session。 |
 | Codex 拒绝恢复仍加载着的线程 | 子进程没退出、仍报告就绪，但普通消息开始前的 `thread/resume` 返回 `-32600`（`server_rejected`），且不是“已有活跃写入者” | 同一操作退避重试，必要时换一次子进程（见下）。 |
-| 原生结果未知 | 发送后回包丢失、超时或历史暂时读不到 | 保留原操作 ID 与占用，只读对账；不重放提示或消息。 |
+| 原生结果未知 | 发送后回包丢失、超时，或历史读不到（消息的一轮开始不到两分钟的先等，见[刚送出去的先等两分钟](codex-integration.md)） | 保留原操作 ID 与占用，只读对账；不重放提示或消息。 |
 
 **Codex 子进程退出后的自动恢复。** `RuntimeRunner` 在下面全部成立时自己恢复，复用 `reopen()`（先证明旧子进程已退出，只替换失去连接的提供方，另一提供方正在跑的 Turn 不受影响）：
 
