@@ -14,7 +14,8 @@ import type { PreparedAttachments, SessionMediaService } from '../chat-media/med
 
 type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;registerBinding(binding:RuntimeBinding):Promise<void>;
   inspect?(binding:RuntimeBinding):Promise<unknown>;
-  qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
+  /** `busy`: refused because a Turn is running on it; words wait for its end, as behind any other work of the Session. */
+  qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null;busy?:boolean}>;
   qualifyConnectorReceiver?(binding:RuntimeBinding,connectorBindingId:string):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   capabilities?():RuntimeCapabilities;capabilitiesFor?(binding:RuntimeBinding):RuntimeCapabilities;
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string,extra?:{images?:string[]}):Promise<RuntimeTurn>;
@@ -254,7 +255,7 @@ export class SessionMessagePump {
     for(const projectId of await this.deps.projects())
       for(const message of await this.deps.service.pending(projectId,30,0))
         if(message.state==='queued'&&message.target.kind==='owned'&&message.blockedReason!==reason&&
-          (message.blockedReason===null||isRuntimeWait(message.blockedReason)))
+          (message.blockedReason===null||isRuntimeWait(message.blockedReason)||waitCodeOf(message.blockedReason)==='SESSION_BUSY'))
           await this.note(message,reason);
   }
   /** Save a waiting reason only when it differs from the one the message already shows. */
@@ -334,7 +335,7 @@ export class SessionMessagePump {
         // The start for a Connector receiver has no place for pictures.
         await media.checkInputs(message.projectId,session.id,carried,!connectorBindingId&&declared?.delivery.imageInput===true,declared?.provider??'');
       }catch(error){await withhold(error);return;}
-      let qualification:{available:boolean;reason:string;fingerprint:string|null};
+      let qualification:{available:boolean;reason:string;fingerprint:string|null;busy?:boolean};
       try{qualification=connectorBindingId
         ? await runtime.qualifyConnectorReceiver!(binding,connectorBindingId)
         : await runtime.qualifyConversationThread!(binding);}
@@ -346,7 +347,8 @@ export class SessionMessagePump {
       }
       if(!qualification.available||!qualification.fingerprint){
         // A file that cannot be read is found out only below: "busy, it will read them" must not take the place of that in the meantime.
-        if(waitCodeOf(message.blockedReason)!=='MEDIA_NOT_STORED')await this.deps.service.noteBlocked(message.projectId,message.id,qualification.reason);
+        if(waitCodeOf(message.blockedReason)!=='MEDIA_NOT_STORED')await this.deps.service.noteBlocked(message.projectId,message.id,
+          qualification.busy?`SESSION_BUSY: ${WAIT_TEXT.SESSION_BUSY}`:qualification.reason);
         return;
       }
       // Persist before any native resume or Turn start. A lost response is never a retry signal.
