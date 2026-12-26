@@ -353,17 +353,18 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       next = { kind: "ok" }; earlier = new Promise<void>(done => { arrive = done; });
       await open();
       const list = page.locator(".workspace-timeline-scroll"), frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await list.locator("[data-workspace-entry=first]").waitFor({ state: "attached" });
+      await atRest();
       await list.hover();
-      // Read down until the card has folded, then go back up to within reach of the top, where the earlier part is asked for, and on to the top
-      // itself, where the card opens.
-      await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
+      // The reader goes to the top: the earlier part is asked for, and waits.
+      const asked = page.waitForRequest(request => request.url().includes("cursor=earlier"));
+      await page.mouse.wheel(0, -99999);
+      await asked;
+      await atRest();
+      // Down until the card has folded, then back to the top with the card opening slowly: the history lands in the middle of that.
       await page.mouse.wheel(0, 300); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
       const animations = await context.newCDPSession(page);
       await animations.send("Animation.enable");
-      const asked = page.waitForRequest(request => request.url().includes("cursor=earlier"));
-      await page.mouse.wheel(0, 30 - await list.evaluate((node: HTMLElement) => node.scrollTop));
-      await asked;
-      await atRest();
       await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
       await page.mouse.wheel(0, -99999);
       await page.locator("[data-now-fold=open]").first().waitFor();
