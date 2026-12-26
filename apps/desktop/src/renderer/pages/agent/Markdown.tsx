@@ -4,10 +4,10 @@
  */
 import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
-import { Check, Copy, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 import { ask } from "../../data/hooks";
 import { localAddress } from "../scene/address";
-import { useCopied } from "./Bar";
+import { CopiedIcon, useCopied } from "./Bar";
 import { Changed, OpenFile } from "./context";
 import { linkedFile, namedFile } from "./files";
 
@@ -87,7 +87,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
       <figcaption className="flex h-8 items-center gap-2 border-b border-border px-3 text-caption text-muted-foreground">
         <span className="min-w-0 flex-1 truncate font-mono">{language}</span>
         <button type="button" onClick={() => copy(null, code)} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
-          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
+          <CopiedIcon done={copied} size={13} />{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
         </button>
       </figcaption>
       <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-label leading-[1.6]" tabIndex={0}><code>{code}</code></pre>

@@ -30,11 +30,11 @@ function useElapsed(since: string): { words: string; late: boolean } {
 const figure = "min-w-[5.5em] flex-none text-right text-caption tabular-nums";
 
 export function Elapsed({ since }: { since: string }) {
-  const { words, late } = useElapsed(since);
-  return <span className={`${figure} ${late ? "text-warning" : "text-muted-foreground"}`}>{words}</span>;
+  return <span className={`${figure} text-muted-foreground`}>{useElapsed(since).words}</span>;
 }
 
-/** The line under a fold that is at a command: what runs, and for how long. The figure is outside what a reader of screens is told of. */
+/** The line under a fold that is at a command: what runs, and for how long; past a minute its mark turns yellow, its words do not. The figure is
+ * outside what a reader of screens is told of. */
 export function RunningCommand({ step }: { step: Step & { occurredAt: string } }) {
   const { words, late } = useElapsed(step.occurredAt);
   return (
@@ -44,7 +44,7 @@ export function RunningCommand({ step }: { step: Step & { occurredAt: string } }
         <span className="sr-only">正在运行</span>
         <span className="min-w-0 truncate font-mono text-foreground">{stepTarget(step)}</span>
       </p>
-      <span className={`${figure} ${late ? "text-warning" : "text-muted-foreground"}`}>{words}</span>
+      <span className={`${figure} text-muted-foreground`}>{words}</span>
     </div>
   );
 }
