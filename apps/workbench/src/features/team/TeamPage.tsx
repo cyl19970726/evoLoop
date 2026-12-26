@@ -115,6 +115,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     sessionAttention: new Map(attentionRead ? sessionAttention.map(item => [`owned:${item.sessionId}`, item]) : []),
     sessionStateText: session => status.rowStatusOf(session).text };
   const groupFlags = teamGroups.flagged.length;
+  const groupsUnread = teamGroups.unread ? "群名册没读到" : "";
   // A group whose customer waited past its limit waits on its owner: when that is the reader, it is one of the things that wait on them.
   const groupsAsking = teamGroups.flagged.filter(reading => reading.word === "you" && reading.group.ownerActorId === principal.actorId).map(reading => reading.group.label);
   const groupNames = `${groupsAsking.slice(0, 2).join("、")}${groupsAsking.length > 2 ? ` 等 ${groupsAsking.length} 个群` : ""}`;
@@ -127,6 +128,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     // What waits is named in the sentence itself, as the drawing does: the first clause of each question, two at most.
     decisions.data ? asked.length ? `团队有 ${asked.length} 件事等你定：${asked.slice(0, 2).map(item => shortQuestion(item.title)).join("，")}${asked.length > 2 ? " 等" : ""}。` : groupAsk ? "" : "团队现在没有事等你定。" : "",
     groupAsk,
+    groupsUnread && `${groupsUnread}。`,
     spend?.today != null ? `今天用了 ${amountText(spend.today)}${usualText ? `，${usualText}` : ""}。` : "",
   ].join("");
 
@@ -135,13 +137,14 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
     <p className="m-0 max-w-[900px] text-body text-foreground compact:text-heading" data-team-sentence="">{sentence}</p>
     {sessions.data.page.nextCursor && <Notice tone="waiting">智能体较多，下面只包含已读到的前 {agents.length} 个。</Notice>}
     <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 desktop:grid-cols-4" data-team-tiles="">
-      <Tile hot={asked.length + groupsAsking.length > 0} label="团队的事等你" figure={decisions.data ? String(asked.length + groupsAsking.length) : "—"} unit="件" to={href(projectId, "overview")}
-        sub={!decisions.data ? "等你的事这次没有读到" : asked.length + groupsAsking.length
-          ? [...asked.slice(0, 2).map(item => shortQuestion(item.title)), ...groupsAsking.slice(0, 2).map(label => `${label} 没回`)].slice(0, 2).join(" · ") : "没有要你定的"} />
+      {/* A group counted here is not on 今天: the count then leads to the list on this page that names it. */}
+      <Tile hot={asked.length + groupsAsking.length > 0} label="团队的事等你" figure={decisions.data ? String(asked.length + groupsAsking.length) : "—"} unit="件" to={groupsAsking.length ? "#team-flagged" : href(projectId, "overview")}
+        sub={!decisions.data ? "等你的事这次没有读到" : [asked.length + groupsAsking.length
+          ? [...asked.slice(0, 2).map(item => shortQuestion(item.title)), ...groupsAsking.slice(0, 2).map(label => `${label} 没回`)].slice(0, 2).join(" · ") : groupsUnread ? "" : "没有要你定的", groupsUnread].filter(Boolean).join(" · ")} />
       <Tile label="现在" figure={String(doing)} unit="个正在做" to="#team-people" sub={`${idle} 个闲着${stopped ? ` · ${stopped} 个停住了` : ""}${tasks.data ? ` · ${holding} 个手上有活` : ""}`}
         figureArt={people.length ? <StackedBar label={`${people.length} 个智能体`} segments={[...people].sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).map(person => ({ value: 1, tone: personStateTone[person.state], label: `${person.name}：${personStateWord[person.state]}` }))} /> : null} />
       <Tile label="出了状况" figure={tasks.data ? String(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
-        sub={!tasks.data ? "任务还没读到" : flagRows.length || groupFlags ? [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : ""].filter(Boolean).join(" · ") : "没有出状况的"} />
+        sub={!tasks.data ? "任务还没读到" : [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : "", groupsUnread].filter(Boolean).join(" · ") || "没有出状况的"} />
       <Tile label="今天用了" figure={spend?.today != null ? amountText(spend.today).split(" ")[0]! : "—"} unit={spend?.today != null ? amountText(spend.today).split(" ")[1] ?? "" : ""} to="#team-spend-block"
         sub={spend ? [usualText ?? `近 7 天 ${amountText(spend.week)}`, limitText].filter(Boolean).join(" · ") : usage.isError ? "用量这次没有读到" : "正在读用量"}
         figureArt={spend ? <DayBars height={26} label="近 7 天每天的用量，今天在最右" values={spend.days.map(entry => entry.total)} /> : null} />
@@ -287,6 +290,8 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
     {attentionNote && <p className="m-0 text-small text-text-secondary" role="status">{attentionNote}</p>}
     {tasksError && !tasksRead && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
     {tasksError && tasksRead && <p className="m-0 text-small text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
+    {ctx.groups.unread && <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-warning" role="alert" data-team-groups-unread="">
+      群名册没读到，有没有群在等你、停住了，现在说不准。<Button variant="link" size="inline" onClick={ctx.groups.reread}>重读</Button></p>}
     {(shownAsked.length > 0 || groupAsked > 0) && <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 compact:px-4.5" data-team-asked="">
       <TeamGroupFlags projectId={ctx.projectId} readerId={ctx.readerId} flagged={groupFlags} now={ctx.now} row={exceptionRow} tone="asked" />
       {shownAsked.map(item => { const named = dutiesNamed(item, groups); const suggestion = suggestionOf(item);
@@ -316,7 +321,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
         </div>; })}
     </div>}
     {hidden.length > 0 && <a href="#team-people" className={cn(pageLink, "text-label")}>还有 {hidden.length} 条（{flagSummary(hidden)}）</a>}
-    {tasksRead && !total && <p className="m-0 text-small text-text-secondary">没有出状况的。</p>}
+    {tasksRead && !total && !ctx.groups.unread && <p className="m-0 text-small text-text-secondary">没有出状况的。</p>}
   </section>;
 }
 
