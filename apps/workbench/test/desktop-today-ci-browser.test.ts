@@ -1002,7 +1002,7 @@ test("today: a row of what went live opens its Task and is come back to; names a
   assert.equal(narrow.name.cut, false, "the long name is whole in the narrowest window");
   assert.ok(narrow.name.lines <= 2 && narrow.seen.lines <= 2);
   assert.ok(wide.seen.x > wide.name.x, "side by side where there is room");
-  assert.ok(narrow.list < 480 && narrow.seen.top >= narrow.name.bottom - 1, `stacked in the narrowest window: ${narrow.list}`);
+  assert.ok(narrow.list < 900 && narrow.seen.top >= narrow.name.bottom - 1, `stacked in the narrowest window: ${narrow.list}`);
   await page.setViewportSize({ width: 1440, height: 620 });
 
   // Three rings that can be told apart without their colour.
@@ -1072,4 +1072,63 @@ test("today: a row of what went live is come back to with the goal map never rea
   await stood(page);
   assert.equal(await focused(), null);
   assert.equal(await shipped.evaluate((element: Element) => element.closest(".overflow-y-auto")!.scrollTop), 0);
+});
+
+test("today: in a list narrowed by the goals beside it the name stands over what was seen, and a long reason is whole", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), tester = uuid(101), owner = uuid(100);
+  const items = [{ how: "打开", expect: "打得开" }], acceptance = renderAcceptance(items, undefined), line = acceptanceConditions(acceptance)[0]!;
+  // A name long enough to take its whole half wherever the two stand side by side, and a reason of 46 characters.
+  const names: Record<string, string> = { [uuid(411)]: "商家导出的退款记录里加上订单号、手机号后四位和退款原因三列，财务对账时不用再开两张表来回对", [uuid(412)]: "结算页金额换行" };
+  const reason = "苹果手机上没看成：手边没有苹果手机，只在电脑的模拟窗口里看过，字号调大以后会不会换行还不知道";
+  assert.equal(reason.length, 46);
+  const detail = (id: string, unchecked?: string) => read({
+    task: { id, title: names[id], state: "in_progress", owner, content: "", currentRevisionId: "rev", version: 3 },
+    revision: { id: "rev", content: "", acceptance, createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: tester, completionBoundary: "used", acceptanceItems: items },
+    deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), actorId: owner }],
+    observations: unchecked ? [{ id: uuid(700), taskId: id, deliveryId: uuid(302), observer: tester, actorId: tester, result: "used", reason: "看过了", evidence: "看过了", createdAt: at(9),
+      conditionReview: { results: [{ number: 1, condition: line, result: "notChecked", seen: unchecked }] } }] : [],
+    closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null,
+    completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" },
+      records: [{ id: uuid(900), taskId: id, deliveryId: uuid(302), actorId: tester, usedAt: at(10), where: "正式站", seen: "安卓上一行放得下", result: "good", createdAt: at(10) }] } } });
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+      tasks: Object.keys(names).map(id => ({ id, title: names[id], goalId: null, stageId: null, place: "used", since: at(10), waitingOn: null, waitingTaskId: null,
+        owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) }),
+    "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:goals": read({ items: [{ id: "g1", outcome: "订单页让对账的人一次办完" }], nextCursor: null }),
+    "resource:stages": read([{ id: "s1", goalId: "g1", state: "active", deliverable: "导出和搜索能直接给财务用" }]),
+    [`resource:task:${uuid(411)}`]: detail(uuid(411)), [`resource:task:${uuid(412)}`]: detail(uuid(412), reason),
+  } });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await toToday(page);
+  const shipped = page.getByRole("region", { name: "今天上线的" });
+  await shipped.getByText(reason).waitFor({ timeout: 5_000 });
+  await page.getByRole("region", { name: "目标" }).waitFor({ timeout: 5_000 });
+  const laid = async () => {
+    await stood(page);
+    return shipped.evaluate((element: Element, ids: string[]) => {
+      const [long, short] = ids.map(id => [...element.querySelector(`[data-shipped="${id}"]`)!.children] as HTMLElement[]);
+      const name = long![1]!.getBoundingClientRect(), own = short![1]!.getBoundingClientRect(), said = short![2]!;
+      return { list: element.querySelector("ul")!.getBoundingClientRect().width, inside: element.querySelector("ul")!.clientWidth, name: name.width, beside: said.getBoundingClientRect().top < own.bottom - 1,
+        cut: said.scrollHeight > said.clientHeight + 1, lines: Math.round(said.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(said).lineHeight)) };
+    }, Object.keys(names));
+  };
+  const narrowed = await laid();
+  assert.ok(Math.abs(narrowed.list - 742) <= 2, `with the goals beside it: ${narrowed.list}`);
+  assert.deepEqual([narrowed.beside, narrowed.cut], [false, false], "stacked, and the long reason is whole");
+  // With nothing beside it, the two stand side by side.
+  await push(page, "resource:goals", read({ items: [], nextCursor: null }));
+  await page.getByRole("region", { name: "目标" }).waitFor({ state: "detached", timeout: 5_000 });
+  const full = await laid();
+  assert.ok(Math.abs(full.list - 1136) <= 2, `with nothing beside it: ${full.list}`);
+  assert.deepEqual([full.beside, full.cut], [true, false]);
+  // From 900 inside the frame they are side by side, and there, beside a name that takes its whole half, the reason is still whole in two lines.
+  for (const [list, beside] of [[900, true], [899, false]] as const) {
+    await page.setViewportSize({ width: 1440 - (full.inside - list), height: 900 });
+    const at = await laid();
+    assert.deepEqual([at.inside, at.beside, at.cut], [list, beside, false], JSON.stringify(at));
+    assert.ok(at.lines <= 2, `${at.lines}`);
+    if (beside) assert.ok(Math.abs(at.name - list / 2) <= 6, `the long name takes its half: ${at.name} of ${list}`);
+  }
 });
