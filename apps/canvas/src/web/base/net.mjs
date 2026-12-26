@@ -33,12 +33,13 @@ export const net = {
   /** @param {string} file @param {"play" | "still"} mode @param {{ version?: number, values?: object, rings?: string[] }} [more] rings: things to draw a line round */
   run: (file, mode, more = {}) => `/run/${pass}/${path(file)}?mode=${mode}${more.version ? `&version=${more.version}` : ""}${more.values ? `&values=${encodeURIComponent(JSON.stringify(more.values))}` : ""}${more.rings?.length ? `&rings=${more.rings.join(",")}` : ""}`,
   files: (/** @type {string} */ file) => `${origin}/files/${pass}/${file.includes("/") ? `${path(file.replace(/\/[^/]*$/, ""))}/` : ""}`,
-  /** @param {(kind: "files" | "side" | "back" | "away" | "moved", data: any) => void} tell */
+  /** @param {(kind: "files" | "side" | "lost" | "back" | "away" | "moved", data: any) => void} tell */
   listen: tell => {
     const line = new EventSource("/api/events");
     let away = false;
     line.addEventListener("files", event => tell("files", JSON.parse(/** @type {MessageEvent} */ (event).data)));
     line.addEventListener("side", event => tell("side", JSON.parse(/** @type {MessageEvent} */ (event).data)));
+    line.addEventListener("lost", event => tell("lost", JSON.parse(/** @type {MessageEvent} */ (event).data)));
     line.addEventListener("moved", () => tell("moved", null));
     line.addEventListener("error", () => { if (!away) { away = true; tell("away", null); } });
     line.addEventListener("open", () => { if (away) { away = false; tell("back", null); } });

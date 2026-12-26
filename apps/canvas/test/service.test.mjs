@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import fs, { existsSync } from "node:fs";
-import { readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -161,23 +161,44 @@ test("an agent's copy from between two of the person's writings takes neither aw
   assert.match(await text(), /照他说的改[\s\S]*<li>三<\/li>/);
 });
 
+/** What a page would hear, until `stop`. @param {string} url @param {(kind: string, data: any) => void} tell */
+const hear = async (url, stop, tell) => {
+  const { body } = await fetch(`${new URL(url).origin}/api/events`, { signal: stop.signal });
+  void (async () => { let rest = ""; for await (const bit of body.pipeThrough(new TextDecoderStream())) { rest += bit; const parts = rest.split("\n\n"); rest = parts.pop() ?? ""; for (const part of parts) { const [, kind, data] = /^event: (.*)\ndata: (.*)$/s.exec(part) ?? []; if (kind) tell(kind, JSON.parse(data)); } } })().catch(() => undefined);
+};
+const pause = ms => new Promise(done => setTimeout(done, ms));
+const till = async (what, say) => { for (const late = Date.now() + 15_000; !what(); await pause(20)) assert.ok(Date.now() < late, `waited for: ${say}`); };
+
 test("what a page is told last is what was read last, however long an earlier reading took", async () => {
   const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
-  const folder = await Folder.open(dir), service = await serve(folder), stop = new AbortController(), origin = new URL(service.url).origin, told = /** @type {string[]} */ ([]), lost = folder.lost.bind(folder);
+  const folder = await Folder.open(dir), service = await serve(folder), stop = new AbortController(), told = /** @type {string[]} */ ([]), versions = folder.versions.bind(folder);
   try {
-    void (async () => { let rest = ""; for await (const bit of (await fetch(`${origin}/api/events`, { signal: stop.signal })).body.pipeThrough(new TextDecoderStream())) { rest += bit; const parts = rest.split("\n\n"); rest = parts.pop() ?? ""; for (const part of parts) if (part.startsWith("event: side\n")) told.push(JSON.parse(part.slice(part.indexOf("data: ") + 6)).threads.map(one => one.replies.length).join()); } })().catch(() => undefined);
-    const pause = ms => new Promise(done => setTimeout(done, ms)), till = async what => { for (const late = Date.now() + 15_000; !what(); await pause(20)) assert.ok(Date.now() < late, `waited for ${what}: ${told.join(" ")}`); };
-    await pause(200); await folder.say({ text: "改短一点" }, "使用者"); await till(() => told.at(-1) === "0");
-    let slow = 0; folder.lost = async () => { if (!slow++) await pause(1200); return lost(); };
+    await hear(service.url, stop, (kind, data) => { if (kind === "side") told.push(data.threads.map(one => one.replies.length).join()); });
+    await folder.say({ text: "改短一点" }, "使用者"); await till(() => told.at(-1) === "0", "what was said");
+    let slow = 0; folder.versions = async () => { if (!slow++) await pause(1200); return versions(); };
     // The slow reading has begun before the answer is there; were it told after the quick one, the page would be back at no answer.
-    await folder.told([1]); await till(() => slow > 0); await folder.reply(1, "改好了", "智能体"); await till(() => told.at(-1) === "1"); await pause(1500);
+    await folder.told([1]); await till(() => slow > 0, "the slow reading"); await folder.reply(1, "改好了", "智能体"); await till(() => told.at(-1) === "1", "the answer"); await pause(1500);
     assert.equal(told.at(-1), "1", told.join(" "));
+  } finally { stop.abort(); await service.close(); }
+});
+
+test("while another program holds the canvas, what is said reaches the page all the same; what was lost is told once that one is done", async () => {
+  const dir = await fresh(), side = join(dir, ".canvas"), lock = join(side, "lock"); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
+  const folder = await Folder.open(dir); await folder.say({ text: "第一句" }, "使用者");
+  const service = await serve(folder), stop = new AbortController(), said = /** @type {number[]} */ ([]), lost = /** @type {string[]} */ ([]);
+  try {
+    await hear(service.url, stop, (kind, data) => { if (kind === "side") said.push(data.threads.length); if (kind === "lost") lost.push(data.lost.map(one => one.words).join()); });
+    // As a command of the agent's does it: the canvas taken, something said, a version, and only then the note of what went.
+    await writeFile(lock, `${process.pid} another`); const at = join(side, "comments.json"), all = JSON.parse(await readFile(at, "utf8")); all.threads.push({ ...all.threads[0], id: 2, by: "智能体", text: "第二句" });
+    await writeFile(`${at}.tmp`, JSON.stringify(all)); await rename(`${at}.tmp`, at); await till(() => said.at(-1) === 2, "what was said, with the canvas held"); assert.ok(existsSync(lock)); assert.deepEqual(lost, []);
+    await mkdir(join(side, "hand"), { recursive: true }); await writeFile(join(side, "hand", "list.json"), JSON.stringify({ lost: [{ file: "b.dc.html", words: "退款那一页", version: 1, at: new Date().toISOString(), gone: true }] })); await pause(200); assert.deepEqual(lost, []);
+    await rm(lock); await till(() => lost.length > 0, "what was lost"); assert.equal(lost[0], "退款那一页");
   } finally { stop.abort(); await service.close(); }
 });
 
 test("a system that is late to tell of a changed file, or never does: what changed is told all the same, and nothing when all is still", async t => {
   const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "a.dc.html"), board());
-  const folder = await Folder.open(dir), told = /** @type {string[]} */ ([]), pause = ms => new Promise(done => setTimeout(done, ms));
+  const folder = await Folder.open(dir), told = /** @type {string[]} */ ([]);
   /** What is told when it is told, and that nothing follows it. */
   const next = async () => { for (const late = Date.now() + 15_000; !told.length && Date.now() < late;) await pause(50); await pause(1300); return told.splice(0); };
   for (const how of ["says nothing", "has none left"]) {

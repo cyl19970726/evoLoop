@@ -184,8 +184,19 @@ export class Folder {
   guard() { return this.alone(() => this.hand.guard()); }
   /** What the agent has not heard yet of what the person did by hand. @returns {Promise<string[]>} */
   byHand() { return this.alone(async () => { await this.hand.guard(); return this.hand.tell(); }); }
-  /** What of it found no place, for the page. Not while it is being put down: its version stands there a moment earlier, and the page asks but once. */
-  lost() { return this.alone(async () => (await this.hand.all()).lost); }
+  /** What of it found no place, for the page. It is put down a moment after its version: whoever writes just now is waited for, holding up nobody, and after ten seconds it is read as it stands. */
+  async lost() {
+    const lock = join(this.side, "lock"), late = Date.now() + 10_000;
+    let held = await readText(lock);
+    while (held !== null && Date.now() < late && !await left(lock)) {
+      await new Promise(done => setTimeout(done, 20));
+      const now = await readText(lock);
+      // Empty: taken this very moment, and by whom is still to be written.
+      if (held && now !== held) break;
+      held = now;
+    }
+    return (await this.hand.all()).lost;
+  }
 
   // -------------------------------------------------------------------------------------------------------------------
   // What was said

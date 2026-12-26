@@ -50,7 +50,10 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       last = now; saved.files.clear(); saved.index = null;
       if (moved || Object.keys(files).length) tell("files", { seq: folder.saves, files, ...moved ? { index: now.index, indexHash: now.indexHash } : {}, trouble: now.trouble, broken: now.broken });
     });
-    if (what.side) { const [comments, versions, lost] = await Promise.all([folder.comments(), folder.versions(), folder.lost()]); tell("side", { lost, threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest) }); }
+    if (!what.side) return;
+    const [comments, versions] = await Promise.all([folder.comments(), folder.versions()]); tell("side", { threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest) });
+    // By itself: it may have to wait for another program, and what was said does not wait with it.
+    void folder.lost().then(lost => { if (lost.length) tell("lost", { lost }); }).catch(error => log(`没有读到什么没了：${error.message}`));
   };
   /** A page that is only taken anew is back in a moment. */
   const leave = () => { if (leaving && !open.size) setTimeout(() => { if (leaving && !open.size) onIdle(); }, 4000).unref(); };

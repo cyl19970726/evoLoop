@@ -307,7 +307,8 @@ try {
   if (!boardsOn(S.index, S.page).length && !shownNotes().length) toast("还空着。按 F 加一块，或让智能体来画");
   net.listen((kind, data) => {
     if (kind === "files") take(data);
-    else if (kind === "side") { const before = S.threads; S.threads = data.threads; S.versions = data.versions; emit("side"); tellLost(data.lost ?? []); emit("said"); for (const thread of S.threads) { const had = before.find(one => one.id === thread.id), last = thread.replies.at(-1); if (last && last.by !== "使用者" && last.at !== had?.replies.at(-1)?.at) toast(`${last.by} 回了第 ${thread.id} 条：${last.text.length > 120 ? `${last.text.slice(0, 120)}…` : last.text}`, { label: "看", run: () => showThread(thread.id, true) }); } }
+    else if (kind === "side") { const before = S.threads; S.threads = data.threads; S.versions = data.versions; emit("side"); emit("said"); for (const thread of S.threads) { const had = before.find(one => one.id === thread.id), last = thread.replies.at(-1); if (last && last.by !== "使用者" && last.at !== had?.replies.at(-1)?.at) toast(`${last.by} 回了第 ${thread.id} 条：${last.text.length > 120 ? `${last.text.slice(0, 120)}…` : last.text}`, { label: "看", run: () => showThread(thread.id, true) }); } }
+    else if (kind === "lost") tellLost(data.lost);
     else if (kind === "moved") { S.away = moved = true; toast("画布的文件夹挪走了，或改了名。跟智能体说“把画布再打开”，这一页自己会接上", null, 600_000, "away"); }
     else if (kind === "away") { S.away = true; if (!moved) toast("画布关了。跟智能体说“把画布再打开”，这一页自己会接上", null, 600_000, "away"); }
     else { S.away = moved = false; clearToast("away"); toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !old) { old = true; anew(); } }); }
