@@ -66,7 +66,7 @@ test("however many groups, every unit test file is in exactly one of them, and t
   assert.deepEqual(["1/2", "2/2"].flatMap(group => unitGroup(files, group, { "apps/gone.test.ts": 900 })).sort(), [...files].sort());
 });
 
-test("the unit tests: a group that cannot be read, a file that is not there or named twice, and an empty list stop the command before a test runs", () => {
+test("the unit tests: a group that cannot be read, a file that is not there or named twice, and an empty list stop the command before a test runs", t => {
   const command = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["test:unit"];
   // npm hands the script to sh. The same words, with the tests' own command replaced by one that says what it was given.
   const choose = command.slice(command.indexOf("files=$("), command.lastIndexOf(" && node ")), run = (group, words = choose) => {
@@ -80,7 +80,17 @@ test("the unit tests: a group that cannot be read, a file that is not there or n
   for (const wrong of ["4/3", "x"]) assert.deepEqual([run(wrong).status !== 0, run(wrong).ran], [true, null], wrong);
   assert.equal(run("1/3", choose.replace("apps/hub/test/*.test.ts", "apps/nowhere/test/*.test.ts")).ran, null, "a pattern that finds nothing");
   assert.equal(run("1/3", choose.replace("apps/hub/test/*.test.ts", "apps/hub/test/*.test.ts apps/hub/test/*.test.ts")).ran, null);
+  const dir = mkdtempSync(join(tmpdir(), "test-groups-")), spaced = join(dir, "a b.test.mjs"); t.after(() => rmSync(dir, { recursive: true, force: true })); writeFileSync(spaced, "");
+  assert.throws(() => unitGroup([spaced], undefined, {}), /would not be run: .*a b/); assert.doesNotMatch(command, /--test-shard/, "cut twice, most files would be in no group");
   assert.throws(() => unitGroup([], "1/3", {}), /no unit test files/); assert.throws(() => unitGroup(["package.json"], "1/2", {}), /cannot split/);
+});
+
+test("a new commit ends the older run of its own pull request and of nothing else: every commit on main is judged", () => {
+  const [, group, cancel] = /^concurrency:\n  group: app-\$\{\{ (.*) \}\}\n  cancel-in-progress: (.*)$/m.exec(readFileSync(join(root, ".github/workflows/app.yml"), "utf8")) ?? [];
+  assert.equal(cancel, "true");
+  const of = github => Function("github", `return ${group}`)({ event: { pull_request: {} }, ...github }); // GitHub reads what is not there as nothing, as this does with an empty one.
+  const pull = (number, sha) => of({ sha, event: { pull_request: { number } } });
+  assert.equal(pull(7, "a"), pull(7, "b")); assert.notEqual(pull(7, "a"), pull(8, "a")); assert.notEqual(of({ sha: "a" }), of({ sha: "b" })); assert.equal(of({ sha: "a" }), "a");
 });
 
 test("the seconds of the long unit test files are printed in the shape of the table", t => {

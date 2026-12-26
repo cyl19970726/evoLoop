@@ -9,6 +9,12 @@ permissions:
   contents: read
   pull-requests: read   # check:open-pr-migrations lists the other open PRs and their files
 
+# A commit pushed to a pull request ends the run of the one before it, which nobody can merge any more and which holds machines that the others wait for.
+# On main every commit has a group of its own: two runs in one group would drop the waiting one, and each merge has to be judged.
+concurrency:
+  group: app-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 # Some unit tests also open a dedicated PostgreSQL test database, so both jobs start the test PostgreSQL.
 # The `app` job below is the only required-check name; it summarises the parallel jobs,
 # so splitting work here never changes what branch protection waits for.

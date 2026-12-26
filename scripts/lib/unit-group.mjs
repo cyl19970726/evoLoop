@@ -25,6 +25,8 @@ export function unitGroup(files, asked, seconds) {
   // A pattern the shell found nothing for arrives as it was written.
   const missing = files.filter(file => { try { return !statSync(file).isFile(); } catch { return true; } });
   if (missing.length) throw new Error(`no such unit test file: ${missing.slice(0, 3).join(", ")}`);
+  // The shell splits what is printed at spaces, and node leaves out in silence a name that then fits no file.
+  const odd = files.find(file => !/^[\w./-]+$/.test(file)); if (odd) throw new Error(`a unit test file with this name would not be run: ${odd}`);
   if (!files.length || new Set(files).size !== files.length) throw new Error(files.length ? "a unit test file is named twice" : "no unit test files were named");
   const group = testGroup(asked);
   return group ? splitUnitTests(files, group.total, seconds)[group.index - 1] : files;
