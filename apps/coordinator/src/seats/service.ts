@@ -129,13 +129,18 @@ export class SeatService {
     const held = await seats(reader).recoveryHold(sessionId, this.deps.readOnly);
     return held ? recoveryBlock(held, !!held.providerWide && await seats(reader).otherProvider(sessionId)) : null;
   }
+  /** What is said of a Turn still being checked: by nobody, where the service can only be read. */
+  private async unsettled(reader: Reader, sessionId: string) {
+    const held = await seats(reader).unsettled(sessionId);
+    return held && { ...held, reason: whileReadOnly(held.reason, this.deps.readOnly) };
+  }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
     const role = await reader.getRole(seat.roleId);
     const block = await this.sessionBlock(reader, seat, messagesEnabled);
     // While a Turn runs, words can join it: the seat is not blocked yet. One whose outcome is unknown runs nothing, and one
     // that ended without a completion time only looks as if it were running.
-    const unsettled = !block && seat.currentSessionId ? await seats(reader).unsettled(seat.currentSessionId) : null;
+    const unsettled = !block && seat.currentSessionId ? await this.unsettled(reader, seat.currentSessionId) : null;
     const stopped = unsettled ? recoveryBlock(unsettled)
       : !block && seat.currentSessionId && !await seats(reader).running(seat.currentSessionId)
         ? await this.stopped(reader, seat.currentSessionId) : null;
@@ -284,14 +289,14 @@ export class SeatService {
       const message = await reader.sessionMessages?.getSessionMessage(row.sessionMessageId);
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
-        const unsettled = await seats(reader).unsettled(row.sessionId);
+        const unsettled = await this.unsettled(reader, row.sessionId);
         const stopped = unsettled ?? await seats(reader).recoveryHold(row.sessionId, this.deps.readOnly);
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" :
               await seats(reader).retrying(row.sessionId) ? "RATE_LIMITED" : null);
         if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
-          canRelease: stopped.canRelease } : { code, reason: WAITING[code], ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
+          canRelease: stopped.canRelease } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,

@@ -372,9 +372,9 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 | 门关着，模型设置还没确认 | `RECOVERY_BLOCKED` | 先在会话页核对 | false |
 | 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true |
 | 等交付验收 | `RECOVERY_IN_PROGRESS` | 在等交付验收 | false |
-| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复 | false |
+| 已经放行、还在恢复 | `RECOVERY_IN_PROGRESS` | 正在恢复；服务因为库比它新只能看，就说还没恢复好，要等装上新版才会接着恢复 | false |
 | 上面写“自动恢复”的那几种，服务因为库比它新只能看 | `RECOVERY_BLOCKED` | 要等装上新版才会恢复；“做完了”和“没有跑起来”的，停满一天就改说要放行，新版也不会自己开 | false |
-| 门还开着，但上一轮中断、没有完成时间，在核对 | `TURN_UNSETTLED` | 正在核对，之后会停住要放行；线程确认安静了才说最多约 10 分钟 | false |
+| 门还开着，但上一轮中断、没有完成时间，在核对 | `TURN_UNSETTLED` | 正在核对，之后会停住要放行；线程确认安静了才说最多约 10 分钟；服务因为库比它新只能看，就说还没核对完，要等装上新版才会接着核对 | false |
 
 最后一种这时会话仍算有轮次在跑，插话同样给不出去；能力答复答 `TURN_UNSETTLED`。核对规则不变：线程连续 10 分钟没有新事件才按失败结掉（`session-messages/pump.ts` 的 `reconcileUndatedFailure`）。
 
