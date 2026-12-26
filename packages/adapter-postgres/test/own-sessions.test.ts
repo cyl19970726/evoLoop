@@ -1204,11 +1204,13 @@ test("14b files where a submodule was not checked out are named before they go, 
     // A link in its place goes as an ordinary change, and what it leads to stays.
     const link = await started("子模块换成链接");
     rmSync(join(link.tree, "mods/plain"), { recursive: true });
-    symlinkSync(library, join(link.tree, "mods/plain"));
+    const outside = join(directory, "outside14b");
+    mkdirSync(outside); writeFileSync(join(outside, "theirs.txt"), "别人的\n");
+    symlinkSync(outside, join(link.tree, "mods/plain"));
     assert.deepEqual((await service.ending(owner, projectId, link.view.id)).ignored.names, []);
     await finishWith(link.view.id, "discard");
     assert.equal((await drive(link.view.id)).state, "ended");
-    assert.ok(existsSync(join(library, "lib.txt")));
+    assert.ok(existsSync(join(outside, "theirs.txt")));
   } finally {
     git(repository, "rm", "-q", "-f", ".gitmodules", "mods/with space", "mods/plain");
     git(repository, "commit", "-m", "drop them"); git(repository, "push", "origin", "main");
