@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import type { Principal } from "@evoloop/contracts";
 import { dailyTodoMessageId, stableUuid, type DailyTodo, type IncomingGroupMessage, type DetectedTakeover, type DutyGroup, type GroupOrder, type OrderReminder, type OrderResult, type OrderState, type PlatformRejection, type ProblemCard, type ProblemOccurrence, type Takeover, type TurnObservation,
   type UnobservedGroupTurn } from "@evoloop/adapter-postgres/group-harness";
+import { configurationUnknown } from "../configuration-sections.js";
 import { acts, DEFAULT_INCOMING_RETENTION_DAYS, type GroupHarnessEntry } from "./configuration.js";
 import { recognizeTurn, type TurnFacts } from "./recognize.js";
 import { detectTakeovers, takeoverNotice } from "./takeovers.js";
@@ -332,6 +333,8 @@ export class GroupHarnessPump {
         else await store.countFailure(notice.taskId, notice.noticeKey, posted.reason ?? "NOT_POSTED");
       } catch (error) {
         this.deps.onError(error, `origin notice ${notice.taskId} ${notice.noticeKey}`);
+        // Not its own: it waits until the private configuration is right again.
+        if (configurationUnknown(error)) continue;
         await store.countFailure(notice.taskId, notice.noticeKey, `ERROR:${error instanceof Error ? (error as { code?: string }).code ?? error.name : "unknown"}`);
       }
     }

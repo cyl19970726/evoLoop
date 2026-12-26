@@ -42,6 +42,8 @@
 
 **开着的时候写错，有几处照启动那份。** `runtime.grants`：看型号名单、恢复执行服务、重新核对一个 Run；`scheduling`：建新定时。它们本来就只认启动那份，`/health` 照样写 `closed`。开会话、派活、发消息每次都读现在这份。
 
+**停着的时候，有三样要知道。** 发给群的通知和“这件事后来怎样”的通知一直等着，不算失败，改对以后自己发出去。点名架构审核的消息，`leaderResultNotices` 或 `sessionMessages` 写错时不发，回 503；不带点名那一行的照发。启动时 `repositories` 就写错的，绑了 PR 的任务照样能打开，合没合并写“读不到”，这时关不了，要改对并重启。
+
 **改好以后。** 多数段下一次读就好。`sessionStallMinutes`、`scheduling`、`methodResultReviewers`、`repositories`、`feishu`、`knowledge`、`messageConnectors` 和 `runtime` 里那三项，服务启动时读一次：启动时就写错的，改好以后还要重启，`/health` 会写 `restart`。`runtime.grants` 或 `runtime.delegationTemplates` 启动时就写错的，受管编排整个不跑，它名下的活等着，不会换个身份开。
 
 ## 1. Leader 结果通知

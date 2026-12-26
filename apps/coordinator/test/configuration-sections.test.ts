@@ -8,6 +8,7 @@ import { after, test } from "node:test";
 import { loadIntegrations, templatesAtStart } from "../src/configuration.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
 import { buildServer } from "../src/server.js";
+import { nominatorClass, senderClassesFrom } from "../src/session-messages/sender.js";
 import type { WorkflowService } from "@evoloop/core";
 import { closes, keepsRuntime, readSection, refused } from "./configuration-sections-fixture.js";
 
@@ -194,6 +195,17 @@ test("set up without the closed sections; for a reader that only does less, and 
   assert.throws(() => wrong.repositories, ConfigurationSectionClosed, "the configuration itself still refuses");
   assert.deepEqual(orWithout(() => wrong.repositories, []), []);
   assert.throws(() => orWithout(() => { throw new Error("another"); }, []), /another/);
+});
+
+test("who sent a message is told with less while a section is wrong; who may nominate is then not known, and is never answered as nobody", async () => {
+  const identities = [{ actorId: "lead", projectIds: [projectId] }, { actorId: "worker", projectIds: [projectId] }], from = { projectId, actorId: "lead" };
+  const good = await load(right());
+  assert.deepEqual([senderClassesFrom(identities, good)(from).kind, nominatorClass(identities, good, projectId, "lead"), nominatorClass(identities, good, projectId, "worker")], ["leader", "leader", null]);
+  for (const [section, kind] of [["leaderResultNotices", "unknown"], ["sessionMessages", "leader"]] as const) {
+    const wrong = await closes(load(changed(section, "not this")), section);
+    assert.equal(senderClassesFrom(identities, wrong)(from).kind, kind, section);
+    assert.throws(() => nominatorClass(identities, wrong, projectId, "lead"), (error: unknown) => error instanceof ConfigurationSectionClosed && error.section === section, section);
+  }
 });
 
 test("the report reads the file each time, names what is wrong and what waits for a restart, and logs a change once", async () => {

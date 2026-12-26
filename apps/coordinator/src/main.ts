@@ -172,7 +172,7 @@ import { SessionTimelineService } from "./session-timeline/index.js";
 import { OrdinaryRunSubmissionService, leaseCheckedUnitOfWork } from "./ordinary-run-submission/service.js";
 import { createOrdinaryRunSealer } from "./ordinary-run-submission/seal.js";
 import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
-import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
+import { nominatorClass, senderClassesFrom, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientBinding, lineRecipientConfig, resolveLineRecipient } from "./session-line/recipient.js";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "./own-sessions/service.js";
@@ -349,10 +349,7 @@ const communication = createCommunicationAuthority(() => loadIntegrations(proces
 const service = new WorkflowService({
   communicationCheck: communication.check,
   capabilityGate: async (projectId, what, actorId) => await capabilityTrials?.verdict(projectId, what, actorId) ?? null,
-  reviewNominatorClass: async (projectId, actorId) => {
-    const {kind} = await senderClassOf({projectId, actorId});
-    return kind === "leader" || kind === "requirements" ? kind : null;
-  },
+  reviewNominatorClass: async (projectId, actorId) => nominatorClass(await currentIdentity(), await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId, actorId),
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
   projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
@@ -1118,13 +1115,8 @@ const opsAlertPump = new OpsAlertPump({ pool, engineTroubles,
 const businessBeforeMessage = sessionMessageCanStart({ workflow: service, service: messageService, principals: currentIdentity,
   onError: () => console.error("Task answer continuation requires review; inspect the saved queue and message reason.") });
 /** Who sent a message, as the receiving Session is told (sender.ts resolveSenderClass): from the identity file's stated senderClass, never from a Role. */
-const senderClassResolver = async (): Promise<(from: SenderFrom) => SenderClass> => {
-  const current = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-  // While a section is wrong, the Leader or a Hub sender is not told as one, which says less of who speaks.
-  const notices = orWithout(() => current.leaderResultNotices, undefined), messages = orWithout(() => current.sessionMessages, undefined);
-  return createSenderClassOf({ identities: await currentIdentity(), notices: projectId => notices?.enabled ? notices.targets.find(t => t.projectId === projectId) : undefined,
-    grants: messages?.enabled ? messages.grants : [] });
-};
+const senderClassResolver = async (): Promise<(from: SenderFrom) => SenderClass> =>
+  senderClassesFrom(await currentIdentity(), await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE));
 const senderClassOf = async (from: SenderFrom): Promise<SenderClass> => (await senderClassResolver())(from);
 const ordinaryRoleContextOf = async (message: SessionMessageRecord): Promise<string | null> => {
     if(message.target.kind!=="owned")return null;

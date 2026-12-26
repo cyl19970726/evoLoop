@@ -39,6 +39,8 @@ export class ConfigurationSectionClosed extends Error {
     this.name = "ConfigurationSectionClosed";
   }
 }
+/** What is written there is not known now, and may be right at the next look: whoever counts failures and gives up after some does not count this one. */
+export const configurationUnknown = (error: unknown): boolean => error instanceof ConfigurationSectionClosed || error instanceof ConfigurationRefused;
 /**
  * `closed`: nobody may; `previous`: as it last was right; `unset`: as if it were not written; `partly`: only the wrong entries are left out.
  * `detail` has paths and rules, never values.
