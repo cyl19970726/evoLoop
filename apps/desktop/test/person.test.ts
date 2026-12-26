@@ -28,7 +28,13 @@ test("a trial with another engine or another model says nothing about the one it
   assert.equal(triedOf(all, { provider: "claude", model: "kimi" }).length, 1);
   // Which model is not said, on either side: the engine is what is known.
   assert.equal(triedOf([trial([came("see-images", "has", "2026-01-02T00:00:00.000Z")], "claude", null)], opus).length, 1);
-  assert.equal(triedOf(all, { provider: "codex", model: null }).length, 1); assert.equal(triedOf(all, undefined).length, 1);
+  assert.equal(triedOf(all, { provider: "codex", model: null }).length, 1);
+  // One engine runs the models of several houses: a trial that does not say its model is no word on another house's.
+  const unnamed = [trial([came("see-images", "has", "2026-01-02T00:00:00.000Z")], "claude", null)];
+  assert.deepEqual(triedOf(unnamed, { provider: "claude", model: "kimi-k2" }), []); assert.equal(triedOf(unnamed, { provider: "claude", model: null }).length, 1);
+  assert.deepEqual(triedOf([all[1]!], { provider: "claude", model: null }), []);
+  // What it runs on now is not known: nor whether any of them is about it.
+  assert.deepEqual(triedOf(all, undefined), []);
 });
 
 test("since when it is in the team, only where something says so", () => {
@@ -55,14 +61,14 @@ test("the Tasks of today: each once, the last one heard of first, as many as the
   assert.equal(tasksOf(each.get("A")!), 2);
 });
 
-const task = (id: string, place: GoalMapTask["place"], since: string | null, more: Partial<GoalMapTask> = {}): GoalMapTask => ({ id, place, since, lastSessionId: "a", ...more }) as GoalMapTask;
+const task = (id: string, place: GoalMapTask["place"], since: string | null, more: Partial<GoalMapTask> = {}): GoalMapTask => ({ id, place, since, workSessionId: "a", ...more }) as GoalMapTask;
 const mapOf = (tasks: GoalMapTask[], truncated = false) => ({ tasks, truncated }) as GoalMap;
 
 test("the last seven days: what was really used and what was handed over, each on its own day by the project's zone; what is being redone is so now", () => {
   const now = Date.parse("2026-01-07T04:00:00.000Z"), zone = "Asia/Shanghai", mine = new Set(["a", "before"]);
-  const week = weekOf(mapOf([task("1", "used", "2026-01-07T03:00:00.000Z"), task("2", "used", "2026-01-05T16:00:00.000Z"), task("3", "used", "2026-01-05T15:59:00.000Z", { lastSessionId: "before" }),
+  const week = weekOf(mapOf([task("1", "used", "2026-01-07T03:00:00.000Z"), task("2", "used", "2026-01-05T16:00:00.000Z"), task("3", "used", "2026-01-05T15:59:00.000Z", { workSessionId: "before" }),
     task("4", "handed_over", "2026-01-05T17:00:00.000Z"), task("5", "used", "2025-12-31T16:00:00.000Z"), task("6", "used", "2025-12-31T15:59:00.000Z"), task("7", "handed_over", null),
-    task("8", "rework", "2025-11-01T00:00:00.000Z"), task("9", "used", "2026-01-07T03:00:00.000Z", { lastSessionId: "somebody" }), task("10", "used", "2026-01-07T03:00:00.000Z", { lastSessionId: null }),
+    task("8", "rework", "2025-11-01T00:00:00.000Z"), task("9", "used", "2026-01-07T03:00:00.000Z", { workSessionId: "somebody" }), task("10", "used", "2026-01-07T03:00:00.000Z", { workSessionId: null }),
     task("11", "doing", "2026-01-07T03:00:00.000Z")]), mine, now, zone)!;
   assert.deepEqual(week.days, [["2026-01-01", "四", 1, 0], ["2026-01-02", "五", 0, 0], ["2026-01-03", "六", 0, 0], ["2026-01-04", "日", 0, 0], ["2026-01-05", "一", 1, 0], ["2026-01-06", "二", 1, 1], ["2026-01-07", "三", 1, 0]]
     .map(([day, name, used, handed]) => ({ day, name, used, handed })));
@@ -70,24 +76,31 @@ test("the last seven days: what was really used and what was handed over, each o
 });
 
 test("a service that does not say whom a Task was given to: nothing is counted, and it is not said that nobody did anything or looked", () => {
-  const old = mapOf([task("1", "used", "2026-01-07T03:00:00.000Z")].map(({ lastSessionId: _, ...rest }) => rest as GoalMapTask)), now = Date.parse("2026-01-07T04:00:00.000Z");
+  const old = mapOf([task("1", "used", "2026-01-07T03:00:00.000Z")].map(({ workSessionId: _, ...rest }) => rest as GoalMapTask)), now = Date.parse("2026-01-07T04:00:00.000Z");
   assert.equal(weekOf(old, new Set(["a"]), now, "UTC"), null); assert.equal(checkedLast(old, new Set(["a"])), null);
+});
+
+test("not all Tasks were read: neither a number nor who looked last, for the rest may say otherwise", () => {
+  const cut = mapOf([task("1", "used", "2026-01-07T03:00:00.000Z", { checkedBy: { id: "p", name: "甲", at: "2026-01-02T00:00:00.000Z" } })], true), now = Date.parse("2026-01-07T04:00:00.000Z");
+  assert.equal(weekOf(cut, new Set(["a"]), now, "UTC"), null); assert.equal(checkedLast(cut, new Set(["a"])), null);
 });
 
 test("who looked at its work last, over all its Tasks, whatever became of them", () => {
   const by = (id: string, name: string | null, at: string) => ({ checkedBy: { id, name, at } });
   const all = mapOf([task("1", "used", null, by("p", "甲", "2026-01-02T00:00:00.000Z")), task("2", "rework", null, by("q", "乙", "2026-01-03T00:00:00.000Z")), task("3", "doing", null, { checkedBy: null }),
-    task("4", "used", null, { ...by("r", "丙", "2026-01-04T00:00:00.000Z"), lastSessionId: "somebody" })]);
+    task("4", "used", null, { ...by("r", "丙", "2026-01-04T00:00:00.000Z"), workSessionId: "somebody" })]);
   assert.equal(checkedLast(all, new Set(["a"]))?.name, "乙"); assert.equal(checkedLast(all, new Set(["none"])), null);
 });
 
-test("the Sessions of one agent: those it has, and those its seat had before; not one that somebody else has now, and none told when not all are known", () => {
-  const seat = (keys: string[], olderSeq: number | null, oldest: string | null = "2026-01-01T00:00:00.000Z") => ({ detail: { segments: keys.map((key, n) => ({ sessionKey: `owned:${key}`, from: n === keys.length - 1 ? oldest : "2026-01-06T00:00:00.000Z" })), olderSeq } }) as unknown as ResourceTypes["seat"];
-  const one = { id: "s", roleId: "r", sessionIds: ["a", "helper"] }, team = [one, { id: "other", roleId: "r", sessionIds: ["lent"] }], since = Date.parse("2026-01-03T00:00:00.000Z");
-  assert.deepEqual([...sessionsOf(one, seat(["a", "before", "lent"], null), team, since)!].sort(), ["a", "before", "helper"]);
-  assert.equal(sessionsOf(one, null, team, since), null, "its seat was not read");
-  assert.equal(sessionsOf(one, seat(["a", "before"], 1, "2026-01-05T00:00:00.000Z"), team, since), null, "there were more within these days");
-  assert.deepEqual([...sessionsOf(one, seat(["a", "before"], 1), team, since)!].sort(), ["a", "before", "helper"], "what is not read is from earlier");
+test("the Sessions of one agent: those its seat had, one after the other; not one that somebody else has now, and none told when not all are known", () => {
+  const seat = (keys: string[], olderSeq: number | null = null) => ({ detail: { segments: keys.map(key => ({ sessionKey: `owned:${key}`, from: "2026-01-01T00:00:00.000Z" })), olderSeq } }) as unknown as ResourceTypes["seat"];
+  const one = { id: "s", roleId: "r", sessionId: "a", sessionIds: ["a", "helper"] }, team = [one, { id: "other", roleId: "r", sessionId: "lent", sessionIds: ["lent"] }];
+  // A Session beside the seat's is told of only while it is open: counted then, the number would fall when it is closed.
+  assert.deepEqual([...sessionsOf(one, seat(["a", "before", "lent"]), team)!].sort(), ["a", "before"]);
+  assert.deepEqual([...sessionsOf({ ...one, sessionId: "new" }, seat(["a"]), team)!].sort(), ["a", "new"], "changed since its seat was read");
+  assert.equal(sessionsOf(one, null, team), null, "its seat was not read");
+  // What a Session of long ago did may be used only yesterday.
+  assert.equal(sessionsOf(one, seat(["a", "before"], 1), team), null, "it had more, and not all were read");
   // Without a seat nothing says which Sessions it had that are closed.
-  assert.equal(sessionsOf({ id: "r", roleId: "r", sessionIds: ["a"] }, null, team, since), null);
+  assert.equal(sessionsOf({ id: "r", roleId: "r", sessionId: "a" }, null, team), null);
 });

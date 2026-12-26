@@ -1,7 +1,6 @@
 /** What came of one agent's work in the last seven days (canvas board 43): full green was really used, stripes were handed over. */
 import { weekOf } from "../../../shared/person";
 import { useZone } from "../../data/hooks";
-import { counted } from "../goals/look";
 import { Age } from "../ReadState";
 import { useGiven } from "./given";
 import "../goals/goals.css";
@@ -11,15 +10,15 @@ const tallest = 66;
 const Key = ({ look, name }: { look: string; name: string }) => <span className="flex items-center gap-[7px] text-label text-text-secondary"><span aria-hidden="true" className={`size-3 rounded-[3px] ${look}`} />{name}</span>;
 
 export function WeekWork({ id, now }: { /** TeamMember.id */ id: string; now: number }) {
-  const zone = useZone(), { read, map, sessions, missed } = useGiven(id, now), week = map && sessions && zone ? weekOf(map, sessions, now, zone) : null;
+  const zone = useZone(), { read, map, sessions, missed } = useGiven(id), week = map && sessions && zone ? weekOf(map, sessions, now, zone) : null;
   if (!week) return !missed ? null : <section aria-label="这周" className="flex flex-col gap-2"><h2 className="text-[15px] font-semibold">这周</h2><p role="status" className="text-label text-warning">没读到</p></section>;
   if (!week.used && !week.handed && !week.rework) return null;
-  const said = (count: number) => counted(count, map!.truncated), most = Math.max(...week.days.map(day => day.used + day.handed)), high = (count: number) => Math.round(tallest * count / most);
-  const beside = [week.handed && `交了 ${said(week.handed)}`, week.rework && `${said(week.rework)}在返工`].filter(Boolean).join("，");
+  const most = Math.max(...week.days.map(day => day.used + day.handed)), high = (count: number) => Math.round(tallest * count / most);
+  const beside = [week.handed && `交了 ${week.handed} 件`, week.rework && `${week.rework} 件在返工`].filter(Boolean).join("，");
   return (
     <section aria-label="这周" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-        <h2 className="text-[15px] font-semibold">这周真用过 {said(week.used)}</h2>
+        <h2 className="text-[15px] font-semibold">这周真用过 {week.used} 件</h2>
         {beside && <span className="text-label text-text-secondary">{beside}</span>}
         <Age read={read} />
         {most > 0 && <span className="ml-auto flex gap-4"><Key look="bg-(--role-green)" name="真用过" /><Key look="goal-stripes" name="交了" /></span>}

@@ -6,6 +6,7 @@ import { useResource, useZone } from "../../data/hooks";
 import { counted, ink, mark, placeOf } from "../goals/look";
 import { named } from "../task/side";
 import { since } from "../today/order";
+import { Age } from "../ReadState";
 import { useTrust } from "../trust";
 import "../goals/goals.css";
 
@@ -16,19 +17,19 @@ const stands = (task: GoalMapTask, now: number): string => {
 };
 
 export function TodayWork({ id, now, onOpenTask }: { /** TeamMember.id */ id: string; now: number; onOpenTask: (id: string) => void }) {
-  const zone = useZone(), members = useResource("team").data?.members, read = useResource("teamDay"), missed = useTrust(read) === "old", map = useResource("goalMap").data;
+  const zone = useZone(), members = useResource("team").data?.members, read = useResource("teamDay"), missed = useTrust(read) === "old", places = useResource("goalMap");
   const member = members?.find(each => each.id === id), day = !zone || turned(read.data, now, zone) ? null : read.data;
   if (!member) return null;
   const tasks = day ? tasksAt(turnsOfEach(day, members!).get(id) ?? []) : [];
   if (!tasks.length && (day || !missed)) return null;
-  const places = new Map(map?.tasks.map(task => [task.id, task]));
+  const stand = new Map(places.data?.tasks.map(task => [task.id, task]));
   return (
     <section aria-label={`${member.name}今天的活`} className="flex flex-col gap-2">
-      <h2 className="flex items-baseline gap-2.5"><b className="text-[15px] font-semibold">{member.name}今天的活</b>{day && <span className="text-label text-text-secondary">{counted(tasks.length, !day.whole)}</span>}</h2>
+      <h2 className="flex items-baseline gap-2.5"><b className="text-[15px] font-semibold">{member.name}今天的活</b>{day && <span className="text-label text-text-secondary">{counted(tasks.length, !day.whole)}</span>}{day && <Age read={places} />}</h2>
       {!day ? <p role="status" className="text-label text-warning">没读到</p> : (
         <ul className="overflow-hidden rounded-lg border border-line-strong bg-card">
           {tasks.map(({ id: taskId, title }) => {
-            const task = places.get(taskId);
+            const task = stand.get(taskId);
             return (
               <li key={taskId} className="border-t border-border first:border-t-0">
                 <button type="button" onClick={() => onOpenTask(taskId)} className="flex min-h-[46px] w-full items-center gap-3 px-4 py-1.5 text-left transition-colors duration-150 hover:bg-selected">

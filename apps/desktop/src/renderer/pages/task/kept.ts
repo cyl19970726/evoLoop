@@ -62,6 +62,8 @@ export const wordsKey = (taskId: string, deliveryId: string, what: "use" | "opin
 export const askWordsKey = (askId: string, part: string) => `ask:${askId}:${part}`.slice(0, 200);
 /** Words sent from a question card to the Session that asked, until it is known what became of them. */
 export const askSayKey = (askId: string) => `ask-say:${askId}`.slice(0, 200);
+/** Words sent to the lead about one of the team, from that one's page. */
+export const aboutSentKey = (memberId: string) => `about-sent:${memberId}`;
 /**
  * An answer in one's own words that went out: its operation, and each box's key followed by what was sent from it. One record for each time it
  * was sent: said again before the first was confirmed, either may be the one that got there.

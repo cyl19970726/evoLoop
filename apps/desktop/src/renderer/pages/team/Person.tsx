@@ -8,7 +8,12 @@ import { ArrowUp, Check, ChevronRight, X } from "lucide-react";
 import { dayOf, shortDay, type Zone } from "../../../shared/day";
 import { checkedLast, joinedAt, joinedWords, triedOf } from "../../../shared/person";
 import { vendorOf, type TeamMember } from "../../../shared/team";
+import { draftText, writeDraft } from "../../data/draft";
 import { ask, useDraft, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
+import { refusalWords } from "../agent/words";
+import { Age } from "../ReadState";
+import { aboutSentKey, fateOfWords, going, keptThenSent, unsureWords } from "../task/kept";
+import { tellLost, useKept, useStanding } from "../task/send";
 import { notThere, useTrust } from "../trust";
 import { Face } from "./Face";
 import { useGiven } from "./given";
@@ -60,48 +65,72 @@ function Can({ member, zone, now }: { member: TeamMember; zone: Zone; now: numbe
 }
 
 /** Nobody is to pass their own work: who looked at it last is said where it can be seen. One without a name is not written by a number. */
-function Checked({ id, now, me }: { id: string; now: number; me: string | undefined }) {
-  const members = useResource("team").data?.members, { map, sessions } = useGiven(id, now), last = map && sessions ? checkedLast(map, sessions) : null;
+function Checked({ id, me }: { id: string; me: string | undefined }) {
+  const members = useResource("team").data?.members, { map, sessions, read } = useGiven(id), last = map && sessions ? checkedLast(map, sessions) : null;
   const name = last && (last.id === me ? "你" : last.name);
   if (!name) return null;
   return (
     <p className="flex h-10 items-center gap-2.5 rounded-lg border border-line-strong bg-card px-3.5">
       <span className="flex-none text-text-secondary">最近谁验它</span>
       {last.id !== me && <Face id={members?.find(each => each.name === name)?.id ?? last.id} name={name} size="small" />}
-      <b className="min-w-0 truncate font-semibold">{name}</b>
+      <b className="min-w-0 flex-1 truncate font-semibold">{name}</b>
+      <Age read={read} />
     </p>
   );
 }
 
 /** The most one message takes (shared/bridge.ts). */
 const most = 16_000;
-/** Said to the one who gives the others their work, with whom it is about. It is that chat it is in from then on. */
+/**
+ * Said to the one who gives the others their work, with whom it is about. It is that chat it is in from then on, which is not shown here: the words are
+ * written down with the operation they go with, and said to be there once the service has them. Left while on the way, they are not said twice.
+ */
 function Tell({ member, lead, onOpenAgent }: { member: TeamMember; lead: TeamMember; onOpenAgent: (id: string) => void }) {
-  const { id: spaceId } = useSpace(), link = useLink().state, offline = link === "offline" || link === "stopped";
-  const [words, setWords] = useDraft(`about:${member.id}`), [trouble, setTrouble] = useState<string | null>(null), [busy, setBusy] = useState(false), [went, setWent] = useState(false);
+  const { id: spaceId } = useSpace(), link = useLink().state, offline = link === "offline" || link === "stopped", box = `about:${member.id}`;
+  const [words, setWords] = useDraft(box), [kept, keep] = useKept(aboutSentKey(member.id));
+  const [trouble, setTrouble] = useState<string | null>(null), [went, setWent] = useState(false);
+  // It went, and nothing has confirmed it: not said to be still being sent.
+  const [doubt, setDoubt] = useState(false);
   const pressed = useRef(false);
+  /** Back before what was written meanwhile. */
+  const back = async (said: string, why: string) => { const since = (await draftText(spaceId, box)).trim(); writeDraft(spaceId, box, since ? `${said}\n${since}` : said); setTrouble(why); };
+  useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
+    if (!kept) return;
+    const fate = fateOfWords(standing, kept.said[1] === "handed"), said = kept.said[0]!;
+    if (standing.state === "pending") setDoubt(!!standing.unconfirmed);
+    if (fate === "pending") return;
+    if (fate === "refused" && standing.state === "refused") { keep(null); void back(said, `没发出去：${refusalWords(standing.error)}`); return; }
+    if (fate === "said") { keep(null); setWent(true); return; }
+    // Not to be put back where one press would say it again: it is told, with the words.
+    void tellLost(spaceId, box, { line: `跟${lead.name}说的一句话，${unsureWords}，到对话里看一眼`, words: said }).then(told => { if (told) keep(null); });
+  });
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
     const said = words.trim(), content = `关于“${member.name}”：${said}`;
-    if (!said || pressed.current || !lead.chat) return;
+    if (!said || pressed.current || kept !== null || !lead.chat) return;
     if (offline) { setTrouble("离线，这句还没发，留在框里。"); return; }
     if (content.length > most) { setTrouble("太长了，删短一点。"); return; }
-    pressed.current = true; setBusy(true); setTrouble(null);
-    const reply = await ask("chat.send", { spaceId, target: lead.chat, content, whenBusy: lead.state === "blocked" ? "queue" : "interject" });
-    pressed.current = false; setBusy(false);
-    if (reply.ok) { setWords(""); setWent(true); } else setTrouble(reply.error.message);
+    pressed.current = true; setTrouble(null); setWent(false); setDoubt(false);
+    const target = lead.chat, whenBusy = lead.state === "blocked" ? "queue" as const : "interject" as const;
+    await keptThenSent([said, "going"], record => { going.add(record.operationId); keep(record); setWords(""); }, async operationId => {
+      const reply = await ask("chat.send", { spaceId, target, content, whenBusy, operationId });
+      going.delete(operationId);
+      if (reply.ok) keep({ operationId, said: [said, "handed"] }); else { keep(null); await back(said, refusalWords(reply.error)); }
+    });
+    pressed.current = false;
   };
   return (
     <form onSubmit={event => void send(event)} className="flex-none px-5 pb-4 pt-2">
       {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
+      {kept && <p role="status" className="flex min-w-0 gap-1 pb-1.5 text-label text-text-secondary"><span className="flex-none">{offline || doubt ? "还没确认收到：" : "正在发："}</span><span className="truncate text-foreground">{kept.said[0]}</span></p>}
       {went && !words && <p role="status" className="pb-1.5 text-label text-text-secondary">放进跟{lead.name}的对话里了<button type="button" onClick={() => onOpenAgent(lead.id)} className="ml-2 inline-flex items-center gap-0.5 rounded-sm text-foreground hover:underline">去看<ChevronRight size={13} aria-hidden="true" /></button></p>}
       <div className="flex flex-col gap-2 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
-        <textarea aria-label={`想让${member.name}改什么`} rows={2} value={words} readOnly={busy} placeholder="想让它改什么，直接说" onChange={event => { setWords(event.target.value); setTrouble(null); }}
+        <textarea aria-label={`想让${member.name}改什么`} rows={2} value={words} placeholder="想让它改什么，直接说" onChange={event => { setWords(event.target.value); setTrouble(null); }}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) void send(event); }}
           className="max-h-[168px] w-full resize-none bg-transparent px-1 py-0.5 leading-6 outline-none [field-sizing:content]" />
         <div className="flex items-center justify-end gap-2.5">
           <span className="min-w-0 truncate text-label text-text-secondary">发给{lead.name}</span>
-          <button type="submit" aria-label="发送" title={offline ? "离线，草稿会留着" : "发送"} disabled={!words.trim() || offline || busy}
+          <button type="submit" aria-label="发送" title={offline ? "离线，草稿会留着" : "发送"} disabled={!words.trim() || offline || kept !== null}
             className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40"><ArrowUp size={16} aria-hidden="true" /></button>
         </div>
       </div>
@@ -134,7 +163,7 @@ export function Person({ id, now, onClose, onOpenAgent, children }: { /** TeamMe
           <button type="button" onClick={() => onOpenAgent(member.id)} className="h-[30px] flex-none rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-colors duration-150 hover:bg-brand-hover">跟它聊</button>
           <button ref={close} type="button" aria-label="关上" onClick={onClose} className="-mr-1.5 flex size-[30px] flex-none items-center justify-center rounded-md text-text-secondary transition-colors duration-150 hover:bg-selected"><X size={15} aria-hidden="true" /></button>
         </header>
-        <Checked id={member.id} now={now} me={me?.actorId} />
+        <Checked id={member.id} me={me?.actorId} />
         {role ? duty && <Part name="管什么"><Words key={duty} text={duty} /></Part> : missed && <Part name="管什么"><Missed words="没读到" /></Part>}
         <Can member={member} zone={zone} now={now} />
         {children}
