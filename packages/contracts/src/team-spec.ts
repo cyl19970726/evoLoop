@@ -192,7 +192,7 @@ export function readTeam(stored: unknown): { spec: Team | null; unreadable: stri
 }
 /** The refusal for a team whose current revision this version cannot read. */
 export const teamUnreadable = (version: number, where: string) => new DomainError("TEAM_UNREADABLE",
-  `团队设置现在是第 ${version} 版，这个程序读不懂其中的 ${where}，多半是更新的版本写的。装回写它的那个版本，或者照现在这个版本认得的写法重写一版团队文件。`);
+  `团队设置现在是第 ${version} 版，这个程序读不懂其中的 ${where}，多半是更新的版本写的。装回写它的那个版本，或者照现在这个版本认得的写法重写一版团队文件，用 team apply 写进去（expectedVersion 填 ${version}）。`);
 
 /** Written from `team.yml`; parsed through `manifestCommandSchema`, not the shared `commandSchema` (see ./manifests.ts). */
 export const teamConfigureCommandSchema = z.strictObject({ ...base, type: z.literal("team.configure"),

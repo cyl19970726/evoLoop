@@ -4,7 +4,7 @@
 import { posix } from "node:path";
 import { planUuid } from "@evoloop/adapter-postgres/group-add";
 import type { MessageGroup, MessageGroupAudience } from "@evoloop/contracts/message-groups";
-import { squadLabel, teamChannels, teamSchema, type Team } from "@evoloop/contracts/team-spec";
+import { squadLabel, squadPeople, teamChannels, teamSchema, type Team } from "@evoloop/contracts/team-spec";
 import { changeLine } from "./config-changes.js";
 import { z } from "zod";
 
@@ -152,8 +152,8 @@ export function teamHasPlanned(current: Team | null, planned: Team, name: string
     if (c.to !== name && !c.from.includes(name)) return true;
     return (current.channels ?? []).some(k => !("between" in k) && k.to === c.to && k.steer === c.steer && k.start === c.start && c.from.every(f => k.from.includes(f)));
   });
-  const squadsDone = (planned.squads ?? []).filter(s => s.members.includes(name))
-    .every(s => (current.squads ?? []).some(k => k.name === s.name && k.members.includes(name)));
+  // In a squad, whichever: one renamed since, or another it was moved to, is how the team wants it and not a step left undone.
+  const squadsDone = !(planned.squads ?? []).some(s => s.members.includes(name)) || (current.squads ?? []).some(s => squadPeople(s).includes(name));
   return routesDone && channelsDone && squadsDone;
 }
 

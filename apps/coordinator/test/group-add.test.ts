@@ -67,6 +67,8 @@ test("the new assistant joins the template's squad, and the plan says what the s
   const planned = joined.team!.spec, added = planned.members.at(-1)!;
   assert.equal(teamHasPlanned(planned, planned, added.name, added.sessionId!), true);
   assert.equal(teamHasPlanned({ ...planned, squads: spec.squads }, planned, added.name, added.sessionId!), false);
+  // Renamed or moved since: the team's own choice, and nothing left to do.
+  assert.equal(teamHasPlanned({ ...planned, squads: [{ name: "assistants", members: [added.name] }] }, planned, added.name, added.sessionId!), true);
   assert.equal(workOutPlan(input(), facts).team!.lines.length, 3, "a team without squads is told what it always was");
 });
 
@@ -370,7 +372,7 @@ test("review 5: a retired group is not done and stops the plan; a member without
   const plan = view.plan;
   f.state.team = { version: 4, spec: { ...team, members: [...team.members, plan.team!.spec.members.at(-1)!] } };   // the member, none of its channels
   view = (await call("lead", "GET", `/${planId}`)).body;
-  assert.deepEqual([view.steps.find(s => s.key === "team")!.status, /通道没有都在/.test(view.steps.find(s => s.key === "team")!.detail)], ["waiting", true]);
+  assert.deepEqual([view.steps.find(s => s.key === "team")!.status, /路线、通道或组没有都在/.test(view.steps.find(s => s.key === "team")!.detail)], ["waiting", true]);
   f.state.team = { version: 4, spec: plan.team!.spec };
   assert.equal((await call("lead", "GET", `/${planId}`)).body.steps.find(s => s.key === "team")!.status, "done");
   // Smaller: a conversation id core would refuse is refused before anything; apply by another identity; a directory filled since.
