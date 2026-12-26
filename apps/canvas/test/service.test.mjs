@@ -166,10 +166,11 @@ test("what a page is told last is what was read last, however long an earlier re
   const folder = await Folder.open(dir), service = await serve(folder), stop = new AbortController(), origin = new URL(service.url).origin, told = /** @type {string[]} */ ([]), lost = folder.lost.bind(folder);
   try {
     void (async () => { let rest = ""; for await (const bit of (await fetch(`${origin}/api/events`, { signal: stop.signal })).body.pipeThrough(new TextDecoderStream())) { rest += bit; const parts = rest.split("\n\n"); rest = parts.pop() ?? ""; for (const part of parts) if (part.startsWith("event: side\n")) told.push(JSON.parse(part.slice(part.indexOf("data: ") + 6)).threads.map(one => one.replies.length).join()); } })().catch(() => undefined);
-    await new Promise(done => setTimeout(done, 200));
-    await folder.say({ text: "改短一点" }, "使用者"); await new Promise(done => setTimeout(done, 400));
-    let slow = true; folder.lost = async () => { if (slow) { slow = false; await new Promise(done => setTimeout(done, 1200)); } return lost(); };
-    await folder.told([1]); await new Promise(done => setTimeout(done, 400)); await folder.reply(1, "改好了", "智能体"); await new Promise(done => setTimeout(done, 1800));
+    const pause = ms => new Promise(done => setTimeout(done, ms)), till = async what => { for (const late = Date.now() + 15_000; !what(); await pause(20)) assert.ok(Date.now() < late, `waited for ${what}: ${told.join(" ")}`); };
+    await pause(200); await folder.say({ text: "改短一点" }, "使用者"); await till(() => told.at(-1) === "0");
+    let slow = 0; folder.lost = async () => { if (!slow++) await pause(1200); return lost(); };
+    // The slow reading has begun before the answer is there; were it told after the quick one, the page would be back at no answer.
+    await folder.told([1]); await till(() => slow > 0); await folder.reply(1, "改好了", "智能体"); await till(() => told.at(-1) === "1"); await pause(1500);
     assert.equal(told.at(-1), "1", told.join(" "));
   } finally { stop.abort(); await service.close(); }
 });
@@ -185,7 +186,8 @@ test("a system that is late to tell of a changed file, or never does: what chang
     try {
       await pause(1300); assert.deepEqual(told.splice(0), [], how);
       await writeFile(join(dir, "a.tmp"), board(`<p>${how}</p>`)); await rename(join(dir, "a.tmp"), join(dir, "a.dc.html")); const files = await next(); assert.deepEqual([...new Set(files)], ["files"], how);
-      await folder.say({ text: "改短一点" }, "使用者"); assert.deepEqual(await next(), ["side"], how);
+      // Said by the agent: for what the person says a version is kept first, which is a change of its own.
+      await folder.say({ text: "改短一点" }, "智能体"); assert.deepEqual(await next(), ["side"], how);
     } finally { stop(); t.mock.restoreAll(); syncBuiltinESMExports(); }
   }
 });
