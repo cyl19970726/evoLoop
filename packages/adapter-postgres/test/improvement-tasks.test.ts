@@ -217,6 +217,28 @@ test("the Leader gives it out and that is the agreement; nobody else's giving ou
   await cancel(own);
 });
 
+test("who is the Leader goes by what was accepted of a Role last: a revision still waiting to be accepted makes nobody the Leader, and takes nobody's place", async () => {
+  const taskId = await create();
+  const propose = async (roleId: string, proposal: object) => {
+    const revision = randomUUID(), client = await pool.connect();
+    const before = (await client.query<{ revision: string }>("SELECT current_revision_id AS revision FROM role_definition WHERE project_id=$1 AND role_id=$2", [projectId, roleId])).rows[0]!.revision;
+    try {
+      await client.query("BEGIN");
+      await client.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc)
+        VALUES($1,$2,$3,2,'candidate',$4,'retro-actor','proposed',now(),now()+interval '1 day')`, [projectId, roleId, revision, proposal]);
+      await client.query("UPDATE role_definition SET version=2,state='candidate',current_revision_id=$3 WHERE project_id=$1 AND role_id=$2", [projectId, roleId, revision]);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    return () => pool.query("UPDATE role_definition SET version=1,state='trial',current_revision_id=$3 WHERE project_id=$1 AND role_id=$2", [projectId, roleId, before]);
+  };
+  const back = [await propose(retroRole, { templateKey: "lead" }), await propose(leadRole, { roleClass: "business" })];
+  try {
+    assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId), retro), /统筹/);
+    await apply(await start(taskId));
+  } finally { for (const undo of back) await undo(); }
+  await cancel(taskId);
+});
+
 test("a step the service takes by itself is nobody's agreement, though it signs as the Leader or the user", async () => {
   const taskId = await create();
   for (const command of [await start(taskId), await queue(taskId), await assign(taskId)])

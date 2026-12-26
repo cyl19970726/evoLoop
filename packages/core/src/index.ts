@@ -28,7 +28,7 @@ export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
 import { currentRetentions, validateDispatchBasis, validateReselectedOriginals, validateSelectedExternalBasis } from "./runtime/basis.js";
-import { applyRole, applyRoleBootstrap, RoleRuleError, takesNewWork } from "./roles/index.js";
+import { applyRole, applyRoleBootstrap, RoleRuleError, standingOf, takesNewWork } from "./roles/index.js";
 import { applyRoleRuntime } from "./roles/runtime.js";
 import { applyResident } from "./resident-hosts.js";
 import { applySessionMessage } from "./session-messages/index.js";
@@ -743,8 +743,8 @@ export class WorkflowService {
         await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
-        const ownerRole = await tx.getRole(command.owner);
         const decisionOnly = command.acceptanceTarget === "decision";
+        const ownerRole = decisionOnly ? await standingOf(await tx.getRole(command.owner), tx) : null;
         if (decisionOnly && !(command.kind === "research" && !!command.stageId && command.consumer === command.owner &&
           ownerRole?.proposal?.templateKey === "cognition" && hasDecisionAuthority(principal, command.projectId, "task")))
           problems.push(new DomainError("ACCEPTANCE_POLICY", "acceptanceTarget decision is only for a cognition Role's research Task in a stage, with consumer equal to owner and Task decision authority; every other Task requires current delivery use"));
@@ -1938,6 +1938,8 @@ export class WorkflowService {
   }); }
   getRole(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => required(await reader.getRole(roleId), "Role")); }
   listRoles(principal: Principal, projectId: string, limit = 50, cursor?: string) { return this.read(principal, projectId, reader => reader.listRoles(pageLimit(limit), cursor)); }
+  /** The Role's latest trial or active revision; null for one never accepted. */
+  getLastStandingRoleRevision(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, reader => reader.getLastStandingRevision(roleId)); }
   listRoleRevisions(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => { required(await reader.getRole(roleId), "Role"); return reader.listRevisions(roleId); }); }
   getRoleRevision(principal: Principal, projectId: string, roleId: string, revisionId: string) { return this.read(principal, projectId, async reader => {
     required(await reader.getRole(roleId), "Role");
