@@ -48,7 +48,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await toTeam(page);
     const said = page.getByRole("list", { name: "停住的" }).getByRole("listitem");
     await said.waitFor({ timeout: 5_000 });
-    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙 停了 2 小时，.*测试库起不来。统筹：已让它先清旧的测试库。15:00 再看。 看它怎么处理$/);
+    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙 停了 2 小时，.*测试库起不来。统筹：已让它先清旧的测试库，15:00 再看。 看它怎么处理$/);
     // Written before it stopped, it is about something else: only what happened is said.
     await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先别管。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("12:30") } }));
     await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 });

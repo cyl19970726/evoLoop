@@ -44,11 +44,11 @@ function Standing({ stop, taskId, members, zone, now, onOpenAgent }: { stop: Sto
   const { actorId } = useSpace(), { member } = stop, why = (stop.why ?? stop.cause)?.replace(/[。.]$/u, ""), lead = members.find(each => each.lead);
   // Who sees to it, how, and when it is looked at again: only what was written down since it stopped.
   const seen = seenTo(useResourceIf("taskFollowUp", taskId).data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
-  const again = seen?.again && zone ? `${readTime(seen.again, zone, now)} ` : null;
+  const again = seen?.again && zone ? `，${Date.parse(seen.again) > now ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${Date.parse(seen.again) > now ? "" : "，还没有新的"}` : "";
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
-      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b><span className="text-text-secondary">{why && `，${why}`}。{seen && `${by ? `${by}：` : ""}${seen.what}。`}{again && (Date.parse(seen!.again!) > now ? `${again}再看。` : `说好 ${again}再看，还没有新的。`)}</span></p>
+      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b><span className="text-text-secondary">{why && `，${why}`}。{seen && `${by ? `${by}：` : ""}${seen.what}${again}。`}</span></p>
       <button type="button" onClick={() => onOpenAgent((lead ?? member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
         看它怎么处理
       </button>
