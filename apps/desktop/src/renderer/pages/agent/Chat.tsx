@@ -12,7 +12,7 @@ import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../../s
 import { sessionsWaitingForYou, stillWaiting } from "../../../shared/team";
 import { circling, troublesNow } from "../../../shared/troubles";
 import { takingBack } from "../task/send";
-import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { LongList } from "../../list/LongList";
 import "./agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
@@ -28,6 +28,8 @@ import { lastStop, stoppedWork, waitingWords } from "./stoppedWork";
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
 import { useElsewhere } from "./elsewhere";
+import { usePointing } from "./pointing";
+import { Picked } from "./Picked";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
 import { Bubble, RowView } from "./RowView";
 import { unsaidWait, useLate } from "./late";
@@ -86,7 +88,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   /** Stands where the box does, on a page where nothing can be said now. */
   footer?: ReactNode }) {
   const team = useResource("team").data;
-  const space = useSpace(), spaceId = space.id;
+  const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
   const unread = useTrust(decisionsRead) === "old";
   const name = `${spaceId}:${chatDraftKey(target)}`;
@@ -107,6 +109,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }, [decisions, mine]);
   const asks = sessionsWaitingForYou(decisions), waiting = who.sessionIds.some(id => asks.has(id));
   const memo = kept(name);
+  const { attach, askAbout } = usePointing(name, composer?.attach);
   const current = view?.segments.at(-1)?.sessionKey;
   const sessionId = current?.startsWith("owned:") ? current.slice("owned:".length) : null;
   const late = useElsewhere();
@@ -140,7 +143,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const blockedOnYou = pending.some(item => item.kind === "turn");
   // The conversation knows first that a Turn is over.
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
-  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end");
+  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone);
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
@@ -183,10 +186,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     // With two seats of one role a Task does not say whose it is: the one being read, else nobody rather than the first.
     memberOfRole: roleId => { const of = team?.members.filter(item => item.roleId === roleId) ?? []; return who.roleId === roleId ? who : of.length === 1 ? of[0]! : null; },
     openMember: onOpenAgent,
-    agentId: who.id,
+    agentId: who.id, agentName: who.name, askAbout,
     openTask: taskId => onOpenTask && taskId !== taskHere ? () => onOpenTask(taskId) : null,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, stopping.phase, !footer, maySpeak, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, stoppedIds]);
+  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, stopping.phase, !footer, maySpeak, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -228,11 +231,12 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
           <ArrowDown size={13} aria-hidden="true" />回到最新
         </button>}
+        <Picked />
       </div>
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
       {footer ?? (maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} onSent={() => list.current?.toEnd()} {...composer} />
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} onSent={() => list.current?.toEnd()} {...composer} attach={attach} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
     </Changed.Provider></ChatContext.Provider>
   );

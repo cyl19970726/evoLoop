@@ -4,7 +4,7 @@ import test from "node:test";
 import { ServiceError, UnreachableError, type Api } from "../src/main/api";
 import { sources } from "../src/main/resources";
 import { readClosings, readZone } from "../src/main/today";
-import { clockTime, dayOf, everyMinute, headDate, midnightOf, readTime, shortDay, turned } from "../src/shared/day";
+import { clockTime, dayLabel, dayOf, everyMinute, headDate, midnightOf, readTime, shortDay, turned } from "../src/shared/day";
 
 // This computer is somewhere else than the project: whatever is by its clock shows.
 process.env.TZ = "America/Los_Angeles";
@@ -107,4 +107,17 @@ test("past midnight the page notices within a minute, and reads from the new day
   assert.deepEqual([read.day, seen], ["2026-12-24", [true, false]]);
   assert.match(asked[1]!, /from=2026-12-23T16%3A00%3A00\.000Z/);
   stop();
+});
+
+test("the line between two days says 今天, 昨天, or the date and weekday, by the project's zone", () => {
+  // 00:30 on the 25th where the project is; still the 24th at this computer.
+  const now = "2026-12-24T16:30:00Z";
+  // The line keeps the date and nothing else; the word is found when it is drawn, so it turns at midnight.
+  assert.equal(dayLabel("2026-12-25", zone, now), "今天");
+  assert.equal(dayLabel("2026-12-24", zone, now), "昨天");
+  assert.equal(dayLabel("2026-12-24", zone, "2026-12-25T16:30:00Z"), "12月24日周四");
+  assert.equal(dayLabel("2026-12-23", zone, now), "12月23日周三");
+  // A date is a date, however far the zone is from UTC.
+  assert.equal(dayLabel("2026-12-23", "Pacific/Kiritimati", now), "12月23日周三");
+  assert.equal(dayLabel("2026-12-24", null, now), "");
 });

@@ -1,0 +1,25 @@
+/** The small bar that lies over the conversation (by a sentence, or by marked words), and its "复制": what was read goes on the clipboard, formatted
+ * and as words, and the button says so for a moment. */
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { copyTwo } from "./copy";
+
+export const barButton = "flex h-7 flex-none items-center gap-1.5 rounded-md px-2 text-label text-foreground hover:bg-selected";
+export const barFrame = "appear z-20 flex h-8 items-center gap-0.5 rounded-lg border border-line-strong bg-raised px-0.5 shadow-[var(--shadow-popover)]";
+
+export function CopyButton({ read }: { read: () => { html: string | null; text: string } }) {
+  const [done, setDone] = useState<boolean | null>(null), timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const press = () => {
+    const { html, text } = read();
+    setDone(copyTwo(html, text));
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setDone(null), 1400);
+  };
+  return (
+    <button type="button" onMouseDown={event => event.preventDefault()} onClick={press} className={barButton}>
+      {done ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+      <span aria-live="polite">{done === null ? "复制" : done ? "复制好了" : "没复制成"}</span>
+    </button>
+  );
+}
