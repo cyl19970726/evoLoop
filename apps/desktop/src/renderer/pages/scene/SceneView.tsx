@@ -1,6 +1,7 @@
 /** The right half of a Session's page: the tabs, and what each shows. It speaks with the left half only through `SceneProps`, and with everything else through `SceneIO`. */
 import { useEffect, useState } from "react";
 import { IconButton } from "@evoloop/ui";
+import type { ReactNode } from "react";
 import { ArrowUpRight, ArrowDownLeft, CircleCheck, CircleDashed, CircleDot, CircleX, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
 import type { SceneRange } from "@evoloop/contracts/scene";
 import { Changes } from "./Changes";
@@ -8,7 +9,6 @@ import type { SceneProps, SceneTab } from "../session/slot";
 import { shownRange, tabsOf } from "./entry";
 import { Files, type Folds } from "./Files";
 import { Pr } from "./Pr";
-import { Work } from "./Work";
 import { workShown } from "../../../shared/work";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
@@ -26,7 +26,11 @@ function mark(view: ReturnType<typeof workShown>): [typeof CircleDot, string] {
   return view.tone === "idle" ? [CircleDashed, ""] : [CircleDot, "text-running"];
 }
 
-function Side(props: SceneProps) {
+/** What the 任务 tab is opened with. Its body reads the application's data, which this half does not: whoever puts the half there gives it. */
+export interface WorkAt { port: number | null; openPreview: (port: number) => void; toChanges: () => void; open: (url: string) => void }
+type Props = SceneProps & { workPanel?: ((at: WorkAt) => ReactNode) | undefined };
+
+function Side(props: Props) {
   const tabs = tabsOf(props.own), tab = tabs.includes(props.tab) ? props.tab : tabs[0]!;
   const [file, setFile] = useState<string | null>(null);
   const [folds, setFolds] = useState<Folds>({ open: new Set(), to: null });
@@ -36,7 +40,7 @@ function Side(props: SceneProps) {
   const [picked, setPicked] = useState<SceneRange | null>(null);
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
   // With somebody to try it the pull request is a Task, and its tab is called so.
-  const work = props.own?.pullRequest ? props.own.work ?? null : null;
+  const work = props.workPanel && props.own?.pullRequest ? props.own.work ?? null : null;
   const [WorkIcon, workClass] = mark(work ? workShown(work, null, 0) : null);
   const running = useSteadyRead("scene.processes", work && tab === "pr" ? {} : null).data?.services[0]?.port ?? null;
   // An address pressed in the chat: the preview is turned to, and goes there. One that is not among the services is asked for all the same, and
@@ -104,8 +108,8 @@ function Side(props: SceneProps) {
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
-          {tab === "pr" && props.own && (work ? <Work own={props.own} work={work} port={running} openPreview={next => { setPort(next); to("preview"); }} toChanges={() => to("changes")}
-            open={url => io.openExternal(url)} onOpenTask={props.onOpenTask} onOpenAgent={props.onOpenAgent} /> : <Pr sessionId={props.sessionId} own={props.own} />)}
+          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { setPort(next); to("preview"); }, toChanges: () => to("changes"), open: url => io.openExternal(url) })
+            : <Pr sessionId={props.sessionId} own={props.own} />)}
         </>}
       </div>
     </section>
@@ -113,7 +117,7 @@ function Side(props: SceneProps) {
 }
 
 /** Under whatever reads and writes it is given. Nothing of one Session stays on screen for the next. */
-export function SceneView(props: SceneProps) {
+export function SceneView(props: Props) {
   const moved = props.own ? `${props.own.state} ${props.own.activity} ${props.own.changes?.files}` : "";
   return <Moved.Provider value={moved}><Side key={props.sessionId} {...props} /></Moved.Provider>;
 }
