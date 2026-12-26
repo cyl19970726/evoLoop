@@ -7,6 +7,7 @@ import MarkdownIt from "markdown-it";
 import { Check, Copy, FileText } from "lucide-react";
 import { ask } from "../../data/hooks";
 import { localAddress } from "../scene/address";
+import { useCopied } from "./Bar";
 import { Changed, OpenFile } from "./context";
 import { linkedFile, namedFile } from "./files";
 
@@ -80,14 +81,13 @@ function Code({ words }: { words: string }) {
 const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  const [copied, copy] = useCopied();
   return (
     <figure className="group/code overflow-hidden rounded-lg border border-border bg-field">
       <figcaption className="flex h-8 items-center gap-2 border-b border-border px-3 text-caption text-muted-foreground">
         <span className="min-w-0 flex-1 truncate font-mono">{language}</span>
-        <button type="button" onClick={copy} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
-          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? "已复制" : "复制"}
+        <button type="button" onClick={() => copy(null, code)} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
+          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
         </button>
       </figcaption>
       <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-label leading-[1.6]" tabIndex={0}><code>{code}</code></pre>

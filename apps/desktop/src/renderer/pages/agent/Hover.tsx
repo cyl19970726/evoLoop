@@ -1,19 +1,31 @@
 /**
  * A sentence of the conversation, the person's or the agent's. Stayed on with the pointer, or reached with the keyboard, it gets a small bar at its
- * top: 问这句, 复制, and when it was said. The bar is not on the page until then, lies over what is around it and takes no room, so no row changes
- * height. It goes with the pointer, with any scrolling, with Esc, with typing, and while words are marked. The one the keyboard stands on stays
+ * top: 问这句, 复制, and when it was said. The bar is not on the page until then, lies in the gap above its first line and takes no room, so no row
+ * changes height. It goes with the pointer, with any scrolling, with Esc, with typing, and while words are marked. The one the keyboard stands on stays
  * through a scroll: reaching it may be what scrolled.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Quote } from "lucide-react";
 import { useZone } from "../../data/hooks";
 import { readTime } from "../../../shared/day";
-import { barButton, barFrame, CopyButton } from "./Bar";
+import { barButton, barFrame, barHeight, CopyButton } from "./Bar";
 import { useChatActions } from "./context";
 import { asHtml, asText, cleaned, partsOf } from "./copy";
 import { saidPointed } from "./quoting";
 
 const dwell = 450;
+
+/** Where the words of a sentence begin and end on the screen; its own box where it has none. The bar's words are not the sentence's. */
+function linesOf(element: Element): { first: DOMRect; last: DOMRect } {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange(), seen: DOMRect[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent!.trim() || node.parentElement!.closest("[data-bar], .sr-only")) continue;
+    range.selectNodeContents(node);
+    seen.push(...[...range.getClientRects()].filter(rect => rect.width && rect.height));
+  }
+  const box = element.getBoundingClientRect();
+  return { first: seen[0] ?? box, last: seen[seen.length - 1] ?? box };
+}
 
 /** `formatted`: it is drawn from Markdown, and copied as it is drawn; otherwise `source` is all there is to it. */
 export function Sentence({ who, at, source, formatted, children }: { who: string; at: string | null; source: string; formatted: boolean; children: ReactNode }) {
@@ -58,12 +70,15 @@ export function Sentence({ who, at, source, formatted, children }: { who: string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
 
-  // Above the block, never over its first line; with no room there, below it; and where its top has been scrolled past, at what is in sight.
+  // In the gap above its first line, over neither that nor what is said before; where its start has been scrolled past, at what is in sight; with no
+  // room above, in the gap under its last line.
   useLayoutEffect(() => {
     const element = root.current;
     if (!shown || !element) return;
-    const top = element.getBoundingClientRect().top, edge = element.closest('[role=region][aria-label="对话"]')?.getBoundingClientRect().top ?? 0;
-    setPlace(top - edge >= 26 ? { bottom: "calc(100% - 8px)" } : top < edge ? { top: edge - top + 4 } : { top: "calc(100% - 8px)" });
+    const { first, last } = linesOf(element), top = element.getBoundingClientRect().top;
+    const view = element.closest('[role=region][aria-label="对话"]')?.getBoundingClientRect(), edge = view?.top ?? 0;
+    const under = Math.min(last.bottom, (view?.bottom ?? Infinity) - barHeight);
+    setPlace({ top: first.top - edge >= barHeight ? first.top - top - barHeight : first.top < edge ? edge - top + 4 : under - top });
   }, [shown, scrolled]);
 
   /** What it says, as words and, where it is drawn, as formatted. */
