@@ -4,7 +4,7 @@
  * decide is decided on 今天, and here is only the way to it.
  */
 import { useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
 import { axisOf, seenTo, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf, readTime, turned } from "../../../shared/day";
@@ -17,6 +17,7 @@ import { knownName } from "../task/side";
 import { useTrust } from "../trust";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
+import { RunsOn } from "./RunsOn";
 import { Bars, Hours, useTrack } from "./Track";
 
 const faces = ["blue", "teal", "violet", "green", "amber"] as const;
@@ -99,13 +100,13 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
         <button type="button" onClick={onToday} className="flex h-[30px] items-center gap-2 rounded-md px-2.5 text-label transition-colors duration-150 hover:bg-selected">
           <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${waitingForYou.dot}`} />{forYou} 件在今天等你<ChevronRight size={14} aria-hidden="true" className="text-muted-foreground" />
         </button>
-      )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" className="text-caption text-warning">没读全，正在接着读</span>}</PageHead>
+      )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
       <div className="flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3.5 px-7 py-4">
           {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
           <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
             <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
-              <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-warning" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
+              <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-foreground" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
             </div>
             <ul>
               {rows.map(row => {
@@ -127,6 +128,7 @@ export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (m
               })}
             </ul>
           </section>
+          <RunsOn now={now} zone={zone} />
         </div>
       </div>
     </div>

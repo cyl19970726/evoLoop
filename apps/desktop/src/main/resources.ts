@@ -12,6 +12,7 @@ import { readTeam, teamRule } from "./team";
 import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
 import { readClosings, readOpenWork, readZone } from "./today";
+import { readHealth } from "./health";
 import { readTeamDay } from "./team-day";
 import { computerZone } from "../shared/day";
 
@@ -114,6 +115,7 @@ export const sources: Record<ResourceName, Source> = {
   openWork: { read: readOpenWork },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
   teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole },
+  health: { read: api => readHealth(api) },
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
