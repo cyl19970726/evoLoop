@@ -1229,8 +1229,15 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // only the page's own putting back (counted from above), a list that grew being drawn back from its end, and growth above are not moves.
       if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) {
         const end = node.scrollHeight - node.scrollTop - node.clientHeight, scrolled = before === null ? 0 : node.scrollTop - before;
-        if (scrolled && viewportSize.current.width === node.clientWidth && node.dataset.revealing === undefined && !(scrolled < 0 && end < 1)
-          && movePlace(scope, node, scrolled, end < 4)) follow.current = end < 4;
+        // Moving down never stops following: the end moves away as the list shrinks, and whoever was heading there is still there.
+        const follows = end < 4 || scrolled > 0 && follow.current;
+        // A jump on its way aims itself and keeps where it lands.
+        if (scrolled && viewportSize.current.width === node.clientWidth && node.dataset.revealing === undefined && !travelling(node) && !(scrolled < 0 && end < 1)
+          && movePlace(scope, node, scrolled, follows)) {
+          follow.current = follows;
+          // The very top opens the card here as below: the fold that put the list there brings no further scroll to do it.
+          if (userScroll.current && scrolled < 0 && node.scrollTop < 8) { userScroll.current = false; scrollMemory.current = { top: node.scrollTop, run: 0 }; onReadingDownRef.current?.(false); }
+        }
         return;
       }
       const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;

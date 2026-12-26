@@ -281,6 +281,14 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
         await reached(before, 450, what);
       }
+      // Back to the very top while it folds: the top opens the card, as it does once the fold is done.
+      await fromTheTop();
+      await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+      await page.mouse.wheel(0, 150); await page.locator("[data-now-fold=collapsed]").first().waitFor();
+      await page.mouse.wheel(0, -99999);
+      await page.locator("[data-now-fold=open]").first().waitFor();
+      await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+      await atRest();
       await page.mouse.wheel(0, 99999);
       await page.locator("[data-now-fold=open]").first().waitFor();
     }
