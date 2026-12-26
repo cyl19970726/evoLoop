@@ -156,6 +156,35 @@ export const quotaAlertDeliveredSql = (g: string) => {
     AND (qa.details->>'blockedSince')::timestamptz=${blockedSinceSql(g)} AND qa.open_delivered_at IS NOT NULL)`;
 };
 
+export type EngineTroubleKind = "model_unknown" | "compacting_in_circles";
+
+/** Of these Sessions, the team's that are not closed or closing, with the title of their Role. The owner's own Sessions are the owner's to see. */
+export async function alertableSessions(db: Queryable, projectId: string, sessionIds: string[]): Promise<Map<string, { role: string | null }>> {
+  if (!sessionIds.length) return new Map();
+  const rows = (await db.query(`SELECT s.session_id,
+      (SELECT rr.proposal->>'title' FROM role_definition d JOIN role_revision rr ON rr.project_id=d.project_id AND rr.role_id=d.role_id AND rr.revision_id=d.current_revision_id
+        WHERE d.project_id=s.project_id AND d.role_id::text=s.role_id::text) AS role
+    FROM runtime_session s WHERE s.project_id=$1 AND s.session_id=ANY($2::uuid[]) AND s.state NOT IN ('closing','closed') AND ${teamSessionSql("s.project_id", "s.session_id")}`, [projectId, sessionIds])).rows;
+  return new Map(rows.map(row => [String(row.session_id), { role: row.role ?? null }]));
+}
+
+/** Opens the alert of what the engine said in a Session (subject the Session). One with the key, or another open one of the kind for the Session, is left as it is. */
+export async function openEngineTroubleAlert(db: Queryable, value: { projectId: string; alertKey: string; kind: EngineTroubleKind; sessionId: string; openedAt: string; details: unknown }): Promise<void> {
+  await db.query("INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,$3,$4,'open',$5,$6::jsonb) ON CONFLICT DO NOTHING",
+    [value.projectId, value.alertKey, value.kind, value.sessionId, value.openedAt, JSON.stringify(value.details)]);
+}
+
+export async function openEngineTroubleAlerts(db: Queryable, projectId: string): Promise<Array<{ alertKey: string; kind: EngineTroubleKind; sessionId: string; details: Record<string, unknown> }>> {
+  const rows = (await db.query("SELECT alert_key,kind,subject,details FROM ops_alert WHERE project_id=$1 AND kind IN ('model_unknown','compacting_in_circles') AND state='open'", [projectId])).rows;
+  return rows.map(row => ({ alertKey: String(row.alert_key), kind: row.kind, sessionId: String(row.subject), details: row.details ?? {} }));
+}
+
+/** Resolves an open alert of what the engine said and replaces its details with how it ended. */
+export async function resolveEngineTroubleAlert(db: Queryable, value: { projectId: string; alertKey: string; resolvedAt: string; details: unknown }): Promise<void> {
+  await db.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'",
+    [value.projectId, value.alertKey, value.resolvedAt, JSON.stringify(value.details)]);
+}
+
 /** Counts one delivery attempt of the opening (`open`) or recovery (`resolved`) message, marking it delivered when it got through. */
 export async function recordOpsAlertDeliveryAttempt(db: Queryable, value: { projectId: string; alertKey: string; column: "open" | "resolved"; ok: boolean; error: string | null; at: string }): Promise<void> {
   const { column } = value;

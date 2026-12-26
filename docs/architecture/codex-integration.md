@@ -253,7 +253,7 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 | `model_unknown` 认不出型号 | 引擎发了 `warning`，开头是 “Model metadata for ”，后面有 “not found”。它不认得这个型号，按默认的设置在跑 | 后来有一轮有人说话、从头到尾没再收到这句。叫停的一轮、只压缩的一轮不算 |
 | `compacting_in_circles` 原地打转 | 同一轮里，连着两次压缩，压完第一次请求都还占窗口 75% 以上 | 有一次压完降到 75% 以下，或者这一轮结束 |
 
-- **在哪看。** `session-work` 的目录和快照、席位、自己开的会话，都多一个 `troubles`（`SessionTrouble[]`），没事就没有这一项，两样都有时打转的在前。`words` 是给人看的一整句，照着显示，不自己拼。会话的状态不变。每次有变化，`session.state` 再发一次。`GET /health` 的 `sessionTroubles` 只有两个数，没配引擎的服务没有这一项。
+- **在哪看。** `session-work` 的目录和快照、席位、自己开的会话，都多一个 `troubles`（`SessionTrouble[]`），没事就没有这一项，两样都有时打转的在前。`words` 是给人看的一整句，照着显示，不自己拼。会话的状态不变。每次有变化，`session.state` 再发一次。`GET /health` 的 `sessionTroubles` 只有两个数，没配引擎的服务没有这一项。配了告警出口的，团队会话另发[告警](../development/runtime-operations.md#工作台之外的告警task-5da8b6d9迁移-110)。
 - **通知的先后。** 认不出型号的那句，在 `turn/start` 的回答和 `turn/started` 之前就来，所以从上一轮结束算起。压缩用掉的、压之前的旧数，在压缩的 `item/started` 和 `item/completed` 之间来；`item/completed` 之前还有一个 0。所以从 `item/completed` 往后取第一条不是 0 的 `last.inputTokens`，除以 `modelContextWindow`。没有 `item/completed` 的压缩是没压成，不数。
 - **管不到的。** 压缩正常、却一直在重读同样的东西，从这些数里看不出来。
 - **只在内存里。** 引擎换了连接、服务重启，都从头记。只管 Codex，Claude 没有这两样通知。

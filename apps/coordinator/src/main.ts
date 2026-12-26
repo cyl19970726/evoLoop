@@ -174,6 +174,7 @@ import { createSenderClassOf, senderFromMessage, type SenderClass, type SenderFr
 import { lineRecipientBinding, resolveLineRecipient } from "./session-line/recipient.js";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "./own-sessions/service.js";
+import { projectTimeZoneReader } from "./project-time-zone.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -259,6 +260,7 @@ setInterval(() => { void refreshTeams(); }, 5000).unref();
 const integrations = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
 // A mistake in the ownSessions section turns that feature off only; say once what to correct.
 if (integrations.ownSessionsError) console.warn(integrations.ownSessionsError);
+const projectTimeZone = projectTimeZoneReader(integrations, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), line => console.warn(line));
 /** As the file allows, and the worktrees of the owner's own Sessions, which come and go while the service runs. */
 const sessionCwdAllowed = async (projectId: string, cwd: string): Promise<boolean> => await integrations.allowedRuntimeCwd(projectId, cwd) ||
   ownSessionSnapshot.hasDirectory(projectId, cwd) && await (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).allowedRuntimeCwd(projectId, cwd);
@@ -1083,7 +1085,7 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
   },
   post: attentionPostCheckedBy(requireRequirementsAttentionRecipient),
 };
-const opsAlertPump = new OpsAlertPump({ pool,
+const opsAlertPump = new OpsAlertPump({ pool, engineTroubles,
   notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
   settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },
   projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
@@ -1648,7 +1650,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   groupHarnessSendGate: groupHarnessWiring.sendGate,
   groupHarnessGateSettings: groupHarnessWiring.gateSettings,
   objectJumpPool: pool,
-  goalMapPool: pool, personsOf,
+  goalMapPool: pool, personsOf, projectTimeZone,
   capabilityTrials,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool, personsOf),
