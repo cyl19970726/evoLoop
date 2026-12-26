@@ -55,12 +55,14 @@ export function Picked() {
   const { boxed, askAbout } = useChatActions();
   const [marked, setMarked] = useState<Marked | null>(null);
   useEffect(() => {
+    // A press that leaves the marking as it was (on what cannot be marked) does not bring the bar back.
+    let changed = false;
     const none = () => setMarked(null);
     const onBar = (target: EventTarget | null) => target instanceof Element && !!target.closest("[data-picked]");
     // Read once the marking is done, not while it is being dragged.
-    const done = (event: Event) => { if (!onBar(event.target)) setTimeout(() => setMarked(look())); };
-    const begun = (event: Event) => { if (!onBar(event.target)) none(); };
-    const moved = () => { const selection = window.getSelection(); if (!selection || selection.isCollapsed) none(); };
+    const done = (event: Event) => { if (!onBar(event.target)) setTimeout(() => { if (changed) setMarked(look()); }); };
+    const begun = (event: Event) => { if (!onBar(event.target)) { changed = false; none(); } };
+    const moved = () => { changed = true; const selection = window.getSelection(); if (!selection || selection.isCollapsed) none(); };
     const keyed = (event: KeyboardEvent) => {
       if (event.key === "Escape") none();
       else if (!event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.keyCode === 229) && !onBar(event.target)) none();
