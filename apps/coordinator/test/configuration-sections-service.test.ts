@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { before, test } from "node:test";
+import { test } from "node:test";
 import { at, mine, ok, origin, projectId, restart, service, serviceLog, until } from "./own-session-harness.js";
 
 const file = (name: string) => JSON.parse(readFileSync(at(name), "utf8")), right = () => file("right.json");
@@ -29,13 +29,14 @@ const reads = async () => {
   const path = "src/money.js", commit = execFileSync("git", ["-C", at("app"), "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   return mine("/references/git", { operationId: randomUUID(), referenceId: randomUUID(), repositoryId: "app", path, commit, contentHash: createHash("sha256").update(readFileSync(at(`app/${path}`))).digest("hex") });
 };
-before(async () => {
+/** In a test and not in `before`: the one of the harness, which writes the file, is not waited for by another. */
+const prepare = async () => {
   put({ ...file("integrations.json"), repositories: [{ projectId, repositoryId: "app", root: at("app"), allowedPaths: ["src/"] }] });
   writeFileSync(at("right.json"), readFileSync(at("integrations.json"))); await restart();
-});
+};
 
 test("wrong while the service runs: an own Session is opened and goes on, what the closed section is for is refused, and what is read only at the start is told as still in use", async () => {
-  assert.deepEqual(await configuration(), { state: "ok", sections: [] });
+  await prepare(); assert.deepEqual(await configuration(), { state: "ok", sections: [] });
   const { pid } = service(); put(wrong());
   assert.deepEqual(await configuration(), closed("as_started", "closed"));
   await own(); assert.equal(service().pid, pid);

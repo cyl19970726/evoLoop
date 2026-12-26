@@ -15,7 +15,7 @@ const directory = await realpath(await mkdtemp(join(tmpdir(), "evoloop-sections-
 after(() => rm(directory, { recursive: true, force: true }));
 const projectId = randomUUID(), roleId = randomUUID(), sessionId = randomUUID(), templateId = randomUUID();
 const grant = { projectId, actorId: "worker", roleId, authorizationScope: "team", cwd: directory, sandbox: "danger-full-access" as const, approvalPolicy: "never" as const };
-const template = { id: templateId, revision: 1, projectId, methodVersionId: randomUUID(), candidateRoles: [], existingRoleIds: [roleId], cognitionRoleIds: [], newRoleAllocation: null,
+const template = { id: templateId, revision: 1, projectId, goalId: randomUUID(), loopId: randomUUID(), existingRoleIds: [roleId], cognitionRoleIds: [], newRoleAllocation: null,
   firstTaskId: randomUUID(), actorId: "worker", authorizationScopeId: "trial", decisionActorIds: ["cognition"], allowedChoices: ["temporary-assignment"], cwd: directory, model: "gpt-6-sol",
   sandbox: "read-only", networkAccess: false, approvalPolicy: "on-request", expiresAtUtc: "2099-01-01T00:00:00.000Z" };
 /** Every section, each with something in it. */
@@ -220,7 +220,7 @@ test("the report reads the file each time, names what is wrong and what waits fo
 test("a request that needs a closed section is told which one, and /health names it without a login and stays 200", async () => {
   const wrong = await load(changed("sessionMessages", "not this")), token = "t".repeat(40);
   const app = await buildServer({ credentials: [{ token, actorId: "worker", projectIds: [projectId], permissions: ["task", "document", "session", "management"] }],
-    configurationState: configurationReport(wrong.problems, async () => wrong, () => {}), service: { getProject: async () => { void wrong.sessionMessages; } } as unknown as WorkflowService });
+    configurationState: configurationReport(wrong.problems, async () => wrong, () => {}), service: new Proxy({}, { get: (_, name) => async () => { if (name === "getProject") void wrong.sessionMessages; return null; } }) as WorkflowService });
   try {
     const reply = await app.inject({ url: `/api/projects/${projectId}`, headers: { authorization: `Bearer ${token}` } });
     assert.equal(reply.statusCode, 503); assert.equal(reply.json().code, "CONFIGURATION_SECTION_CLOSED"); assert.match(reply.json().message, /sessionMessages/);
