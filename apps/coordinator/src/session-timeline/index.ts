@@ -8,7 +8,7 @@ import { waitCodeOf, type SessionMessageRecord, type SessionMessageProcessing } 
 import type { SessionTarget } from '@evoloop/contracts/session-work';
 import type { NativeWorkspacePage, SessionTimelinePage, SessionTurnChanges, WorkspaceFileChange, WorkspaceEntry, WorkspaceLiveRead,
   WorkspaceMessage, WorkspaceOrigin, WorkspaceRuntimeUpdate, WorkspaceTurn, NativeWorkspaceReadOptions } from '@evoloop/contracts/session-timeline';
-import type { RuntimeBinding, RuntimePort } from '@evoloop/contracts/runtime';
+import { nativeFailureClass, type RuntimeBinding, type RuntimePort } from '@evoloop/contracts/runtime';
 import type { DirectInputRecord } from '@evoloop/contracts/direct-input';
 import type { SessionObservationService } from '@evoloop/core/session-observation';
 import { turnUsageOf } from '@evoloop/core/native-observation';
@@ -78,7 +78,8 @@ const outcomeOf=(m:SessionMessageRecord):WorkspaceMessage['outcome']=>
   m.state==='replied'||m.state==='completed_without_reply'||m.state==='failed'?m.state:undefined;
 const failureText=(p:SessionMessageProcessing|undefined):string|null=>{
   if(!p||p.state!=='failed')return null;
-  const text=[p.failureCategory,p.failure].filter((part):part is string=>!!part).join('：');
+  // A category that is not a native error is our own code: no reader knows it, and the words already say what happened.
+  const text=[nativeFailureClass(p.failureCategory)?p.failureCategory:null,p.failure].filter((part):part is string=>!!part).join('：');
   return text?text.slice(0,300):null;
 };
 export const messageEntry=(m:SessionMessageRecord,turnId:string|null=null,p?:SessionMessageProcessing):WorkspaceMessage=>({

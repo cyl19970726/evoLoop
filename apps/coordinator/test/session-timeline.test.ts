@@ -1027,3 +1027,9 @@ test('a Turn’s changes sum the files over its file-change steps and over pages
   await assert.rejects(h.service.changes(scopedOut,project,key,'turn-run'),(error:{code?:string})=>error.code==='FORBIDDEN');
   h.service.close();
 });
+
+test('a failed message carries its native category as before, and none of the two codes that say it never began',()=>{
+  const failed=(failureCategory:string|null)=>messageEntry({...pg(77,'failed','sender')},null,{state:'failed',failure:'what happened',failureCategory} as SessionMessageProcessing).failureReason;
+  assert.equal(failed('quota_exhausted'),'quota_exhausted：what happened');
+  for(const own of ['never_started','refused_at_start',null])assert.equal(failed(own),'what happened');
+});
