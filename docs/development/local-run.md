@@ -325,7 +325,7 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 **停服时同步受管工作区的技能。** 私有发布配置的 `skillSync.workspaces` 列出仓库外工作区的绝对路径，可用 `baseBranch`、`remote` 指定主干和远端。本次 `wait-idle` 排空成功且 `stop` 已完成后，脚本在启动前更新工作区。这两个钩子的完成时间是会话空闲的依据。旧配置中的 `skillSync.sessions` 仍能读取，停服时无需查询协调服务。分步执行如果只跑 `stop`，记录会注明缺少本次排空依据。
 
-- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。主干或游离工作区里**已跟踪**的文件有改动，或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因；智能体留下的未跟踪草稿文件不挡同步，原地保留（会被发布提交覆盖的未跟踪文件由 git 拒绝，记为未同步）。进程目录按真实路径比较，读不到进程清单也会跳过。
+- 逐文件比较 `.agents/skills/` 的 SHA-256，已一致的工作区保持原样。技能从工作区里直接跑的程序也一样比、一样更新，现在只有画布 `apps/canvas/`；那里只比发布带的文件，用画布留下的文件不算差异。主干或游离工作区里**已跟踪**的文件有改动，或有进程以该工作区及其子目录为工作目录，均保留现场并记录原因；智能体留下的未跟踪草稿文件不挡同步，原地保留（会被发布提交覆盖的未跟踪文件由 git 拒绝，记为未同步）。进程目录按真实路径比较，读不到进程清单也会跳过。席位的画布开着没关也算正在使用，这个工作区这次不更新；用完要 `stop`。
 - 工作区技能目录里有、发布里没有的文件算**多出的文件**：席位会把它当技能读到，所以这个工作区记为未同步（核对记为不一致），但发布从不删除它，逐个列在 `skillSync.leftovers` 和核对结果的 `extraFiles` 里，人看过后清掉。发布里有的文件照常更新。
 - 空闲的主干快进到发布提交，游离工作区检出发布提交。业务分支只有在全部提交已并入发布提交、且工作树完全干净（含未跟踪文件，那可能是没提交的活）时才能切到游离提交，原分支保留。
 - 在发布记录的 `acceptance.skillSync.workspaces` 中，每个工作区都有同步前后的提交 `from`、`to`，无法读到的提交记为 `null`。移动方式在 `mode`，跳过原因在 `reason`，本轮的排空和停服依据在 `skillSync.stoppedWindow`。
@@ -376,6 +376,7 @@ git diff --check
 - **命名规则就是入口。** 以 `-ci-browser.test.ts` 结尾的文件进 CI；其余 `*-browser.test.ts` 仍只在本机运行，和以前一样。
 - **冻结的旧名单。** `scripts/lib/browser-tests.mjs` 里的 `LEGACY` 只收迁移前就在 CI 跑、但名字不以 `-ci-browser` 结尾的 6 个文件（button-colors、flow-view、runtime-fault-display、session-live-shape、task-used-waits、theme-switch），**不要往里加**，新测试按命名规则取名。名单里的文件不存在时，发现会报错退出。
 - **清单必须完整。** 找不到测试、路径无效、存在重复或发现出错时，`test:browser` 以非零退出。`scripts/lib/browser-tests.test.mjs` 检查原有文件仍被收集，符合命名规则的新文件会自动进入。
+- **量折行、量宽度不写像素，也不数字数。** GitHub 上的中文字比 Mac 上窄：框宽按这句话当场量出来的长度取；框是设计定的宽，就把字当场量着凑到超过它。用 `apps/workbench/test/helpers/text-rows.ts` 的 `rowsAt`、`longerThan`。
 - **超时会报出用例或文件。** Node 给用例默认 4 分钟。测试文件进程开始执行后 6 分钟仍未退出时，运行器报出文件路径并中止本次测试。GitHub 上每一份浏览器作业的总时限为 15 分钟，包含安装、构建和这一份的运行。
 - **CI 分 3 份并行跑。** 工作流的 `browser-shard` 按 `scripts/lib/browser-test-times.json` 里记下的各文件用时分匀（`--shard-index`、`--shard-count`），每个文件恰好在一份里；没记过用时的新文件按中位数自动归入；桌面客户端的几个文件（`desktop-*`）先发，各占一份。桌面页面的测试分在三个文件里（共用件在 `desktop-pages-harness.ts`），加用例时放进内容对得上的那个，别让单个文件逼近 6 分钟。`browser` 这项只在各份都成功时才绿，名字和以前一样。用时表过时只影响分得匀不匀：每份日志最后有一行 `browser test file seconds:`，照抄进表即可。本机 `npm run test:browser` 仍一次跑全部。
 - 本机运行与环境变量见[开发规范](standards.md)里 hook 检查一节（先 `npm run build`，再设 `EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE`）。

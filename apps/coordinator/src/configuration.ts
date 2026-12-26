@@ -15,6 +15,7 @@ import { realPathInsideRoots } from "./hub/roots.js";
 import { ownSessionsConfigurationSchema } from "./own-sessions/config.js";
 import { ownerConflict } from "./own-sessions/owner.js";
 import { ownSessionEntries } from "./own-sessions/composition.js";
+import { readProjectTimeZones } from "./project-time-zone.js";
 import type { OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
@@ -91,6 +92,8 @@ const integrationSchema = z.strictObject({
   }).optional(),
   projectOwners: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(100) }))
     .refine(entries => new Set(entries.map(e => e.projectId)).size === entries.length, "One owner per project").default([]),
+  /** The time zone a project lives by. Read apart (./project-time-zone.ts): a mistake in it counts as nothing written, and the rest of the file stands. */
+  projectTimeZones: z.unknown().optional(),
   scheduling: z.strictObject({
     enabled: z.boolean(), grants: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().min(1).max(100), scopeId: z.string().min(1).max(4000).refine(value => value !== "task-timing:*"), roleId: z.string().min(1).max(4000) })).max(200),
     /** Create and continue ordinary daily Task series for this exact project, actor and Role. */
@@ -477,7 +480,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     if (roots && await realPathInsideRoots(roots, template.cwd) === null) return null;
     return { template, hash: delegationTemplateHash(template) };
   };
-  return { runtime, projectOwners: configuration.projectOwners, sessionStallMinutes: configuration.sessionStallMinutes,
+  return { runtime, projectOwners: configuration.projectOwners, ...readProjectTimeZones(parsed.projectTimeZones), sessionStallMinutes: configuration.sessionStallMinutes,
     sessionMessages, directInputs, ownSessions, ownSessionsError, ownSessionActors: own.actors,
     // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
     team: { runtime: configuration.runtime, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },

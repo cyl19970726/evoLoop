@@ -20,7 +20,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { sessionPreparationHints } from "@evoloop/contracts/session-preparation";
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
-import { HUB_IDENTITY_HEADER } from "@evoloop/contracts";
+import { HUB_IDENTITY_HEADER, type ProjectReading } from "@evoloop/contracts";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
 import { z } from "zod";
@@ -28,6 +28,7 @@ import { stageProjectionQuerySchema } from "@evoloop/contracts/stage-projection"
 import type { RuntimeRunner } from "./runtime/runner.js";
 import { runInputPage } from "./runtime/input-read.js";
 import type { NativeInputBridge } from "./runtime/native-input.js";
+import type { EngineTroubles } from "./runtime/engine-troubles.js";
 import { publicNativeObservationView, type NativeObservationBridge } from "./runtime/native-observation.js";
 import type { UsageService } from "@evoloop/core/usage";
 import type { ContextBudgetConfig, UsageBudgetConfig } from "@evoloop/contracts";
@@ -98,6 +99,7 @@ import { registerProjectConfigurationRoutes, type ProjectConfigurationSource } f
 
 declare module "fastify" { interface FastifyRequest { principal: Principal | null; workerIdentity: WorkerIdentity | null } }
 const pageSchema = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50), cursor: idSchema.optional() });
+const CANNOT_WRITE_NOW = "服务现在只能看，不能写。正在自己恢复，过一会儿再试。";
 const errorStatus = (code: string) => code === "FORBIDDEN" ? 403 : code === "NOT_FOUND" ? 404 : 409;
 /**
  * The one answer a browser may keep. The workbench build names every file it writes into assets/ after the file's content (name-<8 characters>.ext),
@@ -181,6 +183,7 @@ export async function buildServer(options: {
   sessionTimeline?: SessionTimelineService;
   nativeInputs?: NativeInputBridge;
   nativeObservation?: NativeObservationBridge;
+  engineTroubles?: Pick<EngineTroubles, "of" | "counts">;
   usage?: UsageService;
   usageBudget?: () => Promise<UsageBudgetConfig | null>;
   contextBudget?: () => Promise<ContextBudgetConfig | null>;
@@ -298,6 +301,8 @@ export async function buildServer(options: {
   goalMapPool?: Pool;
   /** Who is a person: a delivery that names one and only an agent may sign for waits for nobody. Absent: not looked at. */
   personsOf?: import("./auth.js").PersonsOf;
+  /** The time zone a project lives by; null when none is written for it. */
+  projectTimeZone?: import("./project-time-zone.js").ProjectTimeZone;
   /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
   capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
@@ -336,7 +341,7 @@ export async function buildServer(options: {
         return rejected(error instanceof HubIdentityError ? error.reason : "verification failed");
       }
       if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite())
-        return reply.code(503).send({ code: "UNAVAILABLE", message: "协调者资格不可用；请保留操作 ID 并回读。" });
+        return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
       return;
     }
     request.principal = authenticate(request.headers.authorization, credentials);
@@ -346,7 +351,7 @@ export async function buildServer(options: {
     }
     if (!request.principal) return reply.code(401).send({ code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
     if (request.method !== "GET" && request.method !== "HEAD" && options.canWrite && !options.canWrite()) {
-      return reply.code(503).send({ code: "UNAVAILABLE", message: "协调者资格不可用；请保留操作 ID 并回读。" });
+      return reply.code(503).send({ code: "UNAVAILABLE", message: CANNOT_WRITE_NOW });
     }
   });
   // An own Session is read by who opened it. To anybody else every address of it, by Session or by seat, answers as if there were none.
@@ -419,7 +424,13 @@ export async function buildServer(options: {
     documentOriginals: !!options.documents, knowledge: !!options.knowledge, runtime: options.runtime?.status().available ?? false,
     sourceConfiguration: options.sourceConfiguration?.(principal) ?? {git: false, wiki: false},
   });
-  app.get("/health", async () => ({ status: options.canWrite?.() === false ? "unavailable" : "ok", capabilities: currentCapabilities() }));
+  app.get("/health", async (_request, reply) => {
+    const writable = options.canWrite?.() !== false;
+    // By the status: whoever watches from outside reads that, and not the text.
+    // Open to everyone: how many Sessions, and never which or with what model.
+    return reply.code(writable ? 200 : 503).send({ status: writable ? "ok" : "unavailable", capabilities: currentCapabilities(),
+      ...(options.engineTroubles ? { sessionTroubles: options.engineTroubles.counts() } : {}) });
+  });
   app.get<{ Querystring: { acceptanceChallenge?: string } }>("/api/session", async request => {
     const principal = who(request.principal);
     if (options.observeAcceptanceIdentity && typeof request.query.acceptanceChallenge === "string" && !request.workerIdentity) {
@@ -584,7 +595,10 @@ export async function buildServer(options: {
     }
     return reply.code(result.status === "applied" ? 200 : errorStatus(result.code)).send(result);
   });
-  app.get("/api/projects/:projectId", async request => options.service.getProject(who(request.principal), params(request.params).projectId!));
+  app.get("/api/projects/:projectId", async (request): Promise<ProjectReading> => {
+    const projectId = params(request.params).projectId!, project = await options.service.getProject(who(request.principal), projectId);
+    return { ...project, timeZone: await options.projectTimeZone?.(projectId) ?? null };
+  });
   app.get("/api/projects/:projectId/team", request =>
     options.service.getTeam(who(request.principal), params(request.params).projectId!));
   app.get("/api/projects/:projectId/flows", request =>
@@ -832,7 +846,15 @@ export async function buildServer(options: {
     const fullGrants=callerGrants(projectId,principal.actorId).filter(g=>g.sandbox==="danger-full-access"&&
       (g.approvalPolicy??"never")==="never"&&g.networkAccess!==false);
     const allowed=new Set(fullGrants.flatMap(grantModels));
-    return {...current,provider,models:current.status==="available"?current.models:[],
+    // The engine goes by the exact name: with `codex/x` in its catalog it does not know `x`. Without a catalog nobody can say.
+    let inUseNotListed:string[]|null=null;
+    if(provider==="codex"&&current.status==="available"){
+      const using=(await options.service.listRuntimeSessions(principal,projectId)).filter(s=>
+        s.state==="ready"&&sessionProvider(s)===provider&&s.actualModel&&!current.models.includes(s.actualModel));
+      const hidden=new Set(using.length?await ownSessions?.hidden(projectId,using.map(s=>s.id),principal.actorId):[]);
+      inUseNotListed=[...new Set(using.filter(s=>!hidden.has(s.id)).map(s=>s.actualModel!))].sort();
+    }
+    return {...current,...(inUseNotListed?{inUseNotListed}:{}),provider,models:current.status==="available"?current.models:[],
       options:current.status==="available"?current.options?.filter(option=>allowed.has(option.model))??[]:[],
       authorizedModels:[...allowed],
       modelStatus:current.status==="available"?current.models.map(model=>({model,authorized:allowed.has(model)})):[],
@@ -924,8 +946,12 @@ export async function buildServer(options: {
     return options.compaction.reconcile(who(request.principal),p.projectId,p.id);
   });
   if (options.allocationRelations) registerAllocationRelationRoutes(app, options.allocationRelations);
+  const troublesOf = (projectId: string, target: ObservedSession["target"]): Pick<ObservedSession, "troubles"> => {
+    const troubles = target.kind === "owned" ? options.engineTroubles?.of(projectId, target.sessionId) : null;
+    return troubles?.length ? { troubles } : {};
+  };
   if (options.sessionWork) registerSessionWorkRoutes(app, options.sessionWork, (principal, projectId, session) => ({
-    ...session, capabilities: { ...session.capabilities,
+    ...session, ...troublesOf(projectId, session.target), capabilities: { ...session.capabilities,
       send: options.sessionMessages && session.target.kind === "owned" &&
         mayAccessSession(principal, projectId, session.target.sessionId) ? session.capabilities.send : {
         available: false, mode: "unavailable", reason: session.target.kind === "owned" &&
@@ -1131,8 +1157,8 @@ export async function buildServer(options: {
   app.get("/api/projects/:projectId/stages", async request => options.service.listStages(who(request.principal), params(request.params).projectId!));
   // The stages as milestones (docs/frontend/milestones-design.md §2). A static path, so it is never read as a stage id.
   app.get("/api/projects/:projectId/stages/milestones", async request => {
-    const query = stageProjectionQuerySchema.parse(request.query ?? {});
-    return options.service.getStageProjection(who(request.principal), params(request.params).projectId!, query.timeZone);
+    const query = stageProjectionQuerySchema.parse(request.query ?? {}), projectId = params(request.params).projectId!;
+    return options.service.getStageProjection(who(request.principal), projectId, query.timeZone ?? await options.projectTimeZone?.(projectId) ?? undefined);
   });
   app.get("/api/projects/:projectId/stages/:id", async request => {
     const p = params(request.params); return options.service.getStage(who(request.principal), p.projectId!, p.id!);
@@ -1219,7 +1245,7 @@ export async function buildServer(options: {
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
   if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
-  if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool, options.personsOf);
+  if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool, options.personsOf, options.projectTimeZone);
   if (options.capabilityTrials !== undefined) registerCapabilityRoutes(app, options.capabilityTrials);
   registerEvaluationRoutes(app, options.service, options.readEvaluationPacket);
   registerProjectConfigurationRoutes(app, options.service, options.projectConfiguration);

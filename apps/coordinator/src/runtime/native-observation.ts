@@ -29,41 +29,62 @@ export class NativeObservationBridge {
   // reconstructed from only the final `last`.
   private usage = new Map<string, PendingUsage[]>();
   private errors = new Set<string>();
+  /** What started their Turn could not be read; the next round reads it again. Apart from `errors`, which only a new save settles. */
+  private unread = new Set<string>();
   private writes: Promise<void> = Promise.resolve();
   constructor(private readonly deps: { service: NativeObservationService; canWrite(): boolean;
+    /** True as soon as this service may write; false when it will not any more (it stops). */
+    whenWritable(): Promise<boolean>;
     projects(): Promise<string[]>; session(projectId: string, sessionId: string): Promise<RuntimeSessionRecord | null>; now(): string }) {}
 
   attach(runtime: ObservableRuntime): void {
-    this.detach(); this.runtime = runtime; this.entries.clear(); this.usage.clear(); this.errors.clear(); this.connectionId = null;
+    this.detach(); this.runtime = runtime; this.entries.clear(); this.usage.clear(); this.errors.clear(); this.unread.clear(); this.connectionId = null;
     this.unsubscribe = runtime.onEvent(event => this.observe(runtime, event));
     this.disconnect = runtime.onDisconnect(() => {
       const connectionId = this.connectionId;
       if (runtime !== this.runtime || !connectionId) return;
       this.connectionId = null;
-      if (!this.deps.canWrite()) return;
       // Persist the last bounded facts before marking the connection stale. Serialize behind any in-flight flush.
       this.enqueue(async () => {
         for (const entry of this.entries.values()) {
           if (entry.value.connectionId !== connectionId || !entry.dirty) continue;
           const value = { ...entry.value, freshness: "stale" as const, staleReason: "disconnected" };
-          try { await this.saveWithUsage(entry, value); }
-          catch { this.errors.add(keyOf(value.projectId, value.sessionId)); }
+          if (!await this.kept(() => this.saveWithUsage(entry, value))) this.errors.add(keyOf(value.projectId, value.sessionId));
         }
         for (const projectId of await this.deps.projects())
-          await this.deps.service.staleConnection(projectId, connectionId, "disconnected");
+          await this.kept(() => this.deps.service.staleConnection(projectId, connectionId, "disconnected"));
       });
     });
   }
   async opened(): Promise<void> {
     const connectionId = this.runtime?.nativeInputConnectionId?.();
-    if (!connectionId || !this.deps.canWrite()) return;
+    if (!connectionId) return;
     await this.drain();
-    for (const projectId of await this.deps.projects())
-      await this.deps.service.invalidateConnections(projectId, connectionId);
+    // Listened to from here on, also while nothing can be saved: what it says meanwhile is kept like everything else.
     this.connectionId = connectionId;
+    if (!await this.deps.whenWritable()) return;
+    for (const projectId of await this.deps.projects()) {
+      // Gone while that was waited for: what the next connection says is not to be called stale in the name of this one.
+      if (this.connectionId !== connectionId) return;
+      await this.deps.service.invalidateConnections(projectId, connectionId);
+    }
+  }
+  /**
+   * Does what cannot be done later, because the connection it is about is gone: waits until this service may write, and tries again when the
+   * database went away on the way. False when it did not work or the service stops.
+   */
+  private async kept(work: () => Promise<unknown>): Promise<boolean> {
+    for (let failed = 0; failed < 2;) {
+      if (!await this.deps.whenWritable()) return false;
+      try { await work(); return true; }
+      // The writer's lock went with the same database: that is not the work's fault, and is waited for.
+      catch { if (this.deps.canWrite()) failed++; }
+    }
+    return false;
   }
   private observe(runtime: ObservableRuntime, event: RuntimeEvent): void {
-    if (runtime !== this.runtime || !this.deps.canWrite() || !event.projectId || !event.sessionId || !event.threadId) return;
+    // Kept in memory whether or not it can be saved now: the Turn goes on, and what is missed here is not said again.
+    if (runtime !== this.runtime || !event.projectId || !event.sessionId || !event.threadId) return;
     const connectionId = runtime.nativeInputConnectionId?.();
     if (!connectionId || connectionId !== this.connectionId) return;
     const key = keyOf(event.projectId, event.sessionId), prior = this.entries.get(key);
@@ -115,7 +136,8 @@ export class NativeObservationBridge {
           const saved = await this.deps.service.refreshSource(projectId, session.id);
           const entry = this.entries.get(key);
           if (entry && !entry.dirty && saved?.connectionId === connectionId) entry.value = saved;
-        } catch { this.errors.add(key); }
+          this.unread.delete(key);
+        } catch { this.unread.add(key); }
       }
     });
     await this.drain();
@@ -130,7 +152,7 @@ export class NativeObservationBridge {
       return { ...view, freshness: "stale", staleReason: "session_unavailable" };
     if (connectionId !== this.currentConnectionId() || !this.deps.canWrite())
       return { ...view, freshness: "stale", staleReason: "connection_unavailable" };
-    if (this.errors.has(keyOf(projectId, sessionId)))
+    if (this.unreadable(keyOf(projectId, sessionId)))
       return { ...view, freshness: "stale", staleReason: "projection_unavailable" };
     return view;
   }
@@ -141,10 +163,11 @@ export class NativeObservationBridge {
    */
   current(projectId: string, sessionId: string): (NativeObservationView & { lastNonIdleStatusAt: string | null }) | null {
     const key = keyOf(projectId, sessionId), entry = this.entries.get(key);
-    if (!entry || this.errors.has(key) || entry.value.connectionId !== this.runtime?.nativeInputConnectionId?.()) return null;
+    if (!entry || this.unreadable(key) || entry.value.connectionId !== this.runtime?.nativeInputConnectionId?.()) return null;
     const { connectionId: _connectionId, ...view } = entry.value;
     return { ...view, lastNonIdleStatusAt: entry.lastNonIdleStatusAt };
   }
+  private unreadable(key: string): boolean { return this.errors.has(key) || this.unread.has(key); }
   async drain(): Promise<void> { await this.writes; }
   detach(): void { this.unsubscribe?.(); this.disconnect?.(); this.unsubscribe = null; this.disconnect = null; this.runtime = null; }
 }

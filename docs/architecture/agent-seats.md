@@ -35,7 +35,7 @@
 
 | 方法与路径 | 做什么 | 返回 | CLI |
 | --- | --- | --- | --- |
-| `GET /seats` | 席位列表：现任会话、现在收不收得到、留着几句 | `SeatSummary[]` | `seat list` |
+| `GET /seats` | 席位列表：现任会话、现在收不收得到、留着几句；现任会话的引擎跑歪了时多一个 `troubles`（[什么时候有](codex-integration.md#引擎跑歪了)） | `SeatSummary[]` | `seat list` |
 | `GET /seats/:seatId?beforeSeq=&limit=` | 一个席位和它的分段 | `SeatDetail` | `seat show` |
 | `POST /seats` | 登记席位 | `SeatDetail` | `seat register` |
 | `GET /seats/:seatId/succession?sessionId=` | 换主会话前预览：哪些话会转、缺哪些授权 | `SeatSuccessionPreview` | `seat preview` |

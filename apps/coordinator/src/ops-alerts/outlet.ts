@@ -10,12 +10,16 @@ export type AlertOutletConfig =
   | { kind: "webhook"; url: string; headers: Record<string, string>; timeoutMs: number }
   | { kind: "command"; argv: string[]; timeoutMs: number };
 
+/** The alerts this version has words for. A newer version may have left others in the table: those are not sent, because any words of ours would be wrong. */
+export const ALERT_KINDS = ["provider_hold", "session_quota_block", "child_loss_block", "child_loss", "stall", "scheduling_stall", "leader_session_ambiguous",
+  "model_unknown", "compacting_in_circles"] as const;
+
 export interface AlertMessage {
   schema: "evoloop.alert.v1";
   projectId: string;
   /** Stable for one episode: the same key means the same alert, so a receiver can de-duplicate or thread on it. */
   key: string;
-  kind: "provider_hold" | "session_quota_block" | "child_loss_block" | "child_loss" | "stall" | "scheduling_stall" | "leader_session_ambiguous";
+  kind: (typeof ALERT_KINDS)[number];
   event: "opened" | "resolved";
   /** One-paragraph Chinese text, ready to show as a message body. */
   text: string;
