@@ -192,7 +192,8 @@ export class OpsAlertPump {
    * What the engine says about itself in a Session: that it does not know the model, that it compacts in circles (runtime/engine-troubles.ts). One
    * alert per episode (key `engine:<kind>:<session>:<ms it began>`), opened when the pump sees it and resolved when it is gone. That is known in the
    * memory of this process only, so what an engine connection before this one said ends without a word that all is well. One that comes and goes
-   * between two looks is not reported. It goes only to the configured outlet, and stops nothing.
+   * between two looks is not reported; nor is a model that was fine for a while between them: while it is unknown again it is the same alert. It goes
+   * only to the configured outlet, and stops nothing.
    */
   private async reconcileEngineTroubles(projectId: string): Promise<void> {
     if (!this.deps.engineTroubles) return;
@@ -203,9 +204,10 @@ export class OpsAlertPump {
     const present = sessions.flatMap(({ sessionId, troubles }) => troubles.map(trouble => ({ sessionId, trouble, key: `engine:${trouble.kind}:${sessionId}:${Date.parse(trouble.since)}` })))
       .filter(({ sessionId }) => team.has(sessionId));
     for (const alert of open) {
-      if (present.some(({ key }) => key === alert.alertKey)) continue;
-      const troubleEnded = !team.has(alert.sessionId) ? "closed" : alert.details.connectionId !== connectionId ? "restarted"
-        : alert.kind === "model_unknown" && present.some(({ sessionId, trouble }) => sessionId === alert.sessionId && trouble.kind === alert.kind) ? "replaced" : "well";
+      const same = alert.details.connectionId === connectionId;
+      const other = present.find(({ sessionId, trouble }) => alert.kind === "model_unknown" && sessionId === alert.sessionId && trouble.kind === alert.kind);
+      if (present.some(({ key }) => key === alert.alertKey) || same && other && other.trouble.model === alert.details.model) continue;
+      const troubleEnded = !team.has(alert.sessionId) ? "closed" : !same ? "forgotten" : other ? "replaced" : "well";
       await resolveEngineTroubleAlert(pool, { projectId, alertKey: alert.alertKey, resolvedAt: at, details: { ...alert.details, troubleEnded } });
     }
     for (const { sessionId, trouble: { kind, since, model, times, percent }, key } of present) {

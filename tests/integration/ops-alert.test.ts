@@ -873,7 +873,7 @@ test("the owner's own Session is not reported; alerts given up on never keep a n
 
 /** What the engine says about itself, as the service hears it: the real EngineTroubles, and an engine whose words are ours. */
 function engineSaying(h: Awaited<ReturnType<typeof harness>>) {
-  let connection = randomUUID() as string, hear: (event: never) => void = () => {}, turn = 0;
+  let connection: string | null = randomUUID(), hear: (event: never) => void = () => {}, turn = 0;
   const troubles = new EngineTroubles({ canWrite: () => true, now: () => new Date().toISOString(), announce: async () => {}, log: () => {} });
   const attach = () => troubles.attach({ onEvent: listener => { hear = listener as never; return () => {}; }, onDisconnect: () => () => {}, nativeInputConnectionId: () => connection });
   attach();
@@ -885,7 +885,7 @@ function engineSaying(h: Awaited<ReturnType<typeof harness>>) {
       for (let n = 0; n < 2; n += 1) { for (const method of ["item/started", "item/completed"]) say(sessionId, method, { item: { type: "contextCompaction" } }, id);
         say(sessionId, "thread/tokenUsage/updated", { tokenUsage: { last: { inputTokens: share * 1000 }, modelContextWindow: 1000 } }, id); }
       return () => say(sessionId, "turn/completed", { turn: { status: "completed" } }, id); },
-    restart: () => { connection = randomUUID(); attach(); } };
+    restart: () => { connection = randomUUID(); attach(); }, die: () => { connection = null; } };
 }
 const sent = (h: Awaited<ReturnType<typeof harness>>, from = 0) => h.received.slice(from).map(m => `${m.kind}:${m.event}:${m.facts.sessionId}`);
 
@@ -918,16 +918,33 @@ test("an engine or a service that started anew ends the alert without a word tha
   engine.unknown(a); await pump.tick();
   engine.restart(); await pump.tick();
   assert.deepEqual(sent(h), [`model_unknown:opened:${a}`, `model_unknown:resolved:${a}`]);
-  assert.match(h.received[1]!.text, /以前的不算了。再出现会另发一条/); assert.doesNotMatch(h.received[1]!.text, /恢复|没再说/);
+  const forgotten = /到此结束：引擎断开过，或者服务重新开过，以前的不算了。再出现会另发一条/;
+  assert.match(h.received[1]!.text, forgotten); assert.doesNotMatch(h.received[1]!.text, /恢复|没再说/);
   engine.unknown(a); await pump.tick();
+  // The same model, not known by the engine that came after it either, and both before anybody looked: two alerts, because the first engine is gone.
+  await new Promise(done => setTimeout(done, 5)); engine.restart(); engine.unknown(a); await pump.tick();
+  assert.deepEqual(sent(h, 3), [`model_unknown:resolved:${a}`, `model_unknown:opened:${a}`]); assert.match(h.received[3]!.text, forgotten); h.received.splice(3, 2);
   // Another service process: it has heard nothing yet.
   const next = engineSaying(h); await h.pump({ engineTroubles: next.troubles }).tick();
-  assert.match(h.received[3]!.text, /以前的不算了/);
+  assert.match(h.received[3]!.text, forgotten);
   next.unknown(a, "one"); await h.pump({ engineTroubles: next.troubles }).tick(); next.unknown(a, "two"); await h.pump({ engineTroubles: next.troubles }).tick();
   assert.deepEqual(h.received.slice(4).map(m => `${m.event}:${m.facts.model}`), ["opened:one", "resolved:one", "opened:two"]); assert.match(h.received[5]!.text, /换了一个型号，引擎还是不认识/);
   await h.pool.query("UPDATE runtime_session SET state='closing',version=version+1,close_operation_id=$2,updated_at=now() WHERE session_id=$1", [a, randomUUID()]);
-  await h.pump({ engineTroubles: next.troubles }).tick(); assert.match(h.received[7]!.text, /关了，“引擎认不出型号 two”到此结束/);
+  await h.pump({ engineTroubles: next.troubles }).tick(); assert.match(h.received[7]!.text, /【evoLoop 更新】.*开始关了，“引擎认不出型号 two”到此结束/);
   assert.equal(h.received.length, 8); assert.equal(h.state.errors, 0);
+});
+
+test("an engine that is gone and not back is not said to have started again; a model that is unknown again before anybody looked is the same alert", async t => {
+  const h = await harness(t); h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const engine = engineSaying(h), pump = h.pump({ engineTroubles: engine.troubles }), a = await bareSession(h);
+  engine.unknown(a); await pump.tick();
+  // One Turn without the sentence, and then it is there again: nothing new to say, and no model was replaced.
+  engine.turn(a); engine.turn(a); assert.deepEqual(engine.troubles.of(h.projectId, a), []); await new Promise(done => setTimeout(done, 5)); engine.unknown(a);
+  await pump.tick(); await pump.tick(); assert.deepEqual(sent(h), [`model_unknown:opened:${a}`]);
+  engine.turn(a); engine.turn(a); await pump.tick(); assert.deepEqual(sent(h, 1), [`model_unknown:resolved:${a}`]); assert.match(h.received[1]!.text, /没再说不认识型号 a-model/);
+  engine.unknown(a); await pump.tick(); engine.die(); await pump.tick();
+  assert.deepEqual(sent(h, 2), [`model_unknown:opened:${a}`, `model_unknown:resolved:${a}`]);
+  assert.match(h.received[3]!.text, /引擎断开过，或者服务重新开过/); assert.equal(h.received[3]!.facts.troubleEnded, "forgotten"); assert.equal(h.state.errors, 0);
 });
 
 test("the owner's own Session is not reported when its engine goes wrong", async t => {
