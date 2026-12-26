@@ -15,7 +15,7 @@ function fixture(t, sources) {
   const pids = join(dir, "pids");
   const files = Object.entries(sources).map(([name, source]) => {
     const file = join(dir, `${name}.test.mjs`);
-    writeFileSync(file, `import assert from "node:assert/strict"; import { fork, spawn, spawnSync } from "node:child_process"; import { appendFileSync } from "node:fs"; import { createServer } from "node:http"; import { after, describe, it, test } from "node:test";
+    writeFileSync(file, `import assert from "node:assert/strict"; import { fork, spawn, spawnSync } from "node:child_process"; import fs, { appendFileSync } from "node:fs"; import { createServer } from "node:http"; import { after, beforeEach, describe, it, test } from "node:test";
 const note = pid => appendFileSync(${JSON.stringify(pids)}, pid + "\\n"); note(process.pid); setTimeout(() => process.exit(9), 30_000).unref();
 const child = () => note(spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "inherit" }).pid);
 ${source}\n`);
@@ -64,6 +64,8 @@ test("a file that takes long and gives a result now and then is let be, whether 
     // Between tests that wait for nothing the process does not come round to anything else.
     sync: `for (const name of ${names}) test(name, () => { spawnSync("sleep", ["0.8"]); });` });
   const { code, out } = await start(["--silence-limit=3", "--test-concurrency=2", ...f.files]).done; assert.equal(code, 0, out);
+  const g = fixture(t, { "hook-fails": `describe("all", () => { beforeEach(async () => { ${pause} throw new Error("not ready"); }); for (const name of ${names}) it(name, () => {}); });` }), red = await start(["--silence-limit=3", ...g.files]).done;
+  assert.equal(red.code, 1); assert.equal(count(red.out, "tests"), 5, red.out); assert.ok(!red.out.includes("没有新的结果"), red.out);
   for (const [, seconds, silence] of Object.values(JSON.parse(/^unit test files, \[tests, seconds, longest silence\]: (.*)$/m.exec(out)[1]))) assert.ok(seconds >= 0.8 && silence >= 0.8 && silence < 3, `${seconds} ${silence}`);
 });
 
@@ -86,10 +88,13 @@ test("a test that failed makes the file red, whatever its exit code says", async
   const f = fixture(t, {
     "exits-0": 'test("red", () => assert.fail("one")); test("goes", () => process.exit(0));', "sets-0": 'test("red", () => assert.fail("two")); process.on("exit", () => { process.exitCode = 0; });',
     hook: 'describe("group", () => { after(() => { throw new Error("three"); }); it("fine", () => {}); }); process.on("exit", () => { process.exitCode = 0; });',
+    // A test may put its own in place of what writes files: what is noted down here goes past it, and is not counted by it.
+    "own-fs": 'test("in place", () => { fs.writeFileSync = () => {}; }); test("red", () => assert.fail("four")); process.on("exit", () => { process.exitCode = 0; });',
+    "counts-writes": 'test("one", async t => { const { mock } = t.mock.method(fs, "writeFileSync", () => {}); await t.test("inner", () => {}); fs.writeFileSync("x", "y"); assert.equal(mock.callCount(), 1); });',
     "only-todo": 'test("for later", { todo: true }, () => assert.fail("not yet"));',
   });
-  for (const file of f.files.slice(0, 3)) { const { code, out } = await start([file]).done; assert.equal(code, 1, out); assert.ok(out.slice(out.lastIndexOf("红的文件")).includes(`✖ ${file}`), out); }
-  assert.equal((await start([f.files[3]]).done).code, 0);
+  for (const file of f.files.slice(0, 4)) { const { code, out } = await start([file]).done; assert.equal(code, 1, out); assert.ok(out.slice(out.lastIndexOf("红的文件")).includes(`✖ ${file}`), out); }
+  for (const file of f.files.slice(4)) { const { code, out } = await start([file]).done; assert.equal(code, 0, out); }
   // What was only for later is not why it is red.
   const g = fixture(t, { died: 'test("for later", { todo: true }, () => assert.fail("not yet")); process.on("exit", () => { process.exitCode = 3; });' }), { code, out } = await start(g.files).done;
   assert.equal(code, 1); assert.match(out.slice(out.lastIndexOf("红的文件")), /退出码 3/); assert.equal(count(out, "fail"), 1);

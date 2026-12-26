@@ -45,7 +45,7 @@ function follow(path) {
       const parts = Buffer.concat([rest, chunk.subarray(0, size)]), end = parts.lastIndexOf(10) + 1; rest = Buffer.from(parts.subarray(end));
       for (const line of parts.subarray(0, end).toString().split("\n")) if (line) lines.push(JSON.parse(line));
     }
-    if (lines.slice(known).some(line => line.ended)) moments.push(performance.now());
+    if (lines.slice(known).some(line => line.type)) moments.push(performance.now());
   } };
 }
 

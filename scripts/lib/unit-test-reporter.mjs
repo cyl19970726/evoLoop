@@ -5,10 +5,11 @@ import { subscribe } from "node:diagnostics_channel";
 import fs from "node:fs";
 import { inspect } from "node:util";
 
-const { appendFileSync, openSync } = fs, to = new URL(import.meta.url).searchParams.get("to");
+// Taken before a test can put its own in their place. `appendFileSync` would not do: it goes by way of `fs.writeFileSync`.
+const { openSync, writeSync } = fs, to = new URL(import.meta.url).searchParams.get("to");
 /** One process writes, the first: another that a test starts with the same options, or a thread, has tests of its own. */
 const fd = (() => { try { return openSync(to, "wx"); } catch (error) { if (error.code === "EEXIST") return null; throw error; } })();
-const note = line => { if (fd !== null) appendFileSync(fd, `${JSON.stringify(line)}\n`); };
+const note = line => { if (fd !== null) writeSync(fd, `${JSON.stringify(line)}\n`); };
 const words = error => { const cause = error?.code === "ERR_TEST_FAILURE" ? error.cause : error; return typeof cause === "string" ? cause : inspect(cause); };
 
 const ids = new WeakMap(), threw = new Map(), key = ({ file, nesting, name }) => `${file}:${nesting}:${name}`; let last = 0;
