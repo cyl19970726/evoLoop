@@ -1,11 +1,12 @@
 // How a recorded pull request is asked of `gh` (apps/coordinator/src/own-sessions/git.ts `pullRequestState`, `pullRequestDetails`):
 // by its address, in the repository while it is there, and given up on when it takes too long or the service stops.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { pullRequestDetails, pullRequestState } from "../src/own-sessions/git.js";
+import { openPullRequest, pullRequestDetails, pullRequestFacts, pullRequestState } from "../src/own-sessions/git.js";
 import { PullRequestWork, workOf, type PullRequestWorkDeps } from "../src/own-sessions/work.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-pr-lookup-")));
@@ -39,7 +40,7 @@ test("how much is on the pull request is asked in the same call, and is what the
     workOf(recorded, "open", null, { pr, same: null, trouble: null, refusedHead: null, byAnother: false, told: false })!;
   says(whole);
   const pr = await pullRequestDetails(repository, url);
-  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,additions,deletions,statusCheckRollup`, cwd: repository });
+  assert.deepEqual(asked(), { args: `pr view ${url} --json=state,createdAt,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,additions,deletions,statusCheckRollup`, cwd: repository });
   assert.deepEqual(work(pr).size, { files: 3, added: 12, removed: 4 });
   // Not looked at since the service started: not known, and nothing stands in for it.
   assert.equal(work(null).size, null);
@@ -114,4 +115,31 @@ test("stopping the service kills a gh that hangs", async () => {
   setTimeout(() => halt.abort(), 200);
   await assert.rejects(lookup);
   assert.ok(Date.now() - began < 5000, `waited ${Date.now() - began} ms`);
+});
+
+test("of the open pull requests of a branch it is the recorded one, and one from a fork only where that fork is the user's own", async () => {
+  const cwd = join(home, "listed"), pull = (number: number, over: object = {}) => ({ number, url: `https://example.invalid/acme/app/pull/${number}`, state: "OPEN", isCrossRepository: false, headRepositoryOwner: { login: "acme" }, ...over });
+  const found = async (origin: string | null, list: unknown[], recorded?: number) => {
+    rmSync(cwd, { recursive: true, force: true }); execFileSync("git", ["init", "-q", cwd]);
+    if (origin) execFileSync("git", ["-C", cwd, "remote", "add", "origin", origin]);
+    says(list);
+    return (await openPullRequest(cwd, "work", recorded))?.number ?? null;
+  };
+  assert.equal(await found("git@github.com:acme/app.git", [pull(9), pull(5)]), 9);
+  assert.equal(await found("git@github.com:acme/app.git", [pull(9), pull(5)], 5), 5, "the one that is followed already");
+  const fork = pull(9, { isCrossRepository: true, headRepositoryOwner: { login: "Sam" } });
+  assert.equal(await found("git@github.com:acme/app.git", [fork]), null, "somebody else's branch of the same name");
+  for (const origin of ["git@github.com:sam/app.git", "https://github.com/Sam/app", "ssh://git@github.com/sam/app.git"]) assert.equal(await found(origin, [fork]), 9, origin);
+  assert.equal(await found(null, [fork]), null);
+  assert.equal(await found("git@github.com:sam/app.git", [pull(3), fork]), 9, "a branch by that name in the repository the fork was made from");
+  assert.equal(await found("git@github.com:acme-before/app.git", [pull(9)]), 9, "the owner goes by another name now");
+});
+
+test("a repository without a remote is not one that GitHub did not answer for", async () => {
+  const cwd = join(home, "alone"); execFileSync("git", ["init", "-q", "-b", "work", cwd]);
+  execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "start"]);
+  const { missing, known } = await pullRequestFacts(cwd, "work");
+  assert.deepEqual([missing, known], ["这个仓库没有叫 origin 的远端。", true]);
+  execFileSync("git", ["-C", cwd, "remote", "add", "origin", join(home, "nowhere.git")]);
+  assert.deepEqual([(await pullRequestFacts(cwd, "work")).missing, (await pullRequestFacts(cwd, "work")).known], ["连不上 GitHub。", false]);
 });

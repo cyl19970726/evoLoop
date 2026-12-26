@@ -6,6 +6,7 @@ import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import { leaderNoticePostCommand, noticeLevelOf } from "@evoloop/contracts/leader-notices";
 import type { WorkflowService } from "@evoloop/core";
 import { canonicalJson } from "@evoloop/core";
+import { standingOf } from "@evoloop/core/roles";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { randomUUID } from "node:crypto";
 import type { LeaderNoticeCandidate } from "@evoloop/contracts/leader-notice-packets";
@@ -73,7 +74,7 @@ export interface LeaderResultNoticePumpDeps {
     now?(): number;
   };
   store: LeaderResultNoticeStore;
-  workflow: Pick<WorkflowService,"listRoles"|"listRuntimeSessions"|"execute"|"getOperation">;
+  workflow: Pick<WorkflowService,"listRoles"|"getLastStandingRoleRevision"|"listRuntimeSessions"|"execute"|"getOperation">;
   messages: Pick<SessionMessageService,"get">;
   configuration(): Promise<LeaderResultNoticeConfig | undefined>;
   principals(): Promise<Principal[]>;
@@ -418,8 +419,13 @@ export class LeaderResultNoticePump {
     const receiver=principals.find(p=>p.actorId===target.receiverActorId&&hasDecisionAuthority(p,projectId,"session"));
     if(!sender)return {recipient:null,reason:"NOTICE_SENDER_UNAVAILABLE"};
     if(!receiver)return {recipient:null,reason:"LEADER_RECEIVER_UNAVAILABLE"};
-    const roles=(await this.roles(sender,projectId)).filter(role=>role.proposal.templateKey==="lead"&&
-      role.proposal.roleClass==="system"&&(role.state==="trial"||role.state==="active"));
+    const standing={getLastStandingRevision:(roleId:string)=>this.deps.workflow.getLastStandingRoleRevision(sender,projectId,roleId)};
+    const roles:RoleRecord[]=[];
+    for(const role of await this.roles(sender,projectId)){
+      // By what was accepted last: a revision that is only proposed neither takes the Lead away nor makes a second one.
+      const proposal=(await standingOf(role,standing))?.proposal;
+      if(proposal?.templateKey==="lead"&&proposal.roleClass==="system")roles.push(role);
+    }
     if(roles.length!==1)return {recipient:null,reason:roles.length?"LEADER_ROLE_AMBIGUOUS":"LEADER_ROLE_UNAVAILABLE"};
     if(roles[0]!.id!==target.receiverRoleId)return {recipient:null,reason:"LEADER_ROLE_MISMATCH"};
     const sessions=(await this.deps.workflow.listRuntimeSessions(sender,projectId)).filter(session=>

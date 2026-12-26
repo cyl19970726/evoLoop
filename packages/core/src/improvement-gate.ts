@@ -7,6 +7,7 @@ import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/p
 import type { DecisionRequest } from "@evoloop/contracts/decision-requests";
 import { agreedTo, improvementGaps, readImprovement, seatKind, whoAgrees, type Improvement, type Seat } from "./improvement-tasks.js";
 import { liveUseStore, stripAcceptanceBlock } from "./live-use.js";
+import { standingOf } from "./roles/index.js";
 import { wantedParts } from "./task-parts.js";
 
 export const IMPROVEMENT_METHOD = "method-improve-one-thing";
@@ -15,7 +16,8 @@ export const IMPROVEMENT_METHOD = "method-improve-one-thing";
 export async function improvementTeam(tx: Reader, settings: ImprovementSettings): Promise<{ seats: Seat[]; leaders: string[]; leaderNames: string[] }> {
   const members = (await tx.team?.current())?.spec?.members ?? [], seats: Seat[] = [];
   for (const { name, roleId } of members) {
-    const proposal = (await tx.getRole(roleId))?.proposal;
+    // By what was accepted of the Role last: one that never was, or is on its way out, says nothing about whose seat it is.
+    const proposal = (await standingOf(await tx.getRole(roleId), tx))?.proposal;
     seats.push({ name, kind: seatKind({ templateKey: proposal?.templateKey, roleClass: proposal?.roleClass, takesNotices: roleId === settings.leaderRoleId }) });
   }
   const lead = members.filter((_, index) => seats[index]!.kind === "lead"), leaders = lead.map(member => member.actorId);

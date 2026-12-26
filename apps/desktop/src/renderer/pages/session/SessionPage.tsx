@@ -85,7 +85,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
       <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-warning [overflow-wrap:anywhere]">{session.problem}</p>
       {/* A pull request that was not made is asked for again, or, where it was on the way to ending, ending is gone on with: what would be
           removed is looked at once more. Anything else was said while ending it, which is looked at again. */}
-      {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>
+      {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>去结束</Button>
         : session.state !== "open" ? null : !committedToEnd.has(session.sessionId) ? <PrAgain session={session} />
           : !ending && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>接着结束</Button>}
     </div>}
