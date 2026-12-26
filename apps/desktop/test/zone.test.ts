@@ -26,6 +26,18 @@ test("answered with an error, the zone kept stands, and it is asked again until 
   await zone.until(item => item.data?.timeZone === tokyo, "asked again by itself");
 });
 
+test("answered with an error the first time, there is no zone to go by, and it comes by itself once answered", async t => {
+  const from = await service(t), app = client(t, tempDir(t));
+  const spaceId = await signedIn(app, from);
+  from.broken.set("", { status: 503, code: "RESULT_UNCONFIRMED" });
+  const zone = see<Zone>(app, spaceId, ref);
+  const failed = await zone.until(item => item.error !== null);
+  // Nothing: a page that has no zone writes no day and no time by this computer's clock.
+  assert.equal(failed.data ?? null, null);
+  from.broken.delete(""); written(from, tokyo);
+  await zone.until(item => item.data?.timeZone === tokyo, "asked again by itself");
+});
+
 test("a zone written while the service is up is seen when the window is, and the map is asked for in it", async t => {
   const from = await service(t), app = client(t, tempDir(t), testCipher, tuned(3_600_000)); written(from, null); from.goalMap = goalMap(3);
   const spaceId = await signedIn(app, from), zone = see<Zone>(app, spaceId, ref), map = see(app, spaceId, { name: "goalMap" }), closings = see(app, spaceId, { name: "closings" });

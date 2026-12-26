@@ -92,8 +92,8 @@ export interface ResourceTypes {
     mayAccept?: boolean | null; mayClose?: boolean };
   /** A seat, its newest stretches, and the words for it that are not in a Session yet or not confirmed. `id` is the seat's. */
   seat: { detail: SeatDetail; held: SeatMessage[]; unconfirmed: SeatMessage[] };
-  /** Written for the project by the service's owner; null when none is. `unread`: the service answered with an error and nothing was kept yet. */
-  zone: { timeZone: string | null; unread?: true };
+  /** Written for the project by the service's owner; null when none is. */
+  zone: { timeZone: string | null };
   /** Whether this identity may open sessions of its own here, and from what. A service from before them has no such path: `HTTP_404`. */
   ownOptions: OwnSessionOptions;
   /** One's own sessions, the most recently used first. */

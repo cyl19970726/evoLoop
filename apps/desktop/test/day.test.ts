@@ -26,14 +26,10 @@ test("the zone is the one written for the project; none written says none; an er
   await assert.rejects(readZone(says(new UnreachableError("no answer")), randomUUID()), UnreachableError);
 });
 
-test("the zone resource: an error keeps what was kept; with nothing kept it is as with none written, and asked again", async () => {
+test("the zone resource: an error is not an answer that none is written, whether or not anything was kept", async () => {
   const unsure = new ServiceError(503, "RESULT_UNCONFIRMED", "不知道。"), read = (answer: object | Error, kept?: { timeZone: string | null }) => sources.zone.read(says(answer), randomUUID(), "", kept);
-  await assert.rejects(read(unsure, { timeZone: zone }), ServiceError, "what was kept stands");
-  await assert.rejects(read(unsure, { timeZone: null }), ServiceError);
-  assert.deepEqual(await read(unsure), { timeZone: null, unread: true });
-  assert.equal(sources.zone.partial!({ timeZone: null, unread: true } as never), true);
-  assert.equal(sources.zone.partial!({ timeZone: null } as never), false);
-  await assert.rejects(read(new ServiceError(403, "FORBIDDEN", "不许。")), ServiceError);
+  await assert.rejects(read(unsure, { timeZone: zone }), ServiceError);
+  await assert.rejects(read(unsure), ServiceError);
   await assert.rejects(read(new UnreachableError("no answer")), UnreachableError);
   // What is counted by the day is not read by this computer's zone instead.
   await assert.rejects(sources.goalMap.read(says(unsure), randomUUID(), ""), ServiceError);
