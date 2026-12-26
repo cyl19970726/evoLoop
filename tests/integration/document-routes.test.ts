@@ -85,6 +85,15 @@ test("authenticated document route uploads fixed bytes and reports damaged origi
   const other = await import_(changed); assert.deepEqual([other.statusCode, other.json().code, other.json().message], [409, "ALREADY_EXISTS", used.json().message], other.body); assert.deepEqual((await import_(changed)).json(), other.json());
   const freshId = randomUUID(), renumbered = await import_({ command: { ...again.command, operationId: randomUUID(), source: { ...command.source, payloadRef: freshId } }, uploads: [{ blobId: freshId, base64: bytes.toString("base64") }] });
   assert.equal(renumbered.statusCode, 200, renumbered.body);
+  // Numbers in capitals are the same numbers: what is imported under them is found again, whichever way it is asked for, and once.
+  const page = Buffer.from("<html><body><img src='a.svg'></body></html>"), picture = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"), [pageId, pictureId] = [randomUUID(), randomUUID()].map(id => id.toUpperCase()) as [string, string];
+  const shouted = { command: { ...command, operationId: randomUUID(), documentId: randomUUID(), revisionId: randomUUID(), format: "html", mediaType: "text/html", originalName: "index.html",
+    source: { storage: "blob", payloadRef: pageId, contentHash: hash(page), size: page.length, entrypoint: "index.html", assets: [{ path: "a.svg", blobId: pictureId, contentHash: hash(picture), size: picture.length, mediaType: "image/svg+xml" }] } },
+    uploads: [{ blobId: pageId, base64: page.toString("base64") }, { blobId: pictureId, base64: picture.toString("base64") }] };
+  const taken = await import_(shouted); assert.equal(taken.statusCode, 200, taken.body); assert.deepEqual((await import_({ ...shouted, uploads: [] })).json(), taken.json());
+  const get = (path: string) => app.inject({ method: "GET", url: `/api/projects/${projectId}/documents/${shouted.command.documentId}/revisions/${shouted.command.revisionId}/${path}`, headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await get("original")).json().body, page.toString("utf8"));
+  for (const id of [pictureId, pictureId.toLowerCase()]) assert.equal((await get(`assets/${id}`)).json().base64, picture.toString("base64"));
   await writeFile(join(root, "objects", hash(bytes)), "corrupted");
   const damaged = await app.inject({ method: "GET", url: originalUrl, headers: { authorization: `Bearer ${token}` } });
   assert.equal(damaged.statusCode, 200);

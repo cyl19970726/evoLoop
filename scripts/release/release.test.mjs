@@ -370,6 +370,27 @@ test("the automatic restore says the same of an old service that can only be rea
   assert.match(more.find(text => text.startsWith("RECOVERY FAILED")), /new version may still be running/);
 });
 
+test("the drain a release asked for is told when the old service is brought back, and only as on where nothing was started since", async () => {
+  // The host's start hook may lift the drain, and the script cannot see it: `really` is what the hooks have made of it.
+  const said = async (fail, { lifts = true, only, root } = {}) => {
+    const lines = [], machine = sim({ fail }); let really = !!root; root ??= await fresh();
+    const runner = async (argv, options) => { const out = await machine.runner(argv, options); if (argv[0] === "wait") really = true; if (argv[0] === "start" && lifts) really = false; return out; };
+    await assert.rejects(go(root, { runner, only, log: line => lines.push(line) }), / failed/);
+    const { recovery } = await stateOf(root, "r1"), told = lines.filter(line => line.startsWith("The drain "));
+    assert.equal(told.length, 1); assert.match(told[0], recovery.drain === "on" ? /^The drain is on: .*nothing was started since/ : /^The drain may be on: .*release-drain\.mjs status/);
+    return { result: recovery.result, drain: recovery.drain, really };
+  };
+  // Without the skill sync the way back never asks for a drain of its own. `npm` is the migration.
+  const found = {}; for (const step of ["npm", "start", "check"]) found[step] = [await said({ [step]: 1 }), await said({ [step]: 1 }, { lifts: false })];
+  const either = [{ result: "restored", drain: "may be on", really: false }, { result: "restored", drain: "may be on", really: true }];
+  assert.deepEqual(found, { npm: either, start: either, check: either });
+  // The way back stops before it starts anything: then it is on, and that is said as a fact.
+  assert.deepEqual(await said({ stop: 2 }), { result: "failed", drain: "on", really: true });
+  // A wait of an earlier run: it may have been lifted since.
+  const root = await fresh(); await assert.rejects(go(root, { runner: sim({ fail: { wait: 1 } }).runner }), /wait failed/);
+  assert.equal((await said({ stop: 2 }, { only: STEPS.slice(STEPS.indexOf("stop")), root })).drain, "may be on");
+});
+
 test("rollback asks for the database the config names, where one is given, before it touches anything", async () => {
   const root = await fresh(); await go(root, { runner: sim().runner });
   for (const execute of [true, false]) {
@@ -701,9 +722,15 @@ test("K3. dry run, stopped-window sync, read-only post-check and rollback on tem
 
   git(clean, "checkout", "-q", "main");
   atHooks.length = 0;
-  await rollback({ ...options, execute: true, runner });
+  const heard = [];
+  const asked = [];
+  await rollback({ ...options, execute: true, log: line => heard.push(line), runner: async (argv, opts) => {
+    if (["wait", "stop", "start"].includes(argv[0])) asked.push((await stateOf(root, id)).rollbacks.at(-1).drain); return runner(argv, opts);
+  } });
   assert.deepEqual(atHooks, [["wait", next], ["stop", next], ["start", old], ["check", old]]);
   const back = (await stateOf(root, id)).rollbacks.at(-1);
+  // It turned the drain on for that and turned nothing off: whoever switched back has to know. Once the service is started, its hook may have.
+  assert.deepEqual([asked, back.drain], [["may be on", "on", "may be on"], "may be on"]); assert.match(heard.at(-1), /^The drain may be on: .*release-drain\.mjs status.*release-drain\.mjs release/);
   assert.equal(back.skillSync.commit, old);
   assert.deepEqual(back.skillSync.workspaces.map(row => [row.from, row.to]), [[next, old], [old, old]]);
   assert.equal(git(clean, "rev-parse", "main"), next, "rollback preserves the base branch");
@@ -721,8 +748,15 @@ test("K3. dry run, stopped-window sync, read-only post-check and rollback on tem
   const { recovery } = await stateOf(root, id);
   assert.equal(recovery.result, "restored");
   assert.deepEqual(atHooks.slice(-4), [["wait", next], ["stop", next], ["start", old], ["check", old]]);
-  assert.equal(recovery.skillSync.commit, old);
+  assert.equal(recovery.skillSync.commit, old); assert.equal(recovery.drain, "may be on");
   assert.deepEqual(recovery.skillVerification.workspaces[0].differentFiles, []);
+
+  // The hook that did not get to the end of its wait may have turned it on all the same, and that is said also where the way back fails.
+  git(clean, "checkout", "-q", "main"); await run({ ...options, execute: true, runner }); heard.length = 0;
+  await assert.rejects(rollback({ ...options, execute: true, log: line => heard.push(line), runner: async (argv, opts) => {
+    if (argv[0] === "wait" || argv[0] === "start") throw new Error(`no ${argv[0]}`); return runner(argv, opts);
+  } }), /no start/);
+  assert.equal((await stateOf(root, id)).rollbacks.at(-1).drain, "may be on"); assert.match(heard.at(-1), /^The drain may be on: /);
 });
 
 test("release retention deletes only superseded and safely failed releases, with the previous worktree still usable for rollback", async t => {
