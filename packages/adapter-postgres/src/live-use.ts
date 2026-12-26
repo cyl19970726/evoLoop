@@ -86,7 +86,7 @@ export class PgLiveUse implements LiveUseStore {
     return r ? { taskId: r.task_id, title: r.title, started: r.started } : null;
   }
   async improvements(method: string): Promise<{ open: OpenImprovement[]; freedAt: string | null }> {
-    const open = (await this.client.query(`SELECT t.task_id,first.created_at,d.delivery_id,d.created_at AS delivered_at,bad.live_use_id AS bad_id,bad.created_at AS bad_at,
+    const open = (await this.client.query(`SELECT t.task_id,first.created_at,line.entries,line.left_at,d.delivery_id,d.created_at AS delivered_at,bad.live_use_id AS bad_id,bad.created_at AS bad_at,
         EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.delivery_id=d.delivery_id AND u.result='good') AS good,
         CASE WHEN d.delivery_id=task_handed_over_delivery(t.project_id,t.task_id) THEN 'handed_over'
           WHEN t.state='in_progress' AND d.task_revision_id=t.current_revision_id AND d.technical_result='passed'
@@ -94,6 +94,8 @@ export class PgLiveUse implements LiveUseStore {
       FROM task t
       JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id AND r.method=$2
       JOIN LATERAL (SELECT min(created_at) AS created_at FROM task_revision WHERE project_id=t.project_id AND task_id=t.task_id) first ON true
+      JOIN LATERAL (SELECT count(*)::int AS entries,max(updated_at) FILTER (WHERE state='withdrawn') AS left_at FROM session_line_entry
+        WHERE project_id=t.project_id AND task_id=t.task_id) line ON true
       LEFT JOIN LATERAL (SELECT d.delivery_id,d.task_revision_id,d.technical_result,d.created_at FROM delivery d
         JOIN task_revision v ON v.project_id=d.project_id AND v.task_id=d.task_id AND v.revision_id=d.task_revision_id
         WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY v.version DESC,d.created_at DESC,d.delivery_id DESC LIMIT 1) d ON true
@@ -111,6 +113,7 @@ export class PgLiveUse implements LiveUseStore {
             AND NOT EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.task_id=t.task_id AND u.result='good')) ended`,
       [this.projectId, method])).rows[0];
     return { freedAt: freed.at ? iso(freed.at) : null, open: open.map(r => ({ taskId: r.task_id, createdAt: iso(r.created_at),
+      line: { entries: r.entries, leftAt: r.left_at ? iso(r.left_at) : null },
       delivery: r.delivery_id ? { id: r.delivery_id, createdAt: iso(r.delivered_at), now: r.now, concluded: r.good,
         bad: r.bad_id ? { id: r.bad_id, createdAt: iso(r.bad_at) } : null } : null })) };
   }

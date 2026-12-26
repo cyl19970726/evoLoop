@@ -97,7 +97,7 @@ async function refused(code: string, data: Record<string, unknown>, by: Principa
   return result.message;
 }
 
-const text = (more: { kind?: string; day?: string; change?: string } = {}) => `## 出自哪件真事
+const text = (more: { kind?: string; day?: string; change?: string; who?: string } = {}) => `## 出自哪件真事
 
 上周三夜班的一次交接。
 
@@ -108,7 +108,7 @@ const text = (more: { kind?: string; day?: string; change?: string } = {}) => `#
 ## 改哪一样
 
 哪一类：${more.kind ?? "做法"}
-改到谁：night
+改到谁：${more.who ?? "night"}
 要先问的：没有
 
 改成：${more.change ?? "交接先写已经问过什么。"}
@@ -150,6 +150,11 @@ async function check(taskId: string) {
     conditionResults: [{ number: 1, result: "passed", seen: "交接页第一行就是已经问过什么" }] }, retro);
   assert.ok((await workflow.recordHandovers(projectId)).recorded.includes(taskId));
 }
+const append = async (taskId: string) => apply({ type: "line.append", sessionId: seats.night, taskId, expectedTaskVersion: (await task(taskId)).version, reason: "派给夜班" });
+const takeOut = async (taskId: string) => { const entry = (await pool.query("SELECT entry_id,version FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND state='queued'", [projectId, taskId])).rows[0];
+  await apply({ type: "line.remove", entryId: entry.entry_id, expectedVersion: entry.version, reason: "先拿出来" }); };
+const assign = async (taskId: string, to: "night" | "retro") => apply({ type: "task.assignment.set", taskId, expectedTaskVersion: (await task(taskId)).version, target: { kind: "owned", sessionId: seats[to] },
+  recipientActorId: `${to}-actor`, expectedVersion: (await uow.read(projectId, reader => reader.sessionAssignments!.getTaskSessionAssignment(taskId)))?.version ?? 0, reason: "换个人" });
 const conclude = async (taskId: string, result: "good" | "bad") =>
   apply({ type: "task.liveUse.record", taskId, deliveryId: await deliveryOf(taskId), usedAt: now(), where: "交接记录", seen: "这一周重复问了 2 次", result }, retro);
 
@@ -158,7 +163,7 @@ const away = new Set<string>(), refusing = new Set<string>();
 let lost = false;
 const pumpDeps = (): ImprovementPumpDeps => ({ pool, projects: async () => [projectId], watch: id => workflow.improvementWatch(id),
   session: async (id, actorId) => { const found = await managedSessionOf({ pool, requirementsRecipient: async () => null }, id, actorId); return found && !away.has(found) ? found : null; },
-  leaderSession: async () => away.has(seats.lead) ? null : seats.lead,
+  leaderSession: async () => ({ id: seats.lead, ready: !away.has(seats.lead) }),
   post: async (id, sender, sessionId, content, messageId, operationId) => {
     if (refusing.has(sessionId)) return { ok: false, reason: "MESSAGE_POST_REJECTED:TEST", definitelyRejected: true };
     const result = await postAttentionMessage(workflow, people.find(p => p.actorId === sender) ?? null, id, sessionId, content, messageId, operationId);
@@ -183,7 +188,7 @@ async function news(): Promise<{ to: string; text: string; id: string; options?:
   return fresh;
 }
 /** Two rounds, each of a service that has just started: what the first one did, the second does not do again. */
-async function told(): Promise<{ to: string; text: string; id: string; options?: string[] }[]> { await round(); await round(); await reminders(); return news(); }
+async function told(): Promise<{ to: string; text: string; id: string; options?: string[] }[]> { await reminders(); await round(); await round(); await reminders(); return news(); }
 const names = (items: { to: string }[]) => items.map(item => item.to);
 const request = async (id: string) => (await pool.query("SELECT * FROM decision_request WHERE project_id=$1 AND request_id=$2", [projectId, id])).rows[0];
 const answer = async (id: string, value: string) => apply({ type: "decision.request.answer", requestId: id, expectedVersion: (await request(id)).version, answer: value }, user);
@@ -221,11 +226,12 @@ test("not in place: whoever has it, a day later the Leader, a day later the user
   pass(DAY - MINUTE); assert.deepEqual(await told(), []);
   pass(MINUTE);
   const [leader, ...nobody] = await told();
-  assert.equal(leader!.to, "lead"); assert.match(leader!.text, /已经叫过 night。/); assert.match(leader!.text, /换个人、改日子，还是收掉/); assert.deepEqual(nobody, []);
+  assert.equal(leader!.to, "lead"); assert.match(leader!.text, /已经叫过 night。/); assert.match(leader!.text, /一直没动，系统会去问使用者/); assert.match(leader!.text, /换个人、改日子，还是收掉/); assert.deepEqual(nobody, []);
   pass(DAY);
   const [asked] = await told();
   assert.equal(asked!.to, "user"); assert.deepEqual(asked!.options, ["换个人", "先放下", "再等几天"]);
   const stored = await request(asked!.id);
+  assert.match(stored.reader_brief.question, /^改进任务没动：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /说好.*装上.*已经叫过 night。也告诉过统筹。.*会转给统筹去办/);
   assert.equal(stored.session_id, seats.lead, "the answer goes to the Leader"); assert.equal(stored.task_id, taskId); assert.equal(stored.expires_at, null); assert.equal(stored.default_answer, null);
   pass(20 * DAY); assert.deepEqual(await told(), [], "nobody is told a second time");
   await cancel(taskId); await round();
@@ -298,7 +304,9 @@ test("nothing reaches whoever has it: the Leader hears that at once, and they ar
   await apply(await start(other));
   toMorning(2);
   refusing.add(seats.night); away.add(seats.lead);
-  assert.deepEqual(names(await told()), ["user"], "one Session refuses it and the other is closed: it does not stop there");
+  const [asked, ...only] = await told();
+  assert.equal(asked!.to, "user", "one Session refuses it and the other is closed: it does not stop there"); assert.deepEqual(only, []);
+  assert.equal((await request(asked!.id)).session_id, seats.lead, "the answer is kept for the Leader"); assert.match(asked!.text, /统筹也叫不到.*\n统筹的会话现在没开，你的答复等它开了再转过去/);
   refusing.clear(); away.clear();
   await cancel(other); await round(); await news();
 });
@@ -386,7 +394,9 @@ test("nobody wakes for the look: the Leader hears it the same moment; and one th
   pass(9 * DAY);
   const [asked, ...more] = await told();
   assert.equal(asked!.to, "user"); assert.match(asked!.text, /约的是你看/); assert.deepEqual(more, []);
-  pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
+  pass(DAY);
+  const [then, ...last] = await told();
+  assert.equal(then!.to, "lead"); assert.match(then!.text, /使用者那里已经问过/); assert.doesNotMatch(then!.text, /会去问使用者/); assert.deepEqual(last, []);
   pass(DAY); assert.deepEqual(await told(), []);
   await cancel(mine); await round();
 });
@@ -433,6 +443,7 @@ test("what is the user's to agree to is asked for by the service, word for word;
   assert.equal(asked!.to, "user"); assert.deepEqual(more, []); assert.deepEqual(asked!.options, ["可以改", "先不改"]);
   assert.match(asked!.text, /改的是规矩/); assert.match(asked!.text, /改成：交接先写已经问过什么。/);
   const stored = await request(asked!.id);
+  assert.match(stored.reader_brief.question, /^改进任务要你点头：/); assert.match(stored.reader_brief.facts[0], /^改成：交接先写已经问过什么。$/); assert.match(stored.reader_brief.facts[1], /改的是规矩/);
   assert.equal(stored.expires_at, null); assert.equal(stored.default_answer, null); assert.equal(stored.session_id, seats.lead);
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /已经在使用者的“等你处理”里问了/);
   pass(20 * DAY); assert.deepEqual(await told(), [], "it waits for the user, and nobody is told that it is late");
@@ -475,6 +486,126 @@ test("a yes counts only from the user, to what the service asked: the Leader's o
   const [asked] = await told();
   assert.equal(asked!.to, "user"); assert.notEqual(asked!.id, requestId, "and the service asks for itself");
   await cancel(taskId); await round();
+});
+
+test("the user was asked, it was given out and it came back: a new wait from its first step, and the user is asked again", async () => {
+  const taskId = await create();
+  toMorning(2); assert.deepEqual(names(await told()), ["lead"]);
+  pass(DAY);
+  const [asked] = await told();
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /还没有派出去。告诉过统筹。/);
+  await append(taskId); assert.deepEqual(await told(), []);
+  assert.equal((await request(asked!.id)).state, "withdrawn");
+  await takeOut(taskId);
+  pass(DAY - MINUTE); assert.deepEqual(await told(), []);
+  pass(MINUTE); assert.deepEqual(names(await told()), ["lead"]);
+  pass(DAY);
+  const [again] = await told();
+  assert.equal(again!.to, "user"); assert.notEqual(again!.id, asked!.id);
+});
+
+test("another one goes first for a while: what was asked is taken back, and asked again when it is this one's turn as before", async () => {
+  const taskId = await create();
+  toMorning(2); await told(); pass(DAY);
+  const [asked] = await told(), other = await create();
+  await append(other); assert.deepEqual(await told(), []);
+  assert.equal((await request(asked!.id)).state, "withdrawn");
+  await takeOut(other);
+  const [again, ...more] = await told();
+  assert.equal(again!.to, "user"); assert.notEqual(again!.id, asked!.id); assert.equal((await request(again!.id)).task_id, taskId); assert.deepEqual(more, []);
+  pass(5 * DAY); await cancel(other); assert.deepEqual(await told(), [], "and not a third time");
+});
+
+test("from one to another and back: whoever has it now has it anew", async () => {
+  const taskId = await create();
+  await apply(await start(taskId)); await assign(taskId, "night");
+  toMorning(2); assert.deepEqual(names(await told()), ["night"]);
+  pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
+  for (const to of ["retro", "night"] as const) {
+    await assign(taskId, to);
+    pass(DAY - MINUTE); assert.deepEqual(await told(), []);
+    pass(MINUTE); assert.deepEqual(names(await told()), [to]);
+  }
+});
+
+test("a round in which one cannot be looked at takes nothing of it back, and does the others", async () => {
+  const taskId = await create();
+  await apply(await start(taskId));
+  toMorning(2); await told(); pass(DAY); await told(); pass(DAY);
+  const [asked] = await told(), rule = await create(text({ kind: "规矩" })), said: unknown[] = [];
+  await new ImprovementPump({ ...pumpDeps(), session: async () => { throw new Error("no answer"); }, onError: error => { said.push(error); } }).tick();
+  assert.equal(said.length, 1); assert.equal((await request(asked!.id)).state, "open");
+  const [other, ...more] = await news();
+  assert.equal((await request(other!.id)).task_id, rule); assert.deepEqual(more, []);
+  assert.deepEqual(await told(), []);
+});
+
+test("the user is the one who checks: they are asked to check, and nobody says that nothing reaches them", async () => {
+  const taskId = await create(text(), { consumer: "person" });
+  await apply(await start(taskId)); await handIn(taskId);
+  toMorning(2);
+  const [asked] = await told();
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /改进任务等你核/); assert.match(asked!.text, /约的是你核/); assert.doesNotMatch(asked!.text, /叫不到|告诉过统筹/);
+  pass(DAY);
+  const [leader] = await told();
+  assert.equal(leader!.to, "lead"); assert.match(leader!.text, /已经叫过 person。/); assert.match(leader!.text, /使用者那里已经问过/);
+});
+
+test("nobody to tell first: the Leader hears why", async () => {
+  const assigned = await create();
+  await assign(assigned, "night"); toMorning(2);
+  const [waits] = await told();
+  assert.equal(waits!.to, "lead"); assert.match(waits!.text, /分派了，还没有开工.*手上有它的人点不了/s); assert.doesNotMatch(waits!.text, /派出去/);
+  await cancel(assigned);
+
+  const unchecked = await create(text(), { consumer: null });
+  await apply(await start(unchecked)); await handIn(unchecked); toMorning(2);
+  const [check] = await told();
+  assert.equal(check!.to, "lead"); assert.match(check!.text, /没写由谁核/); assert.doesNotMatch(check!.text, /派出去/);
+  await cancel(unchecked);
+
+  const spec = (await pool.query("SELECT spec FROM team_revision WHERE project_id=$1 AND version=1", [projectId])).rows[0].spec;
+  const team = (version: number, members: unknown[]) => pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,$2,$3,'owner','seed',now())", [projectId, version, { ...spec, members }]);
+  await team(2, [...spec.members, { name: "late", roleId: deskRole, actorId: "late-actor", sessionId: randomUUID() }]);
+  const shared = await create();
+  await apply(await start(shared)); toMorning(2);
+  const [whose] = await told();
+  await team(3, spec.members);
+  assert.equal(whose!.to, "lead"); assert.match(whose!.text, /看不出它现在在谁手上/); assert.doesNotMatch(whose!.text, /派出去/);
+});
+
+test("what the user reads first was rewritten by somebody else: their yes to that is none, and they are asked again", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [first] = await told();
+  const rewrite = (requestId: string) => apply({ type: "decision.request.brief.set", requestId, expectedVersion: 1, readerBrief: { question: "换个图标行不行", facts: [] } });
+  await rewrite(first!.id); await answer(first!.id, "可以改");
+  await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
+  const [second] = await told();
+  assert.equal(second!.to, "user"); assert.notEqual(second!.id, first!.id);
+  await rewrite(second!.id);
+  const [third] = await told();
+  assert.equal(third!.to, "user"); assert.equal((await request(second!.id)).state, "withdrawn", "not left open beside the right one");
+  await answer(third!.id, "可以改"); await apply(await start(taskId));
+});
+
+test("the acceptance is part of what the user says yes to: they see it, another one is asked about, and nothing hides in it", async () => {
+  const table = (words: string) => `${text({ kind: "规矩" })}\n[//]: # (evoloop:acceptance)\n## 怎样算完成\n\n${words}\n\n[//]: # (/evoloop:acceptance)\n`;
+  const hidden = await create(table("改成：别的一套"));
+  assert.match(await refused("IMPROVEMENT_INCOMPLETE", await start(hidden), user), /手写的验收表/);
+  assert.deepEqual(await told(), [], "not asked before it is all there"); await cancel(hidden);
+
+  const taskId = await create(text({ kind: "规矩" }), { acceptance: undefined, acceptanceItems: [{ how: "打开交接页", expect: "第一行就是已经问过什么" }] });
+  const [asked] = await told();
+  assert.match(asked!.text, /怎样算完成[^]*第一行就是已经问过什么/); assert.doesNotMatch(asked!.text, /evoloop:acceptance/);
+  await answer(asked!.id, "可以改");
+  const it = await task(taskId);
+  await apply({ type: "task.update", taskId, expectedVersion: it.version, title: it.title, content: it.content, owner: it.owner, reason: "改验收", acceptanceItems: [{ how: "打开交接页", expect: "随便写一行就行" }] });
+  await refused("IMPROVEMENT_NOT_AGREED", await start(taskId));
+  assert.deepEqual(names(await told()), ["user"]);
+});
+
+test("a name that goes on for ever does not keep the user from being asked", async () => {
+  const taskId = await create(text({ who: "没有这个人".repeat(120), kind: "规矩" })), [asked] = await told();
+  assert.equal((await request(asked!.id)).task_id, taskId); assert.ok(asked!.text.length < 4300);
 });
 
 test("nothing of this touches a Task of another method, or a request somebody else raised", async () => {

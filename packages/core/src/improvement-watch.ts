@@ -13,8 +13,10 @@ export interface ImprovementChase {
   taskId: string; title: string; stage: ChaseStage; from: string;
   /** Which wait this is. Another day, another one who has it, or anything done to it since, is another wait and begins at the first step. */
   key: (string | number)[];
-  /** Whoever has to move: a Session or an actor. Null: nobody has it yet. */
+  /** Whoever has to move: a Session or an actor. Null: nobody is known for it, and `nobody` says why. */
   first: { id: string; name: string } | null;
+  /** Not given out; given to a Session and not started, which only the Leader or the user can do; on somebody not written down; checked by nobody named. */
+  nobody: "not_given_out" | "not_started" | "no_holder" | "no_checker" | null;
   installBy: string | null;
   /** It says that it is in place and waits to be checked there. */
   handedIn: string | null;
@@ -39,40 +41,44 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
   const members = (await reader.team?.current())?.spec?.members ?? [];
   const watch: ImprovementWatch = { sender, owner: settings.owner!, everyMs, ask: [], standing: [], chase: [], turn: null };
   const named = (id: string) => ({ id, name: members.find(member => member.actorId === id || member.sessionId === id)?.name ?? id });
-  /** Who was given it: by name, by Session, or the only one of the team in the Role that owns it. */
-  const holder = async (task: Task) => {
-    const assignment = await reader.sessionAssignments?.getTaskSessionAssignment(task.id) ?? null;
-    if (assignment && assignment.state !== "released") return named(assignment.target.kind === "owned" ? assignment.target.sessionId : assignment.recipientActorId ?? assignment.target.linkId);
-    const handoff = await reader.team?.handoff(task.id) ?? null;
-    if (handoff && handoff.state !== "released" && handoff.state !== "returned") return named(handoff.recipientActorId);
+  /**
+   * Who was given it: by name, by Session, or the only one of the team in the Role that owns it. `at` and `mark` are of the last time that changed, so
+   * whoever gets it back after somebody else had it has it anew. `given`: it was given out as it stands now; what was reopened keeps its old assignment.
+   */
+  const holding = async (task: Task) => {
+    const assignment = await reader.sessionAssignments?.getTaskSessionAssignment(task.id) ?? null, handoff = await reader.team?.handoff(task.id) ?? null;
+    const assigned = assignment && assignment.state !== "released" ? assignment : null, handed = handoff && handoff.state !== "released" && handoff.state !== "returned" ? handoff : null;
     const inRole = members.filter(member => member.roleId === task.owner);
-    return inRole.length === 1 ? named(inRole[0]!.actorId) : null;
+    return { who: assigned ? named(assigned.target.kind === "owned" ? assigned.target.sessionId : assigned.recipientActorId ?? assigned.target.linkId)
+      : handed ? named(handed.recipientActorId) : inRole.length === 1 ? named(inRole[0]!.actorId) : null,
+      given: (assigned ?? handed)?.taskRevisionId === task.currentRevisionId,
+      at: [assignment?.updatedAt, handoff?.at], mark: `${assignment?.version ?? 0}.${handoff?.version ?? 0}` };
   };
 
   for (const item of open) {
     const task = await reader.getTask(item.taskId);
     if (!task) continue;
     const change = readImprovement(task.content), plan = await liveUse.getLiveUsePlan(task.id), revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
-    const add = (first: ImprovementChase["first"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | null | undefined)[]) => {
+    const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
         dueAt: plan?.dueAt ?? null, badAt: delivery?.bad?.createdAt ?? null }, everyMs);
       if (!from) return;
-      const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-"] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
+      const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-", ...since.map(value => value ?? "-")] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
         : [task.id, "install", task.currentRevisionId, delivery?.now ?? "-", delivery?.id ?? "-", first?.id ?? "-", ...since.map(value => value ?? "-")];
-      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, installBy: change.installBy, handedIn: delivery?.now === "handed_in" ? delivery.id : null,
+      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, handedIn: delivery?.now === "handed_in" ? delivery.id : null,
         look: from.stage === "look" ? { deliveryId: delivery!.id, plan: { by: plan!.by, dueAt: plan!.dueAt, where: plan!.where }, planVersion: plan!.version } : null });
     };
 
     if (task.state === "in_progress") {
       const { delivery } = item;
-      if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), delivery.createdAt, delivery); }
-      else if (delivery?.bad) add(await holder(task), delivery.bad.createdAt, delivery);
+      if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), null, delivery.createdAt, delivery); }
+      else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery, held.mark); }
       else if (delivery?.now === "handed_in") {
         const consumer = (await reader.getTaskProposal(task.id))?.consumer;
-        add(consumer ? named(consumer) : null, delivery.createdAt, delivery);
+        add(consumer ? named(consumer) : null, "no_checker", delivery.createdAt, delivery);
       } else {
-        const sentBack = delivery && (await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id).at(-1);
-        add(await holder(task), latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, sentBack?.createdAt), delivery);
+        const held = await holding(task), sentBack = delivery && (await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id).at(-1);
+        add(held.who, "no_holder", latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, sentBack?.createdAt, ...held.at), delivery, held.mark);
       }
       continue;
     }
@@ -88,7 +94,17 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     if (await liveUse.onTrial(IMPROVEMENT_METHOD, task.id, true)) continue;
     const waited = !!freedAt && Date.parse(freedAt) > Date.parse(item.createdAt);
     if (!watch.turn && !lacks && !entry && waited && answer?.said !== "unasked") watch.turn = { taskId: task.id, title: task.title, freedAt };
-    add(entry ? named(entry.sessionId) : null, latest(revision?.createdAt ?? item.createdAt, freedAt, entry?.appendedAt, answer?.at), null, entry?.id, freedAt);
+    // In a line it is with that Session. Only assigned it is still the Leader's to start; whoever has it cannot.
+    const held = await holding(task);
+    add(entry ? named(entry.sessionId) : null, held.given ? "not_started" : "not_given_out", latest(revision?.createdAt ?? item.createdAt, freedAt, entry?.appendedAt ?? item.line.leftAt, answer?.at,
+      ...held.at), null, entry?.id, item.line.entries, held.mark, freedAt);
   }
   return watch;
+}
+
+/** The Tasks whose look is told by the rounds above and not by the reminder every live use has; null: the project names nobody to write as. */
+export async function improvementLooks(reader: Reader, settings: ImprovementSettings): Promise<Set<string> | null> {
+  if (!asksInNameOf(settings, (await improvementTeam(reader, settings)).leaders)) return null;
+  const { open } = await liveUseStore(reader).improvements(IMPROVEMENT_METHOD);
+  return new Set(open.filter(item => item.delivery?.now === "handed_over" && !item.delivery.concluded).map(item => item.taskId));
 }

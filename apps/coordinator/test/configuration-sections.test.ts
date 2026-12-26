@@ -5,11 +5,12 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { improvementSettings, loadIntegrations, templatesAtStart } from "../src/configuration.js";
+import { improvementSenderProblems, improvementSettings, loadIntegrations, templatesAtStart } from "../src/configuration.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
 import { buildServer } from "../src/server.js";
 import { nominatorClass, senderClassesFrom } from "../src/session-messages/sender.js";
 import type { WorkflowService } from "@evoloop/core";
+import type { Principal } from "@evoloop/contracts";
 import { closes, keepsRuntime, readSection, refused } from "./configuration-sections-fixture.js";
 
 const directory = await realpath(await mkdtemp(join(tmpdir(), "evoloop-sections-")));
@@ -248,17 +249,27 @@ test("a request that needs a closed section is told which one, and /health names
 });
 
 test("improvementTasks: a project that is not listed has nothing settled; a listed one says who its Leader and its user are, and in which zone its days are", async () => {
-  assert.equal(improvementSettings(await load({}), projectId), null);
-  assert.equal(improvementSettings(await load(right()), randomUUID()), null);
-  assert.deepEqual(improvementSettings(await load(right()), projectId), { sender: null, everyMs: 86_400_000, leaderRoleId: roleId, owner: "owner", timeZone: "Asia/Shanghai" });
-  assert.deepEqual(improvementSettings(await load({ improvementTasks: [{ projectId }], projectTimeZones: [{ projectId, timeZone: "Europe/Paris" }] }), projectId),
+  const people = [{ actorId: "herald", projectIds: [projectId], permissions: ["task", "session"] }, { actorId: "mute", projectIds: [projectId], permissions: ["task"] },
+    { actorId: "elsewhere", projectIds: [randomUUID()], permissions: ["task", "session"] }] as Principal[];
+  assert.equal(improvementSettings(await load({}), projectId, people), null);
+  assert.equal(improvementSettings(await load(right()), randomUUID(), people), null);
+  assert.deepEqual(improvementSettings(await load(right()), projectId, people), { sender: null, everyMs: 86_400_000, leaderRoleId: roleId, owner: "owner", timeZone: "Asia/Shanghai" });
+  assert.deepEqual(improvementSettings(await load({ improvementTasks: [{ projectId }], projectTimeZones: [{ projectId, timeZone: "Europe/Paris" }] }), projectId, people),
     { sender: null, everyMs: 86_400_000, leaderRoleId: null, owner: null, timeZone: "Europe/Paris" });
-  const woken = improvementSettings(await load({ improvementTasks: [{ projectId, senderActorId: "herald", remindEveryMinutes: 5 }] }), projectId);
+  const woken = improvementSettings(await load({ improvementTasks: [{ projectId, senderActorId: "herald", remindEveryMinutes: 5 }] }), projectId, people);
   assert.equal(woken?.sender, "herald"); assert.equal(woken?.everyMs, 300_000);
+  assert.deepEqual(improvementSenderProblems(await load({ improvementTasks: [{ projectId, senderActorId: "herald" }] }), people), []);
+  // Nobody of that name, or somebody who may not write: as if none were written, so the reminder every live use has goes on; and /health says so, without the name.
+  for (const senderActorId of ["herold", "mute", "elsewhere"]) {
+    const loaded = await load({ improvementTasks: [{ projectId, senderActorId }] });
+    assert.equal(improvementSettings(loaded, projectId, people)?.sender, null, senderActorId);
+    const problems = improvementSenderProblems(loaded, people), health = await configurationReport([], async () => ({ problems }), () => {})();
+    assert.deepEqual(health, { state: "partly", sections: [{ section: "improvementTasks", state: "partly" }] }); assert.doesNotMatch(JSON.stringify(problems), new RegExp(senderActorId));
+  }
   for (const remindEveryMinutes of [4, 7.5]) {
     const closed = await load(changed("improvementTasks", [{ projectId, remindEveryMinutes }]));
-    assert.throws(() => improvementSettings(closed, projectId), /improvementTasks/, "shorter than a round, or no whole number");
+    assert.throws(() => improvementSettings(closed, projectId, people), /improvementTasks/, "shorter than a round, or no whole number");
   }
   const wrong = await load(changed("improvementTasks", [{ projectId }, { projectId }]));
-  assert.throws(() => improvementSettings(wrong, projectId), /improvementTasks/, "wrong is not off: it is not known");
+  assert.throws(() => improvementSettings(wrong, projectId, people), /improvementTasks/, "wrong is not off: it is not known");
 });

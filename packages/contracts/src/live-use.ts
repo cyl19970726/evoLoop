@@ -103,6 +103,8 @@ export interface ImprovementSettings { leaderRoleId: string | null; owner: strin
 /** An 改进任务 that is not closed, with its newest Delivery. */
 export interface OpenImprovement {
   taskId: string; createdAt: string;
+  /** How often it was put into a Session line, and when it was last taken out of one before anybody started. */
+  line: { entries: number; leftAt: string | null };
   delivery: { id: string; createdAt: string;
     /** `handed_in`: waits to be checked. `none`: it says nothing about now, for it failed, was sent back, or the Task went on since. */
     now: "handed_in" | "handed_over" | "none";

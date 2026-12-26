@@ -6,7 +6,7 @@ import type { ImprovementSettings, Task } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { DecisionRequest } from "@evoloop/contracts/decision-requests";
 import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Improvement, type Seat } from "./improvement-tasks.js";
-import { liveUseStore } from "./live-use.js";
+import { liveUseStore, stripAcceptanceBlock } from "./live-use.js";
 import { wantedParts } from "./task-parts.js";
 
 export const IMPROVEMENT_METHOD = "method-improve-one-thing";
@@ -29,6 +29,8 @@ export async function improvementLacks(tx: Reader, task: Task, change: Improveme
   return [...improvementGaps(change, await liveUseStore(tx).getLiveUsePlan(task.id), settings.timeZone),
     ...proposal?.completionBoundary === "used" ? [] : ["完成边界（completionBoundary 写 used）"],
     // Handed in is what says that it is in place; a pull request alone would count as handed in when it is merged.
+    // The page leaves out what stands between these marks: words put there by hand would be read by whoever works on it, and by nobody who agrees to it.
+    ...!proposal?.acceptanceItems && stripAcceptanceBlock(task.content) !== task.content.trimEnd() ? ["验收（正文里有一段手写的验收表，任务页上看不到。删掉它，验收写进 acceptanceItems）"] : [],
     ...wantedParts(proposal?.parts).some(part => part.kind === "document") ? [] : ["交什么（parts 里要有一份文档，写装在哪、什么时候装的、到哪看得出来）"]];
 }
 
@@ -44,13 +46,16 @@ export const asksInNameOf = (settings: ImprovementSettings, leaders: readonly st
   settings.sender && settings.owner && settings.sender !== settings.owner && !leaders.includes(settings.sender) ? settings.sender : null;
 /**
  * What the user said to exactly this text. Only a request the service raised itself, to the user, about this Task counts: an id can be worked out,
- * so somebody else may hold it. Nobody but the one it asks can answer a request. `ask`: nothing was said, and under which id it is asked.
+ * so somebody else may hold it. Nobody but the one it asks can answer a request; what they read first can be rewritten by others, and then it is asked
+ * again. `ask`: nothing was said, and under which id it is asked.
  */
 export async function userSaid(tx: Reader, task: Task, settings: ImprovementSettings, leaders: readonly string[], hash: Hash):
   Promise<{ said: "ask" | "open" | "agreed" | "refused" | "unasked"; requestId: string | null; at: string | null }> {
   const sender = asksInNameOf(settings, leaders), store = tx.decisionRequests, none = { said: "unasked" as const, requestId: null, at: null };
   if (!sender || !store) return none;
-  const ours = (request: DecisionRequest) => request.requestedBy === sender && request.requestedFrom === settings.owner && request.taskId === task.id;
+  // Raised is version 1 and the answer the next one: in between nobody touched it.
+  const ours = (request: DecisionRequest) => request.requestedBy === sender && request.requestedFrom === settings.owner && request.taskId === task.id &&
+    (request.state === "withdrawn" || request.version === (request.state === "answered" ? 2 : 1));
   for (let turn = 0; turn < 20; turn++) {
     const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedText(task.content)), turn), request = await store.getDecisionRequest(requestId);
     if (!request) return { said: "ask", requestId, at: null };

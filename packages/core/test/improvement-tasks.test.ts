@@ -51,7 +51,7 @@ test("only the author's own headings are read: not an example in a code block, n
   assert.equal(readImprovement(`${example}\n${body()}`).installBy, "2027-02-03");
   const withTable = contentWithAcceptance(body(), [{ how: "打开", expect: "看到" }], "没人看");
   assert.deepEqual(improvementGaps(readImprovement(withTable), plan), []);
-  assert.equal(agreedText(withTable), agreedText(body()));
+  assert.notEqual(agreedText(withTable), agreedText(body()), "but what is accepted is part of what was agreed to");
 });
 
 test("marks, colons and separators people really type are read the same", () => {
@@ -130,6 +130,8 @@ test("what was agreed to is the whole text but the date it goes in, and nothing 
   assert.notEqual(agreedText(`${body()}\n\n还有一句。`), agreed);
   assert.equal(agreedText(`${body()}\n\n`), agreed, "blank lines at the end say nothing");
   assert.notEqual(agreedText(body({ 哪天装: "2027-02-03\n### 改哪一样\n哪一类：规矩" })), agreed);
+  const table = (row: string) => `${body()}\n\n[//]: # (evoloop:acceptance)\n## 怎样算完成\n\n${row}\n\n[//]: # (/evoloop:acceptance)\n`;
+  assert.notEqual(agreedText(table("1. 第一行就是")), agreed, "the acceptance table is part of it"); assert.notEqual(agreedText(table("1. 改成：别的一套")), agreedText(table("1. 第一行就是")));
 });
 
 test("a Role is the Leader's by its template or because the project's notices go to it; one with neither template nor class is not known", () => {

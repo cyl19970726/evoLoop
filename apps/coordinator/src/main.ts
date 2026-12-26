@@ -77,7 +77,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, type RoleComposition } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -273,7 +273,12 @@ const loadedAtStart = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FI
 /** What is set up once, here, goes without the sections that are wrong now: corrected, they are there after a restart. */
 const integrations = whatStands(loadedAtStart);
 const closedAtStart = (section: string) => loadedAtStart.problems.some(problem => problem.section === section && problem.state === "closed");
-const configurationState = configurationReport(loadedAtStart.problems, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), line => console.warn(line));
+const configurationState = configurationReport(loadedAtStart.problems, async () => {
+  const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+  // Without the identity file nobody gets in at all: that is not said of this configuration.
+  const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
+  return { problems: [...loaded.problems, ...people ? improvementSenderProblems(loaded, people) : []] };
+}, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
 // A mistake in the ownSessions section turns that feature off only; say once what to correct.
@@ -358,7 +363,8 @@ const service = new WorkflowService({
   reviewNominatorClass: async (projectId, actorId) => nominatorClass(await currentIdentity(), await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId, actorId),
   decisionRequestRecipients: credentials.map(localDecisionPrincipal),
   projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
-  improvementTasks: async projectId => improvementSettings(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId),
+  improvementTasks: async projectId => { const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
+    return improvementSettings(loaded, projectId, loaded.improvementTasks.length ? await currentIdentity() : []); },
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),
@@ -1069,7 +1075,8 @@ const improvementPump = new ImprovementPump({ pool,
   watch: projectId => service.improvementWatch(projectId),
   session: async (projectId, id, sender) => reachableBy(projectId, sender, await managedSessionOf(reminderSession, projectId, id)),
   leaderSession: async (projectId, sender) => { const target = await leaderNoticeSession.target(projectId);
-    return target && await leaderNoticeSession.ready(projectId, target.sessionId) ? reachableBy(projectId, sender, target.sessionId) : null; },
+    const id = target && await reachableBy(projectId, sender, target.sessionId);
+    return id ? { id, ready: await leaderNoticeSession.ready(projectId, id) } : null; },
   post: async (projectId, sender, sessionId, content, messageId, operationId) =>
     postAttentionMessage(service, await improvementSender(sender), projectId, sessionId, content, messageId, operationId),
   command: async (projectId, sender, command, operationId) => { const who = await improvementSender(sender);

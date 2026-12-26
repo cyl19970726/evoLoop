@@ -21,7 +21,7 @@ import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } 
 import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
 import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
-import { watchImprovements } from "./improvement-watch.js";
+import { improvementLooks, watchImprovements } from "./improvement-watch.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
@@ -53,7 +53,7 @@ import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
 import { applyDecisionRequest, recipientSubjects } from "./decision-requests/index.js";
-export { recipientSubjects } from "./decision-requests/index.js";
+export { briefAbout, recipientSubjects } from "./decision-requests/index.js";
 import { applyMessageGroup } from "./message-groups/index.js";
 import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assignments";
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
@@ -1658,10 +1658,14 @@ export class WorkflowService {
   /** The same list for the service's own reminders: no caller, so nothing is "for you". Whoever looks at an 改进任务 is told by `improvementWatch`'s caller. */
   async liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     // What cannot be read keeps nobody else from being told; the two send under one message id, so none is told twice.
-    const watched = await this.improvementWatch(projectId).catch(() => null);
-    const view = await this.deps.uow.read(projectId, reader => this.waitingView(reader, null)), taken = new Set(watched?.chase.map(chase => chase.taskId));
-    return { ...view, items: view.items.filter(item => !taken.has(item.taskId)) };
+    const settings = await Promise.resolve(this.deps.improvementTasks?.(projectId)).catch(() => null);
+    return this.deps.uow.read(projectId, async reader => {
+      const view = await this.waitingView(reader, null), taken = settings?.sender ? await improvementLooks(reader, settings) : null;
+      return taken ? { ...view, items: view.items.filter(item => !taken.has(item.taskId)) } : view;
+    });
   }
+  /** The project has turned 改进任务 on: only there does its method name change what the service does. */
+  async improvementOn(projectId: string): Promise<boolean> { return !!await this.deps.improvementTasks?.(projectId); }
   /** What the service has to do by itself for the project's 改进任务; null: the project has not turned that on, or names nobody to write as. */
   async improvementWatch(projectId: string): Promise<import("./improvement-watch.js").ImprovementWatch | null> {
     const settings = await this.deps.improvementTasks?.(projectId) ?? null;
