@@ -263,9 +263,19 @@ test("the Task page: what was handed in opens, the times are the ones that happe
 
     await stood(page);
     await main.getByRole("button", { name: "不对" }).click();
-    await main.getByRole("textbox", { name: "第 1 处哪里不对" }).waitFor({ timeout: 5_000 });
+    const wrong = main.getByRole("textbox", { name: "第 1 处哪里不对" });
+    await wrong.waitFor({ timeout: 5_000 });
+    // Words half typed stay, and their place with them: Esc only leaves the box.
+    await wrong.fill("打了一半");
     await page.keyboard.press("Escape");
-    await main.getByRole("textbox", { name: "第 1 处哪里不对" }).waitFor({ state: "detached", timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.equal(await wrong.count(), 1, "the words and their place are still there");
+    assert.deepEqual([await wrong.inputValue(), await wrong.evaluate((input: Element) => input === document.activeElement)], ["打了一半", false]);
+    assert.equal(await main.locator("header h1").count(), 1, "the first Esc is the box's");
+    // Emptied, Esc takes the place back with it.
+    await wrong.fill("");
+    await page.keyboard.press("Escape");
+    await wrong.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await main.locator("header h1").count(), 1, "the first Esc is the box's");
     await page.keyboard.press("Escape");
     await main.locator("li button").filter({ hasText: "把导出改对" }).first().waitFor({ timeout: 5_000 });

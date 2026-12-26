@@ -97,7 +97,12 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
                         // Typing goes on where the words end.
                         ref={asked === place.number ? atEnd : undefined}
                         // Esc while an input method is choosing closes its list, not the sentence.
-                        onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing && !locked) { set(place.number, null); setAsked(null); } }} placeholder="哪里不对"
+                        onKeyDown={event => {
+                          if (event.key !== "Escape" || event.nativeEvent.isComposing || locked) return;
+                          // With words in it Esc only leaves the box; an empty one takes its place back with it.
+                          if (words.trim()) { event.preventDefault(); event.currentTarget.blur(); return; }
+                          set(place.number, null); setAsked(null);
+                        }} placeholder="哪里不对"
                         className="h-[34px] min-w-0 flex-1 rounded-md border border-line-strong bg-transparent px-2.5 outline-none focus-visible:shadow-[var(--focus-ring)]" />
                       {/* With nothing written there is nothing to lose: it may still turn out to be there. */}
                       {!words.trim() && <button type="button" disabled={locked} onClick={() => { set(place.number, { seen: true }); setAsked(null); }} className={`${action} flex-none border border-line-strong hover:bg-selected`}>看到了</button>}
