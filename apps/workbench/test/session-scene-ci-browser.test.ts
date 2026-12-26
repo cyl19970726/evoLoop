@@ -1463,6 +1463,16 @@ test("files: a picture is looked at, fitted, zoomed, pressed twice and dragged t
   assert.equal(await view("shots/icon.png").getByLabel("现在的大小").innerText(), "100%");
 });
 
+test("files: a picture whose size the service could not read is still shown, at its own", { skip, timeout: 60_000 }, async t => {
+  const { choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("photo.png"),
+    "file:shots/photo.png": { kind: "image", path: "shots/photo.png", byteSize: 4096, mediaId: "m-wide", width: null, height: null } });
+  await choose("shots/photo.png");
+  const shown = view("shots/photo.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  await shown.getByText("2400 × 400").waitFor();
+  assert.ok(Number.parseInt(await shown.getByLabel("现在的大小").innerText(), 10) < 100, "fitted by the size the picture itself gives");
+});
+
 test("files: the strip goes through the pictures of a folder without reading those not looked at; a newer picture keeps the size chosen", { skip, timeout: 60_000 }, async t => {
   const { page, choose, asked, view } = await files(t, {
     "tree:": folder("src", "shots"), "tree:shots": folder("icon.png", "tall.png", "wide.png", "note.md"),

@@ -51,8 +51,9 @@ export function Stage({ zoom, size, url, alt, image, onSize, children }: StagePr
   return (
     <div ref={zoom.frame} data-picture-stage="" onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onClick={press} onDoubleClick={twice}
       className={`relative min-h-0 flex-1 touch-none overflow-hidden ${zoom.movable ? dragging ? "cursor-grabbing" : "cursor-grab" : ""}`}>
-      {url && size && <div className="picture-ground absolute left-1/2 top-1/2" style={{ width: size.w * zoom.scale, height: size.h * zoom.scale, visibility: zoom.ready ? undefined : "hidden",
-        transform: `translate(calc(-50% + ${zoom.offset.x}px), calc(-50% + ${zoom.offset.y}px))` }}>
+      {/* There as soon as there is an address, out of sight until its size is known: of some pictures only the picture itself can say it. */}
+      {url && <div className="picture-ground absolute left-1/2 top-1/2" style={{ width: size ? size.w * zoom.scale : undefined, height: size ? size.h * zoom.scale : undefined,
+        visibility: zoom.ready ? undefined : "hidden", transform: `translate(calc(-50% + ${zoom.offset.x}px), calc(-50% + ${zoom.offset.y}px))` }}>
         <img ref={image} src={url} alt={alt} draggable={false} onLoad={event => { const { naturalWidth: w, naturalHeight: h } = event.currentTarget; if (w && h) onSize?.({ w, h }); }}
           className="block size-full max-w-none select-none" />
       </div>}
