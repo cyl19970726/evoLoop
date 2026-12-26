@@ -1255,11 +1255,12 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
       // Those include bringing an opened step into sight, which often follows a key or the wheel closely enough to look like the reader's.
-      if (!userScroll.current || node.dataset.revealing !== undefined) scrollMemory.current.run = 0;
+      const own = putBack.current !== null && Math.abs(node.scrollTop - putBack.current) < 1;
+      if (!userScroll.current || own || node.dataset.revealing !== undefined) scrollMemory.current.run = 0;
       // Folding gives the list the card's height back, which can clamp the scroll position to the live end; only reading down to it opens the card, and a list with nothing to read does not fold it.
       else if (node.scrollTop < 8 || near && delta > 0) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
       else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); }
-      if (putBack.current === null || Math.abs(node.scrollTop - putBack.current) >= 1) { putBack.current = null; keepPlace(scope, node, follow.current); }
+      if (!own) { putBack.current = null; keepPlace(scope, node, follow.current); }
     }}>
       {(timeline.nextCursor || timeline.messagesCursor) && <Button variant="ghost" size="compact" className="h-auto self-center px-3 py-1 text-caption font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100" disabled={timeline.moreBusy || timeline.reconciling} onClick={() => void more()}>{timeline.reconciling ? "正在校准历史…" : timeline.moreBusy ? "正在读取更早内容…" : "加载更早的消息与活动"}</Button>}
       {/* What this read could not reach sits where it is missing: at the top, above the earliest entry (item 13). */}
