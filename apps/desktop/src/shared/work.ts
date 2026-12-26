@@ -43,7 +43,7 @@ export function workShown(work: Pick<OwnSessionWork, "step" | "failures" | "why"
     to_install: () => shown("合了，等装上", "working", "done", work.why ? null : "done", "now"),
     owner_only: () => shown("装上了，只有你看得到", "done", "done", "done", "done"),
     to_use: () => shown(`${who ?? ""}在再看一遍`, "working", "done", "done", "done", "now"),
-    used_bad: () => shown("在改", "working", "done", "done", "done", "red"),
+    used_bad: () => working ? shown("在改", "working", "done", "done", "done", "red") : shown("上线后不对", "idle", "done", "done", "done", "red"),
     used: () => shown("用过了，都对", "done", "done", "done", "done", "done"),
     closed: () => shown("PR 关了", "idle", "done"),
   };
