@@ -8,7 +8,7 @@ import { chosen, help, rename, setHover, startOverlay, whenPressed } from "./wal
 import { addNote, addPage, align, duplicate, duplicatePage, flip, group, lock, movePage, nudge, removeChosen, removePage, renamePage, step, tidyUp, toPage, ungroup } from "./edit/edit.mjs";
 import { holdSpace, measure, paper, startPointer, whenPointed } from "./wall/pointer.mjs";
 import { markedWords, stopWriting, writeEl, writeNote } from "./edit/typing.mjs";
-import { sayAt, sayChosen, saying, showThread, shut, startComments } from "./side/comments.mjs";
+import { sayAt, sayChosen, saying, showThread, shut, startComments, unsent } from "./side/comments.mjs";
 import { closePanel, isOpen, openTab, startPanel, togglePanel } from "./side/panel.mjs";
 import { isPlaying, leave, play, runHere } from "./side/play.mjs";
 import { closeFind, finding, openFind } from "./side/find.mjs";
@@ -244,6 +244,25 @@ function goTo(/** @type {string} */ hash) {
   return false;
 }
 addEventListener("hashchange", () => goTo(location.hash));
+
+/** The service was started again, maybe by a newer program: this page is of the one before. */
+let old = false;
+/** Something is being written, shown or held: whatever a new start of the page would take away. */
+const inHand = () => S.saving || !!S.writing || unsent() || writing(document.activeElement) || isPlaying() || cropping() || !!document.querySelector(".dialog-back, .stage:active");
+/** Takes the page anew once nothing is in hand; till then it goes on as it is. It comes back to where it stood. */
+function anew() {
+  if (inHand()) return void setTimeout(anew, 400);
+  try { sessionStorage.setItem("canvas-stood", JSON.stringify({ page: S.page, cam: S.cam })); } catch { /* shown where nothing may be kept */ }
+  location.reload();
+}
+function asItStood() {
+  try {
+    const { page, cam } = JSON.parse(sessionStorage.getItem("canvas-stood") ?? "{}"); sessionStorage.removeItem("canvas-stood");
+    if (!cam) return false;
+    if (page && S.index.pages.some(one => one.id === page)) goPage(page);
+    moveTo(cam); return true;
+  } catch { return false; }
+}
 addEventListener("beforeunload", event => { if (S.saving) { void flush(); event.preventDefault(); } });
 
 addEventListener("unhandledrejection", event => { const said = event.reason instanceof Error ? event.reason.message : String(event.reason); if (said && !S.away) toast(said, null, 9000); });
@@ -253,7 +272,7 @@ on("drawn", (/** @type {string} */ file) => drawnOnce.add(file));
 try {
   await load();
   emit("index"); emit("page"); drawBars();
-  if (!goTo(location.hash)) { const many = boardsOn(S.index, S.page).length > 8, first = plain || many ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = reading(S.index, S.page); if (top && !many && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
+  if (!asItStood() && !goTo(location.hash)) { const many = boardsOn(S.index, S.page).length > 8, first = plain || many ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = reading(S.index, S.page); if (top && !many && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
   const wrong = S.trouble.find(say => !/文件有，位置表里没有/.test(say));
   if (wrong && !plain) toast(wrong, null, 9000);
   if (!boardsOn(S.index, S.page).length && !shownNotes().length) toast("还空着。按 F 加一块，或让智能体来画");
@@ -261,7 +280,7 @@ try {
     if (kind === "files") take(data);
     else if (kind === "side") { const before = S.threads; S.threads = data.threads; S.versions = data.versions; emit("side"); emit("said"); for (const thread of S.threads) { const had = before.find(one => one.id === thread.id), last = thread.replies.at(-1); if (last && last.by !== "使用者" && last.at !== had?.replies.at(-1)?.at) toast(`${last.by} 回了第 ${thread.id} 条：${last.text.slice(0, 40)}`, { label: "看", run: () => showThread(thread.id, true) }); } }
     else if (kind === "away") { S.away = true; toast("画布的服务停了，这里先记着", null, 600_000); }
-    else { S.away = false; toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !S.saving) location.reload(); }); }
+    else { S.away = false; toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !old) { old = true; anew(); } }); }
   });
   stage.focus({ preventScroll: true });
   /** @type {any} */ (window).canvasReady = allDrawn();

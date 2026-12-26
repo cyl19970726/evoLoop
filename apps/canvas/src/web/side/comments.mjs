@@ -23,6 +23,8 @@ export function startComments(/** @type {HTMLElement} */ stageEl) {
 }
 export function shut() { if (!open) return; const area = /** @type {HTMLTextAreaElement | null} */ (open.box.querySelector("textarea")); if (area?.dataset.key) area.value.trim() ? drafts.set(area.dataset.key, area.value) : drafts.delete(area.dataset.key); open.box.remove(); open = null; setPin(0); }
 export const saying = () => !!open;
+/** Words written and not sent: in the box that is open, or in one that was shut. */
+export const unsent = () => drafts.size > 0 || !!open?.box.querySelector("textarea")?.value.trim();
 function stand() {
   if (!open) return;
   const at = open.spot();
