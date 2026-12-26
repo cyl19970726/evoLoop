@@ -69,9 +69,9 @@ export function standsAt(row: Row): StandsAt {
   const broke = ["failed", "interrupted"].includes(row.latestRun?.state ?? "") && !row.latestRun?.stopped;
   // The last that was said on the way, before a Run or something that holds it began a part of its own: "could not check it yet" sends nothing back.
   const intervals = timing.rounds.at(-1)?.intervals ?? [], tried = intervals.findLast(part => part.stage === "awaiting_acceptance" || part.stage === "rework");
-  // In a Flow it is sent back by a step it has to pass, whatever others said of it before or after.
+  // In a Flow it is sent back by a step it has to pass, whatever others said of it since; the last word that it cannot be used does so too, whosever it is.
   const flow = row.flowSteps?.filter(each => each.required) ?? [], turned = flow.find(each => ["failed", "changes", "reject"].includes(each.state)), badInUse = phase === "rework" && answer === "used" && !broke;
-  const returned = !!current && (flow.length ? !!turned || badInUse : !!row.consumerAnswer || answer === "failed" || answer === "notUsed" && (phase === "rework" || tried?.stage !== "awaiting_acceptance") || badInUse);
+  const returned = !!current && (flow.length ? !!turned || answer === "failed" || badInUse : !!row.consumerAnswer || answer === "failed" || answer === "notUsed" && (phase === "rework" || tried?.stage !== "awaiting_acceptance") || badInUse);
   const at = (step: StepName, waits: Waits, by: string | null, from: string | null = null, more: Partial<StandsAt> = {}): StandsAt =>
     ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...person && by === holder && { person }, ...more });
 
@@ -90,7 +90,9 @@ export function standsAt(row: Row): StandsAt {
     // The service has the lead there, without a name, once the Task it was to wait for is over: done or dropped, and since when, it does not say.
     const ended = wait?.waitingFor.kind === "leader" && wait.waitingFor.id === null, marked = convention?.preconditionMark?.markedAt;
     if (ended && !next.id) return at("试", "held", LEAD, from, { since: null, why: "ended" });
-    return at("试", "try", next.id, from, { since: ended ? null : marked ? later(since, marked) : since });
+    // A step of a Flow also says in which Session it is waited for.
+    const session = flow.find(each => each.state === "waiting" && each.actorId === next.id)?.sessionId;
+    return at("试", "try", session ?? next.id, from, { since: ended ? null : marked ? later(since, marked) : since });
   };
   switch (phase) {
     case "awaiting_acceptance": return toTry(timing.current, { kind: responsible.kind, id: named });
@@ -248,18 +250,21 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
 }
 
 /** Who is at what, by the Turns that have no end, whenever they began: the Tasks who has them is at, and those that are being tried. */
-export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state">>): Pick<Known, "tried" | "made" | "idle"> {
+export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state" | "lead">>): Pick<Known, "tried" | "made" | "idle"> {
   const memberOf = (id: string | null) => members.find(member => id !== null && member.sessionIds.includes(id)), at = new Map(tasks.map(task => [task.id, task.at]));
+  const isOf = (member: (typeof members)[number], id: string | null) => id !== null && (member.roleId === id || member.sessionIds.includes(id));
   const tried = new Set<string>(), made = new Set<string>();
   for (const { taskId, sessionId, to, waits } of turns) {
     const task = taskId ? at.get(taskId) : undefined, who = memberOf(sessionId);
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
     if (!taskId || !task || to !== null || waits || who && who.sessionId === sessionId && who.state !== "working") continue;
-    const of = (id: string | null) => !!id && (id === sessionId || !!who && (who.roleId === id || memberOf(id) === who));
+    const of = (id: string | null) => id === sessionId || !!who && isOf(who, id);
     if (task.waits !== "try") { if (of(task.by)) made.add(taskId); }
-    // Others speak about it as well, the lead first of all: where who is to try it is of the team, only theirs is trying it. One outside the team is
-    // somebody else only where it is known that one of the team made it.
-    else if (members.some(member => member.roleId === task.by) || memberOf(task.by) ? of(task.by) : who ? !of(task.from) : !!memberOf(task.from)) tried.add(taskId);
+    // Who made it is not trying it, and the others speak about it as well, the lead first of all. Where who is to try it is told as one of the team,
+    // only theirs is trying it. Mostly it is an identity, which the team does not list, or nobody was written down: then any but those two may be the
+    // one, and one outside the team only where it is known that one of the team made it.
+    else if (of(task.from)) continue;
+    else if (members.some(member => isOf(member, task.by) && !isOf(member, task.from)) ? of(task.by) : who ? !who.lead : !!memberOf(task.from)) tried.add(taskId);
   }
   return { tried, made, idle: id => { const who = memberOf(id); return !!who && who.sessionId === id && who.state === "idle"; } };
 }

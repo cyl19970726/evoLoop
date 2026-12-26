@@ -14,7 +14,7 @@ const held = { ended: "等的那件结束了", basis: "等依据复核", reworde
 export function waitWords(item: Item, it: string, titleOf: (id: string) => string | undefined, late: boolean): string {
   const { waits, task } = item;
   if (item.stop) return "停住了";
-  if (item.yours) return item.asked ? "等你定" : waits === "try" ? "等你试" : waits === "use" ? "等你去用" : "等你定";
+  if (item.yours) return item.asked ? "等你定" : item.step === "试" ? "等你试" : waits === "use" ? "等你去用" : "等你定";
   if (task) {
     const title = task.title ?? titleOf(task.id), name = title ? `“${title}”` : "另一件任务";
     return task.over === "cancelled" ? `${name}取消了` : task.over === "done" ? `${name}关了，没办成` : `等${name}`;

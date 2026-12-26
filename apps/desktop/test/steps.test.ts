@@ -186,6 +186,12 @@ test("a Task in a Flow is sent back by the step that sent it back, whoever else 
   // Put before the person to decide, and held by something else: nothing was sent back, and it is still being tried.
   const owner = at("owner", { consumerAnswer: null, before: tried, pendingImpactCount: 1 }, "blocked");
   assert.deepEqual([owner.step, owner.back], ["试", false]);
+  // One it need not pass says it cannot be used: the service has it as sent back all the same.
+  const look = (phase: string) => standsAt(row(phase, { delivery: handed({ observationResult: "failed", observationActorId: "role-look" }), flowSteps: [step("看", "failed", "role-look", false), step("试", "waiting", "role-try")] }));
+  assert.deepEqual(["rework", "running"].map(phase => [look(phase).step, look(phase).from, look(phase).back]), [["做", "role-look", true], ["做", "role-look", true]]);
+  // Each step says in which Session it is waited for.
+  const waits = (actorId: string) => standsAt(row("awaiting_acceptance", { delivery: handed(), responsible: { kind: "consumer", id: actorId, label: "" }, flowSteps: [{ ...step("试", "passed", "agent-tester"), sessionId: "s-try" }, { ...step("架构", "waiting", "agent-arch"), sessionId: "s-arch" }] })).by;
+  assert.deepEqual([waits("agent-arch"), waits("me")], ["s-arch", "me"]);
 });
 
 const known: Known = { map: new Map(), carded: new Set(), tried: new Set(), made: new Set(), idle: () => false, today: "2026-01-15", dayOf: at => new Date(at).toISOString().slice(0, 10) };
@@ -262,7 +268,7 @@ test("the five steps: how many stand at each, the longest there, and which is th
 
 test("who is at it, by the Turns of the day: made by who has it, tried by somebody else than who made it", () => {
   const seat = (id: string, sessionIds: string[], state = "working") => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: sessionIds.at(-1)!, sessionIds, state }) as unknown as TeamMember;
-  const team = [seat("dev", ["s-old", "s-dev"]), seat("try", ["s-try"]), seat("lead", ["s-lead"]), seat("idle", ["s-idle"], "idle"), seat("new", ["s-new"], null as unknown as string)];
+  const team = [seat("dev", ["s-old", "s-dev"]), seat("try", ["s-try"]), { ...seat("lead", ["s-lead"]), lead: true as const }, seat("idle", ["s-idle"], "idle"), seat("new", ["s-new"], null as unknown as string)];
   const turn = (taskId: string, sessionId: string, more: object = {}) => ({ id: taskId, sessionId, taskId, title: null, from: ago(5), to: null, last: ago(5), ...more });
   const byTry = { responsible: { kind: "consumer", id: "role-try", label: "" } };
   const tries = (sessionId: string, more: object = {}, item = row("awaiting_acceptance", { delivery: handed(), ...byTry })) => atNow([task("a", item)], [turn("a", sessionId, more)], team).tried.has("a");
@@ -272,9 +278,14 @@ test("who is at it, by the Turns of the day: made by who has it, tried by somebo
   // Handed over with no Session named: only its role is told, and one outside the team may be the one who made it.
   const role = row("awaiting_acceptance", { assignment: null, delivery: handed(), ...byTry });
   assert.deepEqual([tries("s-dev", {}, role), tries("s-own", {}, role), tries("s-try", {}, role)], [false, false, true]);
-  // The others speak about it too, the lead first of all: that is not trying it. Who is to try it is not of the team: anyone but who made it may be the one.
-  const outside = row("awaiting_acceptance", { delivery: handed(), responsible: { kind: "consumer", id: "somebody", label: "" } });
-  assert.deepEqual([tries("s-lead"), tries("s-own"), tries("s-lead", {}, outside), tries("s-own", {}, outside), tries("s-dev", {}, outside)], [false, false, true, true, false]);
+  // The others speak about it too, the lead first of all: that is not trying it.
+  assert.deepEqual([tries("s-lead"), tries("s-own")], [false, false]);
+  // Who is to try it is written as an identity, which the team does not list: neither the lead nor who made it, and anyone else may be the one.
+  const named = row("awaiting_acceptance", { delivery: handed({ consumer: "agent-tester" }), responsible: { kind: "consumer", id: "agent-tester", label: "" } });
+  assert.deepEqual(["s-lead", "s-dev", "s-try", "s-own"].map(id => tries(id, {}, named)), [false, false, true, true]);
+  // Nobody was written down: the service has the role that made it there, which is not trying its own.
+  const nobody = row("awaiting_acceptance", { delivery: handed({ consumer: null }) });
+  assert.deepEqual(["s-lead", "s-dev", "s-old", "s-try"].map(id => tries(id, {}, nobody)), [false, false, false, true]);
   const makes = (sessionId: string, item = row("rework", { delivery: sentBack })) => atNow([task("a", item)], [turn("a", sessionId)], team).made.has("a");
   assert.deepEqual([makes("s-dev"), makes("s-try"), makes("s-dev", row("rework", { assignment: null, responsible: { kind: "role", id: "role-dev", label: "" } }))], [true, false, true]);
   const { idle } = atNow([], [], team);
@@ -290,6 +301,8 @@ test("a line says what is waited for, in words", () => {
   assert.deepEqual([row("awaiting_release"), row("awaiting_close")].map(item => words(item)), ["试过了，等上线", "试过了，等关掉"]);
   assert.deepEqual([words(row("awaiting_acceptance", { delivery: handed() })), words(row("awaiting_acceptance", { delivery: handed() }), { tried: new Set(["a"]) }), words(row("awaiting_acceptance", { delivery: handed() }), { map: new Map([place("a", { place: "waiting_you", forYou: true })]) }), words(row("awaiting_acceptance", { delivery: handed() }), { carded: new Set(["a"]) })], ["等它试", "正在试", "等你试", "等你定"]);
   assert.equal(words(row("awaiting_delivery")), "跑完没交");
+  const first = row("awaiting_acceptance", { delivery: handed(), responsible: { kind: "unknown", id: null, label: "" } }); first.timing.current.waitingFor = { kind: "leader", id: null };
+  assert.equal(words(first, { map: new Map([place("a", { place: "waiting_you", forYou: true })]) }), "等你试", "theirs to try: there is nothing to decide");
   const before = (acceptancePrecondition: string) => words(row("awaiting_acceptance", { delivery: handed(), acceptanceConvention: { acceptancePrecondition, readiness: "waiting_precondition" } }));
   assert.deepEqual(["release", "migration", "config_restart", "refresh"].map(before), ["等发布", "等迁移", "等改配置并重启", "等刷新"]);
   assert.deepEqual([words(row("rework", { delivery: sentBack })), words(row("rework", { latestRun: { runId: "x", state: "failed" } }))], ["退回重改", "没做成，等重做"]);

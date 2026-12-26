@@ -55,7 +55,7 @@ export function itsWork(): ReturnType<typeof aDay> {
   const day = aDay(), session = (n: number) => uuid(200 + n), tester = uuid(107), map = day.resources["resource:goalMap"] as { data: { tasks: Array<{ id: string }> } };
   const tasks = [
     work(410, "团队交接报错修复", "试", "try", "11:54", { by: tester, from: session(5) }), work(408, "导出改版", "做", "unsure", "12:36", { by: session(6) }), work(405, "退款几天到账，怎么答", "做", "turn", "12:54", { by: session(3) }),
-    work(403, "登录页移动端修复", "试", "try", "13:57", { by: tester, from: session(0) }), work(411, "导出文件名乱码", "做", "again", "14:30", { by: session(5), from: tester, back: true }), work(407, "设置页加搜索", "做", "work", "14:30", { by: session(5) }),
+    work(403, "登录页移动端修复", "试", "try", "13:57", { by: "agent-tester", from: session(0) }), work(411, "导出文件名乱码", "做", "again", "14:30", { by: session(5), from: tester, back: true }), work(407, "设置页加搜索", "做", "work", "14:30", { by: session(5) }),
     work(412, "要不要补发服务费单", "写清", "take", "14:36", { by: session(0) }), work(413, "以后再说的想法", "写清", "assign", "9:00", { by: "leader" }), work(414, "订单页加备注", "上线", "close", "14:20", { by: "leader", from: tester }),
     work(415, "发货单换格式", "真用过", "use", "10:00", { by: "小林", dueAt: at("18:00", 3) }),
   ];
