@@ -1117,7 +1117,12 @@ test("a Role whose revision is pending takes new work by the one accepted last; 
     f.uow.state.roles[roleId] = { projectId, id: roleId, version: history.length, state: history.at(-1)! } as RoleRecord;
     f.uow.state.roleRevisions.push(...history.map((state, index) => ({ projectId, roleId, id: randomUUID(), version: index + 1, state }) as RoleRevision));
     const result = await f.service.execute(principal, { type: "task.create", projectId, operationId: f.operation(), taskId: randomUUID(), title: "New work", content: "# New work", acceptance: "done", owner: roleId, documentIds: [] });
-    return result.status === "rejected" ? result.code : result.status;
+    const scheduled = await f.service.execute(principal, { type: "schedule.create", projectId, operationId: f.operation(), scheduleId: randomUUID(), revisionId: randomUUID(), timezone: "UTC",
+      rule: { kind: "daily", localTime: "08:00" }, misfire: { kind: "latest" }, overlap: "skip", template: { title: "New work", content: "# New work", acceptance: "done", owner: roleId },
+      authorization: { scopeId: "scope:new-work", roleId, authorizedBy: principal.actorId, expiresAtUtc: null }, watermarkUtc: "2026-10-20T00:00:00.000Z", state: "active", reason: "test" });
+    const [task, schedule] = [result, scheduled].map(item => item.status === "rejected" ? item.code : item.status);
+    assert.equal(schedule, task, "a Schedule of its own goes by the same");
+    return task;
   };
   assert.deepEqual([await take("candidate", "trial", "candidate"), await take("candidate", "trial", "active", "candidate"), await take("candidate", "trial", "candidate", "deferred")], ["applied", "applied", "applied"]);
   assert.deepEqual([await take("candidate", "trial"), await take("candidate", "trial", "active")], ["applied", "applied"]);
