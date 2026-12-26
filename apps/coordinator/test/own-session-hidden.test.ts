@@ -13,16 +13,17 @@ const SECRET = "暗号蓝鲸";
 const OTHERS = ["leader", "other", "requirements", "seat"] as const;
 type Real = Record<"session" | "seat" | "message" | "word" | "own" | "attachment" | "role", string> & { question?: string };
 
-/** One request, read to its end; a stream that does not end is read for a moment. */
+/** One request, read to its end, however long it takes: two answers cut short would pass for the same. A stream has no end and is read for a moment. */
 async function ask(token: string, method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 700);
-  let status = 0, text = "";
+  const stop = new AbortController();
+  let status = 0, text = "", heard = false, timer = setTimeout(() => stop.abort(new Error(`${method} ${path}: no answer within 30 seconds`)), 30_000);
   try {
     const reply = await fetch(origin + path, { method, signal: stop.signal, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) } });
     status = reply.status;
+    if (reply.headers.get("content-type")?.startsWith("text/event-stream")) { clearTimeout(timer); timer = setTimeout(() => { heard = true; stop.abort(); }, 700); }
     for await (const chunk of reply.body ?? []) text += Buffer.from(chunk).toString("utf8");
-  } catch (error) { if (!stop.signal.aborted) throw error; }
+  } catch (error) { if (!heard) throw error; }
   finally { clearTimeout(timer); }
   return { status, text };
 }
@@ -44,8 +45,9 @@ const QUERIES: Array<[string, Array<keyof Real>]> = [["q", ["session", "seat", "
   ["seatId", ["seat"]], ["messageId", ["message", "word"]], ["runId", ["session"]], ["turnId", ["session"]], ["key", ["session"]]];
 const forms = (id: string) => [id, id.slice(0, 8), id.replaceAll("-", "")];
 
-/** Every address the service registers, asked by everybody else about the own Session and about IDs nothing has. */
-async function walk(real: Real, state: string, fail: (what: string) => void): Promise<void> {
+/** Every address the service registers, asked by everybody else about the own Session and about IDs nothing has: all of them at once, each one question after the other. */
+async function walk(real: Real, state: string): Promise<void> {
+  const failures: string[] = [], fail = (what: string) => { if (failures.length < 60) failures.push(what); };
   const secrets = [SECRET, real.session, real.seat, real.message, real.word, real.own, ...real.question ? [real.question, "设置页的搜索框"] : []];
   // Every address. Some lists only answer with a window of days.
   const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
@@ -64,50 +66,6 @@ async function walk(real: Real, state: string, fail: (what: string) => void): Pr
   };
   const table = routes().filter(route => route.url.startsWith("/api/") && !route.url.includes("*"));
   assert.ok(table.length > 200, `only ${table.length} routes were written down`);
-  for (const { method, url } of table) {
-    // The two streams are listened to above.
-    if (method === "OPTIONS" || url.endsWith("/stream") || method === "HEAD" && state !== "idle") continue;
-    const params = [...url.matchAll(/:(\w+)/g)].map(m => m[1]).filter(name => name !== "projectId");
-    const read = method === "GET" || method === "HEAD", body = read ? undefined : () => ({ operationId: randomUUID(), expectedVersion: 1 });
-    if (!params.length) {
-      // No ID in the address: nothing of it in the answer, and a filter by its ID says no more than one by any other.
-      for (const who of OTHERS) {
-        if (!read) continue;
-        const answer = await ask(tokens[who], method, fill(url, () => "") + (needs[url] ?? ""));
-        for (const secret of secrets) if (answer.text.includes(secret)) fail(`${state}: ${who} ${method} ${url} lists ${secret === SECRET ? "the words" : secret}`);
-        // Every query parameter that could name it, with the ID written whole, by its first 8 and without dashes. A route that
-        // does not read the parameter refuses it, or answers as it does without: then one try says it all.
-        // HEAD runs the handler GET does, and each one costs a connection: the forms are tried with GET only.
-        for (const [name, kinds] of method === "GET" ? QUERIES : []) {
-          let read = true;
-          for (const kind of kinds) for (let form = 0; read && form < 3; form += 1) {
-            const fake = randomUUID(), path = fill(url, () => ""), value = (of: string) => encodeURIComponent(`${name === "key" ? "owned:" : ""}${forms(of)[form]}`);
-            const got = await compare(who, method, `${path}?${name}=${value(real[kind]!)}`, `${path}?${name}=${value(fake)}`, forms(real[kind]!)[form]!, forms(fake)[form]!);
-            read = got.status !== 400 && got.text !== steady(answer.text);
-          }
-        }
-      }
-      continue;
-    }
-    // What is listed under a Role, the own Sessions' Role among them.
-    if (method === "GET" && params.length === 1 && /\/roles\/:\w+\//.test(url)) for (const who of OTHERS) for (const roleId of roles) {
-      const answer = await ask(tokens[who], method, fill(url, () => roleId));
-      for (const secret of secrets) if (answer.text.includes(secret)) fail(`${who} ${method} ${url} of role ${roleId === real.role ? "own" : "team"} lists ${secret === SECRET ? "the words" : secret}`);
-    }
-    for (const kind of Object.keys(real) as Array<keyof Real>) {
-      // The parameter named after it gets this ID; where none is, every parameter does, whatever it is called.
-      const named = params.filter(name => name === `${kind}Id` || kind === "word" && name === "messageId" || kind === "attachment" && name === "mediaId" || name === "key" && kind === "session" || name === "id" && kind === "question" && /session-inputs/.test(url));
-      const target = named.length ? named : params;
-      for (const who of OTHERS) {
-        const fake = randomUUID(), sent = real[kind]!;
-        const path = (of: string) => fill(url, name => name === "key" ? `owned:${target.includes(name) ? of : randomUUID()}` : target.includes(name) ? of
-          // Its own seat or Session with it, where the address asks for both.
-          : name === "seatId" ? real.seat : name === "sessionId" ? real.session : "00000000-0000-4000-8000-000000000001");
-        // With the real one in the other places, both addresses name the own Session, so both must be told there is none.
-        await compare(who, method, path(sent), path(fake), sent, fake, body);
-      }
-    }
-  }
   // The commands name what they are about in the body.
   const commands: Array<[string, (of: string) => Record<string, unknown>, string]> = [
     ["message to the Session", of => ({ type: "session.message.post", messageId: randomUUID(), target: { kind: "owned", sessionId: of }, content: "插一句" }), real.session],
@@ -116,16 +74,59 @@ async function walk(real: Real, state: string, fail: (what: string) => void): Pr
     ...real.question ? [["answer its question", (of: string) => ({ type: "session.input.reply", inputRequestId: of, expectedVersion: 1, answers: { where: ["页面顶部"] } }), real.question] as
       [string, (of: string) => Record<string, unknown>, string]] : [],
   ];
-  for (const [what, command, sent] of commands) for (const who of OTHERS) {
-    const fake = randomUUID(), operationId = randomUUID();
-    const one = await ask(tokens[who], "POST", "/api/commands", { operationId, projectId, ...command(sent) });
-    const other = await ask(tokens[who], "POST", "/api/commands", { operationId: randomUUID(), projectId, ...command(fake) });
-    if (one.status !== other.status || steady(one.text.replaceAll(operationId, "op")) !== steady(other.text.replaceAll(fake, sent).replace(/"operationId":"[^"]*"/, '"operationId":"op"')))
-      fail(`${state}: ${who} ${what}\n    real ${one.status} ${one.text.slice(0, 200)}\n    none ${other.status} ${other.text.slice(0, 200)}`);
-  }
+  await Promise.all(OTHERS.map(async who => {
+    for (const { method, url } of table) {
+      // The two streams are listened to above.
+      if (method === "OPTIONS" || url.endsWith("/stream") || method === "HEAD" && state !== "idle") continue;
+      const params = [...url.matchAll(/:(\w+)/g)].map(m => m[1]).filter(name => name !== "projectId");
+      const read = method === "GET" || method === "HEAD", body = read ? undefined : () => ({ operationId: randomUUID(), expectedVersion: 1 });
+      if (!params.length) {
+        // No ID in the address: nothing of it in the answer, and a filter by its ID says no more than one by any other.
+        if (read) {
+          const answer = await ask(tokens[who], method, fill(url, () => "") + (needs[url] ?? ""));
+          for (const secret of secrets) if (answer.text.includes(secret)) fail(`${state}: ${who} ${method} ${url} lists ${secret === SECRET ? "the words" : secret}`);
+          // Every query parameter that could name it, with the ID written whole, by its first 8 and without dashes. A route that
+          // does not read the parameter refuses it, or answers as it does without: then one try says it all.
+          // HEAD runs the handler GET does, and each one costs a connection: the forms are tried with GET only.
+          for (const [name, kinds] of method === "GET" ? QUERIES : []) {
+            let read = true;
+            for (const kind of kinds) for (let form = 0; read && form < 3; form += 1) {
+              const fake = randomUUID(), path = fill(url, () => ""), value = (of: string) => encodeURIComponent(`${name === "key" ? "owned:" : ""}${forms(of)[form]}`);
+              const got = await compare(who, method, `${path}?${name}=${value(real[kind]!)}`, `${path}?${name}=${value(fake)}`, forms(real[kind]!)[form]!, forms(fake)[form]!);
+              read = got.status !== 400 && got.text !== steady(answer.text);
+            }
+          }
+        }
+        continue;
+      }
+      // What is listed under a Role, the own Sessions' Role among them.
+      if (method === "GET" && params.length === 1 && /\/roles\/:\w+\//.test(url)) for (const roleId of roles) {
+        const answer = await ask(tokens[who], method, fill(url, () => roleId));
+        for (const secret of secrets) if (answer.text.includes(secret)) fail(`${who} ${method} ${url} of role ${roleId === real.role ? "own" : "team"} lists ${secret === SECRET ? "the words" : secret}`);
+      }
+      for (const kind of Object.keys(real) as Array<keyof Real>) {
+        // The parameter named after it gets this ID; where none is, every parameter does, whatever it is called.
+        const named = params.filter(name => name === `${kind}Id` || kind === "word" && name === "messageId" || kind === "attachment" && name === "mediaId" || name === "key" && kind === "session" || name === "id" && kind === "question" && /session-inputs/.test(url));
+        const target = named.length ? named : params, fake = randomUUID(), sent = real[kind]!;
+        const path = (of: string) => fill(url, name => name === "key" ? `owned:${target.includes(name) ? of : randomUUID()}` : target.includes(name) ? of
+          // Its own seat or Session with it, where the address asks for both.
+          : name === "seatId" ? real.seat : name === "sessionId" ? real.session : "00000000-0000-4000-8000-000000000001");
+        // With the real one in the other places, both addresses name the own Session, so both must be told there is none.
+        await compare(who, method, path(sent), path(fake), sent, fake, body);
+      }
+    }
+    for (const [what, command, sent] of commands) {
+      const fake = randomUUID(), operationId = randomUUID();
+      const one = await ask(tokens[who], "POST", "/api/commands", { operationId, projectId, ...command(sent) });
+      const other = await ask(tokens[who], "POST", "/api/commands", { operationId: randomUUID(), projectId, ...command(fake) });
+      if (one.status !== other.status || steady(one.text.replaceAll(operationId, "op")) !== steady(other.text.replaceAll(fake, sent).replace(/"operationId":"[^"]*"/, '"operationId":"op"')))
+        fail(`${state}: ${who} ${what}\n    real ${one.status} ${one.text.slice(0, 200)}\n    none ${other.status} ${other.text.slice(0, 200)}`);
+    }
+  }));
+  assert.equal(failures.length, 0, failures.join("\n"));
 }
 
-test("nobody else finds an own Session: not by any address, not in any list, not on any stream", async () => {
+test("nobody else finds an own Session: not by any address, not in any list, not on any stream", async t => {
   const api = `/api/projects/${projectId}`, stream = `${api}/events/stream`;
   // Listening before there is anything to hear, and all the while the owner talks.
   const heard = await Promise.all(OTHERS.map(who => listen(tokens[who], stream))), own = await listen(tokens.owner, stream), board = await listen(tokens.leader, `${api}/work-board/stream`);
@@ -139,7 +140,7 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   await until("said", () => ok(`/session-work/owned%3A${sessionId}/timeline?limit=50`), value => value.entries.filter((e: any) => e.kind === "message").length >= 3);
   await idle();
   const attachment = await ok(`/sessions/${sessionId}/attachments`, { name: "note.txt", mediaType: "text/plain", dataBase64: Buffer.from(SECRET).toString("base64") }).catch(() => null);
-  const [message] = await rows<{ message_id: string }>("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 LIMIT 1", [projectId, sessionId]);
+  const [message] = await rows<{ message_id: string }>("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND message_id<>$3 LIMIT 1", [projectId, sessionId, word]);
   const [role] = await rows<{ role_id: string }>("SELECT role_id FROM own_session_role WHERE project_id=$1", [projectId]);
   const real: Real = { session: sessionId, seat: seatId, message: message!.message_id, word, own: id, attachment: attachment?.id ?? randomUUID(),
     role: role!.role_id };
@@ -164,9 +165,7 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   }
   assert.ok((await ask(tokens.owner, "GET", `${stream}?after=0`)).text.includes(sessionId));
 
-  const failures: string[] = [], fail = (what: string) => { if (failures.length < 60) failures.push(what); };
-  await walk(real, "idle", fail);
-  assert.equal(failures.length, 0, failures.join("\n"));
+  await t.test("not while it is idle", () => walk(real, "idle"));
 
   // Waiting for an answer: the question is the owner's, and no list of things to decide shows it to anybody else.
   await ok(`/seats/${seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: `让我选 ${SECRET}` });
@@ -181,8 +180,7 @@ test("nobody else finds an own Session: not by any address, not in any list, not
     assert.ok(JSON.stringify(await ok(path)).includes(sessionId), `the owner does not find it: ${path}`);
     for (const who of OTHERS) assert.ok(!(await ask(tokens[who], "GET", api + path)).text.includes(form === sessionId ? `sessions?session=` : sessionId), `${who} finds it: ${path}`);
   }
-  await walk({ ...real, question: question.id }, "waiting for an answer", fail);
-  assert.equal(failures.length, 0, failures.join("\n"));
+  await t.test("not while it waits for an answer", () => walk({ ...real, question: question.id }, "waiting for an answer"));
   await ok("/decisions-for-me");
   const reply = await ask(tokens.owner, "POST", "/api/commands", { type: "session.input.reply", projectId, operationId: randomUUID(), inputRequestId: question.id,
     expectedVersion: question.version, answers: { [question.questions[0].id]: ["页面顶部"] } });
@@ -192,9 +190,10 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   // Running: a command that does not end by itself keeps its Turn open.
   await ok(`/seats/${seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: `跑长命令 ${SECRET}` });
   await until("at work", () => ok(`/own-sessions/${id}`), value => value.activity === "working");
-  await walk(real, "running", fail);
-  assert.equal((await ok(`/own-sessions/${id}`)).activity, "working", "it was still running all the while");
-  assert.equal(failures.length, 0, failures.join("\n"));
+  await t.test("not while it runs", async () => {
+    await walk(real, "running");
+    assert.equal((await ok(`/own-sessions/${id}`)).activity, "working", "it was still running all the while");
+  });
   // Nothing anybody tried reached the Session.
   const view = await ok(`/own-sessions/${id}`);
   assert.equal(view.state, "open");
