@@ -152,6 +152,7 @@ import { endProcesses, listProcesses } from "./terminal/processes.js";
 import { realPortDeps } from "./terminal/tunnel.js";
 import type { TerminalRouteDeps } from "./terminal/routes.js";
 import { ResidentQueuePump } from "./resident-queue/pump.js";
+import { roleActorCheck } from "./resident-queue/role-actor.js";
 import { SessionLinePump } from "./session-line/pump.js";
 import { createClientErrorStore } from "./client-errors/index.js";
 import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNotice, syncLeaderRecipientAlert } from "@evoloop/adapter-postgres/ops-alerts";
@@ -395,15 +396,7 @@ const service = new WorkflowService({
       const binding=config?.enabled&&config.roleActors.find(x=>x.projectId===projectId&&x.roleId===roleId);
       return binding&&await currentProjectWriter(projectId,binding.actorId)?binding.actorId:null;
     },
-    isAuthorizedRoleActor: async (projectId,actorId,roleId) => {
-      const config=await currentQueueConfiguration();
-      if(!config?.enabled)return false;
-      if(!config.roleActors.some(x=>x.projectId===projectId&&x.actorId===actorId&&x.roleId===roleId)||
-        !await currentProjectWriter(projectId,actorId))return false;
-      const role=await pool.query(`SELECT 1 FROM role_definition WHERE project_id=$1 AND role_id=$2 AND state IN ('trial','active') LIMIT 1`,
-        [projectId,roleId]);
-      return role.rows.length>0;
-    },
+    isAuthorizedRoleActor: roleActorCheck({configuration:currentQueueConfiguration,projectWriter:currentProjectWriter,role:(projectId,read)=>uow.read(projectId,read)}),
     isProjectActor: currentProjectWriter,
     hasEngineeringActionGrant: async (principal,action,actualProjectId) => {
       const config=await currentQueueConfiguration();
