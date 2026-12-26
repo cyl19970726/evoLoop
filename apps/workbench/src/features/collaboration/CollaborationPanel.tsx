@@ -23,7 +23,7 @@ import { date, href } from "../../shared/ui/shared";
 import { collaborationClient } from "./client";
 import {
   attemptActionLabel, canApplyIncoming, clearReceipt, connectionSummary, deliveryTag, incomingTag, mergeById, reasonText, receiptKindLabel,
-  receiptSettled, receiptsFor, rememberReceipt, type Receipt, type ReceiptKind,
+  checkReceipt, receiptsFor, rememberReceipt, type Receipt, type ReceiptKind,
 } from "./collaborationPresentation";
 import { actorIdentifier, actorText } from "../../shared/actorPresentation";
 import { ActorIdentifiers } from "../../shared/ui/ActorIdentifiers";
@@ -266,19 +266,11 @@ export function CollaborationPanel({ context }: { context: MutationContext; refr
     if (busy) return;
     setBusy(true); setMessage(null);
     try {
-      let text = "结果还没核实，保留原对象与操作 ID，稍后再回读。";
-      let settled: boolean;
-      if (receipt.kind === "review") {
-        const item = await client.incomingItem(receipt.id);
-        settled = receiptSettled(receipt, { incoming: item });
-        if (!settled && receipt.operationId) {
-          try {
-            const operation = await api().operation(projectId, receipt.operationId);
-            text = `原任务操作已记录为${operation.result.status === "applied" ? "已应用" : "被拒绝"}，这条候选还要审阅结案；保留回执。`;
-          } catch { text = "原任务操作还没核实；保留回执，不要重发。"; }
-        }
-      } else if (receipt.kind === "poll") settled = receiptSettled(receipt, { verifiedAt: (await client.overview()).verifiedAtUtc });
-      else settled = receiptSettled(receipt, { delivery: await client.delivery(receipt.id) });
+      const canResend = allowed && incoming.some(item => item.id === receipt.id && item.state === "unknown");
+      const { settled, text } = await checkReceipt(receipt, {
+        incoming: id => client.incomingItem(id), operation: operationId => api().operation(projectId, operationId),
+        verifiedAt: async () => (await client.overview()).verifiedAtUtc, delivery: id => client.delivery(id),
+      }, canResend);
       if (settled) { clearReceipt(store(), receipt); reloadReceipts(); setMessage({ text: "已按原 ID 读回结果。", error: false }); context.onChanged(); }
       else setMessage({ text, error: true });
     } catch (cause) { setMessage({ text: `核对失败：${errorText(cause)}。回执保留。`, error: true, detail: diagnosticOf(cause) }); }

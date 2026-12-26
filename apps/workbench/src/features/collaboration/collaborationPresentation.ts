@@ -104,6 +104,29 @@ export function receiptSettled(receipt: Receipt, read: { delivery?: DeliveryReco
   return receipt.kind === "reconcile" ? ["applied", "conflict", "failed"].includes(read.delivery.state) : read.delivery.state !== "failed";
 }
 
+/**
+ * Reads one receipt back by its original IDs: settled, or what to say. It throws when a read failed, which found
+ * nothing out. `canResend`: the page offers 按原任务操作结案 for this row.
+ */
+export async function checkReceipt(receipt: Receipt, reads: {
+  incoming(id: string): Promise<IncomingRecord>; operation(operationId: string): Promise<{ result: { status: string } }>;
+  verifiedAt(): Promise<string | null>; delivery(id: string): Promise<DeliveryRecord>;
+}, canResend: boolean): Promise<{ settled: boolean; text: string }> {
+  let text = "结果还没核实，保留原对象与操作 ID，稍后再回读。";
+  let settled: boolean;
+  if (receipt.kind === "review") {
+    settled = receiptSettled(receipt, { incoming: await reads.incoming(receipt.id) });
+    if (!settled && receipt.operationId) {
+      try {
+        const operation = await reads.operation(receipt.operationId);
+        text = `原任务操作已记录为${operation.result.status === "applied" ? "已应用" : "被拒绝"}，这条候选还要审阅结案；保留回执。`;
+      } catch { text = "原任务操作还没核实；保留回执，不要重发。"; }
+    }
+  } else if (receipt.kind === "poll") settled = receiptSettled(receipt, { verifiedAt: await reads.verifiedAt() });
+  else settled = receiptSettled(receipt, { delivery: await reads.delivery(receipt.id) });
+  return { settled, text: settled ? "" : text };
+}
+
 /** Merge pages by identity; a later page never duplicates a row. */
 export function mergeById<T>(items: readonly T[], id: (item: T) => string): T[] {
   return [...new Map(items.map(item => [id(item), item])).values()];
