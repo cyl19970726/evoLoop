@@ -1,16 +1,19 @@
 /**
  * 团队 (canvas board 84): who was at what today and when, what each is at now, and first of all who stands still. There are no groups of agents yet,
- * so they are one list, in the order of the sidebar. What has no facts behind it is not drawn.
+ * so they are one list, in the order of the sidebar. What has no facts behind it is not drawn. It is there to be looked at: what the person has to
+ * decide is decided on 今天, and here is only the way to it.
  */
 import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
 import { axisOf, stretchesOf, tasksOf, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf, turned } from "../../../shared/day";
 import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
-import { memberNow } from "../../shell/state";
+import { memberNow, waitingForYou } from "../../shell/state";
 import { Age, NothingYet } from "../ReadState";
 import { since, waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
+import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
 import { Bars, Hours, useTrack } from "./Track";
 
@@ -22,13 +25,13 @@ const columns = "grid grid-cols-[minmax(96px,158px)_minmax(150px,1.9fr)_minmax(1
 interface Row { member: TeamMember; turns: DayTurn[]; stop: Stop | null; asked: Waiting | null; at: DayTurn | null }
 
 /** What it is at now, in the colour of how that goes. Pressed, it opens what is meant. */
-function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAgent, onOpenTask }: { row: Row; waiting: ReadonlySet<string>; own: ReadonlySet<string>; offline: boolean; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void }) {
+function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAgent, onOpenTask, onToday }: { row: Row; waiting: ReadonlySet<string>; own: ReadonlySet<string>; offline: boolean; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void; onToday: () => void }) {
   const { asks, stuck, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline;
   const words = stop ? `停住了${stop.cause ? `：${stop.cause}` : ""}` : asks ? asked ? `等你定：${waitingTitle(asked)}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
   const task = !stop && !asks && !stuck && works ? at?.taskId : null;
   if (!words) return <span />;
   return (
-    <button type="button" title={words} onClick={() => task ? onOpenTask(task) : onOpenAgent(member.id)}
+    <button type="button" title={words} onClick={() => task ? onOpenTask(task) : asks && !stop ? onToday() : onOpenAgent(member.id)}
       className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks || stuck ? "text-warning" : works ? "" : "text-text-secondary"}`}>
       <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span>
     </button>
@@ -37,21 +40,23 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
 
 /** One line for each that stands still, before everything else. */
 function Standing({ stop, lead, now, onOpenAgent }: { stop: Stop; lead: TeamMember | undefined; now: number; onOpenAgent: (id: string) => void }) {
-  const { member } = stop, why = stop.why ?? stop.cause, other = lead && lead.id !== member.id ? lead : null;
+  // What is being done about it, and when it is looked at next, no service says.
+  const { member } = stop, why = stop.why ?? stop.cause;
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
       <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b>{why && <span className="text-text-secondary">，{why}</span>}</p>
-      <button type="button" onClick={() => onOpenAgent((other ?? member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
-        {other ? `看${other.name}怎么处理` : "去看"}
+      <button type="button" onClick={() => onOpenAgent((lead ?? member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
+        看它怎么处理
       </button>
     </li>
   );
 }
 
-export function TeamPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void }) {
+export function TeamPage({ onOpenAgent, onOpenTask, onToday }: { onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const teamRead = useResource("team"), dayRead = useResource("teamDay"), decisions = useResource("decisions").data, { stops, own } = useStops();
+  const forYou = useForYou();
   const [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
   // The day turned, or is counted by another zone now: nothing of it is today's. Asked again when the link comes back, as no event says so.
@@ -82,7 +87,11 @@ export function TeamPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId: 
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
-      <PageHead title="团队"><Age read={dayRead.data && !past ? dayRead : teamRead} />{missed && <span role="status" className="text-caption text-warning">{missed}</span>}</PageHead>
+      <PageHead title="团队" actions={!!forYou && (
+        <button type="button" onClick={onToday} className="flex h-[30px] items-center gap-2 rounded-md px-2.5 text-label transition-colors duration-150 hover:bg-selected">
+          <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${waitingForYou.dot}`} />{forYou} 件在今天等你<ChevronRight size={14} aria-hidden="true" className="text-muted-foreground" />
+        </button>
+      )}><Age read={dayRead.data && !past ? dayRead : teamRead} />{missed && <span role="status" className="text-caption text-warning">{missed}</span>}</PageHead>
       <div className="flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3.5 px-7 py-4">
           {stops.length > 0 && <ul aria-label="停住的" className="flex flex-col gap-2">{stops.map(stop => <Standing key={stop.id} stop={stop} lead={lead} now={now} onOpenAgent={onOpenAgent} />)}</ul>}
@@ -103,7 +112,7 @@ export function TeamPage({ onOpenAgent, onOpenTask }: { onOpenAgent: (memberId: 
                       </span>
                     </button>
                     <div className={`relative ${day ? "border-r border-text-secondary/55" : ""}`}>{zone && <Bars bars={bars} axis={axis} width={room} fits={fits} zone={zone} offline={offline} now={now} onOpenTask={onOpenTask} />}</div>
-                    <Now row={row} waiting={waiting} own={own} offline={offline} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} />
+                    <Now row={row} waiting={waiting} own={own} offline={offline} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} onToday={onToday} />
                     <span className="self-center text-right tabular-nums">{count > 0 && count}</span>
                   </li>
                 );

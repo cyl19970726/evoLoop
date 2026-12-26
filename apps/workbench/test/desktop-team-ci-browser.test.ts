@@ -48,12 +48,13 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await toTeam(page);
     const said = page.getByRole("list", { name: "停住的" }).getByRole("listitem");
     await said.waitFor({ timeout: 5_000 });
-    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙 停了 2 小时，.+ 看统筹怎么处理$/);
+    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙 停了 2 小时，.+ 看它怎么处理$/);
     assert.ok((await box(said)).bottom < (await box(page.getByRole("region", { name: "谁在做什么" }))).top);
     const still = bars(page, "开发乙").last();
     assert.equal((await still.innerText()).trim(), "停住 2 小时"); assert.equal(await colour(still), await token(page, "--danger"));
     assert.match(await row(page, "开发乙").innerText(), /停住了/);
-    await said.getByRole("button", { name: "看统筹怎么处理" }).click();
+    assert.equal(await page.getByRole("main").getByRole("button", { name: /接着做|放行/ }).count(), 0, "nothing is decided here");
+    await said.getByRole("button").click();
     await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
   });
 
@@ -64,6 +65,10 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await waits.waitFor({ timeout: 5_000 });
     assert.equal(await waits.getAttribute("aria-label"), "等你，13:50 到 现在"); assert.equal(await colour(waits), await token(page, "--warning"));
     assert.match(await row(page, "B 群助手").innerText(), /等你定：退款几天到账/);
+    // The decision, and the stop that the person can end: as many as beside 今天, and it is on 今天 that they are seen to.
+    assert.match(await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).innerText(), /2$/);
+    await page.getByRole("button", { name: "2 件在今天等你" }).click();
+    await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("a Session changed for another, and work from before midnight, are in the line they belong to", async t => {

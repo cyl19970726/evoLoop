@@ -11,8 +11,7 @@ import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
-import { todayCount } from "../pages/today/order";
-import { useWaitingTasks } from "../pages/today/useWaitingTasks";
+import { useForYou } from "../pages/today/useForYou";
 import { memberNow, ownState, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
@@ -92,11 +91,10 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
   const offline = link.state === "offline" || link.state === "stopped";
   const newSession = useCallback(() => onPlace({ kind: "new-session" }), [onPlace]);
   const decisions = useResource("decisions"), team = useResource("team");
-  const waiting = sessionsWaitingForYou(decisions.data), { stops, own: ownStops } = useStops();
+  const waiting = sessionsWaitingForYou(decisions.data), { own: ownStops } = useStops();
   // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
   const map = useResource("goalMap"), mapOld = useTrust(map) === "old", mapped = !mapOld && map.data ? openCount(map.data) : null;
-  // A stop the person can end waits for them like a question does.
-  const forYou = todayCount(decisions.data, useWaitingTasks(decisions, map), map, { decisions: useTrust(decisions) === "old", map: mapOld }, stops.filter(stop => stop.state === "ready" && stop.member.chat).length);
+  const forYou = useForYou();
   // On a Task's page, the place it was opened from stays marked.
   const at = cameFrom(place);
   const numbers = { today: forYou ?? 0, goals: mapped ?? 0, team: 0 };
