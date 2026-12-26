@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, rm, lstat, readdir, statfs } from "node:fs/promises";
+import { mkdir, open, rename, rm, lstat, readdir, statfs } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,6 +35,11 @@ export class MediaFiles {
       return await handle.readFile();
     } finally { await handle.close(); }
   }
+  /** Throws unless it is there and can be read, without reading it. */
+  async check(key: string): Promise<void> {
+    const handle = await open(this.pathOf(key), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try { if (!(await handle.stat()).isFile()) throw new Error("media file is unsafe"); } finally { await handle.close(); }
+  }
   async remove(keys: string[]): Promise<number> {
     let failed = 0;
     for (const key of keys) {
@@ -61,18 +67,22 @@ export class MediaFiles {
   }
   /**
    * A copy of an attachment under a name the agent can read, in this Session's own directory in the media root (never in its working
-   * tree, where `git add -A` would pick it up). The path is `<root>/<project>/attachments/<session>/<media id>/<name>`.
+   * tree, where `git add -A` would pick it up). The path is `<root>/<project>/attachments/<session>/<media id>/<name>`. Under that name there
+   * is only ever the whole file: a copy that broke off (a full disk, a stopped process) is made again by the next try.
    */
   async placeAttachment(projectId: string, sessionId: string, mediaId: string, name: string, bytes: Uint8Array): Promise<string> {
     if (!uuid.test(projectId) || !uuid.test(sessionId) || !uuid.test(mediaId)) throw new Error("invalid media identity");
     await this.dir(projectId);
     const dir = join(this.root, projectId, "attachments", sessionId, mediaId);
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    const target = join(dir, name);
+    const target = join(dir, name), there = await lstat(target).catch(() => null);
+    if (there?.isFile() && there.size === bytes.byteLength) return target;
+    const part = join(dir, `.${randomUUID()}`);
     try {
-      const handle = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try { await handle.writeFile(bytes); } finally { await handle.close(); }
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      const handle = await open(part, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
+      await rename(part, target);
+    } catch (error) { await rm(part, { force: true }).catch(() => undefined); throw error; }
     return target;
   }
   async removeSessionAttachments(projectId: string, sessionId: string): Promise<void> {
