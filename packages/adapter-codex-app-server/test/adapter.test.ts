@@ -397,6 +397,15 @@ test('transport EOF does not prove child exit and close waits for the actual rec
   assert.equal(adapter.hasProcessHandle(),true);
 });
 
+test("a warning that is about no registered Thread is passed on without a Session; nothing else about such a Thread is",async t=>{
+  const adapter=testAdapter({executable:process.execPath,spawnArgs:[fixture,"warnings"]});
+  t.after(()=>adapter.close());
+  const events:unknown[]=[];
+  const both=new Promise<void>(done=>adapter.onEvent(event=>{events.push(event);if(events.length===2)done();}));
+  await adapter.open();await both;await adapter.listModels().catch(()=>undefined);
+  assert.deepEqual(events,[null,"a-thread-nobody-registered"].map(threadId=>({method:"warning",params:{threadId,message:`about ${threadId}`,turn:{id:"turn-1"}}})));
+});
+
 test('unexpected child exit retains a bounded private-free diagnostic and no Turn terminal event',async t=>{
   let exited!:()=>void;
   const exit=new Promise<void>(resolveExit=>{exited=resolveExit;});

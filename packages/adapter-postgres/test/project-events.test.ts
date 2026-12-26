@@ -9,7 +9,7 @@ import pg from "pg";
 import { projectObjectTypes } from "@evoloop/contracts/project-events";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { projectEventHead, purgeProjectEvents, readProjectEvents } from "../src/project-events.ts";
+import { projectEventHead, purgeProjectEvents, readProjectEvents, repeatSessionState } from "../src/project-events.ts";
 
 const url = process.env.TEST_DATABASE_URL!;
 const schema = `el_project_events_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
@@ -298,6 +298,17 @@ test("session.state follows the Session, its Turns and its recovery gate, and is
   assert.deepEqual(statesOf(await eventsOf(() => pool.query("UPDATE session_message_processing SET state='completed',version=version+1,updated_at=now() WHERE processing_id=$1", [processingId]))), ["idle"]);
   assert.deepEqual(statesOf(await eventsOf(() => pool.query("UPDATE session_recovery_gate SET phase='blocked',version=version+1,updated_at=now() WHERE session_id=$1", [id]))), ["blocked"]);
   assert.deepEqual(statesOf(await eventsOf(() => session("reserved"))), ["starting"]);
+});
+
+test("a Session's state can be reported once more as it is, and only a Session's that exists", async () => {
+  const id = await session(), closed = await session();
+  await pool.query("UPDATE runtime_session SET state='closed',version=version+1,close_operation_id=$2,close_verified_at=now(),updated_at=now() WHERE session_id=$1", [closed, randomUUID()]);
+  for (const [value, state] of [[id, "idle"], [closed, "closed"]] as const) {
+    const rows = await eventsOf(() => repeatSessionState(pool, project, value));
+    assert.deepEqual(rows.map(r => ({ ...r.event, seq: 0, at: "" })), [{ kind: "session.state", seq: 0, at: "", sessionId: value, sessionKey: `owned:${value}`, seatId: null, state }]);
+  }
+  assert.deepEqual(await eventsOf(() => repeatSessionState(pool, project, randomUUID())), []);
+  assert.deepEqual(await eventsOf(() => repeatSessionState(pool, other, id), other), [], "nor in another project");
 });
 
 test("a decision request names who may see it; its question is not in the event", async () => {

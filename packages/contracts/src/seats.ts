@@ -2,6 +2,7 @@ import type { RecoveryHold } from "./session-messages.js";
 import { z } from "zod";
 import type { DirectInputState } from "./direct-input.js";
 import { messageTaskContext, type MessageTaskContext, type SessionSendBlockCode } from "./session-messages.js";
+import type { SessionTrouble } from "./session-observation.js";
 import type { SessionKey } from "./session-work.js";
 
 /**
@@ -71,6 +72,8 @@ export interface SeatSummary extends Seat {
   /** Null: the current Session takes messages now. */
   blocked: SeatBlock | null;
   heldCount: number;
+  /** Of its current Session; absent when there is none. */
+  troubles?: SessionTrouble[];
 }
 
 /** A queued message that stayed where it was at a change of main Session, and why. */

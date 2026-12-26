@@ -56,7 +56,7 @@ Accept: text/event-stream
 | --- | --- |
 | `object.changed` | 本机那一份的版本小于 `revision` 就标过期；正在屏幕上才立刻重读，否则打开时再读。`revision` 为空表示只有附属内容变了（例如任务的交付、依赖），版本号没涨，直接标过期。100 毫秒内同一对象合成一次读 |
 | `decision.changed` | 重读 `GET /api/projects/:id/decisions-for-me` |
-| `session.state` | 更新列表和页头。第一次打开和收到 `reset` 之后，起始值从 `GET /work-board` 取，算法见第 4 节 |
+| `session.state` | 更新列表和页头，重读这个会话和它的席位。第一次打开和收到 `reset` 之后，起始值从 `GET /work-board` 取，算法见第 4 节 |
 | `chat.delta` | 看 `offset`：等于屏上这一条正文的长度就接上；小于就忽略；大于，或者没有这一条，就重读时间线 |
 | `chat.item` | 按 `entry.id` 整条替换，没有就加上 |
 | `chat.turn` | 按 `turn.id` 整个替换 |
@@ -99,6 +99,8 @@ Accept: text/event-stream
 | `blocked` | 恢复门关着，等人处理 |
 | `working` | 有没结束的 Run，或有正在处理的消息 |
 | `idle` | 以上都不是 |
+
+状态没变也可能再来一次：[引擎跑歪了](codex-integration.md#引擎跑歪了)的 `troubles` 有了、变了、没了，都这样通知。收到就重读这个会话和它的席位。服务被强行停掉时来不及通知，所以每次收到 `ready`，把手里带着 `troubles` 的会话和席位也重读一次。
 
 “正在做”和调度板的 `current` 用同一判断。起始值这样从 `GET /work-board` 算：`state` 不是 `ready` 就按表里前三条；`health.recoveryGate` 是 `blocked` 就是 `blocked`；`current` 有值就是 `working`；其余是 `idle`。`session-work` 目录里看不出 `blocked`，不要用它算。模型额度暂停不改这个状态，看 `health.providerHeld`。
 
