@@ -82,8 +82,8 @@ export interface RoleRuntimeSessionSnapshot { id: string; roleId: string; state:
 export interface RoleTransaction {
   getRole(roleId: string): Promise<RoleRecord | null>;
   /**
-   * The Role's latest trial or active revision, or null. Read only when a rejected revision returns a once-accepted Role to
-   * its last accepted state: one row, so it works however long the history is (the history list stops at 1000).
+   * The Role's latest trial or active revision, or null. Read when a rejected revision returns a once-accepted Role to its
+   * last accepted state, and for `takesNewWork`: one row, so it works however long the history is (the history list stops at 1000).
    */
   getLastStandingRevision(roleId: string): Promise<RoleRevision | null>;
   createRole(record: RoleRecord, revision: RoleRevision): Promise<void>;
@@ -106,6 +106,8 @@ export interface RoleTransaction {
 }
 export interface RoleReader {
   getRole(roleId: string): Promise<RoleRecord | null>;
+  /** As in `RoleTransaction`. */
+  getLastStandingRevision(roleId: string): Promise<RoleRevision | null>;
   listRoles(limit?: number, afterRoleId?: string): Promise<{ items: RoleRecord[]; nextCursor: string | null }>;
   listRevisions(roleId: string): Promise<RoleRevision[]>;
   listReviews(roleId: string): Promise<RoleTrialReview[]>;
