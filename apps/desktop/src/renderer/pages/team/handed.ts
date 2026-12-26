@@ -1,5 +1,7 @@
-/** What one line of 协作 says: what is waited for, and how long. */
+/** What one line of 协作 says: what is waited for, how long, and what was written on how it is seen to. */
+import { readTime } from "../../../shared/day";
 import type { Item } from "../../../shared/steps";
+import type { seenTo } from "../../../shared/team-day";
 import { duration } from "../agent/rows";
 
 const minute = 60_000;
@@ -7,6 +9,23 @@ const minute = 60_000;
 export function waitedFor(ms: number): string {
   if (ms < minute) return "不到 1 分钟";
   return ms < 24 * 60 * minute ? duration(Math.floor(ms / minute) * minute) : `${Math.floor(ms / (24 * 60 * minute))} 天`;
+}
+
+/** How long it waits. Null: not told since when, or it is no wait: before its day, or on it, what is to be used is none. */
+export const waitedMs = (item: Item, long: boolean, now: number): number | null => item.since && (long || item.yours || item.waits !== "use") ? Math.max(0, now - Date.parse(item.since)) : null;
+/** Over the opened one: that it waits, or what is done with it, and how long. */
+export function longWords(item: Item, words: string, ms: number | null): string {
+  const what = item.stop ? "停了" : item.going ? words : item.waits === "use" && !item.yours ? "过了" : "等了";
+  if (ms === null) return item.stop ? "停住了" : item.going ? words : "";
+  const long = waitedFor(ms);
+  return /^\d/.test(long) ? `${what} ${long}` : `${what}${item.going ? "，" : ""}${long}`;
+}
+
+/** `by`: the name of who wrote it. `fresh`: it was read just now, so past its time nothing newer was written. */
+export function followWords(seen: NonNullable<ReturnType<typeof seenTo>>, by: string | null, zone: string | null, now: number, fresh: boolean): string {
+  const later = !!seen.again && Date.parse(seen.again) > now;
+  const again = seen.again && zone ? `，${later ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${later || !fresh ? "" : "，还没有新的"}` : "";
+  return `${by ? `${by}：` : ""}${seen.what}${again}`;
 }
 
 const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;

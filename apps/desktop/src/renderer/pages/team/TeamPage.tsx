@@ -3,25 +3,25 @@
  * so they are one list, in the order of the sidebar. What has no facts behind it is not drawn. It is there to be looked at: what the person has to
  * decide is decided on 今天, and here is only the way to it.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
-import { axisOf, seenTo, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
-import { everyMinute, midnightOf, readTime } from "../../../shared/day";
-import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
+import { axisOf, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
+import { everyMinute, midnightOf } from "../../../shared/day";
+import { useLink, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { memberNow, waitingForYou } from "../../shell/state";
 import { Age, NothingYet } from "../ReadState";
-import { since, waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
-import { knownName } from "../task/side";
-import { useTrust } from "../trust";
+import { waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
 import { Face } from "./Face";
 import { Person } from "./Person";
 import { RunsOn } from "./RunsOn";
+import { StopWords } from "./StopWords";
 import { Tabs, type Side } from "./Tabs";
 import { TodayWork } from "./TodayWork";
+import { useColumn } from "./useColumn";
 import { useOfToday } from "./useOfToday";
 import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
@@ -46,24 +46,17 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
 
 /** One line for each that stands still, before everything else. */
 function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; members: readonly TeamMember[]; zone: string | null; now: number; onOpenAgent: (id: string) => void }) {
-  const { actorId } = useSpace(), { member } = stop, why = (stop.why ?? stop.cause)?.replace(/[。.]$/u, ""), lead = members.find(each => each.lead);
-  // Who sees to it, how, and when it is looked at again: only what was written down since it stopped. Not read, or only as it was before, is not the same as nobody.
-  const written = useResourceIf("taskFollowUp", stop.taskId ?? null), fresh = useTrust(written) === "fresh", unread = stop.taskId === undefined || stop.taskId !== null && !(written.data && fresh);
-  const seen = seenTo(written.data?.followUp, stop.since), by = seen && knownName(seen.by, actorId, members);
-  const again = seen?.again && zone ? `，${Date.parse(seen.again) > now ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${Date.parse(seen.again) > now || !fresh ? "" : "，还没有新的"}` : "";
+  const lead = members.find(each => each.lead);
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
-      <p className="min-w-0 flex-1 select-text text-pretty"><b className="font-semibold">{member.name} {stop.since ? `停了 ${since(stop.since, now)}` : "停住了"}</b><span className="text-text-secondary">{why && `，${why}`}。{seen ? `${by ? `${by}：` : ""}${seen.what}${again}。` : unread && "谁在管还没读到。"}</span></p>
-      <button type="button" onClick={() => onOpenAgent((lead ?? member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
+      <p className="min-w-0 flex-1 select-text text-pretty"><StopWords stop={stop} members={members} zone={zone} now={now} /></p>
+      <button type="button" onClick={() => onOpenAgent((lead ?? stop.member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
         看它怎么处理
       </button>
     </li>
   );
 }
-
-/** With less than this beside the sidebar, one agent takes the place of the list instead of standing beside it. */
-const besideFrom = 940;
 
 export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
@@ -75,25 +68,9 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
   // It could not be read, and is not here yet: also while it is tried again.
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
-  const [track, room, fits] = useTrack(), [body, width] = useTrack(), beside = !width || width >= besideFrom;
+  const [track, room, fits] = useTrack();
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
-  const list = useRef<HTMLUListElement>(null), left = useRef<string | null>(null);
-  const close = useCallback(() => { left.current = one; onPerson(null); }, [one, onPerson]);
-  useEffect(() => {
-    if (!one) return;
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || (event.target as HTMLElement).closest("input, textarea, [role=menu], [role=dialog], [role=alertdialog]")) return;
-      event.preventDefault(); close();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [one, close]);
-  // Closed with the keyboard in it: back to where it was opened.
-  useEffect(() => {
-    if (one || !left.current) return;
-    if (document.activeElement === document.body) list.current?.querySelector<HTMLElement>(`[data-member="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true });
-    left.current = null;
-  }, [one]);
+  const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;
 
   const readAt = day && dayRead.readAt ? Date.parse(dayRead.readAt) : 0, now = Math.max(clock, readAt), start = zone ? midnightOf(now, zone).getTime() : now;
@@ -120,12 +97,12 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
       <div className={`${columns} h-8 items-center text-caption text-muted-foreground`}>
         <span>今天</span><div ref={track} className="relative h-[18px]">{day && zone ? <Hours axis={axis} width={room} fits={fits} zone={zone} /> : <span role="status" className={`absolute left-0 top-0 whitespace-nowrap ${missed ? "text-foreground" : ""}`}>{missed ? "今天各段没读到" : "正在读今天各段"}</span>}</div><span>现在</span><span className="text-right">件数</span>
       </div>
-      <ul ref={list}>
+      <ul>
         {rows.map(row => {
           const { member, bars } = row, count = tasksOf(row.turns);
           return (
             <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border ${member.id === one ? "bg-selected" : ""}`}>
-              <button type="button" data-member={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
+              <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
                 <Face id={member.id} name={member.name} />
                 <span className="min-w-0 leading-[1.3]">
                   <b className="block truncate font-semibold group-hover:underline">{member.name}</b>

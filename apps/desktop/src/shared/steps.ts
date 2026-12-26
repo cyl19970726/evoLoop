@@ -249,22 +249,24 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
   };
 }
 
+/** Whether it is theirs by that name: their role's, or one of their Sessions'. */
+export const isSeatOf = (member: Pick<TeamMember, "roleId" | "sessionIds">, id: string | null | undefined): boolean => !!id && (member.roleId === id || member.sessionIds.includes(id));
+
 /** Who is at what, by the Turns that have no end, whenever they began: the Tasks who has them is at, and those that are being tried. */
 export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state" | "lead">>): Pick<Known, "tried" | "made" | "idle"> {
   const memberOf = (id: string | null) => members.find(member => id !== null && member.sessionIds.includes(id)), at = new Map(tasks.map(task => [task.id, task.at]));
-  const isOf = (member: (typeof members)[number], id: string | null) => id !== null && (member.roleId === id || member.sessionIds.includes(id));
   const tried = new Set<string>(), made = new Set<string>();
   for (const { taskId, sessionId, to, waits } of turns) {
     const task = taskId ? at.get(taskId) : undefined, who = memberOf(sessionId);
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
     if (!taskId || !task || to !== null || waits || who && who.sessionId === sessionId && who.state !== "working") continue;
-    const of = (id: string | null) => id === sessionId || !!who && isOf(who, id);
+    const of = (id: string | null) => id === sessionId || !!who && isSeatOf(who, id);
     if (task.waits !== "try") { if (of(task.by)) made.add(taskId); }
     // Who made it is not trying it, and the others speak about it as well, the lead first of all. Where who is to try it is told as one of the team,
     // only theirs is trying it. Mostly it is an identity, which the team does not list, or nobody was written down and it is the role that made it:
     // then any but those two may be the one, and one outside the team only where it is known that one of the team made it.
     else if (of(task.from)) continue;
-    else if (task.by !== (memberOf(task.from)?.roleId ?? task.from) && members.some(member => isOf(member, task.by)) ? of(task.by) : who ? !who.lead : !!memberOf(task.from)) tried.add(taskId);
+    else if (task.by !== (memberOf(task.from)?.roleId ?? task.from) && members.some(member => isSeatOf(member, task.by)) ? of(task.by) : who ? !who.lead : !!memberOf(task.from)) tried.add(taskId);
   }
   return { tried, made, idle: id => { const who = memberOf(id); return !!who && who.sessionId === id && who.state === "idle"; } };
 }

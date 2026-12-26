@@ -63,3 +63,13 @@ export function itsWork(): ReturnType<typeof aDay> {
     [`resource:taskFollowUp:${uuid(410)}`]: read({ followUp: { actionTaken: "叫过一次，试完登录页就接。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("13:20") } }),
     "resource:goalMap": { ...map, data: { ...map.data, tasks: [...map.data.tasks, stands(405, "退款几天到账，怎么答", "waiting_you", { since: at("13:50"), forYou: true }), stands(403, "登录页移动端修复", "waiting_other", { waitingOn: "独立体验" })] } } } };
 }
+/** And all there is of the one that waits longest, for the column beside the list (board 56). */
+export const longSaid = ["交接报错修好了。照这样试：", "", "1. 在“团队”里把一件活换给独立体验；", "2. 不该再出红字；", "3. 退回来再换一次，也一样。", "", "旧的那条提示一起去掉了，`handoff.ts` 里只剩一处写它。"].join("\n");
+export function itsTask(): ReturnType<typeof itsWork> {
+  const day = itsWork(), id = uuid(410), sha = "a".repeat(40), url = "https://github.com/acme/shop/pull/12";
+  const task = { task: { id, title: "团队交接报错修复", state: "in_progress", owner: uuid(105), content: "换人时出红字", currentRevisionId: "rev", version: 2 }, revision: { id: "rev", state: "in_progress", actorId: uuid(100), reason: "", content: "换人时出红字", acceptance: "1. 不出红字", createdAt: at("9:00"), basisSetId: null }, basis: null,
+    proposal: { consumer: uuid(107), acceptanceMode: "independent_agent", acceptanceItems: [{ how: "换一次", expect: "不出红字" }] }, observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [],
+    deliveries: [{ id: "d1", projectId: uuid(1), taskId: id, taskRevisionId: "rev", actorId: uuid(105), createdAt: at("11:54"), technicalResult: "passed", technicalEvidence: longSaid, reason: "", artifactRef: url, artifactRevision: sha, contentHash: "" }] };
+  const pull = { number: 12, stale: false, error: null, fetchedAt: at("14:41"), snapshot: { number: 12, title: "修交接报错", url, state: "open", headBranch: "a", baseBranch: "main", headSha: sha, commitCount: 1, checks: [{ name: "单测", status: "success", detailsUrl: null }, { name: "页面", status: "pending", detailsUrl: null }] } };
+  return { ...day, resources: { ...day.resources, [`resource:task:${id}`]: read(task), [`resource:taskPullRequests:${id}`]: { ...read({ projectId: uuid(1), items: [pull], note: null }), readAt: at("14:41") } } };
+}

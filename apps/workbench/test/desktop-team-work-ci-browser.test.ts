@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, read, chatOf, open, pages, push } from "./desktop-pages-harness";
-import { at, itsWork, work } from "./desktop-team-day";
+import { at, itsTask, itsWork, work } from "./desktop-team-day";
 
 const words = async (of: any) => ((await of.innerText()) as string).replace(/\s+/g, " ").trim();
 const ink = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
@@ -10,6 +10,9 @@ const token = (page: any, name: string) => page.evaluate((name: string) => { con
 const steps = (page: any) => page.getByRole("region", { name: "活停在哪一步" });
 const list = (page: any, name: string) => page.getByRole("region", { name, exact: true });
 const lines = (page: any, name: string) => list(page, name).getByRole("listitem");
+const column = (page: any, title: string) => page.getByRole("region", { name: `${title}这件活`, exact: true });
+/** Of a part of the column, what each of its lines says. */
+const said = (page: any, title: string, part: string) => column(page, title).getByRole("region", { name: part, exact: true }).getByRole("listitem").evaluateAll((all: HTMLElement[]) => all.map(one => [...one.children].map(each => (each as HTMLElement).innerText.replace(/\s+/g, " ").trim()).filter(Boolean).join(" ")));
 const toWork = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
   await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "协作" }).click(); await steps(page).waitFor({ timeout: 5_000 });
@@ -41,7 +44,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await yours.getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
     await toWork(page); await still.getByRole("button", { name: "看它怎么处理" }).click(); await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
     await toWork(page); await late.click({ position: { x: 700, y: 20 } });
-    assert.ok((await page.evaluate(() => (window as any).subscribed as string[])).includes(`resource:task:${uuid(410)}`), "anywhere on a line opens its Task");
+    await column(page, "团队交接报错修复").waitFor({ timeout: 5_000 }); // Anywhere on a line opens it.
   });
 
   await t.test("a step pressed: only what stands there, and back", async t => {
@@ -117,5 +120,64 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
       assert.equal(await lines(page, "等太久了").first().getByText(said, { exact: true }).evaluate((of: Element) => of.clientWidth > 0 && of.scrollWidth <= of.clientWidth + 1 || getComputedStyle(of).display === "inline"), true, said);
     // No step's words are cut, and none reaches into its neighbour.
     assert.deepEqual(await steps(page).evaluate((of: Element) => [...of.querySelectorAll("button, button span, button b")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline").map(one => one.textContent)), []);
+  });
+
+  await t.test("one of them opened: how it came to lie there, what was said and handed over with it, and the way to it and back", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsTask() }), title = "团队交接报错修复", one = column(page, title);
+    await page.setViewportSize({ width: 1440, height: 900 }); await toWork(page); await list(page, "等太久了").getByRole("button", { name: title }).click(); await one.waitFor({ timeout: 5_000 });
+    assert.match(await words(one), /^团队交接报错修复 看这件活 开 开发甲 独 独立体验 等了 2 小时 48 分/); assert.equal(await ink(one.getByText("等了 2 小时 48 分")), await token(page, "--danger"));
+    await one.getByRole("region", { name: "交了什么" }).getByText("PR 的检查还在跑").waitFor({ timeout: 5_000 });
+    assert.deepEqual(await said(page, title, "走到哪一步"), ["11:54 开发甲交了", "12:30 独立体验在忙“导出”，到 13:15", "13:20 统筹：叫过一次，试完登录页就接", "13:57 独立体验正在忙“登录页移动端修复”"]);
+    assert.deepEqual(await said(page, title, "交了什么"), ["PR #12 修交接报错 开着", "交以前自己检查过，通过", "PR 的检查还在跑"]);
+    // Four lines of what was said, and the rest on a press; its marks are not written out.
+    const spoken = one.getByRole("region", { name: "他们说了什么" }), high = () => spoken.evaluate((of: Element) => of.clientHeight), folded = await high();
+    assert.match(await words(spoken), /^他们说了什么 开 开发甲 11:54 交接报错修好了。/); assert.equal((await spoken.innerText()).includes("`"), false);
+    await spoken.getByRole("button", { name: "看全部" }).click(); assert.ok(await high() > folded + 20); await spoken.getByRole("button", { name: "收起" }).click(); assert.equal(await high(), folded);
+    await one.getByRole("button", { name: /^PR/ }).click(); assert.deepEqual((await sent("external.open")).map((input: { url: string }) => input.url), ["https://github.com/acme/shop/pull/12"]);
+    // To the Task and back: it is still open. Shut with Escape, the keyboard is back on its line.
+    await one.getByRole("button", { name: "看这件活" }).click(); await page.getByRole("button", { name: "回到团队" }).click(); await one.waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape"); await one.waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await page.evaluate(() => document.activeElement!.textContent), title);
+    assert.equal(await list(page, "等太久了").getByRole("button", { name: title }).getAttribute("aria-expanded"), "false");
+  });
+
+  await t.test("what is said about it goes to the lead, with which it is", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsTask() }), title = "团队交接报错修复", one = column(page, title);
+    await toWork(page); await list(page, "等太久了").getByRole("button", { name: title }).click();
+    await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
+    const say = one.getByRole("textbox", { name: `关于${title}要怎么办` }); await say.fill("先试这件"); await say.press("Enter");
+    await one.getByText("放进跟统筹的对话里了").waitFor({ timeout: 6_000 }); assert.equal(await say.inputValue(), "");
+    const [input] = await sent("chat.send"); assert.deepEqual([input.content, input.target], [`关于“${title}”：先试这件`, { sessionKey: `owned:${uuid(200)}` }]);
+    // What is typed about one is not there with another.
+    await say.fill("还有"); await list(page, "等太久了").getByRole("button", { name: "导出改版" }).click(); assert.equal(await column(page, "导出改版").getByRole("textbox").inputValue(), "");
+    await list(page, "等太久了").getByRole("button", { name: title }).click(); assert.equal(await say.inputValue(), "还有");
+  });
+
+  await t.test("what stands still says why and since when, as the first page does; what waits for the person leads to 今天", async t => {
+    const day = itsTask(), task = (n: number, title: string) => { const whole = day.resources[`resource:task:${uuid(410)}`] as { data: { task: object } }; return read({ ...whole.data, task: { ...whole.data.task, id: uuid(n), title }, deliveries: [] }); };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [`resource:task:${uuid(408)}`]: task(408, "导出改版"), [`resource:task:${uuid(405)}`]: task(405, "退款几天到账，怎么答") } });
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click(); const first = page.getByRole("list", { name: "停住的" }).getByRole("listitem").first().locator("p"); await first.getByText("已让它先清旧的测试库").waitFor({ timeout: 5_000 }); const sentence = await words(first);
+    await toWork(page); await list(page, "等太久了").getByRole("button", { name: "导出改版" }).click(); await column(page, "导出改版").getByText("已让它先清旧的测试库").waitFor({ timeout: 5_000 });
+    assert.equal((await said(page, "导出改版", "走到哪一步")).at(-1), `12:36 ${sentence}`); assert.match(await words(column(page, "导出改版")), /停了 2 小时 6 分/);
+    for (const part of ["他们说了什么", "交了什么"]) assert.equal(await column(page, "导出改版").getByRole("region", { name: part }).count(), 0, "nothing was handed over");
+    await list(page, "等太久了").getByRole("button", { name: "退款几天到账，怎么答" }).click(); await column(page, "退款几天到账，怎么答").getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("what could not be read is said to be missing, not left out", async t => {
+    const day = itsTask(), title = "团队交接报错修复", one = `resource:task:${uuid(410)}`, unread = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [one]: unread, [`resource:taskPullRequests:${uuid(410)}`]: unread, [`resource:taskFollowUp:${uuid(410)}`]: unread } });
+    await toWork(page); await list(page, "等太久了").getByRole("button", { name: title }).click(); await column(page, title).getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await column(page, title).getByRole("region", { name: "走到哪一步" }).count(), 0);
+    await push(page, one, day.resources[one]); await column(page, title).getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await said(page, title, "交了什么")).slice(1), ["交以前自己检查过，通过", "PR 的检查没读到"]);
+  });
+
+  for (const width of [900, 1200, 1440]) await t.test(`one opened in a window of ${width}: beside the list or in its place, and nothing runs over`, async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsTask() }), title = "团队交接报错修复";
+    await page.setViewportSize({ width, height: 860 }); await toWork(page); await list(page, "等太久了").getByRole("button", { name: title }).click(); await column(page, title).getByText("PR 的检查还在跑").waitFor({ timeout: 5_000 });
+    assert.equal(await steps(page).count(), width < 1200 ? 0 : 1);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("html, .overflow-y-auto, section, aside")].filter(one => one.scrollWidth > one.clientWidth + 1).map(one => one.className)), []);
+    await column(page, title).getByRole("button", { name: "关上" }).click(); await list(page, "等太久了").waitFor({ timeout: 5_000 });
+    assert.equal(await page.evaluate(() => document.activeElement!.textContent), title);
   });
 });
