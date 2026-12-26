@@ -41,6 +41,8 @@ export interface PullRequestWorkDeps {
   /** Whom that is said as: its way can name another one than the Leader notices do. Null when there is no way. */
   asker(projectId: string, actorId: string): Promise<string | null>;
   tellLeader(projectId: string, about: string, words: string): Promise<LeaderHeard>;
+  /** Whether he was told of this one before, however long ago. */
+  leaderHas(projectId: string, about: string): Promise<boolean>;
   onlyMainAdded(repository: string, defaultBranch: string, number: number, from: string, to: string, merged: string | null): Promise<boolean>;
   now(): string;
 }
@@ -55,6 +57,8 @@ const fixedId = (...parts: string[]) => {
  * to do but wait: it was just made, or another one has the pull request already or is only now being ended. Otherwise why nobody goes on.
  */
 export type ContinueSession = (record: OwnSessionRecord, id: string, title: string) => Promise<string | null>;
+/** Why, as part of what the Leader is told of: the same thing for another reason is told him as well. */
+const inShort = (why: string) => createHash("sha256").update(why).digest("hex").slice(0, 12);
 /** The same pull request is the same Task, whichever Session it was opened from. */
 export const pullRequestTaskId = (projectId: string, url: string) => fixedId("own-pr-task", projectId, pullRequestUrl(url) ?? url);
 
@@ -109,7 +113,7 @@ interface Seen {
   /** When what was asked for was asked first, and when the Turns that answer what was said were first seen over, by message. */
   askedAt: number | null; over: Map<string, number>;
   shown: string | null; shownAt: string | null;
-  /** The Leader was told of what it waits for him for, or had been. */
+  /** The Leader was told of what it waits for him for, or had been, when it was looked at last. */
   told: boolean;
   /** The Session was at something at the last look that asked. */
   atWork: boolean;
@@ -165,7 +169,7 @@ export function workOf(recorded: OwnSessionPullRequest, session: OwnSessionRecor
   const { pr, trouble } = seen, state = pr?.state ?? recorded.state, last = task?.round.at(-1), failures = task ? backs(task) : 0;
   const at = (step: OwnSessionWorkStep, why: string | null = null, since: string | null = null): OwnSessionWork =>
     ({ taskId: task?.id ?? null, step, failures, why: why ?? (state === "open" && seen.byAnother ? BY_ANOTHER : null), since, mergedAt: pr?.mergedAt ?? null });
-  const unknown = "服务刚起来，还没去查这个 PR。", silent = seen.byAnother ? BY_ANOTHER : unheard[session] ?? "", told = seen.told ? LEADER_TOLD : "";
+  const unknown = "服务刚起来，还没去查这个 PR。", silent = seen.byAnother ? BY_ANOTHER : unheard[session] ?? "", told = seen.byAnother ? BY_ANOTHER : seen.told ? LEADER_TOLD : "";
   if (state === "closed") return at("closed");
   if (!task && state === "merged") return null;
   if (!task) return at("not_registered", trouble?.why ?? (pr ? null : unknown));
@@ -337,7 +341,8 @@ export class PullRequestWork {
     // For how long it is what it is now: one that was taken up and put back into the queue waits anew.
     const still = message ? look.startedAt - Date.parse(message.updatedAt) : 0;
     if (!state || state === "queued" || state === "processing" || state === "unknown") return { since, over: false, state, still };
-    if (at === undefined) { look.seen.over.set(messageId, look.startedAt); look.unsure = true; return { since, over: false, state, still }; }
+    // At the next thing by now, it may be over with that one too at the next look.
+    if (at === undefined) { look.seen.over.set(messageId, look.startedAt); await this.atWork(look); look.unsure = true; return { since, over: false, state, still }; }
     return { since, over: look.startedAt > at, state, still };
   }
   private message(projectId: string, messageId: string) {
@@ -357,9 +362,9 @@ export class PullRequestWork {
     // What it was registered as is fixed; a page changed later would be tried as if none had been.
     const pages = pageFiles(pr.files);
     if (pages.length || readPullRequestWords(pr.body).changesPages || !pr.allFiles) {
-      const why = pages.length ? `登记的时候没动页面，后来动了（${pages[0]}）。` : pr.allFiles ? "登记的时候没改页面，现在正文写了改。" : "改到的文件太多，看不全有没有动页面。";
+      const [kind, why] = pages.length ? ["files", `登记的时候没动页面，后来动了（${pages[0]}）。`] : pr.allFiles ? ["words", "登记的时候没改页面，现在正文写了改。"] : ["unseen", "改到的文件太多，看不全有没有动页面。"];
       look.trouble = { step: "leader", why };
-      await this.toLeader(look, `own-pr-pages:${task.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）照 ${url} 登记的：${why}改页面要先有画稿，所以没有交付。请定：把页面的改动拿出去，还是取消这件、按改页面的另走。`);
+      await this.toLeader(look, `own-pr-pages:${task.id}:${kind}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）照 ${url} 登记的：${why}改页面要先有画稿，所以没有交付。请定：把页面的改动拿出去，还是取消这件、按改页面的另走。`);
       return false;
     }
     // What did not hold still did not when the Task was closed and opened again meanwhile, or its text changed.
@@ -459,10 +464,9 @@ export class PullRequestWork {
     return this.silent(look, task, `own-pr-silent:${approach.id}`, "新做法", approach.words);
   }
   private async silent(look: Look, task: TaskNow, about: string, what: string, words: string): Promise<false> {
-    const why = `${what}说了两次，没有推新的提交。`, { seen } = look;
     // Given something else since, it may push yet. Once the Leader knows, it is his, whatever the Session is at.
-    if (!(seen.told && seen.trouble?.why === why) && await this.atWork(look)) return false;
-    look.trouble = { step: "leader", why };
+    if (!await this.deps.leaderHas(look.record.projectId, about) && await this.atWork(look)) return false;
+    look.trouble = { step: "leader", why: `${what}说了两次，没有推新的提交。` };
     await this.toLeader(look, about, `任务「${look.pr.title.slice(0, 200)}」（${task.id}）的${what}跟会话说了两次，它没有推新的提交：${look.url}\n\n${words}\n\n它要是觉得不用改，理由会写在 PR 的评论里，先看一眼。再定怎么办：用 task.reopen 退回待办，reason 写新做法，服务会发给它；不做了就取消。`);
     return false;
   }
@@ -473,7 +477,7 @@ export class PullRequestWork {
     const messageId = fixedId("own-pr-look-again", projectId, last.id);
     const leader = async (why: string) => {
       look.trouble = { step: "leader", why };
-      await this.toLeader(look, `own-pr-unseen:${last.id}`, `${about}试的人有没看成的：${why}${url}\n\n${last.found}\n\n请定：给它缺的东西让它再看，或者换个人试。`);
+      await this.toLeader(look, `own-pr-unseen:${last.id}:${inShort(why)}`, `${about}试的人有没看成的：${why}${url}\n\n${last.found}\n\n请定：给它缺的东西让它再看，或者换个人试。`);
     };
     if (last.unseen > 1) return leader("看了两次，还是没看成。");
     const { there, why } = await this.post(messageId, async operationId => {
@@ -543,9 +547,9 @@ export class PullRequestWork {
       .catch((error: unknown) => { if (error instanceof DomainError) return { status: "rejected" as const, code: error.code, message: error.message }; throw error; });
     if (result.status !== "rejected") { this.refused.delete(asked); return this.task(projectId, record.pullRequest!); }
     const doing = { "task.create": "登记", "task.start": "开工", "task.reopen": "重开", "task.cancel": "取消", "delivery.record": "交付" }[command.type] ?? command.type;
-    const why = `${doing}被拒：${result.message.slice(0, 500)}`, count = (before?.count ?? 0) + 1;
+    const why = `${doing}被拒：${result.message.slice(0, 500).replace(/[。.]?$/, "。")}`, count = (before?.count ?? 0) + 1;
     const again = command.type === "task.cancel" ? "PR 已经关了，会话也结束的话，服务不会再试，请你来取消。" : "原因去掉以后，服务会自己再试。";
-    const leader: [string, string] = [`own-pr-refused:${pullRequestTaskId(projectId, url)}:${command.type}:${result.code}`,
+    const leader: [string, string] = [`own-pr-refused:${pullRequestTaskId(projectId, url)}:${command.type}:${result.code}:${inShort(why)}`,
       `自己开的会话里的 PR（${url}），服务代办${doing}被拒（${result.code}）：${result.message.slice(0, 1000)}\n${task ? `任务 ${task.id}。` : "还没有任务。"}${again}`];
     // The count goes on all the same: an operation that was refused stays refused under its number.
     this.refused.set(asked, PASSING.has(result.code) ? { count, at: -Infinity, why } : { count, at: this.clock(), why, leader });
@@ -621,10 +625,10 @@ export class PullRequestWork {
     const { record, pr, url } = look, about = `${pullRequestTaskId(record.projectId, url)}:${what.replace("-again:", ":")}`;
     const { messageId, sent, why } = await this.say(look, what, (await this.sameOnes(record)).some(value => value.createdAt < record.createdAt && value.state === "ended")
       ? `原来开这个 PR 的会话已经结束了，由你在同一条分支（${record.branch}）上接着改。先把分支拉到最新，看一遍 PR 的说明和改动。\n\n${words}` : words);
-    // One thing of one pull request is told once, however many Sessions have it.
+    // One thing of one pull request is told once for each reason, however many Sessions have it.
     const nobody = async (kind: string, short: string) => {
       look.trouble = { step: "leader", why: short };
-      await this.toLeader(look, `own-pr-${kind}:${about}`, `「${pr.title.slice(0, 200)}」要接着改：${url}\n${short}\n要说给会话的是：\n\n${words.slice(0, 6000)}`);
+      await this.toLeader(look, `own-pr-${kind}:${about}:${inShort(short)}`, `「${pr.title.slice(0, 200)}」要接着改：${url}\n${short}\n要说给会话的是：\n\n${words.slice(0, 6000)}`);
     };
     if (sent === "cannot") {
       const not = await look.next(record, fixedId("own-pr-next", record.projectId, url, what.replace("-again:", ":")), `接着改：${pr.title}`);
