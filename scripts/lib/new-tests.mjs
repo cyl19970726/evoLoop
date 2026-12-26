@@ -33,13 +33,13 @@ export function unitTests(root = repoRoot) {
 export const HOW = { unit: { execArgv: ["--import", "tsx", "--import", "./scripts/lib/left-open.mjs"] }, browser: { timeout: 240_000 } };
 
 const once = async (file, { cwd, execArgv, timeout, fileTimeout }) => {
-  const reds = new Map(), started = Date.now(), stop = new AbortController(); let ran = 0, skipped = 0, said = "", late = false;
+  const reds = new Map(), started = Date.now(), stop = new AbortController(); const skipped = []; let ran = 0, said = "", late = false;
   const itself = name => name === file || name.endsWith(`/${file}`);
   // `timeout` ends a test, not its file: one that never exits would keep this going until CI cancels the job, without a word about which file it is.
   const clock = setTimeout(() => { late = true; stop.abort(); }, fileTimeout);
   const tests = run({ files: [file], cwd, isolation: "process", execArgv, timeout, signal: stop.signal });
   // A file in which nothing ran is reported as one passed test with the name of the file. A suite that is left out has no tests of its own to report.
-  tests.on("test:pass", ({ name, details, skip }) => { if (details.type === "suite" ? skip !== undefined : !itself(name)) { ran += 1; if (skip !== undefined) skipped += 1; } });
+  tests.on("test:pass", ({ name, details, skip }) => { if (details.type === "suite" ? skip !== undefined : !itself(name)) { ran += 1; if (skip !== undefined) skipped.push(name); } });
   tests.on("test:fail", ({ name, details, todo }) => {
     if (!itself(name)) ran += 1;
     // A suite that is red only for a test in it says so; red by itself, a hook of it failed.

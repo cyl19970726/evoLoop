@@ -23,6 +23,7 @@ export function asked({ REPEAT_KIND: kind, REPEAT_FILES: named = "", REPEAT_TIME
   const browser = new Set(listBrowserTests(root)), unit = new Set([...unitTests(root)].filter(path => !browser.has(path) && !INTEGRATION.test(path)));
   const [mine, other] = kind === "unit" ? [unit, browser] : [browser, unit];
   const wrong = files.filter(file => !mine.has(file)).map(file => {
+    if (kind === "browser" && unit.has(file) && file.endsWith("-browser.test.ts")) return `${JSON.stringify(file)}, GitHub never runs this browser test: run it on your own machine`;
     if (other.has(file)) return `${JSON.stringify(file)}, it is a ${kind === "unit" ? "browser" : "unit"} test`;
     if (INTEGRATION.test(file)) return `${JSON.stringify(file)}, integration tests share their databases and cannot run beside themselves`;
     const like = [...mine].filter(path => path.endsWith(`/${file.split("/").at(-1)}`)).slice(0, 3);
@@ -34,13 +35,15 @@ export function asked({ REPEAT_KIND: kind, REPEAT_FILES: named = "", REPEAT_TIME
 
 /** True when every file ran `times` times, green each time. */
 export async function repeat({ kind, files, times }, { seconds = SECONDS, say = console.log } = {}) {
-  let made = 0, red = 0; const nothing = new Set(), all = files.length * times, atOnce = Math.max(1, availableParallelism() - 1);
+  let made = 0, red = 0; const nothing = new Set(), left = new Map(), all = files.length * times, atOnce = Math.max(1, availableParallelism() - 1);
   say(`${cpus().length} processors, up to ${atOnce} files at once`);
   await runManyTimes(files, { ...HOW[kind], times, seconds, atOnce, say, each: ({ file, number, reds, ran, skipped, took, load }) => {
-    made += 1; if (reds.length) red += 1; else if (ran === skipped) nothing.add(file);
-    say(`${reds.length ? "✖" : "✔"} run ${number} of ${times} ${file}: ${(took / 1000).toFixed(1)} s, load ${load.toFixed(1)}${skipped ? `, ${skipped} of ${ran} tests skipped` : ""}${reds.length ? `, red: ${reds.join("; ")}` : ""}`);
+    made += 1; if (reds.length) red += 1; else if (ran === skipped.length) nothing.add(file);
+    for (const name of skipped) left.set(`${file}: ${name}`, (left.get(`${file}: ${name}`) ?? 0) + 1);
+    say(`${reds.length ? "✖" : "✔"} run ${number} of ${times} ${file}: ${(took / 1000).toFixed(1)} s, load ${load.toFixed(1)}${skipped.length ? `, ${skipped.length} of ${ran} tests skipped` : ""}${reds.length ? `, red: ${reds.join("; ")}` : ""}`);
   } });
   say(`in all: ${made} of ${all} runs, ${red} red`);
+  for (const [name, count] of left) say(`skipped on this machine in ${count} of these runs, so nothing is said about it: ${name}`);
   for (const file of nothing) say(`${file}: every test in it is skipped on this machine, so its runs say nothing`);
   if (made < all) say(`not every run was made: the ${Math.round(seconds / 60)} minutes were over. Name fewer files or fewer runs`);
   return !red && !nothing.size && made === all;

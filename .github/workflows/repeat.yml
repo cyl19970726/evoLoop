@@ -2,6 +2,7 @@
 # - It is no condition for a merge: nothing waits for it.
 # - Green here does not stand in for the checks on the pull request: those run every test, with the branch merged into main.
 # - What goes wrong only on a Mac has to be run on a Mac: this is Linux, with other processors, another load and another Chrome.
+#   Up to three runs go on at once, of the same file too, which the suite never does.
 #
 # When to use it: a test was red once and green the next time, and you want to see how often; or you have made such a test steady and want to see that it is.
 # Not to find out whether a change is good: that is what the pull request is for.
@@ -39,7 +40,7 @@ concurrency:
   queue: max
 
 jobs:
-  # A check with the name that a merge waits for would count as that check, so this keeps a name of its own.
+  # A name of its own, so that nobody takes it for one of the checks a merge waits for.
   repeat:
     runs-on: ubuntu-latest
     # Longer than SECONDS in repeat-tests.mjs, which ends by itself and says how far it came.
