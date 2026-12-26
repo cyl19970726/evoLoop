@@ -153,7 +153,8 @@ export async function fakeService(port = 0): Promise<FakeService> {
     if (service.stranger) { res.writeHead(service.stranger.status, { "content-type": "application/json" }); res.end(service.stranger.body); return; }
     if (url.pathname === "/health") {
       const failing = service.broken.get("/health");
-      return failing ? answer(failing.status, { code: failing.code, message: "测试里让它失败。" }) : answer(200, { status: "ok", capabilities: {}, ...service.health });
+      // As the coordinator does: the same answer with another status and word, and no code.
+      return answer(failing?.status ?? 200, { status: failing ? "unavailable" : "ok", capabilities: {}, ...service.health });
     }
     const who = service.tokens.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
     if (!who) return answer(401, { code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });

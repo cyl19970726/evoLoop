@@ -52,8 +52,15 @@ test("not answered, the last that was read stands, and it is asked again until a
   from.broken.delete("/health"); await read.until(item => free(item) === 9 * gib && item.freshness === "current");
 });
 
+test("the connection was gone: it is read again when it is back", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, tuned(3_600_000)); says(from, 47);
+  const read = see<HostHealth>(app, await signedIn(app, from), ref); await read.until(item => free(item) === 47 * gib && item.freshness === "current");
+  says(from, 9); from.drop(); await read.until(item => free(item) === 9 * gib && item.freshness === "current");
+});
+
 test("what is left is never said to be more than it is, and a backup is old once a day's was missed", () => {
   assert.deepEqual([47.9, 10, 9.99, 9, 0.04].map(size => gigabytes(size * gib)), ["47 GB", "10 GB", "9.9 GB", "9 GB", "0 GB"]);
+  assert.deepEqual([10.2, 10.5].map(size => gigabytes(size * gib, true)), ["10.2 GB", "10.5 GB"], "beside each other they are not the same");
   const good = Date.parse(at), hour = 3_600_000;
   assert.deepEqual([0, 25, 27, -1].map(hours => backupIsOld(at, good + hours * hour)), [false, false, true, false]);
 });

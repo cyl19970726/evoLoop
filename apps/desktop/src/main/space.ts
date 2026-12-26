@@ -307,7 +307,7 @@ export class Space {
       found.unsaved = false;
     }
     found.listeners.add(listener);
-    // The disk fills while nobody looks: the first that looks has it read, however lately that was done.
+    // The disk fills while nobody looks: whoever begins to look has it read, whatever the copy here says of itself.
     const looks = ref.name === "health" && found.listeners.size === 1;
     if (this.mayRead() && (!found.held || found.held.stale || looks || this.link.view.state === "stopped")) this.schedule(found, 0);
     listener(this.snapshot(found));

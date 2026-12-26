@@ -16,7 +16,7 @@ const inks: Record<Look, string> = { good: "", wrong: "text-destructive", unsure
 
 function Card({ look, icon: Icon, words, beside }: { look: Look; icon: LucideIcon | null; words: string; beside?: string | false }) {
   return (
-    <li className={`flex h-11 min-w-0 flex-[1_1_240px] items-center gap-2.5 rounded-lg border bg-card px-4 ${look === "wrong" ? "border-destructive" : "border-line-strong"}`}>
+    <li className={`flex h-11 min-w-0 flex-[1_1_320px] items-center gap-2.5 rounded-lg border bg-card px-4 ${look === "wrong" ? "border-destructive" : "border-line-strong"}`}>
       {Icon && <Icon size={15} strokeWidth={1.5} aria-hidden="true" className={`flex-none ${inks[look] || "text-text-secondary"}`} />}<b className={`min-w-0 flex-1 truncate font-semibold ${inks[look]}`}>{words}</b>
       {beside && <span className="flex-none whitespace-nowrap text-label tabular-nums text-text-secondary">{beside}</span>}
     </li>
@@ -25,14 +25,15 @@ function Card({ look, icon: Icon, words, beside }: { look: Look; icon: LucideIco
 function diskCard({ freeBytes, minimumBytes }: NonNullable<HostHealth["disk"]>) {
   if (freeBytes === null) return { look: "unsure" as const, words: "磁盘还剩多少读不出来" };
   const low = minimumBytes !== null && freeBytes < minimumBytes;
-  return { look: low ? "wrong" as const : "good" as const, words: `磁盘还剩 ${gigabytes(freeBytes)}`, beside: low && `低于 ${gigabytes(minimumBytes)}` };
+  return { look: low ? "wrong" as const : "good" as const, words: `磁盘还剩 ${gigabytes(freeBytes, low || undefined)}`, beside: low && `低于 ${gigabytes(minimumBytes, true)}` };
 }
-function backupCard({ state, lastGoodAt }: NonNullable<HostHealth["backup"]>, now: number, zone: string | null) {
-  if (state === "none") return { look: "none" as const, icon: null, words: "没配备份" };
+/** Whether it is old, and by how much, goes by when that was read: from an old copy it is not known that none was made since. */
+function backupCard({ state, lastGoodAt }: NonNullable<HostHealth["backup"]>, readAt: number, now: number, zone: string | null) {
+  if (state === "none") return { look: "none" as const, icon: null, words: "服务不知道备份在哪" };
   if (state === "never") return { look: "wrong" as const, icon: TriangleAlert, words: "还没有一次好的备份" };
   if (state === "unknown" || !lastGoodAt) return { look: "unsure" as const, icon: TriangleAlert, words: "备份好没好读不出来" };
   const beside = zone && dayOf(lastGoodAt, zone) === dayOf(now, zone) ? `今天 ${clockTime(lastGoodAt, zone)}` : readTime(lastGoodAt, zone, now);
-  return backupIsOld(lastGoodAt, now) ? { look: "wrong" as const, icon: TriangleAlert, words: `${since(lastGoodAt, now)}没有好的备份了`, beside } : { look: "good" as const, icon: Check, words: "备份好了", beside };
+  return backupIsOld(lastGoodAt, readAt) ? { look: "wrong" as const, icon: TriangleAlert, words: `${since(lastGoodAt, readAt)}没有好的备份了`, beside } : { look: "good" as const, icon: Check, words: "备份好了", beside };
 }
 
 export function RunsOn({ now, zone }: { now: number; zone: string | null }) {
@@ -44,7 +45,7 @@ export function RunsOn({ now, zone }: { now: number; zone: string | null }) {
       {!data ? <p role="status" className="text-warning">磁盘和备份没读到</p> : (
         <ul className="flex flex-wrap gap-3">
           {data.disk && <Card icon={Server} {...diskCard(data.disk)} />}
-          {data.backup && <Card {...backupCard(data.backup, now, zone)} />}
+          {data.backup && <Card {...backupCard(data.backup, read.readAt ? Date.parse(read.readAt) : now, now, zone)} />}
         </ul>
       )}
     </section>
