@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { withTheme } from "@evoloop/contracts/published-pages";
 import { timelineAssistant, timelineMessage, timelinePage, timelineTool } from "./session-timeline-fixtures";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
@@ -66,7 +67,8 @@ test("developing by talking: the round's changes, its pull request, the images i
     const url = new URL(req.url!, "http://127.0.0.1");
     if (url.pathname === "/pagehost/figure.html") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;font:14px sans-serif;background:#16181d;color:#eceef2"><div style="padding:16px"><b style="font-size:22px">95 单</b><div style="display:flex;gap:10px;align-items:flex-end;height:150px;margin-top:12px">${[60, 50, 70, 120, 90, 40, 30].map(h => `<span style="width:28px;height:${h}px;background:#34c3a0;border-radius:3px"></span>`).join("")}</div></div></body>`);
+      // As the service serves one, so that a scroll that starts on it is heard.
+      res.end(withTheme(`<!doctype html><meta charset="utf-8"><body style="margin:0;font:14px sans-serif;background:#16181d;color:#eceef2"><div style="padding:16px"><b style="font-size:22px">95 单</b><div style="display:flex;gap:10px;align-items:flex-end;height:150px;margin-top:12px">${[60, 50, 70, 120, 90, 40, 30].map(h => `<span style="width:28px;height:${h}px;background:#34c3a0;border-radius:3px"></span>`).join("")}</div></div></body>`));
       return;
     }
     if (url.pathname.startsWith("/api/")) {

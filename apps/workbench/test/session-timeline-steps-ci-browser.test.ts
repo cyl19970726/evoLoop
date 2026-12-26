@@ -6,6 +6,21 @@ import { pathToFileURL } from "node:url";
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const skip = !modulePath && process.env.EVOLOOP_BROWSER_TEST_REQUIRED !== "1" && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
 
+// Opening a step scrolls it into sight, and a moment later 回到最新内容 takes a row from the conversation, which moves it again. A press that straddles a
+// move is no click, so what is pressed is first seen to stay where it is, for a count of frames: a slow machine draws them slowly too.
+async function atRest(target: { scrollIntoViewIfNeeded(): Promise<void>; evaluate(read: (element: Element) => Promise<void>): Promise<void> }) {
+  await target.scrollIntoViewIfNeeded();
+  await target.evaluate(async element => {
+    for (let frames = 0, still = 0, was = ""; still < 20; frames++) {
+      if (frames > 600) throw new Error("it never came to rest");
+      await new Promise(drawn => requestAnimationFrame(drawn));
+      const { x, y } = element.getBoundingClientRect(), now = `${x},${y}`;
+      still = now === was ? still + 1 : 0;
+      was = now;
+    }
+  });
+}
+
 test("conversation previews, reasoning and image groups respect detail permissions and fit desktop and phone", { skip }, async t => {
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
@@ -78,7 +93,9 @@ test("conversation previews, reasoning and image groups respect detail permissio
           const output = detail.locator("pre").first();
           assert.doesNotMatch(await output.innerText(), /输出中段证据/);
           assert.match(await output.innerText(), /输出结尾/, "a long output opens at its end");
-          await detail.getByRole("button", { name: /展开$/ }).click();
+          const more = detail.getByRole("button", { name: /展开$/ });
+          await atRest(more);
+          await more.click();
           assert.match(await output.innerText(), /输出中段证据/);
           assert.equal(detailReads, 1);
           if (shots) await detail.screenshot({ path: resolve(shots, `tool-detail-${width}.png`) });

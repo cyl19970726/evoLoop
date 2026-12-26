@@ -109,6 +109,8 @@ Cache-Control: private, no-store
 
 `sandbox allow-scripts` 让页面落在不透明来源里：脚本能运行，但读不到工作台的 cookie、localStorage，也不能请求工作台 API（`connect-src 'none'`，并且该监听端口上没有 API 路由）。页面只接受 GET；没有令牌或令牌不对一律 404。
 
+**滚动**：样式表后面还有一小段脚本。页面在框里时，读的人在页面上滚轮或滑动，它只告诉外层“有人在滚”（`{type:"evoloop-scrolling"}`，不带别的，最多每 100 毫秒一次），对话据此知道是人在滚。页面单独打开时不发。两样都只放在文档开头：开头没有 `<head>`、`<html>` 就放在注释和 doctype 之后，页面里别处写的 `<head>` 不算。
+
 **主题**：服务端在页面 `<head>` 最前注入变量样式表，页面用这些变量就能随明暗主题变化：
 
 - 变量：`--bg --fg --muted --accent --border --surface --good --warn --bad`；
