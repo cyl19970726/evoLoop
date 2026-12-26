@@ -121,11 +121,12 @@ export function checkDatabaseTarget(config, env = process.env) {
   if (problems.length) throw new Error(`Refusing to release: ${problems.join("; ")}`);
 }
 
-const testDatabaseEnv = env => {
+const testEnv = env => {
   const test = env.EVOLOOP_RELEASE_TEST_DATABASE_URL;
   if (!test) throw new Error("The test step needs EVOLOOP_RELEASE_TEST_DATABASE_URL (a dedicated evoloop_*_test database) or config.skipTests");
   if (test === env.EVOLOOP_DATABASE_URL) throw new Error("EVOLOOP_RELEASE_TEST_DATABASE_URL must not be the live database");
-  return { TEST_DATABASE_URL: test };
+  // EVOLOOP_TEST_GROUP cuts `test:unit` into the groups of the CI jobs. Left over in the operator's shell it would test a part and call it passed.
+  return { TEST_DATABASE_URL: test, EVOLOOP_TEST_GROUP: "" };
 };
 
 // Argv for each step; null means the step is a built-in action (prepare, switch) or skipped.
@@ -322,7 +323,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
     }
     if (reachesDisruptive && !previous && !allowNoPrevious) throw new Error("No current release link exists, so there is nothing to restore after a failure. Pass --allow-no-previous for a first release.");
     if (reachesDisruptive && previous && !(await exists(previous))) throw new Error(`The previous release directory ${previous} no longer exists, so a failed release could not be restored.`);
-    if (steps.includes("test") && !config.skipTests) testDatabaseEnv(processEnv);
+    if (steps.includes("test") && !config.skipTests) testEnv(processEnv);
   }
   state.resumedAt = prior ? new Date().toISOString() : undefined;
   const save = () => execute ? writeFile(stateFileFor(config, id), JSON.stringify(state, null, 2)) : Promise.resolve();
@@ -368,7 +369,7 @@ async function runRelease({ config, id, ref = "HEAD", execute = false, from = nu
         } else { await mkdir(dirname(sourceDir), { recursive: true }); await runner(["git", "-C", repoRoot, "worktree", "add", "--detach", sourceDir, ref], { cwd: repoRoot, env }); }
       } else if (step === "switch") await switchLink(config.currentLink, releaseDir);
       else if (step === "backup") { state.backupAttempts = attempt; await save(); await runner(argv, { cwd: sourceDir, env }); }
-      else if (argv) await runner(argv, { cwd: sourceDir, env: { ...env, ...(step === "test" ? testDatabaseEnv(processEnv) : {}) } });
+      else if (argv) await runner(argv, { cwd: sourceDir, env: { ...env, ...(step === "test" ? testEnv(processEnv) : {}) } });
       if (step === "build" && config.carryAssets !== false) {
         // The previous version's chunk files the new build lacks, so tabs opened before this release keep working.
         const settings = config.carryAssets ?? {};

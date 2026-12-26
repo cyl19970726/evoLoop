@@ -9,6 +9,7 @@ import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam } from "./team";
 import type { TeamView } from "../shared/team";
 import { readClosings, readOpenWork, readZone } from "./today";
+import { computerZone } from "../shared/day";
 
 interface Source {
   /** `before`: the copy on this computer, for the one reading that builds on it. */
@@ -35,7 +36,7 @@ const readGoals: Source["read"] = async (api, projectId) => {
 };
 /** What is overdue, and which stage a goal stands at, go by the day of the project's zone. */
 const inZone = (path: string): Source["read"] => async (api, projectId) => {
-  const zone = await readZone(api, projectId) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = await readZone(api, projectId) ?? computerZone();
   return api.read(projectPath(projectId, `${path}?timeZone=${encodeURIComponent(zone)}`));
 };
 const readSeat: Source["read"] = async (api, projectId, id) => {

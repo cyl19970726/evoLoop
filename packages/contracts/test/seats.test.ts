@@ -62,6 +62,11 @@ test("a stopped Session is described by what stopped it, and a release is asked 
   assert.match(say({ phase: "blocked", failureCategory: "authentication_failed" })![1]!, /登录.*要放行/);
   assert.doesNotMatch(say({ phase: "blocked", causeState: "unknown", selfReleasing: false })![1]!, /放行/);
   assert.doesNotMatch(say({ phase: "blocked", failureCategory: "rate_limited", selfReleasing: true })![1]!, /放行/);
+  // Clear by now, so the service opens it: said although the gate still carries the outcome it was closed with, and with no code of ours in it.
+  const done = say({ phase: "blocked", causeState: "unknown", settled: "completed" })![1]!, never = say({ phase: "blocked", causeState: "failed", failureCategory: "never_started", settled: "never_began" })![1]!;
+  assert.match(done, /做完了.*自动恢复/); assert.match(never, /没有跑起来.*自动恢复.*不会重发/s);
+  for (const words of [done, never]) assert.doesNotMatch(words, /放行|不明|[a-z]_[a-z]/);
+  assert.equal(say({ phase: "blocked", settled: "never_began", providerHold: "quota_exhausted" })![0], "PROVIDER_HELD", "a spent account comes first");
   assert.deepEqual(say({ phase: "awaiting_acceptance" }), ["RECOVERY_IN_PROGRESS", "会话在等交付验收。"]);
   for (const phase of ["retrying", "reworking", "message_pending"])
     assert.deepEqual(say({ phase }), ["RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。"]);
@@ -74,6 +79,7 @@ test("a release is offered only when it would do something", () => {
   assert.equal(can({ phase: "blocked", providerHold: "quota_exhausted" }), false);
   assert.equal(can({ phase: "blocked", providerHold: "authentication_failed" }), false);
   assert.equal(can({ phase: "blocked", selfReleasing: true }), false);
+  for (const settled of ["completed", "never_began"] as const) assert.equal(can({ phase: "blocked", settled }), false);
   assert.equal(can({ phase: "blocked", causeState: "unknown" }), false);
   assert.equal(can({ phase: "blocked", unreleasable: "retry_decision" }), false);
   assert.equal(can({ phase: "blocked", unreleasable: "model_settings" }), false);
