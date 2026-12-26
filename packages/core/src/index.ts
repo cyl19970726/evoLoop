@@ -21,6 +21,7 @@ import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } 
 import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
 import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
+import { assertImprovementAgreed } from "./improvement-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
 export * from "./usage.js";
@@ -87,6 +88,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   decisionRequestRecipients?: readonly Principal[];
   /** The identity that decides for the project (private `projectOwners`): a 要使用者定 verdict asks them. Absent or null: nobody is asked. */
   projectOwner?(projectId: string): Promise<string | null>;
+  /** What the project settled about 改进任务 (./improvement-gate.ts); null, or no such dependency: off. */
+  improvementTasks?(projectId: string): Promise<import("@evoloop/contracts").ImprovementSettings | null>;
   hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
@@ -196,6 +199,7 @@ function required<T>(value: T | null, kind: string): T {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} was not found`);
   return value;
 }
+const reportDayOnReports = () => new DomainError("REPORT_DAY_NOT_A_REPORT", "只有报告能写是哪一天的日报，这份不是报告。");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function requireAssignableOwner(tx: Transaction, owner: string): Promise<void> {
   if (!uuid.test(owner)) return; // A temporary responsibility need not be a persistent Role.
@@ -351,6 +355,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -567,6 +572,7 @@ export class WorkflowService {
         if (command.kind === "task") throw new DomainError("TASK_CONTENT_OWNED", "Task documents are created through task.create");
         if (command.origin && command.kind !== "issue" && command.kind !== "report" && command.kind !== "organization_review" && command.kind !== "brief")
           throw new DomainError("INVALID_ORIGIN", "Only issue and report documents may cite a Task or Run origin");
+        if (command.reportDay && command.kind !== "report") throw reportDayOnReports();
         requireBody(command.body);
         let origin: Document["origin"] = null;
         if (command.origin) {
@@ -590,7 +596,7 @@ export class WorkflowService {
         const document: Document = {
           projectId: command.projectId, id: command.documentId, title: command.title,
           version: 1, currentRevisionId: revisionId, adoptedRevisionId: null,
-          kind: command.kind ?? null, status: "draft", origin,
+          kind: command.kind ?? null, status: "draft", origin, ...(command.reportDay ? { reportDay: command.reportDay } : {}),
         };
         const revision: DocumentRevision = {
           projectId: command.projectId, documentId: document.id, id: revisionId, body: command.body,
@@ -676,6 +682,16 @@ export class WorkflowService {
         if (document.status === next || command.type === "document.restore" && document.status !== "archived")
           throw new DomainError("INVALID_STATE", "Document is not in the required state");
         await tx.updateDocument({ ...document, status: next, version: document.version + 1 }, document.version);
+        return { result: { ...base, entityId: document.id, version: document.version + 1 },
+          effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
+      }
+      case "document.reportDay.set": {
+        const { reportDay: before, ...document } = required(await tx.getDocument(command.documentId), "Document");
+        requireVersion(document.version, command.expectedVersion);
+        if (document.kind !== "report") throw reportDayOnReports();
+        if ((before ?? null) === command.reportDay)
+          throw new DomainError("INVALID_STATE", before ? `这份已经是 ${before} 的日报。` : "这份本来就没有写是哪一天的日报。");
+        await tx.updateDocument({ ...document, version: document.version + 1, ...(command.reportDay ? { reportDay: command.reportDay } : {}) }, document.version);
         return { result: { ...base, entityId: document.id, version: document.version + 1 },
           effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
       }
@@ -1112,6 +1128,7 @@ export class WorkflowService {
         await requireNoInflightRun(tx, task.id);
         await assertAcceptanceComplete(tx, task.id);
         assertCapable(tx);
+        await assertImprovementAgreed(tx, task, command.operationId);
         const proposal = await tx.getTaskProposal(task.id);
         if (proposal?.stageId && (await tx.getStage(proposal.stageId))?.state !== "active")
           throw new DomainError("INVALID_STAGE", "Task stage is no longer active");

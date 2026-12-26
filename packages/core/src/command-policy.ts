@@ -31,6 +31,7 @@ export const commandPermissionPolicy = {
   "document.publish": document(true),
   "document.archive": document(true),
   "document.restore": document(true),
+  "document.reportDay.set": document(true),
   "task.create": task(),
   "task.update": task(),
   "task.stage.set": task(),

@@ -17,10 +17,11 @@ const count = (value: number) => z.coerce.number().int().min(1).max(value);
 const FIELDS: Record<string, string> = { projectId: "项目编号", seatId: "席位编号", messageId: "消息编号", operationId: "操作编号",
   sessionId: "会话编号", roleId: "职责编号", taskId: "任务编号", taskRevisionId: "任务版本", context: "任务信息", name: "名称",
   reason: "原因", content: "内容", whenBusy: "忙时怎么办", expectedSeq: "读到的换人次数", expectedVersion: "读到的版本号",
-  hash: "计划指纹", state: "要看的状态", limit: "条数", beforeSeq: "翻页位置", seq: "第几任", cursor: "翻页位置" };
+  hash: "计划指纹", state: "要看的状态", limit: "条数", beforeSeq: "翻页位置", seq: "第几任", cursor: "翻页位置", attachmentIds: "图和文件" };
 const sentence: z.core.$ZodErrorMap = issue => {
   const field = issue.path?.length ? FIELDS[String(issue.path.at(-1))] ?? "有一项内容" : "请求内容";
   if (issue.code === "too_small") return issue.origin === "string" ? `${field}不能为空` : `${field}不能小于 ${issue.minimum}`;
+  if (issue.code === "too_big" && issue.origin === "array") return `${field}一次最多带 ${issue.maximum} 个`;
   if (issue.code === "too_big") return issue.origin === "string" ? `${field}太长了，最多 ${issue.maximum} 个字`
     : `${field}不能大于 ${issue.maximum}`;
   if (issue.code === "unrecognized_keys") return "请求里带了这个接口不认识的内容";
