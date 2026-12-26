@@ -205,7 +205,7 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 
 **新 Session 一律完全访问。** 固定 `danger-full-access`、`approvalPolicy: never`，并启用正常网络。`thread/start` 与 `thread/resume` 都显式传入当前完整配置并核原生回执；Session 持久档案、Thread 历史可读或 `thread/read` 都不能代替执行权限回执（`thread/read` 没有权限字段）。旧 Session、Run 与 profile 快照保留原值，不因新默认值改写。恢复仍核 actor、项目、Role、scope、cwd、绑定和现行授权；授权校验不授予新 Task 或工程动作的对象权限。
 
-**恢复门。** 每个 owned Session 有一道持久恢复门，Run 和普通消息的启动共用同一 Session 槽位检查。Run 或消息失败、中断或 unknown 时，门保存来源、原因和原 claim；unknown 必须先按原 ID 对账，失败事实不改写成成功，门也不会因回读自动打开。几条与 Codex 直接相关的规则：
+**恢复门。** 每个 owned Session 有一道持久恢复门，Run 和普通消息的启动共用同一 Session 槽位检查。Run 或消息失败、中断或 unknown 时，门保存来源、原因和原 claim；unknown 必须先按原 ID 对账，失败事实不改写成成功。门不因回读自动打开；例外是消息关的门后来读到做完了或证实没跑起来，见[结果清楚了，门自己开](session-runtime.md#结果清楚了门自己开)。几条与 Codex 直接相关的规则：
 
 - **预检失败不关门。** Run 从 `requested` 直接 `failed`、没有原生 Turn（`run.preflightRejected`）时，模型从未启动，门原本 `open` 且该 Run 不属于队列 claim，就保持 `open`，排队消息照常继续。派发后的原生拒绝（`dispatchRejected`）、unknown、interrupted、已有原生 Turn 的失败、属于队列 claim 的 Run，以及门已不是 `open` 的情形，仍然关门。预检失败的原因只留在 Run 的结果摘要和 `run.preflightRejected` 事件里，调用方读 Run 终态。
 - **重试与有界释放。** 仍有未释放 Task claim 的已知失败 Run，只能由登记的队列控制者显式 `queue.retryFailed`，普通 `runtime.session.recovery.resume` 不能绕过；恢复决定核原门版本、原因 ID、原 claim、当前 Task/Session 和精确授权，保留故障时最早排队的普通消息，后到的消息不能替换它。retry 只许可一个新 Run，新 Run 固定来源 Run 和 inputHash，但开新的 Task 沟通通道和执行封套，所以实际输入 hash 独立计算；retry 完成后才可启动原来 pin 的消息一次，之后等原 claim 的交付、消费者使用、Task 关闭与 accepted release，才重新开放 Session。`queue.extendBudget` 只扩额度、不重置已用次数、不自动派发；有界释放不会自动开放门。完整规则见[驻留队列](contracts.md#驻留队列领取预算重试与返工)。
