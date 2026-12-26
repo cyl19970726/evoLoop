@@ -956,3 +956,83 @@ test("today: what went live today stands in one list, and is ticked only where i
   await shipped.getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
   assert.deepEqual(await shipped.getByRole("listitem").getByRole("img").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["还没读到", "还没读到", "还没读到"]);
 });
+
+test("today: a row of what went live opens its Task and is come back to; names and what was seen are whole; the three rings differ in shape", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), longName = "结算页在苹果手机上把金额和币种分成两行显示要保持在一行里", longSeen = "苹果手机上金额和币种在同一行，切到英文再看一遍也在同一行，安卓手机上没有变";
+  const ids = Array.from({ length: 30 }, (_, n) => uuid(400 + n)), closedOnly = uuid(440), never = uuid(441);
+  const title = (id: string) => id === ids[1] ? longName : id === closedOnly ? "帮助页改错别字" : id === never ? "记录还没读到的那件" : `第 ${ids.indexOf(id) + 1} 件`;
+  const mapped = (id: string, place: string, minute: number, closed = false) => ({ id, title: title(id), goalId: null, stageId: null, place, since: at(minute), waitingOn: null, waitingTaskId: null,
+    owner: uuid(100), forYou: false, closed, useDueAt: null, sessionId: null, pullRequest: null });
+  const work = (id: string) => ({ id, title: title(id), state: "done", owner: uuid(100), updatedAt: at(1), createdAt: at(1) });
+  const detail = (id: string, seen: string) => read({ task: { id, title: title(id), state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
+    revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null }, basis: null, proposal: null, deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [],
+    personalHandoff: null, completion: { boundary: "used", met: true, handedOver: { actorId: uuid(100), handedOverAt: at(4) }, liveUse: { plan: null, records: [{ id: uuid(900), taskId: id, deliveryId: uuid(302), actorId: uuid(101), usedAt: at(20), where: "正式站", seen, result: "good", createdAt: at(20) }] } } });
+  const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+    tasks: [...ids.map((id, n) => mapped(id, "used", n)), mapped(closedOnly, "handed_over", 31, true), mapped(never, "used", 40)] });
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": map, "resource:openWork": read({ tasks: [], more: false }),
+    "resource:closings": read({ day: "2026-01-01", tasks: [work(closedOnly)], more: false }),
+    ...Object.fromEntries(ids.map((id, n) => [`resource:task:${id}`, detail(id, n === 1 ? longSeen : "打得开")])),
+  } });
+  await page.setViewportSize({ width: 1440, height: 620 });
+  await toToday(page);
+  const shipped = page.getByRole("region", { name: "今天上线的" }), row = (id: string) => shipped.locator(`[data-shipped="${id}"]`);
+  await shipped.getByText(longSeen).waitFor({ timeout: 5_000 });
+
+  // Every name is given what the longest needs, up to half; all start at one edge, and so does what was seen.
+  const laid = (id: string) => row(id).evaluate((element: Element) => {
+    const [, name, seen] = [...element.children] as HTMLElement[];
+    const box = element.closest("ul")!.getBoundingClientRect(), a = name!.getBoundingClientRect(), b = seen!.getBoundingClientRect();
+    // No function is named in here: the bundler's helper for names is not in the page.
+    const [nameLines, seenLines] = [name!, seen!].map(part => Math.round(part.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(part).lineHeight)));
+    return { list: box.width, name: { x: a.x, width: a.width, bottom: a.bottom, lines: nameLines!, cut: name!.scrollHeight > name!.clientHeight + 1 || name!.scrollWidth > name!.clientWidth + 1 },
+      seen: { x: b.x, top: b.y, lines: seenLines!, cut: seen!.scrollHeight > seen!.clientHeight + 1 } };
+  });
+  const wide = await laid(ids[1]!), short = await laid(ids[0]!);
+  assert.equal(wide.name.cut, false, "the long name is whole");
+  assert.equal(wide.seen.cut, false);
+  assert.ok(wide.name.width <= wide.list / 2 + 1, `no more than half: ${wide.name.width} of ${wide.list}`);
+  assert.ok(wide.name.width > 300, `the name has what it needs, not a fixed column: ${wide.name.width}`);
+  assert.equal(short.name.x, wide.name.x); assert.equal(short.seen.x, wide.seen.x);
+  // At the narrowest window: whole still, in two lines at most, and where two columns do not fit, the name stands over what was seen.
+  await page.setViewportSize({ width: 760, height: 620 });
+  await stood(page);
+  const narrow = await laid(ids[1]!);
+  assert.equal(narrow.name.cut, false, "the long name is whole in the narrowest window");
+  assert.ok(narrow.name.lines <= 2 && narrow.seen.lines <= 2);
+  if (narrow.list < 480) assert.ok(narrow.seen.top >= narrow.name.bottom - 1, "stacked");
+  else assert.ok(narrow.seen.x > narrow.name.x, "side by side");
+  await page.setViewportSize({ width: 1440, height: 620 });
+
+  // Three rings that can be told apart without their colour.
+  const ring = (name: string) => shipped.getByRole("img", { name }).first().evaluate((element: Element) => { const style = getComputedStyle(element); return { border: style.borderTopWidth, edge: style.borderTopColor, inside: element.childElementCount }; });
+  // The one whose record never comes is the last of the used ones: behind 还有.
+  await shipped.getByRole("button", { name: /还有 \d+ 件/ }).click();
+  // The rows brought in are read now; measured before they are, one is still changing its ring.
+  await shipped.getByText("打得开", { exact: true }).nth(ids.length - 2).waitFor({ timeout: 5_000 });
+  const used = await ring("用过了"), none = await ring("没有真用记录"), unread = await ring("还没读到");
+  // A ring with a tick in it, an empty ring, and no ring at all.
+  assert.deepEqual([used.border !== "0px", used.inside], [true, 1]);
+  assert.deepEqual([none.border !== "0px", none.inside], [true, 0]);
+  assert.notEqual(none.edge, used.edge, "closed with no record of use is not green");
+  assert.deepEqual([unread.border, unread.inside], ["0px", 1]);
+
+  // A press opens the Task; coming back, the list is as far open, the page as far down, and the row in sight.
+  const seenRow = () => row(closedOnly).evaluate((element: Element) => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; });
+  await row(closedOnly).click();
+  await shipped.waitFor({ state: "detached" });
+  await toToday(page);
+  await row(closedOnly).waitFor({ timeout: 5_000 });
+  await stood(page);
+  assert.ok(await seenRow(), "the row that was pressed is in sight again");
+  // The keyboard goes there too, and comes back to the same row.
+  await row(ids[28]!).focus();
+  await page.keyboard.press("Enter");
+  await shipped.waitFor({ state: "detached" });
+  await toToday(page);
+  await row(ids[28]!).waitFor({ timeout: 5_000 });
+  await stood(page);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-shipped")), ids[28]);
+  assert.ok(await row(ids[28]!).evaluate((element: Element) => { const box = element.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }));
+});

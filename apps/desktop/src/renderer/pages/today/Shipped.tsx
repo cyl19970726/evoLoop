@@ -1,6 +1,9 @@
 /**
  * 今天上线的 (canvas board 79): what was really used today, each with what was seen of it, then what was only closed. A tick stands only for what
- * has a record of real use and nothing left unlooked at since it was out.
+ * has a record of real use and nothing left unlooked at since it was out. A row opens its Task.
+ *
+ * The rows share their columns: the names are given what the longest of them needs, up to half, and both texts run to two lines before being cut.
+ * Where there is no room for two columns, the name stands over what was seen.
  */
 import { useEffect } from "react";
 import { Check } from "lucide-react";
@@ -15,23 +18,29 @@ import { uncheckedOut } from "./unchecked";
 /** `used`: it stands as used by the goal map; the others were closed today and no more is known. `standing` null: the map has not said. */
 export interface ShippedItem { id: string; title: string; standing: GoalMapTask | null; used: boolean }
 
-export function Shipped({ items, details, now, onSeen }: { items: ShippedItem[]; details: ReadonlyMap<string, TaskDetail>; now: number; onSeen: (id: string) => void }) {
+interface Shared { now: number; onSeen: (id: string) => void; onOpen: (id: string, keyboard: boolean) => void }
+
+export function Shipped({ items, details, ...shared }: { items: ShippedItem[]; details: ReadonlyMap<string, TaskDetail> } & Shared) {
   return (
-    <ul className="overflow-hidden rounded-lg border border-border bg-card">
-      {items.map(item => <Row key={item.id} item={item} detail={item.used ? details.get(item.id) : undefined} now={now} onSeen={onSeen} />)}
+    <ul className="@container grid grid-cols-[auto_fit-content(50%)_minmax(0,1fr)_auto] gap-x-3 overflow-hidden rounded-lg border border-border bg-card">
+      {items.map(item => <Row key={item.id} item={item} detail={item.used ? details.get(item.id) : undefined} {...shared} />)}
     </ul>
   );
 }
 
-/** `unread`: its record has not come, so nothing is said of whether it was used. */
+/**
+ * Told apart by shape as much as by colour: a tick, a dot in a yellow ring, an empty grey ring, and for one whose record has not come, of which
+ * nothing is said, a small grey dot and no ring.
+ */
 function Mark({ mark }: { mark: "used" | "unchecked" | "none" | "unread" }) {
   const ring = "flex size-[18px] flex-none items-center justify-center rounded-full border-[1.5px]";
   if (mark === "used") return <span role="img" aria-label="用过了" className={`${ring} border-(--role-green) text-(--role-green)`}><Check size={11} aria-hidden="true" /></span>;
   if (mark === "unchecked") return <span role="img" aria-label="有一条没看成" className={`${ring} border-warning`}><i className="size-[7px] rounded-full bg-warning" /></span>;
-  return <span role="img" aria-label={mark === "unread" ? "还没读到" : "没有真用记录"} className={`${ring} ${mark === "unread" ? "border-muted-foreground" : "border-(--role-green)"}`} />;
+  if (mark === "unread") return <span role="img" aria-label="还没读到" className="flex size-[18px] flex-none items-center justify-center"><i className="size-[6px] rounded-full bg-muted-foreground" /></span>;
+  return <span role="img" aria-label="没有真用记录" className={`${ring} border-muted-foreground`} />;
 }
 
-function Row({ item, detail, now, onSeen }: { item: ShippedItem; detail: TaskDetail | undefined; now: number; onSeen: (id: string) => void }) {
+function Row({ item, detail, now, onSeen, onOpen }: { item: ShippedItem; detail: TaskDetail | undefined } & Shared) {
   const zone = useZone();
   const last = newest(detail?.completion?.liveUse?.records), unchecked = detail ? uncheckedOut(detail) : null;
   const at = last?.usedAt ?? (item.used ? item.standing?.since : null);
@@ -45,11 +54,14 @@ function Row({ item, detail, now, onSeen }: { item: ShippedItem; detail: TaskDet
   const mark = unchecked !== null ? "unchecked" : last ? "used" : unread ? "unread" : "none";
   const words = unchecked ?? last?.seen ?? (unread || !item.standing ? "还没读到" : placeOf(item.standing));
   return (
-    <li className="flex min-h-[45px] items-center gap-3 border-t border-border px-3.5 py-2 first:border-t-0">
-      <Mark mark={mark} />
-      <span className="w-[28%] max-w-[224px] flex-none truncate font-semibold">{item.title}</span>
-      <span className={`line-clamp-2 min-w-0 flex-1 text-label [overflow-wrap:anywhere] ${unchecked !== null ? "text-warning" : "text-text-secondary"}`}>{words}</span>
-      <span className="w-[44px] flex-none text-right text-caption tabular-nums text-muted-foreground">{when}</span>
+    <li className="col-span-4 grid grid-cols-subgrid border-t border-border first:border-t-0">
+      <button type="button" data-shipped={item.id} onClick={event => onOpen(item.id, event.detail === 0)}
+        className="col-span-4 grid min-h-[45px] grid-cols-subgrid items-center px-3.5 py-2 text-left transition-colors duration-150 hover:bg-selected">
+        <span className="flex @max-[480px]:row-span-2"><Mark mark={mark} /></span>
+        <span className="line-clamp-2 min-w-0 pr-2 font-semibold [overflow-wrap:anywhere] @max-[480px]:col-span-2">{item.title}</span>
+        <span className={`line-clamp-2 min-w-0 text-label [overflow-wrap:anywhere] @max-[480px]:col-span-2 @max-[480px]:col-start-2 ${unchecked !== null ? "text-warning" : "text-text-secondary"}`}>{words}</span>
+        <span className="w-[44px] text-right text-caption tabular-nums text-muted-foreground @max-[480px]:col-start-4 @max-[480px]:row-start-1">{when}</span>
+      </button>
     </li>
   );
 }

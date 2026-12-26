@@ -105,13 +105,13 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const shipped: ShippedItem[] = [...live, ...(closed?.tasks ?? []).filter(task => !liveIds.has(task.id))
     .map(task => ({ id: task.id, title: task.title, standing: closedStanding(task.id), used: false }))];
   const underWay = inProgress.filter(task => !yours.has(task.id) && !liveIds.has(task.id));
-  const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(false), [allSaid, setAllSaid] = useState(false);
+  const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(() => leftAt(spaceId)?.shipped?.all ?? false), [allSaid, setAllSaid] = useState(false);
   const shippedShown = allDone ? shipped : shipped.slice(0, doneShown);
   const details = useTaskDetails([...new Set([...underWay.slice(0, doingShown).map(task => task.id), ...seen])]);
   const mapTrust = useTrust(mapRead), unread = tasksUnread(mapRead, mapTrust === "old");
   // Come back from a Task opened here: the page as far down as it was, and that Task's row where it was, even if it no longer waits.
   const [left, setLeft] = useState(() => leftAt(spaceId)), scroll = useRef<HTMLDivElement>(null), restored = useRef(false);
-  const departed = !!left && !!asked && !!mapRead.data && !askedIds.includes(left.taskId);
+  const departed = !!left && !left.shipped && !!asked && !!mapRead.data && !askedIds.includes(left.taskId);
   const rowIds = departed ? [...askedIds.slice(0, left.index), left.taskId, ...askedIds.slice(left.index)] : askedIds;
   useEffect(() => cameBack(spaceId), [spaceId]);
   // A number is given only when everything it counts was read.
@@ -164,9 +164,14 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   useLayoutEffect(() => {
     const page = scroll.current;
     if (restored.current || !left || !page || !open || !mapRead.data) return;
+    const row = page.querySelector<HTMLElement>(left.shipped ? `[data-shipped="${left.taskId}"]` : `[data-task="${left.taskId}"]`);
+    // A row of 今天上线的 is there once what was closed today is read; until then there is nothing to scroll to.
+    if (left.shipped && !row && !closed) return;
     restored.current = true;
     page.scrollTop = left.top;
-    if (left.keyboard) page.querySelector<HTMLElement>(`[data-task="${left.taskId}"]`)?.focus({ preventScroll: true });
+    // What stands above it may have grown or gone meanwhile: the row itself is what has to be in sight.
+    if (left.shipped) row?.scrollIntoView({ block: "nearest" });
+    if (left.keyboard) row?.focus({ preventScroll: true });
   });
   const taskRow = (key: string): TaskRow | null => {
     const id = key.slice("task:".length), task = mapRead.data?.tasks.find(item => item.id === id), detail = details.get(id);
@@ -179,6 +184,10 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const openTask = (key: string, keyboard: boolean) => {
     const id = key.slice("task:".length);
     leaveFor(spaceId, { taskId: id, index: Math.max(0, rowIds.indexOf(id)), top: scroll.current?.scrollTop ?? 0, keyboard });
+    onOpenTask(id);
+  };
+  const openShipped = (id: string, keyboard: boolean) => {
+    leaveFor(spaceId, { taskId: id, index: -1, top: scroll.current?.scrollTop ?? 0, keyboard, shipped: { all: allDone } });
     onOpenTask(id);
   };
   const above = new Set([...cards.standing, ...asks.pinned(), ...releases.pinned()]);
@@ -231,7 +240,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {shippedSide && <Section name="今天上线的" count={doneWhole ? shipped.length : undefined}>
-                {shipped.length > 0 && <Shipped items={shippedShown} details={known} now={now} onSeen={onSeen} />}
+                {shipped.length > 0 && <Shipped items={shippedShown} details={known} now={now} onSeen={onSeen} onOpen={openShipped} />}
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}
