@@ -41,6 +41,9 @@ export async function readSeats(api: Api, projectId: string): Promise<SeatSummar
   catch (error) { if (error instanceof ServiceError && error.status === 404) return []; throw error; }
 }
 
+/** Kept beside a saved list. Raise it when who is listed changes, or what is told of each: a list saved by another rule is read again, though the service told of nothing. */
+export const teamRule = 3;
+
 /** `before`: the list as this computer has it, for the Sessions already chosen. */
 export async function readTeam(api: Api, projectId: string, before: TeamView | null = null): Promise<TeamView> {
   const [roles, sessions, board, seats] = await Promise.all([
@@ -62,7 +65,9 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
   const runs = (role: RoleRecord, session: ObservedSession | undefined) => ({ ...session?.runtime ? { runtime: session.runtime } : {}, ...lead(role) === 0 ? { lead: true as const } : {} });
   const wrong = (from: { troubles?: SessionTrouble[] } | undefined) => from?.troubles?.length ? { troubles: from.troubles } : {};
   for (const role of ordered) {
-    if (role.state !== "active" && role.state !== "trial") continue;
+    // A revision not yet decided, or put aside, has an agreed Role read as candidate or deferred: its agents still work and are still spoken to.
+    const agreed = !!role.trialStartedAtUtc && (role.state === "candidate" || role.state === "deferred");
+    if (role.state !== "active" && role.state !== "trial" && !agreed) continue;
     const own = seats.filter(seat => seat.roleId === role.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seatId.localeCompare(b.seatId));
     const open = sessions
       .filter(session => session.target.kind === "owned" && session.runtimeState !== "closed" && session.roles.some(item => item.id === role.id))
