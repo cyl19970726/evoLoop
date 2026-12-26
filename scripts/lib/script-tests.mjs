@@ -48,7 +48,7 @@ export function allScriptTests(root = repoRoot) {
 }
 
 /**
- * The discovery output is handed to `node --test` through the shell, where an empty or garbled list would silently run
+ * The discovery output is handed to unit-test-runner.mjs through the shell, where an empty or garbled list would silently run
  * fewer tests. So the list must be non-empty, every line a repo-relative `.test.mjs` path under scripts/, no duplicates.
  */
 export function assertValidList(list) {

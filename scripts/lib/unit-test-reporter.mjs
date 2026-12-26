@@ -1,20 +1,30 @@
-// What unit-test-runner.mjs has to know of a file while it still runs, one line of JSON each. `ended` comes the moment a test is over, a subtest too. Node's own `spec` report keeps why a test failed, and the
-// counts, back until the file exits; one that does not exit never says them.
+// What unit-test-runner.mjs has to know of a file while it still runs, one line of JSON each. It is loaded twice over, with `--import` and as a reporter.
+// That a test ended is written down in the moment, by Node's own synchronous word of it: a reporter hears nothing between tests that wait for nothing, and
+// nothing at all when one of them exits. Why a test failed, and the counts, Node keeps back until the file exits; one that does not exit never says them.
+import { subscribe } from "node:diagnostics_channel";
+import fs from "node:fs";
 import { inspect } from "node:util";
+
+const { appendFileSync, openSync } = fs, to = new URL(import.meta.url).searchParams.get("to");
+/** One process writes, the first: another that a test starts with the same options, or a thread, has tests of its own. */
+const fd = (() => { try { return openSync(to, "wx"); } catch (error) { if (error.code === "EEXIST") return null; throw error; } })();
+const note = line => { if (fd !== null) appendFileSync(fd, `${JSON.stringify(line)}\n`); };
+const words = error => { const cause = error?.code === "ERR_TEST_FAILURE" ? error.cause : error; return typeof cause === "string" ? cause : inspect(cause); };
+
+const ids = new WeakMap(), threw = new Map(), key = ({ file, nesting, name }) => `${file}:${nesting}:${name}`; let last = 0;
+const hear = (event, act) => subscribe(`tracing:node.test:${event}`, message => { if (message.name !== "<root>") act(message); });
+hear("start", message => { ids.set(message, last += 1); if (message.type === "test") note({ began: last, name: message.name }); });
+hear("error", message => { threw.set(key(message), words(message.error)); });
+hear("end", message => { note({ ended: ids.get(message), type: message.type, name: message.name, threw: threw.get(key(message)) }); threw.delete(key(message)); });
 
 const counted = data => data.details?.type === "suite" ? "suites" : data.skip !== undefined ? "skipped" : data.todo !== undefined ? "todo" : null;
 
 export default async function* (source) {
   for await (const { type, data } of source) {
-    const key = data?.name === undefined ? null : `${data.file}:${data.line}:${data.column}:${data.name}`;
-    let line = null;
-    if (type === "test:dequeue") line = { began: key, name: data.name };
-    else if (type === "test:complete") line = { ended: key };
-    else if (type === "test:pass") line = { counted: counted(data) ?? "passed" };
+    if (type === "test:pass") note({ counted: counted(data) ?? "passed", name: data.name });
     else if (type === "test:fail") {
-      const { error } = data.details, cause = error?.cause ?? error;
-      line = { counted: counted(data) ?? "failed", ...(error?.failureType === "subtestsFailed" ? {} : { failed: data.name, why: typeof cause === "string" ? cause : inspect(cause) }) };
-    } else if (type === "test:summary" && !data.file) line = { counts: data.counts };
-    if (line) yield `${JSON.stringify(line)}\n`;
+      const { error } = data.details, forLater = data.todo !== undefined || error?.failureType === "subtestsFailed";
+      note({ counted: counted(data) ?? "failed", name: data.name, ...(forLater ? {} : { failed: data.name, why: words(error) }) });
+    } else if (type === "test:summary") note({ counts: data.counts, success: data.success });
   }
 }

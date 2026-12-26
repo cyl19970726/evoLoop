@@ -17,7 +17,9 @@ export const SILENCE_LIMIT = 600;
 /** Seconds between asking it to stop and ending it. */
 const STOP_GRACE = 5;
 
-const REPORTER = fileURLToPath(new URL("./unit-test-reporter.mjs", import.meta.url));
+/** What a file prints is kept in parts of this many bytes: the first, and the last two. */
+const KEPT = 1024 ** 2;
+
 const COUNTS = { tests: "tests", suites: "suites", passed: "pass", failed: "fail", cancelled: "cancelled", skipped: "skipped", todo: "todo" };
 const wait = ms => new Promise(done => setTimeout(done, ms));
 
@@ -32,7 +34,7 @@ async function endGroup(pid, grace) {
 
 /**
  * What the reporter writes down, read on from where the last reading ended. A line only half there waits for the next. `moments` are when results were
- * found there, by the clock of this process: a test may set its own. A computer that slept meanwhile does not count that in.
+ * found there, by the clock of this process: a test may set its own. While the computer sleeps that clock goes on.
  */
 function follow(path) {
   const lines = [], moments = [], chunk = Buffer.alloc(65_536); let fd = null, rest = Buffer.alloc(0);
@@ -47,12 +49,21 @@ function follow(path) {
   } };
 }
 
+/** The beginning and the end of what a file prints: one that prints without end must not fill the memory. */
+function transcript() {
+  const parts = []; let left = 0;
+  return { add(chunk) {
+    if (!parts.length || parts.at(-1).bytes >= KEPT) { parts.push({ bytes: 0, chunks: [] }); if (parts.length > 3) left += parts.splice(1, 1)[0].bytes; }
+    parts.at(-1).chunks.push(chunk); parts.at(-1).bytes += chunk.length;
+  }, text: () => Buffer.concat(parts.flatMap(({ chunks }, index) => index === 1 && left ? [Buffer.from(`\n……中间省了 ${Math.ceil(left / KEPT)} MB……\n`), ...chunks] : chunks)).toString() };
+}
+
 async function runFile(file, { options, limit, grace, events, running }) {
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
-  const at = performance.now(), chunks = [];
-  const child = spawn(process.execPath, [...options, "--test-reporter=spec", "--test-reporter-destination=stdout", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${events}`, file],
+  const at = performance.now(), printed = transcript(), reporter = new URL("./unit-test-reporter.mjs", import.meta.url); reporter.searchParams.set("to", events);
+  const child = spawn(process.execPath, [...options, `--import=${reporter}`, "--test-reporter=spec", "--test-reporter-destination=stdout", `--test-reporter=${reporter}`, "--test-reporter-destination=stdout", file],
     { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => chunks.push(chunk));
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", printed.add);
   const closed = new Promise(done => child.once("close", done));
   const ended = new Promise(done => { child.once("error", error => done(`起不来：${error.message}`)); child.once("exit", (code, name) => done(code === 0 ? null : name ? `被 ${name} 停掉` : `退出码 ${code}`)); });
   if (child.pid) running.set(file, child.pid);
@@ -65,20 +76,25 @@ async function runFile(file, { options, limit, grace, events, running }) {
   await Promise.race([closed, new Promise(done => setTimeout(done, 1000).unref())]); child.stdout.destroy(); child.stderr.destroy(); running.delete(file);
   written.read(); written.close();
   const over = performance.now(), moments = [at, ...written.moments, over], silence = Math.max(...moments.slice(1).map((moment, index) => moment - moments[index]));
-  return { file, stuck, died, seconds: (over - at) / 1000, silence: silence / 1000, said: Buffer.concat(chunks).toString(), lines: written.lines };
+  return { file, stuck, died, seconds: (over - at) / 1000, silence: silence / 1000, said: printed.text(), lines: written.lines };
 }
 
-/** How a file came out, counted as `node --test` counts: one without tests, one that died of itself and one that was stopped are a test each. */
+/**
+ * How a file came out, counted as `node --test` counts: one without tests, one that died of itself and one that was stopped are a test each. A test that
+ * failed makes it red whatever its exit code says. Without a summary Node may not have reported all: then what was heard as the tests ended goes for the rest.
+ */
 function judge({ file, stuck, died, lines }, limit) {
-  const counts = Object.fromEntries(Object.keys(COUNTS).map(name => [name, 0])), summary = lines.find(line => line.counts)?.counts;
-  if (summary) for (const name of Object.keys(COUNTS)) counts[name] = summary[name];
-  else for (const { counted } of lines) if (counted) { counts[counted] += 1; if (counted !== "suites") counts.tests += 1; }
-  const failures = lines.filter(line => line.failed !== undefined), began = new Map();
-  for (const { began: key, name, ended } of lines) { if (key) began.set(key, name); if (ended) began.delete(ended); }
+  const summary = lines.find(line => line.counts), reported = lines.filter(line => line.counted), names = reported.map(({ name }) => name), began = new Map();
+  const unreported = summary ? [] : lines.filter(({ type, name }) => { const at = type === "test" ? names.indexOf(name) : 0; if (type === "test" && at >= 0) names.splice(at, 1); return at < 0; });
+  const results = [...reported, ...unreported.map(({ name, threw }) => threw === undefined ? { counted: "passed" } : { counted: "failed", failed: name, why: threw })];
+  const counts = Object.fromEntries(Object.keys(COUNTS).map(name => [name, summary?.counts[name] ?? results.filter(({ counted }) => counted === name).length]));
+  if (!summary) counts.tests = results.length - counts.suites;
+  const failures = results.filter(({ failed }) => failed !== undefined);
+  for (const { began: id, name, ended } of lines) { if (id) began.set(id, name); if (ended) began.delete(ended); }
   const problem = stuck ? `这个文件 ${limit} 秒没有新的结果，也没退出：${file}` : died && !failures.length ? `${file}：${died}` : null;
   if (problem) { counts.tests += 1; counts.failed += 1; }
-  else if (!lines.length) { counts.tests += 1; counts.passed += 1; }
-  return { counts, failures, problem, unfinished: stuck ? [...began.values()] : [], red: !!(stuck || died) };
+  else if (!counts.tests && !counts.suites) { counts.tests += 1; counts.passed += 1; }
+  return { counts, failures, problem, cut: !summary, unfinished: [...began.values()], red: !!(stuck || died || failures.length || summary?.success === false) };
 }
 
 export async function runUnitTests(files, { options = [], limit = SILENCE_LIMIT, grace = STOP_GRACE, concurrency = Math.max(1, availableParallelism() - 1), say = console.log } = {}) {
@@ -103,7 +119,7 @@ export async function runUnitTests(files, { options = [], limit = SILENCE_LIMIT,
       const judged = judge(result, limit); results.push({ ...result, ...judged });
       say(`\n${judged.red ? "✖" : "✔"} ${file}（${result.seconds.toFixed(1)} 秒）\n${result.said.trimEnd()}`);
       if (judged.problem) say(`✖ ${judged.problem}`);
-      if (result.stuck) {
+      if (judged.cut) {
         for (const { failed, why } of judged.failures) say(`✖ ${failed}\n${why.replace(/^/gm, "  ")}`);
         if (judged.unfinished.length) say(`还没完的测试：${judged.unfinished.join("、")}`);
       }
@@ -114,7 +130,7 @@ export async function runUnitTests(files, { options = [], limit = SILENCE_LIMIT,
 
   const red = results.filter(result => result.red), stuck = red.filter(result => result.stuck);
   if (red.length) say(`\n红的文件 ${red.length} 个：`);
-  for (const { file, died, stuck: late, failures } of red) say([`✖ ${file}${failures.length || late ? "" : `：${died}`}`, ...failures.map(({ failed, why }) => `  ✖ ${failed}：${why.split("\n")[0]}`)].join("\n"));
+  for (const { file, died, stuck: late, failures } of red) say([`✖ ${file}${failures.length || late ? "" : `：${died ?? "没有全过"}`}`, ...failures.map(({ failed, why }) => `  ✖ ${failed}：${why.split("\n")[0]}`)].join("\n"));
   if (stuck.length) say(`\n没退出的文件 ${stuck.length} 个：\n${stuck.map(({ problem }) => `✖ ${problem}`).join("\n")}`);
   // For whoever sets the limit: `gh run view --log` has this line of every run.
   const tenth = value => Math.round(value * 10) / 10;
