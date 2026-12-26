@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import type { Principal } from "@evoloop/contracts";
-import { ConfigurationSectionClosed } from "../configuration-sections.js";
+import { configurationUnknown } from "../configuration-sections.js";
 import { escalateWaitingScheduleDispatches, markScheduleDispatched, recordScheduleCleanupFailure } from "@evoloop/adapter-postgres/schedule-dispatch";
 
 /**
@@ -35,10 +35,10 @@ const live = (alias: string) => `(${alias}.state IN ('queued','suspended','start
 const OPEN_ENTRY = `${live("e")} AND EXISTS(SELECT 1 FROM task tt WHERE tt.project_id=e.project_id AND tt.task_id=e.task_id AND tt.state NOT IN ('done','cancelled'))`;
 
 type Outcome = { status: string; entityId?: string; code?: string; message?: string };
-/** What was thrown says no, except that a section of the configuration cannot be read: that says neither yes nor no, and what is asked for waits. */
+/** What was thrown says no, except that the configuration cannot be read: that says neither yes nor no, and what is asked for waits. */
 const refused = (error: { code?: string; message?: string }): Outcome => {
-  if (error instanceof ConfigurationSectionClosed) return { status: "waiting", message: error.message };
-  return { status: "rejected", code: error.code ?? "ERROR", message: error.message ?? "" };
+  const message = error.message ?? "";
+  return configurationUnknown(error) ? { status: "waiting", message } : { status: "rejected", code: error.code ?? "ERROR", message };
 };
 
 export class ScheduleDirectDispatcher {
@@ -59,15 +59,18 @@ export class ScheduleDirectDispatcher {
         await this.deps.pool.query("SELECT schedule_direct_fall_back($1,$2,$3::timestamptz,$4,$5,$6::timestamptz)", [projectId, row.schedule_id, plannedAt, reason, blocked, now]);
         counts.fellBack++;
       };
-      const picked = await this.choose(projectId, String(row.owner), principal.actorId);
+      // It stays pending, and is dispatched on the first round after the correction.
+      const waits = (why?: string) => this.deps.onError?.(new Error(`Direct dispatch waits: ${why}`));
+      const picked = await this.choose(projectId, String(row.owner), principal.actorId)
+        .catch((error: Error) => { if (!configurationUnknown(error)) throw error; waits(error.message); return null; });
+      if (!picked) continue; // What is wrong may concern the Sessions of this Role only.
       if (!picked.sessionId) { await fallBack(picked.denial ?? "NO_AVAILABLE_SESSION", true); continue; }
       const chosen = picked.sessionId;
       const task = await this.deps.pool.query("SELECT version FROM task WHERE project_id=$1 AND task_id=$2", [projectId, row.task_id]);
       const result = await this.deps.workflow.execute(principal, { type: "line.append", projectId, operationId: this.deps.newId(), sessionId: chosen, taskId: row.task_id,
         expectedTaskVersion: task.rows[0].version, source: "schedule", scheduleId: row.schedule_id, reason: `Scheduled direct dispatch for ${plannedAt}` } as never)
         .catch(refused);
-      // It stays pending, and is dispatched on the first round after the correction.
-      if (result.status === "waiting") { this.deps.onError?.(new Error(`Direct dispatch waits: ${result.message}`)); break; }
+      if (result.status === "waiting") { waits(result.message); break; }
       if (result.status !== "applied") { await fallBack(`APPEND_${result.code ?? "REJECTED"}`, true); continue; }
       await markScheduleDispatched(this.deps.pool, { projectId, scheduleId: row.schedule_id, plannedAt, taskId: row.task_id, sessionId: chosen, entryId: result.entityId, now });
       counts.dispatched++;

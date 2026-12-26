@@ -834,7 +834,7 @@ const scheduling = new SchedulingPump({ store: new PgSchedulingStore(pool), task
     }),
   directDispatch: new ScheduleDirectDispatcher({ pool, workflow: { execute: (principal, command) => service.execute(principal, command as never) as never }, sessionDenial: sessionDenial(pool, () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE) as never),
     sessionLineBusinessActor,
-    onError: error => console.error(error.message),
+    onError: (() => { const log = throttledLog(line => console.error(line), 600_000); return (error: Error) => log(error.message); })(), // One that waits says so every round.
     recipientDenial: async (projectId, sessionId) => { const found = await lineRecipient(projectId, sessionId); return found === null ? "SESSION_NOT_FOUND" : typeof found === "string" ? null : found.unresolved; }, newId: randomUUID }),
   credentials: () => credentials, grants: () => integrations.scheduling?.grants ?? [],
   taskTimingGrants: async () => {
