@@ -11,24 +11,35 @@ export interface DecisionDeliveryJob {
   messageId: string; operationId: string; attempts: number; targetSessionId: string | null; reachedOrigin: boolean | null;
   originSessionId: string; subject: string; question: string; options: string[]; answer: string | null; answerReason: string | null;
   answeredBy: string | null; answeredAt: string | null; expiresAt: string | null; defaultAnswer: string | null; expiredAt: string | null; requestedBy: string;
+  /** What the request came to when its time ran out: 按默认：… for a routine matter, `NOT_TO_DO` for anything else. Null when it was answered. */
+  expiryNote: string | null;
   /** The Delivery whose 要使用者定 verdict raised this request: the answer asks for that verdict again. Null for any other request. */
   verdictOn?: { taskId: string; deliveryId: string } | null;
   /** 群里作答: the answer was given in a group and recorded by someone else. Null or absent: given by the answerer itself. */
   answerRelay?: DecisionAnswerRelay | null;
 }
 
+/** The outcome of a request that ran out of time and is not a routine matter: nobody answering is not a yes. */
+export const NOT_TO_DO = "没人答，不要做；还要办就重新问";
+
 /**
- * Close the open requests whose time ran out: the default stands as the outcome, with the evidence on the row. The row lock makes this
- * race the owner's answer safely: whichever gets the row first wins, and an answer after `expires_at` is refused by the command.
+ * Close the open requests whose time ran out, with the evidence on the row. The default is the outcome of a routine matter only. Anything
+ * else can no longer be asked with a default; one asked before that comes to "not to be done", and its row keeps the default it was asked with.
+ * The row lock makes this race the owner's answer safely: whichever gets the row first wins, and an answer after `expires_at` is refused by the command.
  */
 export async function expireDueDecisionRequests(pool: DeliveryPool, now: Date): Promise<number> {
-  const r = await pool.query(`UPDATE decision_request SET state='expired', expired_at=$1, expiry_note='按默认：'||default_answer,
+  const r = await pool.query(`UPDATE decision_request SET state='expired', expired_at=$1,
+      expiry_note=CASE category WHEN 'routine' THEN '按默认：'||default_answer ELSE $2 END,
       version=version+1, updated_at=GREATEST(updated_at,$1)
-    WHERE state='open' AND expires_at IS NOT NULL AND expires_at<=$1`, [now]);
+    WHERE state='open' AND expires_at IS NOT NULL AND expires_at<=$1`, [now, NOT_TO_DO]);
   return r.rowCount ?? 0;
 }
 
-/** One delivery row for every answered or expired request that has none. Requests answered before this existed were skipped by the migration. */
+/**
+ * One delivery row for every answered or expired request that has none. Requests answered before this existed were skipped by the migration.
+ * One that an earlier version closed by its default, not routine and not told to any Session yet, comes to "not to be done" before it is told.
+ * A post already on record under its operation keeps its words: the Session may have read them, and the same operation cannot carry others.
+ */
 export async function ensureDecisionDeliveries(pool: DeliveryPool): Promise<void> {
   await pool.query(`INSERT INTO decision_request_delivery(project_id,request_id,kind,state,reason)
     SELECT r.project_id,r.request_id,CASE r.state WHEN 'expired' THEN 'expired' ELSE 'answered' END,
@@ -36,12 +47,16 @@ export async function ensureDecisionDeliveries(pool: DeliveryPool): Promise<void
     FROM decision_request r WHERE r.state IN ('answered','expired')
       AND NOT EXISTS (SELECT 1 FROM decision_request_delivery d WHERE d.project_id=r.project_id AND d.request_id=r.request_id)
     ON CONFLICT DO NOTHING`);
+  await pool.query(`UPDATE decision_request r SET expiry_note=$1, version=r.version+1, updated_at=now() FROM decision_request_delivery d
+    WHERE d.project_id=r.project_id AND d.request_id=r.request_id AND d.state IN ('pending','blocked') AND d.kind='expired'
+      AND r.state='expired' AND r.category IS DISTINCT FROM 'routine' AND r.expiry_note IS DISTINCT FROM $1
+      AND NOT EXISTS (SELECT 1 FROM operation_journal o WHERE o.project_id=d.project_id AND o.operation_id=d.operation_id)`, [NOT_TO_DO]);
 }
 
 const PENDING_RETRY_SECONDS = 5, BLOCKED_RETRY_SECONDS = 60;
 export async function dueDecisionDeliveries(pool: DeliveryPool, limit: number): Promise<DecisionDeliveryJob[]> {
   const r = await pool.query(`SELECT d.project_id,d.request_id,d.kind,d.state,d.message_id,d.operation_id,d.attempts,d.target_session_id,d.origin_reached,
-      q.session_id,q.subject,q.question,q.options,q.answer,q.answer_reason,q.answered_by,q.answered_at,q.expires_at,q.default_answer,q.expired_at,q.requested_by,q.answer_relay,
+      q.session_id,q.subject,q.question,q.options,q.answer,q.answer_reason,q.answered_by,q.answered_at,q.expires_at,q.default_answer,q.expired_at,q.expiry_note,q.requested_by,q.answer_relay,
       (SELECT jsonb_build_object('taskId',o.task_id,'deliveryId',o.delivery_id) FROM consumer_observation o
         WHERE o.project_id=d.project_id AND o.observation_id=d.request_id AND o.review_verdict='owner') AS verdict_on
     FROM decision_request_delivery d JOIN decision_request q ON q.project_id=d.project_id AND q.request_id=d.request_id
@@ -52,7 +67,7 @@ export async function dueDecisionDeliveries(pool: DeliveryPool, limit: number): 
     operationId: row.operation_id, attempts: row.attempts, targetSessionId: row.target_session_id, reachedOrigin: row.origin_reached,
     originSessionId: row.session_id, subject: row.subject, question: row.question, options: row.options, answer: row.answer, answerReason: row.answer_reason,
     answeredBy: row.answered_by, answeredAt: iso(row.answered_at), expiresAt: iso(row.expires_at), defaultAnswer: row.default_answer, expiredAt: iso(row.expired_at),
-    requestedBy: row.requested_by, verdictOn: row.verdict_on ?? null, ...(row.answer_relay ? { answerRelay: row.answer_relay } : {}) }));
+    expiryNote: row.expiry_note ?? null, requestedBy: row.requested_by, verdictOn: row.verdict_on ?? null, ...(row.answer_relay ? { answerRelay: row.answer_relay } : {}) }));
 }
 
 export type DeliveryTarget = { sessionId: string; reachedOrigin: boolean } | { sessionId: null; wait: string };

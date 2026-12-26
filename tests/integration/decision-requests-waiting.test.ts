@@ -62,7 +62,7 @@ test("recovers decision waits at two cutoffs, pages the evidence and keeps the o
   const methodReview = await ask(evocation.actorId);
   await send(evocation, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: requirements.actorId,
     subject: "Different sender", question: "Check the sender filter" });
-  await ask(requirements.actorId, { expiresAt: firstCutoff, defaultAnswer: "defer" });
+  await ask(requirements.actorId, { expiresAt: firstCutoff, defaultAnswer: "defer", category: "routine" });
   const open = [];
   for (let minute = 0; minute < 15; minute++) {
     now = new Date(Date.parse("2026-12-16T09:00:00.000Z") + 60000 * minute).toISOString();

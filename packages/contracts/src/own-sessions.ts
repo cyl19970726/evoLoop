@@ -22,6 +22,27 @@ export interface OwnSessionModel { model: string; name: string; runtime: Runtime
 export interface OwnSessionChanges { files: number; added: number; removed: number }
 export interface OwnSessionPullRequest { number: number; url: string; state: "open" | "merged" | "closed" }
 
+/** How far the pull request of an own Session has come (docs/architecture/own-sessions.md §7). */
+export type OwnSessionWorkStep =
+  | "not_registered"
+  | "checks_running" | "checks_failed" | "conflict"
+  | "trying" | "fixing" | "leader"
+  | "to_merge" | "asks_owner"
+  | "to_install" | "owner_only" | "to_use" | "used_bad" | "used"
+  | "closed";
+export interface OwnSessionWork {
+  /** The Task it was registered as; null until it is. */
+  taskId: string | null;
+  step: OwnSessionWorkStep;
+  /** How often it was sent back in this round; a new approach from the Leader counts anew. */
+  failures: number;
+  /** What the step alone does not say, in plain words. */
+  why: string | null;
+  /** Since when it has been at this step, where that is known. */
+  since: string | null;
+  mergedAt: string | null;
+}
+
 export interface OwnSession {
   projectId: string; id: string; seatId: string; sessionId: string; sessionKey: SessionKey;
   /** The first words, cut short, until renamed. */
@@ -39,6 +60,8 @@ export interface OwnSession {
   /** Not committed; null without a worktree. */
   changes: OwnSessionChanges | null;
   pullRequest: OwnSessionPullRequest | null;
+  /** Left out without a pull request, for one merged that never was a Task, and where the project names nobody to try it. */
+  work?: OwnSessionWork | null;
   createdAt: string; lastAt: string; version: number;
 }
 
