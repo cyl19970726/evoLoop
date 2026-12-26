@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('./cli.js', import.meta.url));
+// Run from within git (`git rebase --exec`), these would have the names below written into the repository that is being worked on.
+const { GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE, ...env } = process.env;
 
 /** A repository whose one page passes the check, with these names in git's index: a Mac's disk could not hold two that differ only in case. */
 async function repository(t, names) {
@@ -16,13 +18,13 @@ async function repository(t, names) {
   await fs.writeFile(path.join(root, 'docs/site.json'), JSON.stringify({ title: 'Test', description: 'Test docs', pages: [{ path: 'README.md', title: 'Home', group: 'Start' }] }));
   await fs.writeFile(path.join(root, 'README.md'), '# Home\n');
   if (!names) return root;
-  const git = (args, input = '') => execFileSync('git', ['-C', root, ...args], { input, encoding: 'utf8' }).trim();
+  const git = (args, input = '') => execFileSync('git', ['-C', root, ...args], { input, encoding: 'utf8', env }).trim();
   git(['init', '-q']);
   const blob = git(['hash-object', '-w', '--stdin'], 'x\n');
   git(['update-index', '--index-info'], names.map(([name, stage = 0]) => `100644 ${blob} ${stage}\t${name}\n`).join(''));
   return root;
 }
-const check = root => { const { status, stdout, stderr } = spawnSync(process.execPath, [cli, 'check'], { cwd: root, encoding: 'utf8' }); return { status, stdout, stderr }; };
+const check = root => { const { status, stdout, stderr } = spawnSync(process.execPath, [cli, 'check'], { cwd: root, encoding: 'utf8', env }); return { status, stdout, stderr }; };
 
 test('files whose paths differ only in case fail the check, which names each of them', async t => {
   const { status, stdout, stderr } = check(await repository(t, [['src/Page.ts'], ['src/page.ts'], ['Docs/图/A.png'], ['docs/图/a.png'], ['src/other.ts']]));
