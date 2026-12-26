@@ -21,6 +21,7 @@ import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coo
 import type { PullRequestDetails } from "../../../apps/coordinator/src/own-sessions/git.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
 import { PullRequestWork, pullRequestTaskId, type PullRequestWorkDeps } from "../../../apps/coordinator/src/own-sessions/work.ts";
+import { taskMethodSource } from "../../../apps/coordinator/src/task-methods/index.ts";
 import { postAttentionMessage } from "../../../apps/coordinator/src/session-attention/pump.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
 
@@ -52,11 +53,13 @@ const clock = () => Date.now() + moved, now = () => new Date(clock()).toISOStrin
 const MINUTE = 60_000;
 
 const uow = new PostgresUnitOfWork(pool);
+/** The method pages of this repository, as the service reads them: from the commit it stands at. */
+const methods = taskMethodSource(join(import.meta.dirname, "../../.."));
 const workflow = new WorkflowService({ uow, clock: { now }, ids: { next: randomUUID },
   hasher: { hash: (value: string) => createHash("sha256").update(value).digest("hex") },
   communicationCheck: async () => {}, memberRegistered: async () => true, sessionLineBusinessActor: async () => "receiver", canReceiveHandoff: async () => true,
   requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
-  taskMethods: { describe: async (name: string) => name === "method-change-software" && state.method ? { name, title: "改软件", maturity: "trial" as const } : null, resultReviewer: () => null },
+  taskMethods: { describe: async (name: string) => state.method ? methods.describe(name) : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) });
 /** What a test turns to see the other side of it. */
 const state = { acceptor: "tester" as string | undefined, leader: "lead" as string | null, mirrors: 1, unreachable: null as string | null, method: true, hears: true, readable: true, owner: "owner", receiver: "receiver", speaker: "notices" };
@@ -178,6 +181,13 @@ test("where nobody is named to try them, a pull request is only shown, as before
     assert.equal(await recordedState(one), "merged");
     assert.deepEqual([ran, told, said], [[], [], []]);
   } finally { state.acceptor = "tester"; }
+});
+
+test("it is registered with the page 改软件 of this repository, which has to be there, and asks for the pull request by itself", async () => {
+  assert.equal((await methods.describe("method-change-software"))?.title, "改软件", "the page is not in the commit this repository stands at");
+  const one = await opened(), at = await look(one), { task: made, proposal, revisions } = await task(one.taskId);
+  assert.ok(made, at.why!);
+  assert.deepEqual([revisions[0]!.method, proposal!.parts], ["method-change-software", [{ kind: "pull_request", name: "PR" }]]);
 });
 
 test("registered, handed in when its checks passed, tried, merged: one step after another, each once", async () => {

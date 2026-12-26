@@ -251,7 +251,7 @@ export class PullRequestWork {
     const title = pr.title.trim() || `PR #${record.pullRequest!.number}`;
     const task = await this.act(look, leader, null, { type: "task.create", taskId: pullRequestTaskId(projectId, url),
       title: title.length > 240 ? `${title.slice(0, 239)}…` : title, content: `${ownSessionIsDoingIt}\n\n${taskContent(url, pr.body, words.where)}`,
-      owner: record.roleId, taskSize: "small", method: "method-change-software", affectsInterface: false, completionBoundary: "used",
+      owner: record.roleId, taskSize: "small", method: "method-change-software", parts: [{ kind: "pull_request" }], affectsInterface: false, completionBoundary: "used",
       consumer, acceptanceTarget: "named_agent", acceptanceItems: [...words.items, EVERYTHING_SAID],
       noStageReason: "从自己开的会话来，还没归目标。" });
     return !!task;
