@@ -30,13 +30,22 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     const panel = main.getByRole("tabpanel", { name: "交来的" }), frame = panel.getByRole("region", { name: "画稿画面" });
     await frame.waitFor({ timeout: 5_000 });
     const count = (name: string) => sent(name).then(list => list.length);
+    /** The count once no more of `name` is being asked: a frame that arrives asks more than once. */
+    const settled = async (name: string) => {
+      for (let was = await count(name); ;) {
+        await page.waitForTimeout(250);
+        const is = await count(name);
+        if (is === was) return is;
+        was = is;
+      }
+    };
     /** Waits until more of `name` has been asked than `before`, and gives the latest. */
     const asked = async (name: string, before = 0) => {
       await page.waitForFunction(([wanted, more]: [string, number]) => (window as any).sent.filter((item: any) => item[0] === wanted).length > more, [name, before], { timeout: 5_000 });
       return (await sent(name)).at(-1);
     };
     const push = (key: string, message: unknown) => page.evaluate(([to, what]: [string, unknown]) => (window as any).push(to, what), [key, message]);
-    return { page, sent, main, panel, frame, count, asked, push };
+    return { page, sent, main, panel, frame, count, settled, asked, push };
   };
   const stands = async (frame: any, rect: { x: number; y: number; width: number; height: number }) => {
     const box = (await frame.boundingBox())!;
@@ -44,18 +53,18 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
   };
 
   await t.test("its name and when it was handed in; the view is asked for where the frame stands; bigger and smaller", async t => {
-    const { panel, frame, count, asked } = await onIt();
+    const { panel, frame, count, settled, asked } = await onIt();
     await panel.getByText("画稿「设置页」").waitFor({ timeout: 5_000 });
     await panel.getByText(/ 交的$/).waitFor({ timeout: 5_000 });
     const first = await asked("webdoc.show");
     assert.deepEqual([first.documentId, first.revisionId, first.zoom], [uuid(701), uuid(801), 1]);
     await stands(frame, first.rect);
     assert.equal(await panel.getByText(/网页工作台/).count(), 0);
-    let before = await count("webdoc.show");
+    let before = await settled("webdoc.show");
     await panel.getByRole("button", { name: "放大" }).click();
     assert.equal((await asked("webdoc.show", before)).zoom, 1.1);
     await panel.getByText("110%").waitFor({ timeout: 5_000 });
-    before = await count("webdoc.show");
+    before = await settled("webdoc.show");
     await panel.getByRole("button", { name: "缩小" }).click();
     await panel.getByRole("button", { name: "缩小" }).click();
     await panel.getByText("90%").waitFor({ timeout: 5_000 });
@@ -100,7 +109,7 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
   });
 
   await t.test("away with the tab, with the Task spread over the window, and under a dialog; back after each", async t => {
-    const { page, main, count, asked, push } = await onIt();
+    const { page, main, count, settled, asked, push } = await onIt();
     await asked("webdoc.show");
     await push("webdoc", ready);
 
@@ -110,7 +119,7 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await main.getByRole("tab", { name: "交来的" }).click();
     await asked("webdoc.show", shown);
 
-    hidden = await count("webdoc.hide"); shown = await count("webdoc.show");
+    hidden = await count("webdoc.hide"); shown = await settled("webdoc.show");
     await main.getByRole("button", { name: "铺满" }).click();
     await asked("webdoc.hide", hidden);
     assert.equal(await count("webdoc.show"), shown, "nothing is asked for where nothing stands");
@@ -118,7 +127,7 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await asked("webdoc.show", shown);
 
     await stood(page);
-    hidden = await count("webdoc.hide"); shown = await count("webdoc.show");
+    hidden = await count("webdoc.hide"); shown = await settled("webdoc.show");
     await page.evaluate(() => { const box = document.createElement("div"); box.setAttribute("role", "dialog"); box.id = "over"; document.body.append(box); });
     await asked("webdoc.still");
     await asked("webdoc.hide", hidden);
@@ -127,9 +136,9 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
   });
 
   await t.test("in a narrow window the view is given no more of the frame than is on screen", async t => {
-    const { page, count, asked } = await onIt();
+    const { page, settled, asked } = await onIt();
     await asked("webdoc.show");
-    const before = await count("webdoc.show");
+    const before = await settled("webdoc.show");
     await page.setViewportSize({ width: 800, height: 600 });
     await page.getByRole("region", { name: "画稿画面" }).scrollIntoViewIfNeeded();
     const rect = (await asked("webdoc.show", before)).rect;
