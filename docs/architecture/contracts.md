@@ -569,7 +569,7 @@
 
 ### 改进任务：开工前的一道门
 
-一件改进任务只改队伍的一处做法、检查、工具、规矩、本事或人手，装上以后到约好的日子回来看有没有用（[DEC-074、DEC-083](../decisions.md)）。它就是一件 `used` 任务，靠 `method: method-improve-one-thing` 认出来，没有自己的表、列和命令。写法和怎么验见[方法页](../../.agents/skills/method-improve-one-thing/SKILL.md)。
+一件改进任务只改队伍的一处做法、检查、工具、规矩、本事或人手，装上以后到约好的日子回来看有没有用（[DEC-074、DEC-083](../decisions.md)）。它就是一件 `used` 任务，靠 `method: method-improve-one-thing` 认出来，没有自己的表、列和命令。写法和怎么验见项目 skill `method-improve-one-thing`。
 
 **默认关着。** 私有配置 `improvementTasks` 没列的项目，这个方法名就是一页普通手册，什么都不拦。列了的，登记照样不拦，开工前拦。这一段写错，或者它要用的 `leaderResultNotices` 写错，不当成关着：这一类任务派不出去，回 503 `CONFIGURATION_SECTION_CLOSED`，写明是哪一段、请实例管理员改；队伍里轮到的先等着，改好自己接着走，同一支队伍里排在它后面的也跟着等。这时不知道哪个项目开了，所以没开的项目里这一类任务也派不出去。别的方法的任务不读这一段。
 
