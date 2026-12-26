@@ -1,0 +1,87 @@
+# Runs the test files you name up to twenty times over, on a machine of GitHub's instead of the Mac that everybody shares. By hand only.
+# - It is no condition for a merge: nothing waits for it.
+# - Green here does not stand in for the checks on the pull request: those run every test, with the branch merged into main.
+# - What goes wrong only on a Mac has to be run on a Mac: this is Linux, with other processors, another load and another Chrome.
+#   Up to three runs go on at once, of the same file too, which the suite never does.
+#
+# When to use it: a test was red once and green the next time, and you want to see how often; or you have made such a test steady and want to see that it is.
+# Not to find out whether a change is good: that is what the pull request is for.
+# How: push the branch without opening a pull request, which runs nothing by itself. Then Actions > Repeat tests > Run workflow, and choose the branch; or
+#   gh workflow run repeat.yml --ref <branch> -f kind=unit -f files="<path> <path>" -f times=20
+# The branch needs this file in it: bring it up to date with main first. One run at a time; the next ones wait in turn.
+name: Repeat tests
+run-name: "${{ inputs.kind }}, ${{ inputs.times }} times: ${{ inputs.files }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Unit or browser tests (integration tests cannot run beside themselves)
+        type: choice
+        options: [unit, browser]
+        required: true
+      files:
+        description: Test files, as paths from the root of the repository, with spaces between them
+        type: string
+        required: true
+      times:
+        description: How many times each, 1 to 20
+        type: string
+        default: "10"
+        required: true
+
+permissions:
+  contents: read
+
+# One machine at most, so that the checks of the pull requests keep theirs. Without `queue: max` a third run would throw out the one that waits.
+concurrency:
+  group: repeat
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  # A name of its own, so that nobody takes it for one of the checks a merge waits for.
+  repeat:
+    runs-on: ubuntu-latest
+    # Longer than SECONDS in repeat-tests.mjs, which ends by itself and says how far it came.
+    timeout-minutes: 60
+    env:
+      TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # What was typed into the form goes through the environment, never into a command. A wrong name stops here, before anything is installed.
+      - run: node scripts/lib/repeat-tests.mjs --check
+        env:
+          REPEAT_KIND: ${{ inputs.kind }}
+          REPEAT_FILES: ${{ inputs.files }}
+          REPEAT_TIMES: ${{ inputs.times }}
+      - if: inputs.kind == 'unit'
+        uses: ./.github/actions/test-postgres
+      - run: npm ci
+      - run: npm run build
+      - if: inputs.kind == 'unit'
+        run: npm run build --workspace @evoloop/desktop
+      - if: inputs.kind == 'browser'
+        run: npm install --prefix "$RUNNER_TEMP/playwright" --no-save --no-audit --no-fund playwright-core@1.65.0
+      # Without the browser's variables, as in app.yml: some unit tests skip by them.
+      - if: inputs.kind == 'unit'
+        run: node scripts/lib/repeat-tests.mjs
+        env:
+          REPEAT_KIND: ${{ inputs.kind }}
+          REPEAT_FILES: ${{ inputs.files }}
+          REPEAT_TIMES: ${{ inputs.times }}
+      - if: inputs.kind == 'browser'
+        run: node scripts/lib/repeat-tests.mjs
+        env:
+          REPEAT_KIND: ${{ inputs.kind }}
+          REPEAT_FILES: ${{ inputs.files }}
+          REPEAT_TIMES: ${{ inputs.times }}
+          EVOLOOP_BROWSER_TEST_REQUIRED: "1"
+          EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE: ${{ runner.temp }}/playwright/node_modules/playwright-core/index.js
+          EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH: /usr/bin/google-chrome
