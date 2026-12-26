@@ -66,7 +66,7 @@ export default function Viewer({ sessionKey, pictures, start, onClose }: { sessi
         <IconButton ref={close} compact label="关闭" icon={<X aria-hidden="true" />} onClick={onClose} />
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <Stage zoom={zoom} size={size} url={shown?.url ?? null} alt={called} image={image} onSize={next => setNatural({ of: item.mediaId, size: next })} onBlank={onClose}>
+        <Stage zoom={zoom} size={size} url={shown?.url ?? null} alt={called} image={image} onSize={next => setNatural({ of: item.mediaId, size: next })}>
           {!shown && <div role="status" className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-small text-text-secondary">
             {failed ? <>{failed.words}{failed.again && <Button variant="secondary" size="compact" className="pointer-events-auto" onClick={retry}>再试</Button>}</> : "正在读…"}
           </div>}

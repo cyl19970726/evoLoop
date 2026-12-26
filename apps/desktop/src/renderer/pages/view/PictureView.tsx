@@ -20,12 +20,10 @@ export interface StageProps {
   image?: Ref<HTMLImageElement>;
   /** What the picture itself says of its size, when it has loaded. */
   onSize?: (size: Size) => void;
-  /** Pressed beside the picture, without a drag. */
-  onBlank?: () => void;
   children?: ReactNode;
 }
 
-export function Stage({ zoom, size, url, alt, image, onSize, onBlank, children }: StageProps) {
+export function Stage({ zoom, size, url, alt, image, onSize, children }: StageProps) {
   const drag = useRef<{ x: number; y: number; from: Point } | null>(null), moved = useRef(false);
   const [dragging, setDragging] = useState(false);
   const down = (event: PointerEvent<HTMLDivElement>) => {
@@ -43,11 +41,8 @@ export function Stage({ zoom, size, url, alt, image, onSize, onBlank, children }
     zoom.panTo({ x: start.from.x + dx, y: start.from.y + dy });
   };
   const end = () => { drag.current = null; setDragging(false); };
-  const press = (event: MouseEvent<HTMLDivElement>) => {
-    // Letting go after a drag is not a press on what lies there.
-    if (moved.current) { moved.current = false; event.stopPropagation(); return; }
-    if (event.target === event.currentTarget) onBlank?.();
-  };
+  // Letting go after a drag is not a press on what lies there: the window over the chat closes on a press beside the picture.
+  const press = (event: MouseEvent<HTMLDivElement>) => { if (moved.current) { moved.current = false; event.stopPropagation(); } };
   const twice = (event: MouseEvent<HTMLDivElement>) => {
     if (!(event.target instanceof HTMLImageElement)) return;
     const rect = event.currentTarget.getBoundingClientRect();

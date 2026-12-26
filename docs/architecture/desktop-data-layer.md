@@ -94,7 +94,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - `segment.turns`：按 `entry.turnId` 找这一轮，任务在 `turn.origin.taskId`，用来折任务卡。
 - 第一次给最近 200 条，本机有就先给本机的。`chat.older`：`more` 时调 `ask("chat.older", { spaceId, target })` 往上翻，一次 200 条。往上翻的部分被服务拒绝（403、404）时，那段标 `unreadable`、画“这里有一段读不到”，不再问；会话的工作目录已删（时间线答复带 `recordGone`）同样处理，已保存的消息照常读；没有这个字段的旧服务照“暂时读不到”重试。人不在底部时页面发 `chat.away`，这段对话（席位聊天则是它跟着的每个会话）就不从内存去掉。
 - 服务在列表里把长消息截到 4096 字节，约 1300 个汉字，标 `truncated`。画一条消息的组件里调 `useWholeMessage(sessionKey, entry)`，画到了就自动取全文，原地变长。一步的完整输入输出要点开才取：`ask("chat.entry", …)`，只在回答里，不存本机。
-- 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。
+- 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。右边“文件”里的图：`scene.file` 读到 `kind: "image"` 时给 `mediaId` 和尺寸，字节用同一个 `chat.media`，`sessionKey` 是 `owned:<会话 id>`。服务每读一张新图就在那个会话里存一份（一个会话最多 256 MB），所以同一个文件夹里没看过的图、文档里还没滚到的图都不读。
 - 交来的文档：`ask("document.words", { spaceId, documentId, revisionId })`。按交付固定的那一版读正文，一页页接起来，最多 24 页（约 192 KiB），更长的 `whole` 为假；网页格式只回 `html` 为真，不回正文。不存在本机，断网回 `OFFLINE`。
 - 网页格式的交来文档（画稿）：主进程读原件，开一个单独的视图盖在页面上（`main/webdoc.ts`：不跑脚本、不联网，只认这份文档登记过的文件，不和客户端页面同源）。页面订阅 `{ kind: "webdoc", spaceId, documentId, revisionId }` 拿状态（`loading`、`ready`、`failed`，以及 `offline`、`missing`）；`ask("webdoc.show", { …, rect, zoom })` 只给画面框在屏幕上露出的那一块，有东西要盖上来时先 `webdoc.still` 拿一张定住的图再 `webdoc.hide`，`webdoc.retry` 重读失败的。读过的版本只在内存里。
 - 任务里的图：`ask("task.pictures", { spaceId, taskId })`。主进程只读这件任务当前修订固定的文档（界面任务的现在图和目标图，和封存的依据），按那个修订清单里的哈希和大小逐张核对，字节认得出是 PNG、JPEG、GIF、WebP 或 SVG 且和清单写的类型一致才给，SVG 只经 `<img>` 显示。清单用 `documents/:id/revisions` 读（不带内容），图用 `revisions/:revisionId/assets/:blobId` 一张一张取，只取要显示又不在本机的。读过的清单和图存在本机这个身份那一份里，断网照样有；没读过的回 `unread`。每张各算各的：一张对不上或读不到，不影响别的。一件任务最多取 30 张、32 MiB（按清单登记的大小算，取回来对不上的也占名额），单张 10 MiB，超过的照样列出名字，写“图太多”或“太大”，不取。32 MiB 小于本机那一份的 64 MiB，一件任务的图不会自己把自己挤掉；几件大图任务来回看，先看的那件仍可能要重取。正文里写的外部网址不加载，只写成链接。
@@ -170,6 +170,8 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 `unconfirmed` 的查到成了就消失；查到是被拒，状态变成 `refused`，`App.tsx` 在窗口最下面写出原因，等人点“知道了”，重开也还在，页面不用管。
 
 `ask` 不抛错，看 `ok`。打开外面的链接用 `ask("external.open", { url })`，只放行 `https:` 和 `mailto:`。
+
+页面的剪贴板权限一律关着，也碰不到文件，图的两件事交给主进程：`picture.copy { png }`（页面用 canvas 画成 PNG，主进程核过文件头再写进剪贴板）；`picture.save { name, bytes }` 直接写进“下载”文件夹，重名在扩展名前加 ` (1)`、` (2)`，从不覆盖；名字只取最后一段、去掉控制字符、截短，扩展名跟内容对齐；按文件头认出是图（SVG 按文字认）才写，最大 20 MB。回 `{ id, name }`，`picture.reveal { id }` 在访达里看这次启动以来存过的那一份，页面拿不到路径。
 
 ## 6. 断网时
 
