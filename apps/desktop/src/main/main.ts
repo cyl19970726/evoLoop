@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, net, powerMonitor, safeStorage, session as sessions } from "electron";
+import { app, BrowserWindow, Menu, net, powerMonitor, safeStorage, session as sessions, shell } from "electron";
 import { Client } from "./client";
 import { Previews } from "./preview";
 import { serveRequests } from "./ipc";
@@ -40,7 +40,8 @@ else {
       network: () => net.isOnline(),
       onWaiting: total => { app.setBadgeCount(total); } });
     Menu.setApplicationMenu(menu());
-    serveRequests(client, openOutside);
+    // The second is only for what the preview shows (main/preview-outside.ts), which is on this computer: `openOutside` opens nothing there.
+    serveRequests(client, openOutside, url => shell.openExternal(url));
     app.on("before-quit", () => { letWindowsClose(); previews.close(); client.stop(); });
     const open = () => {
       const window = createWindow(pages, preloadPath), look = () => client.setVisible(window.isVisible() && !window.isMinimized());

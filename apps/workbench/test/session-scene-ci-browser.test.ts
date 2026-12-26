@@ -1147,6 +1147,78 @@ test("preview: where the view is, what it would not follow, and a dialog that op
   await until(async () => (await calls(page, "show")).length > shown, "the view did not come back");
 });
 
+test("preview: 在浏览器里打开 is asked about once, over the picture, and is pressed only for a page that came", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }));
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const say = (more: Record<string, unknown>) => page.evaluate((state: unknown) => (window as any).h.preview(state), { port: 5173, path: "/refunds", title: "", state: "ready", message: null, external: null, ...more });
+  const out = page.getByRole("button", { name: "在浏览器里打开" }), ask = page.getByRole("dialog", { name: "在你自己的浏览器里打开？" });
+  // Nothing has come yet, it is on its way, or the page moved itself to a port that is not given (the service's own): nothing to open.
+  assert.ok(await out.isDisabled());
+  await say({ state: "loading" });
+  assert.ok(await out.isDisabled());
+  await say({ port: 4318, path: "/", state: "failed", message: "这个端口不是这个会话起的。" });
+  await page.getByRole("alert").filter({ hasText: "不是这个会话起的" }).waitFor();
+  assert.ok(await out.isDisabled());
+  await say({});
+  await until(() => out.isEnabled(), "a page that came cannot be opened");
+  const frame = await page.getByRole("region", { name: "预览画面" }).boundingBox(), hidden = (await calls(page, "hide")).length, shown = (await calls(page, "show")).length;
+  await out.click();
+  await ask.waitFor();
+  assert.deepEqual(await calls(page, "outside"), [[false]]);
+  // The view is out of the way, its picture in its place, and nothing was pushed down.
+  assert.equal((await calls(page, "hide")).length, hidden + 1);
+  await page.getByRole("img", { name: "定住的画面" }).waitFor();
+  assert.deepEqual(await page.getByRole("region", { name: "预览画面" }).boundingBox(), frame);
+  assert.match(await ask.innerText(), /那边没有预览这层隔离：这一页能连外网，也可能读到本机别的网页存下的登录信息。/);
+  // It hangs from its button, and a return key does not agree to it.
+  const box = await ask.boundingBox(), button = await out.boundingBox();
+  assert.ok(box.x <= button.x && box.x + box.width >= button.x + button.width && box.y >= button.y + button.height, "the box does not hang from its button");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "不打开");
+  // 不打开, Esc and a press beside it are one answer: the next time it is asked again.
+  for (const leave of [() => ask.getByRole("button", { name: "不打开" }).click(), () => page.keyboard.press("Escape"), () => page.mouse.click(frame.x + 20, frame.y + frame.height - 20)]) {
+    await leave();
+    await ask.waitFor({ state: "detached" });
+    await until(async () => await page.getByRole("img", { name: "定住的画面" }).count() === 0, "the live page did not come back");
+    await out.click();
+    await ask.waitFor();
+  }
+  assert.deepEqual(await calls(page, "outside"), [[false], [false], [false], [false]]);
+  assert.ok((await calls(page, "show")).length > shown);
+  // The page moved itself meanwhile: the answer names no address either, the main process has kept which it was.
+  await say({ port: 4000, path: "/elsewhere" });
+  await ask.getByRole("button", { name: "打开", exact: true }).click();
+  await ask.waitFor({ state: "detached" });
+  await until(async () => (await calls(page, "outside")).length === 5, "not opened");
+  assert.deepEqual((await calls(page, "outside")).at(-1), [true]);
+  // Agreed to: from now on a press opens it.
+  await page.evaluate(() => { (window as any).h.outside = "opened"; });
+  await say({});
+  await out.click();
+  await until(async () => (await calls(page, "outside")).length === 6, "not asked for");
+  assert.equal(await ask.count(), 0);
+});
+
+test("preview: a server that is not on this computer is said above the frame, until the page is another; with a service elsewhere there is no button", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" })), words = "这个服务不在这台电脑上，没法在你的浏览器里打开。";
+  await until(async () => (await calls(page, "show")).length > 0, "never shown");
+  const say = (more: Record<string, unknown>) => page.evaluate((state: unknown) => (window as any).h.preview(state), { port: 5173, path: "/", title: "", state: "ready", message: null, external: null, ...more });
+  await say({});
+  await page.evaluate((message: string) => { (window as any).h.outside = { message }; }, words);
+  const out = page.getByRole("button", { name: "在浏览器里打开" }), line = page.getByRole("alert").filter({ hasText: words });
+  await out.click();
+  await line.waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  const above = await line.boundingBox(), frame = await page.getByRole("region", { name: "预览画面" }).boundingBox();
+  assert.ok(above.y + above.height <= frame.y, "the line lies under the view");
+  await say({ path: "/next" });
+  await line.waitFor({ state: "detached" });
+  const away = await open(t, scene({ tab: "preview", elsewhere: true }));
+  await until(async () => (await calls(away, "show")).length > 0, "never shown");
+  await away.evaluate(() => (window as any).h.preview({ port: 5173, path: "/", title: "", state: "ready", message: null, external: null }));
+  await until(async () => await away.getByRole("textbox", { name: "地址" }).inputValue() === "localhost:5173/", "no address");
+  assert.equal(await away.getByRole("button", { name: "在浏览器里打开" }).count(), 0);
+});
+
 test("a team agent's Session is only read, and the PR tab of an own one", { skip, timeout: 60_000 }, async t => {
   const team = await open(t, scene({ own: null }));
   assert.deepEqual(await team.getByRole("tab").allInnerTexts(), ["预览", "改动\n4", "文件"]);
