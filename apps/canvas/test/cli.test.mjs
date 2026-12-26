@@ -184,13 +184,17 @@ test("the board changed since: the picture of what was said is still of the thin
     // By the person: how it stood is kept, so the second of two that say the same is told from the first. By an agent it is not kept: only the words are left to go by.
     const [button, last, press, empty] = [await folder.say({ file: "A.dc.html", text: "大一点", ring: { ...ring, y: 85 }, things: [{ el: "2", tag: "p", quote: "打开", x: 0, y: 80 }] }, "使用者"), await folder.say({ file: "A.dc.html", text: "短一点", ring: { ...ring, y: 125 }, things: [{ el: "3", tag: "p", quote: "乙", x: 0, y: 120 }] }, "智能体"), await folder.say({ file: "A.dc.html", text: "只点了一下", el: "0", tag: "p", quote: "甲", spot: { x: 0.5, y: 0.5 } }, "智能体"), await folder.say({ file: "A.dc.html", text: "这儿空着", ring }, "智能体")];
     /** How high a picture is tells where the ring is: 60 of the board above it and below, or as much as there is. */
-    const seen = async (...all) => Promise.all(all.map(async thread => { const { body, lost } = await service.studio.shot("A.dc.html", 1, { about: await folder.since(thread) }); return [body.readUInt32BE(20), lost]; }));
-    assert.deepEqual(await seen(button, last, press, empty), [[150, false], [150, false], [106, false], [135, false]]);
-    await put([line("插进来的", 20), line("又一段", 25), line("甲"), line("打开"), line("打开"), line("乙")]); assert.deepEqual(await seen(button, last, press, empty), [[150, false], [150, false], [151, false], [135, false]]);
+    const seen = async (...all) => Promise.all(all.map(async thread => { const { thread: now, changed } = await folder.since(thread), { body, lost } = await service.studio.shot("A.dc.html", 1, { about: now }); return [body.readUInt32BE(20), lost ? "gone" : changed ? "changed" : "same"]; }));
+    assert.deepEqual(await seen(button, last, press, empty), [[150, "same"], [150, "same"], [106, "same"], [135, "same"]]);
+    await put([line("插进来的", 20), line("又一段", 25), line("甲"), line("打开"), line("打开"), line("乙")]); assert.deepEqual(await seen(button, last, press, empty), [[150, "same"], [150, "same"], [151, "same"], [135, "same"]]);
     // Near the top how high it is shows which one is ringed: the second of the same words, and the last line, not what stands in its old place.
-    await put([line("甲", 3), line("打开", 4), line("打开", 5), line("乙", 8), line("丙", 8)]); assert.deepEqual(await seen(button, last), [[7 + 5 + 30 + 60, false], [12 + 5 + 30 + 60, false]]);
-    await writeFile(join(dir, "A.dc.html"), "<!doctype html>\n<html><body>\n<h2>全都重画了</h2>\n</body></html>\n"); assert.deepEqual(await seen(button, last, press, empty), [[150, true], [150, true], [500, true], [135, false]]);
-    assert.match((await run(process.execPath, [program, "shot", dir, "--said", "1"], { env })).stdout, /说-1\.png　当时指着的东西已经找不到了，图上是原来的位置/);
+    await put([line("甲", 3), line("打开", 4), line("打开", 5), line("乙", 8), line("丙", 8)]); assert.deepEqual(await seen(button, last), [[7 + 5 + 30 + 60, "same"], [12 + 5 + 30 + 60, "same"]]);
+    // Written anew as was asked for, with more above it: still that one, and it is told. Taken away: what stands in its place now is not it, and that is told.
+    await put([line("插进来的", 1), line("又一段", 1), line("甲", 1), line("打开", 1), line("点这里打开它", 1), line("乙", 30)]); assert.deepEqual(await seen(button, press), [[4 + 5 + 30 + 60, "changed"], [2 + 1 + 6 + 60, "same"]]);
+    await put([line("插进来的", 1), line("又一段", 1), line("甲", 1), line("打开", 1), line("乙", 30)]); assert.deepEqual(await seen(button, empty), [[150, "gone"], [135, "same"]]);
+    await writeFile(join(dir, "A.dc.html"), "<!doctype html>\n<html><body>\n<h2>全都重画了</h2>\n</body></html>\n"); assert.deepEqual(await seen(button, last, press, empty), [[150, "gone"], [150, "gone"], [500, "gone"], [135, "same"]]);
+    assert.match((await run(process.execPath, [program, "shot", dir, "--said", "1"], { env })).stdout, /说-1\.png　当时指着的已经找不到了，图上是原来的位置/);
+    await put([line("甲", 1), line("打开", 1), line("点这里打开它", 1), line("乙", 30)]); assert.match((await run(process.execPath, [program, "shot", dir, "--said", "1"], { env })).stdout, /说-1\.png　当时指着的后来改过，图上是现在在那儿的/);
   } finally { await service.close(); }
 });
 

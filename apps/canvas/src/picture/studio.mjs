@@ -48,10 +48,10 @@ export class Studio {
       if (el) clip = await page.run(`(() => { const el = document.querySelector('[data-cv=${JSON.stringify(el)}]'); if (!el) return null; const box = el.getBoundingClientRect(); return { x: box.x, y: box.y, width: Math.max(1, box.width), height: Math.max(1, box.height) }; })()`);
       if (!clip) throw new CanvasError(`${file} 里没有 ${el} 这一件`, "GONE");
       let lost = false;
-      if (about?.ring || about?.el) {
+      if (about?.ring || about?.el !== undefined) {
         // The ring as the person drew it, or one round what they pointed at, with some of the board round it.
-        const things = about.things?.filter(thing => !thing.note) ?? (about.el ? [about] : []), stood = /** @type {Array<Array<Box | null>>} */ (await page.run(`(() => { const found = ${foundIn}; return ${JSON.stringify([true, false])}.map(sure => ${JSON.stringify(things)}.map(thing => { const box = found(document, thing, sure)?.getBoundingClientRect(); return box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null; })); })()`));
-        const one = stood[0][0] ?? stood[1][0], now = about.ring ? ringNow(about.ring, about.things && /** @type {Ringed[]} */ (things), (thing, sure) => stood[sure ? 0 : 1][things.indexOf(thing)]) : one && { x: one.x - 6, y: one.y - 6, w: one.w + 12, h: one.h + 12 };
+        const things = about.things?.filter(thing => !thing.note) ?? (about.el !== undefined ? [about] : []), stood = /** @type {Array<Box | null>} */ (await page.run(`(() => { const found = ${foundIn}; return ${JSON.stringify(things)}.map(thing => { const box = found(document, thing, true)?.getBoundingClientRect(); return box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null; }); })()`));
+        const one = stood[0], now = about.ring ? ringNow(about.ring, about.things && /** @type {Ringed[]} */ (things), (thing, sure) => sure ? stood[things.indexOf(thing)] : null) : one && { x: one.x - 6, y: one.y - 6, w: one.w + 12, h: one.h + 12 };
         lost = !now;
         const { x, y, w, h } = now ?? about.ring ?? { x: 0, y: 0, w: size.w, h: size.h }, left = Math.max(0, x - ROOM), top = Math.max(0, y - ROOM);
         await page.run(`(() => { const ring = document.createElement("div"); ring.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;border:2px solid #e4572e;border-radius:10px;left:${x}px;top:${y}px;width:${w}px;height:${h}px"; document.documentElement.append(ring); })()`);

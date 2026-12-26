@@ -6,7 +6,8 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writ
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { INDEX, SIDE, isBoard, nameOf, numbers, readIndex, safePath, writeIndex } from "../board/format.mjs";
 import { previewSize } from "../board/page.mjs";
-import { finder, merge } from "../board/merge.mjs";
+import { follower } from "../board/follow.mjs";
+import { merge } from "../board/merge.mjs";
 import { hash, parsed, readText, writeWhole } from "./files.mjs";
 import { Hand } from "./hand.mjs";
 
@@ -241,12 +242,14 @@ export class Folder {
       return thread;
     });
   }
-  /** What was pointed at, by its ids of now: followed from the board as it was when this was said, where that is kept. Several may say the same words. @param {Thread} thread @returns {Promise<Thread>} */
+  /** What was pointed at, by its ids of now: followed from the board as it was when this was said, where that is kept. `changed`: some of it says something else since, or is gone. @param {Thread} thread @returns {Promise<{ thread: Thread, changed: boolean }>} */
   async since(thread) {
-    const { file, version, hash: then } = thread, was = file && version ? (await this.version(version).catch(() => null))?.texts[file]?.text : undefined, now = file ? await readText(this.at(file)) : null;
-    if (was === undefined || now === null || hash(was) !== then) return thread;
-    const go = finder(was, now), follow = (/** @type {any} */ one) => { const to = one.el && !one.el.includes("#") ? go(one.el) : null; return to === null ? one : { ...one, el: to, quote: undefined }; };
-    return { ...follow(thread), ...thread.things ? { things: thread.things.map(follow) } : {} };
+    const { file, version, hash: then } = thread, now = file ? await readText(this.at(file)) : null;
+    if (now === null) return { thread, changed: false };
+    const kept = hash(now) === then ? now : version ? (await this.version(version).catch(() => null))?.texts[file ?? ""]?.text : undefined, go = kept !== undefined && hash(kept) === then ? follower(kept, now) : null; let changed = false;
+    // How it stood is not known any more: its words are left to go by, and what has none cannot be found.
+    const follow = (/** @type {any} */ one) => { if (!one.el || one.el.includes("#") || !go && one.quote) return one; const to = go?.(one.el) ?? null; if (!to || to.changed) changed = true; return { ...one, el: to?.id ?? "", quote: undefined, nth: undefined }; };
+    return { thread: { ...follow(thread), ...thread.things ? { things: thread.things.map(follow) } : {} }, changed };
   }
   /** @param {number} id @param {(thread: Thread, all: { threads: Thread[] }) => void} work */
   onThread(id, work) { return this.changeComments(all => { const thread = all.threads.find(item => item.id === id); if (!thread) throw new CanvasError(`没有第 ${id} 条`, "GONE"); work(thread, all); return thread; }); }

@@ -210,22 +210,22 @@ function thingAt({ file }, thing, sure) {
   if (thing.note) return S.index.notes[thing.note] ? areaOf(thing.note) : null;
   const el = file ? found({ ...thing, file }, sure) : null; return el && file ? boxOf(file, el) : null;
 }
-/** Where a ring that was drawn round something is now. @param {Drawn} thread @returns {Area | null} */
+/** Where a ring that was drawn round something is now. `guess`: nothing there says what was ringed any more. @param {Drawn} thread @returns {Area & { guess?: boolean } | null} */
 export function ringAt(thread) {
   const board = thread.file ? S.index.boards[thread.file] : { x: 0, y: 0 };
   if (!thread.ring || !board || !thread.file && thread.page && thread.page !== pageId()) return null;
   // A board and a note are counted from their corner, however high the note is drawn.
-  const now = ringNow(thread.ring, thread.things, (thing, sure) => { const at = stands(S.index, thing) ?? thingAt(thread, thing, sure); return at && { x: at.x - board.x, y: at.y - board.y }; }) ?? thread.ring;
-  return { ...now, x: now.x + board.x, y: now.y + board.y };
+  let guess = false; const now = ringNow(thread.ring, thread.things, (thing, sure) => { guess = !sure; const at = stands(S.index, thing) ?? thingAt(thread, thing, sure); return at && { x: at.x - board.x, y: at.y - board.y }; }) ?? thread.ring;
+  return { ...now, x: now.x + board.x, y: now.y + board.y, guess };
 }
-/** And what of it is still there. @param {Drawn} thread @returns {{ area: Area, things: Area[] } | null} */
+/** And what of it is still there. @param {Drawn} thread @returns {{ area: Area & { guess?: boolean }, things: Area[] } | null} */
 export function ringOf(thread) { const area = ringAt(thread); return area && { area, things: (thread.things ?? []).flatMap(thing => thingAt(thread, thing) ?? []) }; }
-/** The ring that is spoken of now. @type {null | (() => { area: Area, things: Area[] } | null)} */ let ringed = null;
+/** The ring that is spoken of now. @type {null | (() => { area: Area & { guess?: boolean }, things: Area[] } | null)} */ let ringed = null;
 export function setRing(/** @type {typeof ringed} */ next) { ringed = next; soon(); }
 function drawRing() {
   rings.textContent = "";
   const now = ringed?.();
-  if (now) rings.append(...now.things.map(area => frameOf(area, ".in-ring")), frameOf(now.area, ".ring"));
+  if (now) rings.append(...now.things.map(area => frameOf(area, ".in-ring")), frameOf(now.area, now.area.guess ? ".ring.guess" : ".ring"));
 }
 /** What was found, as long as the board is as it was: it is asked for again with every step of the wall. @type {WeakMap<Document, Map<string, { text?: string, el: HTMLElement }>>} */ const known = new WeakMap();
 /** @param {{ file: string | null, el?: string, tag?: string, quote?: string, nth?: number }} thread */
