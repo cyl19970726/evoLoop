@@ -92,6 +92,10 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const open = place !== "cancelled" && !closed;
   const toUse = place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf);
   const toAccept = place === "waiting_you" && phase === "awaiting_acceptance" && !byAsk && task.reader?.kind !== "opinion";
+  // A Run nothing was heard from may still be going: under way here as on the work board. Its turn in a line having come is not a Run yet.
+  const atWork = open && (phase === "running" || phase === "unknown" || facts.hasTurn || facts.ownSessionHasIt);
+  // Nothing here sees what somebody outside does once they have taken it: not said, rather than that nobody is at it.
+  const outside = open && task.assignment?.targetKind === "external" && task.assignment.state === "accepted";
   const checkedBy = task.delivery?.observationActorId, checker = checkedBy ? lookup.name(checkedBy) : null;
   return {
     id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,
@@ -102,7 +106,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     sessionId: !open ? null : task.sessionLine?.sessionId ??
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
     lastSessionId: task.assignment?.targetKind === "owned" ? task.assignment.targetId : null,
-    working: open && (phase === "running" || task.sessionLine?.state === "starting" || facts.hasTurn || facts.ownSessionHasIt),
+    ...atWork || !outside ? { working: atWork } : {},
     checkedBy: checkedBy && facts.checkedAt ? { id: checkedBy, name: checker === checkedBy ? null : checker, at: facts.checkedAt } : null,
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
     dependsOn: task.dependencies.map(dependency => dependency.taskId),

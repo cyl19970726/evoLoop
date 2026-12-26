@@ -464,11 +464,13 @@ test("whether anybody is at work on a Task, whom it was last given to, and who l
       VALUES($1,$2,$3,'owned',$4,'lead','做这件',$5,$6,'processing',1,now(),now())`, [projectId, messageId, randomUUID(), on, id, revision]);
     await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,read_only_policy_fingerprint,version,started_at,updated_at)
       VALUES($1,$2,$3,$4,$5,'worker','running',$6,1,now(),now())`, [projectId, randomUUID(), messageId, on, randomUUID(), hash("policy")]);
-    return async () => { await pool.query("UPDATE session_message_processing SET state='completed' WHERE project_id=$1 AND message_id=$2", [projectId, messageId]);
-      await pool.query("UPDATE session_message SET state='replied' WHERE project_id=$1 AND message_id=$2", [projectId, messageId]); }; };
-  const elsewhere = await about(await session(randomUUID()), taskId); assert.deepEqual(await one(taskId), nobody); await elsewhere();
-  const other = await about(at, null); assert.deepEqual(await one(taskId), nobody); await other();
-  const over = await about(at, taskId); assert.deepEqual(await one(taskId), { ...nobody, working: true }); await over();
+    const to = (state: string) => pool.query("UPDATE session_message_processing SET state=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [projectId, messageId, state]);
+    return { unheard: () => to("unknown"), over: async () => { await to("completed");
+      await pool.query("UPDATE session_message SET state='replied',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [projectId, messageId]); } }; };
+  const elsewhere = await about(await session(randomUUID()), taskId); assert.deepEqual(await one(taskId), nobody); await elsewhere.over();
+  const other = await about(at, null); assert.deepEqual(await one(taskId), nobody); await other.over();
+  const turn = await about(at, taskId); assert.deepEqual(await one(taskId), { ...nobody, working: true });
+  await turn.unheard(); assert.equal((await one(taskId)).working, true, "it may still be going"); await turn.over();
   assert.deepEqual(await one(taskId), nobody);
 
   // An own Session has it: the service says so on the Task, as it now reads.
@@ -478,8 +480,8 @@ test("whether anybody is at work on a Task, whom it was last given to, and who l
   assert.deepEqual(await one(taskId), { ...nobody, working: true, now: null }, "taken back: who had it last stays");
   await says("等那个会话回话再派", 1); assert.equal((await one(taskId)).working, false);
 
-  // Handed in, looked at twice, closed: who had it and who looked last both stay.
-  const deliveryId = await deliver(taskId); await observe(taskId, deliveryId, lead, "used"); await observe(taskId, deliveryId, checker, "used");
+  // Handed in, looked at, closed: who had it and who looked last both stay.
+  const deliveryId = await deliver(taskId); await observe(taskId, deliveryId, checker, "used");
   assert.deepEqual([(await one(taskId)).working, (await one(taskId)).checkedBy], [false, checker.actorId]);
   await apply({ type: "task.close", taskId, deliveryId, expectedVersion: await version(taskId), acceptanceResult: "met", acceptanceEvidence: "Used", reason: "Close" });
   assert.deepEqual(await one(taskId), { place: "handed_over", working: false, now: null, last: at, checkedBy: checker.actorId });

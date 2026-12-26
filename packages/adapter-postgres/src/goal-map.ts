@@ -85,7 +85,7 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
 
     const turns = new Set((await query(`SELECT DISTINCT m.context_task_id::text AS task_id,p.session_id::text AS session_id
       FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
-      WHERE p.project_id=$1 AND p.state IN ('dispatching','running') AND m.context_task_id IS NOT NULL`, [projectId]))
+      WHERE p.project_id=$1 AND p.state IN ('dispatching','running','unknown') AND m.context_task_id IS NOT NULL`, [projectId]))
       .map(row => `${row.task_id} ${row.session_id}`));
 
     const tasks = rows.map((row, index): GoalMapTaskFacts => {

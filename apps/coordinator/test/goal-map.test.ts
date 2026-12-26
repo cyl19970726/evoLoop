@@ -143,15 +143,23 @@ test("whether anybody is at work on it: a Run, a Turn of the Session it is given
   assert.equal(doing("ready", { assignment: assigned("accepted") }, { hasTurn: true }).working, true);
   assert.equal(doing("ready", {}, { ownSessionHasIt: true }).working, true);
   assert.equal(doing("rework", {}, { ownSessionHasIt: true }).working, true);
-  assert.equal(doing("ready", { sessionLine: { sessionId: "s1", state: "starting" } }).working, true, "its turn in the line has come");
+  assert.equal(doing("unknown").working, true, "a Run nothing was heard from may still be going, as on the work board");
 });
 
 test("started, and nobody is at work on it: the place stays, and the Task says so", () => {
   for (const [what, seen] of Object.entries({
     "stopped, or never run": doing("ready", { assignment: assigned("accepted") }), "not taken yet": doing("awaiting_assignment", { assignment: assigned("assigned") }),
     "given to nobody": doing("unassigned"), "its Run is over and nothing was handed in": doing("awaiting_delivery", { assignment: assigned("accepted") }),
-    "waits in a line": doing("ready", { sessionLine: { sessionId: "s1", state: "queued" } }) })) assert.deepEqual([seen.place, seen.working], ["doing", false], what);
+    "waits in a line": doing("ready", { sessionLine: { sessionId: "s1", state: "queued" } }),
+    "its turn in the line has come, and nothing runs yet": doing("ready", { sessionLine: { sessionId: "s1", state: "starting" } }) })) assert.deepEqual([seen.place, seen.working], ["doing", false], what);
   assert.equal(doing("closed", { taskState: "done" }, { hasTurn: true, ownSessionHasIt: true }).working, false);
+});
+
+test("somebody outside has taken it: whether they are at it is not known here, so nothing is said", () => {
+  const outside = (state: string, rest: Partial<GoalMapTaskFacts> = {}) => doing("ready", { assignment: assigned(state, { targetKind: "external", targetId: "elsewhere" }) }, rest);
+  assert.equal("working" in JSON.parse(JSON.stringify(outside("accepted"))), false);
+  assert.deepEqual([outside("assigned").working, outside("released").working, outside("accepted", { ownSessionHasIt: true }).working], [false, false, true]);
+  const over = doing("closed", { taskState: "done", assignment: assigned("accepted", { targetKind: "external", targetId: "elsewhere" }) }); assert.equal(over.working, false);
 });
 
 test("the Session it was last given to stays when the Task is over or was taken back; one never given to a Session has none", () => {
