@@ -106,6 +106,13 @@ test("every submission gets a new operation ID, and a receipt that cannot be sav
   command = render(undefined);
   assert.equal(sent.length, 0, "the command is not sent without a saved receipt");
   assert.match(command.outcome!.message, /不能保存恢复回执/);
+  // The same while what a receipt needs cannot be fetched (app/recoveryIntent.ts): the form keeps what was typed and can send again.
+  const broken = hookRunner(() => useCommand(contextWith(log, { onAttempt: () => Promise.reject(new Error("the file is gone")) })));
+  let refused = broken(undefined);
+  assert.equal(await refused.submit(build), false);
+  refused = broken(undefined);
+  assert.deepEqual([sent.length, refused.busy, refused.unconfirmed], [0, false, false]);
+  assert.match(refused.outcome!.message, /不能保存恢复回执/);
   saveReceipt = true;
   await command.submit(build);
   command = render(undefined);

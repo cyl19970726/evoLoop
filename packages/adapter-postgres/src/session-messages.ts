@@ -211,8 +211,10 @@ export class PgSessionMessages implements SessionMessageTransaction {
           -- A message that cannot be delivered yet however long it waits does not hold the line behind it: it stays queued (and visible, with its
           -- reason) and is looked at again each pass. Three reasons: its sender's grant is missing; its acceptance arrangement waits for the publication
           -- it names (PUBLICATION_PENDING:); its acceptance arrangement is blocked (ACCEPTANCE_RELAY_BLOCKED:, defect 0fd4a99b).
+          -- Likewise words whose picture or file is gone, or whose picture the engine does not take: they wait for their sender to withdraw them.
           AND (older.blocked_reason IS NULL OR (older.blocked_reason NOT LIKE 'MESSAGE_GRANT_MISSING:%'
             AND older.blocked_reason NOT LIKE 'PUBLICATION_PENDING:%' AND older.blocked_reason NOT LIKE 'ACCEPTANCE_RELAY_BLOCKED:%'
+            AND older.blocked_reason NOT LIKE 'MEDIA_NOT_STORED:%' AND older.blocked_reason NOT LIKE 'IMAGE_INPUT_UNSUPPORTED:%'
             -- An assignment notice is sent by the system for the assigner: when the assigner's execution grant or message budget
             -- stops it, it must not hold back what the customer says after it.
             AND NOT ((older.blocked_reason LIKE 'EXECUTION_PROFILE_NOT_ALLOWED:%' OR older.blocked_reason LIKE 'MESSAGE_BUDGET_EXHAUSTED:%')
