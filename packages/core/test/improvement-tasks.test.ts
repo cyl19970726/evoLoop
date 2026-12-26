@@ -1,0 +1,145 @@
+// 改进任务: what its text says, what it still lacks, and who has to agree to it. Pure rules, no store.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { contentWithAcceptance } from "../src/live-use.js";
+import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
+
+const body = (more: Record<string, string | null> = {}) => Object.entries({
+  出自哪件真事: "上周三夜班的一次交接。", 什么毛病: "同一个问题被问了两遍。",
+  改哪一样: "哪一类：做法\n改到谁：night-a、night-b\n要先问的：没有\n\n原来：交接只写做到哪。改成：交接先写已经问过什么。",
+  哪天装: "2027-02-03", 以前的数: "一周里重复问了 7 次", 谁提的: "谁：retro\n原话在哪：12 月 20 日的复盘记录第 3 条", ...more,
+}).filter(([, text]) => text !== null).map(([title, text]) => `## ${title}\n\n${text}\n`).join("\n");
+const what = (kind: string, who = "night-a", asks = "没有", rest = "") => ({ 改哪一样: `哪一类：${kind}\n改到谁：${who}\n要先问的：${asks}\n${rest}` });
+const plan = { dueAt: "2027-02-10T10:00:00Z" };
+const gaps = (more: Record<string, string | null> = {}, agreed: { dueAt: string } | null = plan) => improvementGaps(readImprovement(body(more)), agreed);
+
+test("a text with every part has no gap; an empty one names all of them at once", () => {
+  assert.deepEqual(gaps(), []);
+  assert.deepEqual(improvementGaps(readImprovement(""), null), ["出自哪件真事", "什么毛病", "改哪一样（哪一类）", "改哪一样（改到谁）", "改哪一样（要先问的）", "哪天装", "以前的数", "看哪个数、哪天看、谁看（liveUsePlan）"]);
+});
+
+test("a gap names only the part that is missing, empty or cannot be read", () => {
+  assert.deepEqual(gaps({ 什么毛病: null }), ["什么毛病"]);
+  assert.deepEqual(gaps({ 什么毛病: "  \n" }), ["什么毛病"]);
+  assert.deepEqual(gaps({ 以前的数: "待定" }), ["以前的数"]);
+  assert.deepEqual(gaps(what("心情")), ["改哪一样（哪一类）"]);
+  assert.deepEqual(gaps(what("做法", "")), ["改哪一样（改到谁）"]);
+  assert.deepEqual(gaps(what("做法", "night-a", "")), ["改哪一样（要先问的）"]);
+  assert.deepEqual(gaps({ 谁提的: null }), [], "who raised it decides who agrees, it holds nothing back");
+  assert.deepEqual(gaps({}, null), ["看哪个数、哪天看、谁看（liveUsePlan）"]);
+});
+
+test("the day is a real day written as a date alone, and it is looked at on a later one", () => {
+  for (const day of ["下周三", "2027-02-30", "2027-2-3", "2027-02-03 上午", "大概 2027-02-03"]) assert.deepEqual(gaps({ 哪天装: day }), ["哪天装（只写日期，比如 2027-01-31）"], day);
+  assert.equal(readImprovement(body({ 哪天装: "2027-02-03\n\n等前一件看完。" })).installBy, "2027-02-03", "what stands under the date is the author's own");
+  const early = ["哪天看（liveUsePlan 的日子要在哪天装以后）"];
+  assert.deepEqual(gaps({}, { dueAt: "2027-02-01T10:00:00Z" }), early);
+  assert.deepEqual(gaps({}, { dueAt: "2027-02-03T15:59:59Z" }), early, "still the same day in Beijing");
+  assert.deepEqual(gaps({}, { dueAt: "2027-02-03T16:00:00Z" }), [], "the next day in Beijing");
+});
+
+test("a part written twice is not guessed at", () => {
+  const twice = `${body()}\n## 哪天装\n\n2027-03-01\n`;
+  assert.deepEqual(improvementGaps(readImprovement(twice), plan), ["哪天装（写了两遍，留一个）"]);
+  assert.deepEqual(gaps(what("做法", "night-a", "没有", "改到谁：leader")), ["改哪一样（改到谁，写了两遍，留一个）"]);
+});
+
+test("only the author's own headings are read: not an example in a code block, not the acceptance table the service adds", () => {
+  const example = "```\n## 哪天装\n\n2020-01-01\n```\n";
+  assert.equal(readImprovement(`${example}\n${body()}`).installBy, "2027-02-03");
+  const withTable = contentWithAcceptance(body(), [{ how: "打开", expect: "看到" }], "没人看");
+  assert.deepEqual(improvementGaps(readImprovement(withTable), plan), []);
+  assert.equal(agreedText(withTable), agreedText(body()));
+});
+
+test("marks, colons and separators people really type are read the same", () => {
+  const typed = readImprovement(body({ 改哪一样: "- **哪一类**: 检查\n- 改到谁：night-a，night-b, door\n- 要先问的：无。" }).replace("## 哪天装", "### 哪天装 ").replaceAll("\n", "\r\n"));
+  assert.deepEqual(improvementGaps(typed, plan), []);
+  assert.deepEqual([typed.kind, typed.members, typed.asks], ["检查", ["night-a", "night-b", "door"], []]);
+});
+
+test("the numbers before may say how they are counted: that line is neither a gap nor asked for", () => {
+  assert.deepEqual(gaps({ 以前的数: "一周里重复问了 7 次\n数法：重复提问，只算夜班" }), []);
+  assert.deepEqual(gaps({ 以前的数: "数法：重复提问，只算夜班\n\n一周里重复问了 7 次" }), []);
+});
+
+test("money needs the line that says how it was worked out; 说不准 about money counts as money", () => {
+  const missing = ["改哪一样（花钱，要写怎么推出来的）"];
+  for (const asks of ["花钱", "花钱（说不准）", "花钱说不准"]) {
+    assert.deepEqual(gaps(what("做法", "night-a", asks)), missing, asks);
+    assert.deepEqual(gaps(what("做法", "night-a", asks, "怎么推出来的：照上个月的用量，每天约两次。")), [], asks);
+  }
+  assert.deepEqual(gaps(what("做法", "night-a", "花钱", "怎么推出来的：待定")), missing);
+});
+
+const seats: Seat[] = [{ name: "leader", kind: "lead" }, { name: "retro", kind: "cognition" }, { name: "night-a", kind: "other" }, { name: "night-b", kind: "other" }, { name: "odd", kind: null }];
+const facts = { seats, leaderNames: ["leader", "leader-actor"] };
+const agrees = (more: Record<string, string | null> = {}, who = facts) => whoAgrees(readImprovement(body(more)), who);
+const by = (...args: Parameters<typeof agrees>) => agrees(...args).by;
+
+test("a way of working, a check or a tool is the Leader's to agree to; a rule, people or a new ability is the user's", () => {
+  for (const kind of ["做法", "检查", "工具"]) assert.equal(by(what(kind)), "leader", kind);
+  for (const kind of ["规矩", "人手", "本事", "心情", ""]) assert.equal(by(what(kind)), "user", kind);
+});
+
+test("of the six only money stays with the Leader; two of them together go by the one that has to be asked", () => {
+  for (const asks of ["花钱", "花钱（说不准）"]) assert.equal(by(what("做法", "night-a", asks, "怎么推出来的：照上个月的用量。")), "leader", asks);
+  for (const asks of ["退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查", "新页面（说不准）", "花钱、新页面", "说不准", "别的", "没有、新页面", ""])
+    assert.equal(by(what("做法", "night-a", asks, "怎么推出来的：照上个月的用量。")), "user", asks);
+});
+
+test("one on the Leader, on the retrospective, on everyone or on a name the team file does not have goes to the user", () => {
+  for (const who of ["leader", "night-a、leader", "retro", "所有人", "所有人、night-a", "nobody", "odd", "Night-A", ""]) assert.equal(by(what("做法", who)), "user", who);
+});
+
+test("one for many is judged by the list: every name written out, and the Leader and the retrospective not among them, it stays the Leader's", () => {
+  const crowd: Seat[] = Array.from({ length: 30 }, (_, i) => ({ name: `desk-${i}`, kind: "other" })), names = crowd.map(seat => seat.name);
+  const many = { seats: [...seats, ...crowd], leaderNames: facts.leaderNames };
+  assert.equal(by(what("做法", names.join("、")), many), "leader");
+  for (const extra of ["leader", "retro", "所有人"]) assert.equal(by(what("做法", [...names, extra].join("、")), many), "user", extra);
+});
+
+test("nobody agrees to their own: it goes by who raised it, never by who wrote it down", () => {
+  assert.equal(by(), "leader");
+  for (const raised of [null, "", "谁：retro", "原话在哪：记录第 3 条", "retro 提的", "谁：待定\n原话在哪：记录第 3 条"]) assert.equal(by({ 谁提的: raised }), "user", String(raised));
+  for (const who of ["leader", "leader-actor", "Leader", "统筹", "统筹（leader）"]) assert.equal(by({ 谁提的: `谁：${who}\n原话在哪：记录第 3 条` }), "user", who);
+  assert.equal(by({}, { seats, leaderNames: [] }), "user", "who the Leader is, is not known");
+});
+
+test("the answer says why in words the user reads, and never calls it a 单子", () => {
+  assert.equal(agrees(what("做法", "leader")).why, "改到统筹自己头上");
+  assert.equal(agrees(what("做法", "night-a", "新页面")).why, "碰到要先问你的：新页面");
+  assert.equal(agrees({ 谁提的: null }).why, "没写全是谁提的、原话在哪");
+  for (const more of [{}, what("规矩"), what("做法", "nobody"), what("做法", "所有人"), what("做法", "odd"), { 谁提的: "谁：统筹\n原话在哪：记录" }] as Record<string, string | null>[]) assert.doesNotMatch(agrees(more).why, /单子/);
+});
+
+test("what was agreed to is the whole text but the date it goes in, and nothing can be slipped in under that heading", () => {
+  const agreed = agreedText(body());
+  assert.equal(agreedText(body({ 哪天装: "2027-02-05" })), agreed, "another day is no other change");
+  assert.notEqual(agreedText(body({ 哪天装: "2027-02-05\n\n顺便把日班也改了。" })), agreed);
+  for (const more of [what("检查"), { 谁提的: null }, { 以前的数: "8 次" }] as Record<string, string | null>[]) assert.notEqual(agreedText(body(more)), agreed);
+  assert.notEqual(agreedText(`${body()}\n\n还有一句。`), agreed);
+  assert.equal(agreedText(`${body()}\n\n`), agreed, "blank lines at the end say nothing");
+  assert.notEqual(agreedText(body({ 哪天装: "2027-02-03\n### 改哪一样\n哪一类：规矩" })), agreed);
+});
+
+test("a Role is the Leader's by its template or because the project's notices go to it; one with neither template nor class is not known", () => {
+  assert.equal(seatKind({ templateKey: "lead" }), "lead");
+  assert.equal(seatKind({ templateKey: null, roleClass: "business", takesNotices: true }), "lead");
+  assert.equal(seatKind({ templateKey: "cognition" }), "cognition");
+  assert.equal(seatKind({ templateKey: "product" }), "other");
+  assert.equal(seatKind({ templateKey: null, roleClass: "business" }), "other");
+  assert.equal(seatKind({ templateKey: null, roleClass: "system" }), null);
+  assert.equal(seatKind({}), null);
+});
+
+test("the method's own example can be copied as it is, and its page names every kind and everything that is asked first", () => {
+  const page = readFileSync(new URL("../../../.agents/skills/method-improve-one-thing/SKILL.md", import.meta.url), "utf8");
+  const example = /```markdown\n([\s\S]*?)\n```/.exec(page)![1]!;
+  assert.deepEqual(improvementGaps(readImprovement(example), plan), []);
+  assert.equal(whoAgrees(readImprovement(example), facts).by, "leader");
+  for (const kind of ["做法", "检查", "工具", "规矩", "本事", "人手"]) assert.ok(page.includes(kind) && readImprovement(body(what(kind))).kind === kind, kind);
+  for (const ask of ["花钱", "退不回去", "第一次对外发", "新页面", "新的组和岗位", "改规矩或放宽检查"])
+    assert.ok(page.includes(ask) && readImprovement(body(what("做法", "night-a", ask))).asks?.[0] === ask, ask);
+});
