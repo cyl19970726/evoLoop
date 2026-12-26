@@ -380,3 +380,144 @@ test("open Sessions are looked at before ended ones", async () => {
   await ordered.followPullRequests();
   assert.deepEqual(order.slice().sort(), [300, 301, 302, 303]);
 });
+
+// ---- pull requests nobody pressed the button for ----
+
+/** The words now waiting reach the Session, `work` is done, and the Turn is over; `meanwhile` happens while it still runs. */
+async function turnOver(sessionId: string, work: () => void = () => {}, meanwhile: () => Promise<void> = async () => {}) {
+  await seats.deliverHeld(projectId);
+  const id = (await pool.query("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, sessionId])).rows[0].message_id;
+  work();
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
+    native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','running',$6,$7,1,clock_timestamp(),clock_timestamp())`,
+    [projectId, randomUUID(), id, sessionId, randomUUID(), `turn-${id}`, "a".repeat(64)]);
+  await meanwhile();
+  await pool.query("UPDATE session_message_processing SET state='completed',version=version+1,updated_at=clock_timestamp() WHERE project_id=$1 AND message_id=$2", [projectId, id]);
+  await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND message_id=$2", [projectId, id]);
+}
+async function saidAndDone(view: { sessionId: string; seatId: string }, work?: () => void, meanwhile?: () => Promise<void>) {
+  await seats.send(owner, projectId, view.seatId, { operationId: randomUUID(), messageId: randomUUID(), content: "开个 PR", whenBusy: "queue" });
+  await turnOver(view.sessionId, work, meanwhile);
+}
+const listed = (branch: string) => (existsSync(join(stand, "gh", "calls.log")) ? readFileSync(join(stand, "gh", "calls.log"), "utf8") : "")
+  .split("\n").filter(line => line.includes(`"--head=${branch}"`)).length;
+const push = (tree: string, branch: string) => { git(tree, "commit", "--allow-empty", "-m", "改好了"); git(tree, "push", "origin", branch); };
+const opens = (tree: string, branch: string) => Number(ghSays(tree, "pr", "create", "--head", branch, "--base", "main", "--title", "改好了").split("/").pop());
+const problemOf = (id: string, problem: string | null) => pool.query("UPDATE own_session SET problem=$3,version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, id, problem]);
+const down = (yes: boolean) => yes ? writeFileSync(join(stand, "switch", "gh"), "down") : rmSync(join(stand, "switch", "gh"), { force: true });
+
+test("a pull request opened in the conversation is found after the Turn, followed, and so is the next one once it was merged", async () => {
+  const { view, tree } = await started("在对话里开 PR"), branch = view.branch!;
+  await onlyThese([]);
+  const own = another({}), look = async () => { later(PR_SCAN); await own.followPullRequests(); };
+  await look();
+  assert.equal(listed(branch), 0, "no Turn yet: nothing can have been opened");
+  await saidAndDone(view);
+  await look(); await look();
+  assert.deepEqual([listed(branch), await pullRequestOf(view.id)], [1, null], "asked once after a Turn");
+  // A fork may have a branch by that name.
+  const forks = join(directory, "fork-gh"), path = process.env.PATH;
+  mkdirSync(forks, { recursive: true });
+  writeFileSync(join(forks, "gh"), `#!/bin/sh\necho '[{"number":900,"url":"https://example.invalid/fork/pull/900","state":"OPEN","isCrossRepository":true}]'\n`, { mode: 0o755 });
+  process.env.PATH = `${forks}:${path}`;
+  try { await saidAndDone(view); await look(); } finally { process.env.PATH = path; }
+  assert.equal(await pullRequestOf(view.id), null, "somebody else's");
+
+  push(tree, branch); const first = opens(tree, branch);
+  await problemOf(view.id, "没建成 PR：推送没成功，GitHub 上还没有这条分支。");
+  await saidAndDone(view);
+  await look();
+  assert.deepEqual(await pullRequestOf(view.id), { number: first, url: standUrl(first), state: "open" });
+  assert.equal((await row(view.id)).problem, null, "no longer true");
+  standPr("merged", first);
+  later(MINUTE + 1); await look();
+  assert.equal((await pullRequestOf(view.id))?.state, "merged");
+  push(tree, branch); const second = opens(tree, branch);
+  await problemOf(view.id, "别的问题。");
+  await saidAndDone(view);
+  await look();
+  assert.deepEqual(await pullRequestOf(view.id), { number: second, url: standUrl(second), state: "open" });
+  assert.equal((await row(view.id)).problem, "别的问题。", "says nothing of a pull request: it stays");
+  const calls = listed(branch); await saidAndDone(view); await look();
+  assert.equal(listed(branch), calls, "an open one is followed by its address");
+});
+
+test("while GitHub does not answer nothing is said to be missing, and it is asked again, later and later, until it does", async () => {
+  const { view, tree } = await started("查不到"), branch = view.branch!;
+  await onlyThese([]);
+  const own = another({}), look = async (ms = PR_SCAN) => { later(ms); await own.followPullRequests(); };
+  const press = async (work: () => void) => {
+    await own.pullRequest(owner, projectId, view.id, randomUUID());
+    await turnOver(view.sessionId, work);
+    await own.kick(projectId, view.id);
+  };
+  const origin = git(repository, "remote", "get-url", "origin"), away = (yes: boolean) => git(repository, "remote", "set-url", "origin", yes ? join(directory, "nowhere.git") : origin);
+  const said = async () => (await row(view.id)).problem;
+  let number = 0;
+  try {
+    await press(() => { push(tree, branch); number = opens(tree, branch); down(true); });
+    assert.equal(await said(), "还不知道 PR 建没建：查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。会再查。");
+    const calls = listed(branch);
+    await look(); await look(4 * MINUTE);
+    assert.equal(listed(branch), calls + 1, "not asked again at every look");
+    await look(2 * MINUTE); await look(6 * MINUTE);
+    assert.equal(listed(branch), calls + 2, "and not as soon the next time");
+    assert.match((await said())!, /^还不知道 PR 建没建/);
+    down(false); await look(5 * MINUTE);
+    assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, null]);
+    // The same for one that is open: whether it was brought up to date.
+    await press(() => { push(tree, branch); away(true); });
+    assert.equal(await said(), "还不知道 PR 更新没有：连不上 GitHub。会再查。");
+    away(false); await look();
+    assert.equal(await said(), null);
+    await press(() => { git(tree, "commit", "--allow-empty", "-m", "没推"); away(true); });
+    away(false); await look();
+    assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版。", "now it is known");
+  } finally { away(false); down(false); }
+});
+
+test("one that is there with something left out of it is not said to be whole, until a later Turn has put that in too", async () => {
+  const { view, tree } = await started("落下一个文件"), branch = view.branch!;
+  await onlyThese([]);
+  const own = another({}), look = async () => { later(PR_SCAN); await own.followPullRequests(); }, said = async () => (await row(view.id)).problem;
+  let number = 0;
+  await own.pullRequest(owner, projectId, view.id, randomUUID());
+  await turnOver(view.sessionId, () => { push(tree, branch); number = opens(tree, branch); writeFileSync(join(tree, "left.txt"), "落下的\n"); });
+  await own.kick(projectId, view.id);
+  assert.equal(await said(), "没建成 PR：还有没提交的改动。");
+  await look();
+  assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, "PR 没更新成：还有没提交的改动。"], "it is there, and that file is not in it");
+  await look(); assert.equal(await said(), "PR 没更新成：还有没提交的改动。");
+  await saidAndDone(view, () => { git(tree, "add", "-A"); push(tree, branch); });
+  await look(); assert.equal(await said(), null, "nobody pressed again");
+  // What was said of the one before is not said of the next.
+  standPr("merged", number); later(MINUTE + 1); await look();
+  await problemOf(view.id, "推上去了，但 PR 可能已经关了或者合了。");
+  await saidAndDone(view, () => { push(tree, branch); number = opens(tree, branch); });
+  await look();
+  assert.deepEqual([(await pullRequestOf(view.id))?.number, await said()], [number, null]);
+});
+
+test("what was changed after the press is no part of whether the press got there, and nothing is looked into while a Turn is under way", async () => {
+  const { view, tree } = await started("接着改"), branch = view.branch!;
+  await onlyThese([]);
+  const own = another({}), look = async (ms = PR_SCAN) => { later(ms); await own.followPullRequests(); }, said = async () => (await row(view.id)).problem;
+  const origin = git(repository, "remote", "get-url", "origin"), away = (yes: boolean) => git(repository, "remote", "set-url", "origin", yes ? join(directory, "nowhere.git") : origin);
+  const press = async (work: () => void) => { await own.pullRequest(owner, projectId, view.id, randomUUID()); await turnOver(view.sessionId, work); await own.kick(projectId, view.id); };
+  const waits = "还不知道 PR 更新没有：连不上 GitHub。会再查。";
+  try {
+    await press(() => { push(tree, branch); opens(tree, branch); });
+    assert.equal(await said(), null);
+    await press(() => { push(tree, branch); away(true); });
+    assert.equal(await said(), waits);
+    away(false);
+    // The next words are being worked on: half of it is written.
+    await saidAndDone(view, () => writeFileSync(join(tree, "next.txt"), "下一件\n"), async () => { await look(); assert.equal(await said(), waits, "a Turn is under way"); });
+    await look();
+    assert.equal(await said(), null, "it got there; the file is what came after");
+    git(tree, "add", "-A");
+    await press(() => { git(tree, "commit", "-m", "没推"); away(true); });
+    away(false); writeFileSync(join(tree, "next.txt"), "又改了\n"); await look();
+    assert.equal(await said(), "PR 没更新成：GitHub 上还是旧的一版。");
+  } finally { away(false); }
+});

@@ -19,7 +19,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { problemNow, pullRequestProblem } from "./pull-request-words.js";
+import { awaitsAnswer, leftUncommitted, ofNewOne, ofPullRequest, problemNow, pullRequestProblem } from "./pull-request-words.js";
 import { stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -127,7 +127,7 @@ export class OwnSessionService {
   /** Sessions whose work could not be saved before their worktree went: when, and at which version. */
   private readonly unkept = new Map<string, { at: number; version: number }>();
   /** Pull requests being followed, by Session: when each was last asked about, which are being asked now, which could not be. */
-  private readonly prAsked = new Map<string, { at: number; failed: boolean }>();
+  private readonly prAsked = new Map<string, { at: number; failed: number; turn?: string }>();
   /** When the lookups of the last minute began. */
   private prStarts: number[] = [];
   private readonly prAsking = new Set<string>();
@@ -191,7 +191,8 @@ export class OwnSessionService {
   async branches(principal: Principal, projectId: string, repositoryId: string, query: string): Promise<OwnSessionBranch[]> {
     const project = await this.allowed(principal, projectId);
     const repository = project.repositories.find(value => value.id === repositoryId) ?? fail("NOT_FOUND", "找不到这个仓库。");
-    return repo.branches(repository.path, query);
+    // Not the main line: what is changed there and pushed is on it, with no pull request in between.
+    return (await repo.branches(repository.path, query)).filter(value => value.name !== repository.defaultBranch);
   }
 
   // ---- reading ----
@@ -322,11 +323,14 @@ export class OwnSessionService {
       const found = (await repo.branches(repository.path, "", Number.MAX_SAFE_INTEGER)).find(value => value.name === request.branch)
         ?? fail("NOT_FOUND", "仓库里没有这条分支。");
       if (request.mode === "branch_existing") {
+        if (found.name === repository.defaultBranch) fail("DEFAULT_BRANCH", `${found.name} 是主线，不能直接接着它改。选“另开一份代码改”，就是从它开始的。`);
         if (found.checkedOutAt) fail("BRANCH_CHECKED_OUT", `这条分支已经检出在 ${found.checkedOutAt}，先在那边放开。`);
         branch = found.name;
       }
-      baseRef = await repo.branchTip(repository.path, found.name) ? `refs/heads/${found.name}` : `refs/remotes/origin/${found.name}`;
-      baseCommit = (await repo.git(repository.path, ["rev-parse", "--verify", `${baseRef}^{commit}`])).trim();
+      const tip = await repo.branchTip(repository.path, found.name) ? `refs/heads/${found.name}` : `refs/remotes/origin/${found.name}`;
+      baseCommit = (await repo.git(repository.path, ["rev-parse", "--verify", `${tip}^{commit}`])).trim();
+      // It starts from the branch as it is, and what the branch changes is what it has that the main line has not.
+      baseRef = (await repo.defaultTip(repository.path, repository.defaultBranch).catch(() => null))?.ref ?? tip;
     } else if (repository) {
       ({ ref: baseRef, commit: baseCommit } = await repo.startingPoint(repository.path, repository.defaultBranch));
     }
@@ -635,10 +639,20 @@ export class OwnSessionService {
     return this.get(principal, projectId, id);
   }
 
-  /** Nobody can commit in a working directory that is not there, and nothing could be found out afterwards. */
+  /**
+   * Nobody can commit in a working directory that is not there, and nothing could be found out afterwards. Nor is it asked of one opened on the
+   * main line before that was refused: the fixed words would have it pushed there.
+   */
   private async mayAsk(record: OwnSessionRecord): Promise<void> {
     if (record.branch && record.prepared && !await this.readable(record))
       fail("INVALID_STATE", `工作目录不在了，或者现在读不到，建不了 PR。提交过的都还在分支 ${record.branch} 上。`);
+    const main = await this.mainLine(record);
+    if (record.branch && record.branch === main) fail("INVALID_STATE", `这个会话开在主线 ${main} 上，从这里提会直接推进主线。让它另开一条分支再提 PR。`);
+  }
+
+  private async mainLine(record: OwnSessionRecord): Promise<string | undefined> {
+    return (await this.deps.configuration()).ownSessions?.projects.find(value => value.projectId === record.projectId)
+      ?.repositories.find(value => value.id === record.repository?.id)?.defaultBranch;
   }
 
   /** The fixed words, said with an ID made from the request, so a repeat says nothing twice. */
@@ -788,7 +802,7 @@ export class OwnSessionService {
       return;
     }
     if (turn === "waiting") return;
-    const facts = await repo.pullRequestFacts(record.cwd, record.branch!);
+    const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { recorded: record.pullRequest?.number ?? null });
     // Ending after it: what was found committed is what may be taken away.
     if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
@@ -811,7 +825,7 @@ export class OwnSessionService {
     this.prScannedAt = now;
     const begun: Array<Promise<void>> = [], seen = new Set<string>();
     try {
-      const due: Array<{ record: OwnSessionRecord; key: string; at: number }> = [];
+      const due: Array<{ record: OwnSessionRecord; key: string; at: number; turn?: string }> = [];
       for (const { projectId } of (await this.deps.configuration()).ownSessions?.projects ?? []) {
         if (this.stopped) break;
         const records = await this.read(projectId, store => store.following()).catch((error: unknown) => {
@@ -825,14 +839,29 @@ export class OwnSessionService {
           if (last && now - last.at < Math.max(pullRequestEvery(record, now), last.failed ? PR_RETRY_MS : 0)) continue;
           due.push({ record, key, at: last?.at ?? -Infinity });
         }
+        // One opened in the conversation, or by hand, is asked for once after each Turn; what GitHub did not answer, again later and later.
+        const unrecorded = await this.read(projectId, store => store.unrecorded()).catch((error: unknown) => {
+          console.warn(`Own Sessions without an open pull request could not be read: ${said(error)}`);
+          // When each was asked last still counts.
+          for (const key of this.prAsked.keys()) if (key.startsWith(`${projectId}\u0000`)) seen.add(key);
+          return [];
+        });
+        for (const { record, turn } of unrecorded) {
+          if (record.pullRequest?.state === "open" && !ofPullRequest(record.problem)) continue;
+          const key = `${projectId}\u0000${record.id}\u0000branch`, last = this.prAsked.get(key);
+          seen.add(key);
+          if (this.prAsking.has(key)) continue;
+          if (last?.turn === turn && (last.failed ? now - last.at < Math.min(PR_RETRY_MS * 2 ** (last.failed - 1), HOUR) : !awaitsAnswer(record.problem))) continue;
+          due.push({ record, key, at: last?.at ?? -Infinity, turn });
+        }
       }
       for (const key of this.prAsked.keys()) if (!seen.has(key) && !this.prAsking.has(key)) { this.prAsked.delete(key); this.prUnknown.delete(key); }
       due.sort((a, b) => Number(a.record.state === "ended") - Number(b.record.state === "ended") || (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
       this.prStarts = this.prStarts.filter(at => now - at < MINUTE);
-      for (const { record, key } of due) {
+      for (const { record, key, turn } of due) {
         if (this.stopped || this.prAsking.size >= PR_AT_ONCE || this.prStarts.length >= PR_PER_MINUTE) break;
         this.prStarts.push(now);
-        begun.push(this.askPullRequest(record, key, now));
+        begun.push(turn === undefined ? this.askPullRequest(record, key, now) : this.findPullRequest(record, key, now, turn));
       }
     } catch (error) { console.warn(`Own session pull requests could not be looked at: ${said(error)}`); }
     finally { this.prScanning = false; }
@@ -841,7 +870,7 @@ export class OwnSessionService {
   private async askPullRequest(record: OwnSessionRecord, key: string, now: number): Promise<void> {
     const recorded = record.pullRequest!;
     this.prAsking.add(key);
-    this.prAsked.set(key, { at: now, failed: false });
+    this.prAsked.set(key, { at: now, failed: 0 });
     try {
       let state: OwnSessionPullRequest["state"], details: repo.PullRequestDetails | null = null;
       let project: OwnSessionsProject | null = null;
@@ -857,7 +886,7 @@ export class OwnSessionService {
       }
       catch (error) {
         // Not known is not closed: the state stays as it was and the owner is shown no problem. Said once until it can be told again.
-        this.prAsked.set(key, { at: now, failed: true });
+        this.prAsked.set(key, { at: now, failed: 1 });
         if (this.stopped) return;
         if (!this.prUnknown.has(key)) console.warn(`Own session pull request #${recorded.number} could not be looked at: ${said(error)}`);
         this.prUnknown.add(key);
@@ -872,25 +901,66 @@ export class OwnSessionService {
         // Merged or closed is written once what follows from it is done: a closed one is hardly looked at afterwards, a merged one never.
         if (!done && state !== "open") return;
       }
-      if (this.stopped || state === recorded.state) return;
-      // Written when no other work on the Session is going on, over what is there now.
-      for (let busy = this.running.get(key); busy; busy = this.running.get(key)) await busy;
-      if (this.stopped) return;
-      const write = this.deps.uow.transaction(record.projectId, async tx => {
-        const current = await store(tx).get(record.id);
-        const pullRequest = current?.pullRequest;
-        if (!current || !pullRequest || pullRequest.number !== recorded.number || pullRequest.state === "merged" || pullRequest.state === state
-          || current.pullRequestMessageId) return true;
-        // The change of the row is what tells the clients (the seat's event, 209_own_session.sql). An end dialog opened before it
-        // is refused with VERSION_CONFLICT and reads the Session again.
-        return store(tx).update({ ...current, pullRequest: { ...pullRequest, state }, version: current.version + 1 });
-      }).then(written => { if (!written) this.prAsked.delete(key); }, (error: unknown) => {
-        this.prAsked.delete(key);
-        console.warn(`Own session pull request #${recorded.number} could not be written: ${said(error)}`);
-      }).finally(() => this.running.delete(key));
-      this.running.set(key, write);
-      await write;
+      if (state === recorded.state) return;
+      await this.writeFound(record, key, ({ pullRequest, problem }) =>
+        !pullRequest || pullRequest.number !== recorded.number || pullRequest.state === "merged" || pullRequest.state === state ? null
+          : { pullRequest: { ...pullRequest, state }, ...state !== "open" && ofPullRequest(problem) && !ofNewOne(problem) ? { problem: null } : {} });
     } finally { this.prAsking.delete(key); }
+  }
+  /** The open pull request of a Session's branch, however it came to be; and what is really missing where that was not known. */
+  private async findPullRequest(record: OwnSessionRecord, key: string, now: number, turn: string): Promise<void> {
+    const last = this.prAsked.get(key), waits = awaitsAnswer(record.problem), recorded = record.pullRequest?.number ?? null;
+    const askLater = () => this.prAsked.set(key, { at: now, failed: (last?.turn === turn ? last.failed : 0) + 1, turn });
+    this.prAsking.add(key);
+    this.prAsked.set(key, { at: now, failed: 0, turn });
+    try {
+      let found: OwnSessionPullRequest | null, problem = record.problem;
+      try {
+        // Nor is the main line's its own, for one opened there before that was refused.
+        if (record.branch === await this.mainLine(record)) { if (waits) askLater(); return; }
+        const open = await repo.openPullRequest(record.cwd, record.branch!, recorded, this.halt.signal);
+        found = open && open.number !== recorded ? open : null;
+        // That it is there does not say that everything is in it: what was said of it is looked into again, and not simply taken back.
+        if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
+          const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
+          if (!facts.known) {
+            if (!found) throw new Error(facts.missing!);
+            askLater();
+          }
+          problem = facts.pullRequest ? null : pullRequestProblem(facts, !!open);
+        } else if (ofPullRequest(problem)) {
+          // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
+          if (record.pullRequest?.state === "open") { askLater(); return; }
+          problem = null;
+        }
+      } catch (error) {
+        askLater();
+        if (!this.stopped && !this.prUnknown.has(key)) console.warn(`Whether an own Session's branch has a pull request could not be asked: ${said(error)}`);
+        this.prUnknown.add(key);
+        return;
+      }
+      this.prUnknown.delete(key);
+      if (!found && problem === record.problem) return;
+      await this.writeFound(record, key, current => (current.state !== "open" && current.state !== "kept") || current.problem !== record.problem
+        || current.pullRequest?.number !== record.pullRequest?.number ? null : { problem, ...found ? { pullRequest: found } : {} });
+    } finally { this.prAsking.delete(key); }
+  }
+  /** Written when no other work on the Session is going on, over what is there now; asked again soon when it could not be. */
+  private async writeFound(record: OwnSessionRecord, asked: string, change: (current: OwnSessionRecord) => Partial<OwnSessionRecord> | null): Promise<void> {
+    const key = `${record.projectId}\u0000${record.id}`;
+    for (let busy = this.running.get(key); busy; busy = this.running.get(key)) await busy;
+    if (this.stopped) return;
+    const write = this.deps.uow.transaction(record.projectId, async tx => {
+      const current = await store(tx).get(record.id), changed = current && !current.pullRequestMessageId ? change(current) : null;
+      // The change of the row is what tells the clients (the seat's event, 209_own_session.sql). An end dialog opened before it
+      // is refused with VERSION_CONFLICT and reads the Session again.
+      return !changed || store(tx).update({ ...current!, ...changed, version: current!.version + 1 });
+    }).then(written => { if (!written) this.prAsked.delete(asked); }, (error: unknown) => {
+      this.prAsked.delete(asked);
+      console.warn(`An own Session's pull request could not be written: ${said(error)}`);
+    }).finally(() => this.running.delete(key));
+    this.running.set(key, write);
+    await write;
   }
 
   /** A problem the owner should see, written once however often it recurs. */

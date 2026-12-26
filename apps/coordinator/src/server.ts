@@ -90,6 +90,7 @@ import type { CapabilityTrialService } from "./capability-trial/service.js";
 import type { Pool } from "pg";
 import { registerEvaluationRoutes, type ReadEvaluationPacket } from "./evaluation/routes.js";
 import { OrchestrationError } from "@evoloop/core/orchestration";
+import { takesNewWork } from "@evoloop/core/roles";
 import { registerOrchestrationDisabledRoutes, registerOrchestrationRoutes, registerPlanningSourcesRoute, registerWorkStatusRoute,
   type WorkStatusesReader, type OrchestrationRouteOptions,
   type PlanningSourcesReader } from "./orchestration/routes.js";
@@ -709,6 +710,7 @@ export async function buildServer(options: {
     if(!hasDecisionAuthority(principal,p.projectId,"session"))throw new DomainError("FORBIDDEN","Session preparation requires Session decision authority");
     await options.service.getProject(principal,p.projectId);
     const role=await options.service.getRole(principal,p.projectId,q.roleId);
+    const roleStands=await takesNewWork(role,{getLastStandingRevision:id=>options.service.getLastStandingRoleRevision(principal,p.projectId,id)});
     let session:RuntimeSessionRecord|null=null;
     try { session=await options.service.getRuntimeSession(principal,p.projectId,p.sessionId); }
     catch(error){ if(!(error instanceof DomainError && error.code==="NOT_FOUND"))throw error; }
@@ -755,7 +757,8 @@ export async function buildServer(options: {
       ...(config.materialCli&&!config.materialCli.exact&&config.roleActorId&&config.materialCli.actorId!==config.roleActorId?["material_cli_actor_mismatch"]:[]),
       ...(config.materialCli?.exact&&config.materialCli.writer===false?["material_cli_actor_not_writer"]:[]),
       ...(!config.skills.length?["role_skill"]:[]),
-      ...(!["trial","active"].includes(role.state)?["role_inactive"]:[]),
+      // A Session it already has goes on by what was accepted last; one more is bound only to a Role with nothing left to decide (role.bindSession).
+      ...(!roleStands||!bound&&role.state!=="trial"&&role.state!=="active"?["role_inactive"]:[]),
       ...(session&&!actualFull?["session_execution_profile_restricted"]:[]),
       ...(session&&!activationReady?[`execution_profile_${executionProfile!.activationState}`]:[]),
       ...(session&&!recoveryReady?[recoveryUnavailable||!recovery?.gate?"recovery_unavailable":
