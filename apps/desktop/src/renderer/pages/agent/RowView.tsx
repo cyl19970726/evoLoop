@@ -7,10 +7,12 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
+import { DayLine, useMinute } from "./Days";
+import { Elapsed, RunningCommand, timed } from "./Running";
 import { Withdraw } from "./Withdraw";
 import { personName } from "./words";
 import { ReleaseInCard, type Hold } from "./Release";
-import { readTime } from "../../../shared/day";
+import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
 import { FileButton, Markdown } from "./Markdown";
 import { Media } from "./Media";
@@ -33,7 +35,8 @@ function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolea
     case "answer": return <Answer sessionKey={row.sessionKey} entry={row.entry} />;
     case "group": return <Group row={row} />;
     case "step": return <StepRow row={row} />;
-    case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} />;
+    case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} day={row.day} />;
+    case "day": return <DayLine at={row.at} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
     case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
     case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} hold={hold} />;
@@ -137,12 +140,15 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
   );
 }
 
-function Handover({ at, by, reason }: { at: string; by: string; reason: string }) {
-  const zone = useZone(), { me } = useChatActions();
+/** `day`: a day begins beside this line, and it says the date: before its own time, or ahead of it when the day is of what follows. */
+function Handover({ at, by, reason, day }: { at: string; by: string; reason: string; day: string | null }) {
+  const zone = useZone(), { me } = useChatActions(), now = useMinute();
+  const said = day && zone ? dayLabel(day, zone, now) : "", own = !!said && dayOf(day!, zone!) === dayOf(at, zone!);
+  const words = !said ? `${readTime(at, zone)} 从这里起换了一段对话` : own ? `${said} ${clockTime(at, zone)} 从这里起换了一段对话` : `${said} · 从这里起换了一段对话（${readTime(at, zone)}）`;
   return (
-    <div role="separator" className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
+    <div role="separator" aria-label={said || undefined} className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{readTime(at, zone)} 从这里起换了一段对话，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
+      <span>{words}，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );
@@ -162,13 +168,13 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
         {failures > 0 && <span className="flex-none text-destructive">{failures} 步失败</span>}
         <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
-      {now && !row.open && (
+      {now && !row.open && (row.live && timed(now) ? <RunningCommand step={now} /> : (
         <p role="status" className="flex max-w-full items-center gap-2 text-label text-text-secondary">
           <span aria-hidden="true" className="running-mark size-[7px] flex-none rounded-full bg-running" />
           <span className="flex-none">正在{stepVerbs[stepKind(now)]}</span>
           <span className="min-w-0 truncate font-mono text-foreground">{stepTarget(now)}</span>
         </p>
-      )}
+      ))}
     </div>
   );
 }
@@ -194,6 +200,7 @@ function StepRow({ row }: { row: Extract<Row, { kind: "step" }> }) {
       {step.kind === "tool" && step.changeTotals && <span className="flex-none text-caption"><span className="text-(--role-green)">+{step.changeTotals.added}</span> <span className="text-destructive">−{step.changeTotals.removed}</span></span>}
       {step.kind === "tool" && step.exitCode !== null && step.exitCode !== 0 && <span className="flex-none text-caption text-destructive">退出码 {step.exitCode}</span>}
       {step.kind === "tool" && step.durationMs !== null && <span className="flex-none text-caption text-muted-foreground">{duration(step.durationMs)}</span>}
+      {row.live && timed(step) && <Elapsed since={step.occurredAt} />}
       {openable ? <ChevronRight size={12} aria-hidden="true" className={`flex-none text-muted-foreground transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} /> : <span className="w-3 flex-none" />}
     </>
   );

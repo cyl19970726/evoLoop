@@ -148,8 +148,9 @@ export type Row =
   /** Words just sent, placed where the record will have them: above the Turn they began. */
   | { kind: "sending"; id: string; message: OutgoingMessage }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; at: string | null }
-  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean }
-  | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean }
+  /** `live`: its Turn is running, so what is at work in it can be timed. */
+  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean }
+  | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
   | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
@@ -218,11 +219,11 @@ export function rowBuilder() {
         const id = group.map(step => named.get(step.id)).find(name => name !== undefined && !taken.has(name)) ?? `steps:${first.id}`, open = opened.open.has(id);
         taken.add(id);
         const turn = first.turnId ? turns.get(first.turnId) : undefined;
-        const running = group.some(step => step.state === "running") && turn?.state !== "interrupted";
-        push({ kind: "group", id, steps: group, open, running }, first.occurredAt);
+        const running = group.some(step => step.state === "running") && turn?.state !== "interrupted", live = turn?.state === "running";
+        push({ kind: "group", id, steps: group, open, running, live }, first.occurredAt);
         if (open) group.forEach((step, index) => {
           const stepId = `step:${step.id}`;
-          push({ kind: "step", id: stepId, sessionKey, step, open: opened.open.has(stepId), detail: opened.details.get(step.id) ?? null, last: index === group.length - 1 }, step.occurredAt);
+          push({ kind: "step", id: stepId, sessionKey, step, open: opened.open.has(stepId), detail: opened.details.get(step.id) ?? null, last: index === group.length - 1, live }, step.occurredAt);
         });
         group = [];
       };

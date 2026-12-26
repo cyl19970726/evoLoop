@@ -12,7 +12,7 @@ import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../../s
 import { sessionsWaitingForYou, stillWaiting } from "../../../shared/team";
 import { circling, troublesNow } from "../../../shared/troubles";
 import { takingBack } from "../task/send";
-import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { LongList } from "../../list/LongList";
 import "./agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
@@ -86,7 +86,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   /** Stands where the box does, on a page where nothing can be said now. */
   footer?: ReactNode }) {
   const team = useResource("team").data;
-  const space = useSpace(), spaceId = space.id;
+  const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
   const unread = useTrust(decisionsRead) === "old";
   const name = `${spaceId}:${chatDraftKey(target)}`;
@@ -140,7 +140,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const blockedOnYou = pending.some(item => item.kind === "turn");
   // The conversation knows first that a Turn is over.
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
-  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end");
+  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone);
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
