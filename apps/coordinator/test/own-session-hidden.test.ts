@@ -6,7 +6,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { as, ok, origin, projectId, rows, routes, serviceLog, tokens, until, wait } from "./own-session-harness.js";
+import { as, ok, origin, over, projectId, rows, routes, serviceLog, tokens, until, wait } from "./own-session-harness.js";
 
 /** Words nobody else in this service says. */
 const SECRET = "暗号蓝鲸";
@@ -138,11 +138,10 @@ test("nobody else finds an own Session: not by any address, not in any list, not
 
   const id = randomUUID(), word = randomUUID();
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: `改三个文件 ${SECRET}`, mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const idle = () => until("idle", () => ok(`/own-sessions/${id}`), view => view.state === "open" && view.activity === "idle");
-  const opened = await idle(), sessionId = opened.sessionId as string, seatId = opened.seatId as string;
+  const opened = await over(id), sessionId = opened.sessionId as string, seatId = opened.seatId as string;
   await ok(`/seats/${seatId}/messages`, { operationId: randomUUID(), messageId: word, content: `读几个文件 ${SECRET}` });
   await until("said", () => ok(`/session-work/owned%3A${sessionId}/timeline?limit=50`), value => value.entries.filter((e: any) => e.kind === "message").length >= 3);
-  await idle();
+  await over(id);
   const attachment = await ok(`/sessions/${sessionId}/attachments`, { name: "note.txt", mediaType: "text/plain", dataBase64: Buffer.from(SECRET).toString("base64") }).catch(() => null);
   const [message] = await rows<{ message_id: string }>("SELECT message_id FROM session_message WHERE project_id=$1 AND session_id=$2 AND message_id<>$3 LIMIT 1", [projectId, sessionId, word]);
   const [role] = await rows<{ role_id: string }>("SELECT role_id FROM own_session_role WHERE project_id=$1", [projectId]);
@@ -189,7 +188,7 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   const reply = await ask(tokens.owner, "POST", "/api/commands", { type: "session.input.reply", projectId, operationId: randomUUID(), inputRequestId: question.id,
     expectedVersion: question.version, answers: { [question.questions[0].id]: ["页面顶部"] } });
   assert.match(reply.text, /"applied"/, reply.text);
-  await idle();
+  await over(id);
 
   // Running: a command that does not end by itself keeps its Turn open.
   await ok(`/seats/${seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: `跑长命令 ${SECRET}` });

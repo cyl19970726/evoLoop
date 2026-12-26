@@ -7,13 +7,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { at, mine, ok, theirs, until } from "./own-session-harness.js";
+import { at, mine, ok, over, theirs, until } from "./own-session-harness.js";
 
 test("the owner reads the own Session, undoes and restores its changes, and ends it; everybody else is told there is none", async () => {
   const id = randomUUID();
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "改三个文件", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const idle = () => until("idle", () => ok(`/own-sessions/${id}`), view => view.state === "open" && view.activity === "idle");
-  const opened = await idle(), sessionId = opened.sessionId as string, seatId = opened.seatId as string, key = `owned:${sessionId}`;
+  const opened = await over(id), sessionId = opened.sessionId as string, seatId = opened.seatId as string, key = `owned:${sessionId}`;
   const work = `/session-work/${encodeURIComponent(key)}`, session = `/sessions/${sessionId}`;
 
   // The words and the steps, one step in full, and the earlier part a page back.
@@ -32,7 +31,7 @@ test("the owner reads the own Session, undoes and restores its changes, and ends
   await until("said", () => ok(`${work}/timeline?limit=50`), value => JSON.stringify(value.entries).includes("读几个文件"));
   const missed = await ok(`${work}/timeline/updates?after=${encodeURIComponent(from)}&waitMs=0`);
   assert.ok(missed.resetRequired || JSON.stringify(missed.entries).includes("读几个文件"), JSON.stringify(missed).slice(0, 600));
-  await idle();
+  await over(id);
 
   const reads = [`${work}`, `${work}/timeline`, item, `${work}/timeline/updates?waitMs=0`, `${work}/messages`, `${work}/activities`, `${work}/profile`,
     `${session}/media`, `${session}/scene/changes?range=uncommitted`, `${session}/scene/tree`, `${session}/scene/processes`, `${session}/turns/${encodeURIComponent(step.turnId)}/diff`,

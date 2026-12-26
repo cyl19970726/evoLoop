@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { at, ok, restart, rows, until } from "./own-session-harness.js";
+import { at, ok, over, restart, rows, until } from "./own-session-harness.js";
 
 test("no pull request yet, and one that is already open, are told apart", async () => {
   mkdirSync(at("bin"), { recursive: true });
@@ -23,7 +23,7 @@ if [ -f '${at("bin/opened")}' ]; then echo '[{"number":7,"url":"https://github.c
   const id = randomUUID();
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "改三个文件", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
   const view = () => ok(`/own-sessions/${id}`);
-  await until("open and idle", view, value => value.state === "open" && value.activity === "idle");
+  await over(id);
   const [{ cwd }] = await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]) as [{ cwd: string }];
   const press = async () => { await ok(`/own-sessions/${id}/pull-request`, { operationId: randomUUID() }); return until("answered", view, value => !!value.problem || !!value.pullRequest); };
 

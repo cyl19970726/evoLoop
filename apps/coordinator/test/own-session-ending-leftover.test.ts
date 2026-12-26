@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { at, crash, mine, ok, rows, until } from "./own-session-harness.js";
+import { at, crash, mine, ok, over, rows, until } from "./own-session-harness.js";
 
 const alive = (pid: number) => { try { return !execFileSync("/bin/ps", ["-o", "stat=", "-p", String(pid)]).toString().trim().startsWith("Z"); } catch { return false; } };
 /** A process and everything under it. */
@@ -23,7 +23,6 @@ async function session(text: string) {
   const [record] = await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]);
   return { id, cwd: record!.cwd };
 }
-const idle = (id: string) => until("idle", () => ok(`/own-sessions/${id}`), value => value.activity === "idle");
 
 test("a command and a service begun by the Turn of the pull request are stopped before the worktree goes", async () => {
   mkdirSync(at("bin"), { recursive: true });
@@ -34,7 +33,7 @@ if [ -f '${at("bin/opened")}' ]; then echo '[{"number":7,"url":"https://github.c
   writeFileSync(at("switch/leave"), "on");
   writeFileSync(at("command.sh"), `echo $$ > '${at("left.pid")}'; '${process.execPath}' -e "require('net').createServer().listen(0); setInterval(() => {}, 1000)"; sleep 60`);
   const { id, cwd } = await session("改三个文件");
-  await idle(id);
+  await over(id);
   const view = await ok(`/own-sessions/${id}`), ending = await ok(`/own-sessions/${id}/ending`);
   const reply = await mine(`/own-sessions/${id}/end`, { operationId: randomUUID(), expectedVersion: view.version, expectedTree: ending.tree, how: "pull_request" });
   assert.equal(reply.status, 200, JSON.stringify(reply.body));
@@ -47,7 +46,7 @@ if [ -f '${at("bin/opened")}' ]; then echo '[{"number":7,"url":"https://github.c
 test("commands a killed service left held are stopped by the next press", async () => {
   writeFileSync(at("command.sh"), `echo $$ > '${at("held.pid")}'; for i in $(seq 1 30); do echo $i > step-$i.txt; sleep 2; done`);
   const { id } = await session("留个命令");
-  await idle(id);
+  await over(id);
   const pid = Number(await until("the command runs", async () => existsSync(at("held.pid")) ? readFileSync(at("held.pid"), "utf8").trim() : "", value => !!value));
   // As a stop that got as far as holding them.
   const group = under(pid);

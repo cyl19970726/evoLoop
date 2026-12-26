@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { at, ok, restart, rows, until } from "./own-session-harness.js";
+import { at, ok, over, restart, rows, until } from "./own-session-harness.js";
 
 const RULE = "这个会话只看代码：不要改任何文件，也不要提交。";
 const lines = (file: string) => existsSync(at(file)) ? readFileSync(at(file), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
@@ -37,7 +37,7 @@ async function opened(mode: "look" | "branch_new", text: string) {
   const made = await ok("/own-sessions", { operationId: randomUUID(), id, messageId, text, mode, repositoryId: "app", model: "gpt-6-sol" });
   // While the Session is not ready its first words are shown as said: exactly as typed.
   if (made.firstMessage) assert.equal(made.firstMessage.text, text);
-  const view = await until("idle", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "idle");
+  const view = await over(id);
   const cwd = (await rows("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]))[0]!.cwd as string;
   return { id, messageId, view, cwd };
 }

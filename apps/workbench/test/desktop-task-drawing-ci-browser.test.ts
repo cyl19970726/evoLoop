@@ -202,9 +202,13 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     const { page, panel } = await onIt(detail({ deliveries: [{ ...drawn, technicalEvidence: "画好了，请看。" }] }));
     await page.setViewportSize({ width: 1440, height: 420 });
     const said = panel.getByText("交的人说"), header = panel.getByText("画稿「设置页」");
+    // Drawn at its new height first: until then the browser has nothing there to scroll, and the turn of the wheel is lost.
+    await page.screenshot();
     await header.hover();
     await page.mouse.wheel(0, 600);
-    await page.waitForTimeout(300);
+    // As soon as it is there; if it does not come, what is below tells where the two are.
+    await page.waitForFunction(([words, side]: Element[]) => words!.getBoundingClientRect().bottom <= side!.getBoundingClientRect().bottom + 1,
+      [await said.elementHandle(), await panel.elementHandle()], { timeout: 3_000 }).catch(() => undefined);
     const box = (await said.boundingBox())!, room = (await panel.boundingBox())!;
     assert.ok(box.y >= room.y && box.y + box.height <= room.y + room.height + 1, `${JSON.stringify(box)} in ${JSON.stringify(room)}`);
   });
