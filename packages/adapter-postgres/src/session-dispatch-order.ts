@@ -9,7 +9,7 @@ export function sessionDispatchHead(project: string, session: string): string {
     ORDER BY (e.state='starting') DESC,e.position,e.entry_id LIMIT 1`;
 }
 
-// Its interjection is being sent or not yet known: it must not also begin a Turn, and nothing else waits for it.
+// Its interjection is being sent or not yet known: it must not also begin a Turn, and the line does not wait for it.
 export const interjectionUnsettled = (message: string): string => `EXISTS(SELECT 1 FROM session_direct_input di WHERE di.project_id=${message}.project_id
         AND di.from_message_id=${message}.message_id AND di.state IN ('attempted','unknown'))`;
 

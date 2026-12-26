@@ -1065,17 +1065,20 @@ test("an entry does not wait behind words that need somebody, nor behind words w
   await cleanLine();
 });
 
-test("nobody is told of an idle Session with work in its queue while the instance winds down", async () => {
+test("nobody is told of an idle Session with work in its queue while the instance winds down, nor in the first minutes after", async () => {
   await cleanLine();
   const taskId = await newTask("Waits for the release");
   await append(taskId);
   const told = async () => (await pool.query("SELECT 1 FROM session_stall_incident WHERE project_id=$1 AND session_id=$2 AND cause='idle_queue' AND resolved_at IS NULL", [p, session])).rowCount;
   const inTenMinutes = new Date(Date.now() + 600_000);
-  await pool.query("UPDATE instance_drain SET state='draining'");
-  try { await refreshSessionStalls(pool, 30, null, inTenMinutes); assert.equal(await told(), 0); }
-  finally { await pool.query("UPDATE instance_drain SET state='active'"); }
-  await refreshSessionStalls(pool, 30, null, inTenMinutes);
-  assert.equal(await told(), 1);
+  const drain = (state: string, at: number) => pool.query("UPDATE instance_drain SET state=$1,version=version+1,changed_at=$2", [state, new Date(inTenMinutes.getTime() - at * 60_000)]);
+  try {
+    for (const [state, minutesAgo, count] of [["draining", 9, 0], ["active", 1, 0], ["active", 6, 1]] as const) {
+      await drain(state, minutesAgo);
+      await refreshSessionStalls(pool, 30, null, inTenMinutes);
+      assert.equal(await told(), count, `${state}, ${minutesAgo} minutes ago`);
+    }
+  } finally { await pool.query("UPDATE instance_drain SET state='active',version=1"); }
   await cleanLine();
 });
 
