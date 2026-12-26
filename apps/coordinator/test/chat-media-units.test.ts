@@ -127,7 +127,10 @@ test("a page's own words and scripts stay as written: what is added goes only wh
   assert.ok(withTheme("<html><body></body></html>").startsWith('<html><head><style id="evoloop-theme">'));
   // A `>` inside an attribute does not end the tag, and what may stand before a doctype is passed over as a browser does.
   for (const opened of ['<!doctype html><html class="[&>p]:mt-4"><head data-a=\'>\'>', '<?xml version="1.0"?>\n<!DOCTYPE html>\n<html><head>', "<!--> <!doctype html><html><head>",
-    "<!-- a --!><!doctype html><html><head>"]) assert.ok(withTheme(`${opened}</head></html>`).startsWith(`${opened}<style id="evoloop-theme">`), opened);
+    "<!-- a --!><!doctype html><html><head>",
+    // A quote opens a value only after `=`: anywhere else it is a letter like any other.
+    "<html data-a=it's><head>"]) assert.ok(withTheme(`${opened}</head></html>`).startsWith(`${opened}<style id="evoloop-theme">`), opened);
+  assert.ok(withTheme("<html><head data-a=it's><meta charset=\"utf-8\"><script>const a='<b>';</script>").startsWith("<html><head data-a=it's><style id=\"evoloop-theme\">"));
   // Nothing is put before a doctype: it would be read as none.
   assert.ok(withTheme('<!doctype html><meta charset="utf-8"><p>x</p>').startsWith('<!doctype html><style id="evoloop-theme">'));
   // The command line's preview puts its policy in the same place, ahead of the rest.

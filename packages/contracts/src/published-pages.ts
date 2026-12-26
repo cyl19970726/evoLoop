@@ -55,7 +55,7 @@ const scrollWord = `<script>(()=>{const up=parent,clock=performance;if(up===wind
  * Where a document begins: white space, comments, a doctype and `<?xml?>`, then its `<html>` and `<head>` if it opens with them, whatever their
  * attributes hold. A `<head` further on, in a script's words for one, is not the page's head.
  */
-const opening = /^(?:\s|<!--(?:-?>|[\s\S]*?--!?>)|<!doctype[^>]*>|<\?[^>]*>)*(?:(<html(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>)(?:\s|<!--(?:-?>|[\s\S]*?--!?>))*)?(<head(?=[\s/>])(?:"[^"]*"|'[^']*'|[^>"'])*>)?/i;
+const opening = /^(?:\s|<!--(?:-?>|[\s\S]*?--!?>)|<!doctype[^>]*>|<\?[^>]*>)*(?:(<html(?=[\s/>])(?:=\s*(?:"[^"]*"|'[^']*'|(?!["'\s]))|[^>=])*>)(?:\s|<!--(?:-?>|[\s\S]*?--!?>))*)?(<head(?=[\s/>])(?:=\s*(?:"[^"]*"|'[^']*'|(?!["'\s]))|[^>=])*>)?/i;
 /** The page as it is shown: `first`, then the theme and the word of scrolling, at the head of the document. Never before a doctype. */
 export function withTheme(html: string, first = ""): string {
   const added = first + themeStyle + scrollWord;
