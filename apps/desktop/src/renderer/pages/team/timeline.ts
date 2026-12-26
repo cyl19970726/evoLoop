@@ -188,7 +188,7 @@ function meanwhile({ detail, handoffs, began, item, late, day, members, awaited,
   if (!awaited || !left || item.stop || item.yours || item.going || item.over || !day.whole || awaited.state !== "idle" || free === Infinity) return { marks, going, lies: null };
   // Nothing is held against them where they did say something of it, where it never left them, or where it is not told since when it is theirs or what they were at: before today, or for long.
   const spoke = toTry ? spokeLast(awaited) : -Infinity, own = item.waits === "again" && delivery?.technicalResult === "failed";
-  const short = item.waits === "hand" ? `，${left}` : touched !== null ? spoke >= touched ? "" : `，${left}` : lone || own || aside || since === null || spoke >= since || since < day.start ? "" : "，没接这件";
+  const short = item.waits === "hand" ? `，${left}` : touched !== null ? spoke >= touched ? "" : `，${left}` : lone || own || aside || since === null || spoke >= since || since < day.start ? "" : "，这件还没动静";
   // At nothing since before it was theirs, that is how it is, and not since when.
   const at = !untold && free > 0 && (since === null ? touched !== null : reaches(free)) ? new Date(free).toISOString() : null;
   return { marks, going, lies: { key: "lies", at, look: late ? "late" : "quiet", text: `${awaited.name}${!at ? "手上空着" : freeOf === item.taskId && short && touched !== null ? "停下了" : "手上空了"}${short}` } };

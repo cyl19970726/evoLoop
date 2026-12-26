@@ -38,16 +38,16 @@ test("from when it was handed over: what the one it waits for was at instead, an
 
 test("at nothing any more, and it lies there: since when is said, red once it waits too long", () => {
   const free = { turns: [turn("独立体验", "11:30", "12:48", "t2", "导出"), turn("独立体验", "13:00", "13:05", null)], followUp: { at: at("14:10"), text: "统筹：叫过它一次" } };
-  assert.deepEqual(seen(free).slice(2), [["13:05", "独立体验手上空了，没接这件", "late"], ["14:10", "统筹：叫过它一次", "quiet"]], "a word said is no work, but until then they were at something");
+  assert.deepEqual(seen(free).slice(2), [["13:05", "独立体验手上空了，这件还没动静", "late"], ["14:10", "统筹：叫过它一次", "quiet"]], "a word said is no work, but until then they were at something");
   assert.equal(seen({ ...free, late: false })[2]![2], "quiet");
-  assert.deepEqual(seen().at(-1), [null, "独立体验手上空着，没接这件", "late"], "at nothing the whole time");
+  assert.deepEqual(seen().at(-1), [null, "独立体验手上空着，这件还没动静", "late"], "at nothing the whole time");
   // Begun, and put down with nothing said of it.
   assert.deepEqual(seen({ turns: [turn("独立体验", "12:00", "12:30", "t1")] }).slice(1), [["12:00", "独立体验在试这件，到 12:30", "quiet"], ["12:30", "独立体验停下了，还没说结果", "late"]]);
 });
 
 test("what is not known is not said: a day not read to its end, a Session not known to rest, a handing from before today", () => {
   assert.deepEqual(seen({ whole: false, turns: [turn("独立体验", "12:00", null, "t2", "导出")] }), [["11:55", "开发交了", "done"], ["12:00", "独立体验在忙“导出”", "quiet"]], "whether it goes on is not known");
-  assert.deepEqual(seen({ turns: [turn("独立体验", "12:00", null, "t2", "导出")] }).slice(1), [["12:00", "独立体验在忙“导出”", "quiet"], [null, "独立体验手上空着，没接这件", "late"]], "it rests, and when that Turn ended was never told");
+  assert.deepEqual(seen({ turns: [turn("独立体验", "12:00", null, "t2", "导出")] }).slice(1), [["12:00", "独立体验在忙“导出”", "quiet"], [null, "独立体验手上空着，这件还没动静", "late"]], "it rests, and when that Turn ended was never told");
   assert.deepEqual(seen({ day: null }), [["11:55", "开发交了", "done"]]);
   const starting = { ...tester, state: "starting" as const };
   assert.equal(seen({ awaited: starting, members: [dev, starting, lead] }).length, 1);
@@ -81,7 +81,7 @@ test("what was said of it: not looked at is not passed", () => {
 test("nothing handed over yet: from when it was given to whoever has it", () => {
   const given = (state: string, more: object = {}) => ({ taskId: "t1", state, target: { kind: "owned", sessionId: "s-开发" }, recipientActorId: "role-开发", actorId: "role-统筹", updatedAt: at("10:00"), ack: null, ...more }) as unknown as Known["assignment"];
   const take = { detail: task({ state: "todo", deliveries: [] }), item: item({ step: "写清", waits: "take", by: "s-开发", from: null }), awaited: dev };
-  assert.deepEqual(seen({ ...take, assignment: given("assigned") }), [["10:00", "统筹交给开发", "done"], [null, "开发手上空着，没接这件", "late"]]);
+  assert.deepEqual(seen({ ...take, assignment: given("assigned") }), [["10:00", "统筹交给开发", "done"], [null, "开发手上空着，这件还没动静", "late"]]);
   const accepted = given("accepted", { ack: { at: at("10:20"), actorId: "role-开发" }, actorId: "role-开发", updatedAt: at("10:20") });
   assert.deepEqual(seen({ ...take, assignment: accepted, item: item({ step: "写清", waits: "turn", by: "s-开发", place: 1 }), late: false }), [["10:20", "开发接了", "done"], [null, "下一件就是这件", "now"]]);
   assert.deepEqual(seen({ ...take, assignment: accepted, item: item({ step: "写清", waits: "turn", by: "s-开发", place: 3 }), late: false, words: "排在第 3 个" }).at(-1), [null, "排在第 3 个", "quiet"]);
@@ -111,7 +111,7 @@ test("what stands still ends with the stop, which is said by the page; what wait
 test("six lines at most: what was written down before what somebody was at, the newest of both", () => {
   const observations = ["12:00", "12:10", "12:20"].map(time => saw("notUsed", time, { observer: "somebody", conditionReview: { results: [{ result: "notChecked" }] } })), turns = ["12:05", "12:30", "12:50", "13:10"].map((from, n) => turn("独立体验", from, `13:${20 + n}`, `t${n + 2}`, `活 ${n}`));
   const marks = seen({ detail: task({ observations }), turns });
-  assert.equal(marks.length, 6); assert.equal(marks[0]![1], "开发交了"); assert.deepEqual(marks.at(-1), ["13:23", "独立体验手上空了，没接这件", "late"]);
+  assert.equal(marks.length, 6); assert.equal(marks[0]![1], "开发交了"); assert.deepEqual(marks.at(-1), ["13:23", "独立体验手上空了，这件还没动静", "late"]);
   assert.equal(marks.filter(([, text]) => text!.includes("在忙")).length, 1, "of what they were at, only the last fits"); assert.ok(marks.some(([, text]) => text!.includes("活 3")));
   assert.equal(seen({ detail: task({ observations }), turns, stops: 3, item: item({ stop: { id: "x", memberId: dev.id, since: null } }) }).length, 3);
   assert.equal(seen({ detail: task({ observations }), turns, stops: 9, item: item({ stop: { id: "x", memberId: dev.id, since: null } }) }).length, 0);
@@ -150,11 +150,11 @@ test("the checks of a pull request: not read is not passed, and those of a later
 
 test("sent back today: that they did not take it up is said from then on, not from when they had handed it over", () => {
   const detail = task({ observations: [saw("failed", "12:40")] }), of = { detail, item: item({ step: "做", waits: "again", by: "s-开发", from: "role-独立体验", back: true, since: at("12:40") }), awaited: dev };
-  assert.deepEqual(seen({ ...of, turns: [turn("开发", "11:00", "11:58", "t1")] }), [["11:55", "开发交了", "done"], ["12:40", "独立体验退回了", "bad"], [null, "开发手上空着，没接这件", "late"]], "at nothing since before it came back");
-  assert.deepEqual(seen({ ...of, turns: [turn("开发", "12:20", "13:10", "t2", "导出")] }).at(-1), ["13:10", "开发手上空了，没接这件", "late"]);
+  assert.deepEqual(seen({ ...of, turns: [turn("开发", "11:00", "11:58", "t1")] }), [["11:55", "开发交了", "done"], ["12:40", "独立体验退回了", "bad"], [null, "开发手上空着，这件还没动静", "late"]], "at nothing since before it came back");
+  assert.deepEqual(seen({ ...of, turns: [turn("开发", "12:20", "13:10", "t2", "导出")] }).at(-1), ["13:10", "开发手上空了，这件还没动静", "late"]);
   // To be tried only from later on: until then it was not theirs to take up.
-  assert.deepEqual(seen({ item: item({ since: at("13:30") }), turns: [turn("独立体验", "11:00", "12:10", "t2", "导出")] }).at(-1), [null, "独立体验手上空着，没接这件", "late"]);
-  assert.deepEqual(seen({ ...of, detail: task({ deliveries: [made({ createdAt: at("20:00", 14) })], observations: [saw("failed", "12:40")] }) }).at(-1), [null, "开发手上空着，没接这件", "late"], "handed over yesterday, and theirs again since today");
+  assert.deepEqual(seen({ item: item({ since: at("13:30") }), turns: [turn("独立体验", "11:00", "12:10", "t2", "导出")] }).at(-1), [null, "独立体验手上空着，这件还没动静", "late"]);
+  assert.deepEqual(seen({ ...of, detail: task({ deliveries: [made({ createdAt: at("20:00", 14) })], observations: [saw("failed", "12:40")] }) }).at(-1), [null, "开发手上空着，这件还没动静", "late"], "handed over yesterday, and theirs again since today");
 });
 
 test("made again without a new wording: after a bad use, a check of its own that failed, and whatever others say since", () => {
@@ -164,7 +164,7 @@ test("made again without a new wording: after a bad use, a check of its own that
   // Of a bad use the list does not say since when.
   const worse = { ...again, item: item({ step: "做", waits: "again", by: "s-开发", back: true, since: null }), detail: badUse };
   assert.deepEqual(seen({ ...worse, turns: redone }).slice(-2), after);
-  assert.deepEqual(seen({ ...worse, turns: redone.slice(0, 1) }).slice(-2), [["13:00", "me用过，不好用", "bad"], [null, "开发手上空着，没接这件", "quiet"]], "it was theirs again from then on only");
+  assert.deepEqual(seen({ ...worse, turns: redone.slice(0, 1) }).slice(-2), [["13:00", "me用过，不好用", "bad"], [null, "开发手上空着，这件还没动静", "quiet"]], "it was theirs again from then on only");
   const own = { ...again, item: item({ step: "做", waits: "again", by: "s-开发", since: at("11:55") }), detail: task({ deliveries: [made({ technicalResult: "failed" })] }) };
   assert.deepEqual(seen({ ...own, turns: redone }), [["11:55", "开发交了，自己检查没过", "bad"], ...after], "the Turn that handed it over is no new one");
   assert.deepEqual(seen({ ...own, turns: redone.slice(0, 1) }).at(-1), ["11:58", "开发手上空了", "quiet"], "it never left them");
@@ -183,7 +183,7 @@ test("they did say something of it, or were at something nobody wrote down: that
 
 test("who tries it: only who was asked to, where that is one of the team, as the list has it", () => {
   const architect = seat("架构", { state: "working" }), team = [dev, tester, architect, lead], about = [turn("架构", "14:30", null, "t1")];
-  assert.deepEqual(seen({ members: team, turns: about }), [["11:55", "开发交了", "done"], [null, "独立体验手上空着，没接这件", "late"]], "a message about it is no trying");
+  assert.deepEqual(seen({ members: team, turns: about }), [["11:55", "开发交了", "done"], [null, "独立体验手上空着，这件还没动静", "late"]], "a message about it is no trying");
   assert.deepEqual(seen({ members: team, turns: about, item: item({ yours: true, by: "me" }), awaited: null, detail: task({ proposal: { consumer: "me", acceptanceMode: "human_required" } }) }), [["11:55", "开发交了", "done"], [null, "在“今天”等你", "yours"]]);
   // Tried by whom it was asked of, and since then it waits for somebody else.
   assert.deepEqual(seen({ members: team, turns: [turn("独立体验", "12:00", "12:30", "t1"), turn("架构", "12:05", "12:10", "t1")], detail: task({ observations: [saw("used", "12:28")] }), item: item({ step: "上线", waits: "close", by: "leader" }), awaited: null, late: false, words: "等关掉" }).map(([, text]) => text),
@@ -255,7 +255,7 @@ test("whom it waits for is only making it, or trying it, where that is what is w
 test("who gave their word on it and speaks of it once more is not trying it again", () => {
   const architect = seat("架构", { state: "working" }), team = [dev, tester, architect, lead];
   const of = { members: team, detail: task({ observations: [saw("used", "12:00", { observer: "role-架构" })] }), turns: [turn("架构", "11:56", "12:01", "t1"), turn("架构", "14:30", null, "t1")] };
-  assert.deepEqual(seen(of), [["11:55", "开发交了", "done"], ["11:56", "架构在试这件，到 12:01", "quiet"], ["12:00", "架构试过，通过", "done"], [null, "独立体验手上空着，没接这件", "late"]]);
+  assert.deepEqual(seen(of), [["11:55", "开发交了", "done"], ["11:56", "架构在试这件，到 12:01", "quiet"], ["12:00", "架构试过，通过", "done"], [null, "独立体验手上空着，这件还没动静", "late"]]);
 });
 
 test("by an old reading of the day nobody is said to be at it now", () => {
