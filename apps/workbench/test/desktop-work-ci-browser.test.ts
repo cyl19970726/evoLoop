@@ -68,11 +68,11 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await panel.getByRole("status").filter({ hasText: "没过，第 2 次" }).waitFor({ timeout: 5_000 });
     assert.equal(await panel.getByText("上次交付试出来的").count(), 0);
     // Stopped for something other than three failures: what was tried is said to be of the delivery before.
-    await push(page, "resource:ownSessions", read([session({ work: work("leader", { failures: 2, why: "有一条没看成。" }), version: 3 })]));
+    await push(page, "resource:ownSessions", read([session({ work: work("leader", { failures: 2, why: "看了两次，还有没看成的。已经告诉组长。" }), version: 3 })]));
     await panel.getByRole("status").filter({ hasText: "停住了" }).waitFor({ timeout: 5_000 });
     assert.deepEqual(await marks(panel), ["做：完", "试：还没到", "上线：还没到", "真用过：还没到"]);
     assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
-    await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了。" }), version: 4 })]));
+    await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }), version: 4 })]));
     await panel.getByRole("status").filter({ hasText: "还没到试" }).waitFor({ timeout: 5_000 });
     assert.equal(await panel.getByText("上次交付试出来的").count(), 1);
     // Handed in again and not tried yet: what shows is of the one before that, and each line says so itself.
@@ -107,9 +107,9 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
   });
 
   await t.test("not registered says why; a task not read yet is said to be not read, with no list made up", async t => {
-    const { page } = await open(t, dist, scene(session({ work: work("not_registered", { taskId: null, why: "改页面的要写画稿在哪。" }) }), null));
+    const { page } = await open(t, dist, scene(session({ work: work("not_registered", { taskId: null, why: "这个 PR 改了页面。改页面的要先有画稿，现在还不会自动登记。" }) }), null));
     const panel = await toTab(page, "任务");
-    await panel.getByText("改页面的要写画稿在哪。").waitFor({ timeout: 5_000 });
+    await panel.getByText("这个 PR 改了页面。改页面的要先有画稿，现在还不会自动登记。").waitFor({ timeout: 5_000 });
     await panel.getByRole("status").filter({ hasText: "还没登记成任务" }).waitFor();
     assert.equal(await panel.getByRole("list", { name: "逐条" }).count(), 0);
     await push(page, "resource:ownSessions", read([session({ work: work("trying"), version: 2 })]));

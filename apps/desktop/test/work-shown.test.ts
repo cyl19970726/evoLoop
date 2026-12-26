@@ -49,7 +49,7 @@ test("what is not sure is neither ticked nor drawn as failed", () => rows([
   ["leader", { versions: 0 }, "停住了", "idle", none],
   ["leader", { versions: null }, "停住了", "idle", none],
   // Said why: the checks are not running, or it was merged without the trial having come out right.
-  ["checks_running", { why: "PR 又改成草稿了。" }, "还没到试", "idle", ["now", null, null, null]],
+  ["checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }, "还没到试", "idle", ["now", null, null, null]],
   ["to_install", { why: "没等试完就合了。" }, "合了，等装上", "working", ["done", null, "now", null]],
 ]));
 
