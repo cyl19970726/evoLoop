@@ -535,11 +535,13 @@ const askedEntry = async (title: string) => {
 const strand = (entryId: string) => pool.query(`UPDATE session_line_entry SET state='withdrawn',step=NULL,withdrawn_reason='removed: earlier version',
   version=version+1 WHERE project_id=$1 AND entry_id=$2`, [p, entryId]);
 /** The real message pump over a scripted native runtime; `started` lists the texts that began a Turn. */
-const messagePump = (held: () => boolean = () => false) => {
+const messagePump = (held: () => boolean = () => false, busy: () => boolean = () => false) => {
   const started: string[] = [];
   const runtime = { isReady: () => true, registerBinding: async () => {}, listTurns: async () => ({ data: [], nextCursor: null }),
     listItems: async () => ({ data: [], nextCursor: null }),
-    qualifyConversationThread: async () => ({ available: true, reason: "", fingerprint: "a".repeat(64) }),
+    // Busy, it answers as the Codex engine does.
+    qualifyConversationThread: async () => busy() ? { available: false, reason: "Owned native Thread is active", fingerprint: null, busy: true }
+      : { available: true, reason: "", fingerprint: "a".repeat(64) },
     startConversationTurn: async (_binding: unknown, input: string) => { started.push(input); return { id: `turn-${randomUUID()}`, status: "inProgress" as const }; } };
   const messages = new SessionMessagePump({ service: queueMessages, runtime: () => runtime as never, projects: async () => [p], holdNewStarts: async () => held(),
     canStart: async () => true, canWrite: () => true, pollIntervalMs: 1000, onError: error => { throw error; } });
@@ -1092,6 +1094,70 @@ for (const code of ["RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_
     assert.equal((await entryOf(taskId)).state, "starting");
     await cleanLine();
   });
+
+test("an engine that is still busy keeps the order: what was said first goes first, and an entry whose request meets it waits", async () => {
+  await cleanLine();
+  let busy = true;
+  const native = messagePump(undefined, () => busy), line = makePump({ messageBusy: (projectId, sessionId) => queueMessages.isBusy(projectId, sessionId) });
+  const said = await postQueuedAt("2026-12-14T08:43:16Z"), taskId = await newTask("Arranged while it was busy");
+  await atTime("2026-12-14T08:44:04Z", () => append(taskId));
+  await native.tick();
+  assert.match((await messageRow(said)).blocked_reason, /^SESSION_BUSY: 会话正在处理另一项工作/);
+  await ticks(line, 2);
+  assert.equal((await entryOf(taskId)).state, "queued", "the words were said before it");
+  busy = false;
+  await native.tick(); await finishTurn(said); await line.tick();
+  // Now its own request meets a busy engine.
+  busy = true;
+  await line.tick(); await native.tick();
+  const { messageId } = await entryOf(taskId);
+  assert.match((await messageRow(messageId!)).blocked_reason, /^SESSION_BUSY:/);
+  await ticks(line, 2);
+  assert.equal((await entryOf(taskId)).state, "starting");
+  busy = false;
+  await native.tick();
+  assert.equal((await messageRow(messageId!)).state, "processing");
+  await finishTurn(messageId!); await cleanLine();
+});
+
+test("the time a provider is paused or the instance winds down does not count towards the delivery limit; it starts again afterwards", async () => {
+  const hour = 3_600_000, start = Date.now(), at = (hours: number) => new Date(start + hours * hour);
+  const look = (hours: number) => ticks(makePump({ now: () => at(hours).getTime() }), 1);
+  const provider = (await pool.query("SELECT runtime_provider FROM runtime_session WHERE project_id=$1 AND session_id=$2", [p, session])).rows[0].runtime_provider;
+  const pauses = {
+    provider: { begin: () => pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,reason,opened_at,version)
+        VALUES($1,$2,$3,'held','quota_exhausted','spent',$4,1)`, [p, randomUUID(), provider, at(0)]),
+      end: () => pool.query("UPDATE runtime_provider_hold SET state='released',released_at=$2,released_by='test',version=version+1 WHERE project_id=$1 AND state='held'", [p, at(30)]) },
+    instance: { begin: () => pool.query("UPDATE instance_drain SET state='draining',version=version+1,changed_at=$1", [at(0)]),
+      end: () => pool.query("UPDATE instance_drain SET state='active',version=version+1,changed_at=$1", [at(30)]) } };
+  for (const [name, pause] of Object.entries(pauses)) {
+    await cleanLine();
+    const { taskId } = await askedEntry(`Paused: ${name}`);
+    try {
+      await pause.begin();
+      await look(29);
+      assert.equal((await entryOf(taskId)).state, "starting", `${name}: paused for 29 hours`);
+      await pause.end();
+      await look(35);
+      assert.equal((await entryOf(taskId)).state, "starting", `${name}: 5 hours after it`);
+      await look(37);
+      assert.match((await entryOf(taskId)).suspendReason!, /^CONFIRMATION_NOT_DELIVERED: .*behind the Session's other input/, `${name}: 7 hours after it`);
+    } finally {
+      await pool.query("DELETE FROM runtime_provider_hold WHERE project_id=$1 AND reason='spent'", [p]);
+      await pool.query("UPDATE instance_drain SET state='active',version=1,changed_at=$1", [new Date(start - hour)]);
+    }
+  }
+  await cleanLine();
+});
+
+test("a request that waited too long for something else than the Session's work says for what", async () => {
+  await cleanLine();
+  const { taskId, messageId } = await askedEntry("Stopped for a day");
+  await queueMessages.noteBlocked(p, messageId, "RECOVERY_BLOCKED: 会话停住了，要放行。");
+  await ticks(makePump({ now: () => Date.now() + 7 * 3_600_000 }), 1);
+  assert.match((await entryOf(taskId)).suspendReason!, /^MESSAGE_UNDELIVERED: .*RECOVERY_BLOCKED: 会话停住了/);
+  await cleanLine();
+});
 
 test("a confirmation request the provider had no room for keeps the entry waiting for its next try, up to the delivery limit", async () => {
   await cleanLine();
