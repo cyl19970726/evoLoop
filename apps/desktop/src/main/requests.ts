@@ -4,6 +4,9 @@ import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneRestored, SceneUndone } from "@evoloop/contracts/scene";
 import type { Client } from "./client";
 import { previewOpener } from "./preview-outside";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { imageKind, NotSaved, saveInto } from "./save-picture";
 
 type Parsed<N extends RequestName> = z.output<(typeof requestSchemas)[N]>;
 type Handlers = { [N in RequestName]: (input: Parsed<N>) => Reply<RequestValues[N]> | Promise<Reply<RequestValues[N]>> };
@@ -18,11 +21,24 @@ export function externalAddress(value: string): string | null {
   catch { return null; }
 }
 
+/** What pictures need of this computer. Electron's, in the application (main.ts). */
+export interface Computer {
+  copyPicture(png: Uint8Array): Promise<void>;
+  downloads(): string;
+  reveal(path: string): void;
+}
+const noComputer: Computer = { copyPicture: () => Promise.reject(new Error("none")), downloads: () => { throw new Error("none"); }, reveal: () => undefined };
+const notSaved: Record<NotSaved["code"], string> = { TOO_LARGE: "超过 20 MB，没有存。", NOT_AN_IMAGE: "这不是图片，没有存。", NAME_TAKEN: "“下载”里同名的太多了，没有存。" };
+const notCopied: Failure = { code: "NOT_COPIED", message: "没能复制这张图。" };
+
 const placeOf = ({ page, id }: { page: string; id?: string | undefined }) => id ? `${page}:${id}` : page;
 
 /** Every request a page can make, checked before anything is done with it. `openPreview`: what the preview shows, whose address only this side knows. */
-export function requestHandler(client: Client, openExternal: (url: string) => Promise<void>, openPreview: (url: string) => Promise<void> = async () => undefined) {
+export function requestHandler(client: Client, openExternal: (url: string) => Promise<void>, openPreview: (url: string) => Promise<void> = async () => undefined,
+  computer: Computer = noComputer) {
   const outside = previewOpener(client, openPreview);
+  /** Where each picture saved since the start stands, to show it again. The page holds only the id. */
+  const saved = new Map<string, string>();
   const inSpace = <T>(spaceId: string, work: (space: NonNullable<ReturnType<Client["opened"]>>) => T): Reply<T> => {
     const space = client.opened(spaceId);
     return space ? { ok: true, value: work(space) } : { ok: false, error: gone };
@@ -54,6 +70,26 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
       const url = externalAddress(input.url);
       if (!url) return { ok: false, error: invalid };
       await openExternal(url);
+      return done;
+    },
+    "picture.copy": async ({ png }) => {
+      if (imageKind(png) !== "image/png") return { ok: false, error: notCopied };
+      return computer.copyPicture(png).then(() => done, () => ({ ok: false as const, error: notCopied }));
+    },
+    "picture.save": async ({ name, bytes }) => {
+      try {
+        const folder = computer.downloads(), written = await saveInto(folder, name, bytes), id = randomUUID();
+        saved.set(id, join(folder, written));
+        return { ok: true, value: { id, name: written } };
+      } catch (error) {
+        // Never the error's own text: it may hold a path.
+        return { ok: false, error: error instanceof NotSaved ? { code: error.code, message: notSaved[error.code] } : { code: "NOT_SAVED", message: "没能存到“下载”。" } };
+      }
+    },
+    "picture.reveal": ({ id }) => {
+      const path = saved.get(id);
+      if (!path) return { ok: false, error: { code: "NOT_SAVED", message: "找不到刚才存的那一份。" } };
+      computer.reveal(path);
       return done;
     },
     "chat.older": input => inSpace(input.spaceId, space => { space.engine.older(input.target); return null; }),

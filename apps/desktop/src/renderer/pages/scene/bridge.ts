@@ -8,6 +8,7 @@ import { isLocal } from "../../../shared/local";
 import type { SceneRead } from "../../../shared/scene";
 import { useDraft, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
+import { keepHere } from "../view/keepHere";
 import type { Preview, Read, Reads, Refused, SceneIO, Terminals } from "./io";
 
 const missing = "这一版还读不到";
@@ -16,7 +17,7 @@ const missing = "这一版还读不到";
 function useReading<N extends keyof Reads>(sessionId: string, name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]> {
   const read = input && { name: name.slice("scene.".length), ...input } as SceneRead;
   const got = useSceneRead(sessionId, read);
-  return { data: got.data as Reads[N]["data"] | null, error: got.error?.message ?? null, reading: got.reading, again: got.again };
+  return { data: got.data as Reads[N]["data"] | null, error: got.error?.message ?? null, code: got.error?.code ?? null, reading: got.reading, again: got.again };
 }
 
 /** The one view of this session: the page says where it stands, the main process draws it. */
@@ -97,6 +98,12 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         return done.ok ? null : done.refused;
       },
       openExternal: url => { void ask("external.open", { url }); },
+      // The Session's own key, whether or not it is one's own: a team member's is looked at too.
+      media: async (mediaId, variant) => {
+        const reply = await ask("chat.media", { spaceId, sessionKey: `owned:${sessionId}`, mediaId, variant });
+        return reply.ok ? { bytes: reply.value.bytes, mediaType: reply.value.mediaType } : { code: reply.error.code, message: reply.error.message };
+      },
+      keep: keepHere,
       useKept: useDraft,
       terminals,
       preview: previewOf(spaceId, sessionId, isLocal(origin)),

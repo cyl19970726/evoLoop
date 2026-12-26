@@ -1,5 +1,8 @@
-/** 文件: the changed ones or the whole tree at the left, one file's words at the right, with what changed marked and lines to point at. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+/**
+ * 文件: the changed ones or the whole tree at the left, one file at the right. Words come with what changed marked and lines to point at; a
+ * picture is looked at (pages/view); a document and a vector picture have a page and their source.
+ */
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@evoloop/ui";
 import { ChevronDown, ChevronRight, FileDiff } from "lucide-react";
 import type { SceneChanges, SceneTree, SceneTreeEntry } from "@evoloop/contracts/scene";
@@ -15,6 +18,12 @@ import { Rows } from "./Rows";
 import { SayBox, useBoxed } from "./SayBox";
 import "./scene.css";
 import { useSteadyRead } from "./steady";
+import { folderOf, isDocument, isPicture, picturesIn } from "../view/paths";
+import { lookedAt, remember, useSide, type Side } from "../view/remembered";
+import { unreadable } from "../view/words";
+
+// Loaded when first looked at.
+const PictureFile = lazy(() => import("../view/PictureFile")), DocView = lazy(() => import("../view/DocView")), Strip = lazy(() => import("../view/Strip"));
 
 const marks = { modified: ["改", "text-warning"], added: ["新", "text-[var(--role-green)]"], deleted: ["删", "text-destructive"] } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
@@ -82,18 +91,40 @@ function Tree({ chosen, choose, folds, fold, changed, untold }: { chosen: string
   );
 }
 
+/** A document longer than this opens on its source: laying it out takes too long to do unasked. */
+const longDocument = 200_000;
+function Sides({ names, side, choose }: { names: readonly [string, string]; side: Side; choose(side: Side): void }) {
+  return (
+    <div role="group" aria-label="看法" className="flex flex-none rounded-[7px] border border-border p-0.5">
+      {(["page", "source"] as const).map((value, index) => <button key={value} type="button" aria-pressed={side === value} onClick={() => choose(value)}
+        className={`h-7 rounded-[5px] px-2.5 text-label ${side === value ? "bg-selected" : "text-text-secondary"}`}>{names[index]}</button>)}
+    </div>
+  );
+}
+
 interface Line { at: number; text: string; spans: Span[] | null; changed: boolean }
 const lineHeight = () => 24, lineKey = (line: Line) => String(line.at), linePlace = (line: Line): Placed => ({ group: "", kind: "line", text: line.text, number: line.at });
 
-function View({ props, path, patch, showChanges }: { props: SceneProps; path: string; patch: { patch: string | null; change: "add" | "delete" | "update" | "rename" } | null; showChanges(path: string): void }) {
+function View({ props, path, patch, showChanges, choose }: { props: SceneProps; path: string; patch: { patch: string | null; change: "add" | "delete" | "update" | "rename" } | null; showChanges(path: string): void; choose(path: string): void }) {
   const fresh = useSteadyRead("scene.file", { path });
   const [pick, setPick] = useState<{ range: Range; on: NonNullable<typeof fresh.data>; pointed: ReturnType<typeof pointedFromFile>; focus: boolean } | null>(null);
   const saying = !!pick && pick.range.group === path && samePointed(pick.pointed, props.pointed);
-  const box = saying && !props.away;
-  useBoxed(props, box);
   // The words do not move under a pick the person is writing about.
   const data = saying ? pick.on : fresh.data;
   const text = data && (data.kind === "text" || data.kind === "html") ? data.text : null;
+  // A vector picture cut short cannot be drawn: it has its source only.
+  const drawable = data && (data.kind === "text" || data.kind === "html") && /\.svg$/i.test(path) && !data.truncated ? data.text : null;
+  const laid = text !== null && isDocument(path) ? text : null;
+  const [side, setSide] = useSide(lookedAt(props.sessionId, path), laid !== null && laid.length > longDocument ? "source" : "page");
+  const paged = (drawable !== null || laid !== null) && side === "page";
+  const box = saying && !paged && !props.away;
+  useBoxed(props, box);
+  // So the strip under the pictures can show this one small without reading it again.
+  useEffect(() => {
+    const key = lookedAt(props.sessionId, path);
+    if (data?.kind === "image") remember(key, { mediaId: data.mediaId });
+    else if (drawable !== null) remember(key, { svg: drawable });
+  }, [props.sessionId, path, data, drawable]);
   const [colours, setColours] = useState<{ of: string; lines: Span[][] | null } | null>(null);
   useEffect(() => {
     if (text === null) return;
@@ -129,16 +160,28 @@ function View({ props, path, patch, showChanges }: { props: SceneProps; path: st
   ), [chosen, path, whole]); // eslint-disable-line react-hooks/exhaustive-deps
   const say = box && pick ? <div className="sticky left-0 pl-28"><SayBox props={props} focus={pick.focus} /></div> : null;
 
-  const note = fresh.error && !data ? fresh.error : !data ? "正在读…" : data.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : data.kind === "image" ? "图片，这里不显示内容。" : null;
+  const changes = patch && <Button variant="secondary" size="compact" onClick={() => showChanges(path)}><FileDiff aria-hidden="true" />看改动</Button>;
+  const sides = drawable !== null ? <Sides names={["图", "代码"]} side={side} choose={setSide} /> : laid !== null ? <Sides names={["排好版", "源码"]} side={side} choose={setSide} /> : null;
+  const reading = <p className="px-4 py-3 text-small text-text-secondary">正在读…</p>;
+  if (data?.kind === "image" || drawable !== null && paged)
+    return <Suspense fallback={reading}><PictureFile path={path} byteSize={data!.byteSize} extra={<>{sides}{changes}</>}
+      source={data?.kind === "image" ? { kind: "raster", mediaId: data.mediaId, width: data.width, height: data.height } : { kind: "vector", text: drawable! }} /></Suspense>;
+  // A picture that cannot be looked at is said in our own words; a service that only reads reports one as a binary file.
+  const refusal = data?.kind === "binary" && data.mediaType?.startsWith("image/") ? unreadable("READ_ONLY")
+    : !data && fresh.error && isPicture(path) ? unreadable(fresh.code, fresh.error) : null;
+  const note = fresh.error && !data ? fresh.error : !data ? "正在读…" : data.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : null;
   return (
-    <section aria-label={path} className="flex min-w-0 flex-1 flex-col">
+    <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex h-11 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5">
         <h3 className="min-w-0 truncate font-mono text-small" title={path}>{path}</h3>
         {saying && !!fresh.data && (fresh.data.kind === "text" || fresh.data.kind === "html") && fresh.data.text !== text && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         <span className="flex-1" />
-        {patch && <Button variant="secondary" size="compact" onClick={() => showChanges(path)}><FileDiff aria-hidden="true" />看改动</Button>}
+        {sides}
+        {changes}
       </div>
-      {note ? <p className="px-4 py-3 text-small text-text-secondary">{note}</p>
+      {refusal ? <div role="status" className="flex flex-col items-start gap-3 px-4 py-3 text-small"><p>{refusal.words}</p>{refusal.again && <Button variant="secondary" size="compact" onClick={fresh.again}>再试</Button>}</div>
+        : note ? <p className="px-4 py-3 text-small text-text-secondary">{note}</p>
+        : paged && laid !== null ? <Suspense fallback={reading}><DocView sessionId={props.sessionId} path={path} text={laid} choose={choose} /></Suspense>
         : <div className="flex min-h-0 flex-1 flex-col pt-2" {...handlers}><Rows key={path} label="文件内容" items={lines} keyOf={lineKey} heightOf={lineHeight} placeOf={linePlace} render={render} width={width}
             under={say ? { key: String(pick!.range.to), node: say } : null} /></div>}
       {data && (data.kind === "text" || data.kind === "html") && data.truncated && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-warning">文件太大，只显示了前面的部分。</p>}
@@ -155,12 +198,19 @@ export function Files({ props, read: { data: listed, error }, chosen, choose, fo
   // Not left empty: while nothing is open, the first changed one is.
   const first = openFirst(changed);
   useEffect(() => { if (chosen === null && first !== null) choose(first); }, [chosen, first, choose]);
+  // The pictures beside the one on show, from the listing of its folder: nothing of them is read.
+  const picture = chosen !== null && patch?.change !== "delete" && isPicture(chosen) ? chosen : null;
+  const around = useSteadyRead("scene.tree", picture === null ? null : { path: folderOf(picture) });
+  const beside = picture === null || !around.data ? [] : picturesIn(folderOf(picture), around.data.items);
   return (
     <div className="flex min-h-0 flex-1">
       <Tree chosen={chosen} choose={choose} folds={folds} fold={fold} changed={changed} untold={untold} />
-      {chosen === null ? <p className="px-4 py-3 text-small text-text-secondary">点一个文件来看。</p>
-        : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p><Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button></div>
-        : <View key={chosen} props={props} path={chosen} patch={patch} showChanges={showChanges} />}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {chosen === null ? <p className="px-4 py-3 text-small text-text-secondary">点一个文件来看。</p>
+          : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p><Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button></div>
+          : <View key={chosen} props={props} path={chosen} patch={patch} showChanges={showChanges} choose={choose} />}
+        {picture !== null && beside.length > 1 && beside.includes(picture) && <Suspense fallback={null}><Strip sessionId={props.sessionId} paths={beside} chosen={picture} choose={choose} /></Suspense>}
+      </div>
     </div>
   );
 }
