@@ -1381,11 +1381,11 @@ test("a team revision written by a newer version: words still go out, and nothin
   noGrant.clear();
   const a = await session("reading-agent"), b = await session("reading-agent");
   const seatId = await register("reading", a);
-  const latest = async () => (await pool.query("SELECT version,spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0] as { version: number; spec: { members: object[] } };
+  const latest = async () => (await pool.query("SELECT version FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0] as { version: number } | undefined;
   const member = (sessionId: string) => ({ name: "reading", roleId, actorId: "reading-agent", sessionId });
   const configure = (expectedVersion: number, spec: object | null) => workflow.execute(owner, { type: "team.configure", projectId, operationId: randomUUID(),
     expectedVersion, reason: "reading", spec } as never);
-  const start = await latest();
+  const start = await latest() ?? { version: 0 };
   assert.equal((await configure(start.version, { members: [member(a)], routes: [] })).status, "applied");
   // What a newer version may write: the member moved to another Session, and a section this version has never heard of.
   const newer = start.version + 2;
