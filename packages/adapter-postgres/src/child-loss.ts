@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { onCallAloneSql } from "./ops-alerts.js";
 import { teamSessionSql } from "./own-sessions.js";
 
 // What happens after a lost Codex child, read from the execution-loss record (`session_attention`, cause `connection_unavailable`, migrations
@@ -83,11 +84,19 @@ export function childLossWhySql(a: string): string {
     FROM (SELECT 1) one LEFT JOIN session_recovery_gate g ON g.project_id=${a}.project_id AND g.session_id=${a}.session_id)`;
 }
 
-/** SQL: the on-call has the current span of this loss of `a`: its `child_loss_block` alert is open and its opening message got through. */
-export function childLossAlertDeliveredSql(a: string): string {
+/**
+ * SQL: the current span of this loss of `a` is not for the old channel: its `child_loss_block` alert is open and the on-call has it to itself
+ * (onCallAloneSql), or got it and the stuck Session has been told since the loss (session_stall_incident, `sessionStallMinutes`), whatever that
+ * notice was opened for. While the gate stays open nothing else may ever tell of a Turn that is not read back. Only this order is one notice: a
+ * message behind it that has waited its time after the loss was told is a stall of its own (session_attention_has_paired_delivery goes by the
+ * message), and is not held back.
+ */
+export function childLossOnCallSql(a: string): string {
   alias(a);
   return `EXISTS (SELECT 1 FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.state='open'
-    AND ca.alert_key=${childLossKeySql(a)} AND ca.open_delivered_at IS NOT NULL)`;
+    AND ca.alert_key=${childLossKeySql(a)} AND ca.open_delivered_at IS NOT NULL AND (${onCallAloneSql("ca", "now()")}
+      OR EXISTS (SELECT 1 FROM session_stall_incident si JOIN session_attention_delivery sd ON sd.project_id=si.project_id AND sd.attention_id=si.attention_id
+        WHERE si.project_id=${a}.project_id AND si.session_id=${a}.session_id AND si.resolved_at IS NULL AND sd.state='posted' AND sd.updated_at>=${a}.created_at)))`;
 }
 /** SQL: the on-call alert of the current span was tried and has not got through (a failing outlet): the old channel is used meanwhile. */
 export function childLossAlertFailingSql(a: string): string {
@@ -113,14 +122,14 @@ export function childLossDueAtSql(a: string, p: { recoverable: string; hold: str
 }
 
 /**
- * SQL: the requirements Session or the Leader is told of the loss record `a` (the old channel), given that the notice is due: not while the
- * on-call has the current span; otherwise when no outlet is configured (`$first` = 0), when the on-call alert is failing, or once the on-call
+ * SQL: the requirements Session or the Leader is told of the loss record `a` (the old channel), given that the notice is due: not while
+ * childLossOnCallSql holds; otherwise when no outlet is configured (`$first` = 0), when the on-call alert is failing, or once the on-call
  * has had `$first` ms from the current span's alert. With an outlet and no alert yet the old channel waits for the alert; only if none has
  * opened by `$hold` + `$first` ms after the notice became due (the alert pump is not running, or does not watch this project) is it used.
  */
 export function childLossOldChannelSql(a: string, p: { recoverable: string; hold: string; undatedHold: string; first: string; minAge: string }): string {
   alias(a);
-  return `(NOT ${childLossAlertDeliveredSql(a)} AND (${p.first}::int = 0 OR ${childLossAlertFailingSql(a)}
+  return `(NOT ${childLossOnCallSql(a)} AND (${p.first}::int = 0 OR ${childLossAlertFailingSql(a)}
     OR COALESCE((SELECT ca.opened_at FROM ops_alert ca WHERE ca.project_id=${a}.project_id AND ca.kind='child_loss_block' AND ca.alert_key=${childLossKeySql(a)})
         + ${p.first}::int * interval '1 millisecond',
       ${childLossDueAtSql(a, p)} + (${p.hold}::int + ${p.first}::int) * interval '1 millisecond') <= now()))`;
