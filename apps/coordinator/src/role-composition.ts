@@ -3,6 +3,7 @@
 // settings keep the file. Identities, work directories, repositories and tokens are never taken from here.
 import type { Pool } from "pg";
 import { roleSettingsSpecSchema, roleSkillPath, type RoleSettingsSpec } from "@evoloop/contracts/role-settings";
+import { unreadableParts } from "@evoloop/contracts/team-spec";
 
 export interface RoleComposition { projectId: string; roleId: string; settings: RoleSettingsSpec }
 
@@ -56,12 +57,20 @@ export function composeRoles<C extends ComposableConfig>(config: C, roles: reado
   return { ...config, ...(runtime ? { runtime } : {}), ...(residentQueue ? { residentQueue } : {}) };
 }
 
-/** The current settings of every Role that has them, read for the coordinator's snapshot. */
-export async function readRoleCompositions(pool: Pool): Promise<RoleComposition[]> {
-  const { rows } = await pool.query<{ project_id: string; role_id: string; spec: unknown }>(
-    "SELECT project_id, role_id, spec FROM role_settings_current WHERE spec IS NOT NULL");
+/** A Role whose latest settings this version cannot read, as a newer one may have written them. */
+export interface UnreadableRole { projectId: string; roleId: string; version: number; part: string }
+
+/**
+ * The current settings of every Role that has them, read for the coordinator's snapshot. Of settings it cannot read, the private file stands for
+ * the skills and models; their `can` narrowed something, so it lets nothing through until they can be read again. Nothing older stands in.
+ */
+export async function readRoleCompositions(pool: Pool, unreadable?: UnreadableRole[]): Promise<RoleComposition[]> {
+  const { rows } = await pool.query<{ project_id: string; role_id: string; version: number; spec: unknown }>(
+    "SELECT project_id, role_id, version, spec FROM role_settings_current WHERE spec IS NOT NULL");
   return rows.flatMap(r => {
-    const parsed = roleSettingsSpecSchema.safeParse(r.spec);
-    return parsed.success ? [{ projectId: r.project_id, roleId: r.role_id, settings: parsed.data }] : [];
+    const parsed = roleSettingsSpecSchema.safeParse(r.spec), role = { projectId: r.project_id, roleId: r.role_id };
+    if (parsed.success) return [{ ...role, settings: parsed.data }];
+    unreadable?.push({ ...role, version: r.version, part: unreadableParts(parsed.error) });
+    return (r.spec as { can?: unknown } | null)?.can === undefined ? [] : [{ ...role, settings: { can: [] } }];
   });
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composeRoles } from "../src/role-composition.js";
+import { composeRoles, readRoleCompositions, type UnreadableRole } from "../src/role-composition.js";
 
 const P = "p", Q = "q";
 const action = (actorId: string, actionType: string, projectId = P) => ({ projectId, actorId, actionType });
@@ -48,4 +48,32 @@ test("a project whose team cannot be read counts nobody without a known Role as 
   assert.deepEqual(of([can], [Q]), all.filter(g => g !== "p:dev-1:git.push"), "a `can` of one project takes nothing from another");
   assert.deepEqual(of([{ ...can, settings: { skills: ["evoloop-workflow"] } }], [P]), all, "no Role of the project declares a `can`: nothing to narrow");
   assert.deepEqual(of([], [P]), all);
+});
+
+test("a role.yml written by a newer version: its `can` lets nothing through, the rest of it comes from the private file, and which Role it is gets said", async () => {
+  const read = async (...specs: [roleId: string, spec: unknown][]) => {
+    const unreadable: UnreadableRole[] = [];
+    const roles = await readRoleCompositions({ query: async () => ({ rows: specs.map(([role_id, spec], n) => ({ project_id: P, role_id, version: n + 3, spec })) }) } as never, unreadable);
+    const out = composeRoles(config(), roles, [{ projectId: P, actorId: "dev-2", roleId: "dev" }, { projectId: P, actorId: "both", roleId: "dev" }, { projectId: P, actorId: "both", roleId: "other" }]);
+    return { unreadable, runtime: out.runtime, grants: out.residentQueue.actionGrants.map(g => `${g.projectId}:${g.actorId}:${g.actionType}`) };
+  };
+  const whole = { skills: ["evoloop-workflow"], can: ["pr.create", "git.push"], runtime: { models: ["gpt-5.5"] } };
+  const all = config().residentQueue.actionGrants.map(g => `${g.projectId}:${g.actorId}:${g.actionType}`);
+  const said = [{ projectId: P, roleId: "dev", version: 3, part: "future" }];
+
+  // dev-1 and dev-2 hold only this Role; "both" also holds one without a `can`, as ever.
+  const narrowed = { unreadable: said, runtime: config().runtime, grants: ["p:both:pr.merge", "p:stranger:deployment", "q:dev-1:git.push"] };
+  assert.deepEqual(await read(["dev", { ...whole, future: 1 }]), narrowed);
+  assert.deepEqual(await read(["dev", { can: ["pr.create", "release.cut"] }]), { ...narrowed, unreadable: [{ ...said[0], part: "can.1" }] }, "a category it does not know");
+  assert.deepEqual(await read(["dev", { skills: ["evoloop-workflow"], future: 1 }]), { unreadable: said, runtime: config().runtime, grants: all }, "it had no `can`: nothing was narrowed");
+  assert.deepEqual((await read(["dev", whole])).grants, all.filter(g => g !== "p:dev-2:pr.merge"), "one that can be read is read as ever");
+  assert.deepEqual((await read(["dev", whole])).unreadable, []);
+  const beside = await read(["dev", { ...whole, future: 1 }], ["other", { skills: ["session-forensics"], can: ["pr.merge"] }]);
+  assert.deepEqual([beside.runtime.roleSkills.map(s => [s.roleId, s.paths]), beside.grants], [[["dev", [".agents/skills/old/SKILL.md"]],
+    ["other", [".agents/skills/session-forensics/SKILL.md"]]], narrowed.grants], "the Role beside it keeps what it says");
+});
+
+test("a team and a role.yml that cannot be read at once: whoever has no known Role has no action grants either", async () => {
+  const roles = await readRoleCompositions({ query: async () => ({ rows: [{ project_id: P, role_id: "dev", version: 1, spec: { can: ["pr.create"], future: 1 } }] }) } as never);
+  assert.deepEqual(composeRoles(config(), roles, [], new Set([P])).residentQueue.actionGrants.map(g => `${g.projectId}:${g.actorId}`), ["q:dev-1"]);
 });

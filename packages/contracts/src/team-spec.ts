@@ -179,6 +179,9 @@ export function squadsTooEarly(team: Pick<Team, "squads"> | null): string | null
   return led.length ? `有组长的组现在只能检查、看计划，还写不进去：通知还不会先到组长（${led.map(s => s.name).join("、")}）。没有组长的组可以写` : null;
 }
 
+/** Where a stored text departs from what this version knows: the first three places, never what stands there. */
+export const unreadableParts = (error: z.ZodError): string => [...new Set(error.issues.flatMap(i =>
+  i.code === "unrecognized_keys" ? i.keys.map(key => [...i.path, key].join(".")) : [i.path.join(".") || "整份"]))].slice(0, 3).join("、");
 /**
  * A stored revision as this version reads it. A newer version may have written a section this one does not know: then `unreadable` says which,
  * and `spec` is null. That is not a cleared team (`spec` null, `unreadable` null) and must never be taken for one.
@@ -187,8 +190,7 @@ export function readTeam(stored: unknown): { spec: Team | null; unreadable: stri
   if (stored === null) return { spec: null, unreadable: null };
   const parsed = teamSchema.safeParse(stored);
   if (parsed.success) return { spec: parsed.data, unreadable: null };
-  const parts = parsed.error.issues.flatMap(i => i.code === "unrecognized_keys" ? i.keys.map(key => [...i.path, key].join(".")) : [i.path.join(".") || "整份"]);
-  return { spec: null, unreadable: [...new Set(parts)].slice(0, 3).join("、") };
+  return { spec: null, unreadable: unreadableParts(parsed.error) };
 }
 /** The refusal for a team whose current revision this version cannot read. */
 export const teamUnreadable = (version: number, where: string) => new DomainError("TEAM_UNREADABLE",
