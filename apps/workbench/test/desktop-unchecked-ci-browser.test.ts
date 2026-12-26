@@ -1,0 +1,89 @@
+// What could not be looked at once it was out is said the same on 今天 and on the Task's page. See desktop-pages-harness.ts.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { acceptanceConditions, renderAcceptance } from "@evoloop/contracts";
+import { modulePath, skip, uuid, taskId, sessionId, sessionKey, at, read, words, turn, chatOf, stood, open, pages, push, toToday } from "./desktop-pages-harness";
+import { waitingMap } from "./desktop-task-kit";
+
+const tester = uuid(101), resource = `resource:task:${taskId}`;
+const items = [{ how: "在苹果手机上打开结算页", expect: "金额不换行" }], acceptance = renderAcceptance(items, undefined), line = acceptanceConditions(acceptance)[0]!;
+const delivery = { id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(1), artifactRef: "repo:a.md", artifactRevision: "1", projectId: uuid(1), actorId: uuid(100) };
+/** What was written of the one condition at this minute. */
+const looked = (minute: number, observer: string, result: "passed" | "notChecked", seen: string) => ({ id: uuid(700 + minute), taskId, deliveryId: uuid(302), observer, actorId: observer,
+  observerKind: "agent", result: "used", reason: "看过了", evidence: "看过了", createdAt: at(minute), conditionReview: { taskRevisionId: "rev", results: [{ number: 1, condition: line, result, seen }] } });
+/** Handed over at minute 4. */
+const detail = (observations: unknown[], more: Record<string, unknown> = {}) => ({
+  task: { id: taskId, title: "结算页金额换行", state: "in_progress", owner: uuid(100), content: "金额换行了", currentRevisionId: "rev", version: 3 },
+  revision: { id: "rev", content: "金额换行了", acceptance, createdAt: at(1), basisSetId: null, actorId: uuid(100), reason: "写下任务" }, basis: null,
+  proposal: { consumer: tester, acceptanceMode: "independent_agent", completionBoundary: "used", acceptanceItems: items },
+  deliveries: [delivery], observations, closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null,
+  completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [] } }, ...more,
+});
+const member = (id: string, name: string, roleId: string, session: string, key: string) => ({ id, name, roleId, chat: { sessionKey: key }, sessionId: session, state: "idle", sessionIds: [session] });
+const team = read({ members: [member("m1", "开发甲", uuid(100), sessionId, sessionKey), member("m2", "开发乙", tester, uuid(201), "owned:tester")] });
+
+test("today and the Task's page say one thing of what could not be looked at once out, and both turn green when somebody has", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), why = "苹果手机上没看成，手边没有";
+  const used = { id: uuid(900), taskId, deliveryId: uuid(302), actorId: tester, usedAt: at(7), where: "正式站", seen: "安卓上对", result: "good", createdAt: at(7) };
+  const made = (observations: unknown[]) => read(detail(observations, { completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) },
+    liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [used] } } }));
+  const before = [looked(2, tester, "passed", "看到了"), looked(6, tester, "notChecked", why)];
+  const goals = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "结算页金额换行", goalId: null,
+    stageId: null, place: "used", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:goalMap": goals, [resource]: made(before), "resource:team": team } });
+
+  await toToday(page);
+  const shipped = page.getByRole("region", { name: "今天上线的" });
+  await shipped.getByText(why, { exact: true }).waitFor({ timeout: 5_000 });
+  await shipped.getByRole("img", { name: "有一条没看成" }).waitFor({ timeout: 5_000 });
+
+  await shipped.getByRole("button").first().click();
+  const left = page.getByRole("region", { name: "说明和验收" });
+  const tab = left.getByRole("tab", { name: "验收 1 条没看成", exact: true });
+  await tab.click();
+  const table = left.getByRole("table", { name: "验收" }), row = table.getByRole("row").nth(1);
+  await table.waitFor({ timeout: 5_000 });
+  assert.equal(await row.locator('[role="cell"][data-mark]').getAttribute("data-mark"), "unseen");
+  await row.getByRole("img", { name: "没看成" }).waitFor({ timeout: 5_000 });
+  const under = () => row.locator('[role="cell"].col-span-full').allInnerTexts().then((all: string[]) => all.map(text => text.replace(/\s+/g, " ").trim()));
+  assert.deepEqual(await under(), [`没看成 开发乙：${why}`, "上线前看到 开发乙：看到了"]);
+  // What no longer stands is not said in green.
+  const colour = (words: string): Promise<string> => row.getByText(words, { exact: true }).evaluate((element: Element) => getComputedStyle(element).color);
+  assert.notEqual(await colour("上线前看到"), await colour("没看成"));
+  await stood(page);
+  await page.getByRole("tab", { name: "记录", exact: true }).click();
+  const records = page.getByRole("list", { name: "记录" });
+  await records.getByText("试过，有 1 条没看成", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await records.getByText("试过，通过", { exact: true }).count(), 1, "the one before the handover, which looked at everything");
+
+  // Somebody has looked: both turn green.
+  await push(page, resource, made([...before, looked(8, tester, "passed", "手机上看过了")]));
+  await left.getByRole("tab", { name: "验收 过了", exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await row.locator('[role="cell"][data-mark]').getAttribute("data-mark"), "passed");
+  assert.deepEqual(await under(), ["实际看到 开发乙：手机上看过了"]);
+  await toToday(page);
+  await shipped.getByRole("img", { name: "用过了" }).waitFor({ timeout: 5_000 });
+  await shipped.getByText("安卓上对", { exact: true }).waitFor({ timeout: 5_000 });
+});
+
+test("the Task's page: what waits to be closed says what nobody could look at, and with no words of why makes none up", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const wordless = { ...looked(6, "owner", "notChecked", "x"), observerKind: "human", conditionReview: { taskRevisionId: "rev", results: [{ number: 1, condition: line, result: "notChecked" }] } };
+  const waiting = read(detail([wordless], { proposal: { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: items } }));
+  const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": read(waitingMap()), [resource]: waiting, "resource:team": team,
+    "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
+  await toToday(page);
+  await page.getByRole("region", { name: "等你" }).getByText("结算页金额换行", { exact: true }).or(page.getByRole("region", { name: "等你" }).getByText("把导出改对", { exact: true })).first().click();
+  const box = page.getByRole("region", { name: "等你收尾" });
+  await box.getByRole("heading", { name: "1 条没看成，等你收尾" }).waitFor({ timeout: 5_000 });
+  await box.getByRole("button", { name: "关掉这件任务" }).waitFor({ timeout: 5_000 });
+  const left = page.getByRole("region", { name: "说明和验收" });
+  await left.getByRole("tab", { name: "验收 1 条没看成", exact: true }).click();
+  const row = left.getByRole("table", { name: "验收" }).getByRole("row").nth(1);
+  await row.waitFor({ timeout: 5_000 });
+  assert.equal((await row.locator('[role="cell"].col-span-full').innerText()).replace(/\s+/g, " ").trim(), "没看成 你");
+  assert.equal(await row.getByRole("button").count(), 0, "there is no reason to press for");
+});

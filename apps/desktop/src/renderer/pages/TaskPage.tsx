@@ -237,9 +237,11 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
   // The bar writes names into sentences: one nobody here answers to is 别人, never its identifier.
   const steps = stepsOf(detail, me, id => knownName(id, me, members) ?? "别人", waitingFor, named(standing), revisions, zone);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
+  const results = resultsOf(detail, conditions), unseen = results.rows.filter(row => row.unseen).length;
+  const accepts = steps.find(step => step.name === "试")?.state === "done";
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
-    : steps.find(step => step.name === "试")?.state === "done" ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
-      : `验收 ${resultsOf(detail, conditions).passed}/${acceptanceCount}`;
+    : accepts && !unseen ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
+      : accepts ? <span className="text-warning">验收 {unseen} 条没看成</span> : `验收 ${results.passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
     : work?.reader?.kind === "purpose-unspecified" ? `等${named(standing)!.waitingOn ?? "负责的人"}写明要你验收还是给意见`
@@ -296,7 +298,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
       <div className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
         ? <Handoff key={taskId} situation={situation} detail={detail} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
-        : closing && delivery && <Close key={delivery.id} situation={situation} detail={detail} deliveryId={delivery.id} accepted={accepted} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
+        : closing && delivery && <Close key={delivery.id} situation={situation} detail={detail} deliveryId={delivery.id} accepted={accepted} unseen={unseen} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (
@@ -359,7 +361,7 @@ function Loaded({ detail, back, age, onOpenAgent, onOpenTask, full, onFull }: { 
 }
 
 /** `end`: what stands at the right of the row and is not one of its tabs. */
-function Bar({ tabs, end = null }: { tabs: ReadonlyArray<readonly [string, string]>; end?: ReactNode }) {
+function Bar({ tabs, end = null }: { tabs: ReadonlyArray<readonly [string, ReactNode]>; end?: ReactNode }) {
   return (
     <div className="flex h-11 flex-none items-center border-b border-border pr-2">
       <TabsList className="flex h-full flex-1 justify-start gap-1 rounded-none border-0 bg-transparent px-3 py-0 shadow-none">
