@@ -101,7 +101,7 @@ test("the shelf is a resource: read from the list, stale when a document changes
 test("a card shows the first picture or table of the words, else their first three lines, as words", () => {
   assert.deepEqual(coverOf("# 标题\n\n看图：\n\n![现在的样子](current/a.png)\n\n| a |\n| - |\n| 1 |"), { kind: "figure", markdown: "![现在的样子](current/a.png)" });
   assert.deepEqual(coverOf("前言\n\n| 办法 | 多久 |\n| --- | --- |\n| 甲 | 1 天 |\n| 乙 | 4 天 |\n| 丙 | 5 天 |\n| 丁 | 6 天 |\n\n后面"),
-    { kind: "table", markdown: "| 办法 | 多久 |\n| --- | --- |\n| 甲 | 1 天 |\n| 乙 | 4 天 |\n| 丙 | 5 天 |" });
+    { kind: "table", markdown: "| 办法 | 多久 |\n| --- | --- |\n| 甲 | 1 天 |\n| 乙 | 4 天 |" });
   assert.deepEqual(coverOf("# 订单卡片放哪些内容\n\n订单卡片只放三样：\n- **谁的单**、走到哪\n- 别的[点开](https://a.b)再看\n\n第四行"),
     { kind: "lines", lines: ["订单卡片只放三样：", "谁的单、走到哪", "别的点开再看"] });
   // A table in a fenced block is code, not a table of the document; the heading that only repeats the title is not one of the lines.
@@ -109,6 +109,14 @@ test("a card shows the first picture or table of the words, else their first thr
   assert.deepEqual(coverOf("# 只有标题"), { kind: "lines", lines: ["只有标题"] });
   assert.deepEqual(coverOf("   "), { kind: "none" });
   assert.equal(firstWords("# 12 月 23 日日报\n\n办完 26 件，退回 2 件。\n更多"), "办完 26 件，退回 2 件。");
+});
+
+test("the first words of a document are never a table's markup", () => {
+  assert.equal(firstWords("| 群 | 来了 |\n| --- | --- |\n| A 群 | 15 条 |\n\n办完 18 件，退回 1 件。"), "办完 18 件，退回 1 件。");
+  assert.equal(firstWords("群 | 来了\n--- | ---\nA 群 | 15 条\n\n办完 3 件"), "办完 3 件", "a table written without the outer bars");
+  assert.equal(firstWords("## 本周\n\n| 目标 | 要到 |\n| --- | --- |\n| 回得快 | 10 分钟 |"), "本周", "a heading says more than the names of columns");
+  assert.equal(firstWords("| 目标 | **要到** |\n| :-- | --: |\n| 回得快 | 10 分钟 |"), "目标，要到", "nothing but a table: what its columns are called");
+  assert.equal(firstWords("甲 | 乙，中间没有横线"), "甲 | 乙，中间没有横线", "a bar in a sentence is not a table");
 });
 
 test("a first heading that says the title again is not said twice", () => {
