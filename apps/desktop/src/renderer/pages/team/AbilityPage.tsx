@@ -51,7 +51,9 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
   const [opened, setOpened] = useState(false), here = [settingsRead, skillsRead].every(answered) && roles.every(id => trials.has(id));
   if (team && here && !opened) setOpened(true);
 
-  const head = <PageHead title="团队"><Tabs at="members" onGo={onSide} /><Age read={teamRead} /></PageHead>;
+  // Any of them may be the one that was read before and not again: it is said once.
+  const reads = [["team", teamRead], ["settings", settingsRead], ["skills", skillsRead], ...trials] as const;
+  const head = <PageHead title="团队"><Tabs at="members" onGo={onSide} /><span className="[&>*+*]:hidden">{reads.map(([key, read]) => <Age key={key} read={read} />)}</span></PageHead>;
   if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" /></>;
 
   const { columns, rows } = abilitiesOf(team.members, id => {
@@ -73,12 +75,12 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
           <tr className="h-7 align-bottom text-label text-muted-foreground">
             <td className={`${pinned} bg-card`} />
             {groups.map(({ kind, columns }, n) => <th key={kind} scope="colgroup" colSpan={columns.length} className={`px-2 font-normal ${n ? "border-l border-border" : ""}`}>{kinds[kind]}</th>)}
-            <td className="w-full" />
+            {lacking && <td className="w-full" />}
           </tr>
           <tr className="h-9">
             <td className={`${pinned} bg-card`} />
-            {columns.map(column => <th key={column.key} scope="col" title={column.about ?? undefined} className="min-w-[78px] max-w-[112px] px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]">{column.name}</th>)}
-            {lacking ? <th scope="col" className="whitespace-nowrap px-6 text-left text-label font-normal text-muted-foreground">干活缺什么</th> : <td />}
+            {columns.map(column => <th key={column.key} scope="col" title={column.about ?? undefined} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]`}>{column.name}</th>)}
+            {lacking ? <th scope="col" className="whitespace-nowrap px-6 text-left text-label font-normal text-muted-foreground">干活缺什么</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -95,9 +97,9 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
                     </span>
                   </button>
                 </th>
-                {groups.flatMap(({ kind, columns: own }) => row.unread.includes(kind) ? [<td key={kind} colSpan={own.length} role="cell" className="text-center text-label text-text-secondary">没读到</td>]
+                {groups.flatMap(({ kind, columns: own }) => row.unread.includes(kind) ? [<td key={kind} colSpan={own.length} className="text-center text-label text-text-secondary">{kind === "general" && !trials.has(member.roleId) ? "正在读" : "没读到"}</td>]
                   : own.map(column => <td key={column.key} className="text-center"><At cell={row.cells[columns.indexOf(column)]!} column={column} zone={zone} now={now} /></td>))}
-                <td className={`px-6 ${row.lacks?.length ? "text-destructive" : "text-muted-foreground"}`}>{lacking && row.lacks && (row.lacks.join("、") || "不缺")}</td>
+                {lacking && <td className={`px-6 ${row.lacks?.length ? "text-destructive" : "text-muted-foreground"}`}>{row.lacks && (row.lacks.join("、") || "不缺")}</td>}
               </tr>
             );
           })}
@@ -105,7 +107,7 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
             <tr className="h-[42px] border-t border-line-strong [&>*]:bg-background">
               <th scope="row" className={`${pinned} font-normal text-text-secondary`}>几个人真会</th>
               {columns.map(({ key, can }) => <td key={key} className={`text-center font-semibold tabular-nums ${can !== null && can < 2 ? "text-destructive" : ""}`}>{can}</td>)}
-              <td />
+              {lacking && <td />}
             </tr>
           )}
         </tbody>

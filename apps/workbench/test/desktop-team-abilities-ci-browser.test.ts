@@ -63,6 +63,19 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await push(page, skills, gone); await page.getByText("谁带着哪些 Skill 没读到").waitFor({ state: "detached", timeout: 3_000 });
   });
 
+  await t.test("what was read before and not again is said to be from then, once; one that has just come is still being read", async t => {
+    const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, late = (n: number) => ({ ...scene.resources[trials(n)] as object, readAt: at("13:05"), freshness: "failed", error: failed.error });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    const from = page.getByRole("status").filter({ hasText: "内容截至" });
+    assert.equal(await from.count(), 0);
+    for (const n of [5, 6]) await push(page, trials(n), late(n));
+    await from.first().waitFor({ timeout: 3_000 }); assert.equal(await from.count(), 1); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的", "what was read stays");
+    const { members } = (scene.resources["resource:team"] as { data: { members: Array<Record<string, unknown>> } }).data;
+    await push(page, "resource:team", read({ members: [...members, { ...members[4], id: uuid(150), roleId: uuid(150), name: "新来的" }] }));
+    await row(page, "新来的").getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal(await row(page, "新来的").getByText("没读到").count(), 0);
+  });
+
   await t.test("more columns than there is room for: the table is moved sideways, the names stay, and the page does not", async t => {
     const scene = itsAbilities(), many = Array.from({ length: 12 }, (_, n) => ({ name: `a-longer-skill-name-${n}`, description: null }));
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:roleSkills": read({ commit: null, items: [{ roleId: uuid(100), skills: many, missing: [] }] }) } });
