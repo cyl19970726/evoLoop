@@ -659,6 +659,10 @@ export class Space {
   /** The whole of a skill, without what stands above it for the engine: its name and what it is for are said elsewhere. */
   async skillWords({ roleId, name, commit, hash }: { roleId: string; name: string; commit: string; hash: string }): Promise<Reply<{ words: string }>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份 Skill 没有存在这台电脑上。" } };
+    // The service would hand out any that a version of it had, for handoffs from before. A page asks only for what the role has by the list it shows.
+    const list = this.open.get(keyOf({ name: "roleSkills" }))?.held?.data as ResourceTypes["roleSkills"] | undefined;
+    if (list?.commit !== commit || !list.items.find(item => item.roleId === roleId)?.skills.some(skill => skill.name === name && skill.contentHash === hash))
+      return { ok: false, error: { code: "SKILL_NOT_GIVEN", message: "这个职责现在没有带着这一版 Skill。" } };
     try {
       const { body } = await this.deps.api.read<{ body: string }>(projectPath(this.deps.info.projectId, `/roles/${roleId}/skills/${name}?commit=${commit}&hash=${hash}`));
       return { ok: true, value: { words: body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim() } };

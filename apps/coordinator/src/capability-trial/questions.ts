@@ -45,6 +45,7 @@ async function repaired(file: string, limit: number, { signal, judgeMs = 10_000 
   return said === null ? null : said === JSON.stringify(expected);
 }
 
+// The client tells a person in three steps how each is tried: `capabilityTried` (packages/contracts/src/capability-names.ts) is to change with these.
 const makers: Record<Capability, (cwd: string, limits: PaperLimits) => Promise<Omit<Question, "capability">>> = {
   "edit-code": async (cwd, limits) => {
     const limit = 20 + randomInt(60), file = join(cwd, folder, "total.mjs");
