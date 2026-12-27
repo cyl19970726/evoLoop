@@ -5,14 +5,15 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Frame } from "lucide-react";
-import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
+import { pullRequestNumberOf, type PullRequestStatus } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ask, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { Markdown, PlaceImage } from "../agent/Markdown";
 import { Drawing } from "./Drawing";
 import { DocumentImages } from "./Pictures";
 import { headingOf, referenceOf, type Piece } from "./pieces";
-import { button, CopyButton, PieceIcon, PiecesHanded, shutWords } from "./PieceList";
+import { button, CopyButton, PieceIcon, PiecesHanded, shutWords, states } from "./PieceList";
+import { repository } from "./side";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 
@@ -25,10 +26,11 @@ function Outside({ url, called }: { url: string; called: string }) {
   </>;
 }
 
-function Named({ name, how, children }: { name?: string | undefined; how?: string; children?: ReactNode }) {
+function Named({ name, line, how, children }: { name?: ReactNode; /** What it is, in its own words. */ line?: string | undefined; how?: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card px-3.5 py-3">
       {name && <b className="select-text font-semibold [overflow-wrap:anywhere]">{name}</b>}
+      {line && <p className="select-text [overflow-wrap:anywhere]">{line}</p>}
       {how && <p className="text-text-secondary">{how}</p>}
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </div>
@@ -82,8 +84,12 @@ function DocumentWords({ documentId, revisionId, under, given, onLook }: { docum
 
 type Pull = { number: number; url: string | null };
 
-function PullRequest({ pull, called = `PR ${pull.number}` }: { pull: Pull; called?: string }) {
-  return <Named name={called} how={pull.url ? undefined : "它的地址没有读到，到代码仓库里按号找。"}>
+function PullRequest({ pull, read, called = `PR ${pull.number}` }: { pull: Pull; /** What was read of the Task's pull requests. */ read?: readonly PullRequestStatus[]; called?: string }) {
+  // Each is read by its number in this Project's repository: of an address in another one, what was read is some other pull request.
+  const found = read?.find(item => item.number === pull.number)?.snapshot;
+  const snapshot = found && (!pull.url || repository(found.url) === repository(pull.url)) ? found : null;
+  return <Named name={snapshot ? <>{called}<span className={`ml-2 text-label ${states[snapshot.state][1]}`}>{states[snapshot.state][0]}</span></> : called}
+    line={snapshot?.title} {...!pull.url && { how: "它的地址没有读到，到代码仓库里按号找。" }}>
     {pull.url && <><Outside url={pull.url} called={`打开 PR ${pull.number}`} /><CopyButton text={pull.url} /></>}
   </Named>;
 }
@@ -135,8 +141,8 @@ function useArrive(to: { key: string; times: number } | null, drawn: boolean) {
 
 const documentOf = (held: Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">) => { const ref = referenceOf(held); return ref?.kind === "document" ? ref : null; };
 
-export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, onShow }: { delivery: Delivery; /** The pull request the delivery names; no address when it was not read. */ pull: Pull | null;
-  /** The Task's linked pull requests, when the delivery names none. */ linked: readonly Pull[]; who: string; when: string;
+export function Handed({ delivery, pull, linked, read: pullsRead, who, when, pieces, to, listed, onShow }: { delivery: Delivery; /** The pull request the delivery names; no address when it was not read. */ pull: Pull | null;
+  /** The Task's linked pull requests, when the delivery names none. */ linked: readonly Pull[]; /** How each stands, as last read. */ read: readonly PullRequestStatus[]; who: string; when: string;
   /** Of a hand-in of several, each of them; and the one the person asked to see. */ pieces: readonly Piece[] | null; to: { key: string; times: number } | null;
   /** Whether the list of them stands beside this side; and to see one of them here. */ listed: boolean; onShow: (key: string) => void }) {
   const { id: spaceId } = useSpace();
@@ -155,10 +161,10 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
   const pulls = linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
     <h3 className="font-semibold">这件任务关联的 PR</h3>
     <p className="text-text-secondary">这次交付没写明是哪个 PR。</p>
-    {linked.map(item => <PullRequest key={item.number} pull={item} />)}
+    {linked.map(item => <PullRequest key={item.number} pull={item} read={pullsRead} />)}
   </section>;
   // One not among the pieces, as one whose address was not read: said here as in the list.
-  const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <PullRequest pull={pull} /> : null;
+  const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <PullRequest pull={pull} read={pullsRead} /> : null;
   const said = delivery.technicalEvidence && <section className="flex flex-col gap-1.5 border-t border-border pt-3.5">
     <h3 className="font-semibold">交的人说</h3>
     {/* No attachments of its own, and the Task's are not the hand-in's: a picture it names is only named. */}
