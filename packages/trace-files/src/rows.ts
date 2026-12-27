@@ -22,6 +22,14 @@ export function wordsOf(content: unknown): string {
   return typeof content === "string" ? content : blocks(content).filter(block => block.type === "text").map(block => text(block.text)).join("\n");
 }
 
+/** What a line that opens a stretch holds, whichever of the two kinds it is. */
+export const contentOf = (row: Row): unknown => record(row.message)?.content ?? record(row.attachment)?.prompt;
+/** Whether two lines say the same to the letter, with the same pictures, files and pastes. What the host added is not theirs. */
+export function sameWords(one: Row, other: Row): boolean {
+  const [a, b] = [one, other].map(row => JSON.stringify([partsOf(openingOf(row, false)?.text ?? "").pieces.filter(piece => piece.kind !== "added").map(({ kind, text }) => [kind, text.trim()]), blocks(contentOf(row)).filter(block => block.type !== "text" && block.type !== "tool_result")]));
+  return a === b;
+}
+
 const HOST_WORDS = /^\s*(?:<local-command-|<command-message\b|\[Request interrupted)/;
 
 function speakerOf(origin: Row | null): Speaker | null {
@@ -49,7 +57,7 @@ export function openingOf(row: Row, subagent: boolean): Opening | null {
   if (subagent || row.isSidechain === true) return row.isMeta === true ? null : opening("session", words, origin, row);
   if (marked) return opening(marked, words, origin, row);
   if (row.isMeta === true || /^\s*(?:<local-command-|\[Request interrupted)/.test(words)) return null;
-  const host = row.hostSaysNotTyped !== undefined || row.turnOrigin === "scheduled" || HOST_WORDS.test(words) || (words !== "" && !partsOf(words).said.trim());
+  const host = row.hostSaysNotTyped !== undefined || row.turnOrigin === "scheduled" || HOST_WORDS.test(words) || (words !== "" && !partsOf(words).pieces.some(({ kind, text }) => kind !== "pasted" && kind !== "added" && text.trim()));
   return opening(host ? "system" : "unclear", words, null, row);
 }
 
@@ -59,18 +67,21 @@ function opening(speaker: Speaker, words: string, origin: Row | null, row: Row):
 }
 
 /** `pieces`: the same in the order it was written, what the host added last. `before`: the last line said ahead of a piece, which can say what it is: 服务器密码： */
-export interface Piece { kind: "said" | "pasted" | "added"; before: string; text: string }
+export interface Piece { kind: "said" | "command" | "pasted" | "added"; before: string; text: string }
 export interface Said { said: string; pieces: Piece[] }
 /** A paste ends only at a tag with the number it began with: any other closing tag may be part of what was pasted, and what follows it is not the speaker's. */
-const INSERTED = /<pasted_content\b([^>]{0,400})>(?<paste>[\s\S]*?)(?:<\/pasted_content\1>|$)|<(system-reminder|artifact-view-context|side-sessions-event|bash-stdout|bash-stderr)\b[^>]{0,400}>[\s\S]*?(?:<\/\3\b[^>]{0,400}>|$)/g;
+const INSERTED = /<pasted_content\b([^>]{0,400})>(?<paste>[\s\S]*?)(?:<\/pasted_content\1>|$)|^\s*<bash-input>(?<command>[\s\S]*?)(?:<\/bash-input>|$)|<(system-reminder|artifact-view-context|side-sessions-event|bash-stdout|bash-stderr)\b[^>]{0,400}>[\s\S]*?(?:<\/\4\b[^>]{0,400}>|$)/g;
 
-/** What the speaker put in words, apart from what they pasted and what the host added to the same message. */
+/** What the speaker put in words, apart from what they pasted or typed as a command and what the host added to the same message. */
 export function partsOf(words: string): Said {
   const pieces: Piece[] = [], added: string[] = []; let done = 0, before = "";
   const say = (part: string): void => { const text = part.replace(/\n{3,}/g, "\n\n").trim(); if (!text) return; pieces.push({ kind: "said", before, text }); before = text.slice(text.lastIndexOf("\n") + 1); };
   for (const hit of words.matchAll(INSERTED)) {
     say(words.slice(done, hit.index)); done = hit.index + hit[0].length;
-    if (hit.groups!.paste === undefined) added.push(hit[0]); else pieces.push({ kind: "pasted", before, text: hit.groups!.paste.replace(/^\r?\n/, "") });
+    const { paste, command } = hit.groups!;
+    if (paste !== undefined) pieces.push({ kind: "pasted", before, text: paste.replace(/^\r?\n/, "") });
+    else if (command !== undefined) pieces.push({ kind: "command", before: "", text: command.trim() });
+    else added.push(hit[0]);
   }
   if (!done) return { said: words, pieces: [{ kind: "said", before: "", text: words }] };
   say(words.slice(done)); if (added.length) pieces.push({ kind: "added", before: "", text: added.join("\n") });

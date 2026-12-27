@@ -37,6 +37,15 @@ test("the desktop pages: an agent that goes in circles says so at its head and i
     await line(page, circles).waitFor({ state: "detached", timeout: 3_000 });
   });
 
+  await t.test("nothing was found to stop: that is said, and it is not taken for stopped", async t => {
+    const { page, sent } = await open(t, dist, { chat: running(), resources: { "resource:team": team([circles]) }, clock: at(5) });
+    await line(page, circles).waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).stopped = { turnId: null }; });
+    await page.getByRole("button", { name: "停下", exact: true }).first().click();
+    await page.getByRole("main").getByText("没找到可以停的这一轮。").first().waitFor({ timeout: 2_000 });
+    assert.deepEqual((await sent("draft.write")).filter(item => /stopped/.test(item.key) && item.text), [], "it is not kept as stopped by the person");
+  });
+
   await t.test("where nobody here may stop it, it is said and no button is there", async t => {
     const { page } = await open(t, dist, { chat: running(), recovery: { gate: null, hold: null, mayInterrupt: false }, resources: { "resource:team": team([circles]) } });
     await line(page, circles).waitFor({ timeout: 5_000 });
@@ -185,6 +194,9 @@ test("the desktop pages: today says who goes in circles with those that stand, a
       await row.waitFor({ timeout: 5_000 });
       assert.equal(await page.getByRole("list", { name: "停住的" }).count(), 0);
       assert.equal(await stuck.count(), 0, "said of it a second time");
+      // Heard as it is seen: in the side it works, and waits for you.
+      const side = page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ });
+      assert.equal(await side.textContent(), "开发甲运行中，等你");
       // Answered, and it goes on in circles: it is back where it was.
       await push(page, "resource:decisions", decisions([]));
       await page.getByRole("list", { name: "停住的" }).getByText(circles.words).waitFor({ timeout: 3_000 });
