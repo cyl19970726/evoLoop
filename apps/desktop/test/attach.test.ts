@@ -149,6 +149,7 @@ for (const code of ["MEDIA_NOT_STORED", "IMAGE_INPUT_UNSUPPORTED", "INVALID_REQU
   test(`words turned back with ${code} give the words and what they carried back to the box`, async t => {
     const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
     const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined);
+    await seeChat(app, spaceId, target).until(item => item.data?.uploadsTo?.sessionId === seat.session, "the seat's chat is read");
     const one: Attached = { mediaId: uuid(701), sessionId: seat.session, kind: "image", name: "甲.png", byteSize: 4, width: 1, height: 1 };
     seat.refuses({ status: 400, code, message: "服务的原话" });
     const sent = await request("chat.send", { spaceId, target, content: "带着图的话", attachments: [one], fromBox: true, wait: true });
@@ -165,8 +166,8 @@ test("a Session's own chat takes no pictures, and nothing larger than the servic
   const spaceId = await signedIn(app, from), request = requestHandler(app, async () => undefined);
   const one: Attached = { mediaId: uuid(701), sessionId: seat.session, kind: "image", name: "甲.png", byteSize: 4, width: 1, height: 1 };
   const own = await request("chat.send", { spaceId, target: { sessionKey: `owned:${seat.session}` }, content: "话", attachments: [one] });
-  assert.equal(own.ok, false);
+  assert.equal(own.ok ? "" : own.error.message, "这里带不了图和文件。");
   const large = await request("chat.attach", { spaceId, seatId: seat.seatId, name: "大.bin", bytes: new Uint8Array(20 * MB + 1) });
-  assert.equal(large.ok, false);
+  assert.equal(large.ok ? "" : large.error.message, "页面发来的请求不对。");
   assert.deepEqual(from.written, []);
 });
