@@ -8,7 +8,8 @@ import type { ChatTarget } from "../../../shared/bridge";
 import { readPointed, shownName, writePointed, type Pointed } from "../../../shared/pointed";
 import { pointedIcons } from "./Said";
 import { ask, chatDraftKey, useDraft, useLink, useListIf, useResourceIf, useSpace } from "../../data/hooks";
-import { ReleaseAboveBox, type Hold } from "./Release";
+import type { Hold } from "./Release";
+import { GoButton, GoTrouble, type Go } from "./StopCard";
 import { useTyping } from "./typing";
 import type { Stop } from "./useStop";
 import { Answering } from "./Answering";
@@ -31,7 +32,8 @@ export interface ComposerExtras {
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
 }
 
-export function Composer({ target, name, busy, hold, onSent, stop, stopping = false, sessionId, placeholder, engine, model, attach }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+export function Composer({ target, name, busy, hold, go = null, onSent, stop, stopping = false, sessionId, placeholder, engine, model, attach }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+  /** The button of the latest stop, when it stands in the box. */ go?: Go | null;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
   const [trouble, setTrouble] = useState<string | null>(null);
@@ -40,7 +42,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
   // Enter with no connection: why nothing happened is said by the box, until it is back.
   const [unsent, setUnsent] = useState(false);
   if (unsent && !offline) setUnsent(false);
-  const held = !!hold && hold.state !== "released";
+  const held = !!hold && hold.holds && hold.state !== "released";
   useTyping(box);
 
   // ---- Who answers, and where words go while it is busy ----------------------------------------------------------------------------------
@@ -97,7 +99,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
       {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
       {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
       {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}
-      {hold && <ReleaseAboveBox hold={hold} name={name} />}
+      {go?.trouble && <div className="pb-1.5"><GoTrouble words={go.trouble} /></div>}
       <div className="@container flex flex-col gap-2.5 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
         {carried && <PointedChip pointed={carried} remove={() => { attach!.point(null); box.current?.focus(); }} />}
         <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
@@ -108,6 +110,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
             {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">还没停下来</span>}
             {/* Only while it is working is there a choice to make, and not while a stop holds it: then everything waits. */}
             {ways.length > 0 && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
+            {/* Where "停下" stands: nothing is running to stop. */}
+            {!stop && go && <GoButton go={go} />}
             {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"}
               className="flex h-[30px] flex-none items-center gap-2 rounded-md bg-destructive px-3 text-label font-semibold text-background transition-opacity duration-150 hover:opacity-90 disabled:cursor-default disabled:opacity-60">
               <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" ? "正在停" : "停下"}

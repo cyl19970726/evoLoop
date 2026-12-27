@@ -1,11 +1,11 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
-import { useContext, useEffect, useState, type ReactNode, useMemo } from "react";
+import { useContext, useEffect, type ReactNode, useMemo } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
-import type { WorkspaceMessage, WorkspaceRecord, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
-import { AlertTriangle, Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
+import type { WorkspaceMessage, WorkspaceRecord } from "@evoloop/contracts/session-timeline";
+import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -17,20 +17,20 @@ import { readPointed } from "../../../shared/pointed";
 import { Elapsed, RunningCommand, timed } from "./Running";
 import { Withdraw } from "./Withdraw";
 import { personName } from "./words";
-import { ReleaseInCard, type Hold } from "./Release";
+import { CardHead, cardOf, type Latest } from "./StopCard";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
 import { FileButton, Markdown } from "./Markdown";
 import { Media } from "./Media";
 import { TaskCard } from "./TaskCard";
 import { Said } from "./Said";
-import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, stepVerbs, stoppedWords, waitReason, type Receipt, type Row, type Step } from "./rows";
+import { duration, failed, groupSummary, messageFailure, stepKind, stepTarget, stepVerbs, waitReason, type Receipt, type Row, type Step } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 
 /** `hold`: given to the card of the latest stop only, while the stop holds the Session. */
-export function RowView({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
-  const content = <Content row={row} latestFailure={latestFailure} hold={hold} />;
+export function RowView({ row, latest }: { row: Row; latest: Latest | null }) {
+  const content = <Content row={row} latest={latest} />;
   return <div className={column}>{row.kind === "input" || row.kind === "answer" ? <Spoken row={row}>{content}</Spoken> : content}</div>;
 }
 
@@ -45,7 +45,7 @@ function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer
   return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
 }
 
-function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolean; hold: Hold | null }) {
+function Content({ row, latest }: { row: Row; latest: Latest | null }) {
   switch (row.kind) {
     case "input": return <Input sessionKey={row.sessionKey} entry={row.entry} stopped={row.stopped} waits={row.waits} />;
     // Drawn by the page, which has what its buttons do.
@@ -57,7 +57,7 @@ function Content({ row, latestFailure, hold }: { row: Row; latestFailure: boolea
     case "day": return <DayLine date={row.date} />;
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
     case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
-    case "failure": return <Failure turn={row.turn} tried={row.tried} last={row.last} latest={latestFailure} hold={hold} />;
+    case "failure": return <Failure row={row} latest={latest} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;
     case "working": return <Working />;
@@ -132,7 +132,8 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
       {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
-      <span>{halting ? "停好就送" : `${inLine(places.get(messageIdOf(entry)))}${waiting ? `：${waiting}` : ""}`}</span>
+      {/* Why it waits is said on hover, and to a reader of the screen: the line says where it stands. */}
+      <span title={halting ? undefined : waiting || undefined}>{halting ? "停好就送" : inLine(places.get(messageIdOf(entry)))}{!halting && waiting && <span className="sr-only">：{waiting}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
@@ -360,20 +361,18 @@ const times = (tried: Step[]): Map<string, number> => tried.reduce((seen, step) 
   return seen.set(target, count + 1);
 }, new Map<string, number>());
 
-function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean; hold: Hold | null }) {
-  const { say, sessionId, byYou, boxed } = useChatActions();
-  const [sent, setSent] = useState(false);
-  const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
-  const action = "flex h-[30px] items-center rounded-md px-3 text-label font-semibold transition-colors duration-150";
-  // The service says so of a stop made from anywhere; what was pressed here is remembered as well.
-  const own = latest && hold?.state === "words";
-  const why = stoppedWords(turn, own || byYou.has(turn.id)), failure = turn.failure, settles = useSettles();
+/** A Turn that did not get done. `latest`: given to the one nothing has followed, which says what happens now and has the button. */
+function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; latest: Latest | null }) {
+  const { turn, tried, last } = row, { byYou, sessionId } = useChatActions(), settles = useSettles();
+  // An older one is history: what it was about, and nothing to do or to wait for.
+  const card = latest?.card ?? cardOf(null, row, byYou.has(turn.id))!;
+  const own = card.mark === "amber" && !turn.failure, failure = turn.failure, hold = latest?.hold ?? null;
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   return (
     <section ref={settles} aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
-      <h3 className="flex items-center gap-2.5 font-semibold"><AlertTriangle size={14} aria-hidden="true" className={`flex-none ${failure ? "text-destructive" : "text-warning"}`} />{why.title}</h3>
-      {/* Where it stopped. A last step that did not pass is in the list below already. */}
-      {last && !failed(last) && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span><span className="flex-none text-muted-foreground">之后</span></p>}
+      <CardHead card={card} go={latest?.go ?? null} watch={!!latest?.boxed} />
+      {/* Where it stopped. A last step that did not pass is in the list below already; the title of one's own stop says it. */}
+      {last && !failed(last) && !own && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span></p>}
       {tried.length > 0 && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
         {[...times(tried)].slice(-3).map(([target, count]) => <li key={target} className="flex items-center gap-2.5 border-t border-border px-3 py-1.5 text-label first:border-t-0">
           <X size={13} aria-hidden="true" className="flex-none text-destructive" />
@@ -381,15 +380,12 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
           {count > 1 && <span className="flex-none text-caption text-muted-foreground">{count} 次</span>}
         </li>)}
       </ul>}
-      {/* What happens now is said for the stop that still holds; an older one is history. */}
-      {latest && hold?.state !== "released" && <p>{!hold || own ? why.next : hold.why ? hold.why : hold.state !== "ready" && hold.state !== "provider" && hold.state !== "stuck" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
+      {latest && card.line && <p role={hold?.state === "released" ? "status" : undefined}>{card.line}</p>}
       {/* The Turn is over; what it started need not be. */}
       {latest && turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
-      {/* Where the box is, the button is there: not twice. */}
-      {latest && hold && !(boxed && hold.state === "ready") && <ReleaseInCard hold={hold} />}
-      {latest && why.retry && !hold && <div className="flex gap-2">
-        <button type="button" disabled={sent} onClick={() => ask("接着刚才停下的地方做完。")} className={`${action} bg-brand text-on-brand hover:bg-brand-hover disabled:opacity-50`}>让它接着做</button>
-        <button type="button" disabled={sent} onClick={() => ask("换一种办法做，先用一句话说打算怎么做。")} className={`${action} border border-line-strong hover:bg-selected disabled:opacity-50`}>换一种办法</button>
+      {latest && !hold && card.button === "say" && <div className="flex">
+        <button type="button" disabled={latest.said} onClick={() => latest.answer("换一种办法做，先用一句话说打算怎么做。")}
+          className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected disabled:opacity-50">换一种办法</button>
       </div>}
       {said && <details className="group/said">
         <summary className="flex w-fit cursor-default list-none items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground [&::-webkit-details-marker]:hidden">
@@ -401,7 +397,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
   );
 }
 
-/** The service's own sentence when it sees a command still at work; otherwise what the Turn left unfinished, said as not known. */
+/** A command of the stopped Turn that is still at work, on the service's word, or may be, from what the Turn left unfinished. */
 function StillRunning({ sessionId, last }: { sessionId: string; last: Step | null }) {
   const { data, again } = useSceneRead(sessionId, { name: "changes", range: "turn" });
   const undo = data?.undo, reason = undo && !undo.available ? undo.reason : null;
@@ -412,9 +408,14 @@ function StillRunning({ sessionId, last }: { sessionId: string; last: Step | nul
     const timer = setTimeout(again, 1000);
     return () => clearTimeout(timer);
   }, [early, again, data]);
-  if (reason?.startsWith("它开的命令还在跑")) return <p role="status" className="text-warning">{reason}</p>;
-  const left = last?.kind === "tool" && last.nativeKind === "commandExecution" && last.state !== "completed" && last.state !== "failed" ? last.preview : null;
-  return left && !undo?.available ? <p role="status" className="text-warning">它开的命令可能还在跑：{left}。停下的是这一轮，命令不一定跟着停。</p> : null;
+  const command = last?.kind === "tool" && last.nativeKind === "commandExecution" ? last.preview : null;
+  const sure = !!reason?.startsWith("它开的命令还在跑");
+  const left = command && last!.kind === "tool" && last!.state !== "completed" && last!.state !== "failed" && !undo?.available ? command : null;
+  if (!sure && !left) return null;
+  return <p role="status" title={sure ? reason! : undefined} className="flex min-w-0 items-center gap-2 text-label">
+    <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${sure ? "bg-running" : "bg-idle"}`} />
+    <span className="min-w-0 truncate">{sure ? command ? `${command} 还在跑` : "它开的命令还在跑" : `${left} 可能还在跑`}</span>
+  </p>;
 }
 
 function ReceiptRow({ receipt }: { receipt: Receipt }) {

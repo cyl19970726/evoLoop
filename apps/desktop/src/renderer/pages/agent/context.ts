@@ -18,7 +18,7 @@ export interface ChatActions {
   byYou: ReadonlySet<string>;
   /** There is a button on this page that sets it going. */
   releasable: boolean;
-  /** The box is below, with the line that says why it is stopped: the button to set it going is there. */
+  /** The box is below: what is asked about goes above it, and the button of a stop can stand in it. */
   boxed: boolean;
   /** The one reading stopped it: what they say next sets it going. */
   ownStop: boolean;

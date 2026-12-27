@@ -31,6 +31,7 @@ import { saidGoOn } from "./goOn";
 import { lastStop, stoppedWork, waitingWords } from "./stoppedWork";
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
+import { CardHead, CardSight, cardOf, useGo, type Latest, type Sight } from "./StopCard";
 import { useElsewhere } from "./elsewhere";
 import { usePointing } from "./pointing";
 import { Picked } from "./Picked";
@@ -69,6 +70,8 @@ export interface Speaker {
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
   offline: boolean;
+  /** A stop it comes back from by itself. */
+  resuming: boolean;
   state: ProjectSessionState | null;
   /** It works and gets nowhere. */
   stuck: boolean;
@@ -156,11 +159,22 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const places = usePlaces(view, placed);
   // What reading further up changes, whatever row happens to be on top.
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
-  const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
+  const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null, failure = !busy ? stop : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
   const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop, !!view && view.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
+  // What a button says in this chat, as if typed. Either button of a stopped Turn's card takes the place of the go on still owed after a release.
+  const say = useCallback((content: string) => {
+    if (sessionId) saidGoOn(spaceId, sessionId);
+    void ask("chat.send", { spaceId, target, content });
+  }, [spaceId, target, sessionId]);
+  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id));
+  const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", say);
+  const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
+  const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
+  // Held with no stopped Turn to say it on, and nothing to press: the card stands at the end by itself.
+  const alone = !failure && hold?.holds && card && !card.button && hold.state !== "released" ? card : null;
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} /></div>
-    : <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />;
+    : <RowView row={row} latest={row.id === latestFailure ? latest : null} />;
 
   const actions = useMemo<ChatActions>(() => ({
     spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, ownStop: hold?.state === "words", halting: stopping.phase !== "ready",
@@ -183,18 +197,14 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
           : { state: "failed", ...none, message: reply.ok ? "服务没有给出这一步的内容。" : reply.error.message });
       });
     },
-    say: content => {
-      // The buttons of a stopped Turn's card: either of them takes the place of the go on still owed after a release.
-      if (sessionId) saidGoOn(spaceId, sessionId);
-      void ask("chat.send", { spaceId, target, content });
-    },
+    say,
     // With two seats of one role a Task does not say whose it is: the one being read, else nobody rather than the first.
     memberOfRole: roleId => { const of = team?.members.filter(item => item.roleId === roleId) ?? []; return who.roleId === roleId ? who : of.length === 1 ? of[0]! : null; },
     openMember: onOpenAgent,
     agentId: who.id, agentName: who.name, askAbout,
     openTask: taskId => onOpenTask && taskId !== taskHere ? () => onOpenTask(taskId) : null,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, stopping.phase, !footer, maySpeak, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds]);
+  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, stopping.phase, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -209,10 +219,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
 
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
-  const nothing = view && !rows.length && !pending.length && !outgoing.length;
+  const nothing = view && !rows.length && !pending.length && !outgoing.length && !alone;
   return (
-    <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
-      {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+    <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}><CardSight.Provider value={setSight}>
+      {head({ offline, resuming: hold?.state === "resuming", state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
@@ -228,7 +238,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
                 {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
                   <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
               </>}
-              after={(pending.length || outgoing.length) ? <div className={column}>
+              after={(pending.length || outgoing.length || alone) ? <div className={column}>
+                {alone && <section aria-label="停住了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
+                  <CardHead card={alone} go={null} watch={false} />{alone.line && <p>{alone.line}</p>}
+                </section>}
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} />)}
               </div> : null} />}
@@ -241,9 +254,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
       {footer ?? (maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} attach={attach} />
+        // The button is in the box when the card's head is not in sight, or there is no card.
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} go={sight === "none" || sight === "away" ? go : null} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} attach={attach} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
-    </Standing.Provider></Changed.Provider></ChatContext.Provider>
+    </CardSight.Provider></Standing.Provider></Changed.Provider></ChatContext.Provider>
   );
 }
 
@@ -293,20 +307,22 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   // What waits says its place in line.
   const inQueue = !going && state === "waiting" && !halting;
   const status = unsure ? message.error!.message : halting && state === "waiting" ? "停好就送"
-    : `${going ? sendStates.sending : state === "waiting" ? inLine(places.get(messageId)) : sendStates[state]}${why ? `：${why}` : ""}`;
+    : `${going ? sendStates.sending : state === "waiting" ? inLine(places.get(messageId)) : sendStates[state]}${why && state !== "waiting" ? `：${why}` : ""}`;
+  // Why it waits is said on hover, and to a reader of the screen: the line says where it stands.
+  const hover = state === "waiting" && !halting ? why || undefined : undefined;
   // Somebody else's words kept here are not drawn as one's own.
   if (message.other) return (
     <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={13} aria-hidden="true" />别人发来</header>
       <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-[1.7]">{message.content}</p>
-      <p role="status" className={`px-3 pb-2 text-label ${state === "waiting" ? "text-text-secondary" : "text-warning"}`}>{status}</p>
+      <p role="status" title={hover} className={`px-3 pb-2 text-label ${state === "waiting" ? "text-text-secondary" : "text-warning"}`}>{status}{hover && <span className="sr-only">：{hover}</span>}</p>
     </section>
   );
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
       below={!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going || state === "waiting" ? "text-text-secondary" : "text-warning"}`}>
         {inQueue && <WayIcon way="queue" size={14} className="text-warning" />}
-        <span>{status}</span>
+        <span title={hover}>{status}{hover && <span className="sr-only">：{hover}</span>}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {
           const again = async () => (await ask("chat.retry", { spaceId, operationId })).ok;
           // Said anew under another operation: what waits to hear of this one is let go. The same operation again is still heard of.

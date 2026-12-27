@@ -7,7 +7,7 @@ import type { Failure } from "../../../shared/bridge";
  * or else for its code. Only what is shown changes: nothing is decided by these words.
  */
 const theirs = /会话|放行|插话/;
-const goOn = "要你点“让它接着做”";
+const goOn = "要你点“接着做”";
 /** By the whole sentence, where one code says several things. */
 const sentences: Record<string, string> = {
   "会话停住了，要放行。": `它停住了，${goOn}。`,

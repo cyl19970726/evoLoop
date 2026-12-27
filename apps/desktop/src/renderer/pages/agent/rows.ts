@@ -92,17 +92,17 @@ export interface Receipt { id: string; at: string; question: string; answer: str
 
 /** Why a Turn stopped and what happens now, for the person. `retry`: saying "go on" can help. */
 export interface Stopped { title: string; next: string; retry: boolean }
-const goOn = "这一轮到此结束。可以让它接着做。";
+const goOn = "这一轮到此结束。可以接着做。";
 const stops: Record<string, Stopped> = {
   quota_exhausted: { title: "模型额度用完了", next: "要给模型账号充值，或等额度恢复；在那之前再发也会停在这里。", retry: false },
   budget_exceeded: { title: "这次的预算用完了", next: "要放宽预算才能接着做。", retry: false },
   authentication_failed: { title: "模型账号的登录失效了", next: "要重新授权；在那之前再发也会停在这里。", retry: false },
   unsupported_model: { title: "这个账号用不了现在的模型", next: "要换一个模型才能接着做。", retry: false },
-  rate_limited: { title: "被模型服务限流了", next: "过一会儿再让它接着做。", retry: true },
+  rate_limited: { title: "被模型服务限流了", next: "过一会儿再接着做。", retry: true },
   connection_lost: { title: "连不上模型", next: goOn, retry: true },
   provider_unavailable: { title: "模型服务暂时不可用", next: goOn, retry: true },
   provider_rejected: { title: "模型服务没接受这次请求", next: "原因在详情里。可以换一种办法。", retry: true },
-  context_window_exceeded: { title: "对话太长，超过了模型的上限", next: "让它接着做时会先压缩记忆。", retry: true },
+  context_window_exceeded: { title: "对话太长，超过了模型的上限", next: "接着做时会先压缩记忆。", retry: true },
   native_failure: { title: "运行它的程序出错了", next: goOn, retry: true },
   unreported: { title: "停了，没有给出原因", next: goOn, retry: true },
 };
@@ -126,13 +126,13 @@ const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环�
 /**
  * Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. `releasable`: there is a
  * button to set it going; without one, a reason that asks for the button says only that it stands. `own`: the reader stopped it, which
- * the line above the box says, with what ends it.
+ * the card of that stop says.
  */
 export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true, own = false): string {
   if (own && code === "RECOVERY_BLOCKED") return "";
   if (code && waits[code]) return waits[code];
   const said = serviceWords(code, reason);
-  return !releasable && said.includes("让它接着做") ? "它停着" : said;
+  return !releasable && said.includes("点“接着做”") ? "它停着" : said;
 }
 
 export type Row =

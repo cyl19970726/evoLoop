@@ -8,7 +8,8 @@ import { useTrust } from "../pages/trust";
 const blipMs = 10_000;
 
 /** Nothing while all is well. Otherwise one line above the account, never over the page: that the link is down, or that the times are this computer's. */
-export function LinkLine({ link }: { link: LinkView }) {
+/** `headed`: the page on screen says at its head that the link is down (pages/agent/Header.tsx): it is not said a second time here. */
+export function LinkLine({ link, headed = false }: { link: LinkView; headed?: boolean }) {
   const { id } = useSpace();
   const zone = useZone(), written = useResource("zone"), lately = useTrust(written);
   const since = link.state === "offline" ? Date.parse(link.since) : null;
@@ -20,7 +21,7 @@ export function LinkLine({ link }: { link: LinkView }) {
     const timer = setTimeout(() => redraw(count => count + 1), left);
     return () => clearTimeout(timer);
   }, [since]);
-  if (link.state === "connecting") return null;
+  if (link.state === "connecting" || headed && link.state === "offline") return null;
   // Said only on the service's own word just now that none is written: offline, only that is said.
   if (link.state === "online") {
     return lately === "fresh" && written.data && !written.data.timeZone
