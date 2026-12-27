@@ -176,12 +176,22 @@ test("a board that waits to be taken away and is written anew meanwhile stays, w
   await breaks(); await rm(at(N)); const { held } = await folder.save({ files: [{ path: N, text: null, base: hash(more), from: more }] }); assert.deepEqual(held, {});
 });
 test("a board that waits to be taken away does not come back because the canvas puts a word of the person's into it first, once the list is good", async t => {
-  for (const heard of [true, false]) {
-    const { page, at, text, texts, breaks, mends, writes } = await begun(t), typed = put.replace("三号柜", "三号柜小间"), older = put.replace("</body>", "<p>智能体加的一句</p></body>"); writes(typed); assert.equal(await page.flush(), true);
+  // By the service, or by a command of the canvas that comes first.
+  for (const [heard, other] of [[true, false], [false, false], [true, true]]) {
+    const { page, at, text, texts, folder, breaks, mends, writes } = await begun(t), typed = put.replace("三号柜", "三号柜小间"), older = put.replace("</body>", "<p>智能体加的一句</p></body>"); writes(typed); assert.equal(await page.flush(), true);
     await breaks(); await till(() => page.S.broken, "the page has heard of the list"); await writeFile(at(N), older); if (heard) await till(() => page.S.files.get(N).text === older, "and of the older copy");
-    page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300); await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400);
+    page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300); if (other) { const { guard } = folder, command = await Folder.open(folder.root); folder.guard = async () => { folder.guard = guard; await command.guard(); }; } await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400);
     assert.deepEqual([existsSync(at(N)), page.S.files.has(N)], [false, false], "with one press"); const kept = (await texts()).join(); assert.ok(kept.includes("三号柜小间") && kept.includes("智能体加的一句"), kept);
     assert.ok(page.says().includes("放回来"), page.says().join()); page.undo(); assert.equal(await page.flush(), true); assert.match(await text(N), /智能体加的一句/); page.close();
+  }
+});
+test("but what an agent has written anew on it since then stays, with a word of the person's put back into it or not", async t => {
+  const typed = put.replace("三号柜", "三号柜小间"), older = put.replace("</body>", "<p>智能体加的一句</p></body>"), fuller = older.replace("</body>", "<p>又写了整整一段</p></body>");
+  for (const anew of [its, fuller]) {
+    const { page, at, text, index, breaks, mends, writes } = await begun(t); writes(typed); assert.equal(await page.flush(), true);
+    await breaks(); await writeFile(at(N), older); await till(() => page.S.broken && page.S.files.get(N).text === older, "the page has heard of both");
+    page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300); await writeFile(at(N), anew); await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400);
+    const now = await text(N); assert.ok(now.includes(anew === its ? "先登记再领走" : "又写了整整一段"), now); assert.equal(page.S.files.get(N)?.text, now); assert.ok((await index()).boards[N]); page.close();
   }
 });
 test("with the only thing that waited there anew, nothing is left to save, and the page says so while the list is still wrong", async t => {

@@ -167,13 +167,15 @@ export class Folder {
     const seen = new Set(out); for (const path of new Set(changes(this.root).filter(one => one.begun || Date.now() - one.at < SEEN).map(one => one.path))) if (path && !seen.has(path) && !this.link(path) && await this.bytes(path)) out.push(path);
     return out.sort();
   }
+  /** Whether the list is one that cannot be read. */
+  async broken() { try { JSON.parse(await this.text(INDEX) ?? "{}"); return false; } catch { return true; } }
   async read() {
-    const odd = /** @type {string[]} */ ([]), links = /** @type {string[]} */ ([]), all = await this.list(odd, links), files = /** @type {Record<string, { text: string, hash: string }>} */ ({});
+    const odd = /** @type {string[]} */ ([]), links = /** @type {string[]} */ ([]), all = await this.list(odd, links), files = /** @type {Record<string, { text: string, hash: string, over?: string }>} */ ({});
     // The parts of an installed design system are shown inside boards, not as boards.
-    const boards = all.filter(path => isBoard(path) && !path.startsWith("ds/")).slice(0, LIMITS.boards);
+    const boards = all.filter(path => isBoard(path) && !path.startsWith("ds/")).slice(0, LIMITS.boards), own = (await this.hand.all()).files;
     /** There, and not read: not to be taken for gone. */
     const unread = /** @type {Record<string, string>} */ (Object.fromEntries([...links.map(path => [path, LINK]), ...all.filter(path => isBoard(path) && !path.startsWith("ds/") && !boards.includes(path)).map(path => [path, `排在 ${LIMITS.boards} 块以后`])]));
-    await Promise.all(boards.map(async path => { const text = await this.text(path); if (text !== null && text.length <= LIMITS.board) files[path] = { text, hash: hash(text) }; else if (text !== null) unread[path] = "超过 2 MB"; }));
+    await Promise.all(boards.map(async path => { const text = await this.text(path); if (text !== null && text.length <= LIMITS.board) files[path] = { text, hash: hash(text), ...own[path]?.back?.hash === hash(text) ? { over: own[path].back.over } : {} }; else if (text !== null) unread[path] = "超过 2 MB"; }));
     const raw = await this.text(INDEX), trouble = /** @type {string[]} */ ([]);
     let said = /** @type {any} */ ({});
     try { said = JSON.parse(raw ?? "{}"); } catch (error) { trouble.push(`${INDEX} 读不懂：${/** @type {Error} */ (error).message}`); }
@@ -238,7 +240,7 @@ export class Folder {
           // Not what this was made from: written since the guard above looked, perhaps from an older copy, and perhaps only half of it is there yet.
           if (!known()) { await this.hand.guard(); now = await atRest(this.at(path)); }
           // An agent has written over what the person had, and no version can be kept of that yet: till then nothing more goes over it, and this waits.
-          const mine = await this.hand.mine(path);
+          const mine = await this.hand.mine(path, now);
           if (mine !== null && mine !== now && mine !== text && text !== now) {
             if ((await this.read()).broken) { held[path] = now === null ? null : hash(now); break; }
             // It can be read, but could not a moment ago when the guard looked; or somebody has written since. That is kept first.

@@ -11,7 +11,7 @@ import { merge, tokens } from "../board/merge.mjs";
 import { attr, decode, parse, walk, words } from "../board/parse.mjs";
 import { atRest, hash, lies, parsed, readText, writeWhole } from "./files.mjs";
 
-/** `over`: put back although the agent knew of it; 0 till it has heard of that too, then when it did. `first`: the person put the board there, and nobody else has written it since. `kept`: as the person last left it, it is in a version. `made`: the time of the file, when the person last wrote it. `away`: what the person has taken off the wall, as it was remembered, with the hash of its text. `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ told: boolean, over?: number, place?: any, first?: boolean, kept?: boolean, made?: number }} One @typedef {{ files: Record<string, One>, away: Record<string, { text: string, one?: One }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
+/** `over`: put back although the agent knew of it; 0 till it has heard of that too, then when it did. `first`: the person put the board there, and nobody else has written it since. `kept`: as the person last left it, it is in a version. `back`: the text with the person's own put back into it, and what it was put into, for a page that waits on that. `up`: the agent's text that has the person's change in it, while no version can be kept. `made`: the time of the file, when the person last wrote it. `away`: what the person has taken off the wall, as it was remembered, with the hash of its text. `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ told: boolean, over?: number, place?: any, first?: boolean, kept?: boolean, up?: string, back?: { hash: string, over: string }, made?: number }} One @typedef {{ files: Record<string, One>, away: Record<string, { text: string, one?: One }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
 
 /** So often a change is begun again when somebody else has written in the same moment. */
 export const TRIES = 40;
@@ -52,7 +52,8 @@ export class Hand {
       await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), now)]); all.files[path] = { told: true, first: true, made };
       return this.put(all);
     }
-    if (away) await this.drop(all, path);
+    // What the agent has in its own already is remembered no longer once the person goes on from there.
+    if (away || all.files[path]?.up) await this.drop(all, path);
     const first = !!all.files[path]?.first;
     if (!all.files[path]) await writeWhole(this.file(path, "base"), was);
     const same = await readText(this.file(path, "base")) === now;
@@ -80,19 +81,18 @@ export class Hand {
       for (const [path, one] of Object.entries(all.files)) { const mine = path === INDEX ? null : await readText(this.file(path, "mine")); if (mine !== null) { texts[path] = mine; places[path] = one.place; } }
       return asPut = await this.folder.keepAs(`智能体动${await this.called(path)}之前，使用者${all.files[path].first ? "新放" : "改过"}的样子`, "使用者", texts, places);
     };
-    // Once the agent has it in its own, nobody watches what becomes of it: it is there to be found. Of the list it is the words that count, not where things stand.
-    const keepChanged = async (/** @type {string} */ path, /** @type {string} */ base, /** @type {string} */ mine) => {
-      const versions = await this.folder.versions();
-      if (path !== INDEX) return versions.some(one => one.files[path] === hash(mine)) || keepNew(path);
-      const had = wordsOf(parsed(base, {})), fresh = [...wordsOf(parsed(mine, {}))].filter(one => !had.has(one));
-      return versions.some(one => { const there = wordsOf(one.index); return fresh.every(word => there.has(word)); }) || fresh.length && this.folder.keepAs("智能体动墙上的东西之前，使用者写的样子", "使用者", { [INDEX]: mine });
-    };
+    // Once the agent has it in its own, nobody watches what becomes of it: it is there to be found.
+    const keepChanged = async (/** @type {string} */ path, /** @type {string} */ base, /** @type {string} */ mine) =>
+      path === INDEX ? this.keepList(base, mine) : asPut || (await this.folder.versions()).some(one => one.files[path] === hash(mine)) || keepNew(path);
     for (const path of paths) {
       // A link by now: what the person had stays remembered till a file stands there again.
       if (this.folder.link(path)) continue;
       const [base, mine] = await Promise.all([readText(this.file(path, "base")), readText(this.file(path, "mine"))]), other = lies(this.folder.at(path))?.isDirectory(), quick = other ? null : await readText(this.folder.at(path)), now = other || quick === mine ? quick : await atRest(this.folder.at(path));
       // The list may be half written, or wrong for a moment: it is looked at again when it can be read.
       if (now === mine && now !== null || path === INDEX && now !== null && !parsed(now, null)) continue;
+      if (now !== null && all.files[path].up === hash(now) && await this.folder.broken()) continue;
+      // The list is gone: what the person wrote on the wall is in a version, and is remembered till one is written anew.
+      if (path === INDEX && now === null && base !== null && mine !== null) { if (!all.files[path].kept) { all.files[path].kept = any = true; await this.keepList(base, mine); } continue; }
       if (now === null && base !== null && mine !== null && path !== INDEX) {
         // Till the list can be read no version can be kept, so it waits here.
         const there = await this.folder.read(); if (there.broken) continue;
@@ -114,18 +114,19 @@ export class Hand {
       any = true;
       if (base === null || mine === null || now === null) { await this.drop(all, path); continue; }
       const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;
-      const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
+      const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew);
       // It knew, was told that this had been put back, and has written it away once more since: that is meant, and stands. As the person had it stays in a version.
       const { told, over } = all.files[path], first = all.files[path].first && !bare(mine), meant = over && text !== now && await stat(this.folder.at(path)).then(is => Math.max(is.mtimeMs, is.ctimeMs), () => 0) > over;
-      // Till the list can be read no version can be kept, so it waits here.
-      const there = await this.folder.read(), kept = all.files[path].kept || !!all.files[path].first; if (there.broken && (first || meant || lost.length || text === now)) continue;
+      // Till the list can be read no version can be kept, so it waits here. With nothing of the person's gone, what they write goes on being saved.
+      const broken = await this.folder.broken(), kept = all.files[path].kept || !!all.files[path].first;
+      if (broken && (first || meant || lost.length || text === now && !kept)) { if (!first && !meant && !lost.length && text === now) all.files[path].up = hash(now); continue; }
       if (meant) { await this.folder.keepAs(`智能体换掉${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }); await this.drop(all, path); continue; }
       const n = first ? await keepNew(path) : lost.length ? await this.folder.keepAs(`智能体重画${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }) : 0;
-      if (!kept && !n && !there.broken) await keepChanged(path, base, mine);
+      if (!kept && !n && !broken) await keepChanged(path, base, mine);
       // Written once more since it was read: that one is what the person's change goes into.
       if (text !== now && !await this.folder.put(path, now, text, true)) { if (paths.length < tries) paths.push(path); continue; }
       // Of what the person had put there; what stands on another board, as the pattern this one was made after, is not gone.
-      const less = first ? missing(mine, text) : null, gone = less?.pieces.length && !Object.values(there.files).some(file => { const too = new Set(missing(mine, file.text).pieces); return !less.pieces.some(piece => too.has(piece)); }) ? less : null, lines = gone ? quoted(gone.lines) : [];
+      const less = first ? missing(mine, text) : null, gone = less?.pieces.length && !Object.values((await this.folder.read()).files).some(file => { const too = new Set(missing(mine, file.text).pieces); return !less.pieces.some(piece => too.has(piece)); }) ? less : null, lines = gone ? quoted(gone.lines) : [], name = path !== INDEX && (gone || lost.length || back.length) ? await this.name(path) : "";
       if (gone) all.said.push(`你改${name}时，使用者新放在上面的有些没有了：${few(lines.length ? lines : ["图、手画的线或脚本"])}。他那时的样子在第 ${n} 版。是他让你改的，就不用管。`);
       if (gone?.most) all.lost = [...all.lost, { file: path, words: lines[0] ?? "图、手画的线或脚本", version: n, at: new Date().toISOString() }].slice(-6);
       else if (lost.length) {
@@ -137,10 +138,16 @@ export class Hand {
       if (back.length) all.said.push(`你写${name}用的是旧稿，盖掉了使用者自己改的，已经替你放回去：${(path === INDEX ? back.map(one => withNames(one, places)) : back).join("；")}。${told ? "是他让你换掉的，就再写一次，这回算数。" : "接着改之前，先读现在的文件。"}`);
       if (told) all.files[path].over = 0;
       // What it is told from now on is the agent's own text.
-      delete all.files[path].first; if (kept || !there.broken) all.files[path].kept = true;
+      delete all.files[path].first; delete all.files[path].up; all.files[path].back = { hash: hash(text), over: hash(now) }; if (kept || !broken) all.files[path].kept = true;
       await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), text), rm(this.file(path, "steps"), { force: true })]);
     }
     if (any) await this.put(all);
+  }
+  /** What the person wrote on the wall itself is in a version, in one of them: the words count, not where things stand. `still`: the list they may still be in. @param {string} base @param {string} mine @param {string} [still] */
+  async keepList(base, mine, still) {
+    const had = wordsOf(parsed(base, {})), fresh = [...wordsOf(parsed(mine, {}))].filter(one => !had.has(one)), all = (/** @type {any} */ index) => { const there = wordsOf(index); return fresh.every(word => there.has(word)); };
+    if (all({}) || still && all(parsed(still, {})) || (await this.folder.versions()).some(one => all(one.index))) return;
+    await this.folder.keepAs("智能体动墙上的东西之前，使用者写的样子", "使用者", { [INDEX]: mine });
   }
   /** The same board under another name: what the person wrote into it goes along. @param {All} all @param {string} path @param {string} to */
   async renamed(all, path, to) {
@@ -166,11 +173,13 @@ export class Hand {
     const [base, mine, steps] = await Promise.all([readText(this.file(path, "base")), readText(this.file(path, "mine")), readText(this.file(path, "steps"))]); if (base === null || mine === null) return;
     // Somebody's older copy may have come over the person's right before the command read it.
     const under = change(base), over = mine === stood ? now : change(mine); if (under === null || over === null) return;
+    // The command stands, and what it wrote over is to be found.
+    if (path === INDEX && !one.kept) await this.keepList(base, mine, over);
     if (path === INDEX ? isDeepStrictEqual(parsed(under, 0), parsed(over, 0)) : under === over && !one.first) return this.settled([path]);
     await Promise.all([writeWhole(this.file(path, "base"), under), writeWhole(this.file(path, "mine"), over), writeWhole(this.file(path, "steps"), JSON.stringify(parsed(steps, []).map(change).filter(Boolean)))]);
   }
-  /** As the person left it; null where nothing is remembered. @param {string} path */
-  async mine(path) { return (await this.all()).files[path] ? readText(this.file(path, "mine")) : null; }
+  /** As the person left it; null where nothing is remembered, or where what stands there has it in it. @param {string} path @param {string | null} [now] */
+  async mine(path, now) { const one = (await this.all()).files[path]; return !one || now && one.up === hash(now) ? null : readText(this.file(path, "mine")); }
   /** For the agent, with the next thing it hears. @param {string} line */
   async say(line) { const all = await this.all(); all.said.push(line); await this.put(all); }
   /** As a person reads it. @param {string} path */

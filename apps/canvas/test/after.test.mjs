@@ -350,8 +350,21 @@ test("words the person changed on the agent's board, taken up by the agent and d
   // Several at once are in one version, and a version that has it already is enough.
   { const one = await over(hers); assert.equal((await one.folder.save({ files: [{ path: B, text: hers, base: hash(was), from: was }] })).ok, true); await writeFile(one.at(B), up); await came(one, up, A); const all = await one.folder.versions(); assert.equal(all.length, 1); const { texts } = await one.folder.version(1); assert.deepEqual([texts[A].text, texts[B].text], [hers, hers]); }
   { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await writeFile(one.at(B), page("全新的", "一张")); await came(one, up, A); assert.equal((await one.folder.versions()).length, 1); }
+  // It need not be the last one, and what it is called says what the person did.
+  { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await one.save(its, hers); await one.folder.keep("后来的", "智能体"); await one.save(hers, its); await came(one, up, A); assert.equal((await one.folder.versions()).length, 2); }
+  { const one = await over(hers); await came(one, up, A); assert.match((await one.folder.versions())[0].say, /使用者改过的样子$/); }
   // While the list is wrong no version can be kept: it waits.
   { const one = await over(hers), whole = await one.text(LIST); await writeFile(one.at(LIST), "{ 写了一半"); await writeFile(one.at(A), up); await one.folder.guard(); await writeFile(one.at(LIST), whole); assert.deepEqual((await came(one, up, A)).kept, [hers]); }
+  // What can go back without one goes back at once, and is in one with the next writing after.
+  { const one = await over(hers), whole = await one.text(LIST); await writeFile(one.at(LIST), "{ 写了一半"); assert.deepEqual([(await came(one, its2, A)).now, (await one.folder.versions()).length], [hers2, 0]); await writeFile(one.at(LIST), whole); await one.folder.guard(); assert.deepEqual((await came(one, hers2.replace("怎么关", "如何关"), A)).kept, [hers2]); }
+});
+test("while the list is wrong the person goes on writing on a board that has their words in it, and takes it away: nothing of theirs is written over, so nothing waits", async () => {
+  const hers = was.replace("第一段", "我改的一段"), up = hers.replace("预览怎么开", "预览这样开"), more = up.replace("我改的一段", "我改的一段，又加一句"), wrong = async () => { const one = await canvas(), whole = await one.text(LIST); assert.equal((await one.save(hers, was)).ok, true); await writeFile(one.at(LIST), "{ 写了一半"); await writeFile(one.at(A), up); await one.folder.guard(); return { ...one, mends: () => writeFile(one.at(LIST), whole) }; };
+  { const one = await wrong(), said = await one.save(more, up); assert.deepEqual([said.ok, said.held, await one.text(A)], [true, {}, more]); await one.folder.guard(); assert.equal(await one.text(A), more);
+    await one.mends(); assert.deepEqual((await came(one, page("全新的", "一张"), A)).kept.filter(Boolean).slice(0, 1), [more]); }
+  { const one = await wrong(), said = await one.save(null, up); assert.deepEqual([said.ok, said.held, existsSync(one.at(A))], [true, {}, false]); }
+  // Where the agent has written over them it waits, as it did.
+  { const one = await wrong(), other = page("全新的", "一张"); await writeFile(one.at(A), other); const { held } = await one.save(other.replace("全新的", "我又写的"), other); assert.deepEqual([Object.keys(held), await one.text(A)], [[A], other]); }
 });
 test("what the person wrote on a note on the wall is in a version too, when the agent has it in its list and drops it later; where they put things makes none", async () => {
   const one = await canvas(), put = async (now, was) => assert.equal((await one.folder.save({ index: { value: now, base: hash(was), from: was } })).ok, true), count = async () => (await one.folder.versions()).length;
@@ -361,6 +374,22 @@ test("what the person wrote on a note on the wall is in a version too, when the 
   await one.folder.keep("开头", "智能体"); await put({ ...await one.index(), notes: { n1: { kind: "sticky", x: 10, y: 20, w: 200, h: 120, text: "先问仓库" } } }, await one.text(LIST)); await agent({ title: "智能体起的名" }); assert.equal(await count(), 2);
   await agent({ notes: {} }); assert.equal((await one.folder.version(2)).index.notes.n1.text, "先问仓库"); assert.deepEqual((await one.index()).notes, {});
   await move(); await agent({ title: "又一个名" }); assert.equal(await count(), 2);
+  // One that has them is enough, however things stood then.
+  await put({ ...await one.index(), notes: { n2: { kind: "sticky", x: 10, y: 20, w: 200, h: 120, text: "再问一次" } } }, await one.text(LIST)); await one.folder.keep("我留的", "使用者"); await move(); await agent({ title: "再一个名" }); assert.equal(await count(), 3);
+  // One kept for a board has the list as it is.
+  await one.save(first, was); await put({ ...await one.index(), notes: {} }, await one.text(LIST)); await writeFile(one.at(LIST), JSON.stringify({ ...await one.index(), title: "最后的名" })); await writeFile(one.at(A), first.replace("怎么开", "这样开")); await one.folder.guard(); const last = await one.folder.version(4); assert.deepEqual([last.index.title, last.texts[A].text], ["最后的名", first]);
+});
+test("the names the person gave are kept like what they wrote: when the agent takes them up and drops them, when a command of the canvas gives another, when the list is deleted and written anew", async () => {
+  const given = { title: "我的画布", pages: [{ id: "p1", name: "我的一页" }], boards: { ...list().boards, [A]: { ...list().boards[A], title: "我起的名" } } };
+  /** Of the person's, all that some version has. */ const kept = async one => (await one.folder.versions()).map(({ index }) => [index.title, index.pages[0]?.name, index.boards[A].title]), named = async change => { const one = await canvas(), stands = await one.text(LIST); assert.equal((await one.folder.save({ index: { value: { ...JSON.parse(stands), ...change }, base: hash(stands), from: stands } })).ok, true); return one; };
+  for (const [key, value] of Object.entries(given)) { const one = await named({ [key]: value }); await writeFile(one.at(LIST), JSON.stringify({ ...await one.index(), notes: { n1: { kind: "text", x: 5, y: 5, text: "它写的便条" } } })); await one.folder.guard(); assert.deepEqual(await kept(one), [[key === "title" ? "我的画布" : "一张", key === "pages" ? "我的一页" : undefined, key === "boards" ? "我起的名" : "甲"]], key); }
+  // Two of them, and a version that has one is not enough.
+  { const one = await named({ title: "我的画布" }); await one.folder.keep("我留的", "使用者"); const stands = await one.text(LIST); await one.folder.save({ index: { value: { ...JSON.parse(stands), boards: given.boards }, base: hash(stands), from: stands } }); await writeFile(one.at(LIST), JSON.stringify({ ...await one.index(), title: "它起的" })); await one.folder.guard(); assert.deepEqual((await kept(one)).at(-1), ["我的画布", undefined, "我起的名"]); }
+  // A command: with it the person's is gone, and what it left alone makes no version.
+  { const one = await named({ boards: given.boards }); await one.folder.changeIndex(({ index }) => { index.boards[B].title = "它起的"; }); assert.deepEqual(await kept(one), []); await one.folder.changeIndex(({ index }) => { index.boards[A].title = "它起的"; }); assert.deepEqual(await kept(one), [["一张", undefined, "我起的名"]]); assert.equal((await one.index()).boards[A].title, "它起的"); }
+  // Deleted, looked after in between, and written anew from what the agent had.
+  { const one = await named({ boards: given.boards, notes: { n1: { kind: "sticky", x: 10, y: 20, w: 200, h: 120, text: "先问仓库" } } }); await rm(one.at(LIST)); await one.folder.guard(); await one.folder.guard(); assert.deepEqual(await kept(one), [["一张", undefined, "我起的名"]]); assert.equal((await one.folder.version(1)).index.notes.n1.text, "先问仓库");
+    await writeFile(one.at(LIST), JSON.stringify(list())); await one.folder.guard(); const now = await one.index(); assert.deepEqual([now.boards[A].title, now.notes.n1?.text], ["我起的名", "先问仓库"]); }
 });
 test("where only little of it is gone, or it says the same in another way, it is kept all the same: the page is quiet, and the agent hears what is gone", async () => {
   const quiet = async (one, then, says) => { const { said, page, kept, now } = await came(one, then); assert.equal(said, says ? said : ""); if (says) assert.match(said, says); assert.deepEqual([page, kept, now], [[], [lockers], then]); };
