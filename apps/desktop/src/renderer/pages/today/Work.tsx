@@ -8,6 +8,7 @@ import { placeDot } from "../agent/TaskCard";
 import type { GoalMap } from "../../../shared/goal-map";
 import { colourOf, placeOf } from "../goals/look";
 import { standingOf } from "../task/model";
+import { named } from "../task/side";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
 
@@ -52,10 +53,15 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
         const stuck = !!member && !standing?.back && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
         // Sent back, or left with nobody making it: it is said of the Task as 目标与任务 and its own page say it. That who does it stands, or goes in circles, is said of them.
         const left = standing && (standing.place === "rework" || standing.again || standing.back) ? standing : null;
+        // What waits for somebody else is not held up by its maker: that they stand still is not said of it, and who it waits for is, as 目标与任务 has it.
+        const elsewhere = standing && !left && standing.place !== "doing" && standing.place !== "not_started" ? standing : null;
+        const awaited = elsewhere?.place === "waiting_other" ? named(elsewhere)!.waitingOn : null;
         // Nobody makes what stands still: its dot is not the blue of what is under way.
-        const status = stoppedRole(task.owner) ? left ? { words: placeOf(left), dot: left.place === "doing" && !left.again ? "bg-destructive" : placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
+        const status = stoppedRole(task.owner) && !elsewhere ? left ? { words: placeOf(left), dot: left.place === "doing" && !left.again ? "bg-destructive" : placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
           : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
-          : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) } : null;
+          : awaited ? { words: `等${awaited}`, dot: placeDot("waiting_other") }
+          : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) }
+          : elsewhere ? { words: placeOf(elsewhere), dot: placeDot(colourOf(elsewhere)) } : null;
         return (
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className="border-t border-border first:border-t-0">
             <button type="button" disabled={!member} onClick={() => member && onOpenAgent(member.id)} className={line}>
