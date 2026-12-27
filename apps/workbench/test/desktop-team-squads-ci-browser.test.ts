@@ -67,8 +67,9 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
   await t.test("five of them stand in two rows; one written down who is not in the list is named, and nobody is said to be at nothing who is at something", async t => {
     const one = (name: string, lead: string | null, ...members: string[]) => ({ name, title: name, lead, members });
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsSquads([one("甲", "A 群助手", "B 群助手"), one("乙", null, "C 群助手"), one("丙", "开发甲", "开发乙"), one("丁", null, "独立体验"), one("戊", "没开的", "复盘")]) }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquads(page);
-    await squad(page, "戊").waitFor({ timeout: 5_000 }); const top = async (name: string) => Math.round((await squad(page, name).boundingBox())!.y);
-    assert.equal(await top("甲"), await top("丙")); assert.equal(await top("丁"), await top("戊")); assert.ok(await top("丁") > await top("甲"));
+    // At one moment, for the page still comes into place.
+    await squad(page, "戊").waitFor({ timeout: 5_000 }); const [a, , c, d, e] = await page.evaluate((names: string[]) => names.map(name => Math.round(document.querySelector(`section[aria-label="${name}"]`)!.getBoundingClientRect().top)), ["甲", "乙", "丙", "丁", "戊"]);
+    assert.equal(a, c); assert.equal(d, e); assert.ok(d > a);
     assert.equal(await words(squad(page, "戊")), "戊 今天报统筹 2 条 没开的 组长 空着"); assert.equal(await words(squad(page, "统筹")).then((all: string) => all.startsWith("统筹 等你")), true); assert.equal(await runsOver(page), false);
   });
 });
