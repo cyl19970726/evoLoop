@@ -36,8 +36,8 @@ export function useWhenCurrent<A>(current: Current, now: Situation, run: (args: 
   useEffect(() => {
     if (!held || current === "checking") return;
     setHeld(null);
-    // Not to be had: the page says that where the button stands.
-    if (current !== "current") return;
+    // Not to be had. The button dims, and why is on it for who rests there: that the press did not go is written.
+    if (current !== "current") { setStopped("没发出去"); return; }
     const what = changed(held.at, now);
     if (what) setStopped(`没发：${what}`);
     else latest.current(held.args);

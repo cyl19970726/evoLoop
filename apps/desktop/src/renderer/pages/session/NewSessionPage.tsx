@@ -1,6 +1,6 @@
 /** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, LoaderCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
@@ -11,7 +11,7 @@ import { pasteAttaches } from "../../../shared/attach";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
-import { Reading } from "../../shell/Reading";
+import { Reading, Spoken } from "../../shell/Reading";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { engineNames, type Engine } from "../agent/who";
@@ -145,8 +145,9 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           </Pick>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
             className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
-            {sending ? <Reading what="正在建" className="text-on-brand" /> : <ArrowUp size={16} aria-hidden="true" />}
+            {sending ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={16} aria-hidden="true" />}
           </button>
+          {sending && <Spoken what="正在建" />}
         </div>
       </div>
     </form>

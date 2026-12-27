@@ -9,6 +9,8 @@ import { writeDraft } from "../../data/draft";
 import { useDraft, useResource, useSpace } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
 import { Reading } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
+import { dimmed, Why } from "../../shell/Why";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
 import { checking, readingBack, usePress } from "./send";
@@ -33,6 +35,12 @@ export function givenWords({ state, recipientActorId, assignedBy }: NonNullable<
   }
 }
 
+/** Not to be pressed now (`why`): it stays where the keyboard finds it, and says why to who rests on it. */
+function Held({ why, disabled, onClick, className, children }: { why: string | null; disabled: boolean; onClick: () => void; className: string; children: ReactNode }) {
+  return <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && disabled} onClick={() => why || onClick()}
+    className={`${className} ${dimmed}`}>{children}</button></Why>;
+}
+
 const main = "h-[34px] flex-none rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50";
 const other = "h-[34px] flex-none rounded-md border border-line-strong px-3.5 text-label font-semibold hover:bg-selected disabled:opacity-50";
 
@@ -52,7 +60,7 @@ function State({ press, holding, note }: { press: ReturnType<typeof usePress>; h
     {holding && <Reading what="正在核对最新的" />}
     {press.taken && <Reading what={readingBack} />}
     {!press.busy && press.out && <Reading what={checking} />}
-    {press.trouble && <p role="alert" className="text-label text-warning">{press.trouble}</p>}
+    {press.trouble && <NotDone className="text-label">{press.trouble}</NotDone>}
   </>;
 }
 
@@ -126,11 +134,11 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
           {boxed && <textarea ref={box} rows={2} maxLength={4000} readOnly={press.locked || hold.holding} aria-label={refusing ? "为什么接不了" : "结果"} aria-invalid={wanted && !typed.trim()}
             placeholder={refusing ? "为什么接不了" : "结果是什么"} value={typed} onChange={event => { setWanted(false); (refusing ? setReason : setResult)(event.target.value); }}
             className="select-text rounded-md border border-line-strong bg-transparent px-2.5 py-2 outline-none aria-invalid:border-warning focus-visible:shadow-[var(--focus-ring)]" />}
-          <span className="flex gap-2" title={why ?? undefined}>
-            {taking && !stale && !returning && <button type="button" className={main} disabled={off || hold.holding} onClick={() => answer("accept", "接手了")}>接过来</button>}
-            {!taking && !stale && <button type="button" className={main} disabled={off || hold.holding} onClick={() => written("submit")}>交结果</button>}
+          <span className="flex gap-2">
+            {taking && !stale && !returning && <Held why={why} className={main} disabled={off || hold.holding} onClick={() => answer("accept", "接手了")}>接过来</Held>}
+            {!taking && !stale && <Held why={why} className={main} disabled={off || hold.holding} onClick={() => written("submit")}>交结果</Held>}
             {taking && !stale && !returning && <button type="button" className={other} disabled={press.locked || hold.holding} onClick={() => setReturning(true)}>接不了</button>}
-            {(returning || stale) && <button type="button" className={other} disabled={off || hold.holding} onClick={() => written("return")}>退回给{from}</button>}
+            {(returning || stale) && <Held why={why} className={other} disabled={off || hold.holding} onClick={() => written("return")}>退回给{from}</Held>}
             {returning && !stale && <button type="button" className={other} disabled={hold.holding} onClick={() => { setReturning(false); setWanted(false); }}>不退了</button>}
           </span>
         </div>
@@ -157,8 +165,8 @@ export function Close({ situation, detail, deliveryId, accepted, unseen, online,
     <Box label="等你收尾">
       <h2 className="text-heading">{unseen ? `${unseen} 条没看成` : "验收过了"}，等你收尾</h2>
       {may ? <>
-        <span ref={settles} title={why ?? undefined}><button type="button" className={main} disabled={press.locked || !!why || hold.holding}
-          onClick={() => hold.press(accepted)}>关掉这件任务</button></span>
+        <span ref={settles}><Held why={why} className={main} disabled={press.locked || hold.holding}
+          onClick={() => hold.press(accepted)}>关掉这件任务</Held></span>
       </> : <p>请项目所有者在网页工作台关</p>}
       <State press={press} holding={hold.holding} note={hold.note} />
     </Box>

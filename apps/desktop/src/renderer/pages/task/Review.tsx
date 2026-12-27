@@ -6,7 +6,8 @@ import { Check, ChevronRight, FileText, LoaderCircle, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import type { TaskCheck } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
-import { Reading } from "../../shell/Reading";
+import { Reading, Spoken } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
 import { Why } from "../../shell/Why";
 import { handInOf, type Said } from "./judge";
 import type { Place } from "./model";
@@ -131,8 +132,9 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
           </div>
         )}
       </div>
+      {(busy || hold.holding) && <Spoken what={hold.holding ? "正在核对最新的" : "正在交"} />}
       {!busy && out && <Reading what={checking} />}
-      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+      {trouble && <NotDone className="text-label">{trouble}</NotDone>}
       {taken && back && <Reading what={readingBack} />}
       {hold.note && !closed && <p role="status" className="text-label">{hold.note}</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")

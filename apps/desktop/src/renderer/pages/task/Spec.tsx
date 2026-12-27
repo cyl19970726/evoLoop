@@ -11,7 +11,7 @@ import { resultsOf, type Mark, type Results, type Seen } from "./results";
 export function Story({ detail, big = false }: { detail: Facts; /** A short first paragraph is set larger, where it stands. */ big?: boolean }) {
   // The table the service writes into the body is drawn by `Acceptance`, once.
   // "关闭后下一步：无" is written by the service into the text of a Task it registers for a pull request: with nothing after, it says nothing.
-  const words = useMemo(() => stripAcceptanceBlock(detail.revision.content).replace(/^关闭后下一步：无\n?/m, ""), [detail.revision.content]);
+  const words = useMemo(() => stripAcceptanceBlock(detail.revision.content).replace(/^关闭后下一步：无[ \t]*(?:\n|$)/m, ""), [detail.revision.content]);
   return <div className={`text-body ${big && leadFirst(words) ? "[&>div>p:first-child]:text-[17px] [&>div>p:first-child]:text-text-secondary" : ""}`}><Markdown source={words} /></div>;
 }
 

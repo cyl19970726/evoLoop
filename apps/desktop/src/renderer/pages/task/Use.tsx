@@ -10,6 +10,7 @@ import { useSettles } from "../agent/settle";
 import type { CommandOutcome, Reply } from "../../../shared/bridge";
 import { refusalWords } from "../agent/words";
 import { Reading } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
 import { Why } from "../../shell/Why";
 import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
@@ -99,7 +100,11 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
     if (locked || !online) return;
     const record = recordOf(result, typed, human, no);
     setMissing("missing" in record ? record : null);
-    if ("missing" in record) return box.current?.focus();
+    if ("missing" in record) {
+      // Spaces alone would keep the words that are asked for out of sight.
+      if (record.inBox) setTyped("");
+      return box.current?.focus();
+    }
     if (result === "good") setMarked("");
     hold.press([result, record.words]);
   };
@@ -138,7 +143,7 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
           </span>
           {hold.note && <p role="status" className="text-label">{hold.note}</p>}
           {!busy && kept && <Reading what={checking} />}
-          {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+          {trouble && <NotDone className="text-label">{trouble}</NotDone>}
         </form>
       )}
     </div>

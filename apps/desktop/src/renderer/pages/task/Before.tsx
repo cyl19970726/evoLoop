@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { useSettles } from "../agent/settle";
 import { Reading } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
 import { Why } from "../../shell/Why";
 import type { AsksState } from "./Asks";
 import { sayKey, wordingKey } from "./kept";
@@ -25,12 +26,12 @@ function Told({ tell, id, words, when, situation, why, children }: { tell: Tell;
   const { note, holding, press } = useWhenCurrent<{ how: "send" | "repeat" | "resend"; words: string }>(when, situation, ({ how, words }) => how === "repeat" ? say.repeat(words) : void (how === "resend" ? say.resend?.() : say.send(words)));
   return (
     <span ref={settles} className="flex flex-none items-center gap-2">
-      {say.trouble && <span role="alert" className="text-label text-warning">{say.trouble}</span>}
+      {say.trouble && <NotDone className="text-label">{say.trouble}</NotDone>}
       {holding && <Reading what="正在核对最新的" />}
       {note && <span role="status" className="text-label">{note}</span>}
       {say.state === "told" ? <><span role="status" className="flex items-center gap-1.5 text-label"><Check size={14} aria-hidden="true" className="text-(--role-green)" />跟{tell.to}说了</span>
         {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "repeat", words })} className="h-7 rounded-md px-2.5 text-label text-text-secondary hover:bg-selected hover:text-foreground">再说一次</button>}</>
-        : say.state === "waiting" ? say.resend ? <><span role="status" className="text-label">没送到</span>
+        : say.state === "waiting" ? say.resend ? <><span role="status" className="text-label">没收到回话</span>
           {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "resend", words })} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</> : <Reading what="正在发" />
           // Not to be pressed now: it stays where it is, and says why to who rests on it.
           : why ? <Why words={why}><button type="button" aria-disabled="true" className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold opacity-50">{children}</button></Why>

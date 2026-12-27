@@ -34,7 +34,7 @@ function useGone(): { heard: string } | null {
   return link.state === "offline" && Date.now() - since! >= blipMs ? { heard: link.heardAt && zone ? readTime(link.heardAt, zone) : "" } : null;
 }
 
-/** The service is gone: since when what is on screen stands. What it had got to still opens from here; "重试" comes to the pointer and the keyboard. */
+/** The service is gone: since when what is on screen stands. What it had got to still opens from here; "再试" comes to the pointer and the keyboard. */
 function Gone({ heard, steps }: { heard: string; steps: Row[] }) {
   const { id: spaceId } = useSpace();
   return (

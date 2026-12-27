@@ -347,7 +347,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         {changed && <span role="status" className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${changed.dot}`} />{changed.words}</span>}
         {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
         {(full && !holding ? phase : shown) === "cancelled" && <span>已经取消</span>}
-        {heldBy && !changed && <span className="flex-none" title={heldBy.whole}>{heldBy.words}</span>}
+        {heldBy && !changed && !full && <span className="flex-none" title={heldBy.whole}>{heldBy.words}</span>}
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}><Track steps={steps} now={now} day={day} /></div>

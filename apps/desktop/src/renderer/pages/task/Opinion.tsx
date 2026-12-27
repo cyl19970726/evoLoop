@@ -5,7 +5,8 @@ import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
 import { refusalWords } from "../agent/words";
-import { Reading } from "../../shell/Reading";
+import { Reading, Spoken } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
 import { Why } from "../../shell/Why";
 import type { Reply, CommandOutcome } from "../../../shared/bridge";
 import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
@@ -74,8 +75,9 @@ export function Opinion({ newer, handed, situation, taskId, deliveryId, question
           className={`flex h-[34px] items-center gap-2 self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50 ${why ? "cursor-default opacity-50" : ""}`}>
           {(busy || hold.holding) && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}发给它</button></Why>
       </>}
+      {(busy || hold.holding) && <Spoken what={hold.holding ? "正在核对最新的" : "正在交"} />}
       {!busy && kept && <Reading what={checking} />}
-      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+      {trouble && <NotDone className="text-label">{trouble}</NotDone>}
     </div>
   );
 }

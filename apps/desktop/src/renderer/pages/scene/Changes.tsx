@@ -277,7 +277,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
       {trouble && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
       {asked && undo && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
-          <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部，也有你自己改的" : "会退回这些，也有你自己改的"}</p>
+          <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部，可能有你自己改的" : "会退回这些，可能有你自己改的"}</p>
           {/* Why new and changed files stay, in the service's words: without it the names below read as all there was. */}
           {asked.unlisted && <NotDone className="pb-1.5 text-small">{asked.unlisted}</NotDone>}
           <div className="max-h-48 overflow-y-auto">

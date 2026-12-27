@@ -10,12 +10,13 @@ import { useLost } from "../pages/task/send";
 /** What the person did, by command. One that is not here is called 操作. */
 const names: Partial<Record<string, string>> = { "decision.request.answer": "回答", "session.input.reply": "回复", "session.message.cancel": "撤回消息", "runtime.session.recovery.resume": "“接着做”" };
 
+/** What was not done: a red cross, and the words in the page's own colour. */
+const Cross = () => <X size={14} aria-hidden="true" className="h-[1lh] flex-none text-destructive" />;
+
 /**
  * Operations whose answer was lost and that turned out to be refused, and words from a Task's page that did not get through once the page had
  * moved on. The page they were done on may be gone, so this is said below every page.
  */
-/** What was not done: a red cross, and the words in the page's own colour. */
-const Cross = () => <X size={14} aria-hidden="true" className="h-[1lh] flex-none text-destructive" />;
 
 export function Refused() {
   const { id: spaceId } = useSpace(), zone = useZone(), refused = useOperations().filter(item => item.state === "refused");

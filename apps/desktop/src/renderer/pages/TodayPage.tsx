@@ -270,7 +270,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
           {open && trust === "old" && <Missed what={waiting.length || rowIds.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
           {open && !waiting.length && trust === "unknown" && <Reading />}
           {/* Old for both is said once, above. */}
-          {unread && !(trust === "old" && mapRead.data) && <Missed what={unread} />}
+          {unread && !(trust === "old" && mapRead.data) && <Missed what={mapRead.data?.truncated && mapTrust !== "old" && !waiting.length && !rowIds.length ? "任务没列全" : unread} />}
           {standing.length + stuck.length > 0 && <Section name="停住了"><StoppedList stuck={stuck} stops={standing} onOpenAgent={onOpenAgent} /></Section>}
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
