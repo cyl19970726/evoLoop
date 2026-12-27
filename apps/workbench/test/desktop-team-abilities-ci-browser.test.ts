@@ -165,6 +165,15 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   });
 
+  await t.test("one of them has a long name: it is cut in its column, which grows no wider, and may be read whole", async t => {
+    const scene = itsAbilities(), team = scene.resources["resource:team"] as { data: { members: Array<{ id: string; name: string }> } }, long = "看着店里每一笔退款从申请到到账的那一位长名字同事";
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:team": { ...team, data: { ...team.data, members: team.data.members.map((member, n) => n === 2 ? { ...member, name: long } : member) } } } });
+    const wide = () => row(page, long).getByRole("rowheader").evaluate((one: Element) => Math.round(one.getBoundingClientRect().width));
+    await page.setViewportSize({ width: 1440, height: 900 }); await toAbilities(page); await table(page).waitFor({ timeout: 5_000 }); assert.equal(await wide(), 200);
+    assert.equal(await row(page, long).getByTitle(long, { exact: true }).evaluate((one: Element) => one.scrollWidth > one.clientWidth), true);
+    await page.setViewportSize({ width: 760, height: 800 }); await page.waitForFunction(() => document.querySelector("tbody th")!.getBoundingClientRect().width < 141, null, { timeout: 3_000 }); assert.equal(await wide(), 140);
+  });
+
   await t.test("what one lacks has a long name: there is room for the columns yet; with nobody lacking anything the edge fades all the way down", async t => {
     const scene = itsAbilities(), long = `a_name_without_one_place_to_end_a_line_in_${"x".repeat(22)}`, many = Array.from({ length: 9 }, (_, n) => ({ name: `skill-${n}`, description: null }));
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:roleSkills": read({ commit: null, items: [{ roleId: uuid(105), skills: many, missing: [long] }] }) } });
@@ -265,6 +274,14 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await push(page, standing, waiting); await drawn(); assert.deepEqual(await both(), before, "what the service holds");
     await push(page, skills, failed); await beside.getByText("带着哪些 Skill 没读到").waitFor({ timeout: 3_000 }); await push(page, skills, waiting); await drawn();
     assert.equal(await beside.getByText("带着哪些 Skill 没读到").count(), 1); assert.equal(await page.getByText("谁带着哪些 Skill 没读到").count(), 1); assert.equal(await page.getByText("正在读").count(), 0);
+  });
+
+  await t.test("opened while what could not be read is asked for again: what the table knows is said beside it at once, and nothing is waited for", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }), beside = page.getByRole("region", { name: "会什么", exact: true }), keys = ["resource:roleSkills", "resource:roleSettings", `resource:roleTrials:${uuid(106)}`];
+    await page.setViewportSize({ width: 1440, height: 900 }); await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    for (const key of keys) await push(page, key, failed); await row(page, "开发乙").getByText("没读到").first().waitFor({ timeout: 3_000 }); for (const key of keys) await push(page, key, waiting);
+    await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click(); await beside.waitFor({ timeout: 800 });
+    assert.deepEqual(await beside.getByRole("status").allInnerTexts(), ["试过什么没读到", "带着哪些 Skill 没读到", "要用什么没读到"]);
   });
 
   await t.test("nothing of one is read yet, and it takes long: that is said beside the table too", async t => {

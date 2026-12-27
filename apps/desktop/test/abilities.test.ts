@@ -102,4 +102,6 @@ test("what a skill is for, in a sentence of Chinese: its own first one; none, wh
   assert.deepEqual(["Use the business CLI to take an assignment. Applies also to a change.", "Use it when somebody says “部署” or “上线”.", "Takes an assignment through delivery. 领任务、交东西、写下一步。"].map(inChinese), [null, null, "领任务、交东西、写下一步"], "a word of it in quotes is no sentence");
   assert.deepEqual(['Create weekly reports. Use when the user says "帮我写周报", "总结这一周" or "整理一下进展".', "Use when somebody says 「帮我写周报。」 or 『总结这一周』.", "使用者说“帮我发布。”时用它，别的时候不用。平时不用。", "登记一笔退款（先查单。再登记）。登记完说一声。", "读 AGENTS.md 和“怎么合。md”里的规矩", "没写完的“引号。后面还有"].map(inChinese),
     [null, null, "使用者说“帮我发布。”时用它，别的时候不用", "登记一笔退款（先查单。再登记）", "读 AGENTS.md 和“怎么合。md”里的规矩", "没写完的“引号"], "however much is in quotes; and what ends within quotes or brackets ends no sentence");
+  assert.deepEqual(["Use when the user says '帮我写周报', '总结这一周' or '整理一下进展'.", "Use it for the user's words ‘帮我写周报。’ or ‘总结这一周的进展’.", "Writes reports (写周报、整理进展、总结这一周的工作).", "Writes reports（写周报、整理进展、总结这一周的工作）.", "登记退款 (refund, in the business CLI of the shop)。平时不用。", "Reads what the agents' owner wrote. 看负责人写了什么。"].map(inChinese),
+    [null, null, null, null, "登记退款 (refund, in the business CLI of the shop)", "看负责人写了什么"], "nor what is in single quotes, or in brackets; an apostrophe is no quote");
 });

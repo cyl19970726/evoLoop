@@ -89,7 +89,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
 
   // Whose line it is and what they lack stay in sight, and what lies under either fades there. With nobody lacking anything the edge at the right is one of its own.
   const edge = `sticky right-0 z-10 ${under ? "before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-7 before:border-r before:border-line-strong before:bg-linear-to-l before:from-background before:to-transparent" : ""}`, lacks = `bg-card ${edge}`;
-  const pinned = `sticky left-0 z-10 w-[140px] min-w-[140px] pl-3 pr-2 text-left @[560px]:w-[200px] @[560px]:min-w-[200px] @[560px]:pl-4 ${before ? "after:pointer-events-none after:absolute after:inset-y-0 after:left-full after:w-7 after:border-l after:border-line-strong after:bg-linear-to-r after:from-background after:to-transparent" : ""}`;
+  const pinned = `sticky left-0 z-10 w-[140px] min-w-[140px] max-w-[140px] pl-3 pr-2 text-left @[560px]:w-[200px] @[560px]:min-w-[200px] @[560px]:max-w-[200px] @[560px]:pl-4 ${before ? "after:pointer-events-none after:absolute after:inset-y-0 after:left-full after:w-7 after:border-l after:border-line-strong after:bg-linear-to-r after:from-background after:to-transparent" : ""}`;
   /** The names over the columns keep off what is pressed to go on. */
   const clear = `${before ? "left-[176px] @[560px]:left-[236px]" : ""} ${!under ? "" : lacking ? "right-[144px] @[560px]:right-[168px]" : "right-9"}`;
   /** As far as there are columns in sight, but for one that goes along. */
@@ -123,7 +123,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                   <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex w-full min-w-0 items-center gap-2.5 text-left">
                     <Face id={member.id} name={member.name} />
                     <span className="min-w-0 leading-[1.3]">
-                      <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
+                      <b title={member.name} className="block truncate font-semibold group-hover:underline">{member.name}</b>
                       {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
                     </span>
                   </button>
@@ -149,11 +149,15 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   const at = columns.findIndex(column => column.key === ability), column = columns[at], lead = team.members.find(member => member.lead);
   const all = column ? rows.flatMap((row, n) => row.cells[at] || row.unread.includes(column.kind) ? [{ member: team.members[n]!, cell: row.cells[at] ?? null, reading: column.kind === "general" ? pending(team.members[n]!.roleId) : reading.skill }] : []) : [];
 
+  // What is read here is known here: beside the table nothing of it is waited for once more.
+  const role = team.members.find(member => member.id === one)?.roleId;
+  const somebody = one && role && <Person key={one} id={one} reads={{ trials: trials.get(role), standing: standings.get(role), settings: settingsRead, skills: skillsRead }} now={now} onClose={close} onOpenAgent={onOpenAgent} />;
+
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       {head}
       <div ref={body} className="flex min-h-0 flex-1">
-        {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /> : (
+        {one && !beside ? somebody : (
           <div className="flex min-w-0 flex-1 flex-col">
             {column ? <>
               <div className="min-h-0 flex-1 overflow-y-auto px-7 py-4">
@@ -174,7 +178,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
             </div>}
           </div>
         )}
-        {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border"><Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /></aside>}
+        {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border">{somebody}</aside>}
       </div>
     </div>
   );
