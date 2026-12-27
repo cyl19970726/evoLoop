@@ -49,6 +49,11 @@ export interface GoalMapTask {
    * （旧版服务也没有）不能当成没人在做；`place` 不是 `doing` 时，false 也不说明没人在做（比如真人接了手）。
    */
   working?: boolean;
+  /**
+   * 开了工，现在没人在做，因为上一趟没做成，又没有人退回过它：`broke` 是跑断了或被停下，`check` 是交了、检查没过。只在 `doing` 里、`working` 不是 true 时给；
+   * 旧版服务没有这一格，它把这些都算在 `rework` 里。有人退回过的一律是 `rework`，退回以后重做又断了也是。
+   */
+  again?: "broke" | "check";
   /** 最近一次看过当前交付、记了结论的是谁，什么时候；`name` 是 null：查不到名字。没有交付、没人看过是 null。旧版服务没有这一格。 */
   checkedBy?: { id: string; name: string | null; at: string } | null;
   /** 当前交付指向的 PR 链接；交付不是 PR 或还没有交付是 null。是否已合并这里不说。 */

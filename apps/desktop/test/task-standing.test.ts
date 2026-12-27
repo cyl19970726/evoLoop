@@ -1,9 +1,11 @@
 /** The Task's page says where a Task stands as 目标与任务 does: the service's place decides. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { phaseOf, reworkWords, standingOf, stepsOf, type Facts } from "../src/renderer/pages/task/model";
+import { phaseOf, standingOf, stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import type { GoalMap, TaskPlace } from "../src/shared/goal-map";
-import type { OfRow } from "../src/shared/steps";
+import { withStops, type OfRow } from "../src/shared/steps";
+import { colourOf, placeOf } from "../src/renderer/pages/goals/look";
+import { taskFacts } from "../src/renderer/pages/task";
 import { goalMap } from "./fixture/goal-map";
 
 const at = (minute: number) => `2026-10-01T08:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -25,13 +27,24 @@ const seen = (facts: Facts, list: GoalMap | null) => {
   return [phaseOf(facts, "我", standing), ...stepsOf(facts, "我", id => id, null, standing, null, "Asia/Shanghai").map(step => `${step.name}:${step.state}${step.note ? `:${step.note}` : ""}`)];
 };
 
-test("the map has as rework also what nobody sent back: a Run that broke off, a check that failed, one who stands still in it. That is not called 返工", () => {
-  const failed = { ...detail(), deliveries: [{ ...detail().deliveries![0]!, technicalResult: "failed" }] } as unknown as Facts, sent = { ...detail(), observations: [{ id: "o1", deliveryId: "d1", observer: "我", result: "notUsed", createdAt: at(1) }] } as unknown as Facts;
-  const says = (facts: Facts, row: OfRow | null = null) => [stepsOf(facts, "我", id => id, null, standingOf(map("rework"), facts), null, "Asia/Shanghai", row).find(step => step.state === "now")!.note, reworkWords(facts, row)];
-  assert.deepEqual(says(detail()), ["没做成，等重做", "没做成，等重做"]);
-  assert.deepEqual(says(failed), ["检查没过，等重交", "检查没过，等重交"]);
-  assert.deepEqual(says(failed, { unasked: false, back: false, undone: "停住了：连不上模型" }), ["停住了：连不上模型", "停住了：连不上模型"]);
-  assert.deepEqual(says(sent, { unasked: false, back: false, undone: "停住了：连不上模型" }), ["开发甲返工", "返工"], "somebody did send it back");
+test("what came to nothing, and what was sent back: the card, the Task's page and 目标与任务 say the same words of it, in the same colour", () => {
+  const minute = 60_000, now = Date.parse(at(2)), failed = { ...detail(), deliveries: [{ ...detail().deliveries![0]!, technicalResult: "failed" }] } as unknown as Facts;
+  const none = { ...detail(), deliveries: [] } as unknown as Facts, tried = { ...detail(), observations: [{ id: "o1", deliveryId: "d1", observer: "我", result: "notUsed", createdAt: at(1) }] } as unknown as Facts;
+  const used = { ...detail(), observations: [{ id: "o1", deliveryId: "d1", observer: "我", result: "used", createdAt: at(1) }], completion: { boundary: "used", liveUse: { records: [{ deliveryId: "d1", result: "bad", createdAt: at(1), usedAt: at(1) }] } } } as unknown as Facts;
+  const redone = { ...tried, revision: { ...tried.revision, id: "r2", createdAt: at(1) } } as Facts;
+  const says = (facts: Facts, place: TaskPlace, again?: "broke" | "check", { stop = false, row = null as OfRow | null, waited = 5 } = {}) => {
+    const drawn = map(place), list = withStops({ ...drawn, tasks: drawn.tasks.map(task => ({ ...task, since: new Date(now - waited * minute).toISOString(), ...again && { again } })) }, stop ? [{ taskId: "t1", cause: "连不上模型" }] : [], now);
+    const standing = standingOf(list, facts)!, card = taskFacts(facts, standing);
+    return [card.status.words, placeOf(list.tasks[0]!), stepsOf(facts, "我", id => id, null, standing, null, "Asia/Shanghai", row).find(step => step.state === "now")!.note, card.status.place, colourOf(list.tasks[0]!)];
+  };
+  const stopped = "停住了：连不上模型", broke = "没做成，等重做", check = "检查没过，等重交";
+  assert.deepEqual(says(none, "doing", "broke", { stop: true }), [stopped, stopped, stopped, "rework", "rework"], "stopped, and that one still stands: in red");
+  assert.deepEqual(says(none, "doing", "broke"), [broke, broke, broke, "doing", "doing"]);
+  assert.deepEqual(says(none, "doing", "broke", { waited: 31 }), [broke, broke, broke, "rework", "rework"], "from half an hour on it waits too long, as in 协作");
+  assert.deepEqual(says(failed, "doing", "check"), [check, check, check, "doing", "doing"]);
+  for (const [what, facts] of Object.entries({ "by who tried it": tried, "by a real use": used, "and made again, which broke off": redone }))
+    assert.deepEqual(says(facts, "rework"), ["返工", "返工", "开发甲返工", "rework", "rework"], what);
+  assert.deepEqual(says(redone, "doing", undefined, { row: { unasked: false, back: true } }), ["在做", "在做", "开发甲返工", "doing", "doing"], "being made again now");
 });
 
 test("the service's place decides which time it is, and what the step it stands at says", () => {

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, sessionId, sessionKey, read, chatOf, open, pages, push } from "./desktop-pages-harness";
-import { aDay, at, member, turnOf, work } from "./desktop-team-day";
+import { aDay, at, member, turnOf } from "./desktop-team-day";
 
 const row = (page: any, name: string) => page.getByRole("region", { name: "谁在做什么" }).getByRole("listitem", { name, exact: true });
 const bars = (page: any, name: string) => row(page, name).locator("[aria-label*=' 到 ']");
@@ -291,14 +291,12 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     const seat = read({ detail: { seat: { createdAt: at("9:00", -20), current: { seq: 2, startedAt: at("13:20") } }, segments: [{ seq: 2, sessionKey: `owned:${uuid(207)}`, from: at("13:20"), to: null }, { seq: 1, sessionKey: `owned:${uuid(290)}`, from: at("9:00", -20), to: at("13:20") }], olderSeq: null }, held: [], unconfirmed: [] });
     const one = (n: number, place: string, since: string, more: object = {}) => ({ ...map.data.tasks[0], id: uuid(n), title: `活 ${n}`, place, since, workSessionId: uuid(290), checkedBy: null, ...more });
     const tasks = [one(451, "used", at("10:00", -5)), one(452, "used", at("11:00", -5)), one(453, "handed_over", at("12:00", -5)), one(454, "used", at("9:30"), { workSessionId: uuid(207), checkedBy: { id: "person", name: "负责人", at: at("9:20") } }), one(455, "used", at("10:00", -6)),
-      one(456, "rework", at("10:00", -9), { checkedBy: { id: uuid(101), name: "复盘", at: at("9:40") } }), one(457, "used", at("10:00"), { workSessionId: uuid(205) }), one(458, "rework", at("9:40"))];
+      one(456, "rework", at("10:00", -9), { checkedBy: { id: uuid(101), name: "复盘", at: at("9:40") } }), one(457, "used", at("10:00"), { workSessionId: uuid(205) }), one(458, "doing", at("9:40"), { again: "broke" })];
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, decisions: scene.decisions, resources: { ...scene.resources, [`resource:seat:${id}`]: seat, "resource:goalMap": { ...map, data: { ...map.data, tasks } } } });
-    const rows = (more = false) => push(page, "resource:openWork", read({ tasks: [work(456, "活 456", "做", "again", "9:40", { by: uuid(207), from: uuid(101), back: true }), work(458, "活 458", "做", "again", "9:40", { by: uuid(207) })], more })); await rows();
     await toTeam(page); await row(page, "独立体验").getByRole("button", { name: /独立体验/ }).click();
     const who = page.getByRole("region", { name: "独立体验这个人" }), week = page.getByRole("region", { name: "这周" });
     await week.waitFor({ timeout: 5_000 });
     assert.match((await week.innerText()).replace(/\s+/g, " "), /^这周真用过 3 件 交了 1 件，1 件在返工 真用过 交了 3 五 六 日 一 二 三 1 四$/, "a Run that broke off was sent back by nobody");
-    await rows(true); await week.getByText("交了 1 件，至少 1 件在返工").waitFor({ timeout: 3_000 }); await push(page, "resource:openWork", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }); await week.getByText("交了 1 件，在返工的没读到").waitFor({ timeout: 3_000 }); await rows();
     assert.deepEqual(await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["五 2 1", "六 0 0", "日 0 0", "一 0 0", "二 0 0", "三 0 0", "四 1 0"].map(text => { const [name, used, handed] = text.split(" "); return `周${name}，真用过 ${used} 件，交了 ${handed} 件`; }));
     // As high as there are many, and what was only handed over is not full green.
     const bars = await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => [...each.querySelectorAll("[aria-hidden] > span")].map(bar => [bar.className, bar.getBoundingClientRect().height])));
@@ -350,9 +348,9 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     // Of the Task it stands still in, too: nobody sent that one back.
     assert.match(await page.getByRole("region", { name: "开发乙今天的活" }).innerText(), /导出改版\s+停住了：连不上模型/);
     // Once it goes on: 返工 is what somebody sent back.
-    const map = scene.resources["resource:goalMap"] as any, redone = (back: boolean) => push(page, "resource:openWork", read({ tasks: [work(408, "导出改版", "做", "again", "12:36", { by: uuid(206), back })], more: false }));
-    await push(page, `resource:recovery:${uuid(206)}`, read({ gate: { phase: "open" }, hold: null })); await redone(false); await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [...map.data.tasks, { ...map.data.tasks[0], id: uuid(408), title: "导出改版", place: "rework" }] } });
-    const redo = page.getByRole("region", { name: "开发乙今天的活" }); await redo.getByText("没做成，等重做").waitFor({ timeout: 3_000 }); await redone(true); await redo.getByText("返工", { exact: true }).waitFor({ timeout: 3_000 });
+    const map = scene.resources["resource:goalMap"] as any, stands = (more: object) => push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [...map.data.tasks, { ...map.data.tasks[0], id: uuid(408), title: "导出改版", ...more }] } });
+    await push(page, `resource:recovery:${uuid(206)}`, read({ gate: { phase: "open" }, hold: null })); await stands({ place: "doing", again: "broke" });
+    const redo = page.getByRole("region", { name: "开发乙今天的活" }); await redo.getByText("没做成，等重做").waitFor({ timeout: 3_000 }); await stands({ place: "rework" }); await redo.getByText("返工", { exact: true }).waitFor({ timeout: 3_000 });
     // Wide again: both are there.
     await page.setViewportSize({ width: 1440, height: 900 }); await page.getByRole("region", { name: "谁在做什么" }).waitFor({ timeout: 3_000 });
     assert.equal(await page.getByRole("region", { name: "开发乙这个人" }).count(), 1);

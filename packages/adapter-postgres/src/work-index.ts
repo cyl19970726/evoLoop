@@ -150,6 +150,18 @@ export async function readSchema(db: Database): Promise<Schema> {
 const handedOverPrerequisite = (schema: Schema): string =>
   schema.liveUse ? "task_prerequisite_handed_over(d.project_id,d.task_id,d.depends_on_task_id)" : "false";
 
+/**
+ * Whether the Task's newest Delivery was sent back: `task_delivery_sent_back` (migration 200), or a step its Flow requires. Newest is the order of
+ * `task_handed_over_delivery`, of any revision: every Run begins a new one, and what was handed over before it is no `effective_delivery` any more.
+ */
+const sentBackSql = (schema: Schema): string => !schema.liveUse ? "NULL::boolean" : `CASE WHEN t.state='in_progress' THEN (
+        SELECT task_delivery_sent_back(t.project_id,newest.delivery_id) OR COALESCE(CASE WHEN effective_delivery.delivery_id IS NOT NULL THEN flow_gate.returned
+            ELSE ${schema.flows ? "(SELECT bool_or(s.required AND s.state IN ('failed','changes','reject')) FROM flow_delivery_steps(t.project_id,newest.delivery_id) s)" : "NULL"} END,false)
+        FROM (SELECT COALESCE(effective_delivery.delivery_id,(SELECT d.delivery_id FROM delivery d
+            JOIN task_revision r ON r.project_id=d.project_id AND r.task_id=d.task_id AND r.revision_id=d.task_revision_id
+            WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY r.version DESC,d.created_at DESC,d.delivery_id DESC LIMIT 1)) AS delivery_id) newest
+        WHERE newest.delivery_id IS NOT NULL) IS TRUE ELSE false END`;
+
 function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4): string {
   return `WITH facts AS (
     SELECT t.project_id,t.task_id,t.version,t.current_revision_id,t.title,t.kind,t.owner,t.state,
@@ -196,6 +208,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       review_latest.reviewed_change_sequence AS review_change_sequence,
       closure.closure_id IS NOT NULL AS has_closure,
       consumer_conclusion.result AS consumer_conclusion_result,flow_gate.steps AS flow_steps,
+      ${sentBackSql(schema)} AS sent_back,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,waiting_task.handed_over AS waiting_task_handed_over,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       declared.completion_boundary,declared.without_pull_request,
@@ -1063,6 +1076,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : flowResponsible(row, phase, conventionResponsible(row, phase, taskResponsibility(row, phase, timing))), assignment,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
+    sentBack: row.sent_back ?? null,
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
     acceptanceConvention: acceptanceConvention(row),

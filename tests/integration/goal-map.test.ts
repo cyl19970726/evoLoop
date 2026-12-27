@@ -238,7 +238,7 @@ before(async () => {
     } else if (kind === 3) {
       await ask(await create("answered", "not_started", "not_started"), true);
     } else {
-      const taskId = await create("failed_run", "rework", "rework");
+      const taskId = await create("failed_run", "doing", "doing");
       // A failed Run holds its Session for recovery, so each gets its own.
       await run(taskId, "failed", await session(randomUUID()));
     }
@@ -279,7 +279,7 @@ async function list(): Promise<LeaderWorkTask[]> {
 
 /** The places the task list's phase allows. */
 const allowed: Record<LeaderWorkTask["phase"], TaskPlace[]> = {
-  cancelled: ["cancelled"], closed: ["used", "handed_over"], awaiting_live_use: ["handed_over"], rework: ["rework"],
+  cancelled: ["cancelled"], closed: ["used", "handed_over"], awaiting_live_use: ["handed_over"], rework: ["rework", "doing"],
   awaiting_acceptance: ["waiting_you", "waiting_other"], awaiting_close: ["waiting_you", "waiting_other", "used"],
   blocked: ["waiting_you", "waiting_other"], unknown: ["waiting_you", "waiting_other"],
   awaiting_release: ["waiting_you", "waiting_other", "used"], awaiting_prerequisite: ["waiting_you", "waiting_other", "used"],
@@ -301,6 +301,8 @@ test("every Task is in one place, the one it was built for, and the task list's 
     assert.equal(task.place, want.person, `${want.kind} for the person (${listedTask.phase})`);
     assert.equal(other.place, want.lead, `${want.kind} for the lead (${listedTask.phase})`);
     assert.ok(allowed[listedTask.phase].includes(task.place), `${want.kind}: phase ${listedTask.phase} but place ${task.place}`);
+    assert.equal(task.again, want.kind === "failed_run" ? "broke" : undefined, want.kind);
+    assert.equal(listedTask.sentBack, want.kind === "rework", want.kind);
     assert.equal(task.stageId, listedTask.stage?.stageId ?? null);
     assert.equal(task.goalId, listedTask.goal?.goalId ?? null);
     // Two identities read the same data: only whom it is for differs.
@@ -366,6 +368,9 @@ test("one reading: how long it takes and how many statements it sends", async ()
   });
   await read("person");
   times.sort((a, b) => a - b);
+  const lists: number[] = [];
+  for (let i = 0; i < 9; i++) { const started = performance.now(); await list(); lists.push(performance.now() - started); }
+  console.log(`task list, ${total} Tasks: median ${lists.sort((a, b) => a - b)[4]!.toFixed(0)} ms (${lists[0]!.toFixed(0)}–${lists[8]!.toFixed(0)})`);
   const shape = (await pool.query(`SELECT (SELECT count(*) FROM delivery)::int AS deliveries,(SELECT count(*) FROM consumer_observation)::int AS observations,
     (SELECT count(*) FROM task_session_assignment_revision)::int AS assignment_revisions,(SELECT count(*) FROM runtime_run)::int AS runs,
     (SELECT count(*) FROM leader_work_change)::int AS changes`)).rows[0];

@@ -4,12 +4,12 @@
  */
 import type { TaskDetail } from "@evoloop/contracts";
 import type { GoalMapTask, TaskPlace } from "../../shared/goal-map";
-import { placeOf } from "./goals/look";
+import { colourOf, placeOf } from "./goals/look";
 import { acceptedNow } from "./task/model";
 
 export interface TaskStep { name: string; state: "done" | "now" | "bad" | "ahead"; at: string | null }
 export interface TaskFacts {
-  /** `place` null: the goal map has not said. */
+  /** `place`: whose colours it is in; null: the goal map has not said. */
   status: { words: string; place: TaskPlace | null };
   /** Of the newest delivery. */
   check: "通过" | "没通过" | null;
@@ -23,13 +23,13 @@ const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
 
 export function taskFacts(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion">,
-  standing: Pick<GoalMapTask, "place" | "closed" | "forYou"> | null): TaskFacts {
+  standing: Pick<GoalMapTask, "place" | "closed" | "forYou" | "again" | "undone"> | null): TaskFacts {
   const { task } = detail, delivery = newest(detail.deliveries), closure = newest(detail.closures);
   const used = standing?.place === "used", checkFailed = delivery?.technicalResult === "failed";
   // What was tried of an older delivery says nothing about a newer one.
   const tried = newest(detail.completion?.liveUse?.records.filter(item => !delivery || item.deliveryId === delivery.id));
   const done = task.state === "done";
-  const status: TaskFacts["status"] = standing ? { words: placeOf(standing), place: standing.place } : { words: "还没读到", place: null };
+  const status: TaskFacts["status"] = standing ? { words: placeOf(standing), place: colourOf(standing) } : { words: "还没读到", place: null };
   const steps: TaskStep[] = [];
   const add = (name: string, passed: boolean, at: string | null = null, bad = false) =>
     steps.push({ name, state: bad ? "bad" : passed || done ? "done" : "ahead", at });

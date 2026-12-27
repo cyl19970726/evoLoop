@@ -4,8 +4,9 @@
  * the two together. What the row does not say is not said here either.
  */
 import type { AcceptancePrecondition } from "@evoloop/contracts/acceptance-convention";
+import { cameToNothing, wasSentBack } from "@evoloop/contracts/came-to-nothing";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
-import type { GoalMapTask } from "./goal-map";
+import type { GoalMap, GoalMapTask } from "./goal-map";
 import type { TeamMember } from "./team";
 import type { DayTurn } from "./team-day";
 import { forThePerson, stopWords } from "./waiting";
@@ -50,7 +51,7 @@ export interface StandsAt {
   person?: true;
 }
 
-type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "owner" | "responsible" | "assignment" | "personalHandoff" | "sessionLine" | "liveUse" | "waitingTask" | "consumerAnswer" | "latestRun" | "delivery" | "flowSteps" | "acceptanceConvention"
+type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "owner" | "responsible" | "assignment" | "personalHandoff" | "sessionLine" | "liveUse" | "waitingTask" | "consumerAnswer" | "sentBack" | "latestRun" | "delivery" | "flowSteps" | "acceptanceConvention"
   | "pendingImpactCount" | "queueHold" | "dependencies" | "timing">;
 
 /** Null where either is not told. */
@@ -68,12 +69,11 @@ export function standsAt(row: Row): StandsAt {
   const named = responsible.id ?? (responsible.kind === "leader" ? LEAD : null);
   // Handed over as the Task is written now, and what was said of it. An older one says nothing about it.
   const current = delivery?.taskRevisionId === row.currentRevisionId ? delivery : null, answer = current?.observationResult ?? null;
-  const broke = ["failed", "interrupted"].includes(row.latestRun?.state ?? "") && !row.latestRun?.stopped;
   // The last that was said on the way, before a Run or something that holds it began a part of its own: "could not check it yet" sends nothing back.
   const intervals = timing.rounds.at(-1)?.intervals ?? [], tried = intervals.findLast(part => part.stage === "awaiting_acceptance" || part.stage === "rework");
-  // In a Flow it is sent back by a step it has to pass, whatever others said of it since; the last word that it cannot be used does so too, whosever it is.
-  const flow = row.flowSteps?.filter(each => each.required) ?? [], turned = flow.find(each => ["failed", "changes", "reject"].includes(each.state)), badInUse = phase === "rework" && answer === "used" && !broke;
-  const returned = !!current && (flow.length ? !!turned || answer === "failed" || badInUse : !!row.consumerAnswer || answer === "failed" || answer === "notUsed" && (phase === "rework" || tried?.stage !== "awaiting_acceptance") || badInUse);
+  const flow = row.flowSteps?.filter(each => each.required) ?? [], turned = flow.find(each => ["failed", "changes", "reject"].includes(each.state));
+  // Whether it was sent back, and why it came to nothing where it was not, the goal map asks in the same words.
+  const returned = wasSentBack(row), nothing = cameToNothing(row), unsound = { ...!returned && nothing === "check" && { why: "unsound" as const } };
   const at = (step: StepName, waits: Waits, by: string | null, from: string | null = null, more: Partial<StandsAt> = {}): StandsAt =>
     ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...person && by === holder && { person }, ...more });
 
@@ -111,7 +111,7 @@ export function standsAt(row: Row): StandsAt {
     case "rework": {
       // Real use is not on the time line: it still stands where it was accepted then. What was said by who was asked is there, also under what others said later.
       const since = timing.current.stage === "rework" ? timing.current.startedAt : row.consumerAnswer ? intervals.findLast(part => part.stage === "rework")?.startedAt ?? null : null;
-      return at("做", "again", holder ?? named, returned ? sender : null, { since, ...!returned && !broke && current?.technicalResult === "failed" && { why: "unsound" } });
+      return at("做", "again", holder ?? named, returned ? sender : null, { since, ...unsound });
     }
   }
 
@@ -141,6 +141,7 @@ export function standsAt(row: Row): StandsAt {
     case "running": return at(step, "work", holder ?? named, before);
     case "ready": {
       const line = row.sessionLine;
+      if (had && nothing) return at("做", "again", holder, before);
       // Nobody has it: begun, and given back since. Taken, it is for whoever took it to begin.
       return had ? at(step, "turn", holder, before, line?.state === "queued" && line.position ? { place: line.position } : {}) : at(given, "assign", LEAD, before, begun);
     }
@@ -150,21 +151,30 @@ export function standsAt(row: Row): StandsAt {
 
 /** What nobody has is no Task still to be given out while somebody is at it all the same, as a Session of a person's own, or stands still in it. */
 const stepOf = ({ step, begun }: Pick<StandsAt, "step" | "begun">, held: boolean): StepName => begun && held ? "做" : step;
-/** It came to nothing, and nobody sent it back. */
-export const undone = (why: StandsAt["why"]): string => why === "unsound" ? "检查没过，等重交" : "没做成，等重做";
-
-/** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; it was sent back, also where somebody found it good since; and, of what came to nothing without that, how it is said. */
-export interface OfRow { unasked: boolean; back: boolean; undone: string }
-/** `stop`: who stands still in it. */
-export function rowOf(row: Row, place: Pick<GoalMapTask, "working"> | null, stop: Pick<Stopped, "cause"> | null): OfRow {
+/** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; it was sent back, also while it is made again. */
+export interface OfRow { unasked: boolean; back: boolean }
+/** `stands`: somebody stands still in it. */
+export function rowOf(row: Row, place: Pick<GoalMapTask, "working"> | null, stands: boolean): OfRow {
   const at = standsAt(row);
-  return { unasked: (at.waits === "assign" || !!at.begun) && stepOf(at, !!stop || place?.working === true) === "写清", back: at.back, undone: stop ? stopWords(stop.cause) : undone(at.why) };
+  return { unasked: (at.waits === "assign" || !!at.begun) && stepOf(at, stands || place?.working === true) === "写清", back: at.back };
 }
 
 /** Half an hour to take up what is handed on: the one line for every place that says something waits too long. */
 export const longWait = 30 * 60_000;
 /** Who stands still may go on by itself in a moment, or be set going: only from here on it is too long. */
 export const longStop = 10 * 60_000;
+
+/** It came to nothing, and nobody sent it back: 协作, the goal map and the page of the Task say it in these words. */
+export const undoneWords: Record<NonNullable<GoalMapTask["again"]>, string> = { broke: "没做成，等重做", check: "检查没过，等重交" };
+/** Who stands still in it says why; where nobody does, it is red once it waits too long. The same map where nothing came to nothing. */
+export function withStops(map: GoalMap, stops: ReadonlyArray<Pick<Stopped, "taskId" | "cause">>, now: number): GoalMap {
+  if (!map.tasks.some(task => task.again)) return map;
+  return { ...map, tasks: map.tasks.map(task => {
+    if (!task.again) return task;
+    const stop = stops.find(each => each.taskId === task.id);
+    return { ...task, undone: { words: stop ? stopWords(stop.cause) : undoneWords[task.again], red: !!stop || !!task.since && now - Date.parse(task.since) > longWait } };
+  }) };
+}
 
 /** One that stands still (`useStops`). `cause`: what stopped it, in a few words. `taskId` null: it was at none; undefined: not read. `reading`: what is known of it is still on its way. */
 export interface Stopped { id: string; memberId: string; since: string | null; cause?: string | null; taskId?: string | null; reading?: true }

@@ -155,6 +155,30 @@ test("started, and nobody is at work on it: the place stays, and the Task says s
   assert.equal(doing("closed", { taskState: "done" }, { hasTurn: true, ownSessionHasIt: true }).working, false);
 });
 
+const run = (state: string, stopped = false) => ({ latestRun: { runId: "x", state, stopped: stopped ? { by: "lead", at: "2026-12-01T00:00:00.000Z", reason: null } : null } }) as never as Partial<LeaderWorkTask>;
+const failedCheck = { delivery: { deliveryId: "d", taskRevisionId: revision, technicalResult: "failed" } } as never as Partial<LeaderWorkTask>;
+test("rework is what somebody sent back, also when making it again came to nothing; what nobody sent back is under way, and says that it came to nothing", () => {
+  const theirs = { assignment: assigned("accepted"), sentBack: false }, back = { ...theirs, sentBack: true };
+  const seen = (phase: string, change: Partial<LeaderWorkTask>, rest: Partial<GoalMapTaskFacts> = {}) => { const { place, again, working } = doing(phase, change, rest); return [place, again, working]; };
+  for (const [what, got, want] of [
+    ["stopped", seen("ready", { ...theirs, ...run("interrupted", true) }), ["doing", "broke", false]],
+    ["broke off", seen("rework", { ...theirs, ...run("failed") }), ["doing", "broke", false]],
+    ["lost", seen("rework", { ...theirs, ...run("interrupted") }), ["doing", "broke", false]],
+    ["its check failed", seen("rework", { ...theirs, ...run("completed"), ...failedCheck }), ["doing", "check", false]],
+    ["sent back", seen("rework", { ...back, ...run("completed") }), ["rework", undefined, false]],
+    ["sent back, and the next Run broke off", seen("rework", { ...back, ...run("failed") }), ["rework", undefined, false]],
+    ["sent back, and the next Run was stopped", seen("ready", { ...back, ...run("interrupted", true) }), ["rework", undefined, false]],
+    ["sent back, stopped, and given back", seen("unassigned", { assignment: null, sentBack: true, ...run("interrupted", true) }), ["rework", undefined, false]],
+    ["sent back, and made again now", seen("running", { ...back, ...run("running") }), ["doing", undefined, true]],
+    ["stopped, and given back", seen("unassigned", { assignment: null, sentBack: false, ...run("interrupted", true) }), ["doing", undefined, false]],
+    ["stopped, and in a line again", seen("ready", { ...theirs, ...run("interrupted", true), sessionLine: { sessionId: "s1", state: "queued" } as never }), ["doing", undefined, false]],
+    ["broke off, and an own Session has it", seen("rework", { ...theirs, ...run("failed") }, { ownSessionHasIt: true }), ["doing", undefined, true]],
+    ["broke off, and I am asked something", seen("rework", { ...theirs, ...run("failed") }, { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false]],
+    ["rework that nothing explains", seen("rework", { ...theirs, ...run("completed") }), ["rework", undefined, false]],
+    ["a database that cannot tell", seen("rework", { ...theirs, sentBack: null, ...run("failed") }), ["rework", undefined, false]],
+  ] as const) assert.deepEqual(got, want, what);
+});
+
 test("somebody outside has taken it: whether they are at it is not known here, so nothing is said", () => {
   const outside = (state: string, rest: Partial<GoalMapTaskFacts> = {}) => doing("ready", { assignment: assigned(state, { targetKind: "external", targetId: "elsewhere" }) }, rest);
   assert.equal("working" in JSON.parse(JSON.stringify(outside("accepted"))), false);

@@ -1,5 +1,6 @@
 /** The colours of the places on the canvas. Full green is only for what was really used. */
 import { placeNames, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
+import { undoneWords } from "../../../shared/steps";
 
 /** A square, or the small mark before a name. */
 export const mark: Record<TaskPlace, string> = {
@@ -16,10 +17,12 @@ export const stroke: Record<TaskPlace, string> = {
 export const legend: ReadonlyArray<readonly [TaskPlace, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "在等"], ["rework", "返工"], ["not_started", "没开始"], ["cancelled", "取消"]];
 /**
  * Where one Task stands, in words. Of those handed over some still wait for somebody to use them, and some were closed without a record of it.
- * Where it is the person who is to use it now, that is what is said, everywhere.
+ * Where it is the person who is to use it now, that is what is said, everywhere. What came to nothing with nobody sending it back is no 返工.
  */
-export const placeOf = (task: Pick<GoalMapTask, "place" | "closed" | "forYou">): string =>
-  task.place !== "handed_over" ? placeNames[task.place] : task.closed ? "关了，没有真用记录" : task.forYou ? "等你去用" : placeNames.handed_over;
+export const placeOf = (task: Pick<GoalMapTask, "place" | "closed" | "forYou" | "again" | "undone">): string =>
+  task.again ? task.undone?.words ?? undoneWords[task.again] : task.place !== "handed_over" ? placeNames[task.place] : task.closed ? "关了，没有真用记录" : task.forYou ? "等你去用" : placeNames.handed_over;
+/** Whose colours those words are in. It is counted among those of its own place all the same. */
+export const colourOf = (task: Pick<GoalMapTask, "place" | "undone">): TaskPlace => task.undone?.red ? "rework" : task.place;
 /** How long, as said after where it stands. A handed-over Task's time is since it was handed over, not since it became the person's turn. */
 export const waited = (task: Pick<GoalMapTask, "place" | "forYou">, long: string): string => `${task.place === "handed_over" && task.forYou ? "交了" : "已"} ${long}`;
 /** Not all Tasks were read: what was counted is the least there are. */

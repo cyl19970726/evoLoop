@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { placesInOrder, type GoalMap, type GoalMapTask } from "../src/shared/goal-map";
+import { withStops } from "../src/shared/steps";
 import { byGoal, longestFirst, overview, square, zoomed, type Box } from "../src/renderer/pages/goals/layout";
 import { stuck } from "../src/renderer/pages/goals/stuck";
 import { placeOf, waited } from "../src/renderer/pages/goals/look";
@@ -133,6 +134,15 @@ test("what is stuck: only what there is, with the Tasks it is about", () => {
   for (const item of reviews) assert.match(item.title, /要去网页工作台回看$/);
   assert.deepEqual(stuck({ ...goalMap(0, now), stages: [] }, now), []);
   assert.equal(stuck({ ...real, truncated: true }, now)[0]!.title, `至少 ${at("waiting_you").length} 件等你`);
+});
+
+test("what came to nothing more than a day ago is among what is stuck, and says what it is: not 返工", () => {
+  const days = (n: number) => new Date(now - n * 86_400_000).toISOString(), made = goalMap(1, now), one = made.tasks[0]!;
+  const task = (id: string, again: GoalMapTask["again"], since: string | null): GoalMapTask => ({ ...one, id, title: id, goalId: made.goals[0]!.id, place: "doing", owner: "开发甲", forYou: false, closed: false, since, ...again && { again } });
+  const all = { ...made, stages: [], tasks: [task("断了", "broke", days(2)), task("停了", "broke", days(3)), task("没过", "check", days(4)), task("昨天断的", "broke", days(.5)), task("在做", undefined, days(9)), task("又一件", "broke", days(1.5))] };
+  const list = stuck(withStops(all, [{ taskId: "停了", cause: "连不上模型" }], now), now);
+  assert.deepEqual(list.map(item => [item.title, item.more, item.place, item.taskId]), [["没过", "检查没过，等重交，4 天", "rework", "没过"], ["停了", "停住了：连不上模型，3 天", "rework", "停了"],
+    ["断了", "没做成，等重做，2 天", "rework", "断了"], ["还有 1 件没做成超过一天", null, "rework", null]]);
 });
 
 test("what was not read to the end is never called a whole number", () => {

@@ -1,6 +1,7 @@
 // Where each Task stands (docs/architecture/goal-map.md). Pure over what was read: the phase and the responsible party are the task list's.
 import type { GoalMapTaskFacts, GoalMapFacts } from "@evoloop/adapter-postgres/goal-map";
 import { canSignAcceptance, judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
+import { cameToNothing, wasSentBack } from "@evoloop/contracts/came-to-nothing";
 import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
 import { nobodyCanSign } from "../work-management/unsignable.js";
 import { pullRequestUrl } from "@evoloop/contracts";
@@ -54,11 +55,14 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   }
   if (facts.ask?.mine) mine = true;
 
+  // `rework` to the service is also a Run that broke off and a check that failed, which nobody sent back; and what was sent back still is, when making
+  // it again came to nothing, however that ended.
+  const nothing = cameToNothing(task), back = wasSentBack(task) && (phase === "rework" || nothing !== null);
   let place: TaskPlace;
   if (phase === "cancelled" || task.taskState === "cancelled") place = "cancelled";
   else if (facts.usedForReal) place = "used";
   else if (closed || phase === "awaiting_live_use") place = "handed_over";
-  else if (phase === "rework") place = "rework";
+  else if (back) place = "rework";
   else if (personPhase || facts.ask) place = mine ? "waiting_you" : "waiting_other";
   else if (stuckPhases.has(phase)) place = "waiting_other";
   else place = task.taskState === "todo" ? "not_started" : "doing";
@@ -107,6 +111,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
     workSessionId: facts.ranBy ?? (task.assignment?.targetKind === "owned" && task.assignment.state !== "released" ? task.assignment.targetId : null),
     ...atWork || !outside ? { working: atWork } : {},
+    ...place === "doing" && nothing && !atWork ? { again: nothing } : {},
     checkedBy: checkedBy && facts.checkedAt ? { id: checkedBy, name: checker === checkedBy ? null : checker, at: facts.checkedAt } : null,
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
     dependsOn: task.dependencies.map(dependency => dependency.taskId),

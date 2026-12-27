@@ -6,9 +6,10 @@ import { acceptanceConditions, sendsNothingBack, taskOpinionReason, type Consume
 import { capabilityName } from "@evoloop/contracts/capability-names";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
-import { placeNames, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
-import { undone, type OfRow } from "../../../shared/steps";
+import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
+import type { OfRow } from "../../../shared/steps";
 import { shortDay, type Zone } from "../../../shared/day";
+import { placeOf } from "../goals/look";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
 
@@ -57,19 +58,12 @@ const sentBack = (seen: readonly ConsumerObservation[], flowName: string | null 
   return !!last && last.result !== "used";
 };
 
-/**
- * Somebody has answered of this delivery that it goes back: in trying it, or in using it. The map's rework is wider than that, taking in a run
- * that broke off and a check that failed, which nobody answered.
- */
+/** Somebody has answered of the delivery as the Task stands that it goes back: in trying it, or in using it. */
 export function sentBackNow(detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal" | "completion">): boolean {
   const delivery = currentDelivery(detail);
   const use = newest(detail.completion?.liveUse?.records.filter(record => record.deliveryId === delivery?.id));
   return use?.result === "bad" || sentBack(onDelivery(detail, delivery), detail.proposal?.flowName);
 }
-
-/** What is said of one the map has as its rework. That is 返工 only where somebody sent it back, whoever found it good since. `row`: what its row says; null: not read. */
-export const reworkWords = (detail: Parameters<typeof sentBackNow>[0], row: Pick<OfRow, "undone" | "back"> | null): string =>
-  sentBackNow(detail) || row?.back ? placeNames.rework : row?.undone ?? undone(currentDelivery(detail)?.technicalResult === "failed" ? "unsound" : null);
 
 /** The one asked to accept it is the person here. */
 export const asksMe = (detail: Facts, me: string): boolean =>
@@ -250,7 +244,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
     steps.push({ name: step, state, note, tone, since });
   const missing = unwritten(detail).length, owner = task.owner ? name(task.owner) : "";
 
-  const back = sentBackNow(detail) || standing?.place === "rework" && !!row?.back, returned = standing?.place === "rework" || back, made = !!delivery && delivery.technicalResult === "passed" && !returned;
+  const back = sentBackNow(detail) || standing?.place === "rework", made = !!delivery && delivery.technicalResult === "passed" && !back;
   const unasked = phase === "doing" && !made && !back && !!row?.unasked;
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
   // Begun, and nobody has it any more: it is to be given to somebody first, as the list has it.
@@ -261,7 +255,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
 
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
-  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : returned ? reworkWords(detail, row) : delivery ? `${owner}，检查没过` : owner, "working");
+  else if (phase === "doing" && !unasked) add("做", "now", back || row?.back ? `${owner}返工` : standing?.again ? placeOf(standing) : delivery ? `${owner}，检查没过` : owner, "working");
   else add("做", "ahead", owner);
 
   const tried = acceptedNow(detail, standing);

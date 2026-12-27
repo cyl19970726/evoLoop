@@ -1,6 +1,6 @@
 /** What one line of 协作 says: what is waited for, how long, and what was written on how it is seen to. */
 import { readTime } from "../../../shared/day";
-import { undone, type Item } from "../../../shared/steps";
+import { undoneWords, type Item } from "../../../shared/steps";
 import type { seenTo } from "../../../shared/team-day";
 import { stopWords } from "../../../shared/waiting";
 import { duration } from "../agent/rows";
@@ -54,7 +54,7 @@ export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, title
     case "turn": return item.place ? `排在第 ${item.place} 个` : item.step === "写清" ? `等${it}开工` : `在${it}手上`;
     case "unsure": return "说不准做没做完";
     case "hand": return "跑完没交";
-    case "again": return item.back ? "退回重改" : undone(item.why);
+    case "again": return item.back ? "退回重改" : undoneWords[item.why === "unsound" ? "check" : "broke"];
     case "try": return item.going ? "正在试" : to ? `等${to.name ?? it}试` : nobodyTries;
     case "release": return "试过了，等上线";
     case "close": return "试过了，等关掉";

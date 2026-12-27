@@ -1192,10 +1192,11 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     assert.deepEqual(await (await table(page)).getByRole("columnheader").allInnerTexts(), ["要做到", "第 1 次"]);
   });
 
-  await t.test("the check failed and nobody answered: the map's rework is not said as sent back", async t => {
-    const { page } = await open(t, dist, waiting(task({ deliveries: [{ ...delivery, technicalResult: "failed" }] }), "rework"));
+  await t.test("the check failed and nobody answered: it is not said as sent back, and the steps say what it is", async t => {
+    const { page } = await open(t, dist, waiting(task({ deliveries: [{ ...delivery, technicalResult: "failed" }] }), "doing", { again: "check" }));
     await toTask(page);
     await tab(page, "验收 0/3").waitFor({ timeout: 5_000 });
+    await page.getByText("检查没过，等重交").first().waitFor({ timeout: 5_000 }); assert.equal(await page.getByText("返工").count(), 0);
   });
 
   await t.test("written as entries: both sides, and what does not count said once", async t => {
