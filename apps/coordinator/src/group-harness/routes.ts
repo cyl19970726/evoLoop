@@ -71,10 +71,14 @@ export function registerLateOutboundRoute(app: FastifyInstance, deps: LateOutbou
   });
 }
 
+/** Who may look for words: what the private configuration says of the project, and how many groups an identity signs for. */
+export interface FindAccess { settings(projectId: string): Promise<FindSettings | null>; groupsServedBy(projectId: string, actorId: string): Promise<number> }
+export const NOBODY_FINDS: FindAccess = { settings: async () => null, groupsServedBy: async () => 0 };
+
 export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() },
   sendGateMode: SendGateModeOf = async () => "observe", gateSettings: GateSettingsOf = async () => DEFAULT_GATE_SETTINGS,
   /** `ownSessionsOfOthers`: of these Sessions, those somebody opened for themselves and this reader is not that person. */
-  find: { settings(projectId: string): Promise<FindSettings | null>; ownSessionsOfOthers(projectId: string, sessionIds: string[], actorId: string): Promise<readonly string[]> } = { settings: async () => null, ownSessionsOfOthers: async () => [] }): void {
+  find: FindAccess & { ownSessionsOfOthers(projectId: string, sessionIds: string[], actorId: string): Promise<readonly string[]> } = { ...NOBODY_FINDS, ownSessionsOfOthers: async () => [] }): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
   app.get("/api/projects/:projectId/group-harness/problem-cards", async request => {
     const p = project(request.params);
@@ -246,10 +250,10 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     return { items: await new PgGroupOutbound(pool, p.projectId).list(q) };
   });
 
-  /** An account of the Hub may carry the same name and is another. */
+  /** An account of the Hub may carry the same name and is another. An identity several groups share speaks for each of them, whoever wrote its name down. */
   const mayFind = async ({ params, principal: who }: { params: unknown; principal: Principal | null }): Promise<boolean> => {
     const projectId = z.object({ projectId: uuid }).safeParse(params).data?.projectId;
-    return !!projectId && !!who && who.origin !== "hub" && hasPermission(who, projectId, "session") && !!(await find.settings(projectId))?.readers.includes(who.actorId);
+    return !!projectId && !!who && who.origin !== "hub" && hasPermission(who, projectId, "session") && !!(await find.settings(projectId))?.readers.includes(who.actorId) && await find.groupsServedBy(projectId, who.actorId) < 2;
   };
   // 按词找, for whom the private configuration names. A POST: each time is written down first, and the word stays out of the address.
   void app.register(async at => {

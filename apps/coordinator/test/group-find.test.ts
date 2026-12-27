@@ -221,8 +221,9 @@ before(async () => {
   } catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
   const who = (actorId: string, more: Record<string, unknown> = {}) => ({ token: token(actorId), actorId, projectIds: [p], permissions: ["task", "session"], ...more });
   app = await buildServer({ service: new Proxy({}, { get: () => async () => null }) as unknown as WorkflowService, ready: async () => true, groupHarnessPool: pool, canWrite: () => writable,
-    groupHarnessFind: async (projectId: string) => projectId === p ? { readers: ["review", "seesown", "onlyone", "nosession", "stranger"], days: 14, groups: [{ groupId: g1, owners: [{ senderId: "wx-boss", label: "群主" }] }] } : null,
-    credentials: [who("review"), who("seesown"), who("leader", { permissions: ["task", "session", "document", "management"], decisions: true }), who("onlyone", { sessionIds: [s1] }), who("nosession", { permissions: ["task"] }), who("stranger", { projectIds: [elsewhere] })],
+    groupHarnessFind: { groupsServedBy: async (projectId: string, actorId: string) => projectId !== p || actorId === "shared" ? 2 : actorId === "onlyone" ? 1 : 0,
+      settings: async (projectId: string) => projectId === p ? { readers: ["review", "seesown", "onlyone", "nosession", "stranger", "shared"], days: 14, groups: [{ groupId: g1, owners: [{ senderId: "wx-boss", label: "群主" }] }] } : null },
+    credentials: [who("review"), who("seesown"), who("leader", { permissions: ["task", "session", "document", "management"], decisions: true }), who("onlyone", { sessionIds: [s1] }), who("nosession", { permissions: ["task"] }), who("stranger", { projectIds: [elsewhere] }), who("shared")],
     ownSessions: { hidden: async (_project: string, ids: string[], actorId: string) => actorId === "seesown" ? [] : ids.filter(id => id === own) } } as never);
   // The same name as an account of the Hub.
   app.addHook("onRequest", async request => { if (request.headers["x-hub"] && request.principal) request.principal = { ...request.principal, origin: "hub" }; });
@@ -274,7 +275,7 @@ test("to everybody who is not named, or may not open a Session, nothing is at th
   const post = async (who: string, project: string, path: string, payload: string, type: string | null) => { const { statusCode, body, headers } = await app.inject({ method: "POST", url: `/api/projects/${project}/group-harness/${path}`, payload: Buffer.from(payload),
     headers: { authorization: `Bearer ${token(who === "fromhub" ? "review" : who)}`, ...type === null ? {} : { "content-type": type }, ...who === "fromhub" ? { "x-hub": "1" } : {} } }); return [statusCode, { ...headers, date: "", "content-length": "" }, body.replace(`/${path}`, "").replace(/"requestId":"[^"]+"/, "")]; };
   const json = "application/json", asked = JSON.stringify({ has: "A-7730021" });
-  for (const who of ["leader", "nosession", "stranger", "fromhub"]) for (const [project, payload, type, status] of [[p, asked, json, 404], [p, "{}", json, 404], [p, "", json, 400], [p, "", null, 404], [p, "{ not json", json, 400], [p, asked, null, 404], [p, asked, "application/json; charset=utf-8", 404],
+  for (const who of ["leader", "nosession", "stranger", "shared", "fromhub"]) for (const [project, payload, type, status] of [[p, asked, json, 404], [p, "{}", json, 404], [p, "", json, 400], [p, "", null, 404], [p, "{ not json", json, 400], [p, asked, null, 404], [p, asked, "application/json; charset=utf-8", 404],
     ...["application/xml", "application/x-www-form-urlencoded", "application/octet-stream", "text/plain", "multipart/form-data; boundary=x"].map(type => [p, "<a/>", type, 404] as const), ...["a", ";", "application/json x", "application/json, text/plain"].map(type => [p, asked, type, 503] as const),
     [p, JSON.stringify({ has: "a".repeat(2_000_000) }), json, 413], ["not-a-project", "{}", json, 404]] as const) {
     const got = await post(who, project, "find", payload, type), there = await post(who, project, "nothing", payload, type); assert.deepEqual(got, there, `${who} ${type} ${payload.slice(0, 20)}`); assert.equal(got[0], status, `${who} ${type} ${payload.slice(0, 20)}`);

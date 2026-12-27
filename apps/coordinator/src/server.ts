@@ -77,7 +77,8 @@ import type { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
-import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
+import { registerNumbersRoute, type NumbersRouteDeps } from "./numbers/routes.js";
+import { NOBODY_FINDS, registerGroupHarnessRoutes, type FindAccess, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
 import { registerGroupNoticeRoutes } from "./group-notices/routes.js";
@@ -295,6 +296,8 @@ export async function buildServer(options: {
   taskAttentionPool?: Pool;
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
+  /** How often something happened before a change and after it (numbers/). */
+  numbers?: NumbersRouteDeps;
   /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
   groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
@@ -306,7 +309,7 @@ export async function buildServer(options: {
   /** The send gate's thresholds and each group's owners, from the enabled groupHarness entry. */
   groupHarnessGateSettings?: GateSettingsOf;
   /** 按词找: who may look for a word in the groups of a project. Absent: nobody. */
-  groupHarnessFind?: (projectId: string) => Promise<import("./group-harness/find.js").FindSettings | null>;
+  groupHarnessFind?: FindAccess;
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
   goalMapPool?: Pool;
@@ -1263,8 +1266,10 @@ export async function buildServer(options: {
   if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
+  const ownSessionsOfOthers = async (projectId: string, ids: string[], actorId: string) => await ownSessions?.hidden(projectId, ids, actorId) ?? [];
+  if (options.numbers) registerNumbersRoute(app, options.service, options.numbers, ownSessionsOfOthers);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
-    { settings: options.groupHarnessFind ?? (async () => null), ownSessionsOfOthers: async (projectId, ids, actorId) => await ownSessions?.hidden(projectId, ids, actorId) ?? [] });
+    { ...options.groupHarnessFind ?? NOBODY_FINDS, ownSessionsOfOthers });
   if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool, options.personsOf, options.projectTimeZone);

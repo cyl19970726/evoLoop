@@ -96,7 +96,7 @@ function Reader({ context, projectId, detail, revision, body, rail, back, checki
   const originalTitle = html ? "原件信息、HTML 原文与配套资源" : "原件信息";
   const assetCount = available?.assets.length;
   const from = documentOrigin(projectId, document, context.principal.actorId);
-  const revise = canRevise(detail) && <DocumentRevise context={context} detail={detail} checking={checking} failed={!!failure} />;
+  const revise = canRevise(detail) && <DocumentRevise context={context} detail={detail} checking={checking} failed={!!failure} from={from} />;
   const review = revision.organizationReview;
   const zone = review?.timeZone;
   return <div data-ui="" className={cn("flex w-full flex-col",

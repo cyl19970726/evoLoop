@@ -2,6 +2,8 @@
 
 export type Way = "interject" | "queue";
 export const wayNames: Record<Way, string> = { interject: "插进这一轮", queue: "这轮完了再说" };
+/** What each is called where the box has no room for the whole name. */
+export const shortNames: Record<Way, string> = { interject: "插进去", queue: "排着" };
 
 export interface Busy {
   busy: boolean;
