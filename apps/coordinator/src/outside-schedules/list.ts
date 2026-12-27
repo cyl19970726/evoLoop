@@ -18,6 +18,8 @@ const entrySchema = z.strictObject({
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "small letters, digits, dots and dashes only"), title: line(80), keeper: line(40),
   /** Whose records and alerts it is; `everywhere`: every project of the instance sees it, as with what is done for the whole computer. */
   project: z.uuid().toLowerCase(), everywhere: z.boolean().default(false),
+  /** Not in order for an hour, it goes to the person the project belongs to as well. */
+  critical: z.boolean().default(false),
   when: z.union([z.literal("always"), z.strictObject({ everyMinutes: z.number().int().min(1).max(44_640) }),
     z.strictObject({ daily: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "not a time of the day"), timeZone })]),
   lateMinutes: z.number().int().min(1).max(1440),
