@@ -241,7 +241,8 @@ export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pic
 }
 
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
-  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone, /** What its row in the list says; null: not read. */ row: OfRow | null = null): Step[] {
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone, /** What its row in the list says; null: not read. */ row: OfRow | null = null,
+  /** How long what was handed in has been merged, once that is a day and known: "合了 3 天". */ merged: string | null = null): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
   const delivery = currentDelivery(detail);
   const steps: Step[] = [];
@@ -280,6 +281,8 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   }
 
   // Whether it was used for real is the goal map's to say, of a Task that names no real use as of one that does.
+  // Waiting for somebody to use it: the time said of the step is how long it has been merged.
+  let unused: string | null = null;
   if ((completion?.boundary ?? proposal?.completionBoundary) !== "used") {
     if (standing?.place === "handed_over") add("真用过", "ahead", "还没真用");
     else if (standing?.place === "used") add("真用过", "done");
@@ -294,6 +297,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
       // It waits for the person only once its day has come: until then it is shown as anybody else's turn is, with no time it has waited.
       const early = plan?.by === me && !!plan.dueAt && !standing?.forYou;
       add("真用过", "now", plan ? plan.by === me ? tryWords(plan, standing, zone) : `等${name(plan.by)}用` : "还没约谁用", plan?.by === me && !early ? "yours" : "working", early ? null : completion.handedOver.handedOverAt);
+      if (!early && !records.length) unused = merged;
     }
     else add("真用过", "ahead", bad ? "上次不好用" : plan ? plan.by === me ? "你" : name(plan.by) : "");
   }
@@ -301,6 +305,8 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   const at = steps.find(step => step.state === "now");
   if (at && standing?.place === "waiting_other" && standing.waitingOn && !waiting) Object.assign(at, { note: `等${standing.waitingOn}`, tone: "idle" });
   if (at && standing?.place === "waiting_you" && at.tone !== "yours" && !waiting) Object.assign(at, { note: "等你", tone: "yours" });
+  const use = steps.find(step => step.name === "真用过" && step.state === "now");
+  if (use && unused) Object.assign(use, { note: `${use.note}，${unused}`, since: null });
   return steps;
 }
 

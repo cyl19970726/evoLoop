@@ -6,7 +6,7 @@ import type { TaskDetail } from "@evoloop/contracts";
 import { parseArtifactReference, type ArtifactReference } from "@evoloop/contracts/artifact-reference";
 import { pullRequestNumberOf, type PullRequestStatus, type PullRequestsView } from "@evoloop/contracts/pull-requests";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
-import { repository } from "./side";
+import { addressIn, repository } from "./side";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 type Held = Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">;
@@ -29,6 +29,26 @@ export function readOf(pulls: readonly PullRequestStatus[], pull: { number: numb
   if (!snapshot) return { title: null, state: "unread" };
   if (pull.url && repository(pull.url) !== repository(snapshot.url)) return null;
   return { title: snapshot.title?.trim() || null, state: found.stale && snapshot.state !== "merged" ? "unread" : snapshot.state ?? null };
+}
+
+/**
+ * When what was handed in was merged: the latest of its pull requests' times. Null where it names none, or one of them is not merged, has no
+ * time on record, or was written as another repository's than the one the number read here is, or as an address that names no repository.
+ */
+export function mergedAtOf(delivery: Pick<Delivery, "artifactRef" | "parts">, /** The Task's own, for a hand-in that names none. */ own: number | null,
+  pulls: readonly PullRequestStatus[]): string | null {
+  const named = [delivery, ...delivery.parts ?? []].flatMap(held => {
+    const number = pullRequestNumberOf(held.artifactRef);
+    const url = addressIn(held.artifactRef);
+    return number === null ? [] : [{ number, url, known: !!url || /^#\d+$/.test(held.artifactRef.trim()) }];
+  });
+  const times = (named.length || own === null ? named : [{ number: own, url: null, known: true }]).map(({ number, url, known }) => {
+    const snapshot = pulls.find(item => item.number === number)?.snapshot;
+    if (!known || snapshot?.state !== "merged" || !snapshot.mergedAt || url && repository(url) !== repository(snapshot.url)) return null;
+    // Written one way, so that it compares with the times of the records.
+    return new Date(snapshot.mergedAt).toISOString();
+  });
+  return times.length && times.every(time => time !== null) ? times.sort().at(-1)! : null;
 }
 
 export interface Piece {
