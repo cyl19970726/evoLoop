@@ -28,6 +28,8 @@ export interface TurnObservation {
   platformWrites?: number | undefined;
   /** Messages sent to the group directly, not through the send gate. */
   bypassSends?: number | undefined;
+  /** When each of those that went well was sent, null within for one that nothing says it of; absent: not known. */
+  bypassSentAt?: ReadonlyArray<string | null> | undefined;
   observedAt: string;
 }
 
@@ -108,11 +110,11 @@ export class PgGroupHarness {
     const { turn } = observation;
     return inTransaction(this.pool, async client => {
       const inserted = await client.query(`INSERT INTO group_turn_observation(project_id,session_id,turn_id,group_id,message_id,turn_started_at,turn_settled_at,
-          read_state,item_count,platform_results,platform_rejections,observed_at,platform_writes,bypass_sends)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
+          read_state,item_count,platform_results,platform_rejections,observed_at,platform_writes,bypass_sends,bypass_sent_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::timestamptz[]) ON CONFLICT DO NOTHING`,
         [this.projectId, turn.sessionId, turn.turnId, turn.groupId, turn.messageId, turn.startedAt, turn.settledAt, observation.readState,
           observation.itemCount, observation.platformResults, observation.rejections.length, observation.observedAt,
-          observation.readState === "read" ? observation.platformWrites ?? 0 : 0, observation.readState === "read" ? observation.bypassSends ?? 0 : 0]);
+          observation.readState === "read" ? observation.platformWrites ?? 0 : 0, observation.readState === "read" ? observation.bypassSends ?? 0 : 0, observation.readState === "read" ? observation.bypassSentAt ?? null : null]);
       if (!inserted.rowCount) return false;
       const seen = new Set<string>();
       for (const rejection of observation.rejections) {
