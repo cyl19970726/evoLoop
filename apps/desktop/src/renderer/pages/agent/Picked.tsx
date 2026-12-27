@@ -78,7 +78,7 @@ export function Picked() {
       setPlace(old => old?.top === next?.top && old?.left === next?.left ? old : next);
     };
     again();
-    // Looked at before every paint: a row can grow with nothing in the page changing and nothing scrolling.
+    // Looked at before every paint: a row can grow with nothing in the page changing and nothing scrolling (a picture arrives in it).
     let next = requestAnimationFrame(function follow() { again(); next = requestAnimationFrame(follow); });
     return () => cancelAnimationFrame(next);
   }, [marked]);

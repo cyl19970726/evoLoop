@@ -96,13 +96,13 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
 
   await t.test("it takes no room: no row moves or grows, and it never lies over the first line of what it is for", async t => {
     const { page } = await open(t, dist, { clock, chat: conversation() });
-    // Measured where a bar rests: it rises the last 4px into place as it appears.
-    await page.emulateMedia({ reducedMotion: "reduce" });
     const tops = () => page.evaluate(() => [...document.querySelectorAll("[data-row]")].map(row => { const rect = row.getBoundingClientRect(); return [rect.top, rect.height]; }));
     await settled(page);
     const before = await tops();
     await rest(page, "改好了");
     assert.deepEqual(await tops(), before);
+    // A bar rises the last 4px into place as it appears: measured where it rests.
+    await arrived(page);
     // The lines of words that the bar lies on: of its own sentence only those under the first, of the others none.
     const covered = (on: any, text: string) => on.evaluate((own: string) => {
       const at = document.querySelector("[data-bar]")!.getBoundingClientRect(), found: string[] = [];
@@ -125,12 +125,13 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
     await page.mouse.move(5, 5);
     await bar(page).waitFor({ state: "detached", timeout: 3_000 });
     await rest(page, "登录页太高了");
+    await arrived(page);
     assert.deepEqual(await covered(page, "登录页太高了"), [], "the one at the very top");
     // Two answers in a row, the first reaching the far side: the smallest gap there is.
     const two = await open(t, dist, { clock, chat: chatOf([words("q", "说说看"), answer("c", "这一段写得很长。".repeat(40)), answer("d", "接着说。")], [turn()]) });
-    await two.page.emulateMedia({ reducedMotion: "reduce" });
     await settled(two.page);
     await rest(two.page, "接着说");
+    await arrived(two.page);
     assert.deepEqual(await covered(two.page, "接着说"), [], "between one answer and the next");
   });
 
@@ -162,10 +163,10 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
     // A long one, which scrolls to stay at its end; a short one, whose words move up with nothing scrolling.
     for (const count of [30, 2]) {
       const { page } = await open(t, dist, { clock, chat: chatOf(lines(count), [turn()]) });
-      await page.emulateMedia({ reducedMotion: "reduce" });
       await settled(page);
       await mark(page, `第 ${count - 2} 句话`);
       await marked(page).waitFor({ timeout: 3_000 });
+      await arrived(page);
       const before = await where(page);
       assert.equal(before.gap, 6);
       await arrive(page);
@@ -173,12 +174,13 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
       await followed(page, before.top);
       if (count === 2) continue;
       // Out of sight, and not so far that the list stops drawing the row, which would take the marking with it.
-      await page.getByRole("region", { name: "对话" }).evaluate((element: Element) => { element.scrollTop -= 400; });
+      await page.mouse.wheel(0, -400);
       await marked(page).waitFor({ state: "detached", timeout: 3_000 });
       assert.equal(await page.evaluate(() => window.getSelection()!.toString()), "第 28 句话", "still marked");
-      await page.getByRole("region", { name: "对话" }).evaluate((element: Element) => { element.scrollTop += 400; });
+      await page.mouse.wheel(0, 400);
       await marked(page).waitFor({ timeout: 3_000 });
       await still(page);
+      await arrived(page);
       assert.equal((await where(page)).gap, 6);
       await page.evaluate(() => window.getSelection()!.removeAllRanges());
       await marked(page).waitFor({ state: "detached", timeout: 3_000 });
