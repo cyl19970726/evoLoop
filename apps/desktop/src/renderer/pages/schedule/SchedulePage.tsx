@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { headDate, clockTime } from "../../../shared/day";
-import { listNotes, outsideRow, outsideTroubles } from "../../../shared/outside-schedules";
+import { listNotes, outsideRow, outsideTroubles, saysNothing } from "../../../shared/outside-schedules";
 import { byPlace, repeats, routineRow, troubles, weekOf } from "../../../shared/schedules";
 import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -81,7 +81,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
               </div>
             ))}
             {rows.length > 0 ? <Table rows={rows} zone={zone} now={now} chosen={open} hoursShown={!width || width >= hoursFrom} recentShown={!width || width >= recentFrom} step={width && width < everyThirdHourFrom ? 6 : 3} onOpen={id => onGo({ one: id })} />
-              : read.data.complete && <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
+              : saysNothing(read.data.complete, rows.length, outside) && <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
             {!read.data.complete && <p role="status" className="text-label text-warning">定时的任务太多，这里没列全。</p>}
             {listNotes(outside).map(note => <p key={note} role="status" className="text-label text-warning">{note}</p>)}
             {zone && (whole || week.count > 0) && <Week week={week} across={!width || width >= hoursFrom} onOpenTask={onOpenTask} />}

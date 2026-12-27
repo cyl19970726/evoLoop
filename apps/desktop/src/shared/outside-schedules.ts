@@ -75,14 +75,27 @@ export function outsideNext(item: OutsideRoutine, zone: Zone, now: number): stri
   return item.state === "ran" || item.state === "seen" ? "到点了" : item.state === "unknown" ? "不知道" : words[item.state];
 }
 
+/** When it did not go well: since when nothing came of it, else the time of the day that failed, else the run that says so. */
+const failedAt = (item: OutsideRoutine): string | null => item.missedSinceUtc ?? item.slots.findLast(slot => slot.state === "failed")?.expectedAtUtc ?? item.atUtc;
+
+/** A daily one is looked at seven days back at most: a silence that reaches that edge may be older than what is said of it. */
+const fromTheEdge = (item: OutsideRoutine, since: string): boolean =>
+  item.when.kind === "daily" && item.slots[0]?.expectedAtUtc === since && (item.atUtc === null || Date.parse(since) - Date.parse(item.atUtc) > 2 * DAY);
+
+/** Since a time before today, or with later times gone by too: said as a stretch, not as one time missed. */
+const longer = (item: OutsideRoutine, since: string, zone: string, now: number): boolean => item.when.kind === "always" || dayOf(Date.parse(since), zone) !== dayOf(now, zone)
+  || item.when.kind === "interval" && now - Date.parse(since) >= item.when.everyMinutes * 60_000;
+
+function troubled(item: OutsideRoutine, zone: Zone, now: number): string {
+  const what = item.state === "failed" ? "没跑成" : item.when.kind === "always" ? "不在了" : "该跑没跑", since = item.missedSinceUtc;
+  if (!zone) return what;
+  if (since && longer(item, since, zone, now)) return `${fromTheEdge(item, since) ? "至少" : ""}从 ${moment(since, zone, now)} 起${what}`;
+  const at = item.state === "failed" ? failedAt(item) : since;
+  return at ? `${moment(at, zone, now)} ${what}` : what;
+}
+
 export function outsideTroubles(items: readonly OutsideRoutine[], zone: Zone, now: number): Trouble[] {
-  return items.filter(item => item.state === "failed" || item.state === "missed").map(item => {
-    const since = item.missedSinceUtc, from = since && zone ? (dayOf(Date.parse(since), zone) === dayOf(now, zone) ? null : moment(since, zone, now)) : null;
-    const at = since ?? (item.state === "failed" ? item.atUtc : null), when = at && zone ? `${moment(at, zone, now)} ` : "";
-    const what = item.state === "failed" ? "没跑成" : item.when.kind === "always" ? "不在了" : "该跑没跑";
-    const words = item.when.kind === "always" && since && zone ? `从 ${moment(since, zone, now)} 起${what}` : from ? `从 ${from} 起${what}` : `${when}${what}`;
-    return { id: `outside:${item.id}`, words: `“${item.title}”${words}。` };
-  });
+  return items.filter(item => item.state === "failed" || item.state === "missed").map(item => ({ id: `outside:${item.id}`, words: `“${item.title}”${troubled(item, zone, now)}。` }));
 }
 
 /** What is wrong with the list the service reads them from. An older service says nothing of it, nor does an instance with no list. */
@@ -94,6 +107,9 @@ export function listNotes(outside: OutsideRoutines | undefined): string[] {
     ...outside.notListed.length ? [`铃叫到了清单上没有的时刻（${outside.notListed.join("、")}），清单可能没跟上。`] : [],
   ];
 }
+
+/** That nothing comes again is only said when everything was read and nothing was left out of the list. */
+export const saysNothing = (complete: boolean, rows: number, outside: OutsideRoutines | undefined): boolean => complete && rows === 0 && listNotes(outside).length === 0;
 
 /** Where it stands among the rows: one that is always there first, then by the interval, then by the time of day. */
 export function outsidePlace(item: OutsideRoutine, zone: Zone): number[] {

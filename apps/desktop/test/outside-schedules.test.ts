@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OutsideRoutine, OutsideRoutines, OutsideSlot } from "@evoloop/contracts/routine-health";
-import { listNotes, outsideLast, outsideNext, outsideNow, outsideRuns, outsideTicks, outsideTroubles, outsideWhen, outsidePlace } from "../src/shared/outside-schedules";
+import { listNotes, outsideLast, outsideNext, outsideNow, outsideRuns, outsideTicks, outsideTroubles, outsideWhen, outsidePlace, saysNothing } from "../src/shared/outside-schedules";
 import { runsSaid } from "../src/shared/schedules";
 
 const zone = "Asia/Shanghai";
@@ -83,6 +83,39 @@ test("what failed or did not run is said above the list; what cannot be told is 
   assert.deepEqual(said(outside({ state: "failed", atUtc: null })), ["“每天备份”没跑成。"]);
   assert.deepEqual(said(always({ state: "missed", missedSinceUtc: iso("2026-12-27T10:00:00") })), ["“门铃”从 10:00 起不在了。"]);
   assert.equal(outsideTroubles([outside({ state: "failed" })], zone, now)[0]!.id, "outside:backup");
+});
+
+test("the time that did not go well is the one named, not the last that did", () => {
+  const said = (item: OutsideRoutine) => outsideTroubles([item], zone, now)[0]!.words;
+  // What a bell calls: the last time seen is the last that was sent.
+  const bell = outside({ state: "failed", atUtc: iso("2026-12-26T09:01:00"), lastGoodAtUtc: iso("2026-12-26T09:01:00"),
+    slots: [slot("2026-12-26T09:00:00", "ran", "2026-12-26T09:01:00"), slot("2026-12-27T09:00:00", "failed", "2026-12-27T09:05:00")] });
+  assert.equal(said(bell), "“每天备份”09:00 没跑成。");
+  assert.equal(said({ ...bell, atUtc: null, lastGoodAtUtc: null }), "“每天备份”09:00 没跑成。");
+});
+
+test("seven days back is as far as the service looks: a silence that reaches the edge is said to be at least so long", () => {
+  const slots = ["21", "22", "23", "24", "25", "26", "27"].map(day => slot(`2026-12-${day}T05:30:00`, "missed"));
+  const silent = (atUtc: string | null) => outsideTroubles([outside({ state: "missed", atUtc: atUtc && iso(atUtc), missedSinceUtc: iso("2026-12-21T05:30:00"), slots })], zone, now)[0]!.words;
+  assert.equal(silent("2026-11-27T05:31:00"), "“每天备份”至少从 12月21日 05:30 起该跑没跑。");
+  assert.equal(silent(null), "“每天备份”至少从 12月21日 05:30 起该跑没跑。");
+  assert.equal(silent("2026-12-20T05:31:00"), "“每天备份”从 12月21日 05:30 起该跑没跑。", "the time before it was kept: the silence began there");
+});
+
+test("one by the interval that has missed several rounds is said to have since the first", () => {
+  const said = (since: string) => outsideTroubles([every({ state: "missed", missedSinceUtc: iso(since), nextAtUtc: null })], zone, now)[0]!.words;
+  assert.equal(said("2026-12-27T05:00:00"), "“清磁盘”从 05:00 起该跑没跑。");
+  assert.equal(said("2026-12-27T13:00:00"), "“清磁盘”13:00 该跑没跑。");
+});
+
+test("that nothing comes again is only said when nothing was left out of the list", () => {
+  const list = (more: Partial<OutsideRoutines> = {}): OutsideRoutines => ({ list: "read", wrong: 0, notListed: [], items: [], ...more });
+  assert.equal(saysNothing(true, 0, undefined), true);
+  assert.equal(saysNothing(true, 0, list()), true);
+  assert.equal(saysNothing(true, 1, list()), false);
+  assert.equal(saysNothing(false, 0, list()), false);
+  assert.equal(saysNothing(true, 0, list({ list: "unreadable" })), false);
+  assert.equal(saysNothing(true, 0, list({ wrong: 2 })), false);
 });
 
 test("what is wrong with the list is said; an older service, or no list at all, says nothing", () => {
