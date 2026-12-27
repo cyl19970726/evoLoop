@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, Check, ChevronRight, type LucideIcon } from "lucide-react";
 import { capabilityTried } from "@evoloop/contracts/capability-names";
 import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
-import { generalOf, type Cell, type Column, type Mark } from "../../../shared/abilities";
+import { generalOf, lapsedWords, type Cell, type Column, type Mark } from "../../../shared/abilities";
 import type { Failure } from "../../../shared/bridge";
 import { shortDay, type Zone } from "../../../shared/day";
 import type { TeamMember } from "../../../shared/team";
@@ -75,16 +75,17 @@ export function Ability({ column, all, skill, opened, zone, now, onBack, onPerso
         <section aria-label={general ? "谁会" : "谁带着"} className="min-w-0 rounded-lg border border-line-strong bg-card px-4 pt-3.5">
           <h3 className="flex flex-wrap items-baseline gap-x-2.5 text-[15px] font-semibold">{general ? "谁会" : "谁带着"}<span className="text-label font-normal text-text-secondary">{counts}</span></h3>
           <ul className="mt-2">
-            {rows.map(({ member, cell, reading }) => (
-              <li key={member.id} className="border-t border-border">
+            {rows.map(({ member, cell, reading }) => {
+              const day = cell?.at && zone ? shortDay(cell.at, zone, now) : null, lapsed = day !== null && cell?.mark === "untried", why = lapsed ? lapsedWords(day) : cell?.why;
+              return <li key={member.id} className="border-t border-border">
                 <button type="button" data-opens={member.id} aria-expanded={member.id === opened} onClick={() => onPerson(member.id)} className={`-mx-2 flex min-h-[46px] w-[calc(100%+16px)] items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-selected ${member.id === opened ? "bg-selected" : ""}`}>
                   <Face id={member.id} name={member.name} />
-                  <span className="min-w-0 flex-1"><span className="block truncate font-medium">{member.name}</span>{cell?.why && <span className="block text-label text-text-secondary [overflow-wrap:anywhere]">{cell.why}</span>}</span>
-                  {cell?.at && zone && <span className="flex-none text-label tabular-nums text-text-secondary">{shortDay(cell.at, zone, now)} 试的</span>}
+                  <span className="min-w-0 flex-1"><span className="block truncate font-medium">{member.name}</span>{why && <span className="block text-label text-text-secondary [overflow-wrap:anywhere]">{why}</span>}</span>
+                  {day && !lapsed && <span className="flex-none text-label tabular-nums text-text-secondary">{day} 试的</span>}
                   <span className={`w-[76px] flex-none text-right ${cell ? results[cell.mark].ink : "text-text-secondary"}`}>{cell ? results[cell.mark].word : reading ? "正在读" : "没读到"}</span>
                 </button>
-              </li>
-            ))}
+              </li>;
+            })}
           </ul>
         </section>
       </div>

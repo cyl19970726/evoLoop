@@ -23,13 +23,13 @@ async function layout() {
   await mkdir(join(repo, ".git"), { recursive: true }); await skill(join(repo, ".agents/skills"), "repo-own"); await skill(join(home, ".agents/skills"), "mine");
   return { root, business, repo, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
-interface Given { state?: string; paths?: string[]; add?: string[]; cwd?: string }
+interface Given { provider?: string; state?: string; paths?: string[]; add?: string[]; cwd?: string }
 function deps(l: Awaited<ReturnType<typeof layout>>, roles: Record<string, Given>, asked: string[] = []): TeamSkillsDeps {
   const ids = Object.keys(roles).sort();
-  return { home: l.home, skillRoots: async (_project, id) => ({ businessRoot: l.business, businessPaths: roles[id]!.paths ?? [path("evoloop-workflow")] }), service: {
+  return { home: l.home, fresh: async () => {}, skillRoots: async (_project, id) => ({ businessRoot: l.business, businessPaths: roles[id]!.paths ?? [path("evoloop-workflow")] }), service: {
     // Two at a time: a project has more of them than one page holds.
     listRoles: async (_p: Principal, _project: string, _limit: number, after?: string) => { const from = after ? ids.indexOf(after) + 1 : 0, items = ids.slice(from, from + 2); return { items: items.map(id => ({ id, state: roles[id]!.state ?? "active" })), nextCursor: from + 2 < ids.length ? items.at(-1)! : null }; },
-    listRoleRuntimeRevisions: async (_p: Principal, _project: string, id: string) => { asked.push(id); return roles[id]!.add ? [{ skills: { ...defaultRoleSkillSelection(), add: roles[id]!.add! } }] : []; },
+    listRoleRuntimeRevisions: async (_p: Principal, _project: string, id: string) => { asked.push(id); return roles[id]!.add ? [{ provider: roles[id]!.provider ?? "claude", skills: { ...defaultRoleSkillSelection(), add: roles[id]!.add! } }] : []; },
     listRuntimeSessions: async () => ids.filter(id => roles[id]!.cwd).flatMap(id => [{ id: `old-${id}`, roleId: id, cwd: l.home, state: "closed", updatedAt: "2026-01-02T00:00:00.000Z", authorizationScope: "project" }, { id: `s-${id}`, roleId: id, cwd: roles[id]!.cwd, state: "ready", updatedAt: "2026-01-01T00:00:00.000Z", authorizationScope: "project" }]),
   } as unknown as WorkflowService };
 }
@@ -73,4 +73,20 @@ test("over HTTP: for who is signed in, and said not to be there where the servic
     assert.deepEqual((await app.inject({ url, headers })).json(), { commit: null, items: [] }); assert.deepEqual(seen, ["reader", projectId]);
     assert.equal((await app.inject({ url })).statusCode, 401);
   } finally { await bare.close(); await app.close(); }
+});
+
+test("by the settings as they are now, not as they were read some seconds before", async () => {
+  const l = await layout(), roles: Record<string, Given> = { [role(1)]: { paths: [path("evoloop-workflow")] } };
+  try {
+    const view = await teamSkills({ ...deps(l, roles), fresh: async () => { roles[role(1)] = { paths: [path("shop-lookup")] }; } }, principal, projectId);
+    assert.deepEqual(view.items[0]!.skills.map(one => one.name), ["shop-lookup"]);
+  } finally { await l.cleanup(); }
+});
+
+test("what is only where Claude looks is not there for one that runs on Codex", async () => {
+  const l = await layout(); await skill(join(l.home, ".claude/skills"), "only-claude");
+  try {
+    const add = ["personal:only-claude", "mine"], view = await teamSkills(deps(l, { [role(1)]: { paths: [], add, provider: "codex" }, [role(2)]: { paths: [], add, provider: "claude" } }), principal, projectId);
+    assert.deepEqual(view.items.map(item => [item.skills.map(one => one.name).sort(), item.missing]), [[["mine"], ["only-claude"]], [["mine", "only-claude"], []]]);
+  } finally { await l.cleanup(); }
 });

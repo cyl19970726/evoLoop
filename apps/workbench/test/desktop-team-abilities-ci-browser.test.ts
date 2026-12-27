@@ -11,7 +11,7 @@ const toAbilities = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
   await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button", { name: "能力" }).click();
 };
-const failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
+const failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }, waiting = { data: null, readAt: null, freshness: "checking", error: null };
 
 test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
@@ -72,20 +72,20 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
   });
 
   await t.test("what was read before and not again is said to be from then, once; one that has just come is still being read", async t => {
-    const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, late = (n: number) => ({ ...scene.resources[trials(n)] as object, readAt: at("13:05"), freshness: "failed", error: failed.error });
+    const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, late = (key: string, time: string) => ({ ...scene.resources[key] as object, readAt: at(time), freshness: "failed", error: failed.error });
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     const from = page.getByRole("status").filter({ hasText: "内容截至" });
     assert.equal(await from.count(), 0);
-    for (const n of [5, 6]) await push(page, trials(n), late(n));
-    await from.first().waitFor({ timeout: 3_000 }); assert.equal(await from.count(), 1); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的", "what was read stays");
+    for (const [key, time] of [["resource:team", "13:05"], [trials(5), "12:20"], [trials(6), "11:40"]] as const) await push(page, key, late(key, time));
+    await from.filter({ hasText: "11:40" }).waitFor({ timeout: 3_000 }); assert.equal(await from.filter({ visible: true }).count(), 1, "the one from longest ago"); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的", "what was read stays");
     const { members } = (scene.resources["resource:team"] as { data: { members: Array<Record<string, unknown>> } }).data;
     await push(page, "resource:team", read({ members: [...members, { ...members[4], id: uuid(150), roleId: uuid(150), name: "新来的" }] }));
     await row(page, "新来的").getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal(await row(page, "新来的").getByText("没读到").count(), 0);
   });
 
   await t.test("one reading that takes long does not hold back the others: its line says that it is being read", async t => {
-    const scene = itsAbilities(), slow = `resource:roleTrials:${uuid(106)}`, waiting = { data: null, readAt: null, freshness: "checking", error: null };
+    const scene = itsAbilities(), slow = `resource:roleTrials:${uuid(106)}`;
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [slow]: waiting } });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     await row(page, "开发乙").getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的");
@@ -94,6 +94,30 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await who.getByRole("button", { name: "开发乙" }).getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal(await who.getByText("没读到").count(), 0, "the same of the one ability");
     await page.getByRole("region", { name: "看图这项能力" }).getByRole("button", { name: "能力", exact: true }).click();
     await push(page, slow, scene.resources[slow]); await table(page).getByText("几个人真会").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("nor do the settings and the skills: what was tried is there, and of the rest it is said that it is being read", async t => {
+    const scene = itsAbilities(), settings = "resource:roleSettings", skills = "resource:roleSkills";
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [settings]: waiting, [skills]: waiting } });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    assert.equal((await said(page, "开发甲"))[3], "试过，不会：12-24 试的，没有配浏览器", "whether it needs it is not known yet");
+    await page.getByText("谁要用什么，正在读").waitFor(); await page.getByText("谁带着哪些 Skill，正在读").waitFor(); assert.equal(await page.getByText("没读到").count(), 0);
+    await push(page, settings, scene.resources[settings]); await push(page, skills, scene.resources[skills]);
+    await page.getByText("正在读").first().waitFor({ state: "detached", timeout: 3_000 }); assert.match((await said(page, "开发甲"))[3]!, /^要用，没有/);
+  });
+
+  await t.test("what the service holds no longer is to be tried again, not red; where it cannot say, it is told as what happened then", async t => {
+    const scene = itsAbilities(), standing = `resource:roleStanding:${uuid(105)}`, held = (scene.resources[standing] as { data: object }).data, lacks = () => row(page, "开发甲").getByRole("cell").last().innerText();
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [standing]: waiting } });
+    await toAbilities(page); await row(page, "开发甲").getByText("正在读").waitFor({ timeout: 5_000 });
+    await push(page, standing, read(held)); await row(page, "开发甲").getByText("打开页面").waitFor({ timeout: 3_000 });
+    await push(page, standing, read({ ...held, lacks: [] })); await row(page, "开发甲").getByText("打开页面").waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal((await said(page, "开发甲"))[3], "还没试：12-24 试过，不会，现在不算数了"); assert.equal(await lacks(), "");
+    await push(page, standing, failed); await row(page, "开发甲").getByRole("img", { name: "试过，不会：12-24 试的，没有配浏览器" }).waitFor({ timeout: 3_000 }); assert.equal(await lacks(), "");
+    // Opened, it is told in the same words.
+    await push(page, standing, read({ ...held, lacks: [] })); await table(page).getByRole("button", { name: "打开页面", exact: true }).click();
+    const line = page.getByRole("region", { name: "谁会", exact: true }).getByRole("button", { name: /开发甲/ }); await line.getByText("12-24 试过，不会，现在不算数了").waitFor({ timeout: 3_000 });
+    assert.match(await line.innerText(), /还没试$/); assert.equal(await line.getByText("试的").count(), 0);
   });
 
   await t.test("needed and never tried by anybody: no number under it, and nothing red", async t => {
@@ -154,5 +178,8 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await toAbilities(page);
     await page.getByText("还没有一个人试过，也没有给谁配 Skill。").waitFor({ timeout: 5_000 });
     assert.equal(await table(page).count(), 0); assert.equal(await page.getByRole("list", { name: "记号" }).getByRole("listitem").count(), 0);
+    // A service from before it could be asked of the skills has not said that there are none.
+    await push(page, "resource:roleSkills", { ...failed, error: { code: "HTTP_404", message: "没有" } });
+    await page.getByText("还没有一个人试过。", { exact: true }).waitFor({ timeout: 3_000 }); assert.equal(await page.getByText("Skill").count(), 0);
   });
 });
