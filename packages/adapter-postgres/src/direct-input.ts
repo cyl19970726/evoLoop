@@ -1,6 +1,6 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { RecoveryHold } from "@evoloop/contracts/session-messages";
-import { readRecoveryHold,readUnsettledTurn } from "./session-recovery.js";
+import { readRecoveryHold,readSessionStop,readUnsettledTurn } from "./session-recovery.js";
 import { randomUUID } from "node:crypto";
 import type { DirectInputCommand, DirectInputRecord, DirectInputGrant } from "@evoloop/contracts/direct-input";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
@@ -83,7 +83,7 @@ export class PgDirectInputs {
       AND state IN ('dispatching','running','unknown')) AS busy`,[projectId,sessionId]);
     return r.rows[0]?.busy===true;
   }
-  async inspect(projectId:string,sessionId:string,actorId:string):Promise<{state:"idle"|"running"|"busy";turnId:string|null;used:number;stopping?:boolean;stop?:RecoveryHold|null;unsettled?:RecoveryHold|null}>{
+  async inspect(projectId:string,sessionId:string,actorId:string):Promise<{state:"idle"|"running"|"busy";turnId:string|null;used:number;stopping?:boolean;stop?:RecoveryHold|null;pausedFor?:"quota"|"login";unsettled?:RecoveryHold|null}>{
     const r=await this.pool.query(`SELECT
       (SELECT state FROM runtime_run WHERE project_id=$1 AND session_id=$2
         AND state IN ('requested','dispatching','running','unknown') LIMIT 1) AS run_state,
@@ -99,9 +99,10 @@ export class PgDirectInputs {
         ON m.project_id=p.project_id AND m.message_id=p.message_id
         WHERE p.project_id=$1 AND p.session_id=$2 AND m.sender_actor_id=$3
           AND NOT (p.state='failed' AND p.native_turn_id IS NULL)) AS used`,[projectId,sessionId,actorId]);
+    const {held:stop,...paused}=await readSessionStop(this.pool,projectId,sessionId);
     const row=r.rows[0],state=row?.run_state??row?.message_state??null,turnId=row?.run_turn??row?.message_turn??null;
     return {state:state===null?"idle":state==="running"&&turnId?"running":"busy",turnId,used:row?.used??0,stopping:!!row?.stopping,
-      stop:await readRecoveryHold(this.pool,projectId,sessionId),
+      stop,...paused,
       unsettled:state===null?null:await readUnsettledTurn(this.pool,projectId,sessionId)};
   }
   async list(projectId:string,sessionId:string,limit:number,cursor?:string,actorId?:string):Promise<{items:DirectInputRecord[];nextCursor:string|null}>{

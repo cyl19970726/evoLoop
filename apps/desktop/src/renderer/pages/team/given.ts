@@ -1,0 +1,13 @@
+/** The Tasks that are one agent's work: the goal map, and the Sessions its seat had (shared/person.ts). */
+import { sessionsOf } from "../../../shared/person";
+import { useResource, useResourceIf } from "../../data/hooks";
+import { notThere, useTrust } from "../trust";
+
+export function useGiven(id: string) {
+  const members = useResource("team").data?.members, member = members?.find(each => each.id === id), own = !!member && member.id !== member.roleId;
+  const seat = useResourceIf("seat", own ? id : null), map = useResource("goalMap"), old = [useTrust(seat) === "old", useTrust(map) === "old"] as const;
+  return { member, map: map.data, sessions: member && own ? sessionsOf(member, seat.data, members!) : null,
+    /** The one to say the age of: what it is drawn from is as old as its older half. */ read: old[0] && (!old[1] || (seat.readAt ?? "") < (map.readAt ?? "")) ? seat : map,
+    /** Something of it could not be read, and there is no older copy either. Of one without a seat nothing is ever drawn. */
+    missed: own && (old[0] && !seat.data || old[1] && !map.data && !notThere(map)) };
+}
