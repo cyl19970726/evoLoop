@@ -312,18 +312,20 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
           </div>
         </div>
       )}
-      <div className="flex min-h-[52px] items-center gap-2 px-4 py-2">
+      <div className="flex min-h-[52px] flex-wrap items-center gap-2 px-4 py-2">
         {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
         {/* Beside what was undone, only one that ran after it. */}
-        {check && !(restorable && check.staleSinceChange) && <span className="flex min-w-0 items-center gap-2 text-small" title={check.command}>
+        {check && !(restorable && check.staleSinceChange) && <span className="flex min-w-0 flex-[1_1_90px] items-center gap-2 text-small" title={check.command}>
               {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-[var(--role-green)]" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
               <span className="min-w-0 truncate">{check.staleSinceChange ? "改过以后还没重跑检查" : check.passed === true ? "检查通过" : check.passed === false ? "检查没过" : "检查跑过，看不出结果"}</span>
               <span className="min-w-0 truncate font-mono text-label text-text-secondary">{check.command}</span>
             </span>}
-        <span className="flex-1" />
-        {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
-          : (undo || withheld) && <Why words={undo ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button></Why>}
-        {canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own.version); })}>{pr.words}</Button>}
+        {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
+            : (undo || withheld) && <Why words={undo ? null : reason}><Button variant="secondary" size="compact" className={dimmed} disabled={busy} aria-disabled={!undo || undefined} onClick={press}><Undo2 aria-hidden="true" />撤销本轮</Button></Why>}
+          {canCommit && pr && <Button variant="primary" size="compact" disabled={busy || pr.off} onClick={() => void run(() => io.pullRequest()).then(result => { if (!result) askedForPr(own.version); })}>{pr.words}</Button>}
+        </span>
       </div>
     </div>
   );
