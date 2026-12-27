@@ -425,8 +425,7 @@ const listed = (page: any) => asking(page).getByRole("list", { name: "会退回�
 test("changes: 撤销本轮 names what goes back before it does, also when nothing stays; 恢复 sends the files as they are read now", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: offered }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
-  await asking(page).getByText("会退回这些文件").waitFor();
-  await asking(page).getByText("包括你自己在这段时间改的").waitFor();
+  await asking(page).getByText("会退回这些，可能有你自己改的").waitFor();
   assert.deepEqual(await listed(page), offered.paths);
   assert.deepEqual(await calls(page, "undo"), [], "undone at the first press");
   await asking(page).getByRole("button", { name: "不撤" }).click();
@@ -849,14 +848,14 @@ test("changes: when new and changed files cannot be told apart the box says so a
   const said = asked.getByRole("alert").filter({ hasText: unlisted });
   await said.waitFor();
   assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
-  await asked.getByText("只退下面这些，不是全部。").waitFor();
+  await asked.getByText("只退下面这些，不是全部，可能有你自己改的").waitFor();
   assert.deepEqual(await listed(page), ["src/gone.ts"]);
   await asked.getByRole("button", { name: "撤销这 1 个" }).click();
   await until(async () => (await calls(page, "undo")).length === 1, "not undone");
   // Without it nothing of the kind is said.
   await changed(page, offered);
   await page.getByRole("button", { name: "撤销本轮" }).click();
-  await asked.getByText("会退回这些文件。").first().waitFor();
+  await asked.getByText("会退回这些，可能有你自己改的").first().waitFor();
   assert.equal(await asked.getByText("不是全部").count(), 0);
 });
 
