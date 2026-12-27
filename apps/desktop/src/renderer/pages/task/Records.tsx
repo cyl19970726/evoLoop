@@ -2,6 +2,8 @@
 import type { LiveUseRecord, TaskRevision } from "@evoloop/contracts";
 import { personsWords, toldByService, wordsOf, type Facts } from "./model";
 import { UseRecord } from "./Use";
+import { givenSaid, handoffSaid } from "../team/timeline";
+import { useResource } from "../../data/hooks";
 
 const result = { used: "试过，通过", failed: "试过，没通过", notUsed: "试过，还有没核到的" } as const;
 
@@ -14,7 +16,7 @@ const triedAs = (record: NonNullable<Facts["observations"]>[number]) => {
 /** What a wording did to the Task, by the one before it. Null: it is told elsewhere (办完了). */
 const written = (item: TaskRevision, before: TaskRevision | undefined): string | null =>
   item.state === "done" && before?.state !== "done" ? null : item.state === "cancelled" ? "取消了"
-    : !before ? "写下任务" : before.state === "todo" && item.state === "in_progress" ? "开工" : "改了任务";
+    : !before ? "写下任务" : before.state === "todo" && item.state === "in_progress" ? "开工" : before.state === "in_progress" && item.state === "todo" ? "退回待办" : "改了任务";
 
 /** What a line of a wording says. A reason the service wrote says what was done, so it stands for that and is not said again under it. */
 function wording(item: Pick<TaskRevision, "actorId" | "reason">, what: string, name: (id: string) => string) {
@@ -25,6 +27,8 @@ function wording(item: Pick<TaskRevision, "actorId" | "reason">, what: string, n
 
 export function Records({ detail, revisions, unread, name, day }: { detail: Facts; revisions: readonly TaskRevision[] | null; /** The wordings could not be read; not so while they are being read. */ unread: boolean;
   name: (id: string) => string; day: (at: string) => string }) {
+  // Who it was handed to and who took it back, in the words 协作 has for them.
+  const handoffs = useResource("taskHandoffs", detail.task.id).data?.items ?? [], given = givenSaid(useResource("taskAssignment", detail.task.id).data?.assignment ?? null, name);
   const lines: Array<{ id: string; at: string; use?: LiveUseRecord; who?: string; what?: string; why?: string }> = [
     // Every wording when they are read; until then the current one, which is in the detail.
     ...revisions?.length ? revisions.flatMap((item, index) => {
@@ -34,6 +38,8 @@ export function Records({ detail, revisions, unread, name, day }: { detail: Fact
     ...(detail.deliveries ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.actorId), what: item.technicalResult === "passed" ? "交付了" : "交付了，检查没过", why: item.technicalEvidence })),
     ...(detail.observations ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.observer), what: triedAs(item), why: wordsOf(item) })),
     ...(detail.closures ?? []).map(item => ({ id: item.id, at: item.createdAt, who: name(item.actorId), what: "办完了", why: item.reason })),
+    ...handoffs.map(step => { const [who, what] = handoffSaid[step.state](step, name); return { id: `handoff ${step.version}`, at: step.at, who, what }; }),
+    ...given ? [{ id: "assignment", at: given.at, who: given.by, what: given.did }] : [],
     ...(detail.completion?.liveUse?.records ?? []).map(item => ({ id: item.id, at: item.createdAt, use: item })),
   ].sort((a, b) => b.at.localeCompare(a.at));
   return (
