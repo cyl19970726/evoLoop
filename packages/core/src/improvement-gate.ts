@@ -97,9 +97,10 @@ export const onTrial = async (tx: Reader, seats: readonly Seat[]): Promise<OnTri
   (await liveUseStore(tx).onTrial(IMPROVEMENT_METHOD)).map(({ content, ...one }) => ({ ...one, place: placeOf(readImprovement(content).members, seats) }));
 /**
  * As the team was when one gave up its place, and as it is now: who served a group then did, whatever became of that seat. Judged by today alone, another Session
- * for one group would make what was tried there long ago stand in the way of every other group.
+ * for one group would make what was tried there long ago stand in the way of every other group. Without a team then, nobody was known: it took up everything.
  */
-export async function seatsThen(reader: Reader, seats: readonly Seat[], members: readonly { name: string; sessionId?: string }[]): Promise<Seat[]> {
+export async function seatsThen(reader: Reader, seats: readonly Seat[], members: readonly { name: string; sessionId?: string }[] | null): Promise<Seat[]> {
+  if (!members) return [];
   const then: Seat[] = [];
   for (const { name, sessionId } of members) {
     const seat = seats.find(item => item.name === name) ?? { name, kind: null };

@@ -122,7 +122,7 @@ export class PgLiveUse implements LiveUseStore {
       JOIN document_revision b ON b.project_id=was.project_id AND b.document_id=was.content_document_id AND b.revision_id=was.content_revision_id
       WHERE was.project_id=$1 AND was.method=$2 AND was.state='todo' AND next.state IN ('todo','cancelled') AND next.created_at>$3 ORDER BY next.created_at`,
       [this.projectId, method, open[0]!.created_at])).rows : [];
-    return { freed: freed.map(r => ({ taskId: r.task_id, content: r.body, at: iso(r.at), members: r.members ?? [] })),
+    return { freed: freed.map(r => ({ taskId: r.task_id, content: r.body, at: iso(r.at), members: r.members })),
       moved: moved.map(r => ({ taskId: r.task_id, createdAt: iso(r.registered_at), content: r.body, at: iso(r.at) })), open: open.map(r => ({ taskId: r.task_id, createdAt: iso(r.created_at),
       line: { entries: r.entries, leftAt: r.left_at ? iso(r.left_at) : null },
       delivery: r.delivery_id ? { id: r.delivery_id, createdAt: iso(r.delivered_at), now: r.now, concluded: r.good,

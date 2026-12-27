@@ -671,6 +671,14 @@ test("put back, written for another group and then cancelled: the group it was t
   assert.deepEqual(turns(await told()), [night]);
 }));
 
+test("tried and through before there was any team: it took up everything then, so whoever waited for another group hears of it", () => inGroups(async () => {
+  const trial = await onTry(text()), waits = await create(text({ who: "early", day: day(40) }), later(60)); await conclude(trial, "good");
+  const teamCame = async (days: number) => { await pool.query("ALTER TABLE team_revision DISABLE TRIGGER team_revision_immutable");
+    try { await pool.query("UPDATE team_revision SET at=at+make_interval(days=>$2::int) WHERE project_id=$1", [projectId, days]); } finally { await pool.query("ALTER TABLE team_revision ENABLE TRIGGER team_revision_immutable"); } };
+  assert.deepEqual(await told(), []);
+  await teamCame(3650); try { assert.deepEqual(turns(await told()), [waits]); } finally { await teamCame(-3650); }
+}));
+
 test("already in a line when another one's day comes, it lets nobody go first and is late like any other", () => inGroups(async () => {
   await onTry(text()); const all = await create(text({ who: "所有人", day: day(1) }), later(60)), [asked] = await told(); await answer(asked!.id, "可以改");
   await append(await create(text({ who: "early", day: day(1) }), later(60)));

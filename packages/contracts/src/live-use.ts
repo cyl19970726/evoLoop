@@ -131,9 +131,9 @@ export interface LiveUseStore {
   onTrial(method: string): Promise<{ taskId: string; title: string; content: string; started: boolean }[]>;
   /**
    * The Tasks of this method that are not closed, oldest first. And since the oldest of them, in order: `freed`, each time that one gave up its place, with what it
-   * said while it had it and who was in the team when it did; `moved`, each time that one nobody had started was written anew or cancelled, with what it said before.
+   * said while it had it and who was in the team when it did, null when there was none; `moved`, each time that one nobody had started was written anew or cancelled, with what it said before.
    */
-  improvements(method: string): Promise<{ open: OpenImprovement[]; freed: { taskId: string; content: string; at: string; members: { name: string; sessionId?: string }[] }[];
+  improvements(method: string): Promise<{ open: OpenImprovement[]; freed: { taskId: string; content: string; at: string; members: { name: string; sessionId?: string }[] | null }[];
     moved: { taskId: string; createdAt: string; content: string; at: string }[] }>;
   /** Every effective acceptance arrangement of the Delivery has its linked use (what the closure trigger asks). */
   acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean>;
