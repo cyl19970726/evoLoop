@@ -447,8 +447,12 @@ test("capability: a stopped Session offers no idle start and says it waits for r
   const blocked = await stopped("blocked");
   assert.deepEqual([blocked.available, blocked.mode, blocked.reasonCode], [false, null, "RECOVERY_BLOCKED"]);
   assert.match(blocked.detail!, /要放行/);
-  assert.equal((await stopped("message_pending")).reasonCode, "RECOVERY_IN_PROGRESS");
-  assert.equal((await stopped("open")).reasonCode, "READY_TO_START");
+  assert.deepEqual([blocked.canRelease, "recovers" in blocked], [true, false]);
+  const going = await stopped("message_pending");
+  assert.deepEqual([going.reasonCode, going.canRelease, going.recovers], ["RECOVERY_IN_PROGRESS", false, true]);
+  assert.equal("recovers" in await stopped("awaiting_acceptance"), false, "that one waits for a person");
+  const open = await stopped("open");
+  assert.equal(open.reasonCode, "READY_TO_START"); assert.equal("recovers" in open, false);
 });
 
 test("capability: a stopped Session says why even while a retried message holds the short lock", async () => {

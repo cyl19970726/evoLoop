@@ -50,7 +50,7 @@ export const letsOthersPass = (held: { code: SeatHoldCode } | null): boolean => 
 export function recoveryBlock(held: RecoveryHold, otherProvider = false): SeatBlock {
   const change = held.providerWide ? otherProvider ? "或者给席位换一个用别的模型服务的主会话。" : null
     : held.code === "RECOVERY_BLOCKED" ? "或者给席位换一个主会话。" : null;
-  return { code: held.code, reason: held.reason, canRelease: held.canRelease, actions: change ? [held.action, change] : [held.action] };
+  return { code: held.code, reason: held.reason, canRelease: held.canRelease, ...(held.recovers ? { recovers: true } : {}), actions: change ? [held.action, change] : [held.action] };
 }
 
 /** The same seat without a main Session, for a sender who may only enter some Sessions. */

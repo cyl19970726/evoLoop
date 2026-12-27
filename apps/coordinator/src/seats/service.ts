@@ -4,7 +4,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { teamUnreadable } from "@evoloop/contracts/team-spec";
-import { sessionSendBlock, waitCodeOf, whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { sessionSendBlock, waitCodeOf, whileReadOnly, whileReadOnlyHeld, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { toMediaRef } from "@evoloop/contracts/session-media";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
@@ -138,7 +138,7 @@ export class SeatService {
   /** What is said of a Turn still being checked: by nobody, where the service can only be read. */
   private async unsettled(reader: Reader, sessionId: string) {
     const held = await seats(reader).unsettled(sessionId);
-    return held && { ...held, reason: whileReadOnly(held.reason, this.deps.readOnly) };
+    return held && whileReadOnlyHeld(held, this.deps.readOnly);
   }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
@@ -323,13 +323,13 @@ export class SeatService {
         if (media) waiting = { code: media[1] as SeatAttachmentCode, canRelease: false,
           reason: media[1] === "MEDIA_NOT_STORED" ? `${media[2]}先把排着的这句撤回。` : WAITING.IMAGE_INPUT_UNSUPPORTED };
         else if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
-          canRelease: stopped.canRelease } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
+          canRelease: stopped.canRelease, ...(stopped.recovers ? { recovers: true } : {}) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
       content: row.content, context: row.context, ...(attachments.length ? { attachments } : {}), state: row.state, delivery: open ? null : row.delivery, sending, unconfirmed,
       sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
-      held: row.state === "held" ? row.held && { ...row.held, reason: whileReadOnly(row.held.reason, this.deps.readOnly) } : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
+      held: row.state === "held" ? row.held && whileReadOnlyHeld(row.held, this.deps.readOnly) : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
   private read(projectId: string, row: SeatMessageRecord) {
     return this.deps.uow.read(projectId, reader => this.view(reader, row));
@@ -450,7 +450,7 @@ export class SeatService {
   }
   /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
   private keep(row: SeatMessageRecord, block: SeatBlock) {
-    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease &&
+    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease && row.held.recovers === block.recovers &&
       row.held.actions.join() === block.actions.join()
       ? Promise.resolve(row)
       : this.save(row, { held: block, waitCode: null });

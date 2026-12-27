@@ -57,6 +57,8 @@ export interface SeatBlock {
   code: SeatHoldCode;
   /** Only on a block that comes from a stopped or recovering Session: offer the release exactly when true. */
   canRelease?: boolean;
+  /** It gets going again without anybody doing anything (RecoveryHold). */
+  recovers?: true;
   /** In plain words. */
   reason: string;
   /** What someone can do about it, each one sentence. */
@@ -250,7 +252,7 @@ export interface SeatMessage {
   /** Equals `messageId` unless the words were moved to another Session after first being queued. */
   sessionMessageId: string | null;
   held: SeatBlock | null;
-  waiting: { code: SeatWaitCode; reason: string; canRelease?: boolean } | null;
+  waiting: { code: SeatWaitCode; reason: string; canRelease?: boolean; recovers?: true } | null;
   /** An interjection this process is delivering right now: neither confirmed nor unconfirmed yet. `delivery` is null. */
   sending: boolean;
   /** An interjection nothing has confirmed: the agent may or may not have the words. `delivery` is then null. The service
