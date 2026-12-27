@@ -21,7 +21,7 @@ export interface Shared {
   clock: { now(): string };
   service: WorkflowService;
   messageService: SessionMessageService;
-  /** null: no AI runtime is configured here. */
+  /** null: no AI runtime here. None is configured, it is switched off, or its section was wrong when the service started. */
   runner: RuntimeRunner | null;
   /** The private configuration as it was when the service started, without the sections that were wrong then. */
   integrations: Settings;

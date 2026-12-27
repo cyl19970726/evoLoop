@@ -1,5 +1,5 @@
-// The WeChat groups (微信群): their loops, and what the web server is given of them. Everything about them that is put together once, at the start, is here;
-// main.ts only says when. The names are main.ts's own.
+// The WeChat groups (微信群): their two loops, who signs for which group, and what the web server is given of them. main.ts says when each is put together, and
+// starts and stops the loops. What a group assistant is told with each Turn is still in main.ts, with the message pump; adding a group is in group-add.ts.
 import { recipientSubjects } from "@evoloop/core";
 import { localDecisionPrincipal } from "../auth.js";
 import { groupsSignedBy, GroupSigners, numbersAccess, ownPeople, whoStopped } from "../numbers/access.js";

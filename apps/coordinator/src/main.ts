@@ -119,7 +119,6 @@ import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from
 import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { PgGroupLedger, PgGroupOrders, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
-import { principalOf } from "./identity-principal.js";
 import { leaderHas, onceToLeader } from "./leader-word.js";
 import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
 import { recordCommandOrigin } from "./group-harness/origin-routes.js";
