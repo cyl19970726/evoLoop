@@ -51,8 +51,8 @@ test("words close to one edge of the card they are seen on are told, and columns
   if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
   const dir = await fresh(), page = inside => `<!doctype html>\n<html><body><div style="width:800px;height:500px;position:relative;font:24px/32px sans-serif;background:#fff;color:#111">${inside}</div></body></html>\n`, words = (top, more = "") => `<p style="position:absolute;left:130px;top:${top}px;margin:0${more}">甲乙丙<br>丁戊己</p>`, card = '<div style="position:absolute;left:100px;top:100px;width:300px;height:120px;background:#fbe3d3"></div>';
   const files = {
-    // The card is no parent of the words; the same with one drawn as a picture.
-    "Low.dc.html": page(card + words(157)), "Drawn.dc.html": page(`<svg width="800" height="500" style="position:absolute;inset:0"><rect x="100" y="100" width="300" height="120" fill="#fbe3d3"/><text x="330" y="165" font-size="24">甲乙丙</text></svg>`),
+    // The card is no parent of the words; the same with one drawn as a picture, where the words end at that place in any font.
+    "Low.dc.html": page(card + words(157)), "Drawn.dc.html": page(`<svg width="800" height="500" style="position:absolute;inset:0"><rect x="100" y="100" width="300" height="120" fill="#fbe3d3"/><text x="396" y="165" font-size="24" text-anchor="end">甲乙丙</text></svg>`),
     "Middle.dc.html": page(card + words(128)), "Label.dc.html": page('<b style="position:absolute;left:100px;top:100px;padding:2px 6px;background:#fbe3d3">甲乙</b>'),
     // The same room all round, though the letters hang low; and a drawing shown at half its size, which has its room at half as well.
     "Hang.dc.html": page('<b style="position:absolute;left:100px;top:100px;padding:2px 8px;background:#fbe3d3">page</b>'),
