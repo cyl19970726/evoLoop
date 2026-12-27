@@ -101,9 +101,11 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --claude <�
 node --import tsx apps/desktop/scripts/stand/flower.ts /tmp/stand
 ```
 
-- 仓库里只剩查送达日的小工具 `shop/arrive.mjs` 和它的测试。工具对一周里的某一天是错的，测试偏偏没测那一天。
+- 仓库里只剩查送达日的小工具 `shop/arrive.mjs` 和它的测试。店里周日不送，工具不知道这一条（周五下的单它答周日），测试偏偏没测到。这条店规仓库里哪儿都没写，要客人在来信里说出来：先问哪天到，再问“周日你们不是不送吗？”。
 - “群”是 `group/来信.txt` 和 `group/发出.txt` 两个文件，不接任何聊天软件。往来信里添一行（要换行结尾），这一行就像平常发消息那样递给群助手（`--helper` 换人）：`echo '客人甲：我周五下的单，哪天到？' >> /tmp/stand/group/来信.txt`。
 - 席位回客人用 `say "……"`，写进发出那个文件。
+- 等组长第一轮完了再跑这条命令，免得两边同时动仓库。跑完群助手马上收到职责说明、开一轮，花一轮额度，这时来信里还一行没有。
+- 能改的那个目录换到了 `shop` 分支；`stand.ts info` 写的还是原来的分支名。
 
 人名和订单都是编的。
 
