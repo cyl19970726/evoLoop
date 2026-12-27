@@ -2,9 +2,9 @@
 // refreshes them together and every page instance shares the answers. Paged reads stop at a bound and say so; a
 // partial read is never presented as the whole project.
 import type { Document, Goal, Stage } from "@evoloop/contracts";
-import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { api, errorText } from "../../shared/api";
+import { ownerDuties, type OwnerDuty } from "../../shared/duties";
 import { appendLeaderWorkPage } from "../../shared/leaderWorkLoad";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
@@ -71,12 +71,12 @@ export async function readStageWork(projectId: string, signal?: AbortSignal): Pr
     ...(problem ? { problem } : {}) };
 }
 
-/** Roles a task can be given to: the ones in use or on trial. */
-export async function readOwnerRoles(projectId: string): Promise<RoleRecord[]> {
+/** Roles a task can be given to (see `takesWork`). */
+export async function readOwnerRoles(projectId: string): Promise<OwnerDuty[]> {
   const read = await readPages("职责", cursor => roleClient("", projectId).list(cursor));
   if (read.items.some(role => role.projectId !== projectId)) throw new Error("职责响应与当前项目不符");
   if (!read.complete) throw new Error(read.problem ? `职责没有读全：${read.problem}` : "职责超过读取上限，无法完整选择；请先缩小项目范围");
-  return [...new Map(read.items.map(role => [role.id, role])).values()].filter(role => role.state === "active" || role.state === "trial");
+  return ownerDuties(projectId, [...new Map(read.items.map(role => [role.id, role])).values()]);
 }
 
 /** Published process documents a new task may link. */
