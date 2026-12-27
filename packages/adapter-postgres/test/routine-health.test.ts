@@ -78,12 +78,25 @@ test("one read gives every schedule its last trigger and Task, the skips at the 
   assert.equal(skip.last!.state, "skipped"); assert.equal(skip.last!.task, null);
   assert.equal(skip.lastTask!.taskId, made.taskId, "the Task made before the skips is still found, and it is open");
   assert.equal(skip.lastTask!.state, "todo");
-  assert.deepEqual(read.get(never.id), { scheduleId: never.id, last: null, lastTask: null, consecutiveSkips: 0 });
+  assert.deepEqual(read.get(never.id), { scheduleId: never.id, last: null, lastTask: null, consecutiveSkips: 0, recent: [] });
+
+  assert.deepEqual(skip.recent, [{ plannedAtUtc: at(1), observedAtUtc: at(1), state: "created", task: { taskId: made.taskId, state: "todo" } },
+    { plannedAtUtc: at(2), observedAtUtc: at(2), state: "skipped", task: null }, { plannedAtUtc: at(3), observedAtUtc: at(3), state: "skipped", task: null }], "oldest first");
 
   // A trigger that made a Task ends the run of skips.
   await closeTask(made.taskId);
   assert.equal((await fire(skipping, 4)).state, "created");
   assert.equal((await facts()).find(fact => fact.scheduleId === skipping.id)!.consecutiveSkips, 0);
+});
+
+test("of a schedule that triggered often the last seven are given, each with its own Task as it is now", async () => {
+  const often = await schedule("每小时一次"), other = await schedule("另一个"), made: (string | null)[] = [];
+  for (let hour = 1; hour <= 9; hour++) { const one = await fire(often, hour); made.push(one.taskId); if (hour !== 8) await closeTask(one.taskId); }
+  await fire(other, 9);
+  const { recent, last } = (await facts()).find(fact => fact.scheduleId === often.id)!;
+  assert.deepEqual(recent.map(one => [one.plannedAtUtc, one.state, one.task?.taskId ?? null, one.task?.state ?? null]),
+    [3, 4, 5, 6, 7, 8, 9].map(hour => [at(hour), hour === 9 ? "skipped" : "created", hour === 9 ? null : made[hour - 1], hour === 9 ? null : hour === 8 ? "todo" : "done"]));
+  assert.equal(recent.at(-1)!.plannedAtUtc, last!.plannedAtUtc);
 });
 
 test("a lagging active schedule with no record reads as overdue, ahead of a healthy one", async () => {
