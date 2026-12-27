@@ -78,6 +78,21 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --claude <�
 - 引擎的登录在钥匙串里，笼子分不开引擎和它跑的命令：席位用 `security` 读得到钥匙串里不弹框的条目。
 - 钥匙串的文件在主目录里，笼子不让写。登录到期续签时存不存得回去没有试过，存不回就要再登一次。
 
+### 花店场面
+
+`up` 以后另跑一条命令，把试场的仓库换成一家编的花店：
+
+```bash
+node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --claude <配置目录> --seats 组长,群助手,复盘,试的人 --edit 复盘
+node --import tsx apps/desktop/scripts/stand/flower.ts /tmp/stand
+```
+
+- 仓库里只剩查送达日的小工具 `shop/arrive.mjs` 和它的测试。工具对一周里的某一天是错的，测试偏偏没测那一天。
+- “群”是 `group/来信.txt` 和 `group/发出.txt` 两个文件，不接任何聊天软件。往来信里添一行（要换行结尾），这一行就像平常发消息那样递给群助手（`--helper` 换人）：`echo '客人甲：我周五下的单，哪天到？' >> /tmp/stand/group/来信.txt`。
+- 席位回客人用 `say "……"`，写进发出那个文件。
+
+人名和订单都是编的。
+
 ## 捣乱
 
 | 要试的 | 怎么做 |
