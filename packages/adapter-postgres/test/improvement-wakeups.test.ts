@@ -1039,7 +1039,7 @@ test("nothing of this touches a Task of another method, or a request somebody el
 test("the user reads who it is as the list of the team has them: what the Session is called, and the seat before that", async () => {
   const taskId = await create(); await apply(await start(taskId));
   const first = async () => (await workflow.improvementWatch(projectId))!.chase.find(one => one.taskId === taskId)!.first;
-  await apply({ type: "session.profile.set", target: { kind: "owned", sessionId: seats.night }, expectedVersion: 0, displayName: "夜班二号", purpose: "值夜", membership: "current", tenure: "resident", reason: "起个名字" });
+  await apply({ type: "session.profile.set", target: { kind: "owned", sessionId: seats.night }, expectedVersion: 1, displayName: "夜班二号", purpose: "值夜", membership: "current", tenure: "resident", reason: "起个名字" });
   assert.deepEqual(await first(), { id: "night-actor", name: "night", shown: "夜班二号" });
   await pool.query(`INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,create_reason,created_by,created_at)
     VALUES($1,$2,$3,'夜班',1,$4,$5,'seed','owner',now())`, [projectId, randomUUID(), deskRole, seats.night, randomUUID()]);
