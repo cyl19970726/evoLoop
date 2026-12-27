@@ -18,7 +18,7 @@ const group = (n, label, audience, state, value, more = {}) => ({ projectId, id:
   createdAt: ago(60 * 24 * (10 - n)), updatedAt: ago(60 * 24 * (10 - n)), ...more });
 
 export const groups = () => [
-  group(1, "JUN 群", "agency", "active", health(23, 23, 0, 0, 27, 6)),
+  group(1, "1 号群", "agency", "active", health(23, 23, 0, 0, 27, 6)),
   group(2, "客户群 04", "customer", "active", health(6, 5, 1, 26, 72, 7)),
   group(3, "代理机构群 11", "agency", "human", health(14, 14, 0, 0, 55, 8), { changedBy: actorId, stateNote: "我来回：接管这个群", updatedAt: ago(40), version: 2 }),
   group(4, "代理机构群 17", "agency", "active", health(9, 7, 2, 12, 19, 5, "微信发送端暂停了，2 条回复排着没发出去")),

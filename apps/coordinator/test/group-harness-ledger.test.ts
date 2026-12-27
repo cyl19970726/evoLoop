@@ -46,7 +46,7 @@ test("the ledger window defaults to 7 days and refuses a reversed or too long on
 
 test("a Turn that sent around the gate is pointed out in the next Turn's context", async () => {
   assert.deepEqual(bypassLines(null), []);
-  const store = { sessionGroup: async () => ({ groupId, label: "JUN 群", state: "active", sessionActorId: "a" }), practices: async () => [], takeovers: async () => [] };
+  const store = { sessionGroup: async () => ({ groupId, label: "1 号群", state: "active", sessionActorId: "a" }), practices: async () => [], takeovers: async () => [] };
   const text = await withHarnessContext(null, { projectId, sessionId: "s-1" }, [entry], store, async () => bypassLines({ bypassSends: 2 }));
   assert.match(text!, /上一轮有 2 条消息没经发送闸直接发群：发群一律用 evoloop group send/);
 });
