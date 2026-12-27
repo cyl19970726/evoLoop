@@ -29,7 +29,8 @@ import type { TeamDay } from "./team-day";
 
 export interface OpenWork {
   /** The most urgent first: at most 1000. */
-  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState; /** Where it stands among the five steps. */ at: StandsAt }>;
+  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState; /** Where it stands among the five steps. */ at: StandsAt;
+    /** The days set on it for beginning and for being due. Absent: none set. */ planned?: { startAt?: string; dueAt?: string } }>;
   /** There are more than these: no number counted here is a total. */
   more: boolean;
 }

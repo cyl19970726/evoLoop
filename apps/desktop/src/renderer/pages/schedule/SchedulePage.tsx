@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MessageSquare, X } from "lucide-react";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { headDate, clockTime } from "../../../shared/day";
-import { repeats, troubles, weekOf } from "../../../shared/schedules";
+import { inDayOrder, repeats, troubles, weekOf } from "../../../shared/schedules";
 import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
@@ -19,8 +19,10 @@ import { Week } from "./Week";
 
 export interface ScheduleAt { one?: string | undefined; /** The box for a new one. */ adding?: boolean | undefined }
 
-/** With less than this for the list, the day is not drawn along the rows. */
+/** With less than this for the list, the day is not drawn along the rows; the seven days stand one under another. */
 const hoursFrom = 640;
+/** With less, only every sixth hour is named above the day. */
+const everyThirdHourFrom = 900;
 
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -30,9 +32,9 @@ function useNow(): number {
 
 export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: ScheduleAt; onGo: (to: ScheduleAt) => void; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void }) {
   const read = useResource("routines"), definitions = useResource("schedules").data, zone = useZone(), now = useNow(), me = useSpace().actorId;
-  const members = useResource("team").data?.members ?? [], tasks = useResource("tasks").data?.items, stages = useResource("goalMap").data?.stages;
+  const members = useResource("team").data?.members ?? [], tasks = useResource("tasks").data?.items, stages = useResource("goalMap").data?.stages, work = useResource("openWork").data;
   const maySay = useResource("me").data?.mayMessage !== false, lead = maySay ? members.find(member => member.lead && member.chat) : undefined;
-  const items = read.data?.items ?? [], rows = items.filter(repeats), opened = items.find(item => item.id === at.one);
+  const items = read.data?.items ?? [], rows = inDayOrder(items.filter(repeats), zone, now), opened = items.find(item => item.id === at.one);
   const open = at.adding ? "adding" : opened?.id ?? null;
   const shut = useCallback(() => onGo({}), [onGo]), { body, beside, shut: close } = useColumn(open, shut);
   const [list, width] = useTrack();
@@ -41,7 +43,8 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
   const who = (item: RoutineHealthItem): Who | null => {
     const owner = definitions?.find(each => each.id === item.id)?.revision.template.owner ?? tasks?.find(task => task.id === item.rootTaskId)?.owner;
     if (!owner) return null;
-    const member = members.find(each => each.roleId === owner || each.sessionIds.includes(owner));
+    // A role with several seats is not put on one of them: it keeps the role's own name.
+    const holders = members.filter(each => each.roleId === owner), member = holders.length === 1 ? holders[0] : members.find(each => each.sessionIds.includes(owner));
     return { id: member?.id ?? owner, name: owner === me ? "你" : member?.name ?? owner.replace(/^(?:role|agent)-/, "") };
   };
 
@@ -51,7 +54,9 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
   </PageHead>;
   if (!read.data) return <><PageHead title="日程" /><NothingYet read={read} thing="日程" /></>;
 
-  const found = troubles(items, zone, now), week = weekOf(items, stages ?? [], zone, now);
+  const found = troubles(items, zone, now), week = weekOf(items, stages ?? [], zone, now, work?.tasks ?? []);
+  // That there is nothing is only said once everything it is drawn from has been read, and all of it.
+  const whole = !!stages && !!work && !work.more;
   return (
     <>
       {head}
@@ -65,10 +70,11 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
                 <button type="button" onClick={() => onGo({ one: trouble.id })} className="flex-none rounded-md border border-line-strong px-3 py-1 text-label hover:bg-selected">看这件</button>
               </div>
             ))}
-            {rows.length > 0 ? <Table items={rows} zone={zone} now={now} who={who} chosen={opened?.id ?? null} hoursShown={!width || width >= hoursFrom} onOpen={id => onGo({ one: id })} />
+            {rows.length > 0 ? <Table items={rows} zone={zone} now={now} who={who} chosen={opened?.id ?? null} hoursShown={!width || width >= hoursFrom} step={width && width < everyThirdHourFrom ? 6 : 3} onOpen={id => onGo({ one: id })} />
               : <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
             {!read.data.complete && <p role="status" className="text-label text-warning">定时的任务太多，这里没列全。</p>}
-            {zone && <Week week={week} onOpenTask={onOpenTask} />}
+            {zone && (whole || week.count > 0) && <Week week={week} across={!width || width >= hoursFrom} onOpenTask={onOpenTask} />}
+            {work?.more && <p role="status" className="text-label text-warning">任务太多，七天里排的这里没列全。</p>}
           </div>
         </div>}
         {open && <aside aria-label={opened ? opened.title : "加一件定时的事"} className={`flex min-h-0 flex-col border-border ${beside ? "w-[420px] flex-none border-l" : "min-w-0 flex-1"}`}>

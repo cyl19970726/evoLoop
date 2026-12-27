@@ -15,6 +15,9 @@ export const maxWorkPages = 10;
 export const maxEventPages = 40;
 
 /** Open Tasks, the most urgent first, in the service's own order. */
+const planned = (plan: LeaderWorkTask["plan"] | undefined): Pick<OpenWork["tasks"][number], "planned"> =>
+  plan?.plannedStartAt || plan?.dueAt ? { planned: { ...plan.plannedStartAt && { startAt: plan.plannedStartAt }, ...plan.dueAt && { dueAt: plan.dueAt } } } : {};
+
 export async function readOpenWork(api: Api, projectId: string): Promise<OpenWork> {
   for (let attempt = 1; ; attempt += 1) {
     const tasks: OpenWork["tasks"] = [];
@@ -22,7 +25,7 @@ export async function readOpenWork(api: Api, projectId: string): Promise<OpenWor
       let cursor = "";
       for (let page = 0; page < maxWorkPages; page += 1) {
         const answer = await api.read<LeaderWorkPage<LeaderWorkTask>>(projectPath(projectId, `/work-management/index?view=tasks&includeClosed=false&limit=100${cursor}`));
-        tasks.push(...answer.items.map(item => ({ id: item.taskId, title: item.title, owner: item.owner ?? null, state: item.taskState, at: standsAt(item) })));
+        tasks.push(...answer.items.map(item => ({ id: item.taskId, title: item.title, owner: item.owner ?? null, state: item.taskState, at: standsAt(item), ...planned(item.plan) })));
         if (!answer.nextCursor) return { tasks, more: false };
         cursor = `&cursor=${encodeURIComponent(answer.nextCursor)}`;
       }

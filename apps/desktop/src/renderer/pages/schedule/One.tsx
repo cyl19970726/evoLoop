@@ -3,7 +3,7 @@
  * missed one, and the box to say what should change. Nothing is changed from here: it is said to the one who gives the others their work.
  */
 import type { ReactNode } from "react";
-import { X } from "lucide-react";
+import { RotateCcw, X } from "lucide-react";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import type { Occurrence, ScheduleDefinition } from "@evoloop/contracts/scheduling";
 import { readTime, type Zone } from "../../../shared/day";
@@ -43,6 +43,8 @@ function Records({ id, zone, now, onOpenTask }: { id: string; zone: Zone; now: n
 export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgent, onOpenTask }: { item: RoutineHealthItem; definition: ScheduleDefinition | undefined; who: Who | null;
   /** Absent: there is nobody to say it to. */ lead: TeamMember | undefined; zone: Zone; now: number; onShut: () => void; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void }) {
   const next = item.state === "active" ? nextWords(item.nextAtUtc, zone, now) : "";
+  // 每天 02:00 is shown with the time large and 每天 beside it (board 47).
+  const [often, clock] = whenWords(item, zone, now).split(" ");
   const missed = definition && misfireWords(definition.revision.misfire), task = item.kind === "timed_series" ? item.lastTrigger?.task : null;
   return (
     <>
@@ -56,10 +58,13 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-3">
         <Part name="什么时候">
-          <p className="flex flex-wrap items-baseline justify-between gap-x-4 rounded-lg border border-border bg-card px-4 py-3">
-            <b className="text-[18px] font-semibold">{whenWords(item, zone, now)}</b>
-            <span className="text-text-secondary">{item.state === "stopped" ? "停了" : item.state === "paused" ? "停着" : next && `下一次 ${next}`}</span>
-          </p>
+          <div className="flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3">
+            <b className="text-[26px] font-semibold leading-8">{clock ?? often}</b>
+            <p className="flex min-w-0 flex-col">
+              {clock && <span className="font-semibold">{often}</span>}
+              <span className="text-text-secondary">{item.state === "stopped" ? "停了" : item.state === "paused" ? "停着" : next && `下一次 ${next}`}</span>
+            </p>
+          </div>
         </Part>
         {definition && <Part name="每次做什么"><div className="rounded-lg border border-border px-4 py-3"><Markdown source={definition.revision.template.content} /></div></Part>}
         {item.kind === "schedule" && <Records id={item.id} zone={zone} now={now} onOpenTask={onOpenTask} />}
@@ -68,9 +73,10 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{task.title}</span><span className="flex-none text-label text-muted-foreground">{outcomeWords("created", task.state)}</span><span aria-hidden="true" className="text-muted-foreground">›</span>
           </button>
         </Part>}
-        {missed && <Part name="错过了怎么办"><p className="rounded-lg border border-border px-4 py-3">{missed}</p></Part>}
+        {missed && <Part name="错过了怎么办"><p className="flex items-center gap-2.5 rounded-lg border border-border px-4 py-3"><RotateCcw size={14} aria-hidden="true" className="flex-none text-muted-foreground" />{missed}</p></Part>}
       </div>
-      {lead && <Tell key={item.id} about={{ key: `schedule:${item.id}`, name: item.title, label: "想改时间或做法", asks: "想改时间或做法，直接说" }} lead={lead} onOpenAgent={onOpenAgent} />}
+      {lead && <Tell key={item.id} about={{ key: `schedule:${item.id}`, name: item.title, label: "想改时间或做法", asks: "想改时间或做法，直接说" }} lead={lead} onOpenAgent={onOpenAgent}
+        compose={words => `关于定时的事“${item.title}”：${words}`} />}
     </>
   );
 }

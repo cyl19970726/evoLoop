@@ -24,8 +24,9 @@ export function everyWords(minutes: number): string {
 /** The hour and minute a daily routine goes by, in its own zone; null: it has none to go by. */
 function wallTime(item: RoutineHealthItem): { hour: number; minute: number } | null {
   if (item.rule?.kind === "daily") { const [hour, minute] = item.rule.localTime.split(":").map(Number); return { hour: hour!, minute: minute! }; }
-  if (item.kind !== "timed_series" || !item.lastTrigger) return null;
-  const clock = scheduleWallClock(scheduleZoneFormat(item.timezone), Date.parse(item.lastTrigger.plannedAtUtc));
+  const planned = item.kind === "timed_series" ? item.lastTrigger?.plannedAtUtc ?? item.nextAtUtc : null;
+  if (!planned) return null;
+  const clock = scheduleWallClock(scheduleZoneFormat(item.timezone), Date.parse(planned));
   return { hour: clock.hour, minute: clock.minute };
 }
 
@@ -72,7 +73,8 @@ export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { ba
   const near = (a: number, b: number) => Math.abs(a - b) < MINUTE;
   for (const at of slots(item, from, from + DAY)) {
     if (last && near(Date.parse(last.plannedAtUtc), at) && at <= now) {
-      ticks.push({ at, look: last.outcome === "skipped" ? "skipped" : last.task?.state === "done" ? "done" : last.task?.state === "cancelled" ? "past" : "doing" });
+      const state = last.outcome === "created" ? last.task?.state : undefined;
+      ticks.push({ at, look: last.outcome === "skipped" ? "skipped" : state === "done" ? "done" : state && state !== "cancelled" ? "doing" : "past" });
     } else if (item.state === "active") {
       ticks.push({ at, look: item.overdue && near(Date.parse(item.overdue.expectedAtUtc), at) ? "missed" : at <= now ? "past" : "ahead" });
     }
@@ -85,11 +87,27 @@ const dateWords = (day: string): string => `${Number(day.slice(5, 7))}月${Numbe
 export function nextWords(nextAt: string | null, zone: Zone, now: number): string {
   if (!nextAt || !zone) return "";
   const at = Date.parse(nextAt), left = at - now;
-  if (left < 60 * MINUTE) return `${Math.max(1, Math.ceil(left / MINUTE))} 分钟后`;
+  if (left <= 0) return "到点了";
+  if (left < 60 * MINUTE) return `${Math.ceil(left / MINUTE)} 分钟后`;
   const clock = clockTime(at, zone), day = dayOf(at, zone);
   if (day === dayOf(now, zone)) return Number(clock.slice(0, 2)) >= 18 ? `今晚 ${clock}` : clock;
   if (day === dayOf(midnightOf(now, zone).getTime() + DAY * 1.5, zone)) return `明天 ${clock}`;
   return `${dateWords(day)} ${clock}`;
+}
+
+/** The rows as a day goes (board 46): the ones that come oftenest first, then by the time of day; those that are not running, last. */
+export function inDayOrder(items: readonly RoutineHealthItem[], zone: Zone, now: number): RoutineHealthItem[] {
+  const from = zone ? midnightOf(now, zone).getTime() : 0;
+  const place = (item: RoutineHealthItem): number[] => {
+    const resting = item.state === "active" ? 0 : 1;
+    if (item.rule?.kind === "interval") return [resting, 0, item.rule.everyMinutes];
+    const at = zone ? slots(item, from, from + DAY)[0] : undefined;
+    return [resting, 1, at === undefined ? DAY : at - from];
+  };
+  return [...items].sort((a, b) => {
+    const one = place(a), other = place(b);
+    return one.map((value, n) => value - other[n]!).find(Boolean) ?? a.title.localeCompare(b.title, "zh-CN");
+  });
 }
 
 export interface Trouble { id: string; words: string }
@@ -103,13 +121,18 @@ export function troubles(items: readonly RoutineHealthItem[], zone: Zone, now: n
   });
 }
 
-export interface Dated { id: string; title: string; kind: "task" | "stage"; /** `HH:mm`; null: only the day is set. */ time: string | null; taskId: string | null }
+/** `task`: a one-off timed Task; `start`, `due`: the days set on a Task; `use`: agreed for trying it; `stage`: a stage falls due. */
+export interface Dated { id: string; title: string; kind: "task" | "start" | "due" | "use" | "stage"; /** `HH:mm`; null: only the day is set. */ time: string | null; taskId: string | null }
+export const datedWords: Record<Dated["kind"], string> = { task: "到时候跑", start: "开始做", due: "要交", use: "约了试用", stage: "这一段到期" };
+/** Of an open Task, what says a day of its own. */
+export interface DatedTask { id: string; title: string; planned?: { startAt?: string; dueAt?: string }; at: { waits: string | null; dueAt?: string } }
 export interface Week { days: Array<{ day: string; items: Dated[] }>; count: number }
 
 /** Stages that still have their work ahead: only they fall due. */
 const unfinished = new Set(["in_progress", "accepted_no_tasks"]);
 
-export function weekOf(items: readonly RoutineHealthItem[], stages: ReadonlyArray<{ id: string; name: string; dueOn: string | null; status: string }>, zone: Zone, now: number): Week {
+export function weekOf(items: readonly RoutineHealthItem[], stages: ReadonlyArray<{ id: string; name: string; dueOn: string | null; status: string }>, zone: Zone, now: number,
+  tasks: readonly DatedTask[] = []): Week {
   if (!zone) return { days: [], count: 0 };
   const start = midnightOf(now, zone).getTime();
   // Noon of each day, so that a change of the clocks does not skip or repeat one.
@@ -120,6 +143,14 @@ export function weekOf(items: readonly RoutineHealthItem[], stages: ReadonlyArra
     if (repeats(item) || item.state !== "active" || !item.nextAtUtc) continue;
     const at = Date.parse(item.nextAtUtc);
     put(dayOf(at, zone), { id: item.id, title: item.title, kind: "task", time: clockTime(at, zone), taskId: item.lastTrigger?.task?.taskId ?? null });
+  }
+  for (const task of tasks) {
+    const set = [["start", task.planned?.startAt], ["due", task.planned?.dueAt], ["use", task.at.waits === "use" ? task.at.dueAt : undefined]] as const;
+    for (const [kind, moment] of set) {
+      if (!moment) continue;
+      const at = Date.parse(moment);
+      put(dayOf(at, zone), { id: `${task.id}:${kind}`, title: task.title, kind, time: clockTime(at, zone), taskId: task.id });
+    }
   }
   // What has only a day stands first, then by the clock.
   for (const each of days) each.items.sort((a, b) => (a.time ?? "").localeCompare(b.time ?? "") || a.title.localeCompare(b.title, "zh-CN"));

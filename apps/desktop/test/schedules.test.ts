@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
-import { dayTicks, everyWords, misfireWords, nextWords, outcomeWords, repeats, troubles, weekOf, whenWords } from "../src/shared/schedules";
+import { dayTicks, everyWords, inDayOrder, misfireWords, nextWords, outcomeWords, repeats, troubles, weekOf, whenWords } from "../src/shared/schedules";
 
 const zone = "Asia/Shanghai";
 const at = (text: string) => Date.parse(`${text}+08:00`);
@@ -85,4 +85,41 @@ test("a record says only what is known of its Task, and what becomes of a missed
   assert.equal(misfireWords({ kind: "skip" }), "错过的不补");
   assert.equal(misfireWords({ kind: "latest" }), "补跑最近一次");
   assert.equal(misfireWords({ kind: "bounded", maxCatchUp: 3 }), "错过的最多补 3 次");
+});
+
+test("an occurrence that is only queued has opened no Task, and is not drawn as being done", () => {
+  const queued = item({ lastTrigger: { plannedAtUtc: iso("2026-12-27T02:00:00"), observedAtUtc: iso("2026-12-27T02:00:00"), outcome: "queued", reason: "", task: null } });
+  assert.equal(dayTicks(queued, zone, now).ticks[0]!.look, "past");
+});
+
+test("a next time that has come and is not yet recorded is not said to be a minute away", () => {
+  assert.equal(nextWords(iso("2026-12-27T14:40:00"), zone, now), "到点了");
+});
+
+test("a repeating timed Task that has no last one is told the time of its next", () => {
+  const fresh = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: null, nextAtUtc: iso("2026-12-28T09:00:00") });
+  assert.equal(whenWords(fresh, zone, now), "每天 09:00");
+});
+
+test("the rows stand as the day goes: the oftenest first, then by the time of day; those not running last", () => {
+  const every = (id: string, everyMinutes: number) => item({ id, rule: { kind: "interval", anchorUtc: iso("2026-12-01T00:00:00"), everyMinutes } });
+  const daily = (id: string, localTime: string, more: Partial<RoutineHealthItem> = {}) => item({ id, rule: { kind: "daily", localTime }, ...more });
+  const given = [daily("evening", "21:00"), daily("stopped", "01:00", { state: "stopped" }), every("three-hourly", 180), daily("morning", "09:00"), every("five", 5)];
+  assert.deepEqual(inDayOrder(given, zone, now).map(each => each.id), ["five", "three-hourly", "morning", "evening", "stopped"]);
+});
+
+test("the seven days also hold the days set on a Task: when it is to begin, when it is due, and when it was agreed to be tried", () => {
+  const row = (id: string, more: object) => ({ id, title: id, at: { waits: null }, ...more });
+  const week = weekOf([], [], zone, now, [
+    row("开工的", { planned: { startAt: iso("2026-12-28T10:00:00") } }),
+    row("要交的", { planned: { dueAt: iso("2026-12-29T18:00:00"), startAt: iso("2026-12-20T10:00:00") } }),
+    row("约好试的", { at: { waits: "use", dueAt: iso("2026-12-28T09:00:00") } }),
+    row("没有日子的", {}),
+  ]);
+  assert.deepEqual(week.days[1]!.items, [
+    { id: "约好试的:use", title: "约好试的", kind: "use", time: "09:00", taskId: "约好试的" },
+    { id: "开工的:start", title: "开工的", kind: "start", time: "10:00", taskId: "开工的" },
+  ]);
+  assert.deepEqual(week.days[2]!.items, [{ id: "要交的:due", title: "要交的", kind: "due", time: "18:00", taskId: "要交的" }]);
+  assert.equal(week.count, 3);
 });
