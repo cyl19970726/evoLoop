@@ -128,6 +128,13 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       }
       await page.mouse.wheel(0, down);
     };
+    // For a failure message only: where the list stands, how tall the card is, and whether the reader is off the end.
+    const where = () => page.evaluate(() => {
+      const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement, card = document.querySelector("[data-now-fold]");
+      return JSON.stringify({ scrollTop: Math.round(node.scrollTop), listTop: Math.round(node.getBoundingClientRect().top), listHeight: node.clientHeight,
+        fromEnd: Math.round(node.scrollHeight - node.scrollTop - node.clientHeight), card: card && `${card.getAttribute("data-now-fold")} ${Math.round(card.getBoundingClientRect().height)}`,
+        offeredLatest: [...document.querySelectorAll("button")].some(button => button.textContent?.includes("回到最新内容")) });
+    });
     const atRest = async () => {
       await page.evaluate(() => { (window as unknown as { still: unknown }).still = null; });
       await page.waitForFunction(() => {
@@ -389,7 +396,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         await moved();
         await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
         await atRest();
-        assert.equal(await card(), "open", `${viewport.width}: back at the end while the card folds, it opens`);
+        assert.equal(await card(), "open", `${viewport.width}: back at the end while the card folds, it opens ${await where()}`);
         // Down to the end, and a little way up while the card opens there: the reader is no longer at the end and is not taken back to it.
         await wheel(-500); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
         await upWhileOpening();
@@ -475,14 +482,14 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       // The card is held still while the line is read: read as it moves, the line can be caught a step before the page has put it back.
       await animations.send("Animation.setPlaybackRate", { playbackRate: 0 });
       await frames();
-      const before = await at();
+      const before = await at(), was = await where();
       await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
       await wheel(-10); await frames();
       assert.ok(await page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0), `${viewport.width}: the history landed while the card opens`);
       await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
       await atRest();
       const moved = await at() - before;
-      assert.ok(Math.abs(moved - 10) <= 2, `${viewport.width}: after history landed, 10 scrolled moved the text by ${moved}`);
+      assert.ok(Math.abs(moved - 10) <= 2, `${viewport.width}: after history landed, 10 scrolled moved the text by ${moved}; before ${was}, after ${await where()}`);
       earlier = null;
     }
     assert.deepEqual(errors, [], `${viewport.width}: no page errors`);
