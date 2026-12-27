@@ -1,0 +1,167 @@
+// Where a stop is said on the desktop client, and its one button: on the card while the card's head can be seen, in the box when it cannot.
+// See desktop-pages-harness.ts.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { modulePath, skip, sessionId, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, pass, toToday } from "./desktop-pages-harness";
+
+const goOn = "接着刚才停下的地方做完。";
+const recoveryKey = `resource:recovery:${sessionId}`;
+const held = (hold: Record<string, unknown>, more: Record<string, unknown> = {}) => ({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true, ...hold }, ...more });
+/** Enough said before the stop for the card at the end to be scrolled out of sight. */
+const longChat = () => {
+  const stoppedOne = failedChat(), [segment] = stoppedOne.segments;
+  const before = Array.from({ length: 40 }, (_, n) => words(`w${n}`, `第 ${n} 句话在这里`, "t0"));
+  return { ...stoppedOne, segments: [{ ...segment!, entries: [...before, ...segment!.entries], turns: [turn({ id: "t0" }), ...segment!.turns] }] };
+};
+const card = (page: any) => page.getByRole("region", { name: "这一轮停了" });
+const form = (page: any) => page.locator("form");
+const goButtons = (page: any) => page.getByRole("button", { name: "接着做", exact: true });
+/** Where the one button is, once nothing is on its way. */
+const where = async (page: any) => ({ all: await goButtons(page).count(), card: await card(page).getByRole("button", { name: "接着做", exact: true }).count(), box: await form(page).getByRole("button", { name: "接着做", exact: true }).count() });
+const inBox = (page: any) => form(page).getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 3_000 });
+const inCard = (page: any) => card(page).getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 3_000 });
+const wheel = async (page: any, by: number) => {
+  const box = (await page.getByRole("region", { name: "对话" }).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, by);
+};
+
+test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  await t.test("on the card while its head is in sight, in the box when it is not, never both; nothing is written above the box", async t => {
+    const { page, sent } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
+    await card(page).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+    await inCard(page);
+    assert.deepEqual(await where(page), { all: 1, card: 1, box: 0 });
+    assert.equal(await form(page).getByText(/停住|停下了|先排着/).count(), 0, "nothing about the stop by the box");
+    // Far enough that the card's head has left, and then so far that the list no longer draws the card at all.
+    for (const by of [-500, -4_000]) {
+      await wheel(page, by);
+      await inBox(page);
+      assert.deepEqual(await where(page), { all: 1, card: 0, box: 1 }, `scrolled ${by}`);
+    }
+    await page.getByRole("button", { name: "回到最新" }).click();
+    await inCard(page);
+    assert.deepEqual(await where(page), { all: 1, card: 1, box: 0 });
+    // From the box it does what it does on the card: releases, then says go on.
+    await wheel(page, -4_000);
+    await inBox(page);
+    await stood(page);
+    await form(page).getByRole("button", { name: "接着做", exact: true }).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name, value]: [string, any]) => name === "command.run" && value.command.type === "runtime.session.recovery.resume"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("command.run")).length, 1);
+  });
+
+  await t.test("a press that does not go through says why where the button is: above the box", async t => {
+    const { page } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
+    await inCard(page);
+    await wheel(page, -4_000);
+    await inBox(page);
+    await page.evaluate("window.refuse = { code: 'OFFLINE', message: '现在连不上服务，没有发送。' }");
+    await stood(page);
+    await form(page).getByRole("button", { name: "接着做", exact: true }).click();
+    await form(page).getByRole("alert").filter({ hasText: "没能让它接着做：现在连不上服务，没有发送。" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("one's own stop: where it stopped, and the button says go on", async t => {
+    const chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" });
+    const { page, sent } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
+    await card(page).getByRole("heading", { name: "停在 step 1 之后" }).waitFor({ timeout: 5_000 });
+    await inCard(page);
+    await stood(page);
+    await card(page).getByRole("button", { name: "接着做", exact: true }).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), [goOn]);
+    assert.equal((await sent("command.run")).length, 0, "nothing is released");
+  });
+
+  await t.test("an old service: the button stands there, takes no press, and says why to the keyboard too", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: held({ canRelease: null }) });
+    await inCard(page);
+    const button = card(page).getByRole("button", { name: "接着做", exact: true });
+    assert.equal(await button.getAttribute("aria-disabled"), "true");
+    assert.equal(await button.evaluate((element: Element) => document.getElementById(element.getAttribute("aria-describedby")!)!.textContent), "服务版本旧，要先升级");
+    await button.focus();
+    assert.equal(await button.evaluate((element: Element) => element === document.activeElement), true, "the keyboard reaches it");
+    await page.keyboard.press("Enter");
+    await stood(page);
+    assert.equal((await sent("command.run")).length, 0);
+  });
+
+  await t.test("what comes back by itself says only that it is on its way; without the service's mark, the service's sentence", async t => {
+    const sentence = "模型服务一时没有容量，会话暂停着，会自动恢复。";
+    const { page } = await open(t, dist, { chat: failedChat(), recovery: held({ reason: sentence, canRelease: false }) });
+    await card(page).getByText("模型服务一时没有容量，它暂停着，会自动恢复。").waitFor({ timeout: 5_000 });
+    assert.equal(await goButtons(page).count(), 0);
+    await push(page, recoveryKey, read(held({ reason: sentence, canRelease: false, recovers: true })));
+    await card(page).getByRole("heading", { name: "正在接上" }).waitFor({ timeout: 5_000 });
+    assert.equal(await goButtons(page).count(), 0);
+    assert.equal(await page.getByText(/停住|停下了/).count(), 0, "it is not said to have stopped, on the card or at the head");
+  });
+
+  await t.test("why it stands not read yet: only the mark that turns, and after ten seconds why it stopped", async t => {
+    const { page } = await open(t, dist, { chat: failedChat(), recovery: { gate: gate("blocked"), hold: null, unread: true }, clock: "2026-01-01T09:00:00Z" });
+    await card(page).getByRole("img", { name: "正在读" }).waitFor({ timeout: 5_000 });
+    assert.equal(await card(page).getByRole("heading").innerText(), "");
+    await pass(page, 10_000);
+    await card(page).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 3_000 });
+    assert.equal(await goButtons(page).count(), 0);
+  });
+
+  await t.test("held with no stopped Turn: what cannot be pressed has a card at the end, what can has the button in the box", async t => {
+    const chat = chatOf([words("q", "把导出跑过"), { ...words("a", "导出跑过了。"), role: "assistant", author: { kind: "session", id: "s", label: "开发甲" } }], [turn()], { session: "blocked" });
+    const paused = held({ code: "PROVIDER_HELD", canRelease: false, pausedFor: "quota" });
+    const { page } = await open(t, dist, { chat, recovery: paused });
+    await page.getByRole("region", { name: "停住了" }).getByRole("heading", { name: "额度用完" }).waitFor({ timeout: 5_000 });
+    assert.equal(await goButtons(page).count(), 0);
+    await push(page, recoveryKey, read(held({})));
+    await inBox(page);
+    assert.equal(await page.getByRole("region", { name: "停住了" }).count(), 0);
+    assert.equal(await goButtons(page).count(), 1);
+  });
+
+  await t.test("in a narrow window the button stands on the line of the send button", async t => {
+    const { page } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
+    await inCard(page);
+    await page.setViewportSize({ width: 600, height: 700 });
+    await wheel(page, -4_000);
+    await inBox(page);
+    const go = (await form(page).getByRole("button", { name: "接着做", exact: true }).boundingBox())!, send = (await page.getByRole("button", { name: "发送" }).boundingBox())!;
+    assert.equal(Math.round(go.y), Math.round(send.y));
+    assert.equal(Math.round(go.height), Math.round(send.height));
+  });
+
+  await t.test("queued words say where they stand on the line, and why when pointed at", async t => {
+    const waiting = { ...words("message:m1", "再看一下日志"), state: "pending", turnId: null, blockedCode: "SESSION_BUSY", blockedReason: "x" };
+    const chat = chatOf([words("q", "把导出跑过"), step(1), waiting], [turn({ state: "running", completedAt: null })], { session: "working" });
+    const { page } = await open(t, dist, { chat });
+    const line = page.getByRole("status").filter({ hasText: "排第 1" });
+    await line.waitFor({ timeout: 5_000 });
+    assert.equal(await line.getByTitle("对方正忙").count(), 1);
+    assert.equal(await line.getByText("对方正忙").evaluate((element: Element) => element.getBoundingClientRect().width <= 1), true, "not written on the line");
+  });
+});
+
+test("the desktop pages: the head says since when the service has been gone", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), clock: "2026-01-01T09:00:00Z" });
+  await inCard(page);
+  await push(page, "link", { state: "offline", since: "2026-01-01T09:00:00Z", heardAt: at(58) });
+  assert.equal(await page.getByRole("banner").getByText(/^离线/).count(), 0, "a break of a moment is not told");
+  await pass(page, 10_500);
+  await page.getByRole("banner").getByRole("status").filter({ hasText: "离线 16:58" }).waitFor({ timeout: 3_000 });
+  assert.equal(await page.getByText("离线，内容截至 16:58").count(), 0, "not said a second time at the bottom left");
+  const retry = page.getByRole("banner").getByRole("button", { name: "重试" });
+  assert.equal(await retry.evaluate((element: Element) => getComputedStyle(element).opacity), "0");
+  await retry.focus();
+  await page.waitForFunction(() => getComputedStyle(document.activeElement!).opacity === "1", undefined, { timeout: 3_000 });
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "link.retry"), undefined, { timeout: 3_000 });
+  assert.equal((await sent("link.retry")).length, 1);
+  // Away from the agent's page the line stands where it did.
+  await toToday(page);
+  await page.getByText("离线，内容截至 16:58").waitFor({ timeout: 3_000 });
+});
