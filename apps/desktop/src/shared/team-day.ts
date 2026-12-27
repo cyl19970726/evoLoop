@@ -5,6 +5,7 @@
 import { ownSessionNoted, ownSessionSaid } from "@evoloop/contracts/own-session-store";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
 import { clockTime } from "./day";
+import type { DaySaid } from "./heard";
 import type { ResourceTypes } from "./resources";
 import type { TeamMember } from "./team";
 
@@ -27,6 +28,8 @@ export interface TeamDay {
   day: string;
   zone: string;
   turns: DayTurn[];
+  /** The messages sent today, by whom and to which Session, in the order they were sent. */
+  said: DaySaid[];
   /** Whose each Session was, as `TeamMember.id`: the team does not list one that was changed for another. Null: it cannot be told. */
   owners: Record<string, string | null>;
   /** Up to where each kind of event was read; null: nothing yet. The day is read on from here, not again. */

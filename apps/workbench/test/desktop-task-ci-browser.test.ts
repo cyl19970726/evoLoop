@@ -202,6 +202,30 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     assert.deepEqual((await sent("document.pictures")).map(input => [input.documentId, input.revisionId]), [[documentId, uuid(702)]]);
   });
 
+  await t.test("what was handed in says how its pull request stands and what it is called", async t => {
+    const address = "https://code.example/a/b/pull/12";
+    const snapshot = { number: 12, title: "按钮跟着屏幕宽度走", url: address, state: "merged", headBranch: "fix", baseBranch: "main", headSha: "a".repeat(40), commitCount: 1, checks: [] };
+    const scened = scene(detail({}, { artifactRef: address, artifactRevision: "a".repeat(40) }));
+    const { page } = await open(t, dist, { ...scened, resources: { ...scened.resources,
+      [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot, fetchedAt: at(9), stale: false, error: null }] }) } });
+    await toTask(page);
+    const main = page.locator("main");
+    await main.getByRole("tab", { name: "交来的" }).click();
+    const card = main.getByRole("tabpanel", { name: "交来的" });
+    await card.getByText("按钮跟着屏幕宽度走", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await card.getByText("已合并", { exact: true }).count(), 1);
+    if (process.env.EVOLOOP_TASK_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_TASK_SHOTS}/task-pull-request.png` });
+    // The client itself could not ask again: what it still holds says nothing of what may have changed since.
+    const held = (state: string) => ({ ...read({ items: [{ number: 12, snapshot: { ...snapshot, state }, fetchedAt: at(9), stale: false, error: null }] }),
+      freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
+    await push(page, `resource:taskPullRequests:${taskId}`, held("open"));
+    await card.getByText("已合并", { exact: true }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await card.getByText("开着", { exact: true }).count(), 0);
+    assert.equal(await card.getByText("按钮跟着屏幕宽度走", { exact: true }).count(), 1);
+    await push(page, `resource:taskPullRequests:${taskId}`, held("merged"));
+    await card.getByText("已合并", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("a linked pull request that the delivery does not name is not shown as what was handed in", async t => {
     const linked = "https://code.example/a/b/pull/12", named = "https://code.example/a/b/pull/7";
     const pulls = { [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot: { number: 12, url: linked } }] }) };

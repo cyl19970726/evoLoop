@@ -1,4 +1,5 @@
 import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
+import type { CapabilityView } from "@evoloop/contracts/capabilities";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
@@ -6,12 +7,14 @@ import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionExecutionProfile, SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
+import type { TeamRevision } from "@evoloop/contracts/team";
+import { firstLine, teamFileOf } from "../shared/heard";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam, teamRule } from "./team";
 import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
-import { readClosings, readOpenWork, readZone } from "./today";
+import { openWorkRule, readClosings, readOpenWork, readZone } from "./today";
 import { readHealth } from "./health";
 import { readShelf } from "./docs";
 import { readTeamDay } from "./team-day";
@@ -154,9 +157,11 @@ export const sources: Record<ResourceName, Source> = {
   milestones: { read: inZone("/stages/milestones") },
   // A service from before it has no such path: `HTTP_404`.
   goalMap: { read: inZone("/goal-map") },
-  openWork: { read: readOpenWork },
+  openWork: { read: readOpenWork, version: () => openWorkRule },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
-  teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole },
+  teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole || !Array.isArray(body.said) },
+  teamFile: { read: async (api, projectId) => teamFileOf(await api.read<TeamRevision | null>(projectPath(projectId, "/team"))) },
+  messageWords: { read: async (api, projectId, id) => ({ words: firstLine((await api.read<{ message: Pick<SessionMessageRecord, "content"> }>(projectPath(projectId, `/session-messages/${id}`))).message.content) }) },
   health: { read: api => readHealth(api) },
   me: { read: readMe },
   seat: { read: readSeat },
@@ -169,6 +174,13 @@ export const sources: Record<ResourceName, Source> = {
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   roleTrials: { read: from(id => `/capability-trials?roleId=${id}&limit=100`) },
+  roleStanding: { read: async (api, projectId, id): Promise<ResourceTypes["roleStanding"]> => {
+    const { target, items } = await api.read<Pick<CapabilityView, "target" | "items">>(projectPath(projectId, `/capability-check?roleId=${id}`));
+    // One that is being tried again still holds as it came out the last time: until that is over the service gives out no work by it.
+    return { provider: target.provider, model: target.model, lacks: items.flatMap(({ capability, state, result }) => state === "lacks" || state === "trying" && result?.outcome === "lacks" ? [{ capability, until: result?.countsUntil ?? null }] : []) };
+  } },
+  roleSkills: { read: from(() => "/role-skills") },
+  roleSettings: { read: from(() => "/role-settings") },
   discussion: { read: from(id => `/discussions/${id}`) },
   session: { read: from(id => `/session-work/${encodeURIComponent(`owned:${id}`)}`) },
 };
@@ -202,9 +214,9 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
     // A trial is asked for, begins and ends without a version of the role's own.
-    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "roleTrials", id }, { name: "team" }, { name: "decisions" }, { name: "goalMap" })];
+    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "roleTrials", id }, { name: "roleStanding", id }, { name: "roleSkills" }, { name: "roleSettings" }, { name: "team" }, { name: "decisions" }, { name: "goalMap" })];
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
-    case "seat": return stale({ name: "seat", id }, { name: "team" });
+    case "seat": return stale({ name: "seat", id }, { name: "team" }, { name: "teamFile" });
     case "session": return [...session(id), ...stale({ name: "team" })];
     // When a Turn begins and when it ends: nothing else is heard of it.
     case "message": case "direct_input": case "run": return [...session(event.sessionId), ...stale({ name: "teamDay" })];

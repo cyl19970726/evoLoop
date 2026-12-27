@@ -35,6 +35,7 @@ import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
 import { teamRule, withSessionState } from "./team";
+import { openWorkRule } from "./today";
 
 /** A resource at least one page is looking at. */
 interface Open {
@@ -99,9 +100,11 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ResourceRef[] = [{ name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
+/** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, and the team is written anew, while nobody does. */
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const untoldEveryMs = 300_000;
@@ -194,7 +197,7 @@ export class Space {
   }
   /** The window can be seen again. */
   now(): void { this.chats.now(); this.readUntold(); }
-  private readUntold(): void { for (const ref of untold) this.refresh(ref); }
+  private readUntold(): void { for (const { ref } of this.open.values()) if (untold.has(ref.name)) this.refresh(ref); }
   start(token: string): void { if (this.authorized) return; this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
   /** No token could be had. */
   halt(error: Failure): void { this.link.halt(error); }
@@ -253,7 +256,7 @@ export class Space {
         const team = this.held<TeamView>("team"), own = this.held<OwnSession[]>("ownSessions"), troubled = !!team?.members.some(member => member.troubles);
         if (troubled) this.patch({ name: "team" }, { ...team, members: withoutTroubles(team!.members) });
         if (own?.some(session => session.troubles)) this.patch({ name: "ownSessions" }, withoutTroubles(own));
-        for (const ref of [...afresh, ...troubled ? [{ name: "team" } as const] : []]) {
+        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
         this.heardWrites(frame.writable);
@@ -330,9 +333,8 @@ export class Space {
       found.unsaved = false;
     }
     found.listeners.add(listener);
-    // The disk fills while nobody looks: whoever begins to look has it read, whatever the copy here says of itself.
-    const looks = (ref.name === "health" || ref.name === "routines" || ref.name === "schedules") && found.listeners.size === 1;
-    if (this.mayRead() && (!found.held || found.held.stale || looks || this.link.view.state === "stopped")) this.schedule(found, 0);
+    const begins = looks.has(ref.name) && found.listeners.size === 1;
+    if (this.mayRead() && (!found.held || found.held.stale || begins || this.link.view.state === "stopped")) this.schedule(found, 0);
     listener(this.snapshot(found));
     return () => {
       found.listeners.delete(listener);
@@ -356,8 +358,8 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    // Who is listed in the team is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
-    const old = item.ref.name === "team" && row?.version !== teamRule;
+    // Who is listed in the team, and where the open work stands, is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
+    const old = item.ref.name === "team" && row?.version !== teamRule || item.ref.name === "openWork" && row?.version !== openWorkRule;
     item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || old || lacks(item.ref, row.body) } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
@@ -655,6 +657,18 @@ export class Space {
         if (cursor === null || html) break;
       }
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** The whole of a skill, without what stands above it for the engine: its name and what it is for are said elsewhere. */
+  async skillWords({ roleId, name, commit, hash }: { roleId: string; name: string; commit: string; hash: string }): Promise<Reply<{ words: string }>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份 Skill 没有存在这台电脑上。" } };
+    // The service would hand out any that a version of it had, for handoffs from before. A page asks only for what the role has by the list it shows.
+    const list = this.open.get(keyOf({ name: "roleSkills" }))?.held?.data as ResourceTypes["roleSkills"] | undefined;
+    if (list?.commit !== commit || !list.items.find(item => item.roleId === roleId)?.skills.some(skill => skill.name === name && skill.contentHash === hash))
+      return { ok: false, error: { code: "SKILL_NOT_GIVEN", message: "这个职责现在没有带着这一版 Skill。" } };
+    try {
+      const { body } = await this.deps.api.read<{ body: string }>(projectPath(this.deps.info.projectId, `/roles/${roleId}/skills/${name}?commit=${commit}&hash=${hash}`));
+      return { ok: true, value: { words: body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim() } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** 文档's search and 看全部: asked of the service each time (main/docs.ts). */

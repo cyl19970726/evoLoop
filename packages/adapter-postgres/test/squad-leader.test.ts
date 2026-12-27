@@ -39,7 +39,7 @@ const workflow = new WorkflowService(deps);
 
 const squads = [{ name: "dev", title: "开发组", lead: "arch", members: ["dev", "dev2"] }, { name: "product", title: "产品组", lead: "product", members: ["writer"] }];
 let version = 0;
-/** Written past `team.configure`, which does not store a squad with a leader yet (SQUAD_LEAD_TOO_EARLY). */
+/** Written past `team.configure`, which asks for Sessions that are ready: some teams here have one that is not there. */
 async function setTeam(withSquads: unknown[] | null, moved: Partial<Record<Name, string>> = {}) {
   const spec = teamSchema.parse({ members: names.map(n => ({ name: n, roleId: roles[people[n]], actorId: n, sessionId: moved[n] ?? session[n] })), routes: [], channels: [],
     notices: { to: "boss", sender: "notice-bot", level: "all" }, ...(withSquads && { squads: withSquads }) });

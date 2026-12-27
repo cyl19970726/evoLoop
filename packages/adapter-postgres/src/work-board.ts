@@ -3,7 +3,7 @@ import { pendingPersonalReviewSql } from "./team.js";
 import type { Pool } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { readLeaderWorkPhaseCounts } from "./work-index.js";
-import { GATE_ATTENTION_MINUTES, IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
+import { GATE_ATTENTION_MINUTES, IDLE_MESSAGE_WAIT_MINUTES, type SchedEvent, SchedEventsPage, WorkBoardInFlight, WorkBoardLeaderItem, WorkBoardQueueItem, WorkBoardSession, WorkBoardSnapshot, type WorkBoardSquad, WorkBoardWaitingTask, WorkBoardWork } from "@evoloop/contracts/work-board";
 import type { WorkBoardFirstProcessedMessageWait, WorkBoardMessageQueueAtCutoff, WorkBoardRecoveryDecision, WorkBoardRecoveryEpisode } from "@evoloop/contracts/work-board";
 
 type Db = Pick<Pool, "query">;
@@ -261,10 +261,13 @@ export async function readWorkBoardRecovery(db: Db, projectId: string, from: str
   return { episodes, truncated: rows.length > MAX_RECOVERY_EPISODES };
 }
 
-const LIMITS = { sessions: 200, queue: 600, ready: 100, leader: 100, flight: 300 };
+const LIMITS = { sessions: 200, queue: 600, ready: 100, leader: 100, squad: 30, flight: 300 };
 
-/** One read of the board, all in one consistent snapshot. Bounded; every query is project-scoped and index-led. */
-export async function readWorkBoard(pool: Pool, projectId: string): Promise<WorkBoardSnapshot> {
+/**
+ * One read of the board, all in one consistent snapshot. Bounded; every query is project-scoped and index-led. `leads`: the squads that have a leader now, and
+ * the leader's Session: what was sent to that Session waits for the leader. What an earlier leader, or an earlier Session, still holds nobody but the Leader may settle.
+ */
+export async function readWorkBoard(pool: Pool, projectId: string, leads: ReadonlyArray<Pick<WorkBoardSquad, "name" | "title" | "lead"> & { sessionId: string }> = []): Promise<WorkBoardSnapshot> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -331,12 +334,23 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       ORDER BY personal.at,t.task_id LIMIT ${LIMITS.leader}`))
       awaiting.push({ kind: "personal_handoff", id: r.task_id, taskId: r.task_id, title: r.title, state: r.state,
         since: iso(r.at)!, waitingOn: { kind: "actor", id: r.assigned_by } });
-    for (const r of await q(`SELECT i.notice_id,i.state,i.created_at,n.task_id,(SELECT title FROM task t WHERE t.project_id=n.project_id AND t.task_id=n.task_id) AS title
+    const leaders = [projectId, leads.map(l => l.name), leads.map(l => l.sessionId)], theirs = "(p.squad,p.session_id) IN (SELECT * FROM unnest($2::text[],$3::uuid[]))";
+    for (const r of await q(`SELECT i.notice_id,i.state,i.created_at,n.task_id,p.squad,(SELECT title FROM task t WHERE t.project_id=n.project_id AND t.task_id=n.task_id) AS title
         FROM leader_notice_packet_item i JOIN leader_result_notice n ON n.project_id=i.project_id AND n.notice_id=i.notice_id
-        WHERE i.project_id=$1 AND i.state IN ('delivered','seen') ORDER BY i.created_at LIMIT ${LIMITS.leader}`))
-      awaiting.push({ kind: "notice", id: r.notice_id, taskId: r.task_id, title: r.title ?? null, state: r.state, since: iso(r.created_at)! });
-    for (const r of await q(`SELECT packet_id,created_at FROM leader_notice_packet WHERE project_id=$1 AND state='blocked' ORDER BY created_at LIMIT 20`))
-      awaiting.push({ kind: "blocked_packet", id: r.packet_id, taskId: null, title: null, state: "blocked", since: iso(r.created_at)! });
+        JOIN leader_notice_packet p ON p.project_id=i.project_id AND p.packet_id=i.packet_id
+        WHERE i.project_id=$1 AND i.state IN ('delivered','seen') AND (p.squad IS NULL OR NOT ${theirs}) ORDER BY i.created_at LIMIT ${LIMITS.leader}`, leaders))
+      awaiting.push({ kind: "notice", id: r.notice_id, taskId: r.task_id, title: r.title ?? null, state: r.state, since: iso(r.created_at)!, ...(r.squad ? { squad: r.squad } : {}) });
+    // What a squad's leader was sent waits for that leader, not for the Leader.
+    const squads = new Map<string, WorkBoardSquad>(leads.map(l => [l.name, { name: l.name, title: l.title, lead: l.lead, waiting: [], count: 0 }]));
+    for (const r of await q(`SELECT * FROM (SELECT p.squad,i.notice_id,i.state,i.created_at,n.task_id,t.title,(count(*) OVER s)::int AS total,row_number() OVER (s ORDER BY i.created_at,i.notice_id) AS nth
+        FROM leader_notice_packet_item i JOIN leader_notice_packet p ON p.project_id=i.project_id AND p.packet_id=i.packet_id
+        JOIN leader_result_notice n ON n.project_id=i.project_id AND n.notice_id=i.notice_id LEFT JOIN task t ON t.project_id=n.project_id AND t.task_id=n.task_id
+        WHERE i.project_id=$1 AND i.state IN ('delivered','seen') AND ${theirs} WINDOW s AS (PARTITION BY p.squad)) x WHERE nth<=${LIMITS.squad} ORDER BY squad,nth`, leaders)) {
+      squads.get(r.squad)!.count = r.total;
+      squads.get(r.squad)!.waiting.push({ kind: "notice", id: r.notice_id, taskId: r.task_id, title: r.title ?? null, state: r.state, since: iso(r.created_at)!, squad: r.squad });
+    }
+    for (const r of await q(`SELECT packet_id,squad,created_at FROM leader_notice_packet WHERE project_id=$1 AND state='blocked' ORDER BY created_at LIMIT 20`))
+      awaiting.push({ kind: "blocked_packet", id: r.packet_id, taskId: null, title: null, state: "blocked", since: iso(r.created_at)!, ...(r.squad ? { squad: r.squad } : {}) });
     for (const r of await q(`SELECT request_id,task_id,question,created_at FROM decision_request WHERE project_id=$1 AND state='open' ORDER BY created_at LIMIT 20`))
       awaiting.push({ kind: "decision", id: r.request_id, taskId: r.task_id ?? null, title: String(r.question).slice(0, 80), state: "open", since: iso(r.created_at)! });
     // Show execution loss as soon as it is recorded. Other blocked gates use the existing age and queue threshold.
@@ -384,7 +398,7 @@ export async function readWorkBoard(pool: Pool, projectId: string): Promise<Work
       pendingAcceptance: phaseCounts.awaiting_acceptance!, acceptanceRelaysUnanswered: relaysUnanswered, awaitingLeader: awaiting.length,
     };
     await client.query("COMMIT");
-    return { projectId, observedAt: new Date().toISOString(), eventSeq, sessions, readyNotQueued, awaitingLeader: awaiting,
+    return { projectId, observedAt: new Date().toISOString(), eventSeq, sessions, readyNotQueued, awaitingLeader: awaiting, ...(squads.size ? { squads: [...squads.values()] } : {}),
       graph: { nodes: [{ id: "leader", kind: "leader", label: "Leader" }, { id: "packets", kind: "packets", label: "通知包" },
         ...sessions.map(s => ({ id: s.sessionId, kind: "session" as const, label: s.roleTitle ?? s.roleId }))], inFlight, counts } };
   } catch (error) {

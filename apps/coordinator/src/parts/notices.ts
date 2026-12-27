@@ -22,9 +22,12 @@ import { notifyRequirementsOfAmbiguity } from "../ops-alerts/requirements.js";
 import { type SessionAttentionDeps, SessionAttentionPump, pgSessionAttentionStore, listSessionAttention, openOwnerSessionAttention, postAttentionMessage } from "../session-attention/pump.js";
 import { OpsAlertPump } from "../ops-alerts/pump.js";
 import { WorkWatch } from "../work-health.js";
+import { outsideRuns } from "@evoloop/adapter-postgres/outside-schedules";
+import { besideConfiguration, OutsideSchedules } from "../outside-schedules/service.js";
+import { OutsideWatch } from "../outside-schedules/watch.js";
 import { readWorkingSessions } from "@evoloop/adapter-postgres/work-health";
 import type { AlertOutletConfig } from "../ops-alerts/outlet.js";
-import { explainSessionStall, refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { explainSessionStall, refreshSessionStalls, sessionAttentionGiven, sessionIsShut } from "@evoloop/adapter-postgres/session-attention";
 import { SupersededMessagesPump } from "../superseded-messages/pump.js";
 import { LeaderResultNoticePump } from "../leader-results/pump.js";
 import { TaskAttentionPump } from "../task-attention/pump.js";
@@ -33,7 +36,8 @@ import type { ServerOptions, Shared } from "./shared.js";
 
 /**
  * The loops that tell somebody something: the Leader's notices, what is ready to be closed, what was handed over, 改进任务, a Role's changed description,
- * what is due again, and the alerts that leave the workbench. The last also hold whether the instance can work (`work`, said by /health).
+ * what is due again, and the alerts that leave the workbench. The last also hold whether the instance can work (`work`, said by /health),
+ * and what runs on a timer outside the service (`outsideSchedules`, read by the page of the schedules).
  */
 export function noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings }:
   Pick<Shared, "pool" | "uow" | "lease" | "clock" | "service" | "messageService" | "runner" | "integrations" | "currentIdentity" | "currentProjectWriter" | "currentSessionExecutionAuthority" | "sessionCommunicationGrant"
@@ -174,13 +178,14 @@ export function noticePumps({ pool, uow, lease, clock, service, messageService, 
   const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince, runsNotStarted: runner?.runsNotStarted() ?? [] }),
     able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available, unreadable: unreadableSettings,
     onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
-  const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,
+  const outsideSchedules = new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), runs: entries => outsideRuns(pool, entries), log: line => console.warn(line) });
+  const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work, outside: new OutsideWatch({ pool, schedules: outsideSchedules }),
     notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
     settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },
     projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
       hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p => p.projectIds),
     onError: () => console.error("Alert evaluation or delivery needs reconciliation; inspect ops_alert."), onGiveUp: line => console.error(line) });
-  return { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, opsAlertPump };
+  return { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, opsAlertPump };
 }
 
 /** What waits for somebody: a Session that does not start, an answered decision request, a message a stopped Run left behind. */
@@ -198,7 +203,9 @@ export function attentionPumps({ pool, uow, lease, service, integrations, curren
     standIn: async item => {
       const explained = await explainSessionStall(pool, item.projectId, item.attentionId, new Date(), integrations.sessionStallMinutes);
       const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities = await currentIdentity();
-      return uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained));
+      return uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained, {
+        shut: sessionId => sessionIsShut(pool, item.projectId, sessionId, nativeObservation.currentConnectionId() !== null),
+        given: sessionId => sessionAttentionGiven(pool, item.projectId, item.attentionId, sessionId) }));
     },
     post: attentionPostCheckedBy(requireAttentionRecipient),
     onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),

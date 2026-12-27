@@ -24,7 +24,10 @@ export function dailyInstants(when: { daily: string; timeZone: string }, from: n
 }
 
 /** What was read for one entry. A way it does not have, or that could not be read, is null. */
-export interface Reading { seen: Seen | null; program: Program | null; bell: { bell: Bell; book: BellBook | null; keys: ReadonlySet<string> } | null; /** Since when its program is known to be gone. */ goneSince: number | null }
+export interface Reading {
+  seen: Seen | null; program: Program | null; /** The timers did not answer in time: it may well be running. That they do not know it is an answer. */ noAnswer?: boolean;
+  bell: { bell: Bell; book: BellBook | null; keys: ReadonlySet<string> } | null; /** Since when its program is known to be gone. */ goneSince: number | null;
+}
 
 export function judge(entry: Entry, reading: Reading, clock: { now: number; /** When the list was last written. */ listedAt: number }): OutsideRoutine {
   const { now, listedAt } = clock, { when } = entry, late = entry.lateMinutes * MINUTE, { program, seen } = reading;
@@ -51,6 +54,7 @@ export function judge(entry: Entry, reading: Reading, clock: { now: number; /** 
     const due = seen.at + when.everyMinutes * MINUTE;
     if (program?.running) return say("running");
     if (now <= due + late) return say(outcome(seen), null, { nextAtUtc: due > now ? iso(due) : null });
+    if (reading.noAnswer) return answer;
     // A list that has just changed: a whole round has to pass before silence counts.
     if (now <= listedAt + when.everyMinutes * MINUTE + late) return say("unknown", "list_changed");
     return say(crashed ? "failed" : "missed", null, { missedSinceUtc: iso(due) });
@@ -70,7 +74,7 @@ export function judge(entry: Entry, reading: Reading, clock: { now: number; /** 
       const day = dayOf(format, due), called = book.days.get(day), mine = called?.get(key);
       if (mine) {
         put(due, mine.how === "sent" ? "ran" : mine.how === "given_up" ? "failed" : "unknown", mine.at);
-        why = mine.how === "muted" ? "muted" : mine.how === "done" ? "not_said" : null; calledBefore = true; continue;
+        why = mine.how === "muted" ? "muted" : mine.how === "done" ? book.logRead ? "not_said" : "unreadable" : null; calledBefore = true; continue;
       }
       if (now < due + late) { put(due, "waiting"); continue; }
       if (day === book.today ? !book.todayKnown : book.knownFrom === null || due < book.knownFrom) { if (day === book.today) { put(due, "unknown"); why = "unreadable"; } continue; }
@@ -93,8 +97,9 @@ export function judge(entry: Entry, reading: Reading, clock: { now: number; /** 
       const last = due === dues.at(-1);
       if (last && program?.running) put(due, "running");
       else if (now < due + late) put(due, "waiting");
-      else if (last && crashed) { put(due, "failed"); why = null; }
+      else if (last && reading.noAnswer) { put(due, "unknown"); why = "unreadable"; }
       else if (due < listedAt) { put(due, "unknown"); why = "list_changed"; }
+      else if (last && crashed) { put(due, "failed"); why = null; }
       else { put(due, "missed"); why = null; }
     }
   }
@@ -103,5 +108,5 @@ export function judge(entry: Entry, reading: Reading, clock: { now: number; /** 
   // Since the last time that was anything else nothing came of it.
   const nothing = (slot: OutsideSlot) => slot.state === "missed" || crashed && slot === last && slot.atUtc === null;
   const silent = over.slice(over.findLastIndex(slot => !nothing(slot)) + 1);
-  return say(state, state === "unknown" ? why ?? "nothing_yet" : null, { slots, missedSinceUtc: state === "missed" || state === "failed" ? silent[0]?.expectedAtUtc ?? null : null });
+  return say(state, state === "unknown" ? why ?? (reading.bell?.book?.logRead === false ? "unreadable" : "nothing_yet") : null, { slots, missedSinceUtc: state === "missed" || state === "failed" ? silent[0]?.expectedAtUtc ?? null : null });
 }

@@ -57,7 +57,7 @@ export function buildRoutineHealth(input: { projectId: string; schedules: Schedu
     items.push({ kind: "schedule", id: definition.id, title: definition.revision.template.title, state: definition.state, rule: definition.revision.rule,
       timezone: definition.revision.timezone, repeat: null, rootTaskId: null, misfire: definition.revision.misfire.kind,
       lastTrigger: fact?.last ? { plannedAtUtc: fact.last.plannedAtUtc, observedAtUtc: fact.last.observedAtUtc, outcome: fact.last.state, reason: fact.last.reason, task: fact.last.task } : null,
-      consecutiveSkips: fact?.consecutiveSkips ?? 0, skippedTotal: null,
+      recent: fact?.recent ?? [], consecutiveSkips: fact?.consecutiveSkips ?? 0, skippedTotal: null,
       nextAtUtc: next === null ? null : new Date(next).toISOString(), overdue: expected === null ? null : { expectedAtUtc: new Date(expected).toISOString() },
       lastTaskOpen: !!fact?.lastTask && !closed(fact.lastTask.state), watermarkUtc: definition.watermarkUtc });
   }

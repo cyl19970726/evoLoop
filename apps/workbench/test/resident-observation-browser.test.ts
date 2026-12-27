@@ -334,9 +334,12 @@ test("resident observation keeps acceptance, host authority and task replies dis
   }
   await fetch(`${base}/__fixture/terminal-run`);
   await pageBrowser.getByRole("button",{name:"读取运行状态"}).click();
-  await queueItems.nth(0).getByText(/本轮运行已结束，仍占用这个智能体/).waitFor();
-  assert.match(await queueItems.nth(0).innerText(),/已领取／占用.*等待验收者使用与验收/s);
-  assert.match(await queueItems.nth(0).innerText(),/本轮运行已结束，仍占用这个智能体；等待交付／验收或明确接续/);
+  // The reread brings the run back as ended. The entry stays claimed and waiting for acceptance, it is still what the
+  // agent is occupied with, and the one behind it still reads as not started.
+  await queueItems.nth(0).getByText(/运行状态：已结束/).waitFor();
+  assert.match(await queueItems.nth(0).innerText(),/已领取／占用.*等待验收者使用与验收.*运行状态：已结束/s);
+  assert.match(await pageBrowser.locator("[data-queue-agent]").innerText(),/当前占用：先完成 A 的实际使用；后续顺位：验收后才启动 B（不代表可以启动）/);
+  assert.match(await queueItems.nth(1).innerText(),/等待前项放行/);
   assert.doesNotMatch(await queueItems.nth(1).innerText(),/运行中|运行状态：/);
   assert.match(await queueItems.nth(2).innerText(),/暂停.*运行结果未知.*原操作 ID 尚待核对/s);
   assert.equal(await pageBrowser.locator("[data-queue-panel]").evaluate(el=>el.scrollWidth<=el.clientWidth),true);
@@ -375,10 +378,11 @@ test("resident observation keeps acceptance, host authority and task replies dis
   await queueItems.nth(0).getByText(/承接职责 已更新的承接职责/).waitFor();
   await fetch(`${base}/__fixture/deep-queue`);
   await pageBrowser.getByRole("button",{name:"重新读取队列"}).click();
-  await pageBrowser.getByText(/这一轮先核对当前占用和各智能体的下一顺位，最多读 24 项名称/).waitFor();
+  // 27 entries, of which 24 have their names read: what occupies the agent and what is next for it come first.
+  const deepItems = pageBrowser.locator("[data-queue-entry]");
+  await deepItems.nth(26).waitFor();
   await pageBrowser.getByText(/当前占用：先完成 A 的实际使用/).waitFor();
   await pageBrowser.getByText(/后续顺位：验收后才启动 B/).waitFor();
-  const deepItems = pageBrowser.locator("[data-queue-entry]");
   assert.equal(await deepItems.count(),27);
   await deepItems.nth(24).getByRole("link",{name:"先完成 A 的实际使用"}).waitFor();
   await deepItems.nth(25).getByRole("link",{name:"验收后才启动 B"}).waitFor();
@@ -388,6 +392,7 @@ test("resident observation keeps acceptance, host authority and task replies dis
   assert.ok(deepLookups.includes(taskA) && deepLookups.includes(taskB));
   assert.equal(new Set(deepLookups).size,24);
   assert.equal(deepLookups.includes(oldEntries[22]!.id) || deepLookups.includes(oldEntries[23]!.id),false);
+  for (const index of [22,23]) assert.doesNotMatch(await deepItems.nth(index).innerText(),new RegExp(`历史任务 ${index}`),"past the 24th no name is shown");
   await fetch(`${base}/__fixture/reset-task-reads`);
   await fetch(`${base}/__fixture/priority-detail`);
   await pageBrowser.getByRole("button",{name:"回读详情与尝试"}).click();
