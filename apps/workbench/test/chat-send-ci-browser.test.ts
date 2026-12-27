@@ -314,18 +314,24 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       await wheel(99999);
       await page.locator("[data-now-fold=open]").first().waitFor();
       // From the end too, where the list itself changes size (not on a phone, where the page scrolls), with a card as tall as a task's can be, so
-      // that folding it moves the list further than a short way back. The move is made in a frame in which the list changes size, after the page
-      // has had its say there, so it lands in the middle of it on any machine.
+      // that folding it moves the list further than a short way back. The move is made as a reader's is heard: in a frame in which the list has its
+      // new size and the page has not followed it yet, and the page is told at once.
       if (viewport.width >= 760) {
         const tall = await page.addStyleTag({ content: "[data-now-fold] > div > div > * { min-height: 200px }" });
         const during = (move: "to the end" | "up a little") => page.evaluate(move => {
           const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement, height = node.clientHeight, seen = window as unknown as { moved: boolean };
+          const frames: FrameRequestCallback[] = [];
+          let last = height;
           seen.moved = false;
-          const watch = new ResizeObserver(() => {
-            if (Math.abs(node.clientHeight - height) < 20) return;
-            watch.disconnect(); node.scrollTop = move === "to the end" ? node.scrollHeight : node.scrollTop - 5; seen.moved = true;
+          // The list grows as the card folds and shrinks as it opens.
+          frames.push(() => {
+            const now = node.clientHeight, changed = move === "to the end" ? now - height : height - now, still = now === last;
+            last = now;
+            if (changed < 20 || still) { requestAnimationFrame(frames[0]!); return; }
+            node.scrollTop = move === "to the end" ? node.scrollHeight : node.scrollTop - 5;
+            node.dispatchEvent(new Event("scroll")); seen.moved = true;
           });
-          watch.observe(node);
+          requestAnimationFrame(frames[0]!);
         }, move);
         const moved = () => page.waitForFunction(() => (window as unknown as { moved: boolean }).moved);
         const card = () => page.locator("[data-now-fold]").first().getAttribute("data-now-fold");
