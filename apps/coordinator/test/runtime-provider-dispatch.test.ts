@@ -99,7 +99,7 @@ test("a start proven unsent returns the Run to requested and the next pump dispa
     assert.deepEqual(calls.withdrawn, ["native_not_sent"]);
     assert.equal(run.state, "requested");
     const fault = runner.status(projectId).faults[0]!;
-    assert.equal(fault.phase, "run_start");
+    assert.equal(fault.phase, "run_start"); assert.deepEqual(runner.runsNotStarted(), [], "it waits for its place, and its engine will do");
     assert.doesNotMatch(JSON.stringify(fault), /transport closed before write/, "native detail stays out of durable evidence");
     await runner.pump();
     assert.deepEqual([calls.permits, native.starts, calls.unknown, calls.bound], [2, 2, 0, 1]);
