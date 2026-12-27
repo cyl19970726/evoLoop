@@ -334,7 +334,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     for (const [window, height, enlarged] of [[1440, 900, true], [900, 700, false], [760, 480, false]] as const) {
       const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
       await enter(page, "核对口径");
-      await page.getByRole("button", { name: "打开右边" }).click();
+      // The right side of a session of one's own is open until it is closed.
+      await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
       if (enlarged) await page.getByRole("button", { name: "放大右半边" }).click();
       await page.setViewportSize({ width: window, height });
       await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
@@ -382,8 +383,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("on a page with no box the card goes on saying it", async t => {
-    const { page } = await open(t, dist, { chat: ended({ session: "blocked" }), resources: { ...own, [`resource:recovery:${sessionId}`]: held, "resource:me": read({ mayRelease: true, mayMessage: false }) } });
+    const { page } = await open(t, dist, { chat: ended({ session: "blocked" }), resources: { ...own, [`resource:recovery:${sessionId}`]: held } });
     await enter(page, "核对口径");
+    await above(page).waitFor({ timeout: 5_000 });
+    // No longer allowed to speak: the box goes, and with it the line.
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: false }));
     await card(page).getByText("说一句，它就接着做。").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("textbox", { name: "给它发消息" }).count(), 0);
     assert.equal(await times(page), 1);

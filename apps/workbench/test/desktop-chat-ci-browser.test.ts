@@ -499,7 +499,8 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.ok(await top("看一下导出") < await top("step 2"), "above the Turn it began, where the record will have it");
     // The Turn is under way: nothing is said of these words any more, however long it takes.
     await pass(page, 2_500);
-    assert.equal(await page.getByText(/排第|排着/).count(), 0);
+    // What is read: the box holds a short name of the queueing way that shows only where it is narrow.
+    assert.equal(await page.getByText(/排第|排着/).locator("visible=true").count(), 0);
     assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
     // The service says why it waits: now it is queued.
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [{ ...going, queued: true, error: { code: "SESSION_BUSY", message: "x" } }] })) });
@@ -569,7 +570,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const saved = { ...words("message:" + uuid(72), "等这一轮"), state: "pending", turnId: null, occurredAt: at(5) };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), saved], [turn()]) });
     await page.getByText("正在发").waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText(/排第|排着/).count(), 0);
+    assert.equal(await page.getByText(/排第|排着/).locator("visible=true").count(), 0);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下"), step(1), saved], [turn({ state: "running", completedAt: null })], { session: "working" })) });
     await page.getByText("排第 1").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
