@@ -25,7 +25,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsSquads() }); await page.setViewportSize({ width: 1440, height: 900 });
     await toSquads(page); await squad(page, "卡在两个组中间").waitFor({ timeout: 5_000 });
     assert.match(await words(squad(page, "统筹")), /^统筹 复盘 等你 \d+ 件$/);
-    assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 A 群助手在忙，B 群助手在等你");
+    assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 A 群助手在忙，1 件在手上，B 群助手在等你");
     assert.equal(await words(squad(page, "开发组")), "开发组 今天报统筹 4 条 开发甲 组长 1 件在办，1 件等着接，开发乙停住了");
     assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在办，1 件等着接 接待组 3 条", "to one that does not stand beside it, in its own words");
     assert.deepEqual(await mates(page, "接待组"), ["A 群助手，运行中", "B 群助手，在等你", "C 群助手，空闲"]); assert.deepEqual(await mates(page, "开发组"), ["开发甲，运行中", "开发乙，卡住"]);
@@ -38,7 +38,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     // At work and waiting for the person at once: said of it once.
     const team = itsSquads().resources["resource:team"] as { data: { members: Array<{ name: string; state: string }> } };
     await push(page, "resource:team", { ...team, data: { ...team.data, members: team.data.members.map(one => one.name === "B 群助手" ? { ...one, state: "working" } : one) } });
-    await squad(page, "接待组").getByRole("button", { name: "B 群助手，在等你" }).waitFor({ timeout: 3_000 }); await page.waitForTimeout(200); assert.match(await words(squad(page, "接待组")), /A 群助手在忙，B 群助手在等你 开发组/);
+    await squad(page, "接待组").getByRole("button", { name: "B 群助手，在等你" }).waitFor({ timeout: 3_000 }); await page.waitForTimeout(200); assert.match(await words(squad(page, "接待组")), /A 群助手在忙，1 件在手上，B 群助手在等你 开发组/);
   });
 
   await t.test("a face opens that agent beside it and shut again the keyboard is back there; the one that lies between two squads leads to it on 协作", async t => {
@@ -62,7 +62,9 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     await push(page, "resource:team", with_({ 独立体验: { state: "idle" }, "A 群助手": { troubles: [{ kind: "compacting_in_circles", since: at("14:00"), times: 6, percent: 91, words: "在原地打转" }] } }));
     await push(page, "resource:openWork", tasks({ [uuid(410)]: { waits: "turn" }, [uuid(403)]: {}, [uuid(411)]: { waits: "hand", since: at("13:00") } }));
     await squad(page, "卡在两个组中间").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在手上 接待组 3 条");
-    assert.equal(await words(squad(page, "开发组")), "开发组 今天报统筹 4 条 开发甲 组长 1 件在办，另有 1 件在手上，开发乙停住了"); assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 A 群助手可能卡住，B 群助手在等你");
+    assert.equal(await words(squad(page, "开发组")), "开发组 今天报统筹 4 条 开发甲 组长 1 件在办，另有 1 件在手上，开发乙停住了"); assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 1 件在手上，A 群助手可能卡住，B 群助手在等你");
+    // It waits for another Task: whose turn it is there is nobody's, and it is with them all the same.
+    await push(page, "resource:openWork", tasks({ [uuid(410)]: { waits: "task", by: null, from: uuid(205), has: uuid(207), task: { id: uuid(407), title: "设置页加搜索", over: null } }, [uuid(403)]: {}, [uuid(411)]: {} })); await page.waitForTimeout(200); assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在手上 接待组 3 条");
     // The list was not read to its end: nobody is said to have nothing.
     await push(page, "resource:openWork", { ...list, data: { tasks: [], more: true } }); await squad(page, "体验组").getByText("在手上").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await page.getByText("空着").count(), 0);
   });
