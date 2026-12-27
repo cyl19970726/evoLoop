@@ -82,5 +82,6 @@ function Drawn({ url, name, className }: { url: string; name: string; className:
   return broken ? <Named name={name} /> : <img src={url} alt={name} className={className} onError={() => setBroken(true)} />;
 }
 function Named({ name }: { name: string }) {
-  return <span className="flex size-full items-center p-1"><span className="line-clamp-3 w-full text-center text-caption leading-[14px] text-text-secondary [overflow-wrap:anywhere]">{name}</span></span>;
+  // In the lower part of the square: the button that takes it off is in the upper corner.
+  return <span className="flex size-full items-end px-0.5 pb-1"><span className="line-clamp-2 w-full text-center text-caption leading-[14px] text-text-secondary [overflow-wrap:anywhere]">{name}</span></span>;
 }
