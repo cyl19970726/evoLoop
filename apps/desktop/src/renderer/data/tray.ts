@@ -58,6 +58,7 @@ export function markOld(spaceId: string): void {
     const state = (topicValue(topic) as LinkView | undefined)?.state;
     if (state !== "offline" && state !== "stopped") return;
     old.delete(spaceId);
+    HangingBox.askAgain(spaceId);
     leave();
   }, (_, message) => message);
 }
@@ -73,6 +74,11 @@ export class HangingBox {
     let box = HangingBox.all.get(name);
     if (!box) HangingBox.all.set(name, box = new HangingBox(spaceId, draftKey, seatId));
     return box;
+  }
+
+  /** The connection went, and whoever answers next may take pictures: what was turned back for that is no longer crossed. Sending it asks. */
+  static askAgain(spaceId: string): void {
+    for (const box of HangingBox.all.values()) if (box.spaceId === spaceId) box.set({ tiles: box.value.tiles.map(tile => tile.sent && tile.bad?.said === "这个服务收不了图" ? { ...tile, bad: null } : tile) });
   }
 
   /** The place shown above the box, as it stands now, and how to take it away: what waits for an upload takes this one, not the one there was when
