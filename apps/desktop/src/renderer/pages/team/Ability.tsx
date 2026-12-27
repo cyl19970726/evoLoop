@@ -67,7 +67,7 @@ export function Ability({ column, all, skill, tells, opened, zone, now, onBack, 
     : (column.about || skill) && <Card icon={BookOpen} name="怎么做">{column.about && <p className="text-pretty">{column.about}</p>}{skill && <Whole key={skill.hash} skill={skill} />}</Card>;
   // What it would be for is written in the file that is not there: nothing is said of that.
   const lost = general ? [] : all.filter(({ cell }) => cell?.mark === "missing").map(({ member }) => member.name);
-  const gone = lost.length > 0 && <Card icon={FileX2} name={lostWords} ink="text-destructive"><p className="text-pretty">{lost.join("、")}的岗位写了要用它，可{lostWords}。</p>{tells && <p>要补上，在下面的框里跟{tells}说。</p>}</Card>;
+  const gone = lost.length > 0 && <Card icon={FileX2} name={lostWords} ink="text-destructive"><p className="text-pretty">{lost.join("、")}配了这个 Skill，可{lost.length > 1 ? "它们" : "它"}读得到的地方没有这份文件。</p>{tells && <p>要补上，在下面的框里跟{tells}说。</p>}</Card>;
   return (
     <section aria-label={`${column.name}这项能力`} className="flex flex-col gap-4">
       <h2 className="flex min-w-0 items-center gap-2 text-[17px] font-semibold">

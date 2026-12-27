@@ -9,12 +9,12 @@ import { abilitiesOf, asksStanding, lapsedWords, type Cell } from "../../../shar
 import { dayOf, shortDay, type Zone } from "../../../shared/day";
 import { checkedLast, joinedAt, joinedWords } from "../../../shared/person";
 import { vendorOf, type TeamMember } from "../../../shared/team";
-import { useResource, useResourceIf, useZone } from "../../data/hooks";
+import { useResource, useResourceIf, useResources, useZone } from "../../data/hooks";
 import { Age } from "../ReadState";
 import { useTrust } from "../trust";
 import { Face } from "./Face";
 import { useGiven } from "./given";
-import { answered, roleFacts, without } from "./role-facts";
+import { answered, roleFacts, useAnswered, without } from "./role-facts";
 import { markWords, Sign } from "./Sign";
 import { Tell } from "./Tell";
 import { Words } from "./Words";
@@ -26,13 +26,14 @@ const Missed = ({ words }: { words: string }) => <p role="status">{words}</p>;
 
 /** The same as its line in the table of all of them (能力), by the same marks. What is still being read is said only once it takes long. */
 function Can({ member, zone, now }: { member: TeamMember; zone: Zone; now: number }) {
-  const trials = useResourceIf("roleTrials", member.roleId), settings = useResource("roleSettings"), skills = useResource("roleSkills");
-  const asks = asksStanding(member, trials.data?.items ?? null), standing = useResourceIf("roleStanding", asks ? member.roleId : null), pending = !answered(trials) || asks && !answered(standing);
+  const role = [member.roleId], trials = useResources("roleTrials", role).get(member.roleId), settings = useAnswered(useResource("roleSettings")), skills = useAnswered(useResource("roleSkills"));
+  const asks = asksStanding(member, trials?.data?.items ?? null), standing = useResources("roleStanding", asks ? role : []).get(member.roleId), pending = !trials || asks && !standing;
   const [waited, setWaited] = useState(false); useEffect(() => { const timer = setTimeout(() => setWaited(true), 1_000); return () => clearTimeout(timer); }, []);
-  const { columns, rows } = abilitiesOf([member], id => roleFacts(id, { trials: pending ? null : trials, standing: standing.data, settings, skills }), now), { cells, unread } = rows[0]!;
+  const { columns, rows } = abilitiesOf([member], id => roleFacts(id, { trials: pending ? null : trials!, standing: standing?.data ?? null, settings, skills }), now), { cells, unread } = rows[0]!;
   const all = columns.flatMap((column, n) => cells[n] ? [{ ...column, cell: cells[n] }] : []);
   const missed = [unread.includes("general") && !pending && "试过什么没读到", unread.includes("skill") && answered(skills) && "带着哪些 Skill 没读到", !settings.data && answered(settings) && !without(settings) && "要用什么没读到"].filter(each => each !== false);
-  if (!all.length && !missed.length) return null;
+  const late = waited && (pending || !answered(settings) || !answered(skills));
+  if (!all.length && !missed.length && !late) return null;
   const day = (at: string) => !zone ? "" : dayOf(at, zone) === dayOf(now, zone) ? "今天" : shortDay(at, zone, now).replace(/\d$/, "$& ");
   const said = ({ mark, at }: Cell) => at && (mark === "can" || mark === "cannot") ? `${day(at)}${markWords[mark]}` : markWords[mark];
   const under = ({ mark, at, why }: Cell) => at && zone && mark === "untried" ? lapsedWords(shortDay(at, zone, now)) : [at && mark === "missing" && `${day(at)}试过`, why].filter(Boolean).join("，");
@@ -48,7 +49,7 @@ function Can({ member, zone, now }: { member: TeamMember; zone: Zone; now: numbe
         ))}
       </ul>}
       {missed.map(words => <Missed key={words} words={words} />)}
-      {waited && (pending || !answered(settings) || !answered(skills)) && <p role="status" className="text-text-secondary">还有的正在读</p>}
+      {late && <p role="status" className="text-text-secondary">还有的正在读</p>}
     </Part>
   );
 }
