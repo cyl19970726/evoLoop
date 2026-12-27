@@ -157,6 +157,13 @@ test("review records that could not be read are said to be unread, and nothing i
   await duty.getByText("回看记录这次没读到，各版是哪一类先不写。").waitFor({ timeout: 30000 });
   assert.equal(await duty.getByLabel("职责的各版").count(), 0);
   assert.deepEqual(errors, []);
+  // With the live standing unread too, no version is said to be the one in force, not even beside the title.
+  const blind = await open(`roles?role=${common.roles.dev.id}`, common.NOW, page =>
+    page.route(/\/roles\/[^/]+\/(reviews|standing)(\?.*)?$/, (route: Browserless) => route.fulfill({ status: 500, json: { code: "INTERNAL", message: "unavailable" } })));
+  await blind.page.locator("[data-duty-page]").getByText("这次没读到这项职责的记录，谁确认的、哪一版在生效看不出来。").waitFor({ timeout: 60000 });
+  assert.doesNotMatch(await blind.page.locator("[data-role-facts]").innerText(), /版生效/);
+  assert.match(await blind.page.locator("[data-role-facts]").innerText(), /第 \d+ 版/);
+  assert.deepEqual(blind.errors, []);
 });
 
 test("the YAML cannot be changed while it is being checked, so what is sent is what was checked", { skip }, async t => {

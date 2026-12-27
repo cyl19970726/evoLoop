@@ -133,7 +133,7 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
         <h1 className="text-title font-semibold text-foreground" tabIndex={-1}>{readerName(role.proposal.title)}</h1>
         <Badge>{roleClassText(role.proposal)}</Badge>
         <span className="inline-flex items-center gap-1.5 text-small text-foreground" data-role-state={role.state}><StatusDot tone={stateTone} />{roleStateText[role.state]}</span>
-        <span className={mutedText}>{[force.version !== null ? role.state === "retired" ? `最后生效的是第 ${force.version} 版` : `第 ${force.version} 版生效` : force.pending ? "" : `第 ${role.version} 版`,
+        <span className={mutedText}>{[!blind && force.version !== null ? role.state === "retired" ? `最后生效的是第 ${force.version} 版` : `第 ${force.version} 版生效` : force.pending ? "" : `第 ${role.version} 版`,
           force.pending ? `第 ${force.pending.version} 版${force.pending.state === "deferred" ? "暂缓" : "等人定"}` : ""].filter(Boolean).join(" · ")}</span>
       </div>
       <p className="max-w-[60rem] text-body text-foreground" data-duty-sentence="">{!settled ? "正在读取这项职责现在的情况…"
@@ -155,7 +155,7 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
       <TextBlock ref={textRef} context={context} role={role} settings={settings} revisions={revisions} kinds={kinds} force={force} tab={textTab} onTab={setTextTab}
         reviseOpen={action === "revise"} onAction={onAction} />
     </>}
-    <RecordsBlock context={context} role={role} refresh={refresh} revisions={revisions} force={force} standing={standing} roleTitle={roleTitle} />
+    <RecordsBlock context={context} role={role} refresh={refresh} revisions={revisions} force={blind ? { ...force, revisionId: null, version: null } : force} standing={standing} roleTitle={roleTitle} />
   </article>;
 }
 
