@@ -109,6 +109,15 @@ test("what stands still ends with the stop, which is said by the page; what wait
   assert.deepEqual(seen({ item: null, detail: task({ state: "done", closures: [{ id: "c", deliveryId: "d1", actorId: "role-统筹", reason: "", createdAt: at("14:00") }], deliveries: [made({ taskRevisionId: "r0" })] }) }), [["11:55", "开发交了", "done"], ["14:00", "办完了", "done"]], "gone from the list while it was open");
 });
 
+test("what the service did for a Session of a person's own is not said to be done by the one of the team it signs as", () => {
+  const forThem = "检查过了，服务替自己开的会话交付。", detail = task({ deliveries: [made({ reason: forThem })] });
+  assert.deepEqual([seen({ detail })[0], seen({ detail: task({ deliveries: [made({ reason: "改好了。" })] }) })[0]], [["11:55", "有人交了", "done"], ["11:55", "开发交了", "done"]]);
+  assert.deepEqual(saidOf(detail, [], at("10:00")).map(({ by, words }) => [by, words]), [[null, "修好了，照这样试。"]]);
+  const revisions = (reason: string) => [{ id: "r0", state: "in_progress", actorId: "role-统筹", reason: "", createdAt: at("8:00") }, { id: "r1", state: "cancelled", actorId: "role-统筹", reason, createdAt: at("12:30") }] as unknown as Known["revisions"];
+  const last = (reason: string) => seen({ item: null, detail: task({ state: "cancelled" }), revisions: revisions(reason) }).at(-1);
+  assert.deepEqual([last("PR 没合就关了，服务代办取消。"), last("不做了")], [["12:30", "有人取消了", "quiet"], ["12:30", "统筹取消了", "quiet"]]);
+});
+
 test("six lines at most: what was written down before what somebody was at, the newest of both", () => {
   const observations = ["12:00", "12:10", "12:20"].map(time => saw("notUsed", time, { observer: "somebody", conditionReview: { results: [{ result: "notChecked" }] } })), turns = ["12:05", "12:30", "12:50", "13:10"].map((from, n) => turn("独立体验", from, `13:${20 + n}`, `t${n + 2}`, `活 ${n}`));
   const marks = seen({ detail: task({ observations }), turns });

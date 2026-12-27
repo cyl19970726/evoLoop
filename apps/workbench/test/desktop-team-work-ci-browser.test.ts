@@ -54,7 +54,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.match(await words(lines(page, "正常等着").nth(2)), /独 独立体验.*统 统筹.*试过了，等关掉/);
     await yours.getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
     // Its time is over and nothing newer was written: it waits too long after all, and says so. With no time written there is the way to who deals with it.
-    const follow = (nextCheckAt: string | null) => push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt, publication: null, actorId: uuid(100), updatedAt: at("12:41") } })), stopped = lines(page, "等太久了").filter({ hasText: "导出改版" });
+    const follow = (nextCheckAt: string | null) => push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt, publication: null, actorId: "as-0", updatedAt: at("12:41") } })), stopped = lines(page, "等太久了").filter({ hasText: "导出改版" });
     await toWork(page); await follow(at("14:00")); await stopped.getByText("说好 14:00 再看，还没有新的").waitFor({ timeout: 5_000 }); assert.deepEqual(await titles(page, "等太久了"), ["团队交接报错修复", "导出改版", "退款几天到账，怎么答"]);
     await follow(null); await stopped.getByRole("button", { name: "看它怎么处理" }).click(); await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
     // Anywhere on a line opens it: the bar too, which lies on top of it.
@@ -148,7 +148,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const day = itsWork(), left = (n: number, title: string, since: string, why: string) => work(n, title, "做", "lead", since, { by: "leader", why });
     // By their name, whatever that is.
     (day.resources["resource:team"] as { data: { members: Array<{ name: string; lead?: boolean }> } }).data.members.find(each => each.lead)!.name = "小周";
-    const note = (actionTaken: string, when: string, reason = "服务照 PR 登记的任务，服务记的。", nextCheckAt: string | null = at("14:00", 1)) => read({ followUp: { actionTaken, reason, nextCheckAt, publication: null, actorId: uuid(100), updatedAt: at(when) } });
+    const note = (actionTaken: string, when: string, reason = "服务照 PR 登记的任务，服务记的。", nextCheckAt: string | null = at("14:00", 1)) => read({ followUp: { actionTaken, reason, nextCheckAt, publication: null, actorId: "as-0", updatedAt: at(when) } });
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [`resource:recovery:${uuid(206)}`]: read({ gate: { phase: "open" }, hold: null }),
       "resource:openWork": { ...read({ tasks: [left(407, "设置页加搜索", "13:00", "merged"), left(411, "导出文件名乱码", "14:30", "stuck"), left(416, "对账单加合计", "12:41", "merged")], more: false }), readAt: at("14:41") },
       [`resource:taskFollowUp:${uuid(407)}`]: note("PR 已经合了，任务还没交付好，等组长收。", "13:00"), [`resource:taskFollowUp:${uuid(411)}`]: note("会话接着做不下去，原因由服务发给组长，等组长定。", "14:30"),
@@ -234,6 +234,23 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await page.keyboard.press("Escape"); await one.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await page.evaluate(() => document.activeElement!.textContent), title);
     assert.equal(await list(page, "等太久了").getByRole("button", { name: title }).getAttribute("aria-expanded"), "false");
+  });
+
+  await t.test("who handed it over and who tried it is told by what they sign with; by one that several sign with, or that is all there is of a name, nobody is", async t => {
+    const day = itsTask(), title = "团队交接报错修复", key = `resource:task:${uuid(410)}`, whole = day.resources[key] as { data: { deliveries: object[] } }, file = day.resources["resource:teamFile"] as { data: { members: object[] } };
+    const list_ = day.resources["resource:openWork"] as { data: { tasks: Array<{ id: string; at: object }> } }, asks = (n: number) => ({ ...list_, data: { ...list_.data, tasks: list_.data.tasks.map(one => one.id === uuid(n) ? { ...one, at: { ...one.at, by: "as-7" } } : one) } });
+    const tried = { id: "o1", deliveryId: "d1", observer: "as-7", actorId: "as-7", observerKind: "agent", result: "used", reason: "", evidence: "换了三次，都没有红字。", createdAt: at("14:00"), conditionReview: null };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": asks(410), [key]: { ...whole, data: { ...whole.data, observations: [tried], deliveries: whole.data.deliveries.map(one => ({ ...one, submittedByActorId: "as-5" })) } } } });
+    await page.setViewportSize({ width: 1440, height: 900 }); await toWork(page); await list(page, "等太久了").getByRole("button", { name: title }).click(); await column(page, title).getByText("PR 的检查还在跑").waitFor({ timeout: 5_000 });
+    const signed = async () => (await said(page, title, "走到哪一步")).filter(line => /交了|试过/.test(line)); assert.deepEqual(await signed(), ["11:54 开发甲交了", "14:00 独立体验试过，通过"]);
+    // It is that one of the team, and not only somebody of that name: what they are at is told too.
+    assert.ok((await said(page, title, "走到哪一步")).includes("13:57 独立体验正在忙“登录页移动端修复”"));
+    await push(page, "resource:teamFile", { ...file, data: { ...file.data, members: file.data.members.map((one, n) => n === 1 ? { ...one, actorId: "as-5" } : n === 2 ? { ...one, actorId: "as-7" } : one) } });
+    await column(page, title).getByText("有人交了").waitFor({ timeout: 3_000 }); assert.deepEqual(await signed(), ["11:54 有人交了", "14:00 有人试过，通过"]);
+    // The goal map had no name for who is to try it, and gives what they sign with.
+    const map = day.resources["resource:goalMap"] as { data: { tasks: Array<{ id: string }> } }; await push(page, "resource:openWork", asks(403));
+    await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: map.data.tasks.map(one => one.id === uuid(403) ? { ...one, waitingOn: "as-7" } : one) } }); await page.waitForTimeout(200);
+    assert.equal((await page.getByRole("main").innerText()).includes("as-7"), false);
   });
 
   await t.test("what is said about it goes to the lead, with which it is", async t => {

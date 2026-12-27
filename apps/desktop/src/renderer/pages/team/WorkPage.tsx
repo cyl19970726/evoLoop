@@ -14,7 +14,6 @@ import { useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
 import { Age, NothingYet } from "../ReadState";
-import { knownName } from "../task/side";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { Named, type Who } from "./Face";
@@ -24,6 +23,7 @@ import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
 import { useLeadKnows } from "./useLeadKnows";
+import { useSigners } from "./useSigners";
 import { asked as shownAtFirst, useFlow } from "./useFlow";
 import { useOfToday } from "./useOfToday";
 
@@ -138,7 +138,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   useEffect(() => everyMinute(setClock), []);
   const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const leadKnows = useLeadKnows(stops, lead);
+  const leadKnows = useLeadKnows(stops, lead, members), { signs, nameOf } = useSigners(members);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
@@ -155,8 +155,10 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
     if (id === actorId) return you;
     const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
     if (of.length === 1) return agent(of[0]!);
-    if (!of.length && called) return agent(called);
-    const name = heard ?? (of.length ? null : knownName(id, actorId, members)) ?? null;
+    const signed = !of.length && members.find(each => each.id === signs.get(id)) || called;
+    if (!of.length && signed) return agent(signed);
+    // Where the map has no name for somebody it gives what they sign with, which is none.
+    const name = (heard === id ? null : heard) ?? (of.length ? null : nameOf(id)) ?? null;
     return { id, name, it: "对方" };
   };
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);
@@ -174,7 +176,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   };
   /** What is being done about one that waits too long, or when it is looked at again. Of one that stands still the rest is said beside the list. */
   const seenOf = (item: Item, long: boolean): string | null => {
-    if (item.again) return zone && [knownName(item.again.by, actorId, members), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
+    if (item.again) return zone && [nameOf(item.again.by), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
     if (!item.taskId || !long || item.yours) return null;
     const read = follows.get(item.taskId);
     if (!read?.data) return item.stop ? null : "没读";

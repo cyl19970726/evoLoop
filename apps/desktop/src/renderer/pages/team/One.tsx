@@ -29,6 +29,7 @@ import { followWords, longWords, sentBack } from "./handed";
 import { StopWords } from "./StopWords";
 import { Tell } from "./Tell";
 import { beganAt, byHand, checksOf, marksOf, saidOf, type Known, type Look } from "./timeline";
+import { useSigners } from "./useSigners";
 import { Words } from "./Words";
 
 const Part = ({ name, beside, children }: { name: string; beside?: ReactNode; children: ReactNode }) => (
@@ -143,9 +144,10 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
     if (!session || plain && plain.it !== "对方") return plain;
     const seat = who(session); return seat && seat.it !== "对方" ? seat : plain;
   };
-  const began = detail && beganAt(detail, handoffs, assignment), follow = began ? followRead.data?.followUp : undefined, seen = began ? seenTo(follow, began) : null;
+  // What somebody wrote on it is told by what they sign with alone: that they were given the work under it as well says nothing of who wrote.
+  const { nameOf } = useSigners(members), began = detail && beganAt(detail, handoffs, assignment), follow = began ? followRead.data?.followUp : undefined, seen = began ? seenTo(follow, began) : null;
   const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, stops: stops.length, now: dayAt, who: whoever, me: actorId,
-    followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, whoever(seen.by)?.name ?? null, zone, now, followRead.freshness === "current"), ...seen.noted && { noted: true as const } } : null, clock: at => clockTime(at, zone) });
+    followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, nameOf(seen.by), zone, now, followRead.freshness === "current"), ...seen.noted && { noted: true as const } } : null, clock: at => clockTime(at, zone) });
   const said = detail && began ? saidOf(detail, handoffs, began) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
   const spent = item ? longWords(item, words, ms, day) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
   return (
@@ -174,7 +176,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
         )}
         {said.length > 0 && <Part name="他们说了什么">
           <ul className="flex flex-col gap-3.5">{said.map(({ key, by, at, words }) => {
-            const speaker = whoever(by);
+            const speaker = by === null ? null : whoever(by);
             return (
               <li key={key} className="flex gap-2.5">
                 {speaker?.name ? <Face id={speaker.id} name={speaker.name} /> : <span aria-hidden="true" className="size-[26px] flex-none" />}

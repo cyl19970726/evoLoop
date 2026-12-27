@@ -35,7 +35,8 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
   ];
   const day = { day: "2026-01-01", zone: "Asia/Shanghai", turns, owners: { [uuid(290)]: uuid(107), [uuid(291)]: null }, after: { task: 900, message: 900 }, whole: true };
   return { decisions: [{ kind: "decision_request", id: uuid(500), title: "退款几天到账", detail: "", proposedBy: "B 群助手", at: at("13:50"), taskId: null, options: ["1 天", "3 天"], version: 1, sessionId: of(3) }],
-    resources: { "resource:team": read({ members }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
+    // What one signs with is a word of its own in the team file: neither the Role nor the Session.
+    resources: { "resource:team": read({ members }), "resource:teamFile": read({ sender: null, members: members.map(({ name, roleId, sessionId }, n) => ({ name, roleId, sessionId, actorId: `as-${n}` })), squads: [], lines: null, leadersHear: null }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
       "resource:health": read({ disk: { freeBytes: 9.97 * 1024 ** 3, minimumBytes: 10 * 1024 ** 3 }, backup: { state: "ok", lastGoodAt: at("5:30") } }),
       "resource:goalMap": read({ asOf: at("14:41"), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
         tasks: [stands(401, "成员计数修复", "used"), stands(406, "登录页修复", "waiting_other", { waitingOn: "独立体验" }), stands(407, "设置页加搜索", "doing")] }),
@@ -45,7 +46,7 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
         { provider: "codex", model: "gpt-5.6", results: [tried("edit-code", "has", -8), tried("see-images", "unsure", -8)] },
         { provider: "claude", model: "claude-opus-5-6", results: [tried("ask-in-turn", "has", 0)] }] }),
       [`resource:roleStanding:${uuid(105)}`]: read({ provider: "codex", model: "gpt-5.6", lacks: [{ capability: "open-pages", until: null }] }),
-      [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
+      [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("15:00"), publication: null, actorId: "as-0", updatedAt: at("12:41") } }),
       [`resource:taskTold:${uuid(408)}`]: read({ told: [{ sessionId: of(0), at: at("12:36") }] }),
       [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", version: 3, causeId: uuid(600), causeState: "failed", resumeMessageId: null, blockedSince: at("12:36"), failureCategory: "connection_lost" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: true } }) } };
 }
@@ -63,7 +64,7 @@ export function itsWork(): ReturnType<typeof aDay> {
     work(415, "发货单换格式", "真用过", "use", "10:00", { by: "小林", dueAt: at("18:00", 3) }),
   ];
   return { ...day, resources: { ...day.resources, "resource:openWork": { ...read({ tasks, more: false }), readAt: at("14:41") }, "resource:closings": read({ day: "2026-01-01", zone: "Asia/Shanghai", tasks: [], came: 15, more: false }),
-    [`resource:taskFollowUp:${uuid(410)}`]: read({ followUp: { actionTaken: "叫过一次，试完登录页就接。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("13:20") } }),
+    [`resource:taskFollowUp:${uuid(410)}`]: read({ followUp: { actionTaken: "叫过一次，试完登录页就接。", nextCheckAt: null, publication: null, actorId: "as-0", updatedAt: at("13:20") } }),
     "resource:goalMap": { ...map, data: { ...map.data, tasks: [...map.data.tasks, stands(405, "退款几天到账，怎么答", "waiting_you", { since: at("13:50"), forYou: true }), stands(403, "登录页移动端修复", "waiting_other", { waitingOn: "独立体验" })] } } } };
 }
 /** And all there is of the one that waits longest, for the column beside the list (board 56). */
