@@ -1770,15 +1770,20 @@ test("files: in a column too narrow for them in a line, no control of a picture 
   // The row of small pictures is a piece of its own and comes after the large one: nothing below waits for it by itself.
   const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
   await strip.waitFor();
-  // The narrowest the panel gets beside the chat.
-  await page.setViewportSize({ width: 420 + 331, height: 700 });
-  const column = (await shown.boundingBox())!;
-  assert.ok(column.width < 140, `the column is narrow: ${column.width}`);
-  for (const control of [...await shown.getByRole("button").all(), ...await strip.getByRole("button").all()]) {
-    if (!await control.isVisible()) continue;
-    const at = (await control.boundingBox())!, name = await control.getAttribute("aria-label");
-    assert.ok(at.x >= column.x - 0.5 && at.x + at.width <= column.x + column.width + 0.5, `${name} at ${at.x}+${at.width}, column ${column.x}+${column.width}`);
+  // A side too narrow for the list and a file shows one of the two, so the column is the whole side: 331 and 192 are the narrowest it gets beside the
+  // chat in the windows the client is used in, and 130 is narrower than any.
+  let column = (await shown.boundingBox())!;
+  for (const side of [331, 192, 130]) {
+    await page.setViewportSize({ width: 420 + side, height: 700 });
+    column = (await shown.boundingBox())!;
+    assert.ok(column.width <= side + 0.5, `the column is as wide as the side ${side}: ${column.width}`);
+    for (const control of [...await shown.getByRole("button").all(), ...await strip.getByRole("button").all()]) {
+      if (!await control.isVisible()) continue;
+      const at = (await control.boundingBox())!, name = await control.getAttribute("aria-label");
+      assert.ok(at.x >= column.x - 0.5 && at.x + at.width <= column.x + column.width + 0.5, `at ${side}: ${name} at ${at.x}+${at.width}, column ${column.x}+${column.width}`);
+    }
   }
+  assert.ok(column.width < 140, `the column is narrow: ${column.width}`);
   // The arrows stay; the small pictures, which would be cut, are put away.
   assert.equal(await strip.getByRole("button", { name: "下一张" }).isVisible(), true);
   assert.equal(await strip.getByRole("button", { name: "tall.png" }).isVisible(), false);

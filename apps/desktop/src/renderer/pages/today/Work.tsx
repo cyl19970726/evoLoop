@@ -6,6 +6,7 @@ import type { TeamMember } from "../../../shared/team";
 import { maybeStuck, stateNow } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
 import type { GoalMap } from "../../../shared/goal-map";
+import { colourOf, placeOf } from "../goals/look";
 import { standingOf } from "../task/model";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
@@ -41,13 +42,18 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
     <ul className={box}>
       {tasks.map(task => {
         const detail = details.get(task.id), member = task.owner ? memberOfRole(task.owner) : undefined;
-        const facts = detail ? taskFacts(detail, standingOf(map, detail)) : null;
+        // What the goal map says of it, unless the record read of the Task is newer than the map.
+        const standing = detail ? standingOf(map, detail) : map?.tasks.find(each => each.id === task.id) ?? null;
+        const facts = detail ? taskFacts(detail, standing) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
         // Where it stands is the goal map's word; nobody is doing it while its agent is stopped.
         // One that goes in circles gets nowhere only with what is still its own to do.
         const stuck = !!member && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
-        const status = stoppedRole(task.owner) ? { words: "停住了", dot: "bg-destructive" } : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
+        // Sent back, or left with nobody making it: it is said of the Task as 目标与任务 and its own page say it. That who does it stands is said of them.
+        const left = standing && (standing.place === "rework" || standing.again) ? standing : null;
+        const status = stoppedRole(task.owner) ? left ? { words: placeOf(left), dot: placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
+          : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
           : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) } : null;
         return (
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className="border-t border-border first:border-t-0">

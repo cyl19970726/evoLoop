@@ -16,7 +16,7 @@ import { OpenFile } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
-import { Scene } from "../scene/Scene";
+import { besideScene, Scene } from "../scene/Scene";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
@@ -100,8 +100,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   // One's own session begins with words: it never asks for the first ones.
   const opening = <div className="flex flex-1 flex-col justify-end px-7 pb-3">{first && <Bubble><Said text={first.text} /></Bubble>}</div>;
   return (
-    <div className="appear flex min-h-0 flex-1">
-      <div className={`flex min-h-0 min-w-0 flex-col ${!right.open ? "flex-1" : right.wide ? "w-[320px] flex-none" : "w-2/5 min-w-[320px] flex-none"}`}>
+    <div className="appear @container relative flex min-h-0 flex-1">
+      <div className={`flex min-h-0 min-w-0 flex-col ${besideScene(right.open, right.wide)}`}>
         {coming ? <>
           {head}
           {opening}
