@@ -379,21 +379,21 @@ test("not checked yet is not found wrong: put back and begun again, nobody says 
   toMorning(2); assert.deepEqual(names(await told()), ["night"]); pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
   pass(DAY); const [asked] = await told();
   assert.equal(asked!.to, "user"); assert.doesNotMatch(asked!.text, /没装对/);
-  assert.match(asked!.text, /说装上过，后来退回重派了，到现在还没重新交。/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"], "it was said to be in place, so it is not just dropped");
+  assert.match(asked!.text, /说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"], "it was said to be in place, so it is not just dropped");
   await cancel(taskId); await round();
 });
 
 test("said to be in place and put back, and given to nobody since: it may stand there, so it is not said to be not in place yet", async () => {
   const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await reopen(taskId, "换个人核"); await round();
   toMorning(2); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /说装上过，后来退回了，到现在还没重新交。/); assert.doesNotMatch(asked!.text, /还没装/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /说装上过，后来退回了，到现在没人说装好了没有。东西可能还装在那里。/); assert.doesNotMatch(asked!.text, /还没装/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
   await cancel(taskId); await round();
 });
 
 test("the text is changed after it was said to be in place: nobody put it back, and that is not said", async () => {
   const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await update(taskId, text({ change: "交接先写已经问过什么，一行一件。" })); await round();
   toMorning(2); await told(); pass(DAY); await told(); pass(DAY); const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /说装上过，后来又动过，到现在还没重新交。/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
   await cancel(taskId); await round();
 });
 

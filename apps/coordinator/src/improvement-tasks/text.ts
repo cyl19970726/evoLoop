@@ -56,11 +56,12 @@ const shown = (line: string, instead: string): string => briefAbout("", "", [lin
 /** The page shows the brief first and the whole question under it. */
 const ask = (asks: string, title: string, options: string[], facts: string[], question: string): Question => ({ subject: cut(`${asks}：${title}`, 240), question: cut(question, 4000), readerBrief: briefAbout(asks, title, facts), options });
 
+const MAY_STAND = "东西可能还装在那里";
 const late = (chase: ImprovementChase) => chase.stage !== "install" ? chase.stage : chase.handedIn ? "check" as const : chase.turnedDown ? "again" as const : chase.installedOnce ? "once" as const : "install" as const;
 /** What was given to nobody, or not begun: it holds no place, and unless it was in place before it is certainly not now. Anything else may be done and only not said. */
 const notBegun = (chase: ImprovementChase): boolean => chase.nobody === "not_given_out" || chase.nobody === "not_started";
 const happened = (chase: ImprovementChase, now: string): string => ({ install: () => `说好 ${dayOf(chase.installBy!, now)} 装上，`, again: () => `说好 ${dayOf(chase.installBy!, now)} 装上，核过说没装对，`,
-  once: () => `${dayOf(chase.installedOnce!.at, now)} 说装上过，后来${!chase.installedOnce!.putBack ? "又动过" : chase.nobody === "not_given_out" ? "退回了" : "退回重派了"}，`, check: () => `${dayOf(chase.handedInAt!, now)} 说装上了，`,
+  once: () => `${dayOf(chase.installedOnce!.at, now)} 说装上过，后来${!chase.installedOnce!.putBack ? "又改动过" : chase.nobody === "not_given_out" ? "退回了" : "退回重做"}，`, check: () => `${dayOf(chase.handedInAt!, now)} 说装上了，`,
   look: () => `约好 ${dayOf(chase.look!.plan.dueAt, now)} 看有没有变好，`, undo: () => "试下来不好，说了要撤，到现在还没办完" })[late(chase)]();
 /** Whether the Leader hears the answer now. */
 const heard = (leader: Leader, you = ""): string => leader?.ready ? "统筹去办。" : leader ? `统筹现在没开，${you}等它开了再告诉它。` : `系统叫不到统筹，${you}要自己去告诉它。`;
@@ -72,7 +73,7 @@ export function userQuestion(chase: ImprovementChase, reached: { first: boolean;
   const told = chase.nobody ? `${{ not_given_out: "还没有交给谁去做。", not_started: "交给人了，还没有开工。", no_holder: "看不出现在在谁手上。", no_checker: "没写由谁核对。" }[chase.nobody]}${reached.leader ? "告诉过统筹，没动。" : "统筹叫不到。"}`
     : !reached.first ? `${who}叫不到${reached.same ? "" : reached.leader ? "，也告诉过统筹" : "，统筹也叫不到"}。`
     : reached.same ? `叫过${name}，没动。` : reached.leader ? `叫过${name}，也告诉过统筹，都没动。` : `叫过${name}，没动。统筹叫不到。`;
-  const facts = [`${happened(chase, now)}${{ install: notBegun(chase) ? "到现在还没装" : "到现在还没人说装好了", again: "到现在还没人说改好了", once: "到现在还没重新交", check: "还没有人去核对是不是真的", look: "到现在还没有结论", undo: "" }[at]}。`, told,
+  const facts = [`${happened(chase, now)}${{ install: notBegun(chase) ? "到现在还没装" : "到现在还没人说装好了", again: "到现在还没人说改好了", once: `到现在没人说装好了没有。${MAY_STAND}`, check: "还没有人去核对是不是真的", look: "到现在还没有结论", undo: "" }[at]}。`, told,
     `${leader?.ready ? "你选了，" : ""}${heard(leader, "你选了，")}不选，${stays(chase)}`];
   return ask({ install: "没装上", again: "没装上", once: "没装好", check: "没人核对", look: "没人看结果", undo: "没撤掉" }[at], chase.title, STUCK[at], facts,
     lines(...facts, at === "look" && "你自己看过了，也可以直接在桌面客户端里这件任务的页面上记“好用”或者“不好用”。"));
@@ -80,7 +81,7 @@ export function userQuestion(chase: ImprovementChase, reached: { first: boolean;
 /** It is the user who has to move. */
 export function userFirst(chase: ImprovementChase, leader: Leader, now: string): Question {
   const at = late(chase), then = "看完到桌面客户端里这件任务的页面上，记“好用”或者“不好用”。", last = `不想自己来，就在这里选一个，${heard(leader)}都不动，${stays(chase)}`;
-  const first = `${happened(chase, now)}${{ install: "还等着你说装好了", again: "还等着你说改好了", once: "还等着你说装好了", check: "约的是你核对", look: "约的是你看", undo: "，它在你手上" }[at]}。`;
+  const first = `${happened(chase, now)}${{ install: "还等着你说装好了", again: "还等着你说改好了", once: `还等着你说装好了没有。${MAY_STAND}`, check: "约的是你核对", look: "约的是你看", undo: "，它在你手上" }[at]}。`;
   const done = "装好了，就告诉统筹装在哪、什么时候装的，由统筹登记。", how = { install: done, again: done, once: done, undo: "把装的地方换回原样，再告诉统筹。", look: `去看这里：${sentence(cut(chase.look?.plan.where ?? "", 300))}${then}`,
     check: "到装的地方看一眼：是不是真装上了，和正文写的一不一样。再到桌面客户端里这件任务的页面上，逐处点“看到了”或者“不对”，再按下面的按钮交上去。" }[at];
   const brief = at === "look" ? `${shown(`去看这里：${sentence(cut(chase.look!.plan.where, 50))}`, "去哪里看，写在详情里。")}${then}` : how;
