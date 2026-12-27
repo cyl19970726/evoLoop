@@ -26,7 +26,7 @@ function Told({ tell, id, words, when, situation, why, children }: { tell: Tell;
   const { note, holding, press } = useWhenCurrent<{ how: "send" | "repeat" | "resend"; words: string }>(when, situation, ({ how, words }) => how === "repeat" ? say.repeat(words) : void (how === "resend" ? say.resend?.() : say.send(words)));
   return (
     <span ref={settles} className="flex flex-none items-center gap-2">
-      {say.trouble && <NotDone className="text-label">{say.trouble}</NotDone>}
+      {say.trouble && <NotDone className="text-label" unknown={say.unknown}>{say.trouble}</NotDone>}
       {holding && <Reading what="正在核对最新的" />}
       {note && <span role="status" className="text-label">{note}</span>}
       {say.state === "told" ? <><span role="status" className="flex items-center gap-1.5 text-label"><Check size={14} aria-hidden="true" className="text-(--role-green)" />跟{tell.to}说了</span>

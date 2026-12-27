@@ -445,7 +445,10 @@ test("a Task in a queue says what it waits for, not that it can be started", { s
     await toTask(page);
     const main = page.locator("main");
     await start(main).and(main.locator(":not([aria-disabled])")).waitFor({ timeout: 5_000 });
-    assert.deepEqual(await sent("chat.send"), []);
+    assert.equal(await main.getByRole("status", { name: "正在读" }).count(), 0, "it is not still reading");
+    await start(main).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 1);
   });
   for (const [name, entry, said, buttons] of cases) await t.test(name, async t => {
     const { page } = await open(t, dist, scene(todo, line(entry)));
@@ -455,7 +458,10 @@ test("a Task in a queue says what it waits for, not that it can be started", { s
       const word = main.getByRole("status").filter({ hasText: new RegExp(`^${said[0]}$`) });
       await word.waitFor({ timeout: 5_000 });
       assert.equal(await word.getAttribute("title"), said[1] ?? null);
-    } else await start(main).waitFor({ timeout: 5_000 });
+    } else {
+      await start(main).and(main.locator(":not([aria-disabled])")).waitFor({ timeout: 5_000 });
+      assert.equal(await main.getByRole("status", { name: "正在读" }).count(), 0, "it is not still reading");
+    }
     assert.equal(await start(main).count(), buttons);
   });
 });

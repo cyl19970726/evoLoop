@@ -98,14 +98,15 @@ export function useSay(key: string, target: ChatTarget | null) {
   const [kept, keep] = useKept(key), [taken, take] = useKept(takenFor(key));
   // Said before and asked to be said again: the record of it goes first, and these words go out once it has.
   const [anew, setAnew] = useState<{ key: string; words: string } | null>(null);
-  const [wrong, setWrong] = useState<{ key: string; words: string } | null>(null);
+  // `unknown`: no word on whether it went, which is not the same as that it did not.
+  const [wrong, setWrong] = useState<{ key: string; words: string; unknown?: true } | null>(null);
   // The answer was lost, and the client can send the very same operation once more.
   const [again, setAgain] = useState<string | null>(null);
   useStanding(kept && !going.has(kept.operationId) ? kept.operationId : null, "chat", standing => {
     setAgain(standing.state === "pending" && standing.again ? kept!.operationId : null);
     const fate = heard(key, kept, standing, keep, take);
     if (fate === "refused" && standing.state === "refused") setWrong({ key, words: refusalWords(standing.error) });
-    else if (fate === "unsure") setWrong({ key, words: "发出去没有不清楚，到对话里看一眼" });
+    else if (fate === "unsure") setWrong({ key, words: "发出去没有不清楚，到对话里看一眼", unknown: true });
   });
   const send = useCallback(async (words: string) => {
     if (!target) return;
@@ -129,7 +130,7 @@ export function useSay(key: string, target: ChatTarget | null) {
     if (answer.ok) keep({ operationId: kept.operationId, said: [kept.said[0]!, "handed"] });
     else setWrong({ key, words: refusalWords(answer.error) });
   };
-  return { state, trouble: wrong?.key === key ? wrong.words : null, send, resend, repeat: repeat };
+  return { state, trouble: wrong?.key === key ? wrong.words : null, unknown: wrong?.key === key && wrong.unknown, send, resend, repeat: repeat };
 }
 
 /** Operations being taken back from the chat: nothing that hears of them is to believe it meanwhile, for gone from the outbox reads as got there. */

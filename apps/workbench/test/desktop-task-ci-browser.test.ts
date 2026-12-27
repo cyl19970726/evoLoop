@@ -674,6 +674,8 @@ test("the Task page: what only the person can do is said there, only on what is 
       await held.waitFor({ timeout: 5_000 });
       await push(page, key, { ...read(before), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
       await dimmed(main, "让统筹开工", "没读到最新的任务，先不能开工");
+      // What was held is said to have gone nowhere.
+      await main.getByText("没发出去", { exact: true }).waitFor({ timeout: 5_000 });
       await push(page, key, read(before));
       await start.waitFor({ timeout: 5_000 });
     }
@@ -749,6 +751,18 @@ test("the Task page: what only the person can do is said there, only on what is 
     await toTask(other.page);
     await other.page.locator("main").getByText("请项目所有者在网页工作台关").waitFor({ timeout: 5_000 });
     assert.equal(await other.page.locator("main").getByRole("button", { name: "关掉这件任务" }).count(), 0);
+  });
+
+  await t.test("words that may or may not have gone are not marked as not sent", async t => {
+    const { page } = await open(t, dist, scene(detail()));
+    await toTask(page);
+    const main = page.locator("main");
+    await page.evaluate(() => { (window as any).standing = { state: "unknown" }; });
+    await main.getByRole("button", { name: "让统筹开工" }).click();
+    const said = main.getByRole("alert").filter({ hasText: "发出去没有不清楚" });
+    await said.waitFor({ timeout: 8_000 });
+    assert.equal(await said.locator("svg.text-warning").count(), 1, "the warning triangle, not the cross");
+    assert.equal(await said.locator("svg.text-destructive").count(), 0);
   });
 
   await t.test("setting work going that was not confirmed can be sent again as the same operation, and stays said after opening again", async t => {
