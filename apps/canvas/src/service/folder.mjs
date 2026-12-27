@@ -219,14 +219,15 @@ export class Folder {
   /**
    * Files with the text they were made from. One that has changed since is put together when the two changes touch different places; one where they do
    * not is not written and is named in `clash`, one that cannot be a board in `refused`, one that can only be written when the list can be read again in `held`, with the hash of what stands there. The others are written all the same.
-   * @param {{ files?: Array<{ path: string, text: string | null, base: string | null, from?: string }>, index?: { value: any, base: string, gone?: string[] } }} given
+   * `unseen`: taken away without having seen what stands there; a version of that is kept.
+   * @param {{ files?: Array<{ path: string, text: string | null, base: string | null, from?: string, unseen?: boolean }>, index?: { value: any, base: string, gone?: string[] } }} given
    */
   save(given) {
     return this.alone(async () => {
       await this.hand.guard();
       const clash = /** @type {string[]} */ ([]), refused = /** @type {Record<string, string>} */ ({}), held = /** @type {Record<string, string | null>} */ ({}), hashes = /** @type {Record<string, string | null>} */ ({}), texts = /** @type {Record<string, string>} */ ({});
       const wasIndex = await readText(join(this.root, INDEX)), places = parsed(wasIndex, {})?.boards ?? {};
-      for (const { path, text, base, from } of given.files ?? []) {
+      for (const { path, text, base, from, unseen } of given.files ?? []) {
         if (!isBoard(path) || !safePath(path)) { refused[path] = "这个文件名不行"; continue; }
         const other = this.another(path);
         if (other) { refused[path] = `那是另一张画布“${other}”的`; continue; }
@@ -245,13 +246,18 @@ export class Folder {
             await this.hand.guard(); continue;
           }
           const both = known() ? text : now !== null && text !== null && typeof from === "string" && hash(from) === base ? merge(from, text, now) : null, apart = both === null && !known();
+          if (unseen && text === null && now !== null && !apart) {
+            if ((await this.read()).broken) { held[path] = hash(now); break; }
+            await this.keepAs(`使用者拿掉${await this.hand.called(path)}的时候，别人刚写过，这是那份`, "使用者", { [path]: now });
+          }
           if (!apart && (both === now || await this.put(path, now, both, true))) {
             hashes[path] = both === null ? null : hash(both); if (both !== null && both !== text) texts[path] = both;
             await this.hand.wrote(path, now, both, places[path]); break;
           }
           // Somebody wrote it in this very moment: read again, and put together with that.
           if (!apart && tries < TRIES) continue;
-          // What gives way is kept: the page offers it back for a minute only.
+          // What gives way is kept: the page offers it back for a minute only. While that cannot be, it waits.
+          if (text !== null && now !== null && (await this.read()).broken) { held[path] = hash(now); break; }
           if (text !== null && now !== null) await this.keepAs(`${await this.hand.called(path)}同一处两边都改了，这是没留下的那份`, "使用者", { [path]: text });
           clash.push(path); break;
         }

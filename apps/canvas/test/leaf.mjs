@@ -12,17 +12,19 @@ const made = () => {
 Object.assign(globalThis, { window: globalThis, location: { origin: "" }, document: { createElement: made, body: made(), activeElement: null } });
 globalThis.fetch = async (path, given) => { const page = now; if (path === "/api/save") page.saves++; const answer = await real(new URL(String(path), page.url), given); if (path === "/api/save") await page.held; return answer; };
 // A word that stays at the bottom for minutes is not what a test waits for in the end.
-const later = globalThis.setTimeout;
-globalThis.setTimeout = /** @type {any} */ ((work, ms, ...more) => { const timer = later(work, ms, ...more); if (ms > 5000) timer.unref(); return timer; });
+const later = globalThis.setTimeout; let longest = 0;
+globalThis.setTimeout = /** @type {any} */ ((work, ms, ...more) => { longest = Math.max(longest, ms ?? 0); const timer = later(work, ms, ...more); if (ms > 5000) timer.unref(); return timer; });
 let n = 0;
-/** One page of this service. @param {string} url @param {{ deaf?: boolean }} [how] deaf: it hears nothing till `hears` is called */
-export async function leaf(url, { deaf = false } = {}) {
-  const page = now = /** @type {any} */ ({ url, saves: 0, held: null, news: [] }), store = await import(`../src/web/base/store.mjs?${n++}`); let end = new AbortController();
+/** One page of this service. @param {string} url @param {{ deaf?: boolean, own?: boolean }} [how] deaf: it hears nothing till `hears` is called; own: the store that the other parts of the page use, once in a program */
+export async function leaf(url, { deaf = false, own = false } = {}) {
+  const page = now = /** @type {any} */ ({ url, saves: 0, held: null, news: [] }), store = await import(`../src/web/base/store.mjs${own ? "" : `?${n++}`}`); let end = new AbortController();
     page.hears = async () => {
     end.abort(); end = new AbortController();
     const line = await real(new URL("/api/events", page.url), { signal: end.signal }), read = /** @type {any} */ (line.body).pipeThrough(new TextDecoderStream()); let left = "";
     void (async () => { for await (const piece of read) { const all = (left + piece).split("\n\n"); left = all.pop() ?? ""; for (const one of all) if (one.startsWith("event: files\n")) { page.news.push(JSON.parse(one.slice(one.indexOf("data: ") + 6))); store.take(page.news.at(-1)); } } })().catch(() => undefined);
   };
+  /** For how long the line that stays longest was to stay. */
+  page.stay = () => longest; longest = 0;
   page.close = () => end.abort();
   page.says = () => { const read = el => [el.textContent, ...el.children.flatMap(read)].filter(Boolean); return read(document.body); };
   page.lines = () => [...document.body.children].flatMap(box => [...box.children]);
