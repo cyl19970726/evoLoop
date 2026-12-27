@@ -63,6 +63,10 @@ test("what it waits for when it is another Task: that one, and whether it will e
   assert.deepEqual(on(dependency(), dependency({ taskId: "t8", title: "旧库", state: "cancelled" }))[3], { id: "t8", title: "旧库", over: "cancelled" }, "the one nobody will finish comes first");
   assert.deepEqual(on(dependency({ acceptanceSatisfied: true, state: "done" }))[1], "held");
   assert.equal(standsAt(row("blocked", { taskState: "todo", dependencies: [dependency()] })).step, "写清");
+  // Whose turn it is, is nobody's, or the lead's; who has it is told all the same, also where who sent it back is told in the place of that.
+  const has = (more: object) => { const at = standsAt(row("blocked", { dependencies: [dependency()], ...more })); return [at.by, at.from, at.has]; };
+  assert.deepEqual(has({}), [null, "s-dev", "s-dev"]); assert.deepEqual(has({ dependencies: [dependency({ state: "cancelled" })] }), [LEAD, "s-dev", "s-dev"]); assert.deepEqual(has({ sentBack: true, delivery: sentBack }), [null, "role-try", "s-dev"]);
+  assert.deepEqual(has({ dependencies: [], queueHold: "budget_exhausted" }).slice(2), ["s-dev"]); assert.equal(has({ assignment: null })[2], undefined, "nobody has it"); assert.equal(standsAt(row("running")).has, undefined, "it is theirs to go on with: that is said already");
   assert.deepEqual([standsAt(row("awaiting_prerequisite", { delivery: passed, waitingTask: { taskId: "t9", state: "in_progress" } }))].map(at => [at.step, at.waits, at.task]), [["上线", "task", { id: "t9", title: null, over: null }]]);
 });
 

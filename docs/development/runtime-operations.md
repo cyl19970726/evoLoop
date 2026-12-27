@@ -24,7 +24,7 @@
 | [加人规则与试行回看任务](#8-加人规则与试行回看任务) | `staffing` | 不拦、不建任务（未配置或 `enabled:false`） | 每次新建 Session 和每轮回看都重读；`pollIntervalMs` 只在启动时读 | [分工检查与加人规则](../architecture/contracts.md#分工检查与加人规则) |
 | [任务方法的结果回看](../product/tasks-and-documents.md#这一类事怎样越做越好) | `methodResultReviewers`（每个项目一项：`projectId`、`actorId`） | 空：任务关闭时不请任何人看 | 启动时读，改后重启 | [验收：声明、接力与关闭条件](../architecture/contracts.md#验收声明接力与关闭条件) |
 | [改进任务开工前的一道门](../architecture/contracts.md#改进任务开工前的一道门) | `improvementTasks`（每个项目一项：`projectId`；可选 `senderActorId`，写了才[催人、问使用者](../architecture/contracts.md#改进任务过了日子没动系统来催)；可选 `remindEveryMinutes`，整数，最小 5，默认 1440）。后两个键旧版本不认识，写了整份配置都不收：先装认识它们的版本再写，要退回旧版本，先把它们拿掉。`senderActorId` 不能是统筹或使用者，要有 `task`、`session` 权限，进得了统筹的会话。换掉或拿掉它，旧的那个身份先在身份文件里留 10 分钟，让它把问过的收回（收了几条，日志里有）；删早了、收走了 `task`、换过令牌的都收不回，要统筹或使用者自己撤，是谁发的看日志。换了身份，以前答过“可以改”还没派的不算了，答过“再等几天”的也会再问一遍。开之前先看两样：`projectOwners` 写了使用者是谁，不然归使用者点头的派不出去；团队文件里认得出统筹（岗位模板是 `lead`，或收 Leader 通知），不然全归使用者 | 空：不拦、不催 | 派活、开工时重读，只在碰到这一类任务时读；催的那一轮每 5 分钟读一次。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改进任务](../architecture/contracts.md#改进任务开工前的一道门) |
-| [改前改后的数](../architecture/contracts.md#改前改后的数) | `numbers`（每个项目一项：`projectId`；可选 `readerActorIds`，使用者和统筹以外谁能问，最多 20 个，几个群共用的身份写了也不行；群会话要认得出签名的身份，见 `runtime.materialCli`） | 空：谁问都像问一个不存在的地址 | 每次问的时候重读。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改前改后的数](../architecture/contracts.md#改前改后的数) |
+| [改前改后的数](../architecture/contracts.md#改前改后的数) | `numbers`（每个项目一项：`projectId`；可选 `readerActorIds`，使用者和统筹以外谁能问，最多 20 个，几个群共用的身份写了也不行，`/health` 会写 `partly`；群会话要认得出签名的身份，见 `runtime.materialCli`） | 空：谁问都像问一个不存在的地址 | 每次问的时候重读。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改前改后的数](../architecture/contracts.md#改前改后的数) |
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
 
@@ -407,6 +407,8 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 - 换了型号、引擎还是不认识，旧的结束，另发一条。会话开始关了，也结束。
 - 两次评估之间来了又走的，不发。两次评估之间好过一阵、又不认识同一个型号的，算同一条。自己开的会话不报：客户端在它那一页和侧栏写着。
 
+**服务外面定时的活（迁移 230）。** 备份、清磁盘、叫醒席位的铃这些，写进清单的，该跑没跑、没跑成、看不到，各发一条（`outside_schedule`，键 `outside:<哪一样>:<看到的毫秒>`；看不到的按读它的地方合成一条，`run` 是 `unseen`，有哪几样在 `titles`），好了再发一条；清单自己没跟上、读不懂、有几样写错，各发一条 `outside_list`。什么算漏、什么时候关，见[会叫人](../architecture/outside-schedules.md#会叫人)。没配出口也照样记，只是不发。
+
 **不认识的种类不发。** 退回旧版以后，表里可能留着新版才有的种类。旧版不发它们，也不改它们，等新版装回来再收。迁移 217 以前的版本没有这条规矩：那时还没送出去的新种类，会被它发成“停摆”；开始那条送过、好了那条没送的，会被它发成“停摆已解除”。
 
 **不重复。** 每次事件是一行 `ops_alert`（提供方暂停按暂停编号 `hold:<id>`，后来补的那条是 `hold:<id>:login`，它只有开始消息，恢复看暂停自己那条；额度挡住的会话按 `quota-block:<会话>:<失败的消息或 Run>:<门关上的时刻>`，一段一条，同一会话同时至多一条打开的，停摆按开始时刻 `stall:<时间>`），开始消息和恢复消息各记送达时间；服务重启、换一个协调器实例、重复评估都不会再发一遍。试满 12 次放弃的消息不再进每轮的发送批次，不会挤掉新的告警。
@@ -420,7 +422,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 或 `"outlet": { "kind": "command", "argv": ["/绝对路径/notify", "…"], "timeoutMs": 10000 }`。webhook 把告警作为 JSON `POST` 出去（只接受 http/https，不跟随重定向，不读取也不保存对方的回答）；command 不经 shell，告警 JSON 写到它的标准输入，环境只有 `PATH`（要别的环境变量请在脚本里自己设）。没有 `alerts` 或 `enabled` 为 false 就一条也不发。
 
-**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
+**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`／`outside_schedule`／`outside_list`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
 
 **结果通知找不到唯一统筹。** 从第二席实际就绪与通知泵启用或重启的较晚时点起算五分钟。泵按绑定和关闭事件还原连续并存时段，即使稍后才轮询到双席也按原时点计时。首次开启前，重启或重新取得写入权后重新计时。告警已开启且双席阻塞持续时，重启沿用原告警和投递回执。两轮之间恢复过单席时，从下一席实际就绪重新计时。确有待送结果时记录 `leader_session_ambiguous`，今天页和团队页从项目的 `runtime/leader-recipient-alert` 读取同一事件与完整会话编号。通知按现有需求身份绑定发送，同时由已配置的外部告警出口发送开始和解除消息。需求会话的投递独立于外部出口；排查送达时可按项目与告警键核对 `leader_recipient_alert_delivery` 的原消息、操作、投递时间和拒绝原因。
 
@@ -561,6 +563,7 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 - **导入通知没有正式命令。** 迁移导入的 Leader 通知只能由维护者直接标记，没有权限检查和操作回执（见[迁移之后先处理导入的通知](#迁移之后先处理导入的通知)）。
 - **即时输入的能力查询不核运行时。** 对 Claude 或非 alpha.6 的 Codex 也可能回答 `steer`，提交时才被拒绝或记为未知（见 [Session 运行时 §3](../architecture/session-runtime.md#3-即时输入执行中收到的消息怎样处理)）。
 - **托管压缩只在 alpha.6 可用。** 隔离测试只用替身，不验证有认证的模型压缩。
+- **统筹停住的时候，改进任务照样算告诉过它。** 话在它那里排着，过一个间隔就去问使用者。不另外处理：统筹停住那张卡，使用者早就看得到。
 - **上下文交接仍由维护者执行。** 服务会暂停普通通知并生成摘要，但不会自动创建新原生线程、迁移 Leader 目标或替使用者确认接手；这套操作尚未在正式实例做长期运行验收。
 
 ## Session 队伍调度程序

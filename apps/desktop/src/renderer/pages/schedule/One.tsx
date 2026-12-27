@@ -7,7 +7,7 @@ import { RotateCcw, X } from "lucide-react";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import type { Occurrence, ScheduleDefinition } from "@evoloop/contracts/scheduling";
 import { readTime, type Zone } from "../../../shared/day";
-import { misfireWords, nextAt, nextWords, outcomeWords, whenParts } from "../../../shared/schedules";
+import { misfireWords, nextAt, nextWords, outcomeWords, overdueLine, skipWords, whenParts } from "../../../shared/schedules";
 import type { TeamMember } from "../../../shared/team";
 import { ask, useLink, useResource, useSpace } from "../../data/hooks";
 import { Markdown } from "../agent/Markdown";
@@ -17,29 +17,37 @@ import { Tell } from "../team/Tell";
 import type { Who } from "./Table";
 
 const shownRecords = 6;
-const Part = ({ name, note, children }: { name: string; note?: ReactNode; children: ReactNode }) => <section aria-label={name} className="flex flex-col gap-2"><h3 className="flex items-baseline justify-between gap-2 font-semibold text-text-secondary">{name}{note}</h3>{children}</section>;
+export const Part = ({ name, note, children }: { name: string; note?: ReactNode; children: ReactNode }) => <section aria-label={name} className="flex flex-col gap-2"><h3 className="flex items-baseline justify-between gap-2 font-semibold text-text-secondary">{name}{note}</h3>{children}</section>;
+
+/** The time that should have run and has no record: it heads the last times. */
+const Unrecorded = ({ line }: { line: string }) => <li className="px-3 py-2 text-destructive">{line}</li>;
+const list = "divide-y divide-border rounded-lg border border-border";
 
 /** The last records of a registered schedule, the latest first. `trigger`: the latest one the list knows of; nothing else says there is a new record. */
-function Records({ id, trigger, zone, now, onOpenTask }: { id: string; trigger: string; zone: Zone; now: number; onOpenTask: (id: string) => void }) {
+function Records({ item, zone, now, onOpenTask }: { item: RoutineHealthItem; zone: Zone; now: number; onOpenTask: (id: string) => void }) {
+  const id = item.id, trigger = item.lastTrigger?.observedAtUtc ?? "";
   const read = useResource("occurrences", id), tasks = useResource("tasks").data?.items, { id: spaceId } = useSpace(), link = useLink().state;
   useEffect(() => { if (link === "online") void ask("resource.refresh", { spaceId, ref: { name: "occurrences", id } }); }, [spaceId, id, trigger, link]);
   const states = new Map((tasks ?? []).map(task => [task.id, task.state]));
   // Past a thousand the service refuses: what was read before that is no longer the last of them.
-  if (read.error?.code === "RESULT_TOO_LARGE") return <Part name="最近做成了什么"><p className="text-text-secondary">记录太多，这里读不出来。</p></Part>;
-  if (!read.data) return read.error ? <Part name="最近做成了什么"><p className="text-text-secondary">没读到，过一会儿会自己再试。</p></Part> : null;
-  const last: Occurrence[] = read.data.slice(-shownRecords).reverse();
-  if (!last.length) return null;
+  const refused = read.error?.code === "RESULT_TOO_LARGE";
+  const last: Occurrence[] = refused ? [] : read.data?.slice(-shownRecords).reverse() ?? [];
+  const unread = refused ? "记录太多，这里读不出来。" : !read.data && read.error ? "没读到，过一会儿会自己再试。" : null;
+  const overdue = overdueLine(item, zone, now, read.data ?? []);
+  if (!overdue && !unread && !last.length) return null;
   return (
-    <Part name="最近做成了什么" note={<Age read={read} />}>
-      <ul className="divide-y divide-border rounded-lg border border-border">
+    <Part name="最近几次" note={read.data && !refused ? <Age read={read} /> : undefined}>
+      {(overdue || last.length > 0) && <ul className={list}>
+        {overdue && <Unrecorded line={overdue} />}
         {last.map(record => {
-          const words = outcomeWords(record.state, record.taskId ? states.get(record.taskId) : undefined);
-          const inside = <><span className="w-28 flex-none text-label text-muted-foreground">{readTime(record.plannedAtUtc, zone, now)}</span><span className={`min-w-0 flex-1 ${record.state === "skipped" ? "text-warning" : ""}`}>{words}</span></>;
+          const words = outcomeWords(record.state, record.taskId ? states.get(record.taskId) : undefined), why = record.state === "skipped" ? skipWords(record.reason) : null;
+          const inside = <><span className="w-28 flex-none text-label text-muted-foreground">{readTime(record.plannedAtUtc, zone, now)}</span><span className={`flex min-w-0 flex-1 flex-col ${record.state === "skipped" ? "text-warning" : ""}`}>{words}{why && <span className="text-label text-text-secondary">{why}</span>}</span></>;
           return <li key={record.plannedAtUtc} className="flex">{record.taskId
             ? <button type="button" onClick={() => onOpenTask(record.taskId!)} className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left hover:bg-selected">{inside}<span aria-hidden="true" className="text-muted-foreground">›</span></button>
             : <span className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2">{inside}</span>}</li>;
         })}
-      </ul>
+      </ul>}
+      {unread && <p className="text-text-secondary">{unread}</p>}
     </Part>
   );
 }
@@ -49,7 +57,7 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
   const next = item.state === "active" ? nextWords(nextAt(item, now), zone, now) : "";
   // 每天 02:00 is shown with the time large and 每天 beside it (board 47).
   const { often, main } = whenParts(item, zone, now);
-  const missed = definition && misfireWords(definition.revision.misfire), task = item.kind === "timed_series" ? item.lastTrigger?.task : null;
+  const missed = definition && misfireWords(definition.revision.misfire), task = item.kind === "timed_series" ? item.lastTrigger?.task : null, overdue = item.kind === "timed_series" ? overdueLine(item, zone, now) : null;
   return (
     <>
       <header className="flex flex-none items-center gap-3 px-5 pb-1 pt-4">
@@ -71,7 +79,8 @@ export function One({ item, definition, who, lead, zone, now, onShut, onOpenAgen
           </div>
         </Part>
         {definition && <Part name="每次做什么"><div className="rounded-lg border border-border px-4 py-3"><Markdown source={definition.revision.template.content} /></div></Part>}
-        {item.kind === "schedule" && <Records id={item.id} trigger={item.lastTrigger?.observedAtUtc ?? ""} zone={zone} now={now} onOpenTask={onOpenTask} />}
+        {item.kind === "schedule" && <Records item={item} zone={zone} now={now} onOpenTask={onOpenTask} />}
+        {overdue && <Part name="最近几次"><ul className={list}><Unrecorded line={overdue} /></ul></Part>}
         {task && <Part name="最近一次">
           <button type="button" onClick={() => onOpenTask(task.taskId)} className="flex items-center gap-3 rounded-lg border border-border px-3 py-2 text-left hover:bg-selected">
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{task.title}</span><span className="flex-none text-label text-muted-foreground">{outcomeWords("created", task.state)}</span><span aria-hidden="true" className="text-muted-foreground">›</span>

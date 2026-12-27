@@ -372,7 +372,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
-      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, now: this.deps.clock.now(), settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -1698,7 +1698,7 @@ export class WorkflowService {
   /** What the service has to do by itself for the project's 改进任务; null: the project has not turned that on, or names nobody to write as. */
   async improvementWatch(projectId: string): Promise<import("./improvement-watch.js").ImprovementWatch | null> {
     const settings = await this.deps.improvementTasks?.(projectId) ?? null;
-    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text))) : null;
+    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text), this.deps.clock.now())) : null;
   }
   private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     const observedAt = this.deps.clock.now(), limit = 500;

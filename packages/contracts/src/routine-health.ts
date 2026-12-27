@@ -97,14 +97,18 @@ export interface OutsideRoutine {
   /** The last time it went well, where it writes that itself. */
   lastGoodAtUtc: string | null;
   /**
-   * Since when nothing came of it: the first time that was due after it was last seen, seven days back at most. With `failed` only where its program ended
+   * Since when nothing came of it: the first time that was due after it was last seen; of `daily` seven days back at most. With `failed` only where its program ended
    * badly after it wrote that it went well: it broke down before it wrote anything, or did not run at all, and the timers do not say which.
    */
   missedSinceUtc: string | null;
   /** What the system's timers say of its program; null when nobody asked them or they did not answer. */
   program: { running: boolean; lastExit: "good" | "bad" | null } | null;
   nextAtUtc: string | null;
-  /** The times it was due in the last seven days, as far as they can be told, oldest first. Only for `daily`. */
+  /**
+   * How it went before, oldest first, as far as it can be told: what can still be read, and what the service wrote down since it began to look. Of `daily` the
+   * times of the last seven days; of the others the last seven that were written down, `expectedAtUtc` being when it ran or should have. One that comes round
+   * more often than hourly, or is always there, is written down only when it changed.
+   */
   slots: OutsideSlot[];
 }
 export interface OutsideRoutines {
@@ -115,6 +119,22 @@ export interface OutsideRoutines {
   /** Times that were called in the last day and are not on the list. */
   notListed: string[];
   items: OutsideRoutine[];
+}
+
+/**
+ * What matters most of the outside (`critical` in the list) and is still not in order an hour after the service found it: shown to the person the project
+ * belongs to, whoever else was told.
+ */
+export interface OutsideTrouble {
+  id: string; title: string; keeper: string;
+  /** `unseen`: nobody can see whether it runs; never to be said as a miss. */
+  what: "missed" | "failed" | "unseen";
+  /** The time it was due, of what is wrong now; of one that is always there, since when it is gone. Null with `unseen`, and while that cannot be said yet. */
+  dueAtUtc: string | null;
+  /** When it was first found not to be in order, and not seen to go well since: what was wrong then may be another thing than now, so this may be before `dueAtUtc`. */
+  foundAtUtc: string;
+  /** When the alert of it got through to the on-call. Null: it did not, or no alert is configured, so nobody was told. */
+  toldAtUtc: string | null;
 }
 
 /** What the store reads for one schedule: its last trigger record with the Task it made, and the skips at the tail. */

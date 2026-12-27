@@ -958,6 +958,20 @@ test("work events and updates keep their requested long-poll wait open", async (
   } finally { fetch.mock.restore(); }
 });
 
+test("work squads asks for one day and prints it as it came", async () => {
+  const project = "00000000-0000-4000-8000-000000000001", answer = { day: "2026-12-26", squads: [] }, urls: string[] = [];
+  const fetch = mock.method(globalThis, "fetch", async (url: string | URL | Request) => { urls.push(String(url).replace(/^https?:\/\/[^/]+/, "")); return new Response(JSON.stringify(answer), { status: 200 }); });
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: project };
+  try {
+    const read = await run(["work", "squads", "--day", "2026-12-26"], env);
+    assert.equal(read.code, 0, read.stderr);
+    assert.deepEqual(JSON.parse(read.stdout), answer);
+    assert.deepEqual(urls, [`/api/projects/${project}/squads/day?day=2026-12-26`]);
+    for (const wrong of [["work", "squads"], ["work", "squads", "--day", "2026-12-26", "--limit", "5"], ["work", "board", "--day", "2026-12-26"]]) assert.equal((await run(wrong, env)).code, 2, wrong.join(" "));
+    assert.equal(urls.length, 1);
+  } finally { fetch.mock.restore(); }
+});
+
 test("numbers asks one question over two stretches of time and prints the answer as it came", async () => {
   const project = "00000000-0000-4000-8000-000000000001", answer = { state: "answered", words: ["还没碰上"] };
   const urls: URL[] = [];

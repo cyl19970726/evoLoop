@@ -7,14 +7,14 @@ import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionExecutionProfile, SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
-import type { TeamRevision } from "@evoloop/contracts/team";
-import { firstLine, teamFileOf } from "../shared/heard";
+import { firstLine } from "../shared/heard";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam, teamRule } from "./team";
+import { readTeamFile } from "./team-file";
 import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
-import { readClosings, readOpenWork, readZone } from "./today";
+import { openWorkRule, readClosings, readOpenWork, readZone } from "./today";
 import { readHealth } from "./health";
 import { readShelf } from "./docs";
 import { readTeamDay } from "./team-day";
@@ -166,10 +166,10 @@ export const sources: Record<ResourceName, Source> = {
   milestones: { read: inZone("/stages/milestones") },
   // A service from before it has no such path: `HTTP_404`.
   goalMap: { read: inZone("/goal-map") },
-  openWork: { read: readOpenWork },
+  openWork: { read: readOpenWork, version: () => openWorkRule },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
   teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole || !Array.isArray(body.said) },
-  teamFile: { read: async (api, projectId) => teamFileOf(await api.read<TeamRevision | null>(projectPath(projectId, "/team"))) },
+  teamFile: { read: readTeamFile },
   messageWords: { read: async (api, projectId, id) => ({ words: firstLine((await api.read<{ message: Pick<SessionMessageRecord, "content"> }>(projectPath(projectId, `/session-messages/${id}`))).message.content) }) },
   health: { read: api => readHealth(api) },
   me: { read: readMe },
@@ -225,7 +225,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     // A trial is asked for, begins and ends without a version of the role's own.
     case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "roleTrials", id }, { name: "roleStanding", id }, { name: "roleSkills" }, { name: "roleSettings" }, { name: "team" }, { name: "decisions" }, { name: "goalMap" })];
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
-    case "seat": return stale({ name: "seat", id }, { name: "team" });
+    case "seat": return stale({ name: "seat", id }, { name: "team" }, { name: "teamFile" });
     case "session": return [...session(id), ...stale({ name: "team" })];
     // When a Turn begins and when it ends: nothing else is heard of it.
     case "message": case "direct_input": case "run": return [...session(event.sessionId), ...stale({ name: "teamDay" })];

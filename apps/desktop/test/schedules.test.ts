@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
-import { dayTicks, everyWords, inDayOrder, misfireWords, nextAt, nextWords, outcomeWords, recentRuns, repeats, runsSaid, troubles, weekOf, whenParts, whenWords } from "../src/shared/schedules";
+import { dayTicks, everyWords, inDayOrder, misfireWords, nextAt, nextWords, outcomeWords, recentRuns, repeats, runsSaid, troubles, weekOf, whenParts, whenWords, routineRow, overdueLine, skipWords } from "../src/shared/schedules";
+import { clockTime } from "../src/shared/day";
+import { dotLook, squareLook } from "../src/renderer/pages/schedule/look";
 
 const zone = "Asia/Shanghai";
 const at = (text: string) => Date.parse(`${text}+08:00`);
@@ -25,7 +27,7 @@ test("when it runs is said in the project's zone, whatever zone it was registere
 
 test("today's times of a routine: what the last record says of one, the passed ones plain, the coming ones ahead", () => {
   const looks = (value: RoutineHealthItem) => dayTicks(value, zone, now);
-  assert.deepEqual(looks(item({ lastTrigger: trigger("2026-12-27T02:00:00", "created", "done") })), { band: false, ticks: [{ at: at("2026-12-27T02:00:00"), look: "done" }] });
+  assert.deepEqual(looks(item({ lastTrigger: trigger("2026-12-27T02:00:00", "created", "done") })), { band: false, ticks: [{ at: at("2026-12-27T02:00:00"), look: "done", said: "办完了" }] });
   assert.equal(looks(item({ lastTrigger: trigger("2026-12-27T02:00:00", "created", "in_progress") })).ticks[0]!.look, "doing", "a Task that was opened is not done yet");
   assert.equal(looks(item({ lastTrigger: trigger("2026-12-27T02:00:00", "skipped") })).ticks[0]!.look, "skipped");
   assert.equal(looks(item()).ticks[0]!.look, "past", "nothing on record: the time is only said to have passed");
@@ -89,7 +91,7 @@ test("a record says only what is known of its Task, and what becomes of a missed
 
 test("an occurrence that is only queued has opened no Task, and is not drawn as being done", () => {
   const queued = item({ lastTrigger: { plannedAtUtc: iso("2026-12-27T02:00:00"), observedAtUtc: iso("2026-12-27T02:00:00"), outcome: "queued", reason: "", task: null } });
-  assert.equal(dayTicks(queued, zone, now).ticks[0]!.look, "past");
+  assert.equal(dayTicks(queued, zone, now).ticks[0]!.look, "queued");
 });
 
 test("a next time that has come and is not yet recorded is not said to be a minute away", () => {
@@ -159,7 +161,7 @@ test("a Task a routine made is not listed a second time in the seven days as one
 test("a repeating timed Task whose time was changed is told the new one, and what already ran today stays where it ran", () => {
   const moved = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: trigger("2026-12-27T09:00:00", "created", "done"), nextAtUtc: iso("2026-12-27T15:00:00") });
   assert.equal(whenWords(moved, zone, now), "每天 15:00");
-  assert.deepEqual(dayTicks(moved, zone, now).ticks, [{ at: at("2026-12-27T09:00:00"), look: "done" }, { at: at("2026-12-27T15:00:00"), look: "ahead" }]);
+  assert.deepEqual(dayTicks(moved, zone, now).ticks, [{ at: at("2026-12-27T09:00:00"), look: "done", said: "办完了" }, { at: at("2026-12-27T15:00:00"), look: "ahead" }]);
 });
 
 test("the next of one that comes by the minute is counted on from what was read; a daily one is left as it was read", () => {
@@ -202,4 +204,82 @@ test("the last times a routine came round: what became of each, a late one told 
   const twice = recentRuns(withRecent([run("2026-12-26T02:00:00", "created", "done"), run("2026-12-27T02:00:00", "created", "done")]), zone);
   assert.equal(runsSaid(twice), "最近 2 次：办完了 2 次");
   assert.equal(runsSaid([]), "");
+});
+
+test("one that ran late is not drawn as one on time: the day's dot says what the square says", () => {
+  const late = { ...trigger("2026-12-27T02:00:00", "created", "done"), observedAtUtc: iso("2026-12-27T08:00:00") };
+  const row = routineRow(item({ lastTrigger: late, ...{ recent: [{ plannedAtUtc: late.plannedAtUtc, observedAtUtc: late.observedAtUtc, state: "created", task: { taskId: "t", state: "done" } }] } }), zone, now);
+  assert.equal(row.ticks[0]!.look, "late");
+  assert.equal(row.runs[0]!.ran, "late");
+  assert.match(dotLook(row.ticks[0]!.look, row.often), /bg-warning/);
+  assert.match(squareLook(row.runs[0]!.ran), /bg-warning/);
+  assert.equal(dayTicks(item({ lastTrigger: { ...late, observedAtUtc: null } }), zone, now).ticks[0]!.look, "done", "nothing says when it was opened: not called late");
+});
+
+test("a routine that comes round many times a day says so, a daily one does not", () => {
+  assert.equal(routineRow(every(180), zone, now).often, true);
+  assert.equal(routineRow(every(1440), zone, now).often, false);
+  assert.equal(routineRow(item(), zone, now).often, false);
+});
+
+const recorded = (planned: string, state: "created" | "queued" | "skipped", task?: string) => ({ plannedAtUtc: iso(planned), observedAtUtc: iso(planned), state, task: task ? { taskId: "t", state: task } : null });
+/** Once an hour, from midnight, as a service that lists the last records gives it. */
+const hourly = (recent: ReturnType<typeof recorded>[], more: Partial<RoutineHealthItem> = {}) => Object.assign(every(60, more), { recent });
+const drawn = (value: RoutineHealthItem, when = now) => dayTicks(value, zone, when).ticks.map(tick => `${clockTime(tick.at, zone)} ${tick.look}`);
+
+test("every record of today is drawn by that record: a later skip does not wipe what became of the one before", () => {
+  const value = hourly([recorded("2026-12-27T12:00:00", "created", "in_progress"), recorded("2026-12-27T13:00:00", "skipped")]);
+  assert.deepEqual(drawn(value).slice(0, 4), ["12:00 doing", "13:00 skipped", "14:00 unsure", "15:00 ahead"]);
+});
+
+test("a time with no record is not drawn as one that happened", () => {
+  const records = [recorded("2026-12-27T10:00:00", "created", "done")];
+  const overdue = hourly(records, { overdue: { expectedAtUtc: iso("2026-12-27T13:00:00") }, watermarkUtc: iso("2026-12-27T12:00:00") });
+  assert.deepEqual(drawn(overdue).slice(0, 6), ["10:00 done", "11:00 unsure", "12:00 unsure", "13:00 missed", "14:00 missed", "15:00 ahead"]);
+  // Just passed and not yet looked at by the service: it is waiting. Looked past, with nothing kept: not known.
+  assert.ok(drawn(hourly(records, { watermarkUtc: iso("2026-12-27T13:00:00") }), at("2026-12-27T14:20:00")).includes("14:00 waiting"));
+  assert.ok(drawn(hourly(records, { watermarkUtc: iso("2026-12-27T14:10:00") }), at("2026-12-27T14:20:00")).includes("14:00 unsure"));
+});
+
+test("fewer than seven records are all there are, so nothing is drawn before the first; with seven there may be earlier ones", () => {
+  assert.equal(drawn(hourly([recorded("2026-12-27T12:00:00", "created", "done")]))[0], "12:00 done");
+  assert.equal(drawn(hourly([], { watermarkUtc: iso("2026-12-27T14:40:00") }))[0], "15:00 ahead");
+  const seven = ["08", "09", "10", "11", "12", "13", "14"].map(hour => recorded(`2026-12-27T${hour}:00:00`, "created", "done"));
+  assert.equal(drawn(hourly(seven))[0], "00:00 unsure");
+});
+
+test("the head of the last times names the time that has no record, with or without any record", () => {
+  assert.equal(overdueLine(item({ overdue: { expectedAtUtc: iso("2026-12-25T09:00:00") } }), zone, now), "12月25日 09:00 该跑，没有记录");
+  assert.equal(overdueLine(item(), zone, now), null);
+  assert.equal(overdueLine(item({ overdue: { expectedAtUtc: iso("2026-12-25T09:00:00") } }), null, now), null);
+});
+
+test("why a time was skipped is said only where the record says it in words", () => {
+  assert.equal(skipWords("overlap skipped"), "当时上一次开的任务还没办完");
+  assert.equal(skipWords("每日例行任务合并：这一份按跳过记录"), "每日例行任务合并：这一份按跳过记录");
+  assert.equal(skipWords("scheduled"), null);
+  assert.equal(skipWords(""), null);
+});
+
+
+
+test("with no record at all, a time the scheduler has not looked at yet is still said", () => {
+  // Never triggered, and the watermark stands before 14:00: the service does not call it overdue for a while.
+  assert.ok(drawn(hourly([], { watermarkUtc: iso("2026-12-27T13:30:00") })).includes("14:00 unsure"));
+  assert.ok(!drawn(hourly([], { watermarkUtc: iso("2026-12-27T13:30:00") })).some(tick => tick.startsWith("13:00")), "looked at, and nothing before the first record");
+});
+
+test("the head line goes as soon as a record of that time or later has been read", () => {
+  const value = item({ overdue: { expectedAtUtc: iso("2026-12-27T09:00:00") } });
+  assert.equal(overdueLine(value, zone, now, [{ plannedAtUtc: iso("2026-12-26T09:00:00") }]), "09:00 该跑，没有记录");
+  assert.equal(overdueLine(value, zone, now, [{ plannedAtUtc: iso("2026-12-27T09:00:00") }]), null);
+  assert.equal(overdueLine(value, zone, now, [{ plannedAtUtc: iso("2026-12-27T10:00:00") }]), null);
+});
+
+test("a schedule with no time left, its authorization over, is not said to be due", () => {
+  const records = [recorded("2026-12-27T10:00:00", "created", "done")];
+  const over = hourly(records, { nextAtUtc: null, watermarkUtc: iso("2026-12-27T10:30:00") });
+  assert.deepEqual(drawn(over, at("2026-12-27T14:10:00")), ["10:00 done", "11:00 unsure", "12:00 unsure", "13:00 unsure", "14:00 unsure"]);
+  const overdue = hourly(records, { nextAtUtc: null, watermarkUtc: iso("2026-12-27T10:30:00"), overdue: { expectedAtUtc: iso("2026-12-27T11:00:00") } });
+  assert.deepEqual(drawn(overdue, at("2026-12-27T14:10:00")).slice(0, 3), ["10:00 done", "11:00 missed", "12:00 unsure"]);
 });

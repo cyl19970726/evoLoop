@@ -2,6 +2,7 @@ import { faultCode } from "./fault-log.js";
 import { closeConnectionsPromptly } from "./prompt-close.js";
 import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
+import type { OutsideTrouble } from "@evoloop/contracts/routine-health";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { registerProjectEventRoutes, type ProjectEventRouteDeps } from "./project-events/routes.js";
 import { registerSceneRoutes } from "./scene/routes.js";
@@ -79,6 +80,8 @@ import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerNumbersRoute, type NumbersRouteDeps } from "./numbers/routes.js";
+import { registerSquadDayRoute } from "./squad-day/routes.js";
+import type { SquadDayDeps } from "./squad-day/service.js";
 import { NOBODY_FINDS, registerGroupHarnessRoutes, type FindAccess, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
@@ -279,6 +282,8 @@ export async function buildServer(options: {
   leaderNotices?: LeaderNoticeReader;
   ownerSessionAttention?: (projectId: string, sessionIds?: readonly string[]) => Promise<SessionStallAttention[]>;
   isSessionAttentionOwner?: (projectId: string, actorId: string) => Promise<boolean>;
+  /** What runs outside the service, matters most and has been wrong for an hour (docs/architecture/outside-schedules.md). */
+  outsideTroubles?: (projectId: string) => Promise<OutsideTrouble[] | undefined>;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
   decisionsForMe?: (projectId: string, principal: Principal, canDecide: boolean) => Promise<DecisionsForMe>;
   /** One decision request and what became of its answer (who was told, when, when the Session started the Turn that handles it). Null: not there, or not for this caller. */
@@ -302,6 +307,8 @@ export async function buildServer(options: {
   groupHarnessPool?: Pool;
   /** How often something happened before a change and after it (numbers/). */
   numbers?: NumbersRouteDeps;
+  /** What one day was in each squad (squad-day/). */
+  squadDay?: Omit<SquadDayDeps, "timeZone">;
   /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
   groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
@@ -677,7 +684,10 @@ export async function buildServer(options: {
     // A list carries no ID for the gate to exchange: questions of a Session somebody else opened are left out here.
     const others = new Set(asked.length ? await ownSessions?.hidden(p.projectId, asked.map(item => item.sessionId), principal.actorId) : []);
     const waiting = asked.filter(item => !others.has(item.sessionId));
-    const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
+    // What waits for the person is given whether or not it can be read who that is, and what is wrong outside: without it, it is not known.
+    const troublesForOwner = async () => principal.identityKind === "human" && await options.isSessionAttentionOwner?.(p.projectId, principal.actorId) ? options.outsideTroubles!(p.projectId) : undefined;
+    const outsideTroubles = options.outsideTroubles ? await troublesForOwner().catch(() => undefined) : undefined;
+    const withQuestions = { ...decisions, ...(waiting.length ? { sessionQuestions: waiting } : {}), ...(outsideTroubles ? { outsideTroubles } : {}) };
     const visibility = await sessionStallVisibility(principal, p.projectId);
     if (visibility && options.ownerSessionAttention) {
       return { ...withQuestions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
@@ -1280,6 +1290,7 @@ export async function buildServer(options: {
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   const ownSessionsOfOthers = async (projectId: string, ids: string[], actorId: string) => await ownSessions?.hidden(projectId, ids, actorId) ?? [];
+  if (options.squadDay) registerSquadDayRoute(app, options.service, { ...options.squadDay, timeZone: async projectId => await options.projectTimeZone?.(projectId) ?? null });
   if (options.numbers) registerNumbersRoute(app, options.service, options.numbers, ownSessionsOfOthers);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
     { ...options.groupHarnessFind ?? NOBODY_FINDS, ownSessionsOfOthers });
