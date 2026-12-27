@@ -119,10 +119,10 @@ test("one taken away in the moment the agent wrote it goes once it can, and is o
   await page.hears(); await mends(); await till(() => !page.S.saving, "it is settled"); await assert.rejects(text(N), { code: "ENOENT" }); assert.ok(page.says().includes("放回来"), page.says().join()); page.undo(); assert.equal(await page.flush(), true); assert.equal(await text(N), its);
 });
 test("what goes away with a board that somebody else wrote in that very moment is in a version: the person has not seen it", async t => {
-  for (const list of ["good", "wrong"]) {
+  for (const [list, path] of [["good", N], ["wrong", N], ["wrong", B]]) {
     const { page, at, text, folder, breaks, mends } = await begun(t, { deaf: true }); page.commit("改字", { files: { [A]: more } }); assert.equal(await page.flush(), true);
-    if (list === "wrong") await breaks(); await rename(at(A), at(N)); page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await page.hears(); if (list === "wrong") await mends();
-    await till(() => !page.S.saving, "it is settled"); await assert.rejects(text(N), { code: "ENOENT" });
+    if (list === "wrong") await breaks(); await rename(at(A), at(path)); page.commit("拿掉", { files: { [path]: null } }); await page.flush(); await page.hears(); if (list === "wrong") { await pause(300); assert.ok(page.says().includes(WAITS) && !page.says().join().includes("没有存上"), page.says().join()); await mends(); }
+    await till(() => !page.S.saving, "it is settled"); await assert.rejects(text(path), { code: "ENOENT" });
     const all = []; for (const { n } of await folder.versions()) all.push(...Object.values((await folder.version(n)).texts).map(file => file.text)); assert.ok(all.includes(more), list); assert.ok(all.includes(put), list); assert.ok(page.says().includes("放回来"), page.says().join()); page.close();
   }
 });
