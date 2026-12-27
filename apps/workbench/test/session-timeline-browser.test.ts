@@ -93,6 +93,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
         }
       }
       else if (url.pathname.endsWith("/messages") && url.pathname.includes("/session-work/")) value = { items: [], nextCursor: null, metadata };
+      // /sessions opens 团队, which reads the queues as a list.
+      else if (url.pathname === `${root}/resident-queues`) value = [];
       else if (url.pathname === "/api/session") value = { principal: { actorId: "reader", projectIds: [projectId], permissions: ["task", "document", "session"] }, capabilities: {} };
       else if (url.pathname === root) value = { id: projectId, title: "测试项目", createdAt: stamp };
       else if (url.pathname === `${root}/session-work`) {
