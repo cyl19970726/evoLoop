@@ -10,6 +10,8 @@ import type { Handoff } from "@evoloop/contracts/team";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { CapabilityTrial } from "@evoloop/contracts/capabilities";
 import type { RoleRecord } from "@evoloop/contracts/roles";
+import type { RoleSettingsRevision } from "@evoloop/contracts/role-settings";
+import type { RoleSkills } from "./abilities";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
@@ -86,6 +88,10 @@ export interface ResourceTypes {
   role: RoleRecord;
   /** What a role was really tried at, the newest trial first, at most 100. `id` is the role's. */
   roleTrials: { items: CapabilityTrial[] };
+  /** The skills given to a role that are there now, and those named for it that are not. `id` is the role's. */
+  roleSkills: RoleSkills;
+  /** What each role is set to: the skills it is to have and what it needs. One that was never set is not there. */
+  roleSettings: { items: Array<Pick<RoleSettingsRevision, "roleId" | "spec">> };
   discussion: DiscussionRecord;
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
@@ -119,9 +125,9 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "roleTrials", "discussion", "session", "recovery", "inputs", "seat", "interjectable"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "roleTrials", "roleSkills", "discussion", "session", "recovery", "inputs", "seat", "interjectable"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

@@ -1,0 +1,135 @@
+/**
+ * 团队 · 能力 (canvas board 64): who can do what, by what each was really tried at, which skills it has, and what it needs and has not (shared/abilities.ts).
+ * A column nobody has anything in is not drawn, nor are the groups of agents and the versions of a skill, for nothing says them yet. It is there to
+ * be looked at: a name opens that agent beside the table.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { Check, X } from "lucide-react";
+import { abilitiesOf, type Cell, type Column, type Kind, type Mark } from "../../../shared/abilities";
+import { everyMinute, shortDay, type Zone } from "../../../shared/day";
+import { vendorOf } from "../../../shared/team";
+import { useResource, useResources, useZone } from "../../data/hooks";
+import { PageHead } from "../../shell/PageHead";
+import { Age, NothingYet } from "../ReadState";
+import { notThere } from "../trust";
+import { Face } from "./Face";
+import { Parts, type Part } from "./Parts";
+import { Person } from "./Person";
+import { Tabs, type Side } from "./Tabs";
+import { useColumn } from "./useColumn";
+
+const kinds: Record<Kind, string> = { general: "通用", skill: "业务" };
+const marks: ReadonlyArray<readonly [Mark, string]> = [["can", "试过，会"], ["untried", "还没试"], ["cannot", "试过，不会"], ["missing", "要用，没有"]];
+const words = Object.fromEntries(marks) as Record<Mark, string>;
+
+function Sign({ mark }: { mark: Mark }) {
+  if (mark === "can") return <Check size={16} aria-hidden="true" className="text-(--role-green)" />;
+  if (mark === "untried") return <span aria-hidden="true" className="size-[11px] rounded-full border-[1.5px] border-(--running)" />;
+  if (mark === "cannot") return <X size={14} aria-hidden="true" className="text-muted-foreground" />;
+  return <span aria-hidden="true" className="flex h-[26px] w-[30px] items-center justify-center rounded-[5px] bg-destructive/20 text-destructive"><X size={14} /></span>;
+}
+
+function At({ cell, column, zone, now }: { cell: Cell | null; column: Column; zone: Zone; now: number }) {
+  if (!cell) return <span role="img" aria-label={column.kind === "skill" ? "没有" : "没试过"} className="mx-auto block size-1 rounded-full bg-line-strong" />;
+  const how = [cell.at && zone && `${shortDay(cell.at, zone, now)} 试的`, cell.why].filter(Boolean).join("，"), said = how ? `${words[cell.mark]}：${how}` : words[cell.mark];
+  return <span role="img" aria-label={said} title={said} className="mx-auto flex w-fit items-center justify-center"><Sign mark={cell.mark} /></span>;
+}
+
+export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
+  onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void }) {
+  const zone = useZone(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useResource("roleSettings"), settings = settingsRead.data?.items;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => everyMinute(setNow), []);
+  const roles = [...new Set(team?.members.map(member => member.roleId))], trials = useResources("roleTrials", roles), skills = useResources("roleSkills", roles);
+  const one = team?.members.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
+  // The columns are made of what all of them have: none is drawn before the last of them has answered.
+  const [opened, setOpened] = useState(false), here = (settings || settingsRead.freshness === "failed" || settingsRead.freshness === "saved") && roles.every(id => trials.has(id) && skills.has(id));
+  if (team && here && !opened) setOpened(true);
+
+  const head = <PageHead title="团队"><Tabs at="members" onGo={onSide} /><Age read={teamRead} /></PageHead>;
+  if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" /></>;
+
+  const { columns, rows } = abilitiesOf(team.members, id => {
+    const tried = trials.get(id), has = skills.get(id), set = settings?.find(item => item.roleId === id)?.spec;
+    // A service that runs no engine, or is from before the trials, has none to tell of; that is not one that was not read.
+    const none = !!tried && (notThere(tried) || tried.error?.code === "CAPABILITY_UNAVAILABLE"), bare = !!has && (notThere(has) || has.error?.code === "CAPABILITY_UNAVAILABLE");
+    return { trials: tried?.data?.items ?? (none ? [] : null), skills: has?.data ?? (bare ? { skills: [], missing: [] } : null), needs: settings ? set?.needs ?? [] : null, wants: settings ? set?.skills ?? [] : null };
+  });
+  const seen = marks.filter(([mark]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)));
+  const groups = (["general", "skill"] as const).map(kind => ({ kind, columns: columns.filter(column => column.kind === kind) })).filter(group => group.columns.length > 0);
+  const lacking = rows.some(row => row.lacks?.length), counted = columns.some(column => column.can !== null), unread = rows.some(row => row.unread.length > 0);
+  // With no column of that kind there is no cell to say it in.
+  const nowhere = (kind: Kind) => !groups.some(group => group.kind === kind) && rows.some(row => row.unread.includes(kind));
+
+  const pinned = "sticky left-0 z-10 w-[200px] min-w-[200px] pl-4 pr-2 text-left";
+  const table = (
+    <section aria-label="谁会什么" className="overflow-x-auto rounded-lg border border-line-strong bg-card">
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="h-7 align-bottom text-label text-muted-foreground">
+            <td className={`${pinned} bg-card`} />
+            {groups.map(({ kind, columns }, n) => <th key={kind} scope="colgroup" colSpan={columns.length} className={`px-2 font-normal ${n ? "border-l border-border" : ""}`}>{kinds[kind]}</th>)}
+            <td className="w-full" />
+          </tr>
+          <tr className="h-9">
+            <td className={`${pinned} bg-card`} />
+            {columns.map(column => <th key={column.key} scope="col" title={column.about ?? undefined} className="min-w-[78px] max-w-[112px] px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]">{column.name}</th>)}
+            {lacking ? <th scope="col" className="whitespace-nowrap px-6 text-left text-label font-normal text-muted-foreground">干活缺什么</th> : <td />}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, n) => {
+            const member = team.members[n]!;
+            return (
+              <tr key={row.id} aria-label={member.name} className={`h-[45px] border-t border-border ${row.id === one ? "[&>*]:bg-selected" : ""}`}>
+                <th scope="row" className={`${pinned} bg-card font-normal`}>
+                  <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex w-full min-w-0 items-center gap-2.5 text-left">
+                    <Face id={member.id} name={member.name} />
+                    <span className="min-w-0 leading-[1.3]">
+                      <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
+                      {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
+                    </span>
+                  </button>
+                </th>
+                {groups.flatMap(({ kind, columns: own }) => row.unread.includes(kind) ? [<td key={kind} colSpan={own.length} role="cell" className="text-center text-label text-text-secondary">没读到</td>]
+                  : own.map(column => <td key={column.key} className="text-center"><At cell={row.cells[columns.indexOf(column)]!} column={column} zone={zone} now={now} /></td>))}
+                <td className={`px-6 ${row.lacks?.length ? "text-destructive" : "text-muted-foreground"}`}>{lacking && row.lacks && (row.lacks.join("、") || "不缺")}</td>
+              </tr>
+            );
+          })}
+          {counted && (
+            <tr className="h-[42px] border-t border-line-strong [&>*]:bg-background">
+              <th scope="row" className={`${pinned} font-normal text-text-secondary`}>几个人真会</th>
+              {columns.map(({ key, can }) => <td key={key} className={`text-center font-semibold tabular-nums ${can !== null && can < 2 ? "text-destructive" : ""}`}>{can}</td>)}
+              <td />
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </section>
+  );
+
+  return (
+    <div className="appear flex min-h-0 flex-1 flex-col">
+      {head}
+      <div ref={body} className="flex min-h-0 flex-1">
+        {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /> : (
+          <div className="min-w-0 flex-1 overflow-y-auto">
+            <div className="flex flex-col gap-3.5 px-7 py-4">
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+                <Parts at="abilities" onGo={onPart} />
+                <ul aria-label="记号" className="ml-auto flex flex-wrap items-center gap-x-3.5 gap-y-1 text-label text-text-secondary">
+                  {seen.map(([mark, name]) => <li key={mark} className="flex items-center gap-1.5"><Sign mark={mark} />{name}</li>)}
+                </ul>
+              </div>
+              {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? "谁试过什么没读到" : "谁带着哪些 Skill 没读到"}</p>)}
+              {settingsRead.data === null && !notThere(settingsRead) && <p role="status">谁要用什么没读到</p>}
+              {columns.length > 0 ? table : !unread && <p>还没有一个人试过，也没有给谁配 Skill。</p>}
+            </div>
+          </div>
+        )}
+        {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border"><Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /></aside>}
+      </div>
+    </div>
+  );
+}

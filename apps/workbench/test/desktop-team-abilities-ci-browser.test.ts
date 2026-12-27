@@ -1,0 +1,83 @@
+// 团队 · 能力 (canvas board 64) looked at in a real browser: who can do what, what is needed and not there, and what could not be read.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { modulePath, skip, uuid, read, chatOf, open, pages, push } from "./desktop-pages-harness";
+import { at, itsAbilities } from "./desktop-team-day";
+
+const table = (page: any) => page.getByRole("region", { name: "谁会什么" });
+const row = (page: any, name: string) => table(page).getByRole("row", { name, exact: true });
+const said = (page: any, name: string) => row(page, name).locator("td [role=img]").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label")));
+const toAbilities = async (page: any) => {
+  await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
+  await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button", { name: "能力" }).click();
+};
+const failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
+
+test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), now = at("14:42");
+
+  await t.test("what each was seen to do, what it has that nobody tried, and in red what it needs and has not", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["今天", "能力page"]);
+    assert.deepEqual(await table(page).getByRole("columnheader").allInnerTexts(), ["通用", "业务", "读写代码", "跑命令", "看图", "打开页面", "当场提问", "evoloop-workflow", "shop-lookup", "seat-browser", "shop-refund", "干活缺什么"]);
+    assert.deepEqual(await said(page, "开发甲"), ["试过，会：12-24 试的", "试过，会：12-24 试的", "试过，会：12-24 试的", "要用，没有：12-24 试的，没有配浏览器", "没试过", "还没试", "没有", "没有", "没有"]);
+    // Nobody said it is needed of this one: it is told, and not in red. What it needs and was never tried at is not said to be missing.
+    assert.equal((await said(page, "复盘"))[2], "试过，不会：12-24 试的，没有配浏览器"); assert.equal((await said(page, "C 群助手"))[4], "还没试");
+    const lacks = (name: string) => row(page, name).getByRole("cell").last().innerText();
+    assert.deepEqual(await Promise.all(["开发甲", "开发乙", "C 群助手", "独立体验", "统筹", "B 群助手"].map(lacks)), ["打开页面", "打开页面", "shop-refund", "不缺", "", ""], "nothing is said of one that does not say what it needs");
+    assert.deepEqual(await table(page).getByRole("row").last().getByRole("cell").allInnerTexts(), ["2", "4", "7", "1", "1", "", "", "", "", ""], "a skill nobody tries is not counted");
+    assert.deepEqual(await page.getByRole("list", { name: "记号" }).getByRole("listitem").allInnerTexts(), ["试过，会", "还没试", "试过，不会", "要用，没有"]);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.equal(await table(page).evaluate((one: Element) => one.scrollWidth > one.clientWidth), false, "nine columns fit beside the sidebar");
+    // The words of a mark are there without the pointer, and what a skill is for on its name.
+    assert.equal(await table(page).getByRole("columnheader", { name: "shop-lookup" }).getAttribute("title"), "给一个单号，说出这一单现在的状态");
+  });
+
+  await t.test("a name opens that agent beside the table, and it is still 能力 when one comes back", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
+    await toAbilities(page);
+    const name = row(page, "开发甲").getByRole("button", { name: /开发甲/ });
+    await name.click();
+    await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape"); await page.getByRole("complementary").waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await name.evaluate((one: Element) => one === document.activeElement), true);
+    await page.getByRole("button", { name: "协作", exact: true }).click(); await page.getByRole("button", { name: "成员", exact: true }).click();
+    await table(page).waitFor({ timeout: 3_000 });
+    await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button", { name: "今天" }).click();
+    await page.getByRole("region", { name: "谁在做什么" }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("what was not read is said to be so, in its own line; a service without the trials has none that were missed", async t => {
+    const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, skills = (n: number) => `resource:roleSkills:${uuid(100 + n)}`;
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [trials(5)]: failed, [skills(3)]: failed } });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    assert.match(await row(page, "开发甲").innerText(), /没读到/); assert.equal((await said(page, "开发甲")).length, 4, "its skills are still told");
+    assert.match(await row(page, "B 群助手").innerText(), /没读到/);
+    assert.equal(await table(page).getByText("几个人真会").count(), 0, "one of them is not known: the number would be too small");
+    const gone = { ...failed, error: { code: "CAPABILITY_UNAVAILABLE", message: "没有启用" } };
+    for (let n = 0; n < 8; n++) await push(page, trials(n), gone);
+    await push(page, skills(3), scene.resources[skills(3)]);
+    await table(page).getByText("没读到").first().waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("more columns than there is room for: the table is moved sideways, the names stay, and the page does not", async t => {
+    const scene = itsAbilities(), many = Array.from({ length: 12 }, (_, n) => ({ name: `a-longer-skill-name-${n}`, description: null }));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [`resource:roleSkills:${uuid(100)}`]: read({ skills: many, missing: [] }) } });
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    const left = () => row(page, "统筹").getByRole("rowheader").evaluate((one: Element) => one.getBoundingClientRect().left), before = await left();
+    await table(page).evaluate((one: Element) => { one.scrollLeft = 400; });
+    assert.ok(await table(page).evaluate((one: Element) => one.scrollLeft) > 300); assert.ok(Math.abs(await left() - before) < 1.5);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  });
+
+  await t.test("nobody tried and no skill given: that, and no empty table", async t => {
+    const scene = itsAbilities(), empty = Object.fromEntries(Array.from({ length: 8 }, (_, n) => [[`resource:roleTrials:${uuid(100 + n)}`, read({ items: [] })], [`resource:roleSkills:${uuid(100 + n)}`, read({ skills: [], missing: [] })]]).flat());
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, ...empty, "resource:roleSettings": read({ items: [] }) } });
+    await toAbilities(page);
+    await page.getByText("还没有一个人试过，也没有给谁配 Skill。").waitFor({ timeout: 5_000 });
+    assert.equal(await table(page).count(), 0); assert.equal(await page.getByRole("list", { name: "记号" }).getByRole("listitem").count(), 0);
+  });
+});

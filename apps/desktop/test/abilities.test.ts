@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CapabilityTrial } from "@evoloop/contracts/capabilities";
+import { abilitiesOf, skillsOf, type RoleFacts } from "../src/shared/abilities";
+
+const came = (capability: string, outcome: string, day: string, reason = "") => ({ capability, outcome, code: "", reason, at: `2026-01-${day}T00:00:00.000Z` }) as CapabilityTrial["results"][number];
+const opus = { provider: "claude", model: "opus" } as const;
+const trial = (...results: CapabilityTrial["results"]) => ({ ...opus, results });
+const skill = (name: string, description: string | null = null) => ({ name, description });
+const facts = (more: Partial<RoleFacts> = {}): RoleFacts => ({ trials: [], skills: { skills: [], missing: [] }, needs: [], wants: [], ...more });
+const table = (roles: Record<string, RoleFacts>, runtime: object | undefined = opus) =>
+  abilitiesOf(Object.keys(roles).map(id => ({ id, roleId: id, ...runtime && { runtime: runtime as typeof opus } })), id => roles[id]!);
+/** What stands in each column for one of them, by the name of the column. */
+const marks = (of: ReturnType<typeof abilitiesOf>, id: string) => Object.fromEntries(of.columns.map((column, n) => [column.name, of.rows.find(row => row.id === id)!.cells[n]?.mark ?? null]));
+
+test("what was tried and came out counts; what is wanted and is not there is told apart from what nobody wants of it", () => {
+  const of = table({
+    a: facts({ trials: [trial(came("see-images", "has", "02"), came("open-pages", "lacks", "02", "没有浏览器"))], needs: ["see-images", "open-pages"] }),
+    b: facts({ trials: [trial(came("open-pages", "lacks", "01", "没有浏览器"))] }),
+    c: facts({ needs: ["see-images"] }),
+  });
+  assert.deepEqual(of.columns.map(column => [column.name, column.kind, column.can]), [["看图", "general", 1], ["打开页面", "general", 0]], "only what somebody was tried at, or has to be able to do");
+  assert.deepEqual(marks(of, "a"), { 看图: "can", 打开页面: "missing" });
+  assert.deepEqual(marks(of, "b"), { 看图: null, 打开页面: "cannot" });
+  assert.deepEqual(marks(of, "c"), { 看图: "untried", 打开页面: null });
+  assert.deepEqual(of.rows.map(row => row.lacks), [["打开页面"], null, null], "nothing is said of one whose needs were not written, or not all tried");
+  assert.deepEqual(of.rows[0]!.cells.map(cell => [cell?.at?.slice(8, 10), cell?.why]), [["02", undefined], ["02", "没有浏览器"]]);
+});
+
+test("one that has all it needs lacks nothing; tried with another model it is not tried", () => {
+  const all = { trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"] as RoleFacts["needs"] };
+  assert.deepEqual(table({ a: facts(all) }).rows[0]!.lacks, []);
+  const other = table({ a: facts(all) }, { provider: "claude", model: "kimi-k2" });
+  assert.deepEqual(marks(other, "a"), { 看图: "untried" }); assert.equal(other.columns[0]!.can, 0); assert.equal(other.rows[0]!.lacks, null);
+  // Could not be tried just now: that says nothing of it.
+  assert.deepEqual(marks(table({ a: facts({ trials: [trial(came("see-images", "unsure", "02"))], needs: ["see-images"] }) }), "a"), { 看图: "untried" });
+});
+
+test("a skill is a column of its own: with one that has it nobody has tried it, and one that names it without its being there lacks it", () => {
+  const of = table({
+    a: facts({ skills: { skills: [skill("shop-lookup", "查演示商店"), skill("reply")], missing: ["gone"] } }),
+    b: facts({ skills: { skills: [skill("shop-lookup")], missing: [] }, wants: ["shop-lookup", "refund"] }),
+    c: facts(),
+  });
+  // Those that more of them have come first; then by name.
+  assert.deepEqual(of.columns.map(({ name, kind, can, about }) => [name, kind, can, about]), [["shop-lookup", "skill", null, "查演示商店"], ["reply", "skill", null, null], ["gone", "skill", null, null], ["refund", "skill", null, null]]);
+  assert.deepEqual(marks(of, "a"), { "shop-lookup": "untried", gone: "missing", refund: null, reply: "untried" });
+  assert.deepEqual(marks(of, "b"), { "shop-lookup": "untried", gone: null, refund: "missing", reply: null });
+  assert.deepEqual(of.rows.map(row => row.lacks), [["gone"], ["refund"], null]);
+});
+
+test("what could not be read is not said to be missing, and nothing is counted as if it were known", () => {
+  const of = table({
+    a: facts({ trials: null, needs: ["see-images"] }), b: facts({ trials: [trial(came("see-images", "has", "02"))], skills: null, wants: ["refund"] }),
+    c: facts({ skills: { skills: [skill("refund")], missing: [] } }), d: facts({ needs: null, wants: null, trials: [trial(came("see-images", "lacks", "02"))] }),
+  });
+  assert.deepEqual(of.rows.map(row => row.unread), [["general"], ["skill"], [], []]);
+  assert.deepEqual(marks(of, "a"), { 看图: null, refund: null }); assert.deepEqual(marks(of, "b"), { 看图: "can", refund: null });
+  assert.equal(marks(of, "d").看图, "cannot", "whether it needs it is not known: it is not said that it does");
+  assert.deepEqual(of.rows.map(row => row.lacks), [null, null, null, null]);
+  assert.equal(of.columns[0]!.can, null, "one of them was not read: the number would be too small");
+});
+
+test("with nothing tried, nothing needed and no skill there is no column", () => assert.deepEqual(table({ a: facts() }).columns, []));
+
+test("of a role's skills those given to it are kept, not what all the others have too, and never where they lie on the computer", () => {
+  const all = [
+    { name: "shop-lookup", source: "evoloop", selected: true, reason: "business", description: "查演示商店", location: ".agents/skills/shop-lookup", contentHash: "a", delivery: "role_context" },
+    { name: "own-notes", source: "personal", selected: true, reason: "added", description: null, location: "~/x", contentHash: "b", delivery: "native" },
+    { name: "frontend-design", source: "project", selected: true, reason: "switch", description: "", location: "x", contentHash: "c", delivery: "native" },
+    { name: "update-config", source: "builtin", selected: false, reason: "self_modifying", description: "", location: null, contentHash: null, delivery: "none" },
+  ];
+  assert.deepEqual(skillsOf({ skills: all, missing: ["gone", "personal:gone-too"], workDirectory: { cwd: "/somewhere" } } as never),
+    { skills: [{ name: "shop-lookup", description: "查演示商店" }, { name: "own-notes", description: null }], missing: ["gone", "gone-too"] });
+});
