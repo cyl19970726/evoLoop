@@ -26,7 +26,7 @@ import { Close, Handoff, givenWords, type Run } from "./task/Mine";
 import { Full, readAnew } from "./task/Full";
 import { neighboursOf, addressIn, askedInChat, knownName, linkedOf, named, peopleOf, whoseTurn } from "./task/side";
 import { Handed } from "./task/Handed";
-import { piecesOf } from "./task/pieces";
+import { mergedAtOf, piecesOf } from "./task/pieces";
 import { usePulls } from "./task/usePulls";
 import { PiecesHanded } from "./task/PieceList";
 import { observationOf, type Said } from "./task/judge";
@@ -36,7 +36,7 @@ import { resultsOf } from "./task/results";
 import { keptThenSent, newSince, readKept, readList, takenKey, wordingKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { notThere, useCurrent, useTrust } from "./trust";
-import { askedOf } from "./today/order";
+import { askedOf, since } from "./today/order";
 import { useStops } from "./today/useStops";
 import { Opinion } from "./task/Opinion";
 import { Records } from "./task/Records";
@@ -284,7 +284,11 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
     ? preconditionText[live.proposal.acceptancePrecondition] : null;
   // Whether anybody has it the Task itself does not say: its row in the list and the team do.
   const row = work?.phase ? rowOf(work, standing, stops.some(each => each.taskId === taskId)) : null;
-  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row);
+  const mergedFor = (of: TaskDetail) => {
+    const handed = currentDelivery(of), at = handed && mergedAtOf(handed, of.completion?.pullRequest ?? null, pulls?.items ?? []);
+    return at && now - Date.parse(at) >= 24 * 60 * 60_000 ? `合了 ${since(at, now)}` : null;
+  };
+  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of));
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const results = resultsOf(detail, conditions), { unseen } = results;
@@ -387,7 +391,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
                   {spread}
                 </>} />
                 <TabsContent value="story" className={column}><div className="flex flex-col gap-5">{complaint}{yours}<Story detail={detail} /><OtherPictures /></div></TabsContent>
-                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} name={name} onRecords={toRecords} /></TabsContent>
+                <TabsContent value="acceptance" className={column}><Acceptance detail={detail} pulls={pulls} name={name} onRecords={toRecords} /></TabsContent>
               </Tabs>
             </>
           )}
@@ -403,7 +407,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-body font-semibold">怎样算完成</h2><Acceptance detail={detail} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-body font-semibold">怎样算完成</h2><Acceptance detail={detail} pulls={pulls} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{handed && <Handed listed={lead !== "spec"} onShow={showPiece} delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} read={pulls?.items ?? []} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={readRevisions} unread={!history.data && history.freshness !== "checking"}
