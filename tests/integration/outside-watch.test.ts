@@ -35,10 +35,10 @@ async function place(t: TestContext) {
   const start = () => {
     const schedules = new OutsideSchedules({ file, now: () => state.now, keepMs: 0, runs: entries => outsideRuns(pool, entries),
       launchctl: async label => { if (state.launchctl) return state.launchctl(label); if (!state.door) throw new Error(secret); return `x = {\n\tstate = ${state.door}\n\tenvironment = {\n\t\tTOKEN => ${secret}\n\t}\n}`; } });
-    const pump = new OpsAlertPump({ pool, outside: new OutsideWatch({ pool, schedules, now: () => new Date(state.now) }), projects: async () => state.projects, canWrite: () => state.canWrite, now: () => new Date(state.now),
+    const watch = new OutsideWatch({ pool, schedules, now: () => new Date(state.now) }), pump = new OpsAlertPump({ pool, outside: watch, projects: async () => state.projects, canWrite: () => state.canWrite, now: () => new Date(state.now),
       settings: async (): Promise<AlertSettings> => ({ enabled: state.enabled, pollIntervalMs: 15000, stallMinutes: 100_000, outlet: { kind: "command", argv: ["/none"], timeoutMs: 1000 } }),
       send: async (_outlet, message) => { state.sent.push(message); return { ok: true }; }, onError: error => { state.errors.push(error); } });
-    return { schedules, look: async (when: string) => { state.now = at(when); state.sent.length = 0; await pump.tick(); assert.deepEqual(state.errors, []); return state.sent.map(({ kind, event, facts, text }) => ({ kind, event, facts, text })); } };
+    return { schedules, watch, look: async (when: string) => { state.now = at(when); state.sent.length = 0; await pump.tick(); assert.deepEqual(state.errors, []); return state.sent.map(({ kind, event, facts, text }) => ({ kind, event, facts, text })); } };
   };
   const rows = async (id?: string) => (await pool.query("SELECT schedule_id,due_at,state,found_at FROM outside_schedule_run WHERE ($1::text IS NULL OR schedule_id=$1) ORDER BY schedule_id,due_at", [id ?? null])).rows
     // Watched from a moment before the look in which it was put there: that look is what is given here.
@@ -305,4 +305,158 @@ test("the table: one row for each time, what ran is never missed afterwards, one
   await watchOutside(p.pool, p.project, ["backup"], iso("25T00:00:00")); assert.deepEqual([(await now())[0], ((await now())[1] as unknown[]).length], [iso("25T00:00:00"), 7], "on the list again it begins anew, and what was written down is still there");
   await watchOutside(p.pool, randomUUID(), ["backup"], iso("20T00:00:00"));
   assert.equal((await p.pool.query("SELECT count(*)::int AS n FROM outside_schedule_run WHERE state='watched'")).rows[0].n, 1);
+});
+
+test("what matters most and is not in order an hour after it was found goes to the person the project belongs to, until it is", async t => {
+  const p = await place(t); let service = p.start(); const critical = { ...p.backup, critical: true }, door = { ...p.door, critical: true };
+  const waits = async (when: string, project = p.project) => { await service.look(when); return (await service.watch.troubles(project))?.map(({ id, what, dueAtUtc, foundAtUtc, toldAtUtc }) => [id, what, dueAtUtc, foundAtUtc, toldAtUtc !== null]); };
+  assert.equal(await service.watch.troubles(p.project), undefined, "nobody has looked yet");
+  await p.list([critical, { ...p.backup, id: "other" }, door]); await p.result("20T05:31:00");
+  assert.deepEqual(await waits("20T06:00:00"), []);
+  assert.deepEqual(await waits("21T06:31:00"), []); assert.deepEqual(await waits("21T07:30:00"), []);
+  assert.deepEqual(await waits("21T07:31:00"), [["backup", "missed", iso("21T05:30:00"), iso("21T06:31:00"), true]], "and the other, which does not matter so much, is left to the on-call");
+  assert.deepEqual(await waits("21T07:32:00", p.other), []);
+  // That it may be later now is not that it ran.
+  const others = [{ ...p.backup, id: "other" }, door]; await p.list([{ ...critical, lateMinutes: 300 }, ...others], undefined, at("21T07:33:00"));
+  assert.deepEqual(await waits("21T07:34:00"), [["backup", "missed", iso("21T05:30:00"), iso("21T06:31:00"), true]]); await p.list([critical, ...others], undefined, at("21T07:35:00"));
+  // The next day it ran and went wrong: that is no reason to give it another hour.
+  await p.result("22T05:32:00", false); assert.deepEqual(await waits("22T05:33:00"), [["backup", "failed", iso("22T05:30:00"), iso("21T06:31:00"), true]]);
+  p.state.now = at("22T05:39:01"); assert.equal(await service.watch.troubles(p.project), undefined, "what was seen a while ago says nothing of now");
+  await p.result("22T09:00:00"); assert.deepEqual(await waits("22T09:01:00"), []);
+
+  // Out of sight is told as that, and a service that started anew does not give it another hour.
+  p.state.door = null; for (const minute of ["10", "12", "14", "15"]) assert.deepEqual(await waits(`22T10:${minute}:00`), []);
+  assert.deepEqual(await waits("22T11:14:00"), []); service = p.start(); assert.deepEqual(await waits("22T11:15:00"), [["door", "unseen", null, iso("22T10:15:00"), true]]);
+  // It can be seen, and is gone: that is not out of sight, nor is it well, and the on-call was told of it an hour ago.
+  p.state.door = "not running"; for (const minute of ["16", "18", "20"]) assert.deepEqual(await waits(`22T11:${minute}:00`), [["door", "missed", null, iso("22T10:15:00"), true]]);
+  assert.deepEqual(await waits("22T11:22:00"), [["door", "missed", iso("22T11:16:00"), iso("22T10:15:00"), true]]);
+  p.state.door = "running"; assert.deepEqual(await waits("22T11:24:00"), []);
+
+  // Where no alert is configured nobody was told, and that is said.
+  p.state.enabled = false; assert.deepEqual(await waits("23T06:31:00"), []);
+  assert.deepEqual(await waits("23T07:31:00"), [["backup", "missed", iso("23T05:30:00"), iso("23T06:31:00"), false]]);
+  p.state.door = null; const doors: unknown[] = [];
+  for (let minute = 32; minute <= 98; minute += 3) doors.push(...(await waits(`23T0${7 + Math.floor(minute / 60)}:${String(minute % 60).padStart(2, "0")}:00`))!.filter(([id]) => id === "door").map(one => [minute, ...one]));
+  assert.deepEqual(doors, [[98, "door", "unseen", null, iso("23T07:38:00"), false]]);
+  // An hour without a look: nobody has seen it go well.
+  assert.deepEqual((await waits("23T09:40:00"))!.map(([id, , , found]) => [id, found]), [["backup", iso("23T06:31:00")], ["door", iso("23T07:38:00")]]);
+  await p.list([p.backup, p.door]); assert.deepEqual(await waits("23T09:42:00"), [], "it is the list of now that says what matters");
+});
+
+test("out of sight with others for an hour: only those that still are go to the person, not one that was just seen", async t => {
+  const p = await place(t), service = p.start(), doors: Record<string, string | null> = { a: null, b: null };
+  p.state.launchctl = async label => { const state = doors[label.at(-1)!]; if (!state) throw new Error(secret); return `x = {\n\tstate = ${state}\n}`; };
+  await p.list(["a", "b"].map(id => ({ ...p.door, id, title: `门铃 ${id}`, critical: true, read: { launchd: `com.example.${id}` } })));
+  const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))!.map(({ id, what }) => [id, what]); };
+  for (const minute of ["00", "03", "06"]) assert.deepEqual(await waits(`20T10:${minute}:00`), []);
+  assert.deepEqual(await waits("20T11:06:00"), [["a", "unseen"], ["b", "unseen"]]);
+  // It is there no more, and nobody can say yet for how long: that is not out of sight.
+  doors.a = "not running"; assert.deepEqual(await waits("20T11:07:00"), [["a", "missed"], ["b", "unseen"]]);
+  doors.a = "running"; assert.deepEqual(await waits("20T11:08:00"), [["b", "unseen"]]);
+});
+
+test("where no alert is configured the hour is the same: from the first time it was wrong, until it was seen to go well", async t => {
+  const p = await place(t); let service = p.start(); p.state.enabled = false; let exit: number | null = 1;
+  p.state.launchctl = async () => { if (exit === null) throw new Error(secret); return `x = {\n\tstate = not running\n\tlast exit code = ${exit}\n}`; };
+  const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))?.map(({ what, dueAtUtc, foundAtUtc, toldAtUtc }) => [what, dueAtUtc, foundAtUtc, toldAtUtc]); }, first = iso("20T00:31:00");
+  // Twice an hour, and wrong each time: only the first is written down.
+  const often = { ...p.ring, title: "半小时一次", critical: true, when: { everyMinutes: 30 }, read: { touched: join(p.dir, "often"), launchd: "com.example.often" } }, runs = (when: string) => p.put("often", "", at(when));
+  await p.list([often]); await runs("20T00:00:00"); assert.deepEqual(await waits("20T00:00:30"), []);
+  await runs("20T00:30:00"); assert.deepEqual(await waits("20T00:31:00"), []); await runs("20T01:00:00"); assert.deepEqual(await waits("20T01:01:00"), []);
+  await runs("20T01:30:00"); assert.deepEqual(await waits("20T01:31:00"), [["failed", iso("20T01:30:00"), first, null]]);
+  service = p.start(); await runs("20T02:00:00"); assert.deepEqual(await waits("20T02:01:00"), [["failed", iso("20T02:00:00"), first, null]], "a service that starts anew reads it from the rows");
+  exit = null; await runs("20T02:02:00"); assert.deepEqual(await waits("20T02:02:30"), [["failed", iso("20T02:00:00"), first, null]], "silence is no news");
+  exit = 0; await runs("20T02:30:00"); assert.deepEqual(await waits("20T02:31:00"), []);
+
+  const critical = { ...p.backup, critical: true }, missed = ["missed", iso("21T05:30:00"), iso("21T06:31:00"), null], file = join(p.dir, "status.json");
+  await p.list([critical], undefined, at("20T03:00:00")); await p.result("20T05:31:00"); assert.deepEqual(await waits("20T06:00:00"), []);
+  assert.deepEqual(await waits("21T06:31:00"), []); assert.deepEqual(await waits("21T07:31:00"), [missed]);
+  await p.list([{ ...critical, lateMinutes: 300 }], undefined, at("21T07:32:00")); assert.deepEqual(await waits("21T07:33:00"), [missed]); await p.list([critical], undefined, at("21T07:34:00")); assert.deepEqual(await waits("21T07:35:00"), [missed]);
+  await rm(file); assert.deepEqual(await waits("21T07:36:00"), [missed]);
+  await p.result("22T05:32:00", false); assert.deepEqual(await waits("22T05:33:00"), [["failed", iso("22T05:30:00"), iso("21T06:31:00"), null]]);
+  await rm(file); assert.deepEqual(await waits("22T05:34:00"), [["failed", iso("22T05:30:00"), iso("21T06:31:00"), null]], "what was known last, not what was before");
+  await p.result("22T09:00:00"); assert.deepEqual(await waits("22T09:01:00"), []);
+  assert.deepEqual(await p.alerts(), []);
+
+  // An alert that was open when they were switched off is nobody's to end. What is wrong later is another matter, and nobody was told of that.
+  p.state.enabled = true; await waits("23T06:31:00"); assert.deepEqual((await waits("23T07:31:00"))!.map(([, , found, told]) => [found, told !== null]), [[iso("23T06:31:00"), true]]);
+  p.state.enabled = false; await p.result("23T08:00:00"); assert.deepEqual(await waits("23T08:01:00"), []);
+  assert.deepEqual(await waits("24T06:31:00"), []); assert.deepEqual(await waits("24T07:31:00"), [["missed", iso("24T05:30:00"), iso("24T06:31:00"), null]]);
+  // The same for one that was out of sight, and for a service that starts anew.
+  await p.result("24T08:00:00"); p.state.enabled = true; await waits("24T08:01:00"); await rm(file); for (const minute of ["28", "31", "34"]) await waits(`25T06:${minute}:00`);
+  assert.deepEqual((await p.alerts()).filter(([, , state]) => state === "open").map(([, , , run]) => run), ["unseen"]);
+  p.state.enabled = false; await p.result("25T07:00:00"); assert.deepEqual(await waits("25T07:01:00"), []); service = p.start(); await rm(file);
+  for (const when of ["25T07:02:00", "25T07:40:00"]) assert.deepEqual(await waits(when), [], when);
+});
+
+test("a service that starts anew, or was away, knows since when: from the rows, and from the alerts that are open", async t => {
+  const p = await place(t); let service = p.start(); const critical = { ...p.backup, critical: true };
+  const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))?.map(({ what, dueAtUtc, foundAtUtc, toldAtUtc }) => [what, dueAtUtc, foundAtUtc, toldAtUtc !== null]); };
+  await p.list([critical]); await p.result("20T05:31:00"); assert.deepEqual(await waits("20T06:00:00"), []);
+  // Missed, run again by hand, and wrong again.
+  await waits("21T06:31:00"); assert.deepEqual(await waits("21T07:31:00"), [["missed", iso("21T05:30:00"), iso("21T06:31:00"), true]]);
+  const again = [["failed", iso("21T05:30:00"), iso("21T06:31:00"), true]]; await p.result("21T08:00:00", false); assert.deepEqual(await waits("21T08:01:00"), again);
+  service = p.start(); assert.deepEqual(await waits("21T08:31:00"), again);
+  // The same where no alert is configured any more; the one that was left open is of another day.
+  p.state.enabled = false; await p.result("21T09:00:00"); assert.deepEqual(await waits("21T09:01:00"), []);
+  assert.deepEqual(await waits("22T06:31:00"), []); await p.result("22T07:00:00", false); assert.deepEqual(await waits("22T07:01:00"), []);
+  service = p.start(); assert.deepEqual(await waits("22T07:32:00"), [["failed", iso("22T05:30:00"), iso("22T06:31:00"), false]]);
+  await p.result("22T08:00:00"); p.state.enabled = true; assert.deepEqual(await waits("22T08:01:00"), []);
+  // Away for a day on which it went well, and then it did not: that is another matter, for one that slept and for one that starts anew.
+  await waits("23T06:31:00"); assert.deepEqual((await waits("23T07:31:00"))!.length, 1); await p.result("24T05:31:00");
+  assert.deepEqual(await waits("25T06:31:00"), []); service = p.start(); assert.deepEqual(await waits("25T07:30:00"), []);
+  assert.deepEqual(await waits("25T07:31:00"), [["missed", iso("25T05:30:00"), iso("25T06:31:00"), false]], "the alert that is open is of the day before");
+  await p.result("25T08:00:00"); assert.deepEqual(await waits("25T08:01:00"), []);
+  // Out of sight, and the first that the new service sees is a list that makes no sense.
+  await rm(join(p.dir, "status.json")); for (const minute of ["28", "31", "34"]) await waits(`26T06:${minute}:00`);
+  const hid = [["unseen", null, iso("26T06:34:00"), true]]; assert.deepEqual(await waits("26T07:34:00"), hid);
+  service = p.start(); await p.put("outside-schedules.json", "{ half", at("26T07:35:00")); assert.equal(await waits("26T07:35:30"), undefined);
+  await p.list([critical], undefined, at("26T07:36:00")); assert.deepEqual(await waits("26T07:36:30"), hid);
+});
+
+test("wrong more often than the rows that are read, it still began with the first", async t => {
+  const p = await place(t); let service = p.start(); p.state.enabled = false; const three = { ...p.backup, critical: true, when: { everyMinutes: 180 } };
+  const run = async (hour: number, ok = false) => { const when = new Date(at("20T00:00:00") + hour * 3_600_000).toISOString().slice(8, 19); await p.result(when, ok); await service.look(when.replace(":00:00", ":01:00")); return (await service.watch.troubles(p.project))?.map(({ what, foundAtUtc }) => [what, foundAtUtc]); };
+  await p.list([three]); assert.deepEqual(await run(0, true), []); for (let hour = 3; hour <= 27; hour += 3) await run(hour);
+  service = p.start(); assert.deepEqual(await run(30), [["failed", iso("20T03:01:00")]]); assert.deepEqual(await run(33, true), []);
+});
+
+test("well in the morning and wrong when it was run again the same day: that is since then, not since the day before", async t => {
+  const p = await place(t), service = p.start();
+  const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))?.map(({ what, foundAtUtc, toldAtUtc }) => [what, foundAtUtc, toldAtUtc !== null]); };
+  await p.list([{ ...p.backup, critical: true }]); await p.result("20T05:31:00"); assert.deepEqual(await waits("20T06:00:00"), []);
+  await p.result("21T05:32:00", false); assert.deepEqual(await waits("21T05:33:00"), []); assert.deepEqual(await waits("21T06:33:00"), [["failed", iso("21T05:33:00"), true]]);
+  await p.result("22T05:31:00"); assert.deepEqual(await waits("22T05:32:00"), []);
+  await p.result("22T15:00:00", false); assert.deepEqual(await waits("22T15:01:00"), []); assert.deepEqual(await waits("22T16:01:00"), [["failed", iso("22T15:01:00"), true]]);
+});
+
+test("out of sight until its path is put right: that it can be read again is not that it ran", async t => {
+  const p = await place(t), service = p.start(), critical = { ...p.backup, critical: true }, moved = { ...critical, read: { result: join(p.dir, "moved.json") } };
+  const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))?.map(({ what, dueAtUtc, foundAtUtc, toldAtUtc }) => [what, dueAtUtc, foundAtUtc, toldAtUtc !== null]); };
+  await p.list([critical]); await p.result("20T05:31:00"); assert.deepEqual(await waits("20T06:00:00"), []);
+  await rm(join(p.dir, "status.json")); await p.put("moved.json", JSON.stringify({ ok: true, at: iso("20T05:31:00"), last_ok: iso("20T05:31:00") }), at("20T05:31:00"));
+  for (const minute of ["28", "31"]) assert.deepEqual(await waits(`21T06:${minute}:00`), []); assert.deepEqual(await waits("21T06:34:00"), []);
+  const hid = [["unseen", null, iso("21T06:34:00"), true]]; assert.deepEqual(await waits("21T07:34:00"), hid);
+  await p.list([moved], undefined, at("21T08:01:00")); assert.deepEqual(await waits("21T08:02:00"), hid); assert.deepEqual(await waits("21T23:00:00"), hid);
+  await p.put("moved.json", JSON.stringify({ ok: true, at: iso("22T05:31:00"), last_ok: iso("22T05:31:00") }), at("22T05:31:00")); assert.deepEqual(await waits("22T05:32:00"), []);
+});
+
+test("a list that nobody can read in full does not say that there is nothing", async t => {
+  const p = await place(t); let service = p.start(); const critical = { ...p.backup, critical: true }, well = { ...p.backup, id: "other", critical: true, read: { result: join(p.dir, "other.json") } };
+  const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))?.map(({ id, foundAtUtc }) => [id, foundAtUtc]); }, missed = [["backup", iso("21T06:31:00")]];
+  const good = (when: string) => p.put("other.json", JSON.stringify({ ok: true, at: iso(when), last_ok: iso(when) }), at(when));
+  await p.list([critical, well]); await p.result("20T05:31:00"); await good("20T05:31:00"); assert.deepEqual(await waits("20T06:00:00"), []); await good("21T05:31:00"); assert.deepEqual(await waits("21T06:31:00"), []); assert.deepEqual(await waits("21T07:31:00"), missed);
+  await p.put("outside-schedules.json", "{ half", at("21T07:32:00")); assert.deepEqual(await waits("21T07:33:00"), missed);
+  await p.list([{ ...critical, lateMinutes: "60" }, well], undefined, at("21T07:34:00")); assert.deepEqual(await waits("21T07:35:00"), missed);
+  await rm(p.file); assert.deepEqual(await waits("21T07:36:00"), missed);
+  await p.list([critical, well], undefined, at("21T07:37:00")); await p.result("21T07:37:30"); assert.deepEqual(await waits("21T07:38:00"), []);
+  // Nothing was wrong when it was last known. Now nobody looks after it.
+  await p.list([{ ...critical, lateMinutes: "60" }, well], undefined, at("21T07:39:00")); assert.equal(await waits("21T07:40:00"), undefined);
+  service = p.start(); assert.equal(await waits("21T07:41:00"), undefined); await rm(p.file); assert.equal(await waits("21T07:42:00"), undefined);
+  for (const minute of ["44", "46"]) assert.equal(await waits(`21T07:${minute}:00`), undefined); assert.deepEqual(await waits("21T07:48:00"), [], "it is gone for good");
+  await p.list([critical, well], undefined, at("21T07:49:00")); await waits("21T07:50:00"); await good("22T05:31:00"); await waits("22T06:31:00"); assert.deepEqual(await waits("22T07:31:00"), [["backup", iso("22T06:31:00")]]);
+  await p.list([well], undefined, at("22T07:32:00")); assert.deepEqual(await waits("22T07:33:00"), [], "off the list");
+  // Put there again it begins anew: what was wrong before is not of this.
+  await p.list([critical, well], undefined, at("22T07:34:00")); assert.deepEqual(await waits("22T07:35:00"), []); await good("23T05:31:00");
+  assert.deepEqual(await waits("23T06:31:00"), []); assert.deepEqual(await waits("23T07:31:00"), [["backup", iso("23T06:31:00")]]);
 });

@@ -121,6 +121,22 @@ export interface OutsideRoutines {
   items: OutsideRoutine[];
 }
 
+/**
+ * What matters most of the outside (`critical` in the list) and is still not in order an hour after the service found it: shown to the person the project
+ * belongs to, whoever else was told.
+ */
+export interface OutsideTrouble {
+  id: string; title: string; keeper: string;
+  /** `unseen`: nobody can see whether it runs; never to be said as a miss. */
+  what: "missed" | "failed" | "unseen";
+  /** The time it was due, of what is wrong now; of one that is always there, since when it is gone. Null with `unseen`, and while that cannot be said yet. */
+  dueAtUtc: string | null;
+  /** When it was first found not to be in order, and not seen to go well since: what was wrong then may be another thing than now, so this may be before `dueAtUtc`. */
+  foundAtUtc: string;
+  /** When the alert of it got through to the on-call. Null: it did not, or no alert is configured, so nobody was told. */
+  toldAtUtc: string | null;
+}
+
 /** What the store reads for one schedule: its last trigger record with the Task it made, and the skips at the tail. */
 export interface ScheduleHealthFacts {
   scheduleId: string;

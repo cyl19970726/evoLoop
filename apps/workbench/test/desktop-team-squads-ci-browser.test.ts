@@ -13,7 +13,7 @@ const toSquads = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
   await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button", { name: "组织" }).click();
 };
-const mates = (page: any, name: string) => squad(page, name).getByRole("button").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label")));
+const mates = (page: any, name: string) => squad(page, name).locator("button:not([data-squad])").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label")));
 /** Laid out anew after the window changed, which takes a frame or more: nothing runs over once that holds for ten in a row. */
 const runsOver = (page: any): Promise<boolean> => page.evaluate(async () => {
   for (let calm = 0, until = performance.now() + 3_000; performance.now() < until;) {

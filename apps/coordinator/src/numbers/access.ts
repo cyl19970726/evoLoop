@@ -1,7 +1,7 @@
 // Who may ask for the numbers of a project: its owner, its Leader and whoever the private `numbers` section names (docs/architecture/contracts.md, 改前改后的数).
-import type { AuthConfig, Principal } from "@evoloop/contracts";
-import type { loadIntegrations } from "../configuration.js";
-import { ConfigurationRefused, orWithout } from "../configuration-sections.js";
+import { isProjectMember, type AuthConfig, type Principal } from "@evoloop/contracts";
+import { whyShutOut, type loadIntegrations } from "../configuration.js";
+import { ConfigurationRefused, orWithout, type SectionProblem } from "../configuration-sections.js";
 import { resolveSenderClass, type SenderKind } from "../session-messages/sender.js";
 import type { OwnPeople } from "./first-reply.js";
 
@@ -15,11 +15,12 @@ export interface NumbersAccessDeps {
 }
 
 const owns = (settings: NumbersSettings, projectId: string, actorId: string) => settings.projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId);
+const classOf = (settings: NumbersSettings, identities: AuthConfig, projectId: string, actorId: string): SenderKind =>
+  resolveSenderClass(identities, orWithout(() => settings.leaderResultNotices?.targets.find(target => target.projectId === projectId), undefined), projectId, actorId).kind;
 async function classIn(settings: NumbersSettings, deps: Pick<NumbersAccessDeps, "identities">, projectId: string, actorId: string): Promise<SenderKind> {
-  const notices = orWithout(() => settings.leaderResultNotices?.targets.find(target => target.projectId === projectId), undefined);
   // An identity file that cannot be read now names no Leader. It is no reason to say more here than elsewhere.
   const identities = await deps.identities().catch(() => null);
-  return identities ? resolveSenderClass(identities, notices, projectId, actorId).kind : "unknown";
+  return identities ? classOf(settings, identities, projectId, actorId) : "unknown";
 }
 /** Who stopped a Turn: the user or the Leader, by hand; another agent; or an identity nothing is written down about. */
 export type StoppedBy = "hand" | "agent" | "unknown";
@@ -91,3 +92,20 @@ export function numbersAccess(deps: NumbersAccessDeps): (principal: Principal, p
     return !!entry?.readerActorIds.includes(actorId) && await deps.groupsServedBy(projectId, actorId) < 2;
   };
 }
+
+/**
+ * Somebody named here who may not ask all the same, for what /health says of the configuration. The owner and the Leader are let in without being named, for
+ * however many groups they sign: of them it is said only when nobody can be that name.
+ */
+export function numbersReaderProblems(settings: NumbersSettings, people: AuthConfig, signers: (projectId: string) => ReadonlyArray<string | null>): SectionProblem[] {
+  const wrong = orWithout<NumbersSettings["numbers"]>(() => settings.numbers, []).flatMap(({ projectId, readerActorIds }, at) => readerActorIds.flatMap((actorId, n) => {
+    const anyway = owns(settings, projectId, actorId) || classOf(settings, people, projectId, actorId) === "leader";
+    const why = whyShutOut(actorId, people, person => isProjectMember(person, projectId), "", anyway ? [] : signers(projectId));
+    return why ? [`${at}.readerActorIds.${n}: ${why}`] : [];
+  }));
+  return wrong.length ? [{ section: "numbers", state: "partly", detail: wrong.join("; ") }] : [];
+}
+/** Where somebody is named who is shut out for speaking for several groups: of these projects it has to be known who signs. */
+export const projectsNamingReaders = (settings: Pick<Settings, "groupHarness" | "numbers">): string[] => [...new Set([
+  ...(settings.groupHarness ?? []).filter(entry => entry.enabled && entry.findReaderActorIds.length), ...orWithout<NumbersSettings["numbers"]>(() => settings.numbers, []).filter(entry => entry.readerActorIds.length),
+].map(entry => entry.projectId))];
