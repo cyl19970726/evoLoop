@@ -73,7 +73,7 @@ Task 头说明当前目标和状态；接受任务或改变执行语义（目标
 - `revision_number` 在每份文档内从 1 连续编号，`(project_id, document_id, revision_number)` 唯一，也是修订列表分页的索引。插入前触发器锁住文档行、取已有最大值加 1；调用方显式给出序号会被拒绝（`23514`），所以逐行导入历史时不会悄悄换掉源主机的序号，导入方式须另定。完整的 `pg_dump`/`pg_restore` 不受影响：触发器在 post-data 段、表数据载入之后才创建（已用 `pg_restore --list` 核对顺序）。迁移 069 沿 `previous_revision_id` 链回填，不是单链（分叉、多个根或断链）的文档按 `created_at, revision_id` 编号。发布前的检查与发布后的 `VACUUM` 见[发布新版本](deployment.md#2-发布新版本)。
 - 缺失资源后补或原件修改要形成新修订；相同原件重新可达只追加观察，不改正文和 hash。历史下载也受当前权限约束。
 
-文档的用途 `kind` 可空，取值 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`；状态 `status` 是 `draft`、`published`、`archived`。`issue`、`report`、`organization_review`、`brief` 可以记下产生它的 Task 修订和 Run（`origin_*`，Task 两列要么都有要么都空）。迁移 119 只把标题恰为“每日简报 ＋日期”的 `report` 改成 `brief`，版本不变。
+文档的用途 `kind` 可空，取值 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`；状态 `status` 是 `draft`、`published`、`archived`。`issue`、`report`、`organization_review`、`brief` 可以记下产生它的 Task 修订和 Run（`origin_*`，Task 两列要么都有要么都空）。迁移 119 只把标题恰为“每日简报 ＋日期”的 `report` 改成 `brief`，版本不变。`report_day` 是哪一天的日报，可空，只有 `report` 能写（迁移 218）。
 
 ### 关系：导航链接和固定依据分开
 
@@ -125,7 +125,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `decision_request_delivery` | 170 | 答复或到期后送回发起会话的记录：每条请求一行，固定消息编号和操作编号，状态 `pending`/`posted`/`blocked`/`skipped`、目标会话、是否送到原会话、原因、尝试次数、投递时间。“会话已读”不存这里，取自该消息的处理记录 |
 | `business_domain` / `_revision` | 026 | 业务领域及负责的 Role、路由理由和授权证据；`task.domain_id` 指向它，旧 Task 为空 |
 | `discussion` / `discussion_event` | 011、028 | 讨论（`allocation`、`direction`）及其事件（`prepared`、`handoff`、`decision`、`action`）；任务协作沿用这套日志并加 `collaboration_*` 列，正文仍在 DocumentRevision |
-| `process_document` | 001、012、017、119 | 见上 |
+| `process_document` | 001、012、017、119、218 | 见上 |
 | `document_revision` | 001、005、045、069 | 见上；`organization_review`（jsonb）是组织复核文档的结构化内容 |
 | `document_decision` | 001 | 文档修订的批准决定，不可变 |
 | `document_blob_ref` | 005 | 修订的主文件（`main`）或资源（`asset`，带相对路径）登记：内容 SHA-256、大小（不超过 16 MiB）、媒体类型；每个修订一个主文件，资源路径在修订内唯一；不可变 |
@@ -200,7 +200,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `schedule_definition` / `schedule_revision` / `schedule_decision` / `schedule_occurrence` | 003 | 日程头（`active`、`paused`、`stopped`，水位）；不可变修订固定时区、规则、错过和重叠策略、Task 模板与授权范围；决定（`create`、`revise`、`watermark`）；触发（`created`、`queued`、`skipped`），`operation_id` 和 `task_id` 各自唯一 |
 | `schedule_dispatch_policy` / `direct_dispatch_list` / `schedule_dispatch_log` | 108 | 定时直派：日程的分发模式、状态、等待上限、每日预算、批准时的模板与 Role 修订、连续失败和跳过数；Role 的直派名单；每次到点的派发决定。Task、派发意图和“不发待分诊”在触发的同一事务里，派发在事务外追加队伍，可重启恢复；待分诊触发器在直派意图下对这一次插入静默；函数 `schedule_direct_intent`、`schedule_direct_note_skip`、`schedule_direct_fall_back`；队伍事件上有熔断触发器，日程修订上有模板守卫 |
 | `task_timing_series` / `_revision` / `task_timing_occurrence` / `_revision` / `task_timing` | 057 | 普通 Task 的一次与每日复制：系列以首个 Task 为根且唯一；每个时点 `(series, planned_at_utc)` 唯一并关联生成的 Task；系列修订和时点记录不可变，未生成的时点改期另记修订。语义见[一次与每日复制](contracts.md#普通-task-的一次与每日复制) |
-| `task_timing_dispatch` | 134 | 新观察到的每日时点请求派发，升级不重放历史；视图 `task_timing_dispatch_target` 选目标 Session：有直派名单就以名单为准（空名单也算），没有名单时 Role 恰有一个活的受管 Session 才确定；Session 忙不改变目的地 |
+| `task_timing_dispatch` | 134、219 | 新观察到的每日时点请求派发，升级不重放历史；视图 `task_timing_dispatch_target` 选目标 Session（219 起按 Role 最近一条被接受的修订，待定的修订不影响）：有直派名单就以名单为准（空名单也算），没有名单时 Role 恰有一个活的受管 Session 才确定；Session 忙不改变目的地 |
 | `flow_revision` | 160、161、171、183、187、188 | 流转清单按 `(project_id, name)` 追加修订，不可改；每版记所核的团队版本；视图 `flow_current` 取每个名字的最新一版。161 加 `flow_pick_member`（选检查人）、`flow_duration`、视图 `flow_check_not_started` 和 `escalate_flow_checks`；171 加 `flow_of_delivery`（交付所固定的流转修订）；183 加 `flow_pick_seat` 和待派队列的 `seat_session_id`（一个身份几个席位时，检查项定到哪一席）；184 加 `when: nominated`／`accept: verdict` 两种步骤用的视图 `flow_review_verdicts`（观察结论和结论行合并）、`flow_review_state`、点名表上补排的触发器 `review_nomination_flow_enqueue`；185 给 `task_proposal` 加 `flow_adopted_from`。见[流转 Flow](contracts.md#流转-flow)；187 加 `task_proposal.flow_review_conditions`（由审核步保证的验收条件编号）和 `flow_dispatch_content`（检查项的派单文字）；188 加 `flow_delivery_steps`（一份交付在流转里每一步的状态，关闭和工作索引共用） |
 | `role_settings_revision` | 180 | `role.yml` 顶层的 `skills`、`can`、`runtime`、`needs`，按 `(project_id, role_id)` 追加修订，不可改；`spec` 为空表示清空、私有文件重新生效。视图 `role_settings_current` 取每个职责的最新一版。改设定不追加职责修订。见 [RoleRegistry](contracts.md#roleregistry职责分类与修订) |
 | `capability_trial` / `capability_result` | 203 | 开工前试能力：一次试固定职责、引擎和版本、实例版本、模型、配置摘要、要试的几项、谁要的、轮数和实际用量，同一组同时只有一次没试完的；每项一条结果（`has`、`lacks`、`unsure`、代码、原因），不可改。203 另给 `task_proposal` 加 `needs`。见[开工前试能力](session-runtime.md#开工前试能力) |

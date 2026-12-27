@@ -17,20 +17,21 @@ const shown = new Set<() => void>();
 
 /**
  * What the button says. A pull request that was not made, or one that is there and was not brought up to date, is told only by the service's
- * words for it (own-sessions, `没建成 PR：…`, `PR 没更新成：…`, and `推上去了，但…` for one that was not found after the push); then it can be
+ * words for it (own-sessions, `没建成 PR：…`, `PR 没更新成：…`, `还不知道 PR …` while GitHub does not answer, and `推上去了，但…` for one that was not found after the push); then it can be
  * pressed again at once, though the files are all committed and the last press is still remembered.
  */
 export function prButton(own: Pick<OwnSession, "problem" | "version">, sent: boolean, pressed: number | undefined): { words: string; off: boolean; again: boolean } {
-  const again = /^(没建成 PR|PR 没更新成|推上去了)/.test(own.problem ?? "") && !(sent && own.version === pressed);
+  const again = /^(没建成 PR|PR 没更新成|推上去了|还不知道 PR)/.test(own.problem ?? "") && !(sent && own.version === pressed);
   return again ? { words: "再试一次", off: false, again } : sent ? { words: "已经让它去做", off: true, again } : { words: "提交并创建 PR", off: false, again };
 }
 
 /**
- * Whether the files tab offers it: with something to commit; once it was asked for here, so that the button does not vanish while nothing says
- * yet what became of it; or to ask again for one that was not made.
+ * Whether it is offered beside what is there: not with one open; with something to commit; once it was asked for here, so that the button does
+ * not vanish while nothing says yet what became of it; or to ask again for one that was not made. After one was merged or closed, only a press
+ * that still stands (`sent`) counts: an earlier one was for that.
  */
-export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, pressed: boolean, again: boolean): boolean =>
-  !own.pullRequest && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || pressed || again);
+export const offersPr = (own: Pick<OwnSession, "mode" | "pullRequest" | "changes">, sent: boolean, pressed: boolean, again: boolean): boolean =>
+  own.pullRequest?.state !== "open" && (own.mode === "branch_new" || own.mode === "branch_existing") && (!!own.changes?.files || sent || again || (pressed && !own.pullRequest));
 
 /** Whether it was asked for and still stands as asked; how to ask; and, once it was ever asked here, the version the Session was at then. */
 export function useAskedForPr(sessionId: string, working: boolean): [boolean, (version: number) => void, number | undefined] {

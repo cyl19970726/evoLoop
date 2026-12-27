@@ -44,7 +44,8 @@ export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknow
   /** What the Task was registered with as how it looks now and should; answered a moment after it is asked, as reading files is. */
   taskPictures?: Array<{ path: string; bytes: number[] }>;
   /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown>;
-  /** The bytes of the chat's pictures, by mediaId; a picture not named here comes back empty. */ media?: Record<string, number[]> }
+  /** The bytes of the chat's pictures, by mediaId; a picture not named here comes back empty. */ media?: Record<string, number[]>;
+  /** What this machine keeps of where pages stood, by the page's name (place.read). */ places?: Record<string, string> }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {
@@ -66,7 +67,7 @@ const bridge = `function (given) {
     },
     "document.words": input => { const web = given.handed && given.handed.html; return { words: (given.handed && given.handed.words) || "这是交来的那一版。", html: Array.isArray(web) ? web.includes(input.documentId) : !!web, whole: true }; },
     "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
-    "place.read": () => ({ text: null }),
+    "place.read": input => ({ text: (given.places || {})[input.page] || null }),
     "place.write": nothingBack,
     // What these come back with is what a test puts in their place.
     "own.create": nothingBack,
@@ -221,7 +222,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, taskPictures: scene.taskPictures, media: scene.media })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, taskPictures: scene.taskPictures, media: scene.media, places: scene.places })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();

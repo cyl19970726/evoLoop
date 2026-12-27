@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { acceptanceLayout } from "@evoloop/contracts";
+import { takesNewWork } from "@evoloop/core/roles";
 import { computeDue } from "@evoloop/core/scheduling";
 import type { ScheduleRevision } from "@evoloop/contracts/scheduling";
 import { canonicalUtcExample } from "@evoloop/contracts/task-timing";
 import type { TaskTimingCommand, TaskTimingInput, TaskTimingQueries, TaskTimingSeriesPage, TaskTimingView } from "@evoloop/contracts/task-timing";
 import { DomainError } from "@evoloop/contracts/ports";
+import { PgRoleQueries, standingRevisionSql } from "./roles.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const iso = (value: Date | string): string => new Date(value).toISOString();
@@ -189,8 +191,8 @@ async function copyUseDueAt(client: PoolClient, projectId: string, sourceTaskId:
 }
 async function validateTemplate(client: PoolClient, projectId: string, template: Template): Promise<void> {
   if (!uuid.test(template.owner)) throw new TaskTimingConflict("Task owner must be a real Role");
-  const role = await client.query(`SELECT state FROM role_definition WHERE project_id=$1 AND role_id=$2 FOR SHARE`, [projectId, template.owner]);
-  if (!role.rows[0] || !["active", "trial"].includes(role.rows[0].state)) throw new TaskTimingConflict("Task owner Role is not active or trial");
+  const role = await client.query(`SELECT role_id AS id,state FROM role_definition WHERE project_id=$1 AND role_id=$2 FOR SHARE`, [projectId, template.owner]);
+  if (!await takesNewWork(role.rows[0] ?? null, new PgRoleQueries(client, projectId))) throw new TaskTimingConflict("Task owner Role is not active or trial");
   if (template.stageId) {
     const stage = await client.query(`SELECT state FROM project_stage WHERE project_id=$1 AND stage_id=$2 FOR SHARE`, [projectId, template.stageId]);
     if (stage.rows[0]?.state !== "active") throw new TaskTimingConflict("Task stage is no longer active");
@@ -222,14 +224,16 @@ async function validateTemplate(client: PoolClient, projectId: string, template:
     if (!result.rows.length) throw new TaskTimingConflict(`dependency ${id} needs review before copying`);
   }
 }
+/** `leader_role` goes by what was accepted of the Role last; of a Role that has none (never accepted, or on its way out), by its current text. */
 async function loadSeries(client: PoolClient, projectId: string, seriesId: string, lock = false): Promise<SeriesRow | null> {
   const result = await client.query(`SELECT s.*,r.timezone,r.repeat,r.execute_at_utc,r.template,
-      COALESCE(role_rev.proposal->>'templateKey'='lead',false) AS leader_role
+      COALESCE(COALESCE(standing.proposal,role_rev.proposal)->>'templateKey'='lead',false) AS leader_role
     FROM task_timing_series s JOIN task_timing_series_revision r
       ON r.project_id=s.project_id AND r.series_id=s.series_id AND r.revision_id=s.current_revision_id
     JOIN role_definition role ON role.project_id=s.project_id AND role.role_id=s.authorized_role_id
     JOIN role_revision role_rev ON role_rev.project_id=role.project_id AND role_rev.role_id=role.role_id
       AND role_rev.revision_id=role.current_revision_id
+    LEFT ${standingRevisionSql("role", "standing")}
     WHERE s.project_id=$1 AND s.series_id=$2 ${lock ? "FOR UPDATE OF s" : ""}`, [projectId, seriesId]);
   return result.rows[0] ?? null;
 }
@@ -598,7 +602,7 @@ export class PgTaskTimingStore {
        FROM task_timing_series s
        JOIN task_timing_series_revision r ON r.project_id=s.project_id AND r.series_id=s.series_id AND r.revision_id=s.current_revision_id
        JOIN role_definition role ON role.project_id=s.project_id AND role.role_id=s.authorized_role_id
-       JOIN role_revision rev ON rev.project_id=role.project_id AND rev.role_id=role.role_id AND rev.revision_id=role.current_revision_id
+       ${standingRevisionSql("role", "standing")}
        JOIN LATERAL (SELECT max(b2.planned_at_utc) AS planned_at_utc FROM task_timing b2
          JOIN task t2 ON t2.project_id=b2.project_id AND t2.task_id=b2.task_id
          WHERE b2.project_id=s.project_id AND b2.series_id=s.series_id AND b2.planned_at_utc<=$5 AND t2.state<>'cancelled') newest ON newest.planned_at_utc IS NOT NULL
@@ -606,7 +610,7 @@ export class PgTaskTimingStore {
        JOIN task t ON t.project_id=b.project_id AND t.task_id=b.task_id
        WHERE s.project_id=$1 AND s.state='active' AND r.repeat='daily' AND s.authorized_actor_id=$2 AND s.authorized_role_id=$3
          AND ($4='task-timing:*' OR $4='task-timing:'||s.root_task_id::text)
-         AND role.state IN ('trial','active') AND rev.proposal->>'templateKey' IS DISTINCT FROM 'lead'
+         AND standing.proposal->>'templateKey' IS DISTINCT FROM 'lead'
          AND b.task_id<>s.root_task_id
          AND t.state='todo' AND NOT EXISTS (SELECT 1 FROM runtime_run rr WHERE rr.project_id=t.project_id AND rr.task_id=t.task_id)
        ORDER BY b.planned_at_utc, b.task_id LIMIT $6`, [projectId, actorId, roleId, scopeId, now, limit])).rows;

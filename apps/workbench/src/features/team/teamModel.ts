@@ -8,6 +8,7 @@ import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { UsageOverview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
+import { takesWork } from "../../shared/duties";
 import { readerName } from "../../shared/readerNames";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
@@ -176,6 +177,8 @@ export interface PeopleInput {
   tasksOf(session: ObservedSession): LeaderWorkTask[];
   /** Open tasks nobody holds. */
   unassigned: readonly LeaderWorkTask[];
+  /** False while the queues are not read: a task no one is assigned to may be waiting in a line, so it puts no duty among those with something wrong. */
+  queuesRead?: boolean;
   roles: readonly RoleRecord[] | null;
   usedToday: ReadonlyMap<string, number | null>;
   /** The end of the last ledger day on which the agent used anything, by its owned session id. */
@@ -208,7 +211,7 @@ export function groupPeople(input: PeopleInput): DutyGroup[] {
   };
   // Live duties first, so a duty with nobody on it still has its row (and its unheld tasks).
   for (const role of [...roles].sort((a, b) => a.createdAtUtc.localeCompare(b.createdAtUtc)))
-    if (role.state === "trial" || role.state === "active" || role.state === "retirement-pending") groupFor(role.id, role.proposal.title, role.proposal.roleClass === "system");
+    if (takesWork(role) || role.state === "retirement-pending") groupFor(role.id, role.proposal.title, role.proposal.roleClass === "system");
   // A closed Session is a retired member, not a stopped one: the duty it served keeps its row, but the closed Session is no person of the team
   // (it was read as 停住了, and as the 统筹, after the Leader was swapped and the old Session closed). Only the Sessions that are current count.
   for (const session of input.sessions.filter(session => session.runtimeState !== "closed")) {
@@ -237,7 +240,7 @@ export function groupPeople(input: PeopleInput): DutyGroup[] {
   for (const group of all) {
     const readings = group.people.map(person => person.usedToday).filter((value): value is number => value !== null);
     group.usedToday = readings.length ? readings.reduce((sum, value) => sum + value, 0) : null;
-    group.flagged = group.people.some(person => person.flagged) || group.unheld.length > 0;
+    group.flagged = group.people.some(person => person.flagged) || input.queuesRead !== false && group.unheld.length > 0;
     // 统筹 first among the system duties; inside a duty, people as the directory lists them.
   }
   const rank = (group: DutyGroup) => (group.layer === "business" ? 0 : leaderTemplate(group.role) || group.people.some(person => input.isLeader(person.session)) ? 1 : 2);
@@ -332,7 +335,7 @@ const quoted = (title: string) => `“${title}”`;
  * (only when no decision for the owner already asks about the trials).
  */
 export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderWorkTask[], staleIds: readonly string[], now: number, trialAsked: boolean,
-  laterAt: ReadonlyMap<string, string> = new Map()): Flag[] {
+  laterAt: ReadonlyMap<string, string> = new Map(), queuesRead = true): Flag[] {
   const stale = staleIds.length;
   const people = groups.flatMap(group => group.people);
   const agreed = (task: LeaderWorkTask) => laterAt.get(task.taskId) ?? null;
@@ -375,14 +378,17 @@ export function flags(groups: readonly DutyGroup[], unassigned: readonly LeaderW
       kind: "back", word: "被打回", wordTone: "waiting", people: holders, duties: holders.length ? [] : owners,
       who: holders.length ? holders.length === 1 ? holders[0]!.name : `${holders.length} 个智能体` : owners.map(group => group.name).join("、") || "职责未写",
       lead: one ? `${quoted(task.title)}被打回后搁了 ${spanText(waitedMs(task)!)}。`
-        : `${back.length} 项任务被打回后搁了一天以上，最久的 ${spanText(waitedMs(task)!)}${loose.length ? `，其中 ${loose.length} 项还没人接` : ""}。`,
-      rest: one ? person ? `之后没有再交付。接下来是${person.name}的事。` : "之后还没人接。接下来是统筹的事：指定人。"
-        : loose.length === back.length ? "接下来是统筹的事：指定人。" : loose.length ? "没人接的等统筹指定人，其余是各自的事。" : "接下来是各自的事。",
+        : `${back.length} 项任务被打回后搁了一天以上，最久的 ${spanText(waitedMs(task)!)}${loose.length && queuesRead ? `，其中 ${loose.length} 项还没人接` : ""}。`,
+      // With the queues not read, a return no one is assigned to may be waiting in a line: nobody is asked to name a person for it.
+      rest: one ? person ? `之后没有再交付。接下来是${person.name}的事。` : queuesRead ? "之后还没人接。接下来是统筹的事：指定人。" : "之后没有再交付。排队情况没读到，说不准在谁那里。"
+        : !loose.length ? "接下来是各自的事。"
+        : !queuesRead ? loose.length === back.length ? "排队情况没读到，说不准在谁那里。" : `其中 ${loose.length} 项排队情况没读到，其余是各自的事。`
+        : loose.length === back.length ? "接下来是统筹的事：指定人。" : "没人接的等统筹指定人，其余是各自的事。",
       link: one ? { label: "看这项任务", to: { kind: "task", taskId: task.taskId } } : { label: `看这 ${back.length} 项`, to: { kind: "tasks" } },
       ...(one ? {} : { tasks: back.map(item => item.task) }),
     });
   }
-  const none = unassigned.filter(task => openTask(task) && !task.sessionLine && task.phase !== "awaiting_assignment");
+  const none = queuesRead ? unassigned.filter(task => openTask(task) && !task.sessionLine && task.phase !== "awaiting_assignment") : [];
   if (none.length) {
     const owners = groups.filter(group => none.some(task => task.owner === group.id));
     const longest = Math.max(...none.map(task => waitedMs(task) ?? 0));

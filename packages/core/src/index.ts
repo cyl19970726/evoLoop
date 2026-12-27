@@ -21,14 +21,18 @@ import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } 
 import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
 import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
+import { improvementLooks, watchImprovements } from "./improvement-watch.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
+export { AGREE, IMPROVEMENT_METHOD, MOVED_ON, NOT_NOW } from "./improvement-gate.js";
+export { nextChase } from "./improvement-chase.js";
+export type { ImprovementChase, ImprovementWatch } from "./improvement-watch.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
 import { currentRetentions, validateDispatchBasis, validateReselectedOriginals, validateSelectedExternalBasis } from "./runtime/basis.js";
-import { applyRole, applyRoleBootstrap, RoleRuleError } from "./roles/index.js";
+import { applyRole, applyRoleBootstrap, RoleRuleError, standingOf, takesNewWork } from "./roles/index.js";
 import { applyRoleRuntime } from "./roles/runtime.js";
 import { applyResident } from "./resident-hosts.js";
 import { applySessionMessage } from "./session-messages/index.js";
@@ -49,7 +53,7 @@ import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
 import { applyDecisionRequest, recipientSubjects } from "./decision-requests/index.js";
-export { recipientSubjects } from "./decision-requests/index.js";
+export { briefAbout, recipientSubjects } from "./decision-requests/index.js";
 import { applyMessageGroup } from "./message-groups/index.js";
 import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assignments";
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
@@ -199,6 +203,7 @@ function required<T>(value: T | null, kind: string): T {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} was not found`);
   return value;
 }
+const reportDayOnReports = () => new DomainError("REPORT_DAY_NOT_A_REPORT", "只有报告能写是哪一天的日报，这份不是报告。");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function requireAssignableOwner(tx: Transaction, owner: string): Promise<void> {
   if (!uuid.test(owner)) return; // A temporary responsibility need not be a persistent Role.
@@ -207,7 +212,7 @@ async function requireAssignableOwner(tx: Transaction, owner: string): Promise<v
 }
 async function requireRealTaskOwner(tx: Transaction, owner: string): Promise<void> {
   const role = uuid.test(owner) ? await tx.getRole(owner) : null;
-  if (!role || !["trial", "active"].includes(role.state))
+  if (!await takesNewWork(role, tx))
     throw new DomainError("TASK_OWNER_ROLE_REQUIRED", "new Task responsibility must name an active or trial Role");
 }
 
@@ -354,7 +359,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
-      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId) };
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -571,6 +576,7 @@ export class WorkflowService {
         if (command.kind === "task") throw new DomainError("TASK_CONTENT_OWNED", "Task documents are created through task.create");
         if (command.origin && command.kind !== "issue" && command.kind !== "report" && command.kind !== "organization_review" && command.kind !== "brief")
           throw new DomainError("INVALID_ORIGIN", "Only issue and report documents may cite a Task or Run origin");
+        if (command.reportDay && command.kind !== "report") throw reportDayOnReports();
         requireBody(command.body);
         let origin: Document["origin"] = null;
         if (command.origin) {
@@ -594,7 +600,7 @@ export class WorkflowService {
         const document: Document = {
           projectId: command.projectId, id: command.documentId, title: command.title,
           version: 1, currentRevisionId: revisionId, adoptedRevisionId: null,
-          kind: command.kind ?? null, status: "draft", origin,
+          kind: command.kind ?? null, status: "draft", origin, ...(command.reportDay ? { reportDay: command.reportDay } : {}),
         };
         const revision: DocumentRevision = {
           projectId: command.projectId, documentId: document.id, id: revisionId, body: command.body,
@@ -683,6 +689,16 @@ export class WorkflowService {
         return { result: { ...base, entityId: document.id, version: document.version + 1 },
           effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
       }
+      case "document.reportDay.set": {
+        const { reportDay: before, ...document } = required(await tx.getDocument(command.documentId), "Document");
+        requireVersion(document.version, command.expectedVersion);
+        if (document.kind !== "report") throw reportDayOnReports();
+        if ((before ?? null) === command.reportDay)
+          throw new DomainError("INVALID_STATE", before ? `这份已经是 ${before} 的日报。` : "这份本来就没有写是哪一天的日报。");
+        await tx.updateDocument({ ...document, version: document.version + 1, ...(command.reportDay ? { reportDay: command.reportDay } : {}) }, document.version);
+        return { result: { ...base, entityId: document.id, version: document.version + 1 },
+          effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
+      }
       case "task.create": {
         if (await tx.getTask(command.taskId)) throw new DomainError("ALREADY_EXISTS", "Task already exists");
         checkAcceptanceSequence(command.completionBoundary, command.acceptancePrecondition);
@@ -731,8 +747,8 @@ export class WorkflowService {
         await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
-        const ownerRole = await tx.getRole(command.owner);
         const decisionOnly = command.acceptanceTarget === "decision";
+        const ownerRole = decisionOnly ? await standingOf(await tx.getRole(command.owner), tx) : null;
         if (decisionOnly && !(command.kind === "research" && !!command.stageId && command.consumer === command.owner &&
           ownerRole?.proposal?.templateKey === "cognition" && hasDecisionAuthority(principal, command.projectId, "task")))
           problems.push(new DomainError("ACCEPTANCE_POLICY", "acceptanceTarget decision is only for a cognition Role's research Task in a stage, with consumer equal to owner and Task decision authority; every other Task requires current delivery use"));
@@ -1651,9 +1667,21 @@ export class WorkflowService {
   async liveUseWaiting(principal: Principal, projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     return this.read(principal, projectId, async reader => this.waitingView(reader, principal.actorId));
   }
-  /** The same list for the service's own reminders: no caller, so nothing is "for you". */
-  liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
-    return this.deps.uow.read(projectId, reader => this.waitingView(reader, null));
+  /** The same list for the service's own reminders: no caller, so nothing is "for you". Whoever looks at an 改进任务 is told by `improvementWatch`'s caller. */
+  async liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    // What cannot be read keeps nobody else from being told; the two send under one message id, so none is told twice.
+    const settings = await Promise.resolve(this.deps.improvementTasks?.(projectId)).catch(() => null);
+    return this.deps.uow.read(projectId, async reader => {
+      const view = await this.waitingView(reader, null), taken = settings?.sender ? await improvementLooks(reader, settings) : null;
+      return taken ? { ...view, items: view.items.filter(item => !taken.has(item.taskId)) } : view;
+    });
+  }
+  /** The project has turned 改进任务 on: only there does its method name change what the service does. */
+  async improvementOn(projectId: string): Promise<boolean> { return !!await this.deps.improvementTasks?.(projectId); }
+  /** What the service has to do by itself for the project's 改进任务; null: the project has not turned that on, or names nobody to write as. */
+  async improvementWatch(projectId: string): Promise<import("./improvement-watch.js").ImprovementWatch | null> {
+    const settings = await this.deps.improvementTasks?.(projectId) ?? null;
+    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text))) : null;
   }
   private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     const observedAt = this.deps.clock.now(), limit = 500;
@@ -1880,6 +1908,9 @@ export class WorkflowService {
   hasOlderQueuedMessage(principal: Principal, projectId: string, sessionId: string, before: string) {
     return this.read(principal, projectId, reader => reader.sessionLines?.hasOlderQueuedMessage(sessionId, before) ?? Promise.resolve(false));
   }
+  sessionPausedMs(principal: Principal, projectId: string, sessionId: string, from: string, until: string) {
+    return this.read(principal, projectId, reader => reader.sessionLines?.sessionPausedMs(sessionId, from, until) ?? Promise.resolve(0));
+  }
   getSessionMessageRecord(principal: Principal, projectId: string, messageId: string) {
     return this.read(principal, projectId, reader => reader.sessionMessages?.getSessionMessage(messageId) ?? Promise.resolve(null));
   }
@@ -1923,6 +1954,8 @@ export class WorkflowService {
   }); }
   getRole(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => required(await reader.getRole(roleId), "Role")); }
   listRoles(principal: Principal, projectId: string, limit = 50, cursor?: string) { return this.read(principal, projectId, reader => reader.listRoles(pageLimit(limit), cursor)); }
+  /** The Role's latest trial or active revision; null for one never accepted. */
+  getLastStandingRoleRevision(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, reader => reader.getLastStandingRevision(roleId)); }
   listRoleRevisions(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => { required(await reader.getRole(roleId), "Role"); return reader.listRevisions(roleId); }); }
   getRoleRevision(principal: Principal, projectId: string, roleId: string, revisionId: string) { return this.read(principal, projectId, async reader => {
     required(await reader.getRole(roleId), "Role");
@@ -1964,7 +1997,7 @@ export class WorkflowService {
       const role = domain.roleId ? await reader.getRole(domain.roleId) : null;
       const base = { domain, role, link: null, session: null, automaticStart: false as const };
       if (domain.state !== "active" || !domain.roleId) return { ...base, status: "unassigned" as const };
-      if (!role || (role.state !== "trial" && role.state !== "active")) return { ...base, status: "role-unavailable" as const };
+      if (!role || !await takesNewWork(role, reader)) return { ...base, status: "role-unavailable" as const };
       const allLinks = await reader.listHostLinks(role.id);
       const links = allLinks.filter(link => link.state !== "revoked");
       const revokedOwnedSessions = new Set(allLinks.filter(link => link.state === "revoked" && link.host.kind === "owned")
