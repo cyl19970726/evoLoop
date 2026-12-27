@@ -1,6 +1,6 @@
 /** What 文档 is read from: the service's list of documents, by the kinds its tabs stand for (`shared/docs`). Metadata only; a body is read when a card or a page shows it. */
 import type { Document, Page } from "@evoloop/contracts";
-import { projectPath, type Api } from "./api";
+import { projectPath, ServiceError, type Api } from "./api";
 import { rowOf, type DocFound, type DocRow, type DocShelf, type DocTab } from "../shared/docs";
 
 /** How many pages of 100 are read of one kind before its number is no total any more. */
@@ -25,21 +25,37 @@ const sources: ReadonlyArray<readonly [DocTab, readonly string[]]> = [
   ["review", ["kind=organization_review&status=active"]],
   ["report", ["kind=other_report&status=published"]],
   ["talk", ["kind=discussion&status=active", "kind=issue&status=active"]],
-  ["other", ["kind=brief&status=active"]],
+  ["other", ["kind=brief&status=active", "kind=unkinded&status=active"]],
 ];
 const newestFirst = (a: DocRow, b: DocRow) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || b.id.localeCompare(a.id);
 
+/**
+ * Two kinds under one tab, each read up to its own cap: drawn only back to where both are read. What is older than the last one read of a
+ * cut-off kind would stand above the ones of it that are not read.
+ */
+function together(answers: ReadonlyArray<{ items: Document[]; more: boolean }>): DocRow[] {
+  if (answers.length === 1) return answers[0]!.items.map(rowOf);
+  const reached = answers.flatMap(answer => answer.more ? [answer.items.at(-1)?.updatedAt ?? ""] : []).sort().at(-1) ?? "";
+  return answers.flatMap(answer => answer.items).map(rowOf).filter(row => (row.updatedAt ?? "") >= reached).sort(newestFirst);
+}
+
 export async function readShelf(api: Api, projectId: string): Promise<DocShelf> {
+  let unkindedUnread = false as boolean;
+  /** A service from before `unkinded` refuses the word: the rest is read all the same, and the page says what it could not list. */
+  const readOne = (query: string) => whole(api, projectId, query).catch(error => {
+    if (!query.startsWith("kind=unkinded") || !(error instanceof ServiceError) || error.status !== 400) throw error;
+    unkindedUnread = true;
+    return { items: [] as Document[], more: false };
+  });
   const read = await Promise.all(sources.map(async ([tab, queries]) => {
-    const answers = await Promise.all(queries.map(query => whole(api, projectId, query)));
-    const rows = answers.flatMap(answer => answer.items).map(rowOf);
+    const answers = await Promise.all(queries.map(readOne));
     // Of one kind they come in the service's order (the daily ones by their day); two kinds together go by when they last changed.
-    return { tab, rows: queries.length > 1 ? rows.sort(newestFirst) : rows, more: answers.some(answer => answer.more) };
+    return { tab, rows: together(answers), more: answers.some(answer => answer.more) };
   }));
   const tabs = Object.fromEntries(read.map(({ tab, rows }) => [tab, rows])) as DocShelf["tabs"];
   const one = async (kind: string) => (await api.read<Page<Document>>(projectPath(projectId, `/documents?limit=1&kind=${kind}&status=active`))).items.length > 0;
   const anyReport = tabs.report.length > 0 || await one("other_report") || await one("delivery_report");
-  return { tabs, more: read.filter(item => item.more).map(item => item.tab), anyReport };
+  return { tabs, more: read.filter(item => item.more).map(item => item.tab), anyReport, ...unkindedUnread ? { unkindedUnread: true as const } : {} };
 }
 
 /**
