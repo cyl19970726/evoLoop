@@ -1,6 +1,6 @@
 import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
-import { alertableSessions, endedSessionQuotaAlerts, heldProvidersSql, listQuotaBlockedSessions, openEngineTroubleAlert, openEngineTroubleAlerts, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
+import { alertableSessions, dropProviderHoldLogins, endedSessionQuotaAlerts, heldProvidersSql, listQuotaBlockedSessions, openEngineTroubleAlert, openEngineTroubleAlerts, openProviderHoldAlert, openSchedulingStallAlert, providerHoldAlertsSaid, recordProviderHoldLogin, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
   resolveEngineTroubleAlert, resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss, resolveChildLossBlockAlert } from "@evoloop/adapter-postgres/child-loss";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs } from "@evoloop/contracts/provider-hold";
@@ -130,15 +130,24 @@ export class OpsAlertPump {
       sessions: sessions.map(s => ({ sessionId: s.session_id, role: s.role ?? null })), sessionTotal: sessions[0] ? Number(sessions[0].total) : 0, pending: await this.pending(projectId) };
   }
 
-  /** One alert per provider pause (key `hold:<hold id>`), opened while it is held and resolved when it is released; the facts are read when it opens. */
+  /**
+   * One alert per provider pause (key `hold:<hold id>`), opened while it is held and resolved when it is released; the facts are read when it opens.
+   * One message more, at most, where it turns out later to need a login (key `hold:<hold id>:login`).
+   */
   private async reconcileHolds(projectId: string): Promise<void> {
     const { pool } = this.deps;
     const held = (await pool.query("SELECT hold_id,provider,category,reason,opened_at FROM runtime_provider_hold WHERE project_id=$1 AND state='held'", [projectId])).rows;
     for (const hold of held) {
-      const key = `hold:${hold.hold_id}`;
-      if ((await pool.query("SELECT 1 FROM ops_alert WHERE project_id=$1 AND alert_key=$2", [projectId, key])).rows[0]) continue;
+      const key = `hold:${hold.hold_id}`, login = `${key}:login`, said = await providerHoldAlertsSaid(pool, projectId, [key, login], MAX_DELIVERY_ATTEMPTS), first = said.get(key);
+      if (first) {
+        // It opened for a spent quota, and a later try found that the login has ended too: waiting does not help any more. Never ahead of the first message.
+        if (hold.category === "authentication_failed" && first.category !== hold.category && first.settled && !said.has(login))
+          await recordProviderHoldLogin(pool, { projectId, alertKey: login, provider: hold.provider, at: this.now().toISOString(), details: { ...await this.holdDetails(projectId, hold), loginFoundLate: true } });
+        continue;
+      }
       await openProviderHoldAlert(pool, { projectId, alertKey: key, provider: hold.provider, openedAt: iso(hold.opened_at), details: await this.holdDetails(projectId, hold) });
     }
+    await dropProviderHoldLogins(pool, projectId);
     for (const alert of (await pool.query("SELECT alert_key,details FROM ops_alert WHERE project_id=$1 AND kind='provider_hold' AND state='open'", [projectId])).rows) {
       const holdId = String(alert.alert_key).slice("hold:".length);
       const hold = (await pool.query("SELECT state,released_at,released_by,release_reason FROM runtime_provider_hold WHERE project_id=$1 AND hold_id=$2", [projectId, holdId])).rows[0];
