@@ -15,7 +15,7 @@ import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { colourOf, placeOf } from "./goals/look";
 import { useStands } from "./goals/useStands";
-import { useTrust } from "./trust";
+import { notThere, useTrust } from "./trust";
 import { useElsewhere } from "./agent/elsewhere";
 import { useHeld } from "./today/held";
 import { askedOf, countable, progressOf, since, tasksUnread, waitingId, waitingInOrder } from "./today/order";
@@ -162,10 +162,11 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const owners = new Set(inProgress.filter(task => !inUse(task.id)).map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
   // 件 are the Tasks somebody is on: those listed whose makers stand stopped, or that wait for others, are not, nor is an agent on no Task.
-  // Without a place on the goal map a Task counts.
+  // It rests on where each stands: no number unless the goal map was read whole and not from before. A service that has none counts them all.
+  const doingWhole = workWhole && (mapRead.data ? !mapRead.data.truncated && mapTrust !== "old" : notThere(mapRead));
   const doing = underWay.filter(task => {
     const at = placed.get(task.id);
-    return !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "rework" || at.place === "used" || !!at.back));
+    return !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "rework" || at.place === "used"));
   }).length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
@@ -259,7 +260,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
   const busy = underWay.length > 0 || others.length > 0 || work?.more === true || workMissed || workOld;
-  const numbers = [...workWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday && zone ? [["今天定过", said.size]] : []] as Array<[string, number]>;
+  const numbers = [...doingWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday && zone ? [["今天定过", said.size]] : []] as Array<[string, number]>;
   // Nothing comes in above the cards while the person is among them.
   // The Tasks have to be read too, or be known not to be readable: then only the decisions and questions are said to be none.
   const nothingWaits = !!open && !!asked && !waiting.length && !rowIds.length && !ready.length && !holding && !among && trust === "fresh" && (mapRead.data ? mapTrust === "fresh" : !!unread);
@@ -310,7 +311,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shipped.length > 0 && <Shipped items={shippedShown} details={details} now={now} onSeen={onSeen} onOpen={openShipped} />}
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
-              {busy && <Section name="正在做" count={workWhole && doing ? doing : undefined}>
+              {busy && <Section name="正在做" count={doingWhole && doing ? doing : undefined}>
                 {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
