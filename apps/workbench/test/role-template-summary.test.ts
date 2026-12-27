@@ -54,3 +54,11 @@ test("malformed template list is an error, never a trustworthy empty state", () 
   changed.templates[0]!.roleClass = "business";
   assert.throws(() => parseRoleTemplateSummary(changed, projectId), /模板与合同/);
 });
+
+test("a duty with a revision waiting over approved text is still the established one", () => {
+  const value = response();
+  Object.assign(value.roles[0]!, { state: "candidate", trialStartedAtUtc: "2026-11-01T00:00:00Z" });
+  assert.deepEqual(parseRoleTemplateSummary(value, projectId).rows[0]?.roles, [{ id: roleId, title: "实际 Lead 职责" }]);
+  Object.assign(value.roles[0]!, { trialStartedAtUtc: null });
+  assert.deepEqual(parseRoleTemplateSummary(value, projectId).rows[0]?.unresolvedIds, [roleId]);
+});

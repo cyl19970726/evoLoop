@@ -94,7 +94,7 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
   }, wall)),
   t.test("what the person wrote outlives an agent's older copy, on the page too; when it has no place, the person is told", () => onPage(async ({ page, dir, click, type, key, text }) => {
     const at = join(dir, "1.dc.html"), now = () => readFile(at, "utf8"); await click("p", 2, "1.dc.html"); await key(...all); await type("我自己写的话"); await key(...Esc); await till(async () => /我自己写的话/.test(await now()), "the words to be in the file");
-    await writeFile(at, files["1.dc.html"].replace("预览怎么开", "预览这样开")); await till(async () => /我自己写的话/.test(await now()) && /预览这样开/.test(await now()), "both to stand");
+    await writeFile(at, files["1.dc.html"].replace("预览怎么开", "预览这样开")); await till(async () => /我自己写的话/.test(await now()) && /预览这样开/.test(await now()), async () => { const text = await now(); return `both to stand; not there: ${[[/我自己写的话/, "the person's"], [/预览这样开/, "the agent's"]].filter(([one]) => !one.test(text)).map(([, whose]) => whose).join(" and ") || "none, it came too late"}\n${text}`; });
     await till(() => page.run(`/我自己写的话[\\s\\S]*预览这样开/.test(document.querySelector('.board[data-file="1.dc.html"] iframe').contentDocument.body.innerText)`), "both to be seen");
     await writeFile(at, html("<h2>全都重画了</h2>")); await till(async () => /我自己写的话/.test(await text(".toasts") ?? ""), "the person to be told");
   }, wall)),
