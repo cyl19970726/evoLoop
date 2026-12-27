@@ -3,10 +3,10 @@
 import type { WorkingSession } from "@evoloop/adapter-postgres/work-health";
 
 export type WorkStop = "provider_held" | "gate_closed" | "queue_stuck" | "settings_unreadable";
-/** `yes`, also when nobody has anything to do; `partly`: some Sessions are stopped; `no`: all that should be at work are; `unknown`: it could not be read, or not of late. */
+/** `yes`, also when nobody has anything to do; `partly`: some Sessions are stopped, or do not work as they are set up; `no`: all that should be at work are; `unknown`: it could not be read, or not of late. */
 export interface WorkHealth {
   state: "yes" | "partly" | "no" | "unknown";
-  /** What stops them, the earliest of it at `since`. */
+  /** What stops them, the earliest of it at `since`; settings that cannot be read stop nobody, and have `since` only where nothing else is here. */
   why: WorkStop[]; since: string | null;
   /** When a Turn was last done. After a restart, one later than that shows that it works. */
   lastFinishedAt: string | null;
@@ -21,7 +21,7 @@ const STOPS: WorkStop[] = ["provider_held", "gate_closed", "queue_stuck", "setti
 /**
  * One that is stopped on purpose is neither stopped nor at work: it is left out. A paused model service explains what else is so of its Session.
  * `unreadable`: the projects whose team or Role settings this version cannot read, and since when. Their Sessions work, and not as they are set up:
- * that makes a yes a part, and never by itself a no. A project nobody works in does not count.
+ * that makes a yes a part, and never by itself a no. Where something is stopped, `since` is of that alone. A project nobody works in does not count.
  */
 export function judgeWork(sessions: WorkingSession[], now: Date, unreadable: ReadonlyMap<string, string> = new Map()): Pick<WorkHealth, "state" | "why" | "since" | "lastFinishedAt"> {
   const due = (at: string | null, ms: number): at is string => at !== null && now.getTime() - Date.parse(at) >= ms;
@@ -33,7 +33,7 @@ export function judgeWork(sessions: WorkingSession[], now: Date, unreadable: Rea
   const unread = [...unreadable].filter(([projectId]) => counted.some(session => session.projectId === projectId)).map(([, at]): { why: WorkStop; at: string } => ({ why: "settings_unreadable", at }));
   const wrong = [...stopped, ...unread];
   return { state: !wrong.length ? "yes" : stopped.length && stopped.length === counted.length ? "no" : "partly", why: STOPS.filter(why => wrong.some(stop => stop.why === why)),
-    since: last(wrong.map(stop => stop.at))[0] ?? null, lastFinishedAt: last(sessions.map(session => session.lastFinishedAt)).at(-1) ?? null };
+    since: last((stopped.length ? stopped : unread).map(stop => stop.at))[0] ?? null, lastFinishedAt: last(sessions.map(session => session.lastFinishedAt)).at(-1) ?? null };
 }
 
 export class WorkWatch {

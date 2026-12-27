@@ -78,7 +78,7 @@ import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
 import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
-import { readRoleCompositions, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
+import { readRoleCompositions, unreadableProjects, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -256,7 +256,7 @@ let teamSourcesLogged = "";
 const refreshTeams = async () => {
   const unreadable: UnreadableTeam[] = [], unreadableRoles: UnreadableRole[] = [];
   try { [teamSnapshot, roleSnapshot] = await Promise.all([readTeamCompositions(pool, unreadable), readRoleCompositions(pool, unreadableRoles)]); } catch { return; }
-  unreadableTeams = unreadable; unreadableSettings = [...unreadable, ...unreadableRoles].map(part => part.projectId);
+  unreadableTeams = unreadable; unreadableSettings = unreadableProjects(unreadable, unreadableRoles);
   const report = compositionReport(teamSnapshot);
   const roleSources = roleSourceLines(roleSnapshot, unreadableRoles);
   const line = JSON.stringify([report, roleSources, unreadable]);

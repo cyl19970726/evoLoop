@@ -57,8 +57,12 @@ export function composeRoles<C extends ComposableConfig>(config: C, roles: reado
   return { ...config, ...(runtime ? { runtime } : {}), ...(residentQueue ? { residentQueue } : {}) };
 }
 
-/** A Role whose latest settings this version cannot read, as a newer one may have written them. `narrows`: a `can` stands in them. */
-export interface UnreadableRole { projectId: string; roleId: string; version: number; part: string; narrows: boolean }
+/** A Role whose latest settings this version cannot read, as a newer one may have written them. `narrows`: a `can` stands in them. `retired`: nobody works as it any more. */
+export interface UnreadableRole { projectId: string; roleId: string; version: number; part: string; narrows: boolean; retired?: true }
+
+/** The projects whose team or a Role of it has settings this version cannot read. Not a retired Role: no Session is of it, and this version could not clear them. */
+export const unreadableProjects = (teams: ReadonlyArray<{ projectId: string }>, roles: readonly UnreadableRole[]): string[] =>
+  [...new Set([...teams, ...roles.filter(role => !role.retired)].map(part => part.projectId))];
 
 /** Where the settings of each Role come from, as the service's log says it: what cannot be read apart, and never as one that uses the private file. */
 export function roleSourceLines(roles: readonly RoleComposition[], unreadable: readonly UnreadableRole[]): { warnings: string[]; summary: string } {
@@ -79,13 +83,13 @@ export function roleSourceLines(roles: readonly RoleComposition[], unreadable: r
  * the skills and models; their `can` narrowed something, so it lets nothing through until they can be read again. Nothing older stands in.
  */
 export async function readRoleCompositions(pool: Pool, unreadable?: UnreadableRole[]): Promise<RoleComposition[]> {
-  const { rows } = await pool.query<{ project_id: string; role_id: string; version: number; spec: unknown }>(
-    "SELECT project_id, role_id, version, spec FROM role_settings_current WHERE spec IS NOT NULL");
+  const { rows } = await pool.query<{ project_id: string; role_id: string; version: number; spec: unknown; state: string }>(
+    "SELECT c.project_id, c.role_id, c.version, c.spec, d.state FROM role_settings_current c JOIN role_definition d ON d.project_id=c.project_id AND d.role_id=c.role_id WHERE c.spec IS NOT NULL");
   return rows.flatMap(r => {
     const parsed = roleSettingsSpecSchema.safeParse(r.spec), role = { projectId: r.project_id, roleId: r.role_id };
     if (parsed.success) return [{ ...role, settings: parsed.data }];
     const narrows = (r.spec as { can?: unknown } | null)?.can !== undefined;
-    unreadable?.push({ ...role, version: r.version, part: unreadableParts(parsed.error), narrows });
+    unreadable?.push({ ...role, version: r.version, part: unreadableParts(parsed.error), narrows, ...(r.state === "retired" || r.state === "rejected" ? { retired: true as const } : {}) });
     return narrows ? [{ ...role, settings: { can: [] } }] : [];
   });
 }

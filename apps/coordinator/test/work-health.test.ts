@@ -37,7 +37,7 @@ test("settings that cannot be read make a yes a part, of a project somebody work
   const says = (unread: [string, string][], ...sessions: WorkingSession[]) => { const { state, why, since } = judgeWork(sessions, new Date(at(60)), new Map(unread)); return [state, why.join(), since]; };
   const well = session(), held = session({ heldAt: at(10) });
   assert.deepEqual(says([["p", at(5)]], well), ["partly", "settings_unreadable", at(5)], "it works, and not as it is set up");
-  assert.deepEqual(says([["p", at(5)]], held), ["no", "provider_held,settings_unreadable", at(5)]);
+  assert.deepEqual(says([["p", at(5)]], held), ["no", "provider_held,settings_unreadable", at(10)], "it stopped when the model did, and not when the settings came");
   assert.deepEqual(says([["p", at(20)]], well, held), ["partly", "provider_held,settings_unreadable", at(10)]);
   assert.deepEqual(says([["q", at(5)]], well), ["yes", "", null], "nobody works in that one");
   assert.deepEqual(says([["q", at(7)], ["p", at(9)], ["r", at(3)]], well, session({ projectId: "q" })), ["partly", "settings_unreadable", at(7)]);
