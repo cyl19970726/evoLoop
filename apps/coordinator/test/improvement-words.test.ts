@@ -61,6 +61,7 @@ test("the user reads the names of the list beside it, an agent the names of the 
   assert.match(second({ first: { ...night, shown: "夜班".repeat(120) } })!, /^叫过(?:夜班)+夜?…，也告诉过统筹，都没动。$/, "a name that goes on leaves room for the rest");
   for (const before of ["", "夜班", "夜班的群助手会话 "]) assert.equal(second({ first: { ...night, shown: `${before}3f2b8c1e-1234-4abc-8def-0123456789ab` } }), "叫过动手的人，也告诉过统筹，都没动。", "no id, nor what is left of one where the name is cut");
   assert.match(agree(text(), last({ foundBy: "核对".repeat(60) })).readerBrief.facts[0]!, /^上次 11月2日 说装上了，(?:核对)+核?…说不好：这一周重复问了 9 次，比以前还多。$/);
+  assert.equal(agree(text(), last({ foundBy: "夜班的群助手会话 3f2b8c1e-1234-4abc-8def-0123456789ab" })).readerBrief.facts[0], "上次的结果写在详情里。");
   const unknown = { ...night, shown: null };
   assert.equal(second({ first: unknown }), "叫过动手的人，也告诉过统筹，都没动。"); assert.equal(second({ ...handedIn, first: unknown }), "叫过核对的人，也告诉过统筹，都没动。"); assert.equal(second({ ...look(), first: unknown }), "叫过约好的人，也告诉过统筹，都没动。");
   assert.match(agree(text(), last({ reopened: { by: null, reason: "没试好" } })).readerBrief.facts[1]!, /^换回去没有：没单独写。退回时写的是“没试好”。$/);

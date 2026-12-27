@@ -82,6 +82,8 @@ test("where one identity stands there twice, it is the one that is written to; b
   const handed = await late({ members, called, assigned: { kind: "owned", sessionId: "s-a" } }); assert.deepEqual([handed.first!.name, handed.first!.shown], ["check-a", "核对一号"]);
   const { ask } = await round({ members, called, state: "todo", uses: [{ result: "bad", deliveryId: "d1", actorId: "night-actor" }] }, whole.replace("改到谁：night", "改到谁：check-a").replace("哪一类：做法", "哪一类：规矩"));
   assert.match(ask[0]!.content, /改到谁：核对一号\n/); assert.equal(ask[0]!.last!.foundBy, "值班助理", "the record does not say which of them it was");
+  const alone = await round({ called: { "s-night": "夜班二号" }, state: "todo", uses: [{ result: "bad", deliveryId: "d1", actorId: "night-actor" }] }, whole.replace("哪一类：做法", "哪一类：规矩"));
+  assert.equal(alone.ask[0]!.last!.foundBy, "夜班二号", "one alone goes by its own name");
 });
 
 test("asked once more, whoever is not known has no id shown, and one of the team without a name to show is not said to be missing", async () => {
