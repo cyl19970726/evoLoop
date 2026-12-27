@@ -6,6 +6,7 @@ import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react
 import { AlertTriangle, Check, CircleHelp } from "lucide-react";
 import { askedNow, stillWaiting, type TeamMember } from "../../shared/team";
 import { circling } from "../../shared/troubles";
+import { goalTitle } from "../../shared/goal-map";
 import { carded, forThePerson } from "../../shared/waiting";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
 import type { Snapshot } from "../../shared/bridge";
@@ -114,7 +115,11 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const liveIds = new Set(live.map(item => item.id));
   const shipped: ShippedItem[] = [...live, ...(closed?.tasks ?? []).filter(task => !liveIds.has(task.id))
     .map(task => ({ id: task.id, title: task.title, standing: closedStanding(task.id), used: false }))];
-  const underWay = inProgress.filter(task => !yours.has(task.id) && !liveIds.has(task.id));
+  // In use already, today or before, is not being done. One used today and then found not to serve is being done again.
+  const placed = new Map(map?.tasks.map(task => [task.id, task]));
+  const sentBack = new Set(usedToday.filter(task => !liveIds.has(task.id)).map(task => task.id));
+  const inUse = (taskId: string) => liveIds.has(taskId) || placed.get(taskId)?.place === "used" && !sentBack.has(taskId);
+  const underWay = inProgress.filter(task => !yours.has(task.id) && !inUse(task.id));
   const [allDoing, setAllDoing] = useState(() => leftAt(spaceId)?.doing?.all ?? false), [allDone, setAllDone] = useState(() => leftAt(spaceId)?.shipped?.all ?? false), [allSaid, setAllSaid] = useState(false);
   const shippedShown = allDone ? shipped : shipped.slice(0, doneShown);
   const details = useTaskDetails([...new Set([...underWay.slice(0, doingShown).map(task => task.id), ...seen])]);
@@ -154,10 +159,14 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   // An agent whose Task waits for the person is not also listed as being at something.
   // One whose Task went live is at something else now: it is listed as that.
-  const owners = new Set(inProgress.filter(task => !liveIds.has(task.id)).map(task => task.owner));
+  const owners = new Set(inProgress.filter(task => !inUse(task.id)).map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
-  // The number is of what is listed; how many of those stand, and for whom, is said beside it.
-  const doing = underWay.length + others.length;
+  // 件 are the Tasks somebody is on: those listed whose makers stand stopped, or that wait for others, are not, nor is an agent on no Task.
+  // Without a place on the goal map a Task counts.
+  const doing = underWay.filter(task => {
+    const at = placed.get(task.id);
+    return !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "rework" || at.place === "used" || !!at.back));
+  }).length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
   // One still standing as a line among the cards is not said again down here.
@@ -301,7 +310,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shipped.length > 0 && <Shipped items={shippedShown} details={details} now={now} onSeen={onSeen} onOpen={openShipped} />}
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
-              {busy && <Section name="正在做" count={workWhole ? doing : undefined}>
+              {busy && <Section name="正在做" count={workWhole && doing ? doing : undefined}>
                 {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
@@ -325,7 +334,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                   const counted = progressOf(milestones?.stages.filter(item => item.goalId === goal.id));
                   return (
                     <li key={goal.id} className={`flex flex-col gap-1 px-3.5 py-3 ${busySide ? "border-t border-border first:border-t-0" : ""}`}>
-                      <p className="line-clamp-2 select-text font-semibold">{goal.outcome}</p>
+                      <p className="line-clamp-2 select-text font-semibold">{goalTitle(goal)}</p>
                       {stage && <p className="line-clamp-2 text-label text-text-secondary">{stage.deliverable}</p>}
                       {(counted && counted.total > 0 || progressUnread) && (
                         <div className="mt-1 flex items-center gap-2.5">
