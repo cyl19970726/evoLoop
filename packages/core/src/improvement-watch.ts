@@ -131,8 +131,9 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     // Only what stood in its own way, and since it was registered: another group's place says nothing about it, and changes nothing about how long it stands still.
     const kept = trial.some(one => one.taskId !== task.id && meets(one.place, place)), behind = !entry && ahead.some(one => meets(one, place)), frees = since(left), freedAt = frees.at(-1)?.at ?? null;
     if (!entry && await isReady(reader, task, change, settings, team, now, hash)) {
-      // Also once nothing keeps it any more, until it went: those that let it go first could not have moved, so they are not late the moment that it can.
-      if (kept || frees.some(one => dayHasCome(change, one.at, settings.timeZone))) ahead.push(place);
+      // Also once nothing keeps it any more: those that let it go first could not have moved, so they are not late the moment that it can. For as long as somebody
+      // is told of it, the Leader twice and then the user: when it stays after that, nobody would hear of the rest either, and they can go.
+      if (kept || frees.some(one => dayHasCome(change, one.at, settings.timeZone) && Date.parse(now) < Date.parse(one.at) + 3 * everyMs)) ahead.push(place);
       else if (told.some(one => meets(one, place))) told.push(place);
     }
     if (kept || behind) continue;

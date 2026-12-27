@@ -712,6 +712,15 @@ test("those that let another go first are not late the moment that it can go: no
   pass(DAY); const [asked] = await told(); assert.equal(asked!.to, "user"); assert.equal((await request(asked!.id)).task_id, behind);
 }));
 
+test("one that goes first and then stays where it is does not keep the rest unheard of for ever", () => inGroups(async () => {
+  const trial = await onTry(text()), both = await create(text({ who: "night、early", day: day(1) }), later(60)), behind = await create(text({ who: "early", day: day(1) }), later(60));
+  toMorning(3); assert.deepEqual(await told(), []);
+  await conclude(trial, "good"); assert.deepEqual(turns(await told()), [both]);
+  for (const to of ["lead", "user"]) { pass(DAY); const [late, ...more] = await told(); assert.equal(late!.to, to); assert.deepEqual(more, []); }
+  pass(DAY - HOUR); assert.deepEqual(await told(), []);
+  pass(HOUR); const [next, ...more] = await told(); assert.equal(next!.to, "lead"); assert.match(next!.text, new RegExp(behind)); assert.deepEqual(more, []);
+}));
+
 test("told that it can go, and given out: whoever was told with it can still go, and one that this keeps waiting was not told", () => inGroups(async () => {
   const all = await create(text({ who: "所有人" }), later(60)), [asked] = await told(); await answer(asked!.id, "可以改");
   await apply(await start(all)); await handIn(all); await check(all); pass(HOUR);

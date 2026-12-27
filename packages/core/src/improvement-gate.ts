@@ -78,17 +78,17 @@ export async function userSaid(tx: Reader, task: Task, settings: ImprovementSett
  * Giving it out is the agreement, so what counts is who did. A step the line takes for its entry was given out by whoever put the entry there, for
  * the text as it stood then; an entry the clock put there was given out by nobody.
  */
-async function givenOutBy(tx: Transaction, task: Task, operationId: string): Promise<{ actorId: string; fromLine: boolean; inLine: boolean }> {
+async function givenOutBy(tx: Transaction, task: Task, operationId: string): Promise<{ actorId: string; fromLine: boolean }> {
   const entry = await tx.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
   if (entry?.state !== "starting" || ![entry.assignOperationId, entry.startOperationId].includes(operationId)) {
     if (tx.improvement!.by === null) throw new DomainError("IMPROVEMENT_NOT_AGREED", "这一步是系统自动做的，没有人点过头。请统筹或者使用者本人来派。");
-    return { actorId: tx.improvement!.by, fromLine: false, inLine: !!entry };
+    return { actorId: tx.improvement!.by, fromLine: false };
   }
   if (entry.source !== "leader") throw new DomainError("IMPROVEMENT_NOT_AGREED", "这件改进任务是系统自动排进队伍的，没有人点过头。先拿出队伍（line.remove），再请统筹或者使用者本人来派。");
   const then = (await tx.listTaskRevisions(task.id)).filter(revision => revision.createdAt <= entry.appendedAt).sort((a, b) => a.version - b.version).at(-1);
   if (!then || agreedTo(then) !== agreedTo(task))
     throw new DomainError("IMPROVEMENT_NOT_AGREED", "派了以后，这件改进任务的正文或者验收又改过，点头的不是现在这一份。先拿出队伍（line.remove），看过再派一次。");
-  return { actorId: entry.sourceActorId, fromLine: true, inLine: true };
+  return { actorId: entry.sourceActorId, fromLine: true };
 }
 
 export interface OnTrial { taskId: string; title: string; started: boolean; place: Place }
@@ -163,7 +163,7 @@ export async function assertImprovementAgreed(tx: Transaction, task: Task, opera
   const others = trial.filter(one => (one.started || !giver.fromLine) && meets(one.place, place)), other = others[0];
   if (other) throw new DomainError("IMPROVEMENT_ON_TRIAL", `同一个群一次只试一处，${inTheWay(other.title, other.place, place)}${other.started ? "还没有结论" : "已经排在队伍里，还没开工"}（${other.taskId}）。` +
     (others.length > 1 ? `前面一共 ${others.length} 件，都要等。` : "") + (other.started ? "等它记了好用，或者撤掉并取消了，再派这件。" : "等它先试完，或者把它拿出队伍（line.remove），再派这件。"));
-  const first = giver.inLine ? null : await letsFirst(tx, task, place, trial, settings, team);
+  const first = giver.fromLine ? null : await letsFirst(tx, task, place, trial, settings, team);
   if (first) throw new DomainError("IMPROVEMENT_ON_TRIAL", `先让「${first.title}」（${first.taskId}）：${inTheWay(first.title, first.place, place)}登记得早，说好 ${first.installBy} 装，在等前面的试完。` +
     "要先派这件，就把那件的“哪天装”往后挪，或者取消那件。");
 }
