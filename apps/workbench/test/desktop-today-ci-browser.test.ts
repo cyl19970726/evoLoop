@@ -939,7 +939,7 @@ test("today: 件 are the Tasks somebody is on: not those that stand stopped, wai
   // Two are being made. The others that are still under way are listed with what holds them, and not counted.
   assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件/);
   assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2\b/);
-  for (const words of ["在做的那件", "返工的那件", "退回了还没人接的那件", "等别人的那件", "停住的那件", "退回过又等别人的那件", "整理"]) assert.equal(await doing.getByRole("listitem").filter({ hasText: words }).count(), 1, words);
+  for (const words of ["在做的那件", "返工的那件", "退回了还没人接的那件", "等别人的那件", "停住的那件", "退回过又等别人的那件", "整理"]) assert.equal(await doing.getByRole("listitem").getByText(words, { exact: true }).count(), 1, words);
   // In use already: it is not being done, so it does not stand here.
   assert.equal(await doing.getByText("早就用上没关的那件").count(), 0);
   // A goal is written without the marks its heading was typed with.
