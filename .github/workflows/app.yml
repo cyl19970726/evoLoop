@@ -30,9 +30,15 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
+      # One commit, as in the browser job: the history of every branch, some thousand of them, has taken more than ten of the fifteen minutes.
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # The two commits that the migration checks below compare a pull request with: the base it says it has, and main as it is now. Without them the checks are red.
+      - if: github.event_name == 'pull_request'
+        run: |
+          get() { git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main "$MIGRATION_BASE_SHA"; }
+          get || { sleep 10; get; }
+        env:
+          MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       - uses: ./.github/actions/test-postgres
       - uses: actions/setup-node@v4
         with:
@@ -158,17 +164,20 @@ jobs:
         kind: [unit, browser]
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
-      BASE: origin/${{ github.base_ref }}
+      # What is checked out is the pull request merged into its base, so the base is the first commit it was made of.
+      BASE: HEAD^1
     steps:
+      # That commit and the two it was made of. The history of every branch takes minutes now and then, and has taken more than ten.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - id: files
         run: |
+          git rev-parse --verify --quiet "HEAD^2" > /dev/null || { echo "This is not a pull request merged into its base, so what it changes is not known."; exit 1; }
           files=$(node scripts/lib/new-tests.mjs --kind ${{ matrix.kind }} --base "$BASE" --list)
           echo "${files:-no ${{ matrix.kind }} test file is added or changed}"
           if [ -n "$files" ]; then echo "any=yes" >> "$GITHUB_OUTPUT"; fi
