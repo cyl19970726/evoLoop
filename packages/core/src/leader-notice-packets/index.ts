@@ -19,7 +19,7 @@ export async function applyLeaderNoticePacket(tx: Transaction, principal: Princi
       if (!session || session.state !== "ready") throw new DomainError("SESSION_NOT_READY", "The Leader Session is not ready");
       const packet = await store.buildLeaderNoticePacket({ packetId: command.packetId, sessionId: command.sessionId, messageId: command.messageId,
         operationId: command.messageOperationId, content: command.content, noticeIds: command.noticeIds, withdraw: command.withdraw,
-        debounceSeconds: command.debounceSeconds, recipient: command.recipient, at: now });
+        debounceSeconds: command.debounceSeconds, recipient: command.recipient, squad: command.squad, at: now });
       return ok(packet.id, 1);
     }
     case "leader.noticePacket.sent": return ok((await store.markLeaderNoticePacketSent(command.packetId, now)).id, 1);
@@ -32,6 +32,16 @@ export async function applyLeaderNoticePacket(tx: Transaction, principal: Princi
       const item = await store.handleLeaderNoticeItem({ noticeId: command.noticeId, packetId: command.packetId ?? null, expectedVersion: command.expectedVersion, disposition: command.disposition,
         reason: command.reason, notBefore: command.notBefore ?? null, actorId: principal.actorId, operationId: command.operationId, at: now });
       return ok(item.noticeId, item.version);
+    }
+    // Two writes in one go: the leader's own item is settled with these words, and the coordinator gets a notice about it that reads them there.
+    case "leader.notice.raise": {
+      const packet = await store.getLeaderNoticePacket(command.packetId);
+      if (!packet?.squad) throw new DomainError("NOT_A_SQUAD_PACKET", "这一包不是作为组长收到的，没有上一级可交。直接处理它。");
+      const item = await store.handleLeaderNoticeItem({ noticeId: command.noticeId, packetId: command.packetId, expectedVersion: command.expectedVersion, disposition: "handled",
+        reason: command.reason, notBefore: null, actorId: principal.actorId, operationId: command.operationId, at: now });
+      const told = await store.raiseLeaderNotice({ noticeId: command.noticeId, squad: packet.squad, why: "raised", actorId: principal.actorId, sessionId: packet.sessionId });
+      const applied = ok(item.noticeId, item.version);
+      return told ? applied : { ...applied, result: { ...applied.result, notices: ["这一条已经写给统筹了，不再写第二条。还没发出去的，会带上你这句话；已经发出去的不再发一遍，要统筹马上知道，直接跟他说。"] } as AppliedResult };
     }
     case "leader.noticePacket.recover":
       return ok((await store.recoverLeaderNoticePacket({ packetId: command.packetId, reason: command.reason, actorId: principal.actorId, at: now })).id, 1);

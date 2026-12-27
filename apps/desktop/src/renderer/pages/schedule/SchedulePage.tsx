@@ -21,6 +21,8 @@ export interface ScheduleAt { one?: string | undefined; /** The box for a new on
 
 /** With less than this for the list, the day is not drawn along the rows; the seven days stand one under another. */
 const hoursFrom = 640;
+/** With less, the last times are left to the one that is opened. */
+const recentFrom = 480;
 /** With less, only every sixth hour is named above the day. */
 const everyThirdHourFrom = 900;
 
@@ -70,7 +72,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
                 <button type="button" onClick={() => onGo({ one: trouble.id })} className="flex-none rounded-md border border-line-strong px-3 py-1 text-label hover:bg-selected">看这件</button>
               </div>
             ))}
-            {rows.length > 0 ? <Table items={rows} zone={zone} now={now} who={who} chosen={opened?.id ?? null} hoursShown={!width || width >= hoursFrom} step={width && width < everyThirdHourFrom ? 6 : 3} onOpen={id => onGo({ one: id })} />
+            {rows.length > 0 ? <Table items={rows} zone={zone} now={now} who={who} chosen={opened?.id ?? null} hoursShown={!width || width >= hoursFrom} recentShown={!width || width >= recentFrom} step={width && width < everyThirdHourFrom ? 6 : 3} onOpen={id => onGo({ one: id })} />
               : read.data.complete && <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
             {!read.data.complete && <p role="status" className="text-label text-warning">定时的任务太多，这里没列全。</p>}
             {zone && (whole || week.count > 0) && <Week week={week} across={!width || width >= hoursFrom} onOpenTask={onOpenTask} />}
