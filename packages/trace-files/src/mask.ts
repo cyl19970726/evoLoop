@@ -305,7 +305,7 @@ export function coverTogether(parts: readonly Part[], ahead: readonly Part[] = [
   const near = all.map((part, i) => {
     const whole = wholes[i]!, before = farthest(wholes[i - 1] === whole ? reach[i - 1] : wholes[i - 1]?.on, part.words ? said : part.of === undefined ? undefined : whole.saidOn, asked.get(part.answers ?? ""));
     const after = Math.max(wholes[i + 1] === whole ? back[i + 1]! : wholes[i + 1]?.back ?? 0, part.words || part.of === undefined ? later[i]! : whole.saidBack);
-    if (part.words) { said = led = spoke === whole ? farthest(said, reach[i]) : reach[i]; spoke = whole; } else if (part.answers) led = undefined;
+    if (part.words) { said = led = spoke === whole ? farthest(said, reach[i]) : reach[i]; spoke = whole; } else if (part.answers && part.of === undefined) led = undefined;
     if (part.call) asked.set(part.call, farthest(reach[i], reachOver(part.text), led));
     return i < ahead.length || i >= ahead.length + parts.length ? [] : nearSpans(part.text, before, after);
   }).slice(ahead.length, ahead.length + parts.length);
@@ -376,6 +376,13 @@ export function pagesOf(body: Masked, bytes: number): Masked[] {
   }
   if (page || !pages.length) pages.push(page);
   return pages as Masked[];
+}
+
+/** What the host marks as quoted from an earlier message, taken out of what was said with it: `<!-- reply 3 -->` and the `>` lines below. Done on covered text, so that taking it apart changes nothing about what is covered. */
+export function quotedIn(said: Masked): { quotes: Masked[]; rest: Masked } {
+  const quotes: string[] = [];
+  const rest = said.replace(/(?<![^\n])<!-- reply \d{1,9} -->\r?\n((?:>[^\n]*(?:\n|$))+)/g, (_, lines: string) => { quotes.push(lines.replace(/^> ?/gm, "").trim()); return ""; });
+  return { quotes: quotes.filter(quote => quote) as Masked[], rest: (quotes.length ? rest.trim() : said) as Masked };
 }
 
 export function trimmed(text: Masked): Masked { return text.trim() as Masked; }
