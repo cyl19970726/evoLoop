@@ -1590,6 +1590,21 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     assert.equal(await two(page).count(), 0);
   });
 
+  await t.test("passed this time with nothing said: what failed the time before is not set under its row", async t => {
+    const again = { ...delivery, id: uuid(402), createdAt: at(5) };
+    const tried = (of: string, minute: number, result: "passed" | "failed", more: Record<string, string> = {}) => ({ id: uuid(500 + minute), deliveryId: of, observer: "owner", actorId: "owner",
+      observerKind: "human", result: result === "passed" ? "used" : "notUsed", createdAt: at(minute), conditionReview: { results: [{ number: 1, condition: "重放一遍", result, ...more }] } });
+    const { page } = await open(t, dist, spread(made({ deliveries: [delivery, again], observations: [tried(delivery.id, 4, "failed", { reason: "横屏时按钮被盖住了" }), tried(again.id, 6, "passed")] }), waiting));
+    await toTask(page);
+    await open_(page);
+    const table = whole(page).getByRole("table", { name: "验收" });
+    await table.getByRole("img", { name: "过了" }).or(table.getByRole("button", { name: /过了，看看到了什么/ })).first().waitFor({ timeout: 5_000 });
+    assert.equal(await table.getByText("横屏时按钮被盖住了").count(), 0);
+    // Its own mark still says it.
+    await table.getByRole("button", { name: /没过，看原因/ }).click();
+    await table.getByText("横屏时按钮被盖住了").waitFor({ timeout: 5_000 });
+  });
+
   await t.test("Esc goes back to the two columns first, then leaves", async t => {
     const { page } = await open(t, dist, spread(made(), waiting));
     await toTask(page);
