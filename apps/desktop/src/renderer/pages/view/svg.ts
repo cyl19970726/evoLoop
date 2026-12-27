@@ -6,7 +6,8 @@
 export interface Vector { text: string; w: number; h: number }
 /** For one that states no size, its viewBox is drawn this long on the longer side. */
 const unsized = 480;
-const rootTag = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/i;
+// Tried at the first `<svg` only: tried at each in turn, a file of many that never close takes seconds.
+const rootTag = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/iy;
 
 const length = (value: string | undefined): number | null => {
   const found = /^\s*(\d+\.?\d*|\.\d+)\s*(px)?\s*$/i.exec(value ?? "");
@@ -14,8 +15,10 @@ const length = (value: string | undefined): number | null => {
 };
 
 export function svgPicture(text: string): Vector {
-  // Comments can hold what looks like the root; blanked, not removed, so places stay where they are.
-  const found = rootTag.exec(text.replace(/<!--[\s\S]*?-->/g, comment => " ".repeat(comment.length)));
+  // Comments can hold what looks like the root; blanked, not removed, so places stay where they are. One that never closes runs to the end.
+  const bare = text.replace(/<!--[\s\S]*?(?:-->|$)/g, comment => " ".repeat(comment.length)), at = bare.search(/<svg\b/i);
+  rootTag.lastIndex = Math.max(at, 0);
+  const found = at < 0 ? null : rootTag.exec(bare);
   if (!found) return { text, w: 300, h: 150 };
   const tag = found[0], attribute = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag)?.slice(1).find(value => value !== undefined);
   const width = length(attribute("width")), height = length(attribute("height"));

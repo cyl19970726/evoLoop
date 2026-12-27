@@ -30,7 +30,8 @@ const io: SceneIO = {
     const again = () => note("again", key);
     // One the test refuses says so with the code the service would.
     return input === null ? none : value === undefined ? { ...none, error: "读不到。", again }
-      : value.refused ? { ...none, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again };
+      // `was`: what had been read before the refusal; the page's own reading keeps it beside the reason.
+      : value.refused ? { ...none, data: value.was ?? null, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
   command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
   undo: async input => {

@@ -96,6 +96,15 @@ test("a picture that cannot be looked at is said in a sentence of ours, one for 
     assert.ok(said(code).again);
   }
   for (const code of ["TOO_LARGE", "IMAGE_TOO_LARGE", "NOT_AN_IMAGE"]) assert.ok(!said(code).again, `${code}: trying again cannot help`);
+  // Said over an old picture that could not be read anew: a few words, and nothing where it cannot be told whether the picture changed.
+  assert.equal(said("MEDIA_REFUSED", "这个 Session 的图片和附件已达 256 MB 上限，没有保存").short, "会话存的图满了");
+  assert.equal(said("MEDIA_REFUSED", "整个实例的图片和附件已达 8192 MB 上限，没有保存").short, "服务存的图满了");
+  assert.equal(said("MEDIA_REFUSED", "磁盘剩余空间不足，暂时不保存图片和附件，先清理磁盘").short, "服务那台电脑磁盘不够了");
+  for (const code of ["TOO_LARGE", "IMAGE_TOO_LARGE"]) assert.equal(said(code).short, "新的超过 10 MB");
+  assert.equal(said("NOT_FOUND").short, "文件不在了");
+  assert.equal(said("FORBIDDEN").short, "没有权限看新的");
+  for (const code of ["MEDIA_REFUSED", "NOT_AN_IMAGE", "SOMETHING_NEW", null]) assert.equal(said(code).short, "新的没读到");
+  for (const code of ["OFFLINE", "UNREACHABLE"]) assert.equal(said(code).short, null);
 });
 
 test("a vector picture is given a size by its viewBox when it states none, and its namespace when it lacks one", () => {
@@ -115,4 +124,14 @@ test("a vector picture is given a size by its viewBox when it states none, and i
   const whole = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>`;
   assert.equal(svgPicture(whole).text, whole);
   assert.match(svgPicture(`<svg width="1" height="1"><use xlink:href="#a"/></svg>`).text, /xmlns:xlink=/);
+});
+
+test("a vector file written wrong is answered at once: a root or a comment that never closes", () => {
+  for (const text of ["<svg ".repeat(20_000), "<!-- ".repeat(100_000)]) {
+    const began = performance.now();
+    assert.deepEqual(svgPicture(text), { text, w: 300, h: 150 });
+    assert.ok(performance.now() - began < 500, `${text.slice(0, 4)}…`);
+  }
+  // What stands inside a comment that never closes is no root.
+  assert.deepEqual(svgPicture(`<!-- <svg width="1" height="1"/>`).w, 300);
 });

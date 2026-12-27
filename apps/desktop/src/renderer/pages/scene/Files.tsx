@@ -165,7 +165,8 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   const sides = drawable !== null ? <Sides names={["图", "代码"]} side={side} choose={setSide} /> : laid !== null ? <Sides names={["排好版", "源码"]} side={side} choose={setSide} /> : null;
   const reading = <p className="px-4 py-3 text-small text-text-secondary">正在读…</p>;
   if (data?.kind === "image" || drawable !== null && paged)
-    return <Suspense fallback={reading}><PictureFile path={path} byteSize={data!.byteSize} extra={<>{sides}{changes}</>}
+    // A newer one that could not be read leaves this one on show: said, or it passes for what the file is now.
+    return <Suspense fallback={reading}><PictureFile path={path} byteSize={data!.byteSize} extra={<>{sides}{changes}</>} stale={fresh.error ? unreadable(fresh.code, fresh.error).short : null}
       source={data?.kind === "image" ? { kind: "raster", mediaId: data.mediaId, width: data.width, height: data.height } : { kind: "vector", text: drawable! }} /></Suspense>;
   // A picture that cannot be looked at is said in our own words; a service that only reads reports one as a binary file.
   const refusal = data?.kind === "binary" && data.mediaType?.startsWith("image/") ? unreadable("READ_ONLY")

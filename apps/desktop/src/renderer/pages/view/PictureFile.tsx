@@ -1,6 +1,7 @@
 /** A picture among the files: its name and measures, the tools, and the picture. One from the service's store, or an SVG file's own words. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@evoloop/ui";
+import { X } from "lucide-react";
 import { useIO } from "../scene/io";
 import { nameOf } from "./paths";
 import { KeepTools, Measures, Stage, ZoomTools } from "./PictureView";
@@ -13,8 +14,8 @@ export type Source = { kind: "raster"; mediaId: string; width: number | null; he
 
 interface Ready { url: string | null; bytes: Uint8Array | null; size: Size | null; onSize?: (size: Size) => void; failed: ReactNode }
 
-/** The frame shared by both kinds. `extra`: what stands at the right of the line of tools. */
-function Frame({ path, byteSize, extra, picture }: { path: string; byteSize: number; extra: ReactNode; picture: Ready }) {
+/** The frame shared by both kinds. `extra`: what stands at the right of the line of tools. `stale`: why a newer picture could not be read. */
+function Frame({ path, byteSize, extra, stale, picture }: { path: string; byteSize: number; extra: ReactNode; stale: string | null; picture: Ready }) {
   const { keep } = useIO();
   const zoom = useZoom(path, picture.size), image = useRef<HTMLImageElement>(null);
   return (
@@ -30,12 +31,18 @@ function Frame({ path, byteSize, extra, picture }: { path: string; byteSize: num
           {extra}
         </div>
       </div>
-      <Stage zoom={zoom} size={picture.size} url={picture.url} alt={nameOf(path)} image={image} onSize={picture.onSize}>{picture.failed}</Stage>
+      <Stage zoom={zoom} size={picture.size} url={picture.url} alt={nameOf(path)} image={image} onSize={picture.onSize}>
+        {picture.failed}
+        {/* At the bottom left: what came of keeping a copy stays at the top right. */}
+        {picture.url && stale && <p role="status" className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex max-w-[calc(100%-1.25rem)] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-small shadow-lg">
+          <X aria-hidden="true" className="size-3.5 flex-none text-destructive" />旧图：{stale}
+        </p>}
+      </Stage>
     </section>
   );
 }
 
-function Raster({ path, byteSize, mediaId, width, height, extra }: { path: string; byteSize: number; mediaId: string; width: number | null; height: number | null; extra: ReactNode }) {
+function Raster({ path, byteSize, mediaId, width, height, extra, stale }: { path: string; byteSize: number; mediaId: string; width: number | null; height: number | null; extra: ReactNode; stale: string | null }) {
   const { media } = useIO();
   const { shown, failed, retry } = usePicture(path, mediaId, () => media(mediaId, "original"));
   const [natural, setNatural] = useState<{ of: string; size: Size } | null>(null);
@@ -44,11 +51,11 @@ function Raster({ path, byteSize, mediaId, width, height, extra }: { path: strin
   const state = !shown && <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center text-small">
     {failed ? <>{failed.words}{failed.again && <Button variant="secondary" size="compact" onClick={retry}>再试</Button>}</> : <span className="text-text-secondary">正在读…</span>}
   </div>;
-  return <Frame path={path} byteSize={byteSize} extra={extra} picture={{ url: shown?.url ?? null, bytes: shown?.bytes ?? null, size,
+  return <Frame path={path} byteSize={byteSize} extra={extra} stale={stale} picture={{ url: shown?.url ?? null, bytes: shown?.bytes ?? null, size,
     onSize: next => { if (shown) setNatural({ of: shown.url, size: next }); }, failed: state }} />;
 }
 
-function Vector({ path, byteSize, text, extra }: { path: string; byteSize: number; text: string; extra: ReactNode }) {
+function Vector({ path, byteSize, text, extra, stale }: { path: string; byteSize: number; text: string; extra: ReactNode; stale: string | null }) {
   const drawn = useMemo(() => svgPicture(text), [text]);
   const url = useMemo(() => URL.createObjectURL(new Blob([drawn.text], { type: "image/svg+xml" })), [drawn]);
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
@@ -62,10 +69,10 @@ function Vector({ path, byteSize, text, extra }: { path: string; byteSize: numbe
     return () => { here = false; };
   }, [url]);
   const failed = broken === url ? <div role="status" className="absolute inset-0 flex items-center justify-center px-4 text-center text-small">这张矢量图画不出来，看代码吧。</div> : false;
-  return <Frame path={path} byteSize={byteSize} extra={extra} picture={{ url: broken === url ? null : url, bytes, size: { w: drawn.w, h: drawn.h }, failed }} />;
+  return <Frame path={path} byteSize={byteSize} extra={extra} stale={stale} picture={{ url: broken === url ? null : url, bytes, size: { w: drawn.w, h: drawn.h }, failed }} />;
 }
 
-export default function PictureFile({ path, byteSize, source, extra }: { path: string; byteSize: number; source: Source; extra: ReactNode }) {
-  return source.kind === "raster" ? <Raster path={path} byteSize={byteSize} mediaId={source.mediaId} width={source.width} height={source.height} extra={extra} />
-    : <Vector path={path} byteSize={byteSize} text={source.text} extra={extra} />;
+export default function PictureFile({ path, byteSize, source, extra, stale }: { path: string; byteSize: number; source: Source; extra: ReactNode; stale: string | null }) {
+  return source.kind === "raster" ? <Raster path={path} byteSize={byteSize} mediaId={source.mediaId} width={source.width} height={source.height} extra={extra} stale={stale} />
+    : <Vector path={path} byteSize={byteSize} text={source.text} extra={extra} stale={stale} />;
 }

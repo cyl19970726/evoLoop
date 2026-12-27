@@ -1638,6 +1638,37 @@ test("files: the strip goes through the pictures of a folder without reading tho
   assert.equal(await tall.getByLabel("现在的大小").innerText(), chosen);
 });
 
+test("files: a newer picture that cannot be read leaves the old one on show and says so in its corner, not when offline", { skip, timeout: 60_000 }, async t => {
+  const drawing = (r: number) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="${r}"/></svg>`;
+  const kinds = [["shots/tall.png", picture("shots/tall.png", "m-tall", 600, 1600), picture("shots/tall.png", "m-tall2", 600, 1600)],
+    ["shots/mark.svg", words_("shots/mark.svg", drawing(8)), words_("shots/mark.svg", drawing(6))]] as const;
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("mark.svg", "tall.png"), "file:shots/tall.png": kinds[0][1], "file:shots/mark.svg": kinds[1][1] });
+  for (const [path, first, newer] of kinds) {
+    const set = (value: unknown) => page.evaluate(([key, next]: [string, unknown]) => (window as any).h.set(key, next), [`file:${path}`, value] as const);
+    const refused = (code: string, message = "") => set({ was: first, refused: { code, message } });
+    await choose(path);
+    const image = view(path).locator("[data-picture-stage] img"), old = view(path).getByText(/^旧图/);
+    await image.waitFor();
+    const address = await image.getAttribute("src");
+    assert.equal(await old.count(), 0);
+    await refused("MEDIA_REFUSED", "这个 Session 的图片和附件已达 256 MB 上限，没有保存");
+    const said = view(path).getByText("旧图：会话存的图满了", { exact: true });
+    await said.waitFor();
+    assert.equal(await image.getAttribute("src"), address);
+    const at = (await said.boundingBox())!, stage = (await view(path).locator("[data-picture-stage]").boundingBox())!;
+    assert.ok(at.x - stage.x < 24 && stage.y + stage.height - at.y - at.height < 24, `${path}: not in the bottom left corner`);
+    // Offline, the head of the page says so already, and whether the picture changed cannot be told.
+    await refused("OFFLINE", "现在连不上服务。");
+    await old.waitFor({ state: "detached" });
+    await image.waitFor();
+    await refused("TOO_LARGE");
+    await view(path).getByText("旧图：新的超过 10 MB", { exact: true }).waitFor();
+    await set(newer);
+    await old.waitFor({ state: "detached" });
+    await until(async () => await image.getAttribute("src") !== address, `${path}: the new picture did not come`);
+  }
+});
+
 test("files: a picture that cannot be looked at says why in a sentence of ours", { skip, timeout: 60_000 }, async t => {
   const refused = (code: string, message: string) => ({ refused: { code, message } });
   const { page, choose, view } = await files(t, {
