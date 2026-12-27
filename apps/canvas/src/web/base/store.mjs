@@ -350,7 +350,7 @@ function rewritten(path, text) {
   } }, 30_000, "undo");
 }
 
-/** What the folder has now, put together with what is not written yet. @param {{ seq?: number, files?: Record<string, { text: string, hash: string } | null>, index?: Index, indexHash?: string, trouble?: string[], broken?: boolean }} news */
+/** What the folder has now, put together with what is not written yet. @param {{ seq?: number, files?: Record<string, { text: string, hash: string, over?: string } | null>, index?: Index, indexHash?: string, trouble?: string[], broken?: boolean }} news */
 export function take(news) {
   // Read before the last save here: what it says of that is old.
   if (news.seq !== undefined && news.seq < seq) return void refresh().catch(() => undefined);
@@ -369,8 +369,9 @@ export function take(news) {
       continue;
     }
     if (mine?.hash === theirs.hash) continue;
-    // Taken away here, and only waiting for that when they wrote it: it is there anew, as if it had been away already.
-    if (!mine && wait && wait.hash !== "" && wait.hash !== theirs.hash && !sendingFiles.has(path)) { gone.delete(path); held.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
+    // Taken away here, and only waiting for the list when they wrote it: it is there anew, as if it had been away already. But when it is the canvas itself that
+    // has put a word of the person's back into what they had taken away, it goes, and what is in it stays in a version.
+    if (!mine && wait && wait.hash !== "" && wait.hash !== theirs.hash && theirs.over !== wait.hash && !sendingFiles.has(path)) { gone.delete(path); held.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
     if (!mine) { if (gone.has(path)) { const had = gone.get(path), anew = had?.hash !== theirs.hash; if (anew) rewritten(path, theirs.text); gone.set(path, { hash: theirs.hash, base: theirs.text, unseen: anew || had?.unseen }); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
     readAt.set(path, news.seq ?? 0);
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
