@@ -50,6 +50,7 @@ test("a skill is a column of its own: with one that has it nobody has tried it, 
   assert.deepEqual(marks(of, "a"), { "shop-lookup": "untried", gone: "missing", refund: null, reply: "untried" });
   assert.deepEqual(marks(of, "b"), { "shop-lookup": "untried", gone: null, refund: "missing", reply: null });
   assert.deepEqual(of.rows.map(row => row.lacks), [["gone"], ["refund"], null]);
+  assert.equal(of.rows[0]!.cells[2]?.why, "找不到它的文件");
 });
 
 test("what could not be read is not said to be missing, and nothing is counted as if it were known", () => {
