@@ -105,6 +105,7 @@ test("given to a person by hand: each step of the last time, and what was said w
 test("what stands still ends with the stop, which is said by the page; what waits for the person is told where", () => {
   assert.deepEqual(seen({ item: item({ step: "做", waits: "held", stop: { id: "x", memberId: dev.id, since: at("12:36") } }), stops: 1, awaited: null }), [["11:55", "开发交了", "done"]]);
   assert.deepEqual(seen({ item: item({ yours: true, going: false }), awaited: null }).at(-1), [null, "在“今天”等你", "yours"]);
+  assert.deepEqual(seen({ item: item({ step: "做", waits: "again", back: true, yours: true, stop: { id: "x", memberId: dev.id, since: at("12:36") } }), stops: 1, awaited: null }).at(-1), [null, "在“今天”等你", "yours"], "who has it stands still, and it is for the person all the same");
   assert.deepEqual(seen({ item: item({ waits: "task", over: true, task: { id: "t9", title: "测试库", over: "cancelled" } }), awaited: null, words: "“测试库”取消了" }).at(-1), [null, "“测试库”取消了", "late"]);
   assert.deepEqual(seen({ item: null, detail: task({ state: "done", closures: [{ id: "c", deliveryId: "d1", actorId: "role-统筹", reason: "", createdAt: at("14:00") }], deliveries: [made({ taskRevisionId: "r0" })] }) }), [["11:55", "开发交了", "done"], ["14:00", "办完了", "done"]], "gone from the list while it was open");
 });
@@ -141,6 +142,8 @@ test("the words they gave with it, in the order they were said", () => {
   const detail = task({ observations: [saw("failed", "12:40"), saw("notUsed", "10:00")], completion: { liveUse: { handedOver: null, plan: null, records: [{ id: "u", deliveryId: "d1", actorId: "me", seen: "用着卡。", result: "bad", createdAt: at("13:00") }] } } });
   assert.deepEqual(saidOf(detail, [], at("11:55")).map(({ by, at, words }) => [by, at.slice(11, 16), words]), [["role-开发", "11:55", "修好了，照这样试。"], ["role-独立体验", "12:40", "点了没反应。"], ["me", "13:00", "用着卡。"]]);
   assert.deepEqual(saidOf(task({ deliveries: [made({ technicalEvidence: "  " })] }), [], at("11:55")), []);
+  assert.deepEqual(saidOf(detail, [], at("11:55"), { by: "as-lead", at: at("12:50"), words: "先看日志。再重跑。" }).map(({ by, words, signed }) => [by, words, signed]).slice(1, 3), [["role-独立体验", "点了没反应。", undefined], ["as-lead", "先看日志。再重跑。", true]], "what was written on it goes among them, by when it was");
+  assert.equal(saidOf(detail, [], at("12:45"), { by: "as-lead", at: at("12:41"), words: "先看日志。再重跑。" })[0]!.words, "先看日志。再重跑。", "it is of the stop, though the work was given out again since");
 });
 
 test("the checks of a pull request: not read is not passed, and those of a later state are not of what was handed in", () => {

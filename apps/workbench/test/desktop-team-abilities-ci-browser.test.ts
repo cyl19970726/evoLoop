@@ -61,8 +61,9 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await right.click(); await left.waitFor({ timeout: 3_000 }); await settled(); assert.deepEqual(await between(), [true, true]); assert.ok(await at() > 0); assert.equal(await clear(), true, "on the way");
     for (let n = 0; n < 8 && await right.count(); n++) { const from = await at(); await right.click(); await page.waitForFunction((was: number) => document.querySelector("section[aria-label=谁会什么]")!.scrollLeft > was, from, { timeout: 3_000 }); await settled(); }
     assert.deepEqual([await right.count(), await left.count()], [0, 1], "at the end there is nothing more to that side");
-    // The words of a mark are there without the pointer, and what a skill is for on its name.
-    assert.equal(await table(page).getByRole("columnheader", { name: "shop-lookup" }).getAttribute("title"), "给一个单号，说出这一单现在的状态");
+    // The words of a mark are there without the pointer, and what a skill is for on its name, in one sentence; one that does not say it in Chinese is only named.
+    const about = (name: string) => table(page).getByRole("columnheader", { name }).getAttribute("title");
+    assert.deepEqual([await about("shop-lookup"), await about("evoloop-workflow")], ["给一个单号，说出这一单现在的状态", "evoloop-workflow"]);
   });
 
   await t.test("a name opens that agent beside the table, and it is still 能力 when one comes back", async t => {

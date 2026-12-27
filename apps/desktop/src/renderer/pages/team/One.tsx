@@ -28,7 +28,7 @@ import { GoOn } from "./GoOn";
 import { followWords, longWords, sentBack } from "./handed";
 import { StopWords } from "./StopWords";
 import { Tell } from "./Tell";
-import { beganAt, byHand, checksOf, marksOf, saidOf, type Known, type Look } from "./timeline";
+import { beganAt, byHand, checksOf, marksOf, saidOf, type Known, type Look, type Mark } from "./timeline";
 import { useSigners } from "./useSigners";
 import { Words } from "./Words";
 
@@ -131,8 +131,8 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
   const read = useResource("task", taskId), detail = read.data, handed = detail && deliveryOf(detail);
   // Each only where it can say something: its wordings until it was handed over, its hand-offs to a person where it had any.
   const givenRead = useResourceIf("taskAssignment", detail ? taskId : null), wordings = useResourceIf("taskRevisions", detail && !handed ? taskId : null);
-  const stepsRead = useResourceIf("taskHandoffs", detail?.personalHandoff ? taskId : null), followRead = useResourceIf("taskFollowUp", stops.length ? null : taskId);
-  const partial = [useLost(givenRead, offline), useLost(wordings, offline), useLost(stepsRead, offline), useLost(followRead, offline), dayMissed].some(Boolean);
+  const stepsRead = useResourceIf("taskHandoffs", detail?.personalHandoff ? taskId : null), followRead = useResourceIf("taskFollowUp", taskId);
+  const partial = [useLost(givenRead, offline), useLost(wordings, offline), useLost(stepsRead, offline), useLost(followRead, offline) && !stops.length, dayMissed].some(Boolean);
   const called = listed ?? detail?.task.title, title = called ?? "任务", close = useRef<HTMLButtonElement>(null);
   // Opened over what was pressed: the keyboard would be nowhere.
   useEffect(() => { if (document.activeElement === document.body) close.current?.focus({ preventScroll: true }); }, []);
@@ -145,11 +145,13 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
     const seat = who(session); return seat && seat.it !== "对方" ? seat : plain;
   };
   // What somebody wrote on it is told by what they sign with alone: that they were given the work under it as well says nothing of who wrote.
-  const { nameOf } = useSigners(members), began = detail && beganAt(detail, handoffs, assignment), follow = began ? followRead.data?.followUp : undefined, seen = began ? seenTo(follow, began) : null;
+  const { nameOf } = useSigners(members), began = detail && beganAt(detail, handoffs, assignment), follow = began ? followRead.data?.followUp : undefined, seen = began ? seenTo(follow, stops.length ? stops[0]!.since : began) : null;
   const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, stops: stops.length, now: dayAt, who: whoever, me: actorId,
-    followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, nameOf(seen.by), zone, now, followRead.freshness === "current"), ...seen.noted && { noted: true as const } } : null, clock: at => clockTime(at, zone) });
-  const said = detail && began ? saidOf(detail, handoffs, began) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
+    followUp: seen && follow && !stops.length ? { at: follow.updatedAt, text: followWords(seen, nameOf(seen.by), zone, now, followRead.freshness === "current"), ...seen.noted && { noted: true as const } } : null, clock: at => clockTime(at, zone) });
+  const said = detail && began ? saidOf(detail, handoffs, began, seen?.whole && !seen.noted && follow ? { by: seen.by, at: follow.updatedAt, words: seen.whole } : null) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
   const spent = item ? longWords(item, words, ms, day) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
+  const line = (mark: Mark) => <Step key={mark.key} at={mark.at} look={mark.look} zone={zone} now={now}>{mark.look === "yours"
+    ? <button type="button" onClick={onToday} className="flex items-center gap-1 rounded-sm text-warning hover:underline">{mark.text}<ChevronRight size={14} aria-hidden="true" /></button> : mark.text}</Step>;
   return (
     <section aria-label={`${title}这件活`} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">
@@ -168,15 +170,15 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
         {none ? <p role="status">{none}</p> : (marks.length > 0 || stops.length > 0) && (
           <Part name="走到哪一步" beside={partial && <span role="status" className="font-normal">没读全</span>}>
             <ol className="grid grid-cols-[auto_9px_minmax(0,1fr)] gap-x-3">
-              {marks.map(mark => <Step key={mark.key} at={mark.at} look={mark.look} zone={zone} now={now}>{mark.look === "yours"
-                ? <button type="button" onClick={onToday} className="flex items-center gap-1 rounded-sm text-warning hover:underline">{mark.text}<ChevronRight size={14} aria-hidden="true" /></button> : mark.text}</Step>)}
+              {marks.filter(mark => mark.at !== null).map(line)}
               {stops.map(stop => <Step key={stop.id} at={stop.since} look="bad" zone={zone} now={now}><div className="flex flex-col items-start gap-2"><p><StopWords loud stop={stop} members={members} zone={zone} now={now} /></p><GoOn stop={stop} /></div></Step>)}
+              {marks.filter(mark => mark.at === null).map(line)}
             </ol>
           </Part>
         )}
         {said.length > 0 && <Part name="他们说了什么">
-          <ul className="flex flex-col gap-3.5">{said.map(({ key, by, at, words }) => {
-            const speaker = by === null ? null : whoever(by);
+          <ul className="flex flex-col gap-3.5">{said.map(({ key, by, at, words, signed }) => {
+            const speaker = by === null ? null : signed ? { id: who(by)?.id ?? by, name: nameOf(by) } : whoever(by);
             return (
               <li key={key} className="flex gap-2.5">
                 {speaker?.name ? <Face id={speaker.id} name={speaker.name} /> : <span aria-hidden="true" className="size-[26px] flex-none" />}

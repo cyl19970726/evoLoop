@@ -54,6 +54,15 @@ export type Kind = "general" | "skill";
 export interface Column { key: string; name: string; kind: Kind; about: string | null; /** How many were seen to do it. Null: not known of all, or nobody was tried at it, which is not that nobody can. */ can: number | null }
 /** Which of the five that are tried a column is; null for a skill. */
 export const generalOf = (key: string): Capability | null => key.startsWith("general:") ? key.slice("general:".length) as Capability : null;
+const quoted = "“[^”]*”|\"[^\"]*\"|「[^」]*」|『[^』]*』";
+/** A sentence: what ends within quotes or brackets ends none, nor does a full stop within a name. */
+const sentences = new RegExp(`(?:${quoted}|（[^）]*）|\\([^)]*\\)|[.!?](?!\\s)|[^。！？.!?\\r\\n])+[。！？.!?]?`, "gu");
+/** What a skill says it is for, in one sentence: the first that is in Chinese, whatever one in another language quotes. Null: it has none. */
+export function inChinese(about: string | null): string | null {
+  const count = (words: string, what: RegExp) => words.replace(new RegExp(quoted, "gu"), "").match(what)?.length ?? 0;
+  const said = about?.match(sentences)?.find(words => count(words, /\p{Script=Han}/gu) > count(words, /[A-Za-z][\w-]*/g));
+  return said?.trim().replace(/。$/u, "") ?? null;
+}
 export interface AbilityRow { id: string; /** One for each column. */ cells: Array<Cell | null>; unread: Kind[]; /** What it needs and has not. Null: it does not say what it needs, or that is not all known. */ lacks: string[] | null }
 
 export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "runtime">>, factsOf: (roleId: string) => RoleFacts, now: number): { columns: Column[]; rows: AbilityRow[] } {
