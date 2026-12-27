@@ -1038,6 +1038,12 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
   await take.waitFor();
   assert.equal(await page.getByText("这个终端在别处打开了").count(), 0, "written out on the page");
   await reasonOf(page, take, "这个终端在别处打开了");
+  // It can be pressed: the press puts the reason away, as any tooltip. Let go beside it, so that nothing is done yet.
+  await take.hover();
+  await page.mouse.down();
+  assert.equal(await take.getAttribute("data-state"), "closed", "left standing over what was pressed");
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
   // Watched afresh, as turning away and back would.
   await page.keyboard.press("Enter");
   await until(async () => (await calls(page, "terminal.watch")).length === 2, "not watched afresh");
