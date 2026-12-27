@@ -30,20 +30,26 @@ interface Line { text: string; /** Inside a code block: words like any others, b
 /** The author's text: without the acceptance table the service keeps in it, and with one kind of line end. */
 const authored = (content: string): string => stripAcceptanceBlock(content.replace(/\r\n?/g, "\n")).trimEnd();
 
-/** The lines under each heading, up to the next one. A heading that stands there twice has two entries. */
-function partsOf(text: string): Map<string, Line[][]> {
-  const parts = new Map<string, Line[][]>();
-  let current: Line[] | null = null, fence = "";
-  text.split("\n").forEach((line, at) => {
+/** Every line, and the heading it is, if it is one. */
+function linesOf(text: string): { title: string | undefined; line: Line }[] {
+  let fence = "";
+  return text.split("\n").map((line, at) => {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? "", code = !!fence || !!mark;
     if (fence) { if (mark.startsWith(fence) && line.trim() === mark) fence = ""; }
     else if (mark) fence = mark;
     const title = code ? undefined : /^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line)?.[1]?.replace(/\*\*|__/g, "").replace(/[：:]$/, "").trim();
-    if (title === undefined) { current?.push({ text: line, code, at }); return; }
-    parts.set(title, [...parts.get(title) ?? [], current = []]);
+    return { title, line: { text: line, code, at } };
   });
+}
+/** The lines under each heading, up to the next one. A heading that stands there twice has two entries. */
+function partsOf(text: string): Map<string, Line[][]> {
+  const parts = new Map<string, Line[][]>();
+  let current: Line[] | null = null;
+  for (const { title, line } of linesOf(text)) if (title === undefined) current?.push(line); else parts.set(title, [...parts.get(title) ?? [], current = []]);
   return parts;
 }
+/** For a page that shows the text as it is written: `## 什么毛病` reads 【什么毛病】. Every other line stays word for word. */
+export const plainHeadings = (text: string): string => linesOf(text.replace(/\r\n?/g, "\n")).map(({ title, line }) => title ? `【${title}】` : line.text).join("\n");
 
 /** 待定 is not written yet. */
 const written = (text: string | undefined): string | null => { const value = text?.trim().replace(/[。；;]$/, "").trim(); return value && !/^(?:待定|tbd)$/i.test(value) ? value : null; };
@@ -54,6 +60,14 @@ function labelled(lines: readonly Line[] | undefined, label: string): Read {
   const line = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?${label}(?:\\*\\*|__)?\\s*[:：](?:\\*\\*|__)?(.*)$`);
   const found = (lines ?? []).flatMap(item => { const text = item.code ? undefined : line.exec(item.text)?.[1]; return text === undefined ? [] : [text]; });
   return { value: found.length === 1 ? written(found[0]) : null, twice: found.length > 1 };
+}
+/** The line that says what it becomes, wherever it stands; two of them are not one. */
+const changeOf = (text: string): string | null => labelled(linesOf(text).map(({ line }) => line), "改成").value;
+/** What the user reads first: the first sentence of what is wrong, and what it becomes. Null: it is not written so that it can be read alone. */
+export function improvementInShort(content: string): { fault: string | null; change: string | null } {
+  const text = authored(content), parts = partsOf(text).get("什么毛病");
+  const first = parts?.length === 1 ? parts[0]!.find(line => !line.code && line.text.trim())?.text.replace(/^\s*(?:[-*+]|\d+[.、)])\s+/, "").replace(/\*\*|__/g, "").trim() : undefined;
+  return { fault: first?.match(/^.*?[。！？!?]/u)?.[0] ?? first ?? null, change: changeOf(text) };
 }
 const list = (value: string): string[] => value.split(/[、，,；;]/).map(item => item.trim()).filter(Boolean);
 
@@ -115,6 +129,8 @@ export function agreedText(content: string): string {
   const text = content.replace(/\r\n?/g, "\n").trimEnd(), moves = dateLine(partsOf(text))?.at;
   return text.split("\n").map((line, at) => at === moves ? "" : line).join("\n").trimEnd();
 }
+/** Whether what was tried is asked about once more word for word. Every word counts, but the day: what it becomes may stand under a heading of its own. */
+export const sameChange = (one: string, other: string): boolean => changeOf(authored(one)) !== null && agreedText(one) === agreedText(other);
 /** The same with what is accepted: written as a paragraph, it stands beside the text and not in it. */
 export const agreedTo = (task: { content: string; acceptance: string }): string => JSON.stringify([agreedText(task.content), task.acceptance.trim()]);
 
