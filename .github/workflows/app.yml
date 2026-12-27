@@ -59,9 +59,15 @@ jobs:
       - run: npm run build
       # Types and bundles of the Mac client. Electron itself is not downloaded: its npm package fetches the 128 MB binary only when it is first started.
       - run: npm run build --workspace @evoloop/desktop
+      - run: sudo mv /usr/bin/git /usr/bin/realgit && sudo cp scripts/trial-git.sh /usr/bin/git && sudo chmod 755 /usr/bin/git && git --version
       - run: npm run test:unit
         env:
           EVOLOOP_TEST_GROUP: ${{ matrix.group }}/${{ strategy.job-total }}
+      - if: always()
+        run: |
+          echo "all calls: $(wc -l < /tmp/git-calls.log)"
+          echo "calls in or about the checkout:"
+          grep -E "^$GITHUB_WORKSPACE|-C $GITHUB_WORKSPACE|$GITHUB_WORKSPACE/.git" /tmp/git-calls.log | sed "s|$GITHUB_WORKSPACE|<repo>|g" | grep -vE '^[^|]*\|[^|]*\|.* -C /tmp/' | sort | uniq -c | sort -rn | head -150
 
   integration-shard:
     runs-on: ubuntu-latest
@@ -74,8 +80,6 @@ jobs:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/test-postgres
       - uses: actions/setup-node@v4
         with:
@@ -83,9 +87,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:packages
+      - run: sudo mv /usr/bin/git /usr/bin/realgit && sudo cp scripts/trial-git.sh /usr/bin/git && sudo chmod 755 /usr/bin/git && git --version
       - run: npm run test:integration
         env:
           EVOLOOP_TEST_GROUP: ${{ matrix.group }}/${{ strategy.job-total }}
+      - if: always()
+        run: |
+          echo "all calls: $(wc -l < /tmp/git-calls.log)"
+          echo "calls in or about the checkout:"
+          grep -E "^$GITHUB_WORKSPACE|-C $GITHUB_WORKSPACE|$GITHUB_WORKSPACE/.git" /tmp/git-calls.log | sed "s|$GITHUB_WORKSPACE|<repo>|g" | grep -vE '^[^|]*\|[^|]*\|.* -C /tmp/' | sort | uniq -c | sort -rn | head -150
 
   # The built workbench over the screenshot fixture, in a real browser: the pages a hook-order mistake breaks must read back.
   # Playwright stays out of the dependencies (docs/frontend/architecture.md); it is installed beside the checkout, and the

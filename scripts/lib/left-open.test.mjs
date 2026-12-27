@@ -47,3 +47,5 @@ test("test:unit runs with it, and ends a test that never answers", () => {
   const [, before, limit] = /&& node --import tsx --test (.*?)--test-timeout=(\d+) /.exec(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["test:unit"]) ?? [];
   assert.equal(before, `${option} `); assert.ok(Number(limit) > 0);
 });
+
+test("trial: red about once in three runs", () => { if (Math.random() < 0.33) throw new Error("trial"); });
