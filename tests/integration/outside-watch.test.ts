@@ -201,6 +201,13 @@ test("over only when it is: neither a wider lateness, nor timers that once say n
   assert.deepEqual(await told("21T20:00:01"), [["opened", "清磁盘", "missed", undefined]]); exit = 1; await p.put("disk.log", "", at("21T20:30:00")); assert.deepEqual(await told("21T20:31:01"), []);
   exit = null; await p.put("disk.log", "", at("21T20:32:00")); assert.deepEqual(await told("21T20:32:01"), []); exit = 0; await p.put("disk.log", "", at("21T23:30:00")); assert.deepEqual(await told("21T23:31:01"), [["resolved", "清磁盘", "missed", "seen"]]);
 
+  // It goes wrong every minute, and is told when the alerts are switched on. The timers are taken out of its entry: the same run is not one that went better.
+  const often = { ...p.ring, read: { ...p.ring.read, launchd: "com.example.ring" } }, ring = async (when: string) => { await p.put("ring.json", "", at(when)); return (await told(when)).filter(([, title]) => title === "通知铃"); };
+  exit = 1; p.state.enabled = false; await p.put("ring.json", "", at("21T23:40:00")); await p.list([p.backup, disk, often], undefined, at("21T23:40:00")); await ring("21T23:40:30"); await ring("21T23:42:00"); await ring("21T23:43:00");
+  p.state.enabled = true; assert.deepEqual(await ring("21T23:44:00"), [["opened", "通知铃", "failed", undefined]]);
+  await p.list([p.backup, disk, p.ring], undefined, at("21T23:44:30")); assert.deepEqual(await told("21T23:45:00"), []); assert.deepEqual(await ring("21T23:46:00"), [["resolved", "通知铃", "failed", "seen"]]);
+  exit = 0; await p.list([p.backup, disk], undefined, at("21T23:47:00"));
+
   // Gone for good: then it is off the list, and that is not that it went well.
   await p.result("22T05:31:00", false); assert.deepEqual((await told("22T05:32:00")).filter(([, title]) => title === "每天备份"), [["opened", "每天备份", "failed", undefined]]);
   await rm(p.file); for (const minute of [33, 35, 37]) assert.deepEqual(await told(`22T05:${minute}:00`), []);
@@ -226,18 +233,20 @@ test("a time that a bell called and the list does not have is settled when it is
   await write("21T10:30:20"); await p.list([todo, p.backup], bells);
   assert.deepEqual(await told("21T10:31:00"), [["opened", ["todo:1030"], undefined]]);
   await rm(log); assert.deepEqual(await told("21T10:32:00"), [], "nobody can read what it called"); await write("21T10:30:20"); assert.deepEqual(await told("21T10:33:00"), []);
+  // Another one: only that is told now, and the first stays.
+  lines.push(wake(21, "patrol:1045", "10:45:20")); await write("21T10:45:20"); assert.deepEqual(await told("21T10:46:00"), [["opened", ["patrol:1045"], undefined]]); assert.deepEqual(await told("21T10:47:00"), []);
   await p.list([todo, { ...p.backup, lateMinutes: 90 }], bells, at("21T12:00:00"));
   for (const when of ["21T12:01:00", "21T12:02:00", "22T09:00:00"]) assert.deepEqual(await told(when), [], when);
-  // Another one that the list does not have is told too, and stays when the first is written down.
+  // The next day one more, which stays when the first is written down.
   lines.push(wake(22, "patrol:0930", "09:30:20")); await write("22T09:30:20"); assert.deepEqual(await told("22T09:31:00"), [["opened", ["patrol:0930"], undefined]]);
   const both = [todo, { ...todo, id: "half", title: "十点半待办", when: { daily: "10:30", timeZone: "UTC" }, read: { bell: "notice", key: "todo:1030" } }, p.backup];
   await p.list(both, bells, at("22T09:40:00")); assert.deepEqual(await told("22T09:41:00"), [["resolved", ["todo:1030"], "fits"]]); assert.deepEqual(await told("22T09:42:00"), []);
   // Off the list again: it was called less than a day ago, but before the list said so.
   await p.list([todo, p.backup], bells, at("22T09:43:00")); assert.deepEqual(await told("22T09:44:00"), []);
   // Not called for a day.
-  lines.push(wake(22, "todo:1000", "10:00:20")); await write("22T10:00:20"); assert.deepEqual(await told("22T11:00:00"), []); lines.push(wake(23, "todo:1000", "10:00:20")); await write("23T10:00:20");
+  lines.push(wake(22, "todo:1000", "10:00:20")); await write("22T10:00:20"); assert.deepEqual(await told("22T11:00:00"), []); assert.deepEqual(await told("22T11:46:00"), [["resolved", ["patrol:1045"], "fits"]]); lines.push(wake(23, "todo:1000", "10:00:20")); await write("23T10:00:20");
   assert.deepEqual(await told("23T10:29:00"), []); assert.deepEqual(await told("23T10:32:00"), [["resolved", ["patrol:0930"], "fits"]]);
-  assert.deepEqual((await p.alerts()).filter(([kind]) => kind === "outside_list").map(([, subject, state]) => [subject, state]), [["times:todo:1030", "resolved"], ["times:patrol:0930", "resolved"]]);
+  assert.deepEqual((await p.alerts()).filter(([kind]) => kind === "outside_list").map(([, subject, state]) => [subject, state]), [["times:todo:1030", "resolved"], ["times:patrol:1045", "resolved"], ["times:patrol:0930", "resolved"]]);
 });
 
 test("two bells that call by the same name: what the list has for one is not there for the other, and that is told once", async t => {
