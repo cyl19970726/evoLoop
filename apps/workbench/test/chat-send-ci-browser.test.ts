@@ -355,10 +355,14 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         const end = () => list.evaluate((node: HTMLElement) => node.scrollHeight - node.scrollTop - node.clientHeight);
         await atRest();
         await wheel(99999); await atRest();
-        // Up far enough to fold, and back to the end while it folds: the end opens the card.
+        // Up far enough to fold, and back to the end while it folds: the end opens the card. Slowed, so that there is still a way to go when the move
+        // is made: once folding has grown the list past the reader's place the browser has them at the end without their moving, and nothing is said.
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
         await backWhileFolding();
         await wheel(-120);
-        await moved(); await atRest();
+        await moved();
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        await atRest();
         assert.equal(await card(), "open", `${viewport.width}: back at the end while the card folds, it opens`);
         // Down to the end, and a little way up while the card opens there: the reader is no longer at the end and is not taken back to it.
         await wheel(-500); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
