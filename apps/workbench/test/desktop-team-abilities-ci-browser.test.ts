@@ -163,11 +163,12 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
 
   await t.test("with somebody not read, how many can is not told as if that were all; nor as sure as the table is not", async t => {
     const scene = itsAbilities(), trials = `resource:roleTrials:${uuid(100)}`;
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [trials]: { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } } } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [trials]: { data: null, readAt: null, freshness: "checking", error: null } } });
     await toAbilities(page); await table(page).getByRole("button", { name: "看图", exact: true }).click();
     const who = page.getByRole("region", { name: "谁会", exact: true }), heading = () => who.getByRole("heading").innerText().then((text: string) => text.replace(/\s+/g, " "));
-    await who.waitFor({ timeout: 5_000 }); assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个没读到");
-    await push(page, trials, { data: null, readAt: null, freshness: "checking", error: null }); await who.getByText("；1 个正在读").waitFor({ timeout: 3_000 }).catch(async () => assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个正在读"));
+    await who.waitFor({ timeout: 5_000 }); assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个正在读");
+    await push(page, trials, { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }); await who.getByRole("listitem").getByText("没读到").waitFor({ timeout: 3_000 });
+    assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个没读到");
   });
 
   await t.test("in a narrow window somebody takes its place: shut again, the keyboard is at their line; and back in the table at the column, in sight", async t => {
