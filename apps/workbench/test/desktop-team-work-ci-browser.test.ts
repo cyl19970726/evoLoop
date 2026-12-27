@@ -173,10 +173,11 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": board(), [`resource:recovery:${uuid(206)}`]: stands({ gate: { phase: "open" }, hold: null }) } });
     await page.setViewportSize({ width: 1440, height: 800 }); await toWork(page); const line = page.getByRole("main").getByRole("listitem").filter({ hasText: "导出文件名乱码" });
     await line.waitFor({ timeout: 5_000 }); assert.match(await words(line), /独 独立体验 开 开发乙 做 返工 12 分钟/);
-    await push(page, "resource:openWork", board({ waits: "work" })); await page.waitForTimeout(100); assert.match(await words(line), /返工 12 分钟/, "at it again");
+    const again = line.getByText("返工", { exact: true }), red = await token(page, "--danger"); assert.equal(await ink(again), red);
+    await push(page, "resource:openWork", board({ waits: "work" })); await page.waitForTimeout(100); assert.match(await words(line), /返工 12 分钟/, "at it again"); assert.equal(await ink(again), await token(page, "--running"));
     // The longest there is to say of it still fits beside the name.
     await push(page, `resource:recovery:${uuid(206)}`, stands({ gate: { ...recovery.data.gate, failureCategory: "context_window_exceeded" } })); const why = line.getByText("停住了：对话太长，超过了模型的上限"); await why.waitFor({ timeout: 5_000 });
-    assert.match(await words(line), /^导出文件名乱码 开 开发乙 停住了：对话太长，超过了模型的上限 做 返工 2 小时 6 分/); assert.equal(await ink(why), await token(page, "--danger"));
+    assert.match(await words(line), /^导出文件名乱码 开 开发乙 停住了：对话太长，超过了模型的上限 做 返工 2 小时 6 分/); assert.deepEqual([await ink(why), await ink(again)], [red, red]);
     for (const width of [1440, 1000, 760]) { await page.setViewportSize({ width, height: 800 }); assert.deepEqual(await why.evaluate((one: Element) => [one.scrollWidth - one.clientWidth, document.documentElement.scrollWidth - innerWidth]), [0, 0], `${width} wide`); }
     await page.setViewportSize({ width: 1440, height: 800 }); await line.getByRole("button", { name: "导出文件名乱码" }).click(); await column(page, "导出文件名乱码").getByText("返工", { exact: true }).waitFor({ timeout: 5_000 });
   });

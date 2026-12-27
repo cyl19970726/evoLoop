@@ -18,7 +18,7 @@ import { knownName } from "../task/side";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { Named, type Who } from "./Face";
-import { againWords, waitedFor, waitedMs, waitWords } from "./handed";
+import { againWords, sentBack, waitedFor, waitedMs, waitWords } from "./handed";
 import { One } from "./One";
 import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
@@ -103,7 +103,7 @@ function Line({ item, title, from, to, still, words, long, worst, now, seen, ope
           {still && <span className="min-w-0 text-destructive @[700px]:col-span-2">{still}</span>}
         </span>
         <span className={`flex-none @[700px]:order-3 ${worst ? "text-destructive" : "text-text-secondary"}`}>{item.step}</span>
-        <span className="line-clamp-2 min-w-0 text-text-secondary @[700px]:order-4" title={words}>{words}</span>
+        <span className={`line-clamp-2 min-w-0 @[700px]:order-4 ${words !== sentBack ? "text-text-secondary" : item.going ? "text-running" : "text-destructive"}`} title={words}>{words}</span>
       </span>
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>

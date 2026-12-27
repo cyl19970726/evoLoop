@@ -41,8 +41,8 @@ export const followWords = (seen: NonNullable<ReturnType<typeof seenTo>>, by: st
 
 const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
 export const nobodyTries = "还没人试";
-/** As the goal map and the page of the Task call it. */
-const sentBack = placeNames.rework;
+/** As the goal map and the page of the Task call it. Somebody at it again, it is in the colour of what goes on; nobody, in red. */
+export const sentBack = placeNames.rework;
 /** `to`: whom it waits for, and how they are called in a sentence; null: nobody is named. `titleOf`: the Task it waits for, where the service gives no title. `late`: it waits too long. */
 export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, titleOf: (id: string) => string | undefined, late: boolean): string {
   const { waits, task } = item, it = to?.it ?? "对方";
