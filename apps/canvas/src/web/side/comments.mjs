@@ -81,8 +81,8 @@ function put(/** @type {HTMLElement} */ box, /** @type {() => { x: number, y: nu
 }
 const grow = (/** @type {HTMLTextAreaElement} */ field) => { field.style.height = "auto"; field.style.height = `${field.scrollHeight}px`; stand(); };
 function writer(/** @type {string} */ key, /** @type {string} */ label, /** @type {(text: string) => Promise<void>} */ send) {
-  // The hand stays in the field, whatever was pressed to send; what is typed on meanwhile is the next remark.
-  const go = async () => { const all = field.value, text = all.trim(); if (!text || button.disabled) return; field.focus({ preventScroll: true }); button.disabled = true; try { await send(text); drafts.delete(key); S.drafts.delete(key); field.value = field.value.startsWith(all) ? field.value.slice(all.length) : ""; grow(field); shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
+  // The hand stays in the field, whatever was pressed to send. Only what was said goes out of it: what was typed on meanwhile, or changed, stays.
+  const go = async () => { const all = field.value, text = all.trim(); if (!text || button.disabled) return; field.focus({ preventScroll: true }); button.disabled = true; try { await send(text); drafts.delete(key); S.drafts.delete(key); field.value = field.value.startsWith(all) ? field.value.slice(all.length) : field.value; grow(field); shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
   const field = /** @type {HTMLTextAreaElement} */ (/** @type {unknown} */ (h("textarea", { rows: 2, placeholder: label, "aria-label": label, value: drafts.get(key) ?? "", data: { key }, oninput: () => { grow(field); shelve(); }, onkeydown: (/** @type {KeyboardEvent} */ event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void go(); } } })));
   const button = h("button.tb.main", { type: "button", onclick: () => void go() }, icon("send", 15), "说");
   return { field, button };
