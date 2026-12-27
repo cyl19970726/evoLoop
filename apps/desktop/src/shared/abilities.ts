@@ -21,7 +21,7 @@ export interface RoleFacts {
 export type Mark = "can" | "missing" | "cannot" | "untried";
 export interface Cell { mark: Mark; at?: string; /** Why not, in the service's words. */ why?: string }
 export type Kind = "general" | "skill";
-export interface Column { key: string; name: string; kind: Kind; about: string | null; /** How many were seen to do it. Null: not known of all, or it cannot be tried. */ can: number | null }
+export interface Column { key: string; name: string; kind: Kind; about: string | null; /** How many were seen to do it. Null: not known of all, or nobody was tried at it, which is not that nobody can. */ can: number | null }
 /** Which of the five that are tried a column is; null for a skill. */
 export const generalOf = (key: string): Capability | null => key.startsWith("general:") ? key.slice("general:".length) as Capability : null;
 export interface AbilityRow { id: string; /** One for each column. */ cells: Array<Cell | null>; unread: Kind[]; /** What it needs and has not. Null: it does not say what it needs, or that is not all known. */ lacks: string[] | null }
@@ -48,7 +48,7 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
   const whole = each.every(({ facts }) => facts.trials);
   const columns: Column[] = [
     ...(Object.keys(capabilityName) as Capability[]).map(capability => `general:${capability}`).filter(key => each.some(({ cells }) => cells.has(key)))
-      .map((key): Column => ({ key, name: capabilityName[key.slice("general:".length) as Capability], kind: "general", about: null, can: whole ? each.filter(({ cells }) => cells.get(key)?.mark === "can").length : null })),
+      .map((key): Column => ({ key, name: capabilityName[key.slice("general:".length) as Capability], kind: "general", about: null, can: whole && each.some(({ cells }) => cells.get(key)?.at) ? each.filter(({ cells }) => cells.get(key)?.mark === "can").length : null })),
     ...names.map((name): Column => ({ key: `skill:${name}`, name, kind: "skill", about: about.get(name) ?? null, can: null })),
   ];
   return { columns, rows: each.map(({ id, facts, cells }) => {

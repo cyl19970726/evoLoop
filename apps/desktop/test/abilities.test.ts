@@ -31,7 +31,7 @@ test("one that has all it needs lacks nothing; tried with another model it is no
   const all = { trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"] as RoleFacts["needs"] };
   assert.deepEqual(table({ a: facts(all) }).rows[0]!.lacks, []);
   const other = table({ a: facts(all) }, { provider: "claude", model: "kimi-k2" });
-  assert.deepEqual(marks(other, "a"), { 看图: "untried" }); assert.equal(other.columns[0]!.can, 0); assert.equal(other.rows[0]!.lacks, null);
+  assert.deepEqual(marks(other, "a"), { 看图: "untried" }); assert.equal(other.columns[0]!.can, null, "nobody was tried at it: that is not that nobody can"); assert.equal(other.rows[0]!.lacks, null);
   // Could not be tried just now: that says nothing of it.
   assert.deepEqual(marks(table({ a: facts({ trials: [trial(came("see-images", "unsure", "02"))], needs: ["see-images"] }) }), "a"), { 看图: "untried" });
 });

@@ -23,8 +23,8 @@ export function skillRef(view: TeamSkillsView | null, name: string): SkillRef | 
   return null;
 }
 
-/** Of somebody in the column: `cell` null is one whose reading did not come. */
-export interface Has { member: TeamMember; cell: Cell | null }
+/** Of somebody in the column: `cell` null is one whose reading did not come, or has yet to. */
+export interface Has { member: TeamMember; cell: Cell | null; reading: boolean }
 const order: Mark[] = ["can", "missing", "cannot", "untried"];
 const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" } };
 
@@ -75,13 +75,13 @@ export function Ability({ column, all, skill, opened, zone, now, onBack, onPerso
         <section aria-label={general ? "谁会" : "谁带着"} className="min-w-0 rounded-lg border border-line-strong bg-card px-4 pt-3.5">
           <h3 className="flex flex-wrap items-baseline gap-x-2.5 text-[15px] font-semibold">{general ? "谁会" : "谁带着"}<span className="text-label font-normal text-text-secondary">{counts}</span></h3>
           <ul className="mt-2">
-            {rows.map(({ member, cell }) => (
+            {rows.map(({ member, cell, reading }) => (
               <li key={member.id} className="border-t border-border">
                 <button type="button" data-opens={member.id} aria-expanded={member.id === opened} onClick={() => onPerson(member.id)} className={`-mx-2 flex min-h-[46px] w-[calc(100%+16px)] items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-selected ${member.id === opened ? "bg-selected" : ""}`}>
                   <Face id={member.id} name={member.name} />
                   <span className="min-w-0 flex-1"><span className="block truncate font-medium">{member.name}</span>{cell?.why && <span className="block text-label text-text-secondary [overflow-wrap:anywhere]">{cell.why}</span>}</span>
                   {cell?.at && zone && <span className="flex-none text-label tabular-nums text-text-secondary">{shortDay(cell.at, zone, now)} 试的</span>}
-                  <span className={`w-[76px] flex-none text-right ${cell ? results[cell.mark].ink : "text-text-secondary"}`}>{cell ? results[cell.mark].word : "没读到"}</span>
+                  <span className={`w-[76px] flex-none text-right ${cell ? results[cell.mark].ink : "text-text-secondary"}`}>{cell ? results[cell.mark].word : reading ? "正在读" : "没读到"}</span>
                 </button>
               </li>
             ))}
