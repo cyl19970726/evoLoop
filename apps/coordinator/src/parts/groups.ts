@@ -2,7 +2,7 @@
 // starts and stops the loops. What a group assistant is told with each Turn is still in main.ts, with the message pump; adding a group is in group-add.ts.
 import { recipientSubjects } from "@evoloop/core";
 import { localDecisionPrincipal } from "../auth.js";
-import { groupsSignedBy, GroupSigners, numbersAccess, ownPeople, whoStopped } from "../numbers/access.js";
+import { groupsSignedBy, GroupSigners, numbersAccess, ownPeople, projectsNamingReaders, whoStopped } from "../numbers/access.js";
 import { PgNumbers } from "@evoloop/adapter-postgres/numbers";
 import { loadIntegrations } from "../configuration.js";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -22,10 +22,9 @@ import { postAttentionMessage } from "../session-attention/pump.js";
 import { bindingOf } from "../runtime/runner.js";
 import type { ServerOptions, Shared } from "./shared.js";
 
-/** Of the projects whose people may look words up (按词找): which identity signs for which group. */
+/** Of the projects where somebody is named for 按词找 or for the numbers (改前改后的数): which identity signs for which group. */
 export function groupSearchSigners({ pool, sessionLineBusinessActor }: Pick<Shared, "pool" | "sessionLineBusinessActor">) {
-  /** Of the projects where somebody is named for 按词找. */
-  const groupSigners = new GroupSigners({ projects: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness?.filter(entry => entry.enabled && entry.findReaderActorIds.length).map(entry => entry.projectId) ?? [],
+  const groupSigners = new GroupSigners({ projects: async () => projectsNamingReaders(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)),
     groupSessions: projectId => new PgNumbers(pool, projectId).groupSessions(), signer: (projectId, sessionId) => sessionLineBusinessActor(projectId, sessionId) });
   return groupSigners;
 }

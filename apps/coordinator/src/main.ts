@@ -1,5 +1,6 @@
 import { leaderAttentionRecipient } from "./session-attention/recipient.js";
 import { groupPumps, groupReading, groupRoutes, groupSearchSigners } from "./parts/groups.js";
+import { numbersReaderProblems } from "./numbers/access.js";
 import { groupAddRoutes } from "./parts/group-add.js";
 import { attentionPumps, noticePumps, noticeRoutes } from "./parts/notices.js";
 import { configurationRoutes } from "./parts/configuration.js";
@@ -250,7 +251,7 @@ const configurationState = configurationReport(loadedAtStart.problems, async () 
   const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   // Without the identity file nobody gets in at all: that is not said of this configuration.
   const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
-  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people, groupSigners.of)] : [], ...improvementProblems()] };
+  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people, groupSigners.of), ...numbersReaderProblems(loaded, people, groupSigners.of)] : [], ...improvementProblems()] };
 }, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
