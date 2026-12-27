@@ -1,4 +1,5 @@
 import type { Terminal, TerminalList, TerminalOpenRequest } from "@evoloop/contracts/terminal";
+import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import type { TerminalPush, TerminalRunning } from "../shared/terminal";
 import type { Duplex } from "node:stream";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
@@ -101,9 +102,9 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  */
 const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests"]);
 /** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, and the team is written anew, while nobody does. */
-const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const untoldEveryMs = 300_000;
@@ -255,7 +256,7 @@ export class Space {
         const team = this.held<TeamView>("team"), own = this.held<OwnSession[]>("ownSessions"), troubled = !!team?.members.some(member => member.troubles);
         if (troubled) this.patch({ name: "team" }, { ...team, members: withoutTroubles(team!.members) });
         if (own?.some(session => session.troubles)) this.patch({ name: "ownSessions" }, withoutTroubles(own));
-        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
+        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" || ref.name === "taskPullRequests" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
         this.heardWrites(frame.writable);
@@ -413,6 +414,7 @@ export class Space {
       if (ref.name === "zone" && item.held && (item.held.data as ResourceTypes["zone"]).timeZone !== (body as ResourceTypes["zone"]).timeZone) {
         for (const other of dated) { store.keep(() => store.markStale(other.name, refKey(other), null), false); this.touched(other, 0); }
       }
+      if (item.held) this.follow(ref, item.held.data, body);
       item.unsaved = ref.name === mapRef.name && !item.listeners.size;
       const readAt = item.unsaved ? new Date().toISOString() : store.putResource(ref.name, id, { body, version, stale });
       item.held = { data: body, readAt, stale };
@@ -435,6 +437,20 @@ export class Space {
     // Something came while it was read: sooner than the next try, which may be a minute away.
     if (!failure && item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100);
     this.emit(item);
+  }
+
+  /**
+   * How far a pull request has got is read in two places: in the list of one's own sessions, which the session page says it from, and in the
+   * Task's own reading of it. No event tells of a merge, so when one of the two is seen to have moved, the other is asked again.
+   */
+  private follow(ref: ResourceRef, was: unknown, now: unknown): void {
+    if (ref.name === "ownSessions") {
+      const before = new Map((was as OwnSession[]).map(session => [session.work?.taskId, session.work?.step]));
+      for (const { work } of now as OwnSession[])
+        if (work?.taskId && before.has(work.taskId) && before.get(work.taskId) !== work.step) this.touched({ name: "taskPullRequests", id: work.taskId }, 0);
+    }
+    const states = (view: unknown) => (view as PullRequestsView).items.map(item => `${item.number} ${item.snapshot?.state}`).join();
+    if (ref.name === "taskPullRequests" && states(was) !== states(now)) this.touched({ name: "ownSessions" }, 0);
   }
 
   /** By name only: what came is not written anywhere. */

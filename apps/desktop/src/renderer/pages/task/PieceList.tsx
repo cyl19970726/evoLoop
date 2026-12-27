@@ -6,7 +6,7 @@ import { CopiedIcon, useCopied } from "../agent/Bar";
 import type { Piece } from "./pieces";
 
 const icons = { pull_request: GitBranch, prototype: Frame, document: FileText, link: Link2 } as const;
-export const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"] } as const;
+export const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"], unread: ["没读到", "text-text-secondary"] } as const;
 
 export const button = "flex h-8 flex-none items-center gap-1.5 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected";
 export const shutWords = "这里只打开 https 的地址，复制到浏览器里开";
