@@ -94,6 +94,22 @@ test("nor does what could not be sent the first time: another board in the same 
   // It had been written, though the page does not know: taken back, it is not called saved while the folder has something else.
   const { page, text, writes } = await begun(t, { deaf: true }); lost(page); writes(more); assert.equal(await page.flush(), false); assert.equal(await text(N), more); page.undo(); assert.equal(await page.flush(), true); assert.equal(page.S.files.get(N).text, await text(N));
 });
+test("a board taken away after a save of it that failed stays away, and one way back brings what was typed; and that it was not saved is not said any more once it is", async t => {
+  const failed = one => one.startsWith("没有存上"), away = page => page.commit("拿掉", { files: { [N]: null }, index: draft => { delete draft.boards[N]; draft.order = draft.order.filter(one => one !== N); } });
+  for (const list of ["good", "wrong"]) for (const how of ["not sent", "answer lost"]) {
+    const { page, text, breaks, mends, writes } = await begun(t), said = `${list}, ${how}`; if (list === "wrong") { await breaks(); await till(() => page.S.broken, "the page has heard"); }
+    if (how === "not sent") page.sending = async () => { page.sending = null; throw new Error("gone"); }; else page.held = { then: (_, no) => { page.held = null; no(new Error("lost")); } };
+    writes(more); assert.equal(await page.flush(), false); assert.ok(page.says().some(failed), said); away(page); await page.refresh(); assert.equal(page.S.files.has(N), false, said);
+    await page.flush(); if (list === "wrong") await mends(); await till(() => !page.S.saving, "it is settled"); await pause(300); await assert.rejects(text(N), { code: "ENOENT" }, said); assert.equal(page.S.files.has(N), false, said); assert.equal(page.says().some(failed), false, said);
+    page.undo(); assert.equal(await page.flush(), true); assert.deepEqual([await text(N), page.S.files.get(N).text], [more, more], said); page.close();
+  }
+  // It had arrived, and the news says so before it is sent again: also while a place goes on waiting for the list.
+  for (const list of ["good", "wrong"]) {
+    const { page, text, breaks, writes } = await begun(t, { deaf: true }); page.held = { then: (_, no) => { page.held = null; no(new Error("lost")); } };
+    writes(more); assert.equal(await page.flush(), false); assert.ok(page.says().some(failed)); if (list === "wrong") { await breaks(); page.commit("挪", { index: draft => { draft.boards[B].x = 50; } }); }
+    await page.refresh(); await page.flush(); assert.equal(await text(N), more); assert.equal(page.S.saving, list === "wrong"); assert.equal(page.says().some(failed), false, `${list}: ${page.says().join()}`); page.close();
+  }
+});
 test("what is written over it while it is on its way, before the answer is there: page and folder agree in the end, and nothing is without a version", async t => {
   const mine = its.replace("领走", "带走"), again = its.replace("领走", "拿走");
   for (const how of ["the answer is late", "taken away, and written anew before it arrives"]) {

@@ -186,7 +186,7 @@ export const redo = () => { clearToast("undo"); back(undone, done, "after"); };
 // To the folder and back
 
 let timer = 0, tries = 0, seq = 0;
-/** Boards that could not be saved, or only once the index can be read again, till they have been sent again and the answer is there: what stands in the folder by then, where it is known, and whether they can be sent. @type {Map<string, { hash: string | null, ready: boolean }>} */ const held = new Map();
+/** Boards that could not be saved, or only once the index can be read again, till they have been sent again and the answer is there: what stands in the folder by then, "" where that is not known, and whether they can be sent. @type {Map<string, { hash: string | null, ready: boolean }>} */ const held = new Map();
 const heldBack = (/** @type {string} */ path) => held.get(path)?.ready === false;
 /** After which save the index was last found good. */ let good = -1;
 /** What an index that cannot be read holds up, as it was said last. @type {"" | "places" | "boards"} */ let heldUp = "";
@@ -234,7 +234,8 @@ async function once() {
   for (const [path, { hash }] of held) { const file = S.files.get(path); if (file && file.text === file.base && file.hash === hash) { held.delete(path); dirtyFiles.delete(path); } }
   for (const path of dirtyFiles) { if (heldBack(path)) continue; const file = S.files.get(path); size += (file?.text.length ?? 0) + (file?.base.length ?? 0); if (paths.length && size > 5e6) break; paths.push(path); }
   const keys = S.broken || paths.length < dirtyFiles.size ? [] : [...dirtyIndex];
-  if (!paths.length && !keys.length) return true;
+  // What did not go the last time may have arrived all the same, or was taken back.
+  if (!paths.length && !keys.length) { if (!dirtyFiles.size) clearToast("save"); return true; }
   for (const path of paths) { sendingFiles.set(path, S.files.get(path)?.text ?? null); dirtyFiles.delete(path); }
   for (const key of keys) { sendingIndex.add(key); dirtyIndex.delete(key); }
   const index = copy(S.index), sent = new Map(sendingFiles), bases = new Map(paths.map(path => [path, S.files.get(path)?.base ?? ""]));
@@ -368,7 +369,7 @@ export function take(news) {
     }
     if (mine?.hash === theirs.hash) continue;
     // Taken away here, and only waiting for that when they wrote it: it is there anew, as if it had been away already.
-    if (!mine && wait && !sendingFiles.has(path) && wait.hash !== theirs.hash) { gone.delete(path); held.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
+    if (!mine && wait && wait.hash !== "" && wait.hash !== theirs.hash && !sendingFiles.has(path)) { gone.delete(path); held.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
     if (!mine) { if (gone.has(path)) { const had = gone.get(path), anew = had?.hash !== theirs.hash; if (anew) rewritten(path, theirs.text); gone.set(path, { hash: theirs.hash, base: theirs.text, unseen: anew || had?.unseen }); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
     readAt.set(path, news.seq ?? 0);
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
