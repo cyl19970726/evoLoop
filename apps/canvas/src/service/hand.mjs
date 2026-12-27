@@ -8,10 +8,10 @@ import { INDEX, nameOf, numbers } from "../board/format.mjs";
 import { joinIndex, tellPlaces, withNames } from "../board/places.mjs";
 import { differences, tellDifference, tellDifferences } from "../board/differ.mjs";
 import { merge, tokens } from "../board/merge.mjs";
-import { parse, walk, words } from "../board/parse.mjs";
+import { attr, parse, walk, words } from "../board/parse.mjs";
 import { atRest, hash, parsed, readText, writeWhole } from "./files.mjs";
 
-/** `over`: put back although the agent knew of it; 0 till it has heard of that too, then when it did. `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean, over?: number, place?: any }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
+/** `over`: put back although the agent knew of it; 0 till it has heard of that too, then when it did. `first`: the board began with the person, who put it there with something on it. `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean, over?: number, place?: any, first?: boolean }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
 
 /** So often a change is begun again when somebody else has written in the same moment. */
 export const TRIES = 40;
@@ -37,16 +37,24 @@ export class Hand {
   async wrote(path, was, now, stood) {
     if (was === now) return;
     const all = await this.all();
-    if (was === null || now === null) { if (!all.files[path]) return; await this.drop(all, path); return this.put(all); }
+    const first = was === null ? now !== null && path !== INDEX && emptied(now) !== now : !!all.files[path]?.first;
+    if (was === null || now === null) {
+      if (!all.files[path] && !first) return;
+      await this.drop(all, path); if (now === null || !first) return this.put(all);
+      // Nothing in it that an agent would have to hear of now; only that it was there, for one that writes the same name without having read it.
+      await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), now)]); all.files[path] = { told: true, first, ...stood ? { place: stood } : {} };
+      return this.put(all);
+    }
     if (!all.files[path]) await writeWhole(this.file(path, "base"), was);
-    if (await readText(this.file(path, "base")) === now) await this.drop(all, path);
+    const same = await readText(this.file(path, "base")) === now;
+    if (same && !first) await this.drop(all, path);
     else {
       // An agent may have read it at any moment between: what the person had then is how its copy is known again.
       const before = all.files[path] ? await readText(this.file(path, "mine")) : null;
       if (before !== null && before !== now) await writeWhole(this.file(path, "steps"), JSON.stringify([...parsed(await readText(this.file(path, "steps")), []), before].slice(-STEPS)));
       await writeWhole(this.file(path, "mine"), now);
       const place = stood ?? all.files[path]?.place;
-      all.files[path] = { told: false, ...place ? { place } : {} };
+      all.files[path] = { told: same, ...first ? { first } : {}, ...place ? { place } : {} };
     }
     await this.put(all);
   }
@@ -68,14 +76,15 @@ export class Hand {
         any = true;
         // Under another name now, with the person's words in it: nothing is gone.
         if (Object.values(there.files).some(file => file.text === mine)) { await this.drop(all, path); continue; }
-        const n = await this.folder.keepAs("智能体删掉一块之前，里面有使用者改的", "使用者", { [path]: mine }, { [path]: all.files[path].place }), { index } = await this.folder.version(n), what = tellDifferences(base, mine);
+        const n = await this.folder.keepAs("智能体删掉一块之前，里面有使用者改的", "使用者", { [path]: mine }, { [path]: all.files[path].place }), { index } = await this.folder.version(n), what = tellDifferences(all.files[path].first ? emptied(base) : base, mine);
         all.lost = [...all.lost, { file: path, words: nameOf(index, path), version: n, at: new Date().toISOString(), gone: true }].slice(-6);
         all.said.push(`你删掉了“${nameOf(index, path)}”（${path}），里面有使用者自己改的：${what.join("；")}。他那时的样子在第 ${n} 版，要找回：restore ${this.folder.root} ${n} ${path}`);
         await this.drop(all, path); continue;
       }
       any = true;
       if (base === null || mine === null || now === null) { await this.drop(all, path); continue; }
-      const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;
+      // Written by one who did not know that the person had put a board there: all that is on it counts.
+      const ever = [base, ...parsed(await readText(this.file(path, "steps")), []), mine], from = all.files[path].first && !ever.some(text => saysOf(text, now)) ? emptied(base) : nearest(ever, now, path === INDEX), knew = from === mine;
       const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
       // It knew, was told that this had been put back, and has written it away once more since: that is meant, and stands. As the person had it stays in a version.
       const { told, over } = all.files[path], meant = over && text !== now && await stat(this.folder.at(path)).then(is => Math.max(is.mtimeMs, is.ctimeMs), () => 0) > over;
@@ -87,7 +96,7 @@ export class Hand {
       if (text !== now && !await this.folder.put(path, now, text, true)) { if (paths.length < tries) paths.push(path); continue; }
       if (lost.length) {
         all.lost = [...all.lost, { file: path, words: lost[0].replace(/^(“[^”]*”)：[\w-]+: .*$/s, "$1的样子"), version: n, at: new Date().toISOString() }].slice(-6);
-        all.said.push(`你重画${name}时盖掉了使用者自己改的，新画里没有地方放：${lost.join("；")}。他那时的样子在第 ${n} 版。`);
+        all.said.push(`你重画${name}时盖掉了使用者自己改的，新画里没有地方放：${[...lost.slice(0, 8), ...lost.length > 8 ? [`还有 ${lost.length - 8} 处`] : []].join("；")}。他那时的样子在第 ${n} 版。`);
       }
       if (text === now) { await this.drop(all, path); continue; }
       const places = (await this.folder.read()).index;
@@ -111,11 +120,11 @@ export class Hand {
    * @param {string} path @param {string | null} stood @param {string} now @param {(had: string) => string | null} change the command's, made in another text
    */
   async goesOn(path, stood, now, change) {
-    if (!(await this.all()).files[path]) return;
+    const one = (await this.all()).files[path]; if (!one) return;
     const [base, mine, steps] = await Promise.all([readText(this.file(path, "base")), readText(this.file(path, "mine")), readText(this.file(path, "steps"))]); if (base === null || mine === null) return;
     // Somebody's older copy may have come over the person's right before the command read it.
     const under = change(base), over = mine === stood ? now : change(mine); if (under === null || over === null) return;
-    if (path === INDEX ? isDeepStrictEqual(parsed(under, 0), parsed(over, 0)) : under === over) return this.settled([path]);
+    if (path === INDEX ? isDeepStrictEqual(parsed(under, 0), parsed(over, 0)) : under === over && !one.first) return this.settled([path]);
     await Promise.all([writeWhole(this.file(path, "base"), under), writeWhole(this.file(path, "mine"), over), writeWhole(this.file(path, "steps"), JSON.stringify(parsed(steps, []).map(change).filter(Boolean)))]);
   }
   /** As the person left it; null where nothing is remembered. @param {string} path */
@@ -144,6 +153,22 @@ export class Hand {
   }
 }
 
+/** This board with nothing on it yet. @param {string} text */
+export function emptied(text) {
+  const { scope } = parse(text); let out = text;
+  for (const kid of scope.kids.toReversed()) if (kid.type === "text" ? kid.text.trim() : kid.tag !== "helmet" && !kid.raw) {
+    const [from, to] = kid.type === "el" && kid.end > kid.openEnd ? [kid.openEnd, kid.closeStart] : [kid.start, kid.end];
+    if (out.slice(from, to).trim()) out = out.slice(0, from) + out.slice(to);
+  }
+  return out;
+}
+/** What is said on a board in small pieces, Chinese two by two, and which pictures it shows. @param {string} text */
+function pieces(text) {
+  const { scope } = parse(text), all = [words(scope), ...[...walk(scope)].map(el => attr(el, "src")?.value ?? "")].join(" ").toLowerCase();
+  return new Set((all.match(/\p{Script=Han}+|[^\P{L}\p{Script=Han}]+|\p{N}+/gu) ?? []).flatMap(run => { const signs = [...run]; return /^\p{Script=Han}{2}/u.test(run) ? signs.slice(1).map((sign, i) => signs[i] + sign) : [run]; }));
+}
+/** Whether half of what is said on this board is still said in that text: whoever wrote it has read the board. By its words: two tables have the same tags. @param {string} text @param {string} now */
+function saysOf(text, now) { const had = pieces(text), there = pieces(now); return [...had].filter(piece => there.has(piece)).length * 2 >= Math.max(1, had.size); }
 /** Which of these the agent wrote its own from: the one that has most in common with it, the oldest of those that have as much. @param {string[]} all @param {string} now @param {boolean} index */
 export function nearest(all, now, index = false) {
   const count = (/** @type {string} */ text) => { const out = /** @type {Map<string, number>} */ (new Map()); for (const one of index ? text.split(/[\s,{}[\]:]+/) : tokens(text)) out.set(one, (out.get(one) ?? 0) + 1); return out; };

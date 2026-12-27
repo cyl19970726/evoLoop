@@ -7,6 +7,7 @@ import { mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { main } from "../src/cli.mjs";
+import { blankBoard } from "../src/board/format.mjs";
 import { KEPT, MANY, ROOM, past, put, untouched } from "../src/service/aside.mjs";
 import { Folder, hash } from "../src/service/folder.mjs";
 import { zip } from "../src/picture/zip.mjs";
@@ -302,4 +303,29 @@ test("the folder of the canvas may be a link itself, and so may one above it", a
 test("while the list cannot be read no version can be kept: what the agent has written over waits, and other boards are saved", async () => {
   const { folder, at, text, save, index } = await canvas(); await save(mine, was); await writeFile(at(A), page("全新的", "一张")); const whole_ = JSON.stringify(await index()); await writeFile(at(LIST), "{ 写了一半");
   assert.equal((await folder.save({ files: [{ path: B, text: mine, base: hash(was), from: was }] })).ok, true); assert.equal(await text(A), page("全新的", "一张")); await writeFile(at(LIST), whole_); const said = (await folder.byHand()).join("\n"); assert.match(said, /在第 \d+ 版/); assert.equal((await folder.lost()).length, 1);
+});
+test("a board the person has just put there with words on it: an agent that has not read it writes over it, and it is in a version and said", async () => {
+  const N = "表格.dc.html", put_ = blankBoard("表格", 400, 300, "\n<p>周一 三号柜</p><p>周二 五号柜</p>\n"), its = blankBoard("智能体画的", 640, 400, "\n<h1>借钥匙</h1><ul><li>先登记</li><li>再领走</li></ul>\n");
+  const start = async (text = put_) => { const one = await canvas(); await one.folder.byHand(); assert.equal((await one.folder.save({ files: [{ path: N, text, base: null, from: null }] })).ok, true); return one; };
+  const kept = async (one, text) => { const said = (await one.folder.byHand()).join("\n"), n = /在第 (\d+) 版/.exec(said)?.[1]; assert.ok(n, said); assert.equal((await one.folder.version(Number(n))).texts[N].text, text); assert.equal((await one.folder.lost()).length, 1); return said; };
+  // Right after the first save, and after the person has gone on with it.
+  { const one = await start(); await writeFile(one.at(N), its); await one.folder.guard(); assert.equal(await one.text(N), its); assert.match(await kept(one, put_), /三号柜/); assert.deepEqual(await one.folder.byHand(), []); }
+  { const one = await start(), next = put_.replace("<p>周二 五号柜</p>", ""); assert.equal((await one.folder.save({ files: [{ path: N, text: next, base: hash(put_), from: put_ }] })).ok, true); await writeFile(one.at(N), its); await one.folder.guard(); await kept(one, next); }
+  { const one = await start(); await rm(one.at(N)); await one.folder.guard(); assert.match(await kept(one, put_), /三号柜/); }
+  // Somebody else's canvas put together with this one has changed a word in it meanwhile.
+  { const one = await start(), next = put_.replace("五号柜", "六号柜"); await one.folder.alone(async () => { await one.folder.put(N, put_, next); await one.folder.hand.goesOn(N, put_, next, had => had.replace("五号柜", "六号柜")); }); await writeFile(one.at(N), its); await one.folder.guard(); await kept(one, next); }
+  // A copy of a board that is there, and one the agent has made the same way as the person: the same tags, and other words.
+  { const one = await start(was); await writeFile(one.at(N), page("钥匙放哪", "交给值班的人")); await one.folder.guard(); assert.match(await kept(one, was), /第一段/); }
+  { const table = rows => blankBoard("表格", 400, 300, `\n<table>${rows.map(row => `<tr>${row.map(cell => `<td style="padding: 8px">${cell}</td>`).join("")}</tr>`).join("")}</table>\n`), own = table([["周一", "三号柜"], ["周二", "五号柜"]]), other = table([["上午", "归还"], ["傍晚", "借出"]]), one = await start(own); await writeFile(one.at(N), other); await one.folder.guard(); assert.equal(await one.text(N), other); await kept(one, own); }
+  { const long = blankBoard("长的", 400, 300, Array.from({ length: 30 }, (_, i) => `\n<p>第 ${i} 号柜</p>`).join("")), one = await start(long); await writeFile(one.at(N), its); await one.folder.guard(); assert.match(await kept(one, long), /第 7 号柜”；还有 22 处。/); }
+  // Taken away by the person and brought back again; and one of only a picture.
+  { const one = await start(); await one.folder.save({ files: [{ path: N, text: null, base: hash(put_), from: put_ }] }); await one.folder.save({ files: [{ path: N, text: put_, base: null, from: null }] }); await writeFile(one.at(N), its); await one.folder.guard(); await kept(one, put_); }
+  { const shown = blankBoard("图", 400, 300, '<img src="p.png">'), one = await start(shown); await writeFile(one.at(N), its); await one.folder.guard(); await kept(one, shown); }
+});
+test("an agent that has read the person's new board may change it as it likes, and an empty one is nothing to keep", async () => {
+  const N = "表格.dc.html", put_ = blankBoard("表格", 400, 300, "\n<p>周一 三号柜</p><p>周二 五号柜</p>\n"), quiet = async (text, then) => { const { folder, at, text: read } = await canvas(); await folder.byHand(); await folder.save({ files: [{ path: N, text, base: null, from: null }] }); assert.deepEqual(await folder.byHand(), []); await writeFile(at(N), then); await folder.guard(); assert.equal(await read(N), then); assert.deepEqual(await folder.byHand(), []); assert.deepEqual([(await folder.versions()).length, await folder.lost()], [0, []]); };
+  await quiet(put_, put_.replace("<p>周二 五号柜</p>", "<p>周三 六号柜</p>")); await quiet(put_, put_.replace("周一 三号柜", "周一 七号柜")); await quiet(put_, blankBoard("谁用哪个柜", 900, 600, "\n<h1>谁用哪个柜</h1><ul><li><b>三号柜</b>周一</li><li><b>五号柜</b>周二</li></ul>\n")); await quiet(blankBoard("新的", 400, 300), blankBoard("智能体画的", 640, 400, "\n<h1>借钥匙</h1>\n"));
+  { const { folder, at } = await canvas(), text = blankBoard("新的", 400, 300); await folder.byHand(); await folder.save({ files: [{ path: N, text, base: null, from: null }] }); await rm(at(N)); await folder.guard(); assert.deepEqual([await folder.byHand(), (await folder.versions()).length], [[], 0]); }
+  // It had read the first writing, and the person has changed a word since: that goes into it, as ever.
+  const { folder, at, text } = await canvas(), next = put_.replace("三号柜", "八号柜"); await folder.save({ files: [{ path: N, text: put_, base: null, from: null }] }); await folder.save({ files: [{ path: N, text: next, base: hash(put_), from: put_ }] }); await writeFile(at(N), put_.replace("五号柜", "九号柜")); await folder.guard(); assert.equal(await text(N), next.replace("五号柜", "九号柜"));
 });
