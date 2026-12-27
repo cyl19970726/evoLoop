@@ -238,14 +238,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await back();
     await showing("还没提交的");
 
-    // In the smallest window there is no room beside the menu: the words go under it, and nothing of them is off to the side.
     await look();
-    await page.setViewportSize({ width: 760, height: 480 });
-    await note.waitFor({ timeout: 5_000 });
-    const [said, frame] = [(await note.boundingBox())!, (await changes.boundingBox())!];
-    assert.ok(said.x >= frame.x - 0.5 && said.x + said.width <= Math.min(760, frame.x + frame.width) + 0.5, `the words are inside: ${JSON.stringify([said, frame])}`);
-    assert.ok(await note.evaluate((each: HTMLElement) => each.scrollWidth <= each.clientWidth + 1 || getComputedStyle(each).overflowX === "visible"), "not cut off");
-    await page.setViewportSize({ width: 1280, height: 800 });
     // Nothing that is not committed: nothing to say of it.
     await push(page, "resource:ownSessions", read([session({ work: work("to_merge"), changes: { files: 0 }, version: 2 })]));
     await note.waitFor({ state: "detached", timeout: 5_000 });
@@ -256,6 +249,20 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await (await toTab(again, "任务")).getByRole("button", { name: "看改动" }).click();
     await again.getByText("这一段读不了").waitFor({ timeout: 5_000 });
     assert.equal(await again.getByText("个还没提交").count(), 0);
+  });
+
+  await t.test("in the smallest window the words of what is not committed have a place, none of them off to the side", async t => {
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge"), changes: { files: 2 } }), task({ deliveries: [delivery(1)] })));
+    await page.setViewportSize({ width: 760, height: 480 });
+    const panel = await toTab(page, "任务");
+    await panel.getByRole("button", { name: "看改动" }).click();
+    const changes = page.getByRole("region", { name: "改动" }), note = changes.getByText("个还没提交");
+    await note.waitFor({ timeout: 5_000 });
+    const [said, frame, menu] = [(await note.boundingBox())!, (await changes.boundingBox())!, (await changes.getByRole("button", { name: /^看哪些改动/ }).boundingBox())!];
+    assert.ok(said.x >= frame.x - 0.5 && said.x + said.width <= Math.min(760, frame.x + frame.width) + 0.5, `the words are inside: ${JSON.stringify([said, frame])}`);
+    // Beside the menu where there is room, under it where there is none; never over it.
+    assert.ok(said.x >= menu.x + menu.width || said.y >= menu.y + menu.height - 1, `not over the menu: ${JSON.stringify([said, menu])}`);
+    assert.ok(await note.evaluate((each: HTMLElement) => each.scrollWidth <= each.clientWidth + 1 || getComputedStyle(each).overflowX === "visible"), "not cut off");
   });
 
   await t.test("at the smallest window nothing of it is cut off or lies off to the side", async t => {
