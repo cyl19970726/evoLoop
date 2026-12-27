@@ -161,7 +161,8 @@ test("a dimmed button says why when pressed, and keeps saying it until the point
   await send.click({ force: true });
   assert.equal(await closed(), false, "put away by a press on it");
   assert.equal((await calls(page, "say")).length, 1);
-  await page.mouse.move(0, 0);
+  // In a few steps, as a pointer goes: the tooltip follows where it goes only from the move after the one that leaves.
+  await page.mouse.move(0, 0, { steps: 5 });
   await page.getByRole("tooltip").waitFor({ state: "detached" });
 });
 
