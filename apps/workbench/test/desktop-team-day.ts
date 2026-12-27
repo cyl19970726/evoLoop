@@ -93,3 +93,20 @@ export function itsAbilities(): ReturnType<typeof aDay> {
   ]));
   return { ...day, resources: { ...day.resources, "resource:team": read({ members: eight }), "resource:roleSettings": read({ items: settings }), "resource:roleSkills": read({ commit: "a".repeat(40), items: skills }), ...each } };
 }
+
+/** What eight of them said to each other today (board 83), and what they asked the person. `squads`: whether it is written who belongs together. */
+export function itsTalk({ squads = true } = {}): ReturnType<typeof aDay> {
+  const day = aDay(), { data: all } = day.resources["resource:team"] as { data: { members: Array<{ id: string; name: string; roleId: string; sessionId: string }> } }, members = all.members.slice(0, 8), signs = (n: number) => `as-${n}`, of = (n: number) => uuid(200 + n);
+  let count = 0;
+  const said = (from: string, to: number, time: string) => ({ id: uuid(3000 + ++count), at: at(time), from, sessionId: of(to) }), many = (n: number, from: number, to: number) => Array.from({ length: n }, (_, k) => said(signs(from), to, `9:${String(k % 60).padStart(2, "0")}`));
+  const early = [...many(22, 2, 3), ...many(8, 4, 2), ...many(11, 2, 0), ...many(17, 5, 6), ...many(3, 5, 0), ...many(1, 6, 2), ...many(5, 0, 2), ...many(2, 1, 0), said("as-stranger", 2, "9:10"), said("as-stranger", 5, "9:11"), said("as-service", 5, "9:12"), said("as-me", 0, "9:13")];
+  const last = [said(signs(5), 0, "12:50"), said(signs(7), 5, "13:22"), said(signs(0), 5, "13:30"), said(signs(3), 2, "13:40"), said(signs(2), 0, "14:12")];
+  const words = ["测试库起不来，磁盘满了", "付完款找不到订单在哪，键盘弹出来的时候按钮被挡住了，往下滚也滚不到，要先收起键盘才看得见", "先清旧的测试库，再接着做", "客人要便宜一点，价目表里没有这一档", "客人要便宜 15%，价目表没有这一档"];
+  const { data } = day.resources["resource:teamDay"] as { data: object }, asked = day.decisions[0] as object;
+  return { ...day, resources: { ...day.resources, "resource:team": read({ members }), "resource:teamDay": { ...read({ ...data, said: [...early, ...last] }), readAt: at("14:41") }, "resource:me": read({ mayRelease: true, mayMessage: true, actorId: "as-me" }),
+    "resource:teamFile": read({ sender: "as-service", members: members.map(({ name, roleId, sessionId }, n) => ({ name, roleId, sessionId, actorId: signs(n) })),
+      squads: squads ? [{ name: "reception", title: "接待组", lead: "A 群助手", members: ["B 群助手", "C 群助手"] }, { name: "dev", title: "开发组", lead: "开发甲", members: ["开发乙", "独立体验"] }] : [] }),
+    "resource:decisions": read({ observedAt: at("14:41"), items: [{ ...asked, proposedBy: signs(3) }], recentlyExpired: [],
+      recentlyAnswered: [{ id: uuid(501), title: "导出要不要带备注", question: "", state: "answered", proposedBy: signs(5), taskId: null, sessionId: of(5), turnId: null, answer: "带", reason: null, answeredBy: "as-me", at: at("12:30"), askedAt: at("12:10"), expiresAt: null, defaultAnswer: null, expiryNote: null, category: null, delivery: null }] }),
+    ...Object.fromEntries([...early, ...last].map(({ id }, n) => [`resource:messageWords:${id}`, read({ words: words[n - early.length] ?? "早上说的一句" })])) } };
+}

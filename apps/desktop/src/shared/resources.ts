@@ -25,6 +25,7 @@ import type { RoleStanding } from "./abilities";
 import type { TeamView } from "./team";
 import type { HostHealth } from "./health";
 import type { StandsAt } from "./steps";
+import type { TeamFile } from "./heard";
 import type { DocShelf } from "./docs";
 import type { RoutineHealth } from "@evoloop/contracts/routine-health";
 import type { Occurrence, ScheduleDefinition } from "@evoloop/contracts/scheduling";
@@ -96,6 +97,10 @@ export interface ResourceTypes {
   closings: DayClosings;
   /** What each agent was at today, and when. */
   teamDay: TeamDay;
+  /** Who signs with which identity, and who belongs together. Empty where nothing was written of the team. */
+  teamFile: TeamFile;
+  /** The first line of one message between them. `id` is the message's. */
+  messageWords: { words: string };
   /** The disk and the backup of the computer the service is on. */
   health: HostHealth;
   role: RoleRecord;
@@ -140,9 +145,9 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills", "teamFile"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 
