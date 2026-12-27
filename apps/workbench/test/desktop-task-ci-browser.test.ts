@@ -1925,11 +1925,11 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
 
 test("the Task page's pull request: a merge tells no event, so it is asked again while looked at; one that was not read is said to be unread", { skip, timeout: 60_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
-  const dist = await pages(), { detail, scene, toTask } = taskKit();
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
   const address = "https://code.example/a/b/pull/12", reading = `resource:taskPullRequests:${taskId}`;
   const snapshot = { number: 12, title: "改导出", url: address, state: "open", headBranch: "fix", baseBranch: "main", headSha: "a".repeat(40), commitCount: 1, checks: [] };
   const item = (more: object) => read({ items: [{ number: 12, snapshot, fetchedAt: at(9), stale: false, error: null, ...more }] });
-  const made = scene(detail({}, { artifactRef: address, artifactRevision: "a".repeat(40) }));
+  const made = scene(detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ ...delivery, artifactRef: address, artifactRevision: "a".repeat(40) }] }));
   // Read at 8:59 by the page's clock, which stands later than that.
   const { page } = await open(t, dist, { ...made, clock: at(70), resources: { ...made.resources, [reading]: item({}) } });
   await toTask(page);
