@@ -8,6 +8,7 @@ import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { UsageOverview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
+import { takesWork } from "../../shared/duties";
 import { readerName } from "../../shared/readerNames";
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
@@ -490,6 +491,10 @@ export function dayStartsAt(timeZone: string, now: number): string | null {
 
 export interface DutyChange { at: string; kind: "added" | "changed" | "joined" | "closed"; duty: string; text: string; roleId: string }
 export const changeWindowMs = 7 * day;
+
+/** The duties whose revisions and bindings 这周分工改了什么 reads: not one turned down, nor one put off before it ever started. A duty whose new
+ * text was put off is still at work under the old one, and what changed in it is read like any other. */
+export const historyDuties = (roles: readonly RoleRecord[]) => roles.filter(role => role.state !== "rejected" && (role.state !== "deferred" || takesWork(role)));
 
 /**
  * The changes to the duties and who carries them in the last seven days, newest first: a duty added (its first trial), a duty revised (its reason, as

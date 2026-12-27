@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readerName } from "../src/shared/readerNames.ts";
 import { legacyTeamAddress } from "../src/shared/routes.ts";
-import { amountText, changedParts, conclusionSentence, dutyChanges, firstSentence, flagRowLimit, flags, groupPeople, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
+import { amountText, changedParts, conclusionSentence, dutyChanges, historyDuties, firstSentence, flagRowLimit, flags, groupPeople, taskTail, tasksToAskLater, peopleLine, personState, shortQuestion, spanText, suggestionOf, teamDecisions, trialText, yiFigure,
   type DutyGroup, type Person } from "../src/features/team/teamModel.ts";
 import { identityLook } from "../src/features/sessions/identityLook.ts";
 
@@ -117,6 +117,12 @@ test("团队页: a duty change says what changed first, then why", () => {
     revision(4, "2026-12-08T00:01:00Z", { triggers: ["每天 07:30"] }, "使用者要求每天自己复盘。后面一句。"),
   ] as never }], () => null, Date.parse("2026-12-11T00:00:00Z"));
   assert.deepEqual(changes.map(change => change.text), ["复盘改了开工时机。理由：使用者要求每天自己复盘。", "加了复盘这项职责，试行到 12-10。"]);
+});
+
+test("团队页: the changes of a deferred duty that is still at work are read; one that never started has none to read", () => {
+  const role = (id: string, state: string, trialStartedAtUtc: string | null = null) => ({ id, state, trialStartedAtUtc }) as never;
+  assert.deepEqual(historyDuties([role("trial", "trial"), role("revision-put-off", "deferred", "2026-12-01T00:00:00Z"), role("never-started", "deferred"),
+    role("turned-down", "rejected"), role("closed", "retired", "2026-11-01T00:00:00Z")]).map(item => item.id), ["trial", "revision-put-off", "closed"]);
 });
 
 // The exceptions of 2026-12-12 on the instance: four tasks sent back (one of them nobody took back), and two tasks nobody holds (one of them that
