@@ -34,8 +34,8 @@ export type SceneUndo =
        * whether the next Turn will be the same. When nothing at all can go back it is in `reason`. */
       unlisted?: string }
   | { available: false; reason: string;
-      /** The latest Turn has been undone and that can be taken back: offered in the place of the undo until the next Turn starts, also after a restart of
-       * either side. The copy itself stays for 7 days, and `undo/:undoId/restore` works as long. */
+      /** The latest undo can be taken back: offered in the place of the undo, also after a restart of either side, while its Turn is the latest one, and
+       * after later Turns for as long as the files are just as the undo left them. The copy itself stays for 7 days, and `undo/:undoId/restore` works as long. */
       restore: { undoId: string; at: string; files: number } | null };
 
 export interface SceneChanges {
