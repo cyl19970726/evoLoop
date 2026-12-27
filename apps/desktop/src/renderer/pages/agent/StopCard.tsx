@@ -3,9 +3,10 @@
  * where "停下" stands, when it cannot, or when no card is drawn.
  */
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { LoaderCircle, X } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import type { Failure as Refusal } from "../../../shared/bridge";
 import { useLink } from "../../data/hooks";
+import { NotDone } from "../../shell/NotDone";
 import { goOnWords } from "./goOn";
 import type { Hold } from "./Release";
 import { stepTarget, stoppedWords } from "./rows";
@@ -109,11 +110,6 @@ export function GoButton({ go }: { go: Go }) {
   </>;
 }
 
-/** Why a press did not go through: a red cross, and the words in their own colour. */
-export const GoTrouble = ({ words }: { words: string }) => <p role="alert" className="flex items-start gap-2 text-label">
-  <X size={13} aria-hidden="true" className="mt-[3px] flex-none text-destructive" /><span>{words}</span>
-</p>;
-
 function Mark({ mark, title }: { mark: Card["mark"]; title: string }) {
   if (mark === "spin") return <span role={title ? undefined : "img"} aria-label={title ? undefined : "正在读"} aria-hidden={title ? true : undefined} className="flex flex-none text-muted-foreground">
     <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
@@ -144,6 +140,6 @@ export function CardHead({ card, go, watch }: { card: Card; go: Go | null; watch
       <h3 className="min-w-0 flex-1 truncate font-semibold" title={card.title || undefined}>{card.title}</h3>
       {here && <GoButton go={here} />}
     </div>
-    {here?.trouble && <GoTrouble words={here.trouble} />}
+    {here?.trouble && <NotDone className="text-label">{here.trouble}</NotDone>}
   </>;
 }
