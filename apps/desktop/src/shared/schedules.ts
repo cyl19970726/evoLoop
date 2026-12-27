@@ -90,9 +90,39 @@ const cameLate = (planned: string, observed: string | null): boolean => observed
 
 const lookOf: Record<Ran, Look> = { done: "done", late: "late", open: "doing", cancelled: "cancelled", skipped: "skipped", queued: "queued", unknown: "unsure", failed: "failed", missed: "missed", seen: "seen" };
 
-export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { band: boolean; ticks: Tick[] } {
-  if (!zone) return { band: false, ticks: [] };
-  if (item.rule?.kind === "interval" && item.rule.everyMinutes < bandBelow) return { band: item.state === "active", ticks: [] };
+/** Today of one that comes round too closely for its times to be told apart. Only what is on record is drawn as run. */
+export interface Band {
+  /** From the first record of today that is listed to the last; null: none is. */
+  ran: [number, number] | null;
+  /** Before that, where the list is as long as it gets, or the service lists nothing: not known. */
+  unknown: [number, number] | null;
+  /** From the time the service says one was due, to now. */
+  missed: [number, number] | null;
+  skipped: number[];
+  /** More of it is to come. */
+  ahead: boolean;
+}
+
+function bandOf(item: RoutineHealthItem, zone: string, now: number): Band {
+  const [from] = todayIn(zone, now), listed = listedOf(item), active = item.state === "active";
+  const due = item.overdue ? Math.max(from, Date.parse(item.overdue.expectedAtUtc)) : now;
+  const missed: Band["missed"] = due < now ? [due, now] : null, ahead = active && item.nextAtUtc !== null;
+  const today = (at: number) => at >= from && at <= now;
+  if (!listed) {
+    const last = item.lastTrigger;
+    return { ran: null, unknown: active ? [from, now] : null, missed, skipped: last?.outcome === "skipped" && today(Date.parse(last.plannedAtUtc)) ? [Date.parse(last.plannedAtUtc)] : [], ahead };
+  }
+  const all = listed.map(record => Date.parse(record.plannedAtUtc)), seen = all.filter(today);
+  const skipped = listed.filter(record => record.state === "skipped").map(record => Date.parse(record.plannedAtUtc)).filter(today);
+  if (!seen.length) return { ran: null, unknown: null, missed, skipped, ahead };
+  // A list that reaches back into yesterday holds everything since midnight; one as long as it gets may have left some of today out.
+  const earlier = all.some(at => at < from), first = earlier ? from : Math.min(...seen);
+  return { ran: [first, Math.max(...seen)], unknown: !earlier && listed.length >= routineRecentCount && first > from ? [from, first] : null, missed, skipped, ahead };
+}
+
+export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { band: Band | null; ticks: Tick[] } {
+  if (!zone) return { band: null, ticks: [] };
+  if (item.rule?.kind === "interval" && item.rule.everyMinutes < bandBelow) return { band: bandOf(item, zone, now), ticks: [] };
   const [from, to] = todayIn(zone, now), last = item.lastTrigger, ticks: Tick[] = [];
   const near = (a: number, b: number) => Math.abs(a - b) < MINUTE;
   // Every record of today is drawn by what it says itself. An older service and a timed series give only the last one.
@@ -125,7 +155,7 @@ export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { ba
   }
   // It ran today at a time it no longer has: it stays where it ran.
   for (const run of records) if (!ticks.some(tick => near(tick.at, run.at))) ticks.push(drawn(run, run.at));
-  return { band: false, ticks: ticks.sort((a, b) => a.at - b.at) };
+  return { band: null, ticks: ticks.sort((a, b) => a.at - b.at) };
 }
 
 export const dateWords = (day: string): string => `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
@@ -157,7 +187,7 @@ export function dayPlace(item: RoutineHealthItem, zone: Zone, now: number): numb
 }
 
 /** A row of the table, whether the service runs it or a timer of the computer. */
-export interface Row { id: string; outside: boolean; title: string; /** How often, and when. */ how: string; band: boolean; ticks: Tick[]; /** It comes round more than once a day. */ often: boolean; runs: Run[]; next: string; resting: boolean; place: number[] }
+export interface Row { id: string; outside: boolean; title: string; /** How often, and when. */ how: string; band: Band | null; ticks: Tick[]; /** It comes round more than once a day. */ often: boolean; runs: Run[]; next: string; resting: boolean; place: number[] }
 
 export const byPlace = <T extends { place: number[]; title: string }>(rows: readonly T[]): T[] =>
   [...rows].sort((a, b) => a.place.map((value, n) => value - b.place[n]!).find(Boolean) ?? a.title.localeCompare(b.title, "zh-CN"));

@@ -27,3 +27,10 @@ const squares: Record<Ran, string> = {
   failed: "bg-destructive", missed: "border-2 border-destructive", seen: "border-2 border-done",
 };
 export const squareLook = (ran: Ran): string => `h-4 w-3 flex-none rounded-[2px] ${squares[ran]}`;
+
+/**
+ * What fits in a list this wide (null: not measured yet). The day along the rows needs about 190 pixels of its own or its hours run into one another:
+ * the names, the last times and the next one take the rest. The seven days below need less to stand side by side.
+ */
+export const room = (width: number | null): { hours: boolean; across: boolean; recent: boolean; step: 3 | 6 } =>
+  ({ hours: !width || width >= 760, across: !width || width >= 640, recent: !width || width >= 480, step: width && width < 900 ? 6 : 3 });

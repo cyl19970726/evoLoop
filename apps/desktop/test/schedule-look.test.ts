@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dotLook, dotText, saidOf, squareLook } from "../src/renderer/pages/schedule/look";
+import { dotLook, dotText, room, saidOf, squareLook } from "../src/renderer/pages/schedule/look";
 
 const green = /--role-green/;
 
@@ -31,3 +31,11 @@ test("nothing is written beside the dots of a row that comes round often", () =>
   assert.equal(saidOf.past, "不知道", "with an older service nothing is known of a passed time");
 });
 
+test("the day is drawn along the rows only where its hours can be read: in a window 900 wide it is left out, the seven days stay side by side", () => {
+  // The list is the window less the sidebar: 652 in a window 900 wide, 772 beside an opened row at 1440.
+  assert.deepEqual(room(652), { hours: false, across: true, recent: true, step: 6 });
+  assert.deepEqual(room(772), { hours: true, across: true, recent: true, step: 6 });
+  assert.deepEqual(room(1100), { hours: true, across: true, recent: true, step: 3 });
+  assert.deepEqual(room(470), { hours: false, across: false, recent: false, step: 6 });
+  assert.deepEqual(room(null), { hours: true, across: true, recent: true, step: 3 }, "not measured yet");
+});
