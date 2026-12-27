@@ -213,8 +213,8 @@ export class Outbox {
     const target = JSON.stringify({ sessionKey } satisfies ChatTarget);
     if (!this.deps.isOpen(target)) return;
     for (const row of this.rows.filter(item => item.kind === "chat" && (item.request as ChatRequest).taken?.sessionKey === sessionKey)) {
-      const { content, as, taken } = row.request as ChatRequest;
-      this.inChat(target, as ?? row.messageId!, content, { steer: true, turnId: null, at: taken!.at, seenAt: taken!.at });
+      const { content, as, taken, attachments } = row.request as ChatRequest;
+      this.inChat(target, as ?? row.messageId!, content, { steer: true, turnId: null, at: taken!.at, seenAt: taken!.at }, attachments);
       this.remove(row);
       this.deps.onArrived(row.target!);
     }
@@ -352,9 +352,11 @@ export class Outbox {
       this.deps.onArrived(row.target!);
     } else this.arrived(row);
   }
-  /** Words the runtime took, put into their Session's chat before its record says whose they are. */
-  private inChat(target: string, inputId: string, content: string, said: { steer: boolean; turnId: string | null; at: string; seenAt: string }): void {
-    this.deps.showInput(target, { id: `message:${inputId}`, kind: "message", role: "input", phase: "unknown", body: content, clientId: said.steer ? inputId : null, state: "completed",
+  /** Words the runtime took, put into their Session's chat before its record says whose they are, with what they carried. */
+  private inChat(target: string, inputId: string, content: string, said: { steer: boolean; turnId: string | null; at: string; seenAt: string }, carried: readonly Attached[] = []): void {
+    const media = carried.map(item => ({ mediaId: item.mediaId, kind: item.kind, state: "stored" as const, name: item.name, width: item.width, height: item.height, byteSize: item.byteSize,
+      reason: null, sessionKey: `owned:${item.sessionId}` }));
+    this.deps.showInput(target, { ...media.length ? { media } : {}, id: `message:${inputId}`, kind: "message", role: "input", phase: "unknown", body: content, clientId: said.steer ? inputId : null, state: "completed",
       turnId: said.turnId, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: this.deps.actorId, label: this.deps.actorId },
       origin: { kind: "message", id: inputId, taskId: null, taskRevisionId: null, initiatingActorId: this.deps.actorId },
       occurredAt: said.at, observedAt: said.seenAt, freshness: "live", truncated: false });

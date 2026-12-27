@@ -95,7 +95,7 @@ test("one box is given one thing at a time: the second starts when the first has
 
 /** The stand-in service with one seat that takes pictures: uploads are numbered, words are kept or refused as told. */
 function seated(from: FakeService) {
-  const seatId = uuid(500), session = uuid(201), state = { refuse: null as null | { status: number; code: string; message: string } };
+  const seatId = uuid(500), session = uuid(201), state = { refuse: null as null | { status: number; code: string; message: string }, takes: false };
   const messages = new Map<string, Record<string, unknown>>();
   let uploads = 0;
   from.chats.set(`owned:${session}`, { native: [], pending: [], turns: [] });
@@ -112,13 +112,15 @@ function seated(from: FakeService) {
       if (state.refuse) { const { status, code, message } = state.refuse; return { status, body: { code, message } }; }
       const saved = { seatId, senderActorId: "项目所有者", messageId: body!.messageId, content: body!.content, state: "held", delivery: null, sessionKey: null, sessionMessageId: null,
         held: { code: "RECOVERY_BLOCKED", reason: "会话停住了，放行以后送", actions: [] }, waiting: null, sending: false, unconfirmed: null, createdAt: minute(30), updatedAt: minute(30), version: 1 };
+      // A Turn is running and takes what is said into it.
+      if (state.takes) Object.assign(saved, { state: "sent", delivery: "interjected", sessionKey: `owned:${session}`, sessionMessageId: body!.messageId, held: null });
       messages.set(body!.messageId, saved);
       return { status: 200, body: saved };
     }
     const [, one] = /\/messages\/([^/]+)$/.exec(path) ?? [];
     return one && messages.has(one) ? { status: 200, body: messages.get(one) } : null;
   };
-  return { seatId, session, refuses(refuse: NonNullable<typeof state.refuse>) { state.refuse = refuse; } };
+  return { seatId, session, refuses(refuse: NonNullable<typeof state.refuse>) { state.refuse = refuse; }, takes() { state.takes = true; } };
 }
 const uploaded = (from: FakeService) => from.written.filter(item => item.path.endsWith("/attachments"));
 const said = (from: FakeService) => from.written.filter(item => item.path.endsWith("/messages"));
@@ -143,6 +145,24 @@ test("a picture goes up to the seat's Session, a second one only when the first 
   assert.deepEqual(said(from)[0]!.body.attachmentIds, made.map(item => item.mediaId));
   assert.equal(app.opened(spaceId)!.store.draft(`media:chat:seat:${seat.seatId}`), "", "nothing hangs on the box any more");
   await chat.until(item => item.data?.outgoing[0]?.attachments?.length === 2, "they stand under the words while these wait");
+});
+
+// The service's record has interjected words only when their Turn ends: until then what is on screen is this computer's own note of them.
+test("words taken into the running Turn have what they carried under them at once", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), target = { seatId: seat.seatId }, request = requestHandler(app, async () => undefined), chat = seeChat(app, spaceId, target);
+  await chat.until(item => item.data?.uploadsTo?.sessionId === seat.session, "the seat's chat is read");
+  const carried: Attached[] = [{ mediaId: uuid(701), sessionId: seat.session, kind: "image", name: "甲.png", byteSize: 4, width: 1, height: 1 },
+    { mediaId: uuid(702), sessionId: seat.session, kind: "file", name: "订单.csv", byteSize: 9, width: null, height: null }];
+  seat.takes();
+  await request("chat.send", { spaceId, target, content: "插进去看这张", whenBusy: "interject", attachments: carried, fromBox: true, wait: true });
+  const entry = (item: Parameters<Parameters<typeof chat.until>[0]>[0]) => item.data?.segments[0]?.entries.find(one => "body" in one && one.body === "插进去看这张");
+  await chat.until(item => !!entry(item), "in the conversation");
+  const shown = entry(chat.last!)!;
+  // Each says which Session it is read from, beyond what the timeline's own entries say.
+  const media = "media" in shown ? shown.media as Array<NonNullable<typeof shown.media>[number] & { sessionKey?: string }> | undefined : undefined;
+  assert.deepEqual(media?.map(item => [item.mediaId, item.kind, item.state, item.name, item.sessionKey]),
+    [[uuid(701), "image", "stored", "甲.png", `owned:${seat.session}`], [uuid(702), "file", "stored", "订单.csv", `owned:${seat.session}`]]);
 });
 
 for (const code of ["MEDIA_NOT_STORED", "IMAGE_INPUT_UNSUPPORTED", "INVALID_REQUEST"]) {

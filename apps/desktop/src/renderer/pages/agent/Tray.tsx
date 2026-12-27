@@ -32,7 +32,7 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
   const ring = <span aria-hidden="true" className="step-spin size-4 flex-none rounded-full border-2 border-text-secondary border-t-running" />;
   const frame = `relative size-14 flex-none overflow-hidden rounded-md border ${tile.bad ? "border-destructive" : "border-line-strong"} bg-field`;
   if (tile.bad) return (
-    <li title={tile.bad.why ?? undefined} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex items-center gap-2">
+    <li title={tile.bad.why ?? tile.name} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex items-center gap-2">
       <span className={frame}>
         <Picture tile={tile} faded />
         <button type="button" aria-label={`移除 ${tile.name}`} onClick={() => remove(id)}

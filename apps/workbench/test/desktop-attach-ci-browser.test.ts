@@ -92,6 +92,9 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await choose(page, file("空.txt", "text/plain", []), file("图.png", "image/png", png), file("订单.csv", "text/csv", "a,b\n"));
     await tray(page).getByRole("status").filter({ hasText: "空的" }).waitFor({ timeout: 5_000 });
     await tray(page).getByRole("status").filter({ hasText: "它看不了图" }).waitFor({ timeout: 5_000 });
+    // Which picture it is can still be seen under the cross; a file that did not go on says its name when pointed at.
+    await tray(page).getByRole("img", { name: "图.png" }).waitFor({ timeout: 5_000 });
+    assert.equal(await tray(page).locator("li", { hasText: "空的" }).getAttribute("title"), "空.txt");
     assert.equal(await send(page).isDisabled(), false);
     await tray(page).getByRole("status").filter({ hasText: "空的" }).hover();
     await pass(page, 5_500);

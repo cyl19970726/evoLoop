@@ -4,6 +4,7 @@
  * restart, without its bytes.
  */
 import { useMemo, useSyncExternalStore } from "react";
+import { MEDIA_LIMITS } from "@evoloop/contracts/session-media";
 import { cleared, fitName, goUpAgain, hangingKey, imageTypeOf, pastedName, readHanging, refused, writeHanging, type Attached, type Hanging } from "../../shared/attach";
 import { ask } from "./store";
 
@@ -104,8 +105,10 @@ export class HangingBox {
     const made = heads.map((head, index): Tile => {
       const name = fitName(pasted ? pastedName(head.file.name, head.type, now, names) : head.file.name);
       names.push(name);
+      // A picture that does not go on is still seen under its cross, unless it is larger than any that is taken.
+      const seen = why[index] && head.type && head.file.size <= MEDIA_LIMITS.imageBytes ? URL.createObjectURL(new Blob([head.file], { type: head.type })) : null;
       return { id: crypto.randomUUID(), name, kind: head.type ? "image" : "file", byteSize: head.file.size, file: null, mediaType: head.type ?? (head.file.type.slice(0, 100) || null),
-        url: null, sent: null, bad: why[index] ? { said: why[index], why: null, passing: true } : null };
+        url: seen, sent: null, bad: why[index] ? { said: why[index], why: null, passing: true } : null };
     });
     this.set({ tiles: [...this.value.tiles, ...made] });
     // Read one at a time, in their order: an engine reads pictures in the order they went up.
