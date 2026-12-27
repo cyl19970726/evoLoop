@@ -235,3 +235,11 @@ test("a daily-copy grant whose turn comes while the grants cannot be read does n
   await assert.rejects(pump.tickOnce(), /the file cannot be read/);
   assert.deepEqual([copied, pump.status().state, pump.status().lastCreated], [["role:second"], "error", 1]);
 });
+
+test("copies that fail as the write lease is lost are not sent on to a line", async () => {
+  let writable = true; const sent: string[] = [];
+  const pump = new SchedulingPump({ store: {} as ScheduleStore, canWrite: () => writable, credentials: () => credentials, grants: () => [], enabled: () => true, now: () => at,
+    taskTimingGrants: () => [{ projectId, actorId: grant.actorId, roleId: grant.roleId }], taskTiming: { tick: async () => { writable = false; throw new Error("the lease is gone"); } },
+    dispatchDailyTasks: async () => { sent.push("sent"); } });
+  await assert.rejects(pump.tickOnce(), /the lease is gone/); assert.deepEqual(sent, []);
+});
