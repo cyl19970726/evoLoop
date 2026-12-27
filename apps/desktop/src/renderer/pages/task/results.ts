@@ -12,15 +12,11 @@ export interface Seen { column: number; words: string; by: string; mark: Mark }
  * until it went out, and whether it had passed then, where only what was said since left it unseen.
  */
 export interface Dot { at: string; words: string; before: { words: string; by: string; result: "passed" | "failed" } | null }
-/** What was found on one side of the delivery going out. */
-export interface Found { mark: Mark; words: string; by: string }
 /**
  * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition; `dot`: null unless the delivery
  * that stands draws the yellow dot there, which the Task's page and 今天 both go by. `passed` and `unseen` count that delivery.
  */
-export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; dot: Dot | null }>; passed: number; unseen: number;
-  /** Of the delivery that stands, what was found before it went out and what after, row by row; null unless it was looked at on both sides. */
-  phases: Array<{ before: Found | null; after: Found | null }> | null }
+export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; dot: Dot | null }>; passed: number; unseen: number }
 
 export function resultsOf(detail: Facts, conditions: readonly string[]): Results {
   // A record goes to the condition whose words it kept: the one at its number, else the only other with the same words, else none.
@@ -38,9 +34,6 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
     .filter(delivery => delivery.id === waits || records.some(record => record.deliveryId === delivery.id))
     .map(delivery => ({ deliveryId: delivery.id, current: delivery.id === current?.id }));
 
-  const own = since && columns.some(column => column.current) ? records.filter(record => record.deliveryId === current!.id) : [];
-  const phases: Results["phases"] = own.some(record => record.createdAt <= since!) && own.some(record => record.createdAt > since!) ? [] : null;
-
   const rows = conditions.map((_, row) => {
     let dot: Dot | null = null;
     const found = columns.map(column => {
@@ -49,13 +42,7 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
       // Of the delivery that stands, what was said since it went out goes first: before the merge much can only be seen once merged.
       const out = column.current && since ? said.filter(one => one.at > since) : [];
       // The last record to say pass or not decides the cell, and its own words go with it; one that could not check takes nothing back.
-      const last = (of: typeof said) => of.filter(one => one.result.result !== "notChecked").at(-1) ?? of.at(-1);
-      const decides = last(out.length ? out : said);
-      if (column.current && phases) {
-        const found = (one: (typeof said)[number] | undefined): Found | null => one ? { mark: one.result.result === "notChecked" ? "unseen" : one.result.result,
-          words: one.result.seen ?? (one.result.result === "failed" ? one.result.reason : ""), by: one.by } : null;
-        phases[row] = { before: found(last(said.filter(one => one.at <= since!))), after: found(last(out)) };
-      }
+      const decides = (out.length ? out : said).filter(one => one.result.result !== "notChecked").at(-1) ?? (out.length ? out : said).at(-1);
       if (column.current && decides?.result.result === "notChecked") {
         const before = out.length ? said.filter(one => one.at <= since! && one.result.result !== "notChecked").at(-1) : undefined;
         dot = { at: decides.at, words: decides.result.seen ?? "",
@@ -74,5 +61,5 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
 
   const standing = columns.findIndex(column => column.current);
   const count = (mark: Mark) => standing < 0 ? 0 : rows.filter(row => row.cells[standing] === mark).length;
-  return { columns, rows, passed: count("passed"), unseen: count("unseen"), phases };
+  return { columns, rows, passed: count("passed"), unseen: count("unseen") };
 }

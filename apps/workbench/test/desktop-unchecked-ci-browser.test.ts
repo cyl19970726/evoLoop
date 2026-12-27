@@ -45,9 +45,7 @@ test("today and the Task's page say one thing of what could not be looked at onc
   await tab.click();
   const table = left.getByRole("table", { name: "验收" }), row = table.getByRole("row").nth(1);
   await table.waitFor({ timeout: 5_000 });
-  // What had passed before it went out stands in a column of its own, what could not be seen once out in the next.
-  const marks = () => row.locator('[role="cell"][data-mark]').evaluateAll((all: Element[]) => all.map(cell => cell.getAttribute("data-mark")));
-  assert.deepEqual(await marks(), ["passed", "unseen"]);
+  assert.equal(await row.locator('[role="cell"][data-mark]').getAttribute("data-mark"), "unseen");
   await row.getByRole("img", { name: "没看成" }).waitFor({ timeout: 5_000 });
   const under = () => row.locator('[role="cell"].col-span-full').allInnerTexts().then((all: string[]) => all.map(text => text.replace(/\s+/g, " ").trim()));
   assert.deepEqual(await under(), [`没看成 开发乙：${why}`, "上线前看到 开发乙：看到了"]);
@@ -72,7 +70,7 @@ test("today and the Task's page say one thing of what could not be looked at onc
   // Somebody has looked: both turn green.
   await push(page, resource, made([...before, looked(8, tester, "passed", "手机上看过了")]));
   await left.getByRole("tab", { name: "验收 过了", exact: true }).waitFor({ timeout: 5_000 });
-  assert.deepEqual(await marks(), ["passed", "passed"]);
+  assert.equal(await row.locator('[role="cell"][data-mark]').getAttribute("data-mark"), "passed");
   assert.deepEqual(await under(), ["实际看到 开发乙：手机上看过了"]);
   await toToday(page);
   await shipped.getByRole("img", { name: "用过了" }).waitFor({ timeout: 5_000 });

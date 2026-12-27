@@ -54,22 +54,10 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
   // project may be written after that line, so the line is taken out wherever it is.
   const notPass = detail.proposal?.notPass?.replace(/\s+/g, " ").trim(), said = `什么不算过：${notPass}`;
   const after = notPass ? layout.after.split("\n").filter(line => line.trim() !== said).join("\n").trim() : layout.after;
-  const { columns, rows, phases } = results;
-  // The delivery that stands takes two places once it was looked at both before it went out and after.
-  const places: Array<{ column: (typeof columns)[number]; at: number; phase?: "before" | "after" }> = columns.flatMap((column, at) =>
-    column.current && phases ? [{ column, at, phase: "before" as const }, { column, at, phase: "after" as const }] : [{ column, at }]);
-  const keyOf = ({ column, phase }: (typeof places)[number]) => phase ? `${column.deliveryId}:${phase}` : column.deliveryId;
-  const titleOf = ({ column, at, phase }: (typeof places)[number]) => phase ? phase === "before" ? "上线前" : "上线后" : columns.length === 1 && column.current ? "结果" : `第 ${at + 1} 次`;
-  /** What was found at a place, and what it has written of it. */
-  const foundAt = (number: number, { at, phase }: (typeof places)[number]): { mark: Mark | null; words: Seen | null } => {
-    if (!phase) return { mark: rows[number]?.cells[at] ?? null, words: rows[number]?.said[at] ?? null };
-    const side = phases![number]?.[phase];
-    return side ? { mark: side.mark, words: side.words || side.mark === "unseen" ? { column: at, words: side.words, by: side.by, mark: side.mark } : null } : { mark: null, words: null };
-  };
+  const { columns, rows } = results;
   // The last three, narrow the last one; and whatever is being read, however many came after it, until another is pressed.
-  const held = new Set(Object.values(picked).map(key => key.split(":")[0]));
-  const shown = places.filter(({ column, at }) => at >= columns.length - 3 || held.has(column.deliveryId));
-  const times = (of: typeof shown) => new Set(of.map(each => each.at)).size;
+  const held = new Set(Object.values(picked));
+  const shown = columns.map((column, at) => ({ column, at })).filter(({ column, at }) => at >= columns.length - 3 || held.has(column.deliveryId));
   const inNarrow = ({ column, at }: (typeof shown)[number]) => at === columns.length - 1 || held.has(column.deliveryId);
   const template = (count: number) => `minmax(0,1fr) ${written ? "minmax(0,1fr) " : ""}repeat(${count}, 52px)`;
   const narrow = (each: (typeof shown)[number]) => inNarrow(each) ? "" : "@max-[860px]:hidden";
@@ -81,13 +69,14 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
       <div role="table" aria-label="验收" className="overflow-hidden rounded-lg border border-border bg-card" style={{ "--wide": template(shown.length), "--narrow": template(shown.filter(inNarrow).length) } as CSSProperties}>
         <div role="row" className={`${row} py-2 text-label text-muted-foreground`}>
           <span role="columnheader" className="flex flex-wrap items-baseline justify-between gap-x-2"><span>{written ? "怎么试" : "要做到"}</span>
-            {more(columns.length - times(shown), "@max-[860px]:hidden")}{more(columns.length - times(shown.filter(inNarrow)), "hidden @max-[860px]:inline")}</span>
+            {more(columns.length - shown.length, "@max-[860px]:hidden")}{more(columns.length - shown.filter(inNarrow).length, "hidden @max-[860px]:inline")}</span>
           {written && <span role="columnheader">应该看到</span>}
-          {shown.map(each => <span key={keyOf(each)} role="columnheader" className={`text-center ${narrow(each)}`}>{titleOf(each)}</span>)}
+          {shown.map(each => <span key={each.column.deliveryId} role="columnheader" className={`text-center ${narrow(each)}`}>
+            {columns.length === 1 && each.column.current ? "结果" : `第 ${each.at + 1} 次`}</span>)}
         </div>
         {items.map((item, number) => {
-          const found = rows[number], chosen = places.find(place => keyOf(place) === picked[number]);
-          const kept = chosen ? foundAt(number, chosen).words : null, latest = found?.seen;
+          const found = rows[number], at = columns.findIndex(column => column.deliveryId === picked[number]);
+          const kept = at >= 0 ? found?.said[at] : null, latest = found?.seen;
           const under = (seen: Seen) => (
             <div role="cell" className={`col-span-full flex gap-2.5 rounded-md px-2.5 py-1.5 ${tints[seen.mark].row}`}>
               <span className={`flex-none text-label ${tints[seen.mark].label}`}>{heading(seen.mark === "unseen")}</span>
@@ -95,7 +84,7 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
             </div>
           );
           // Under what could not be seen once out: what had been seen of it until then, in grey, for it no longer stands.
-          const spoken = kept ?? latest, before = spoken && columns[spoken.column]!.current && !(kept && chosen?.phase === "before") ? found!.dot?.before : null;
+          const spoken = kept ?? latest, before = spoken && columns[spoken.column]!.current ? found!.dot?.before : null;
           // Nothing in any of them, not even a circle: every record there is kept other words here, so the condition is new.
           const anew = !!found && found.cells.every(cell => cell === null);
           return (
@@ -103,12 +92,12 @@ function Table({ detail, results, name, onRecords }: { detail: Facts; results: R
               <div role="cell" className={`min-w-0 select-text ${item.how ? "" : "text-warning"}`}>{item.how ? <Markdown source={item.how} /> : "还没写怎么试"}</div>
               {written && <div role="cell" className={`min-w-0 select-text ${item.expect ? "text-text-secondary" : "text-warning"}`}>{item.expect ? <Markdown source={item.expect} /> : "还没写应该看到什么"}</div>}
               {shown.map(each => {
-                const key = keyOf(each), { mark, words } = foundAt(number, each), on = picked[number] === key;
-                return <span key={key} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(each)}`}>
-                  {words?.words ? <button type="button" aria-pressed={on} aria-label={`${each.phase ? titleOf(each) : `第 ${each.at + 1} 次`}，${asked[words.mark]}`}
-                    onClick={() => setPicked(({ [number]: was, ...others }) => was === key ? others : { ...others, [number]: key })}
+                const { column } = each, mark = found?.cells[each.at] ?? null, words = found?.said[each.at], on = picked[number] === column.deliveryId;
+                return <span key={column.deliveryId} role="cell" data-mark={mark ?? undefined} className={`flex h-6 items-center justify-center ${narrow(each)}`}>
+                  {words?.words ? <button type="button" aria-pressed={on} aria-label={`第 ${each.at + 1} 次，${asked[words.mark]}`}
+                    onClick={() => setPicked(({ [number]: was, ...others }) => was === column.deliveryId ? others : { ...others, [number]: column.deliveryId })}
                     className={`flex size-6 items-center justify-center rounded-md hover:bg-selected ${on ? "bg-selected ring-1 ring-line-strong" : ""}`}><Cell mark={mark} /></button>
-                    : anew && each.at === columns.length - 1 && each.phase !== "before" ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
+                    : anew && each.at === columns.length - 1 ? <span className="whitespace-nowrap text-label text-warning">新改的</span> : <Cell mark={mark} />}
                 </span>;
               })}
               {spoken && under(spoken)}

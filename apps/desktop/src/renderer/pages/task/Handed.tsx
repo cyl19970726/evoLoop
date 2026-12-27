@@ -11,9 +11,8 @@ import { ask, useLink, useResource, useResourceIf, useSpace } from "../../data/h
 import { Markdown, PlaceImage } from "../agent/Markdown";
 import { Drawing } from "./Drawing";
 import { DocumentImages } from "./Pictures";
-import { headingOf, referenceOf, type Piece } from "./pieces";
+import { headingOf, readOf, referenceOf, type Piece } from "./pieces";
 import { button, CopyButton, PieceIcon, PiecesHanded, shutWords, states } from "./PieceList";
-import { repository } from "./side";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 
@@ -84,15 +83,19 @@ function DocumentWords({ documentId, revisionId, under, given, onLook }: { docum
 
 type Pull = { number: number; url: string | null };
 
-function PullRequest({ pull, read, called = `PR ${pull.number}` }: { pull: Pull; /** What was read of the Task's pull requests. */ read?: readonly PullRequestStatus[]; called?: string }) {
-  // Each is read by its number in this Project's repository: of an address in another one, what was read is some other pull request.
-  const found = read?.find(item => item.number === pull.number)?.snapshot;
-  const snapshot = found && (!pull.url || repository(found.url) === repository(pull.url)) ? found : null;
-  const state = snapshot && states[snapshot.state];
+function PullRequest({ pull, stands, line, called = `PR ${pull.number}` }: { pull: Pull; /** How it stands, where that was read. */ stands: keyof typeof states | null | undefined;
+  /** Its title, where the name does not already say it. */ line?: string | null | undefined; called?: string }) {
+  const state = stands && states[stands];
   return <Named name={state ? <>{called}<span className={`ml-2 text-label ${state[1]}`}>{state[0]}</span></> : called}
-    line={snapshot?.title} {...!pull.url && { how: "它的地址没有读到，到代码仓库里按号找。" }}>
+    {...line && { line }} {...!pull.url && { how: "它的地址没有读到，到代码仓库里按号找。" }}>
     {pull.url && <><Outside url={pull.url} called={`打开 PR ${pull.number}`} /><CopyButton text={pull.url} /></>}
   </Named>;
+}
+
+/** The same, with its title and how it stands as last read. */
+function Read({ pull, pulls }: { pull: Pull; pulls: readonly PullRequestStatus[] }) {
+  const read = readOf(pulls, pull);
+  return <PullRequest pull={pull} stands={read?.state} line={read?.title} />;
 }
 
 function Thing({ delivery, pull, under, given, onLook }: { delivery: Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">; pull: Pull | null; under?: string; given?: Read | null | undefined; onLook?: () => void }) {
@@ -110,7 +113,7 @@ function One({ piece, given, onLook }: { piece: Piece; given: Read | null | unde
   const heading = headingOf(piece);
   return (
     <section aria-label={heading} data-piece={piece.key} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-2 rounded-lg outline-none focus-visible:shadow-[var(--focus-ring)]">
-      {piece.pull ? <PullRequest pull={piece.pull} called={heading} /> : <>
+      {piece.pull ? <PullRequest pull={piece.pull} stands={piece.pull.state} called={heading} /> : <>
         <h4 className="flex items-center gap-2 font-semibold"><PieceIcon kind={piece.kind} /><span className="min-w-0 select-text [overflow-wrap:anywhere]">{heading}</span></h4>
         <Thing delivery={piece.held} pull={null} under={piece.name ?? piece.label} given={given} onLook={onLook} />
       </>}
@@ -162,10 +165,10 @@ export function Handed({ delivery, pull, linked, read: pullsRead, who, when, pie
   const pulls = linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
     <h3 className="font-semibold">这件任务关联的 PR</h3>
     <p className="text-text-secondary">这次交付没写明是哪个 PR。</p>
-    {linked.map(item => <PullRequest key={item.number} pull={item} read={pullsRead} />)}
+    {linked.map(item => <Read key={item.number} pull={item} pulls={pullsRead} />)}
   </section>;
   // One not among the pieces, as one whose address was not read: said here as in the list.
-  const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <PullRequest pull={pull} read={pullsRead} /> : null;
+  const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <Read pull={pull} pulls={pullsRead} /> : null;
   const said = delivery.technicalEvidence && <section className="flex flex-col gap-1.5 border-t border-border pt-3.5">
     <h3 className="font-semibold">交的人说</h3>
     {/* No attachments of its own, and the Task's are not the hand-in's: a picture it names is only named. */}
