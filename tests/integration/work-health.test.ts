@@ -51,7 +51,10 @@ async function harness(t: { after: (fn: () => Promise<void>) => void }) {
   const hold = async (provider: string) => { const id = randomUUID();
     await pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,reason,version,opened_at) VALUES($1,$2,$3,'held','authentication_failed','x',1,now())`, [projectId, id, provider]);
     return () => pool.query("UPDATE runtime_provider_hold SET state='released',version=2,released_at=now(),released_by='lead' WHERE hold_id=$1", [id]); };
-  return { pool, projectId, role, own, says, brief, alone, session, message, turn, worked, hold };
+  const suspended = async (sessionId: string) => { const id = randomUUID();
+    await alone(`INSERT INTO session_line_entry(project_id,entry_id,session_id,task_id,position,state,suspend_reason,source,source_actor_id,version,appended_at,updated_at)
+      VALUES($1,$2,$3,$4,1,'suspended','a person decides','leader','lead',1,now()-interval '1 hour',now()-interval '1 hour')`, [projectId, id, sessionId, randomUUID()]); return id; };
+  return { pool, projectId, role, own, says, brief, alone, session, message, turn, worked, hold, suspended };
 }
 
 test("a paused model service: a part while the others can work, everything when all are paused, and nothing when nobody uses it", async t => {
@@ -83,6 +86,9 @@ test("a closed gate: only with something behind it, from five minutes, also wher
   const s = await h.session(); await (await h.turn(s)).end("failed");
   assert.equal((await h.pool.query("SELECT phase FROM session_recovery_gate WHERE session_id=$1", [s])).rows[0].phase, "blocked");
   assert.equal(await h.brief(60), "yes", "nothing waits behind it");
+  // What waits on purpose is nothing that waits behind it: an entry that is suspended, a message its sender has not confirmed.
+  const entry = await h.suspended(s), sent = await h.message(s); await h.alone("UPDATE session_message SET superseded_at=now(),superseded_by_run=$2 WHERE message_id=$1", [sent, randomUUID()]);
+  assert.equal(await h.brief(60), "yes"); await h.alone("DELETE FROM session_line_entry WHERE entry_id=$1", [entry]);
   await h.message(s, "RECOVERY_BLOCKED: x"); assert.deepEqual([await h.brief(4), await h.brief(6)], ["yes", "partly gate_closed"]);
   const closed = async (column: string) => (await h.pool.query(`SELECT ${column} AS at FROM session_recovery_gate WHERE session_id=$1`, [s])).rows[0].at?.toISOString() ?? null;
   assert.equal((await h.says(6)).since, await closed("blocked_since"));
@@ -109,8 +115,7 @@ test("a queue nobody takes: nineteen minutes are fine, twenty-one are not; what 
   await h.message(s, "DRAINING: x"); await h.message(s, "MEDIA_NOT_STORED: x"); await h.message(s, "MESSAGE_GRANT_MISSING: x"); assert.equal(await h.brief(120), "yes");
   const sent = await h.message(s); await h.alone("UPDATE session_message SET superseded_at=now(),superseded_by_run=$2 WHERE message_id=$1", [sent, randomUUID()]);
   assert.equal(await h.brief(120), "yes", "its sender has not confirmed it");
-  const entry = randomUUID(); await h.alone(`INSERT INTO session_line_entry(project_id,entry_id,session_id,task_id,position,state,suspend_reason,source,source_actor_id,version,appended_at,updated_at)
-    VALUES($1,$2,$3,$4,1,'suspended','a person decides','leader','lead',1,now()-interval '1 hour',now()-interval '1 hour')`, [h.projectId, entry, s, randomUUID()]);
+  const entry = await h.suspended(s);
   assert.equal(await h.brief(120), "yes", "it is suspended");
   await h.alone("UPDATE session_line_entry SET state='queued',suspend_reason=NULL WHERE entry_id=$1", [entry]); assert.equal(await h.brief(120), "no queue_stuck");
 });
