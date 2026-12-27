@@ -213,6 +213,9 @@ test("a Session is closed as long as its gate is; what comes next and does not b
     assert.deepEqual(said(work(four, { turns: [first(), again], stalls })), [[["task-a", "native_failure", 1], ["task-b", "authentication_failed", 1]], 0]);
     assert.deepEqual(said(work(four, { turns: [first({ category: null }), again], stalls, stops: [stop("owner", at(-1))] })), [[["task-b", "authentication_failed", 1]], 0]);
   }
+  // Another message had waited since long before, so that is what is written down next, and not that it closed at the second.
+  const written = [stall(minute(0), at(30, 5)), waits(minute(5), minute(300), { nextTaskId: "task-c" })];
+  assert.deepEqual(said(work(four, { turns: [first(), again], stalls: written, opened: [{ sessionId: session, at: minute(30) }] })), [[["task-a", "native_failure", 1], ["task-b", "authentication_failed", 1]], 0]);
   // Interrupted by the owner, opened after twenty minutes, and then nothing began for hours.
   const late = turn("message-2", minute(300), minute(310), { taskId: "task-b", state: "completed", since: minute(20) });
   const opened = (stops: Array<ReturnType<typeof stop>>, more: Partial<WorkRecorded>) => said(work(four, { turns: [first({ category: null }), late], stops, ...more }));
@@ -532,4 +535,20 @@ test("who may not ask gets what an address gets that nothing is at, whatever the
     assert.match((await get("reader", "numbers/bad-use?installed=昨天&checked=今天")).body, /带时区的时间/);
     assert.equal((await get("reader", `numbers/bad-use?${times}&since=1`)).statusCode, 400);
   });
+});
+
+test("a Session is listed for whom it is given to, and never one that somebody opened for themself", async t => {
+  const [given, kept, own] = [randomUUID(), randomUUID(), randomUUID()] as const, token = "r".repeat(40), asks: unknown[] = [];
+  const app = await buildServer({ service: new Proxy({}, { get: () => async () => null }) as unknown as WorkflowService, ready: async () => true,
+    credentials: [{ token, actorId: "reader", projectIds: [projectId], permissions: ["task", "session"], sessionIds: [given, own] }],
+    ownSessions: { hidden: async (...asked: [string, string[], string]) => { asks.push(asked); return asked[1].filter(id => id === own); } },
+    numbers: { now: () => now, whoStopped: async () => "unknown", mayAsk: async () => true, store: () => ({ at: work => work({ platformSince: async () => day(1),
+      platformTurns: async () => turns({ of: 3, hits: [given, kept, own].map((sessionId, n) => ({ ...hit(n + 1, day(14)), sessionId })) }) } as unknown as NumbersReads) }) } } as never);
+  t.after(() => app.close());
+  const { statusCode, body } = await app.inject({ url: `/api/projects/${projectId}/numbers/platform-rejections?code=${code}&installed=${encodeURIComponent(day(9))}&checked=${encodeURIComponent(day(12))}`, headers: { authorization: `Bearer ${token}` } });
+  assert.equal(statusCode, 200, body);
+  const { after } = JSON.parse(body) as { after: { hit: number; hidden: number; items: Array<{ sessionId: string }> } };
+  assert.deepEqual([after.hit, after.hidden, after.items.map(item => item.sessionId)], [3, 2, [given]]);
+  assert.ok(!body.includes(kept) && !body.includes(own));
+  assert.ok(asks.some(asked => JSON.stringify(asked) === JSON.stringify([projectId, [own], "reader"])));
 });

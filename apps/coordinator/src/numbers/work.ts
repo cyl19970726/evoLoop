@@ -150,7 +150,7 @@ export function stood(sessionId: string, given: Had, now: string): Stood[] {
     // Only one stall of a Session is written down at a time, so while what waits is, a gate that closes at a Turn is not. It stays open after a Run that somebody
     // asked to stop, unless nobody knows whether that ended.
     const { last } = gap;
-    if (last && last.state !== "completed" && (last.state === "unknown" || !had.stops.some(stop => stop.turnId === last.id && stop.expected)) && !closed.some(one => one.from === gap.from))
+    if (last && last.state !== "completed" && (last.state === "unknown" || !had.stops.some(stop => stop.turnId === last.id && stop.expected)) && !closed.some(one => one.turn === last))
       closed.unshift({ ...both(gap, { from: gap.from, until: had.opened.find(open => open >= gap.from) ?? null }), turn: last });
     /** What comes next in a stretch with an open gate: a Run that is reserved, what did begin in the end, or what waits; the first that waited as long. */
     const next = (span: Span): Stood[] => {
