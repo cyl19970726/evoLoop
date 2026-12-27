@@ -5,6 +5,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import { chatDraftKey, type ChatTarget, type Failure, type OutgoingMessage } from "../shared/bridge";
 import { steps } from "./schema";
 import type { TeamView } from "../shared/team";
+import { hangingKey } from "../shared/attach";
 import { isWordsKept } from "../shared/draft-keys";
 
 /** What the identity could see when the copy was made. */
@@ -98,6 +99,9 @@ function wordsIn(path: string): Words & { whole: boolean; notNow: unknown; membe
   return found;
 }
 
+/** What hangs on a box is written down beside its draft (shared/attach.ts): with the words it is one thing not yet sent, to whoever the box talks to. */
+const boxOf = (key: string): string => key.startsWith(hangingKey("")) ? key.slice(hangingKey("").length) : key;
+
 /** `with`: whom the words are to, as far as that is known. `unnamed`: some of them are to nobody known, so naming the others would say it wrong. */
 interface Unsent { unsent: number; unreadable: boolean; with: string[]; unnamed: boolean }
 const unsettled = (row: StoredOutgoing | null): boolean => row !== null && row.kind === "chat" && row.state !== "waiting";
@@ -107,7 +111,7 @@ function unsentIn(files: string[]): Unsent {
   let unreadable = false, unnamed = false;
   for (const file of files) if (existsSync(file)) {
     const { drafts, outgoing, whole, notNow, members } = wordsIn(file);
-    for (const key of drafts.keys()) if (isWordsKept(key)) words.add(`draft:${key}`);
+    for (const key of drafts.keys()) if (isWordsKept(key)) words.add(`draft:${boxOf(key)}`);
     for (const [id, row] of outgoing) if (unsettled(row)) words.add(id);
     const to = addressed(members, drafts.keys(), [...outgoing.values()].filter(row => row !== null));
     for (const name of to.with) names.add(name);
@@ -120,7 +124,7 @@ function unsentIn(files: string[]): Unsent {
 export const unsentInCopy = (path: string): Unsent => unsentIn([path, ...setAside(path, "moving")]);
 /** Whom each draft and each message not yet out is to, as far as the team says. `unnamed`: one of them is to nobody it knows, or to no chat at all. */
 function addressed(members: TeamView["members"], drafts: Iterable<string>, rows: StoredOutgoing[]): { with: string[]; unnamed: boolean } {
-  const keys = new Set([...drafts, ...rows.filter(unsettled).map(row => { try { return chatDraftKey(JSON.parse(row.target!) as ChatTarget); } catch { return ""; } })]);
+  const keys = new Set([...[...drafts].filter(isWordsKept).map(boxOf), ...rows.filter(unsettled).map(row => { try { return chatDraftKey(JSON.parse(row.target!) as ChatTarget); } catch { return ""; } })]);
   const found = members.filter(member => member.chat && keys.has(chatDraftKey(member.chat))), known = new Set(found.map(member => chatDraftKey(member.chat!)));
   return { with: found.map(member => member.name), unnamed: [...keys].some(key => !known.has(key)) };
 }
@@ -376,7 +380,7 @@ export class Store {
    * files that could not be opened or read when this copy was: they go when the person signs out.
    */
   unsent(): { unsent: number; unreadable: boolean } {
-    const here = [...this.drafts().keys()].filter(isWordsKept).length + this.outgoing().filter(unsettled).length, there = unsentIn(this.outOfSight());
+    const here = new Set([...this.drafts().keys()].filter(isWordsKept).map(boxOf)).size + this.outgoing().filter(unsettled).length, there = unsentIn(this.outOfSight());
     return { unsent: here + there.unsent, unreadable: there.unreadable || !this.readable() || this.carrying };
   }
   /** Files with words that are not among those read here. */
