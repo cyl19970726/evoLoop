@@ -90,13 +90,13 @@ export function goUpAgain(hanging: ReadonlyArray<{ sessionId: string; bytes: boo
 /** The service clears an upload nothing was said with after seven days (docs/architecture/chat-media-diff-preview.md). */
 export const cleared = (uploadedAt: string, now: number): boolean => now - Date.parse(uploadedAt) >= 7 * 24 * 3_600_000;
 
-/** All a service from before pictures says of words that carry some. */
+/** What a service from before pictures says of words that carry some. Its answer closes the sentence with a full stop, and may say more. */
 const unknownToService = "请求里带了这个接口不认识的内容";
 /** Words that carried these came back: what is said of the bad ones, and which they are. Null: nothing to do with what they carried. */
 export function turnedBack(error: { code: string; message: string }, carried: readonly Attached[]): { said: string; bad: string[] } | null {
   if (!carried.length) return null;
   const all = carried.map(item => item.mediaId);
-  if (error.message === unknownToService) return { said: "这个服务收不了图", bad: all };
+  if (error.message.includes(unknownToService)) return { said: "这个服务收不了图", bad: all };
   if (error.code === "IMAGE_INPUT_UNSUPPORTED") return { said: "它看不了图", bad: carried.filter(item => item.kind === "image").map(item => item.mediaId) };
   if (error.code !== "MEDIA_NOT_STORED") return null;
   // The service names the missing one where it knows which.

@@ -5,8 +5,10 @@
  */
 import { useMemo, useSyncExternalStore } from "react";
 import { MEDIA_LIMITS } from "@evoloop/contracts/session-media";
+import type { LinkView } from "../../shared/bridge";
 import { cleared, fitName, goUpAgain, hangingKey, imageTypeOf, pastedName, readHanging, refused, writeHanging, type Attached, type Hanging } from "../../shared/attach";
-import { ask } from "./store";
+import type { Pointed } from "../../shared/pointed";
+import { ask, topicValue, watchTopic } from "./store";
 
 export interface Tile {
   id: string;
@@ -41,10 +43,20 @@ export const dropped = (data: DataTransfer): Offer[] => [...data.items].flatMap(
 const gone = { said: "图没了，重贴", why: null, passing: false };
 const notUp = (code: string): string => code === "IMAGE_INPUT_UNSUPPORTED" ? "它看不了图" : code === "OFFLINE" ? "现在离线" : "没传上去";
 
-/** Spaces whose service was found not to take pictures with words. */
+/** Spaces whose service was found not to take pictures with words. Forgotten when the connection goes: it may be another one that answers next. */
 const old = new Set<string>();
 export const takesNone = (spaceId: string): boolean => old.has(spaceId);
-export const markOld = (spaceId: string): void => { old.add(spaceId); };
+export function markOld(spaceId: string): void {
+  if (old.has(spaceId)) return;
+  old.add(spaceId);
+  const topic = { kind: "link" as const, spaceId };
+  const leave = watchTopic<typeof topic, LinkView>(topic, () => {
+    const state = (topicValue(topic) as LinkView | undefined)?.state;
+    if (state !== "offline" && state !== "stopped") return;
+    old.delete(spaceId);
+    leave();
+  }, (_, message) => message);
+}
 
 const kept = (item: Hanging): Tile => ({ id: item.mediaId, name: item.name, kind: item.kind, byteSize: item.byteSize, file: null, mediaType: null, url: null, sent: item,
   bad: cleared(item.uploadedAt, Date.now()) ? gone : null });
@@ -59,6 +71,9 @@ export class HangingBox {
     return box;
   }
 
+  /** The place shown above the box, as it stands now, and how to take it away: what waits for an upload takes this one, not the one there was when
+   * send was pressed. */
+  above: { pointed: Pointed | null; point(next: Pointed | null): void } | null = null;
   private value: Shown = { tiles: [], armed: false, trouble: null };
   private readonly listeners = new Set<() => void>();
   private going = false;
@@ -118,7 +133,11 @@ export class HangingBox {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (this.has(tile.id)) this.change(tile.id, { file: bytes, url: type ? URL.createObjectURL(new Blob([bytes], { type })) : null });
-      } catch { this.change(tile.id, { bad: { said: "读不出来", why: null, passing: false } }); }
+      } catch {
+        // The words that waited for it are not sent without it.
+        if (this.has(tile.id)) this.disarm();
+        this.change(tile.id, { bad: { said: "读不出来", why: null, passing: false } });
+      }
       void this.go();
     }
   }
@@ -187,11 +206,16 @@ export class HangingBox {
     return !again.size;
   }
 
-  /** Words that carried something were put back into this box: it hangs here again (the main process has written it). `bad`: which of it, and why. */
-  async back(bad: { said: string; why: string; ids: readonly string[] } | null): Promise<void> {
+  /**
+   * Words that carried something were put back into this box: `carried` hangs here again, ahead of what hangs already. It is taken from the answer,
+   * not read back: an upload that finishes meanwhile writes its own note of the box. `bad`: which of it cannot go, and why.
+   */
+  async back(carried: readonly Hanging[], bad: { said: string; why: string; ids: readonly string[] } | null): Promise<void> {
     await this.read;
-    await this.restore();
-    if (bad) this.set({ tiles: this.value.tiles.map(tile => tile.sent && bad.ids.includes(tile.sent.mediaId) ? { ...tile, bad: { said: bad.said, why: bad.why, passing: false } } : tile) });
+    const on = new Set(this.value.tiles.map(tile => tile.sent?.mediaId));
+    const tiles = [...carried.filter(item => !on.has(item.mediaId)).map(kept), ...this.value.tiles];
+    this.set({ tiles: bad ? tiles.map(tile => tile.sent && bad.ids.includes(tile.sent.mediaId) ? { ...tile, bad: { said: bad.said, why: bad.why, passing: false } } : tile) : tiles });
+    this.persist();
   }
 }
 

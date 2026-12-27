@@ -107,14 +107,17 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
   }, [text]);
 
   const carried = attach && !attach.small ? attach.pointed : null;
+  // Kept with the box, which outlives this: words that wait for an upload take the place shown above it when they go.
+  useEffect(() => { if (attach) hanging.above = { pointed: carried, point: attach.point }; });
 
   const send = async (other: boolean) => {
     // Pressed again while it waits for what is going up: it is not sent after all.
     if (hung.armed) { hanging.disarm(); return; }
-    const pointed = carried, way = whenBusy(state, chosen, other);
+    const way = whenBusy(state, chosen, other), now = attach ? { pointed: carried, point: attach.point } : null;
     /** `later`: it waited for an upload, and the person may have looked elsewhere meanwhile: what went wrong is kept with the box. */
     const say = async (words: string, later = false) => {
       const complain = (why: string | null) => { setTrouble(why); hanging.say(later ? why : null); };
+      const place = later ? hanging.above : now, pointed = place?.pointed ?? null;
       if (!words || sending.current) return;
       const content = pointed ? writePointed(pointed, words) : words;
       if (content.length > most) { complain("太长了，连选中的一起超过了一句话能带的。删短一点，或拿掉选中的。"); return; }
@@ -129,14 +132,15 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
       // Into whichever box shows this draft now.
       writeDraft(spaceId, chatDraftKey(target), "");
       if (attachments.length) hanging.take(new Set(attachments.map(item => item.mediaId)));
-      if (pointed) attach!.point(null);
+      if (pointed) place!.point(null);
       onSent();
     };
     if (!text.trim() || sending.current || stuck) return;
     if (offline) { setUnsent(true); return; }
     if (seatId && (!hanging.ready(carry!.sessionId) || hanging.waiting())) {
       // What is in the box when the last one is up is what goes. Marked and nothing to wait for: it all stays.
-      if (hanging.waiting()) hanging.arm(() => void draftText(spaceId, chatDraftKey(target)).then(now => say(now.trim(), true)));
+      hanging.above = now;
+      if (hanging.waiting()) hanging.arm(() => void draftText(spaceId, chatDraftKey(target)).then(text => say(text.trim(), true)));
       return;
     }
     await say(text.trim());

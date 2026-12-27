@@ -178,7 +178,7 @@ export async function editMessage(spaceId: string, target: ChatTarget, operation
   if (carried && "seatId" in target) {
     const why = error ? turnedBack(error, carried) : null;
     if (why?.said === "这个服务收不了图") markOld(spaceId);
-    void HangingBox.of(spaceId, chatDraftKey(target), target.seatId).back(why && { said: why.said, why: error!.message, ids: why.bad });
+    void HangingBox.of(spaceId, chatDraftKey(target), target.seatId).back(carried, why && { said: why.said, why: error!.message, ids: why.bad });
   }
   return true;
 }

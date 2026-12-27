@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { commandSchema, type CommandResult, type Operation } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
-import { hangingKey, readHanging, writeHanging, type Attached } from "../shared/attach";
+import { hangingKey, readHanging, writeHanging, type Attached, type Hanging } from "../shared/attach";
 import { outboxPrefix } from "../shared/draft-keys";
 import { chatDraftKey, type ChatTarget, type CommandOutcome, type Failure, type OperationStanding, type OutgoingMessage, type PendingOperation, type Reply } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
@@ -256,17 +256,19 @@ export class Outbox {
     return { ok: true, value: null };
   }
   /** `into`: the chat whose draft takes the words, when that is not the one they were sent to. What they carried hangs on that box again. */
-  edit(operationId: string, draftKey: string, into?: string): Reply<{ text: string; attachments?: Attached[] }> {
+  edit(operationId: string, draftKey: string, into?: string): Reply<{ text: string; attachments?: Hanging[] }> {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "refused" && row.error?.code !== doubtful) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
     const { store } = this.deps, draft = store.draft(draftKey), { content, attachments } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
+    // They went up before the words were written down.
+    const hung = (attachments ?? []).map(item => ({ ...item, uploadedAt: row.createdAt }));
     store.together(() => {
       store.setDraft(draftKey, text);
-      // Ahead of what hangs there already, as their words are. They went up before the words were written down.
-      if (attachments) store.setDraft(hangingKey(draftKey), writeHanging([...attachments.map(item => ({ ...item, uploadedAt: row.createdAt })), ...readHanging(store.draft(hangingKey(draftKey)))]));
+      // Ahead of what hangs there already, as their words are.
+      if (hung.length) store.setDraft(hangingKey(draftKey), writeHanging([...hung, ...readHanging(store.draft(hangingKey(draftKey)))]));
       this.remove(row, true, into ?? row.target);
     });
-    return { ok: true, value: { text, ...carried(attachments) } };
+    return { ok: true, value: { text, ...hung.length ? { attachments: hung } : {} } };
   }
 
   /** `before`: these words may be there already, from an earlier try. */

@@ -35,7 +35,8 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
     <li title={tile.bad.why ?? tile.name} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex items-center gap-2">
       <span className={frame}>
         <Picture tile={tile} faded />
-        <button type="button" aria-label={`移除 ${tile.name}`} onClick={() => remove(id)}
+        {/* What the service said of it is read with the button, not only seen under the pointer. */}
+        <button type="button" aria-label={`移除 ${tile.name}`} aria-description={tile.bad.why ?? undefined} onClick={() => remove(id)}
           className="absolute inset-0 m-auto flex size-6 items-center justify-center rounded-full bg-destructive text-background"><X size={13} aria-hidden="true" /></button>
       </span>
       <span role="status" className="flex h-8 items-center rounded-md border border-line-strong px-2.5 text-label">{tile.bad.said}</span>

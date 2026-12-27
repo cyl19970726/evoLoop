@@ -11,7 +11,7 @@ import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
-import type { Attached } from "./attach";
+import type { Attached, Hanging } from "./attach";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
@@ -430,7 +430,7 @@ export interface RequestValues {
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;
-  "chat.edit": { text: string; attachments?: Attached[] };
+  "chat.edit": { text: string; attachments?: Hanging[] };
   "operation.dismiss": null;
   "command.run": CommandOutcome;
   "turn.stop": { turnId: string | null; runId?: string };
