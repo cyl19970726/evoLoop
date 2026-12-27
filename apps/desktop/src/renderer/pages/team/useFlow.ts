@@ -1,0 +1,61 @@
+/**
+ * The open work as it stands now (shared/steps.ts), from the five readings that tell it, and what was written of the pieces that wait too long. 协作
+ * lists it, and 成员 says how much of it waits: both go by this one, so that they say the same.
+ */
+import { useState } from "react";
+import { dayOf, turned } from "../../../shared/day";
+import type { GoalMapTask } from "../../../shared/goal-map";
+import { atNow, flowOf, isSeatOf, type Known } from "../../../shared/steps";
+import { seenTo, withPast } from "../../../shared/team-day";
+import { stillWaiting, type TeamMember } from "../../../shared/team";
+import { carded, sinceStop } from "../../../shared/waiting";
+import { useLink, useResource, useResources, useSpace, useZone } from "../../data/hooks";
+import { named } from "../task/side";
+import { useStops } from "../today/useStops";
+import { notThere, useTrust } from "../trust";
+import { useOfToday } from "./useOfToday";
+
+/** Of those that wait too long, for as many it is read what is being done about them: each is one more thing to ask for. */
+export const asked = 20;
+
+export function useFlow(clock: number) {
+  const { actorId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
+  const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
+  const { read: dayRead, past } = useOfToday("teamDay", clock);
+  const work = workRead.data, team = teamRead.data, map = mapRead.data, workNew = useTrust(workRead) === "fresh";
+  // Read some time ago and not since, it is known up to then how things stand: no wait has grown longer than that.
+  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || !workNew) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
+  const turns = zone && !turned(dayRead.data, now, zone) && dayRead.data?.whole ? dayRead.data.turns : null;
+  // Who took it up, and whether it is the person's, is in three more readings. Until they are there nothing is said to wait too long; one that could
+  // not be read is said to be missing, for what it would have told may be taken up already.
+  const rest = [{ read: mapRead, here: !!map, trust: useTrust(mapRead) }, { read: askedRead, here: !!askedRead.data, trust: useTrust(askedRead) }, { read: dayRead, here: !!turns, trust: useTrust(dayRead) }];
+  const known = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = known && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
+
+  const places = new Map(map?.tasks.map(task => [task.id, task])), members = withPast(team?.members ?? [], dayRead.data?.owners), lead = members.find(member => member.lead);
+  const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
+  /** An agent goes by an identity of its own in what it is asked to try, which the team does not list: by its name it is known again. */
+  const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
+  const seated = (work?.tasks ?? []).map(task => {
+    const { by, waits } = task.at, seat = waits === "try" && by && by !== actorId && !members.some(each => isSeatOf(each, by)) ? calledSo(heardOf(places.get(task.id))) : null;
+    return seat?.sessionId ? { ...task, at: { ...task.at, by: seat.sessionId } } : task;
+  });
+  const stands = useResources("recovery", stops.map(stop => stop.sessionId)), stopped = stops.map(({ id, sessionId, member, since, cause, taskId }) => {
+    const read = stands.get(sessionId), reading = !read || read.freshness === "checking" && !sinceStop(read);
+    return { id, memberId: member.id, since, cause, ...taskId !== undefined && { taskId }, ...reading && { reading: true as const } };
+  });
+  const facts: Known = { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" };
+  const drawn = (more: Partial<Known>) => flowOf(work?.tasks ?? [], stopped, { ...facts, ...more }, now);
+  // What was written is asked for only of what would wait too long without it.
+  const wanted = [...new Set(drawn({}).long.flatMap(item => item.taskId && !item.yours ? [item.taskId] : []))].slice(0, asked), follows = useResources("taskFollowUp", wanted);
+  const flow = drawn({ again: (id, since) => {
+    const read = follows.get(id);
+    if (!wanted.includes(id)) return null;
+    if (!read) return "reading";
+    const seen = seenTo(read.data?.followUp, since);
+    return seen?.again ? { at: seen.again, by: seen.by } : null;
+  } });
+  // The first time it is waited for, and what there is to ask for is known from the list itself; later one that has just come to wait too long stays where it is until that is read.
+  const [opened, setOpened] = useState(false), settled = !!work && !!team && known && (opened || !stopped.some(stop => stop.reading) && wanted.every(id => follows.has(id)));
+  if (settled && !opened) setOpened(true);
+  return { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo };
+}

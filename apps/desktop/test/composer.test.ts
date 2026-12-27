@@ -151,6 +151,10 @@ test("what cannot be counted is not numbered: where the conversation is read onl
   assert.equal(inLine(partly.get("a")), "排着");
   // Read back past the first that waits: the count holds.
   assert.deepEqual([...placesInLine(view([reply("r", 1), queued("a", 2)], [], "more"), new Set())], [["a", 1]]);
+  // More than a page of them: all read, each has its number; read only in part, none does.
+  const sixty = Array.from({ length: 60 }, (_, n) => queued(`w${n}`, 2 + n));
+  assert.equal(inLine(placesInLine(view([reply("r", 1), ...sixty]), new Set()).get("w59")), "排第 60");
+  assert.equal(inLine(placesInLine(view(sixty.slice(10), [], "more"), new Set()).get("w59")), "排着");
 });
 
 // ---- Read from the service -------------------------------------------------------------------------------------------------------------

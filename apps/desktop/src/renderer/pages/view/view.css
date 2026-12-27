@@ -1,0 +1,6 @@
+/* Under a picture, so that a black mark and a white one with nothing behind them are both seen. */
+.picture-ground {
+  background-color: var(--checker-a);
+  background-image: conic-gradient(var(--checker-b) 25%, transparent 0 50%, var(--checker-b) 0 75%, transparent 0);
+  background-size: 16px 16px;
+}

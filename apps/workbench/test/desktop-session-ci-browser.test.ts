@@ -195,14 +195,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   await t.test("a session held by a stop is let go from its page, only where that would do something", async t => {
     const held = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: own });
     await enter(held.page, "核对口径");
-    await held.page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });
+    await held.page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
     await stood(held.page);
-    await held.page.getByRole("button", { name: "让它接着做" }).first().click();
+    await held.page.getByRole("button", { name: "接着做", exact: true }).click();
     await held.page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "command.run" && JSON.stringify(input).includes("runtime.session.recovery.resume")), undefined, { timeout: 5_000 });
     const stuck = await open(t, dist, { chat: failedChat(), recovery: stopped(false), resources: own });
     await enter(stuck.page, "核对口径");
-    await stuck.page.getByRole("status").filter({ hasText: "现在发的话先排着" }).waitFor({ timeout: 5_000 });
-    assert.equal(await stuck.page.getByRole("button", { name: "让它接着做" }).count(), 0);
+    await stuck.page.getByRole("region", { name: "这一轮停了" }).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+    assert.equal(await stuck.page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
   });
 
   await t.test("one still being made, or never made, says so and has no box", async t => {
@@ -349,48 +349,51 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
-  // Their own stop: what to do next is said in one place, whichever that is.
+  // Their own stop: it is said on one card, with one button.
   const waiting = (n: number) => ({ operationId: uuid(800 + n), messageId: uuid(820 + n), content: `排着的第 ${n} 句`, state: "waiting", queued: true, createdAt: at(3) });
   const ended = (more: Record<string, unknown> = {}) => chatOf([words("q", "看一下")], [turn({ state: "interrupted" })], more);
   const held = read({ gate: { ...gate("blocked"), causeState: "interrupted" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true }, onWords: true });
-  /** How many places on the page tell the reader to say something. */
-  const times = async (page: any) => ((await page.locator("body").innerText()).match(/说一句/g) ?? []).length;
-  const above = (page: any) => page.locator("form").getByRole("status").filter({ hasText: "接着做" });
+  /** How many places on the page tell the reader to say something or to carry on. */
+  const times = async (page: any) => ((await page.locator("body").innerText()).match(/说一句|接着做/g) ?? []).length;
   const card = (page: any) => page.getByRole("region", { name: "这一轮停了" });
+  const goOn = (page: any) => page.getByRole("button", { name: "接着做", exact: true });
+  /** The card of their own stop as it stands: its title and its one button, no mark turning, and nothing said a second time above the box. */
+  const asItStands = async (page: any, when: string) => {
+    assert.equal(await card(page).getByRole("heading", { name: "停下了" }).count(), 1, when);
+    assert.equal(await card(page).getByRole("button", { name: "接着做", exact: true }).count(), 1, when);
+    assert.equal(await goOn(page).count(), 1, when);
+    assert.equal(await page.getByRole("img", { name: "正在读" }).count(), 0, when);
+    assert.equal(await page.locator("form").getByText("停住了").count(), 0, when);
+    assert.equal(await times(page), 1, when);
+  };
   /** The Turn was stopped from this computer, which is remembered before any reading says why the Session is held. */
   const byMe = { [`stopped:${sessionId}`]: "t1" };
 
-  await t.test("after their own stop the card says what to do until the line above the box does, and then the card does not", async t => {
+  await t.test("after their own stop one card has the one button, and it stays as it is while why it is held is read", async t => {
     const { page } = await open(t, dist, { chat: ended(), drafts: byMe, resources: own });
     await enter(page, "核对口径");
-    await card(page).getByText("说一句，它就接着做。").waitFor({ timeout: 5_000 });
-    assert.equal(await above(page).count(), 0, "there is no line above the box yet");
-    assert.equal(await times(page), 1);
+    await goOn(page).waitFor({ timeout: 5_000 });
+    await asItStands(page, "before anything holds");
 
     // The stop is heard of before why the Session is held is read: nothing moves until it is.
     await push(page, "chat", { kind: "snapshot", snapshot: read(ended({ session: "blocked", outgoing: [waiting(1), waiting(2), waiting(3)] })) });
     await page.getByText("排着的第 3 句").waitFor({ timeout: 5_000 });
-    assert.equal(await card(page).getByText("说一句，它就接着做。").count(), 1);
-    assert.equal(await page.locator("form").getByText("停住了").count(), 0);
-    assert.equal(await times(page), 1);
+    await asItStands(page, "held, and why not read yet");
     await push(page, `resource:recovery:${sessionId}`, held);
-    await above(page).waitFor({ timeout: 5_000 });
-    assert.equal(await above(page).innerText(), "说一句就接着做，先送排着的 3 句。");
-    assert.equal(await card(page).getByText("说一句").count(), 0);
-    assert.equal(await card(page).getByRole("heading", { name: "你让它停下了" }).count(), 1);
-    assert.equal(await times(page), 1);
-    assert.equal(await above(page).evaluate((element: Element) => getComputedStyle(element).color === getComputedStyle(document.querySelector(".text-warning")!).color), false, "a sentence is not written in yellow");
+    await page.waitForTimeout(200);
+    await asItStands(page, "why is read");
+    // No line says that what waits goes first: the button does, when pointed at.
+    assert.equal(await goOn(page).getAttribute("title"), "先送排着的 3 句，再说“接着刚才停下的地方做完。”");
   });
 
-  await t.test("on a page with no box the card goes on saying it", async t => {
+  await t.test("on a page with no box the card goes on having it", async t => {
     const { page } = await open(t, dist, { chat: ended({ session: "blocked" }), resources: { ...own, [`resource:recovery:${sessionId}`]: held } });
     await enter(page, "核对口径");
-    await above(page).waitFor({ timeout: 5_000 });
-    // No longer allowed to speak: the box goes, and with it the line.
+    await goOn(page).waitFor({ timeout: 5_000 });
+    // No longer allowed to speak: the box goes.
     await push(page, "resource:me", read({ mayRelease: true, mayMessage: false }));
-    await card(page).getByText("说一句，它就接着做。").waitFor({ timeout: 5_000 });
-    assert.equal(await page.getByRole("textbox", { name: "给它发消息" }).count(), 0);
-    assert.equal(await times(page), 1);
+    await page.getByRole("textbox", { name: "给它发消息" }).waitFor({ state: "detached", timeout: 5_000 });
+    await asItStands(page, "without the box");
   });
 
   await t.test("the first words stay until the conversation shows them, and it never asks for first words", async t => {

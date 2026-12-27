@@ -110,7 +110,7 @@ test("the ops directory: one group request goes to the developer and the user ch
   await p.reserveMembers();
   assert.deepEqual((await p.applyDirectory()).applied, ["team.configure team.yml", "flow.configure flows/group-request.flow.yml"]);
 
-  // The JUN group's assistant raises the defect for the developer; the user check must use it before it closes.
+  // The first group's assistant raises the defect for the developer; the user check must use it before it closes.
   const taskId = await p.createTask({ owner: O(3), kind: "defect", title: "Withdrawal page shows the old balance" });
   const delivery = await p.firstDelivery(taskId, "tte-dev");
   await p.tickChecks();
@@ -122,11 +122,11 @@ test("the ops directory: one group request goes to the developer and the user ch
 
   // The other group's Session heard nothing, and the two group assistants have no channel between them.
   const messages = await p.sessionMessages();
-  assert.deepEqual(messages.filter(m => m.session_id === p.sessions["group-hhh"] || m.session_id === p.sessions.leader), []);
+  assert.deepEqual(messages.filter(m => m.session_id === p.sessions["group-2"] || m.session_id === p.sessions.leader), []);
   const composed = composeTeams({ sessionMessages: { grants: [] }, leaderResultNotices: { targets: [] }, flowCheckSenders: [] },
     (await readTeamCompositions(p.pool)).filter(c => c.projectId === p.projectId));
   const pairs = composed.teamTaskChannels.get(p.projectId)!;
-  assert.ok(pairs.has("demo-group-jun\ndemo-tte-dev") && !pairs.has("demo-group-jun\ndemo-group-hhh") && !pairs.has("demo-group-hhh\ndemo-group-jun"));
+  assert.ok(pairs.has("demo-group-1\ndemo-tte-dev") && !pairs.has("demo-group-1\ndemo-group-2") && !pairs.has("demo-group-2\ndemo-group-1"));
   // Notices go to the Leader only at the immediate level; this request raised none, so the Leader is told nothing until the summary.
   assert.equal(composed.leaderResultNotices.targets[0]!.level, "immediate");
   // run_without_submission is the test's own seeding: the signed submission fixture's dispatch does not name the Run.

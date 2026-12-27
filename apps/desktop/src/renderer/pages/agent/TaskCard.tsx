@@ -5,6 +5,7 @@ import { useResource, useZone } from "../../data/hooks";
 import { readTime } from "../../../shared/day";
 import type { TaskPlace } from "../../../shared/goal-map";
 import { mark } from "../goals/look";
+import { useStands } from "../goals/useStands";
 import "../goals/goals.css";
 import { taskFacts, type TaskStep } from "../task";
 import { standingOf } from "../task/model";
@@ -21,7 +22,7 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 
 export function TaskCard({ row }: { row: Extract<Row, { kind: "task" }> }) {
   const { memberOfRole, openMember, openTask, agentId } = useChatActions();
-  const { data } = useResource("task", row.taskId), map = useResource("goalMap").data;
+  const { data } = useResource("task", row.taskId), map = useStands(useResource("goalMap").data);
   if (!data) return null;
   // A map from before the Task's latest record says nothing of where it stands now, as on its page.
   const facts = taskFacts(data, standingOf(map, data)), member = memberOfRole(data.task.owner);

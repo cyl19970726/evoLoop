@@ -155,11 +155,10 @@ export function configurationReport(atStart: readonly SectionProblem[], load: ()
       result = { state: "refused", sections: error instanceof ConfigurationRefused ? error.sections.map(section => ({ section, state: "wrong" as const })) : [] };
     }
     const line = result.sections.map(({ section, state }) => `${section} ${state}`).join(", ");
-    if (said !== result.state + line) {
-      if (result.state !== "ok") log(`Private configuration ${result.state}${line ? `: ${line}` : ""}.${problems.map(({ section, detail }) => ` ${section}: ${detail}`).join("")}${refusal}`);
-      else if (said) log("Private configuration: every section is right again.");
-      said = result.state + line;
-    }
+    // Another reason is a change too, though the state is the same: only the log has it.
+    const now = result.state === "ok" ? "" : `Private configuration ${result.state}${line ? `: ${line}` : ""}.${problems.map(({ section, detail }) => ` ${section}: ${detail}`).join("")}${refusal}`;
+    if (said !== now) log(now || "Private configuration: every section is right again.");
+    said = now;
     return result;
   };
 }

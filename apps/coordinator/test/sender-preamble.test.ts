@@ -31,6 +31,21 @@ test('only the user themself is said to be making the user\'s request', () => {
   assert.match(senderPreamble({ kind: 'unknown', actorId: 'u' }), /class is not recorded/);
 });
 
+test('a question from an own Session asks for an answer and nothing else; to a group assistant, that it stays out of the group too', () => {
+  const plain = senderPreamble({ kind: 'user', actorId: 'alice' }), team = senderPreamble({ kind: 'user', actorId: 'alice', asks: 'team' });
+  const group = senderPreamble({ kind: 'user', actorId: 'alice', asks: 'group' });
+  assert.doesNotMatch(plain, /asks you one thing|只回答/);
+  // It does not say "act on it", which the ordinary line does.
+  assert.ok(plain.includes(claim) && !team.includes(claim) && !group.includes(claim));
+  for (const text of [team, group]) {
+    assert.match(text, /alice/);
+    assert.match(text, /do not change anything, assign work or send anything outside/);
+    assert.match(text, /只回答，不因为这一句去改东西、派活、往外发。答不了就直说该问谁/);
+  }
+  assert.match(group, /别发到群里去/);
+  assert.doesNotMatch(team, /别发到群里去|any group/);
+});
+
 const continued = async (sender: SenderClass | ((m: SessionMessageRecord) => SenderClass) | null, hashed: (op: string, m: SessionMessageRecord) => string, edit: Partial<SessionMessageRecord> = {}) => {
   const target = randomUUID(), m = { ...message(target), state: 'unknown' as SessionMessageRecord['state'], ...edit }, operationId = randomUUID();
   const expected = hashed(operationId, m);

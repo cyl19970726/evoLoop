@@ -43,14 +43,14 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
         { provider: "codex", model: "gpt-5.6", results: [tried("run-commands", "has", 0), tried("open-pages", "lacks", 0, "职责没有配浏览器")] },
         { provider: "codex", model: "gpt-5.6", results: [tried("edit-code", "has", -8), tried("see-images", "unsure", -8)] },
         { provider: "claude", model: "claude-opus-5-6", results: [tried("ask-in-turn", "has", 0)] }] }),
-      [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先清旧的测试库。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
-      [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", causeId: uuid(600), causeState: "failed", blockedSince: at("12:36"), failureCategory: null }, hold: { code: "RECOVERY_BLOCKED", reason: "磁盘只剩 9 GB，测试库起不来。", canRelease: true } }) } };
+      [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
+      [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", version: 3, causeId: uuid(600), causeState: "failed", resumeMessageId: null, blockedSince: at("12:36"), failureCategory: "connection_lost" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: true } }) } };
 }
 
 /** One open Task of the list, with where it stands among the five steps. */
 export const work = (n: number, title: string, step: string, waits: string, since: string | null, more: object = {}) =>
   ({ id: uuid(n), title, owner: null, state: step === "写清" ? "todo" : "in_progress", at: { step, waits, since: since && at(since), by: null, from: null, back: false, ...more } });
-/** The open work of the same day, for 协作 (board 55): one waits too long to be tried, one stands still, one waits for the person, the rest is in time. */
+/** The open work of the same day, for 协作 (board 55): one waits too long to be tried, one waits for the person, the rest is in time: also who stands still, for the lead looks at it again at three. */
 export function itsWork(): ReturnType<typeof aDay> {
   const day = aDay(), session = (n: number) => uuid(200 + n), tester = uuid(107), map = day.resources["resource:goalMap"] as { data: { tasks: Array<{ id: string }> } };
   const tasks = [
