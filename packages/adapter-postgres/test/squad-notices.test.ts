@@ -8,12 +8,18 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import type { Principal } from "@evoloop/contracts";
 import { leaderNoticeKinds, type LeaderNoticeKind } from "@evoloop/contracts/leader-notices";
+import { dayIn } from "@evoloop/contracts/stage-projection";
+import type { Team } from "@evoloop/contracts/team-spec";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
-import { leaderHearsFirst } from "@evoloop/core/squads";
+import { leaderHearsFirst, membersAt, type TaskPlace } from "@evoloop/core/squads";
+import { squadDay } from "../../../apps/coordinator/src/squad-day/service.ts";
+import { squadDayFacts } from "../src/squad-day.ts";
 import { LeaderResultNoticePump, type LeaderResultNoticeConfig } from "../../../apps/coordinator/src/leader-results/pump.ts";
 import { pgLeaderPacketPorts, type LeaderPacketPorts } from "../../../apps/coordinator/src/leader-results/packet-ports.ts";
 import { listLeaderNotices } from "../src/leader-result-notices.ts";
-import { raiseSquadNotice } from "../src/squad-notices.ts";
+import { raiseSquadNotice, taskPlaces } from "../src/squad-notices.ts";
+import { boardWithSquads } from "../../../apps/coordinator/src/work-board/squads.ts";
+import { briefWorkBoard } from "../../../apps/coordinator/src/work-board/brief.ts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -407,6 +413,271 @@ test("only what happened since the squad has a leader is the leader's; `immediat
   await round();
 });
 
+test("the board says whom each thing waits for: which squad's leader, or the Leader", async () => {
+  const board = () => boardWithSquads(pool, uow, p);
+  await setTeam(squads);
+  // The board names the thirty a squad's leader has had longest: what earlier steps left there is dealt with first.
+  for (const row of (await sent("arch")).filter(item => item.state === "seen"))
+    await apply(who.arch, { type: "leader.notice.handle", noticeId: row.notice_id, packetId: row.packet_id, expectedVersion: row.version, disposition: "handled", reason: "看过了" });
+  const taskId = await newTask("dev"), ready: Record<string, string> = {};
+  for (const role of ["dev", "ops", "mixed", "arch"] as const) await apply(boss, { type: "task.create", taskId: ready[role] = randomUUID(), title: "等人派", content: "# 等人派", acceptance: "1. 有人做", consumer: "boss", owner: roles[role] });
+  const theirs = await notice("task_question", taskId, 55), ours = await notice("session_repeated_failure", taskId);
+  await round();
+  const now = await board(), [dev, product] = now.squads!;
+  assert.deepEqual([dev!.name, dev!.title, dev!.lead, product!.name, product!.lead], ["dev", "开发组", "arch", "product", "product"]);
+  const row = dev!.waiting.find(item => item.id === theirs)!;
+  assert.deepEqual([row.kind, row.taskId, row.squad, row.state], ["notice", taskId, "dev", "seen"]);
+  assert.ok(dev!.count >= dev!.waiting.length);
+  assert.ok(!now.awaitingLeader.some(item => item.id === theirs)); assert.ok(now.awaitingLeader.some(item => item.id === ours && item.squad === undefined));
+  // Handed out by: the squad's leader; the Leader for nobody's squad, for a Role two squads share, and for the leader's own.
+  assert.deepEqual(Object.values(ready).map(id => now.readyNotQueued.find(item => item.taskId === id)!.squad), ["dev", undefined, undefined, undefined]);
+  const brief = briefWorkBoard(now) as { squads: Array<{ name: string; waiting: number; since?: string }>; ready: Array<{ task: string; squad?: string }> };
+  assert.deepEqual([brief.squads[0]!.name, brief.squads[0]!.waiting, brief.squads[0]!.since], ["dev", dev!.count, dev!.waiting[0]!.since]);
+
+  // Only the Leader can put a stopped packet back, so it stays there, with the squad it was for.
+  const stopped = (await sent("arch")).at(-1)!.packet_id;
+  await pool.query("ALTER TABLE leader_notice_packet DISABLE TRIGGER USER");
+  const was = (await pool.query("SELECT state FROM leader_notice_packet WHERE packet_id=$1", [stopped])).rows[0].state;
+  await pool.query("UPDATE leader_notice_packet SET state='blocked' WHERE packet_id=$1", [stopped]);
+  assert.equal((await board()).awaitingLeader.find(item => item.id === stopped)?.squad, "dev");
+  await pool.query("UPDATE leader_notice_packet SET state=$2 WHERE packet_id=$1", [stopped, was]);
+  await pool.query("ALTER TABLE leader_notice_packet ENABLE TRIGGER USER");
+
+  // A leader who may not hand out: a ready Task waits for the Leader.
+  await setTeam([{ ...squads[0], decides: ["rework"] }, squads[1]]);
+  assert.equal((await board()).readyNotQueued.find(item => item.taskId === ready.dev)!.squad, undefined);
+
+  // Another leader now, or no squad: what the earlier one was sent waits for the Leader, who alone may settle it.
+  for (const [now, led] of [[[{ ...squads[0], lead: "ops", members: ["dev"] }, squads[1]], ["dev", "product"]], [[squads[1]], ["product"]]] as const) {
+    await setTeam([...now]);
+    const after = await board();
+    assert.deepEqual(after.squads!.map(s => s.name), led);
+    assert.ok(!after.squads!.some(s => s.waiting.some(item => item.id === theirs)));
+    assert.equal(after.awaitingLeader.find(item => item.id === theirs)?.squad, "dev");
+  }
+  assert.equal((await board()).readyNotQueued.find(item => item.taskId === ready.dev)!.squad, undefined);
+  for (const id of Object.values(ready)) await apply(boss, { type: "task.cancel", taskId: id, expectedVersion: 1, reason: "测完了" });
+});
+
+
+// ---- one day in each squad ----
+const DAY = "2026-12-01", noon = "2026-12-01T04:00:00Z";
+let zone: string | null = "Asia/Shanghai", decider: string | null = "owner";
+const dayOf = (day = DAY) => squadDay({ read: (project, work) => uow.read(project, work), facts: (project, input) => squadDayFacts(pool, project, input), places: (project, ids) => taskPlaces(pool, project, ids), timeZone: async () => zone, owner: async () => decider }, p, day);
+/** Written down as of then. */
+async function at(table: string, column: string, key: string, id: string, when = noon) {
+  const fixed = table !== "leader_result_notice"; // that one can be moved in this file, and its other triggers are needed
+  if (fixed) await pool.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`);
+  assert.equal((await pool.query(`UPDATE ${table} SET ${column}=$3 WHERE project_id=$1 AND ${key}=$2`, [p, id, when])).rowCount! > 0, true);
+  if (fixed) await pool.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`);
+}
+const deliver = async (taskId: string, by: Name, content = "a") => {
+  const now = await task(taskId), assignment = await held(taskId);
+  if (assignment?.state === "assigned") await apply(who[by], { type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: now.version, evidence: "读了任务",
+    verdict: "confirm", plan: "照验收写", expectedRevisionId: now.currentRevisionId });
+  await apply(who[by], { type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, artifactRef: "https://example.invalid/result", artifactRevision: "1",
+    contentHash: content.repeat(64), technicalResult: "passed", technicalEvidence: "照验收看过", reason: "交付" });
+  return (await uow.read(p, r => r.listDeliveries(taskId))).at(-1)!.id;
+};
+const tried = async (taskId: string, deliveryId: string, result: "used" | "failed") => {
+  await apply(boss, { type: "observation.record", taskId, deliveryId, observer: "boss", observerKind: "agent", result, evidence: "照着做了一遍", reason: result,
+    conditionResults: [{ number: 1, seen: "照着写的做", ...(result === "used" ? { result: "passed" } : { result: "failed", reason: "少一段" }) }] });
+};
+const only = <T extends { taskId: string }>(rows: T[], ...ids: string[]) => rows.filter(row => ids.includes(row.taskId));
+
+test("a day: what got done, what failed and how often, what was raised and why, how many stayed with the leader and what the owner was asked", async () => {
+  await setTeam(squads);
+  const closed = await newTask("dev"), used = await newTask("dev"), failed = await newTask("dev"), shared = await newTask("mixed"), outside = await newTask("ops");
+  for (const [taskId, by] of [[closed, "dev"], [used, "dev"], [outside, "ops"]] as const) { await assign(boss, taskId, by); await tried(taskId, await deliver(taskId, by), "used"); }
+  const [last] = (await uow.read(p, r => r.listDeliveries(closed))).slice(-1);
+  await apply(boss, { type: "task.close", taskId: closed, deliveryId: last!.id, expectedVersion: (await task(closed)).version, acceptanceResult: "met", acceptanceEvidence: "照着做过", reason: "试过，能用" });
+  await assign(boss, failed, "dev"); await tried(failed, await deliver(failed, "dev"), "failed");
+  if ((await task(failed)).state !== "todo") await apply(boss, { type: "task.reopen", taskId: failed, expectedVersion: (await task(failed)).version, reason: "还差一段" });
+  await apply(boss, { type: "task.start", taskId: failed, expectedVersion: (await task(failed)).version, reason: "接着做" });
+  if ((await held(failed))?.state !== "released") await release(boss, failed);
+  await assign(boss, failed, "dev"); await tried(failed, await deliver(failed, "dev", "b"), "failed");
+  await assign(boss, shared, "writer");
+  await round();
+  const kept = await notice("task_question", used), up = await notice("task_question", used), direct = await notice("session_repeated_failure", used), theirs = await notice("delivery", shared);
+  await round();
+  await does(who.arch, "handle", "arch", kept);
+  await does(who.arch, "raise", "arch", up, { reason: "要不要换供应商，我定不了" });
+  await round();
+  const waiting = await notice("task_question", used), before = await notice("task_question", used), late = await notice("task_question", used);
+  for (const id of [kept, up, direct, theirs, waiting, (await raised(up))[0].notice_id]) await at("leader_result_notice", "occurred_at", "notice_id", id);
+  await at("leader_result_notice", "occurred_at", "notice_id", before, "2026-11-30T15:59:59Z"); await at("leader_result_notice", "occurred_at", "notice_id", late, "2026-12-01T16:00:00Z");
+  for (const taskId of [closed, used, failed, outside]) await at("consumer_observation", "created_at", "task_id", taskId);
+  await at("task_closure", "created_at", "task_id", closed);
+  for (const [from, taskId] of [["owner", used], ["boss", used], ["owner", outside]]) await pool.query(`INSERT INTO decision_request(project_id,request_id,requested_by,requested_from,task_id,subject,question,state,version,created_at,updated_at)
+    VALUES($1,$2,'arch',$3,$4,'换不换','换供应商吗','open',1,$5,$5)`, [p, randomUUID(), from, taskId, noon]);
+
+  const read = await dayOf(), [dev, product] = read.squads as [typeof read.squads[0], typeof read.squads[0]];
+  assert.deepEqual([read.from, read.to, read.timeZone], ["2026-11-30T16:00:00.000Z", "2026-12-01T16:00:00.000Z", "Asia/Shanghai"]);
+  assert.deepEqual([dev.name, dev.title, dev.lead, dev.members], ["dev", "开发组", "arch", ["arch", "dev", "dev2"]]);
+  const title = "整理接口说明";
+  assert.deepEqual([...dev.done].sort((a, b) => a.how.localeCompare(b.how)), [{ taskId: closed, title, how: "closed" }, { taskId: used, title, how: "used" }]);
+  assert.deepEqual(dev.failed, [{ taskId: failed, title, times: 2 }]);
+  assert.deepEqual(dev.raised, [{ taskId: used, title, noticeId: up, kind: "task_question", why: "raised", at: "2026-12-01T04:00:00.000Z", words: "要不要换供应商，我定不了" }]);
+  assert.deepEqual([dev.notices, dev.askedOwner], [{ kept: 1, coordinator: 2, waiting: 1 }, 1]);
+  decider = null;
+  try { assert.equal((await dayOf()).squads[0]!.askedOwner, null, "nobody was named: not the same as nothing asked"); } finally { decider = "owner"; }
+  assert.deepEqual([product.done, product.failed, product.raised, product.notices, product.askedOwner], [[], [], [], { kept: 1, coordinator: 0, waiting: 0 }, 0]);
+  // Another zone, another day.
+  zone = null;
+  try { assert.deepEqual([(await dayOf()).timeZone, (await dayOf()).squads[0]!.notices, (await dayOf("2026-11-30")).squads[0]!.notices.waiting], ["UTC", { kept: 1, coordinator: 2, waiting: 2 }, 1]); }
+  finally { zone = "Asia/Shanghai"; }
+  await setTeam([{ ...squads[0], members: ["dev2"] }, { ...squads[1], members: ["writer", "dev"] }]);
+  assert.deepEqual((await dayOf()).squads.map(s => [s.name, only(s.done, used).length, s.raised.length, s.notices]),
+    [["dev", 0, 1, { kept: 1, coordinator: 1, waiting: 0 }], ["product", 1, 0, { kept: 1, coordinator: 1, waiting: 1 }]],
+    "whoever does it is in another squad now: what was sent or raised stays with the squad it came from, the rest goes with the Task");
+  await setTeam([{ ...squads[0], name: "build" }]);
+  assert.deepEqual((await dayOf()).squads.map(s => [s.name, s.raised.length, s.notices]), [["build", 1, { kept: 1, coordinator: 2, waiting: 1 }]], "a squad that is gone hands it to whoever has the Task now");
+  await setTeam(null);
+  assert.deepEqual((await dayOf()).squads, []);
+  await round();
+});
+
+test("what counts as used and as sent back: the last answer of the day, not a review that passed, and not what could not be checked or waits for the owner", async () => {
+  await setTeam(squads);
+  const said = async (...answers: Array<[result: string, verdict?: string | null, review?: object | null] | "good" | "bad">) => {
+    const taskId = await newTask("dev"); await assign(boss, taskId, "dev"); const id = await deliver(taskId, "dev");
+    await pool.query("INSERT INTO task_handover(project_id,task_id,delivery_id,task_revision_id,handed_over_at) SELECT $1,$2,$3,current_revision_id,$4 FROM task WHERE task_id=$2", [p, taskId, id, noon]);
+    const minute = (i: number) => new Date(Date.parse(noon) + i * 60_000).toISOString();
+    for (const [i, answer] of answers.entries()) await (typeof answer === "string"
+      ? pool.query("INSERT INTO task_live_use(project_id,live_use_id,task_id,task_revision_id,delivery_id,actor_id,used_at,used_where,seen,result,created_at) SELECT $1,$2,$3,current_revision_id,$4,'boss',$5,'页面','看到了',$6,$5 FROM task WHERE task_id=$3", [p, randomUUID(), taskId, id, minute(i), answer])
+      : pool.query("INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at,review_verdict,condition_review) VALUES($1,$2,$3,$4,'boss','agent',$5,'看过','说了','boss',$6,$7,$8)",
+        [p, randomUUID(), taskId, id, answer[0], minute(i), answer[1] ?? null, answer[2] ?? null]));
+    return taskId;
+  };
+  const unchecked = { results: [{ number: 1, seen: "", result: "notChecked", reason: "还没合并" }] };
+  const cases: Array<[string, number, boolean]> = [
+    [await said(["used"]), 0, true], [await said(["used", "pass"]), 0, false], [await said(["used"], ["used", "pass"]), 0, true],
+    [await said(["used"], ["failed"]), 1, false], [await said(["failed"], ["failed"], ["used"]), 2, true],
+    [await said(["notUsed", "owner"]), 0, false], [await said(["notUsed", null, unchecked]), 0, false], [await said(["notUsed"]), 1, false],
+    [await said("good"), 0, true], [await said(["used"], "bad"), 1, false],
+  ];
+  const [dev] = (await dayOf()).squads;
+  for (const [i, [taskId, failed, used]] of cases.entries())
+    assert.deepEqual([only(dev!.failed, taskId)[0]?.times ?? 0, only(dev!.done, taskId).length], [failed, used ? 1 : 0], `case ${i}`);
+});
+
+test("who has it: the one it was handed to, and by the Session where two share an identity; a person it was given to is no member with a Session", async () => {
+  const member = (name: Name, more = {}) => ({ name, roleId: roles[people[name]], actorId: name, sessionId: session[name], ...more });
+  const team = { members: [member("dev"), member("dev2", { actorId: "dev", roleId: roles.dev }), { name: "ann", roleId: roles.dev, actorId: "ann" }], routes: [], squads: [{ name: "dev", members: ["dev", "dev2", "ann"] }] } as unknown as Team;
+  const who = (place: Partial<TaskPlace>) => membersAt(team, { owner: roles.dev, handoff: null, assignment: null, ...place }).map(m => m.name);
+  assert.deepEqual(who({}), ["dev", "dev2", "ann"]);
+  assert.deepEqual(who({ assignment: { state: "accepted", target: { kind: "owned", sessionId: session.dev2 }, recipientActorId: "dev" } }), ["dev2"]);
+  assert.deepEqual(who({ handoff: { state: "accepted", recipientActorId: "ann" } }), ["ann"]);
+});
+
+test("a day is the project's own: a night whose clock skips midnight, and a zone written as an offset", async () => {
+  const at = async (name: string, day: string) => { zone = name; try { const { from, to } = await dayOf(day); return [from, to]; } finally { zone = "Asia/Shanghai"; } };
+  assert.deepEqual(await at("America/New_York", "2026-11-01"), ["2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"]);
+  assert.deepEqual(await at("Africa/Cairo", "2026-04-24"), ["2026-04-23T22:00:00.000Z", "2026-04-24T21:00:00.000Z"]);
+  assert.deepEqual(await at("+08:00", DAY), ["2026-11-30T16:00:00.000Z", "2026-12-01T16:00:00.000Z"]);
+});
+
+test("what stands still now: since the first notice nothing came of, with whom, and whether the coordinator knows; whatever came of it ends it", async () => {
+  await setTeam(squads);
+  const on = async () => { const taskId = await newTask("dev"); await assign(boss, taskId, "dev"); return { taskId, id: await notice("task_blocker", taskId) }; };
+  const plain = await on(), handled = await on(), passed = await on(), answered = await on(), delivered = await on(), again = await on(), ended = await on(), over = await newTask("dev"), own = await newTask("arch"), idle = await newTask("mixed");
+  const second = await notice("task_question", plain.taskId), direct = await notice("task_blocker", own);
+  await assign(boss, idle, "dev2"); const nobodys = await notice("task_question", idle); await release(boss, idle);
+  await round();
+  await does(who.arch, "handle", "arch", handled.id);
+  await does(who.arch, "raise", "arch", passed.id); await does(who.arch, "raise", "arch", answered.id);
+  await round();
+  await does(boss, "handle", "boss", (await raised(answered.id))[0].notice_id);
+  await deliver(delivered.taskId, "dev");
+  await release(boss, again.taskId); await assign(boss, again.taskId, "dev");
+  for (const taskId of [ended.taskId, over]) await apply(boss, { type: "task.cancel", taskId, expectedVersion: (await task(taskId)).version, reason: "不做了" });
+  await notice("task_blocker", over); // told of a Task that had ended by then
+  const { squads: [dev] } = await dayOf(), all = [...[plain, handled, passed, answered, delivered, again, ended].map(x => x.taskId), over];
+  const rows = only(dev!.stuck, ...all, own, idle), of = (id: string) => rows.find(row => row.taskId === id);
+  assert.deepEqual(rows.map(row => row.taskId).sort(), [plain.taskId, passed.taskId, own].sort());
+  const first = (await pool.query("SELECT occurred_at FROM leader_result_notice WHERE notice_id=$1", [plain.id])).rows[0].occurred_at.toISOString();
+  assert.deepEqual([of(plain.taskId)!.kind, of(plain.taskId)!.noticeId, of(plain.taskId)!.since, of(plain.taskId)!.with, of(plain.taskId)!.coordinatorTold], ["task_question", second, first, ["dev"], false]);
+  assert.deepEqual([of(passed.taskId)!.coordinatorTold, of(own)!.coordinatorTold, of(own)!.with, of(own)!.noticeId], [true, true, ["arch"], direct]);
+  assert.equal((await got("boss", nobodys))?.squad, null, "a Role two squads share is nobody's: the coordinator's from the start");
+  await pool.query("UPDATE leader_result_notice SET occurred_at=now()-interval '3 hours' WHERE notice_id=$1", [direct]);
+  // The start of the Task is later than that now: something came of it since.
+  assert.equal(only((await dayOf()).squads[0]!.stuck, own).length, 0);
+});
+
+test("still standing: what could not be sent yet, and what has not got through to the coordinator; not once what it was about is over, or the leader saw to it after all", async () => {
+  await setTeam(squads);
+  const on = async (kind: LeaderNoticeKind = "task_blocker") => { const taskId = await newTask("dev"); await assign(boss, taskId, "dev"); return { taskId, id: await notice(kind, taskId) }; };
+  /** A concern told twice, the second time as urgent: two notices, and the item keeps the second. */
+  const concern = async () => {
+    const taskId = await newTask("dev"), item = randomUUID(); await assign(boss, taskId, "dev");
+    await pool.query(`INSERT INTO task_attention_item(project_id,item_id,task_id,task_revision_id,phase,signal,source_kind,source_id,state,severity,version,first_detected_at,last_detected_at,source_observed_at,reason,evidence)
+      SELECT $1,$2,$3,current_revision_id,'awaiting_acceptance','stage_overdue','delivery','x','open','urgent',2,now(),now(),now(),'停了','{}' FROM task WHERE task_id=$3`, [p, item, taskId]);
+    const ids: string[] = [];
+    for (const [version, kind] of [[1, "opened"], [2, "escalated"]] as const) {
+      const event = randomUUID();
+      await pool.query("INSERT INTO task_attention_item_event(project_id,event_id,item_id,item_version,kind,severity,evidence,reason,created_at) VALUES($1,$2,$3,$4,$5,'watch','{}','停了',now())", [p, event, item, version, kind]);
+      await pool.query("SELECT enqueue_leader_result_notice($1,'task_attention',$2,$3,$4,NULL,NULL,'test',$5)", [p, event, taskId, (await task(taskId)).currentRevisionId, minutes((1 - version) / 100)]);
+      ids.push(String((await pool.query("SELECT notice_id FROM leader_result_notice WHERE project_id=$1 AND source_event_id=$2", [p, event])).rows[0].notice_id));
+    }
+    await pool.query("UPDATE task_attention_item SET notice_id=$2 WHERE item_id=$1", [item, ids[1]]);
+    return { taskId, item, id: ids[1]!, first: ids[0]! };
+  };
+  const passed = await on(), late = await on(), open = await concern(), resolved = await concern(), all = [passed, late, open, resolved];
+  await round();
+  const today = async () => (await dayOf(dayIn(new Date().toISOString(), zone!))).squads[0]!;
+  busy.add("boss");
+  try {
+    await does(who.arch, "raise", "arch", passed.id); await raiseSquadNotice(pool, p, { noticeId: late.id, squad: "dev", why: "unhandled", actorId: null, sessionId: null });
+    await round();
+    const now = await today();
+    assert.deepEqual(only(now.stuck, passed.taskId, late.taskId).map(row => row.coordinatorTold), [false, false], "written, and still on its way");
+    assert.deepEqual(only(now.raised, passed.taskId, late.taskId), []);
+    assert.deepEqual(only(now.stuck, ...all.map(x => x.taskId)).length, 4);
+  } finally { busy.delete("boss"); }
+  await round();
+  const told = await today();
+  assert.deepEqual([only(told.stuck, passed.taskId, late.taskId).map(row => row.coordinatorTold), only(told.raised, passed.taskId, late.taskId).length], [[true, true], 2]);
+  await does(who.arch, "handle", "arch", late.id);
+  await pool.query("UPDATE task_attention_item SET state='resolved',version=3,resolved_at=now(),resolution_reason='好了' WHERE item_id=$1", [resolved.item]);
+  const waits = await on(); // nobody to send it to: it stands still all the same
+  await pool.query("UPDATE leader_result_notice SET blocked_reason='LEADER_TARGET_UNCONFIGURED' WHERE notice_id=$1", [waits.id]);
+  const rows = only((await today()).stuck, ...all.map(x => x.taskId), waits.taskId);
+  assert.deepEqual(rows.map(row => row.taskId).sort(), [passed, open, waits].map(x => x.taskId).sort(), "a concern that is over takes both of its notices with it");
+  const since = (await pool.query("SELECT occurred_at FROM leader_result_notice WHERE notice_id=$1", [open.first])).rows[0].occurred_at.toISOString();
+  assert.deepEqual([rows.find(row => row.taskId === open.taskId)!.noticeId, rows.find(row => row.taskId === open.taskId)!.since], [open.id, since]);
+  await round();
+});
+
+test("without packets a notice is a message of its own: the coordinator was told once it was started, not while it waits in their Session", async () => {
+  await setTeam(squads);
+  const taskId = await newTask("dev"); await assign(boss, taskId, "dev"); const id = await notice("task_blocker", taskId);
+  const { message_id: message, operation_id: operation } = (await pool.query("SELECT message_id,operation_id FROM leader_result_notice WHERE notice_id=$1", [id])).rows[0];
+  await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at) VALUES($1,$2,$3,'owned',$4,$5,'阻塞','queued',1,now(),now())`,
+    [p, message, operation, session.boss, bot.actorId]);
+  await pool.query(`UPDATE leader_result_notice SET state='linked',via_packet=false,recipient_session_id=$2,linked_session_id=$2,receiver_role_id=$3,receiver_actor_id='boss',sender_actor_id=$4 WHERE notice_id=$1`, [id, session.boss, roles.boss, bot.actorId]);
+  const today = async () => { const dev = (await dayOf(dayIn(new Date().toISOString(), zone!))).squads[0]!; return { told: only(dev.stuck, taskId)[0]!.coordinatorTold, ...dev.notices }; };
+  const before = await today();
+  await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,read_only_policy_fingerprint,state,version,started_at,updated_at)
+    VALUES($1,$2,$3,$4,$5,'boss',$6,'completed',1,now(),now())`, [p, randomUUID(), message, session.boss, randomUUID(), "a".repeat(64)]);
+  for (const state of ["processing", "completed_without_reply"]) await pool.query("UPDATE session_message SET state=$2,version=version+1,updated_at=now() WHERE message_id=$1", [message, state]);
+  const after = await today();
+  assert.deepEqual([before.told, after.told, after.coordinator - before.coordinator, before.waiting - after.waiting, after.kept - before.kept], [false, true, 1, 1, 0]);
+});
+
+test("an acceptance that could not be handed over stands still until that very one is under way or let go", async () => {
+  await setTeam(squads);
+  const taskId = await newTask("dev"); await assign(boss, taskId, "dev"); const deliveryId = await deliver(taskId, "dev"), relay = randomUUID();
+  await pool.query(`INSERT INTO task_acceptance_relay(project_id,relay_id,operation_id,request_hash,task_id,task_revision_id,delivery_id,stage,scope_key,scope_description,reason,mode,recipient_actor_id,state,arranged_by,created_at,updated_at)
+    SELECT $1,$2,$3,$4,$5,current_revision_id,$6,'candidate','all','照着用一遍','验收','human','boss','pending','boss',now(),now() FROM task WHERE task_id=$5`, [p, relay, randomUUID(), "a".repeat(64), taskId, deliveryId]);
+  await pool.query("UPDATE task_acceptance_relay SET state='blocked',blocked_reason='收的人没就绪',version=2,updated_at=now() WHERE relay_id=$1", [relay]);
+  const stands = async () => only((await dayOf()).squads[0]!.stuck, taskId).map(row => row.kind);
+  assert.deepEqual(await stands(), ["acceptance_blocked"]);
+  await pool.query("INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at) VALUES($1,$2,$3,$4,'arch','agent','used','看过','说了','arch',now()+interval '1 second')", [p, randomUUID(), taskId, deliveryId]);
+  assert.deepEqual(await stands(), ["acceptance_blocked"], "somebody else's word on the work is not that handover");
+  await pool.query("UPDATE task_acceptance_relay SET state='linked',blocked_reason=NULL,version=3,updated_at=now() WHERE relay_id=$1", [relay]);
+  assert.deepEqual(await stands(), []);
+});
+
 test("told, and dealt with before the coordinator could be given it: taken back; what the leader passed on is told all the same", async () => {
   await setTeam(squads);
   const on = async (minutesAgo = 61) => { const taskId = await newTask("dev"); await assign(boss, taskId, "dev"); return { taskId, id: await notice("task_blocker", taskId, minutesAgo) }; };
@@ -511,4 +782,10 @@ test("a pile, however deep, is read at once, asked about at once, and hides noth
     assert.equal((await got("boss", top))?.packet, "sent");
     await readAll();
   } finally { down.clear(); }
+});
+
+test("a team this version cannot read is said so, not taken for one without squads", async () => {
+  const version = (await uow.read(p, r => r.team!.version()))!;
+  await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,at,reason) SELECT project_id,version+1,spec||'{\"future\":1}'::jsonb,actor_id,at,reason FROM team_revision WHERE project_id=$1 AND version=$2", [p, version]);
+  await assert.rejects(dayOf(), { code: "TEAM_UNREADABLE" });
 });

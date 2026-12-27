@@ -18,7 +18,7 @@ export function squadWords(team: Team | null | undefined, packets?: boolean): st
     const may = squadDecides(s);
     lines.push(`${title}：${s.lead} 带 ${others.join("、") || "（还没有组员）"}。`,
       `${title}，${s.lead} 能定的，只对本组的任务：${may.map(r => rights[r]).join("；") || "没有，只收通知"}。`,
-      `${title}，先到 ${s.lead}：派活和交活，4 小时没管就告诉 ${top}；卡住，${span(up.stuck)}没管就告诉 ${top}；又没过，${up.again === "daily" ? `4 小时没管就告诉 ${top}` : `${span(up.again)}没管就告诉 ${top}`}；真用过，${up.done === "now" ? `马上也告诉 ${top}` : `不另外告诉 ${top}`}。`,
+      `${title}，先到 ${s.lead}：派活和交活，4 小时没管就告诉 ${top}；卡住，${span(up.stuck)}没管就告诉 ${top}；又没过，${up.again === "daily" ? `4 小时没管就告诉 ${top}` : `${span(up.again)}没管就告诉 ${top}`}；真用过，${up.done === "now" ? `马上也告诉 ${top}` : `不另外告诉 ${top}，每天办成的看 work squads --day`}。`,
       `${title}，直接到 ${top}：组长修不了的（排队停了、定时停了、会话连着失败、没人能试），审的人写了要使用者定的，${s.lead} 自己手里的活。花钱和退不回去的照旧走“等你决定”。`,
       `${title}，自动就能互相发消息，不能插话：${s.lead} 和每个组员、和 ${top}、和别的组长，随时；组员之间，在同一件任务里。`);
   }
