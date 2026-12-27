@@ -50,10 +50,10 @@ async function followSeats(tx: Transaction, input: Parameters<NonNullable<Transa
 
 /** Route identity comes from the authenticated sender and the target's business binding. */
 export async function guardTeamCommand(tx: Transaction, principal: Principal, c: Command,
-  deps: WorkflowDependencies, confirmationEntry?: string) {
+  deps: WorkflowDependencies, confirmationEntry?: string, squadLead = false) {
   const check = (sessionId: string | undefined, action: "message" | "dispatch" | "manual", taskId?: string | null, receiver?: string | null) =>
     deps.communicationCheck?.(tx, { projectId: c.projectId, sender: principal.actorId, origin: principal.origin,
-      sessionId, action, taskId, receiver });
+      sessionId, action, taskId, receiver, ...(squadLead && { squadLead }) });
   if (c.type === "session.message.post" || c.type === "session.message.confirmSuperseded") {
     const message = c.type === "session.message.post" ? c : await tx.sessionMessages?.getSessionMessage(c.messageId);
     if (message?.target.kind === "external") await check(undefined, "manual", message.context?.taskId);

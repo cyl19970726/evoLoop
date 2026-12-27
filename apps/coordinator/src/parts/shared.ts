@@ -1,14 +1,17 @@
 // What the parts of the service are handed by main.ts, under the names main.ts gives them. A part names the few it needs: `Pick<Shared, "pool" | "clock">`.
 import type { WorkflowService } from "@evoloop/core";
 import type { AuthConfig } from "@evoloop/contracts";
+import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import type { Pool } from "pg";
 import type { loadIntegrations } from "../configuration.js";
 import type { DirectInputService } from "../direct-input/service.js";
 import type { CoordinatorLease } from "../lease.js";
 import type { EngineTroubles } from "../runtime/engine-troubles.js";
+import type { NativeObservationBridge } from "../runtime/native-observation.js";
 import type { RuntimeRunner } from "../runtime/runner.js";
 import type { createScene } from "../scene/compose.js";
+import type { SchedulingPump } from "../scheduling/pump.js";
 import type { buildServer } from "../server.js";
 import type { createCommunicationAuthority } from "../session-messages/communication.js";
 import type { SessionMessagePump } from "../session-messages/pump.js";
@@ -36,6 +39,8 @@ export interface Shared {
   messagePump: SessionMessagePump | null;
   directInput: DirectInputService | undefined;
   engineTroubles: EngineTroubles;
+  nativeObservation: NativeObservationBridge;
+  scheduling: SchedulingPump;
   scene: ReturnType<typeof createScene>;
   /** Who may say something in which Session. */
   communication: ReturnType<typeof createCommunicationAuthority>;
@@ -44,6 +49,14 @@ export interface Shared {
   /** The identity file as it was when the service started; `currentIdentity` reads it again. */
   credentials: AuthConfig;
   currentIdentity: () => Promise<AuthConfig>;
+  currentProjectWriter: (projectId: string, actorId: string) => Promise<boolean>;
+  /** Whether the configuration, the identity file and its grant, as they are now, let this Session run. */
+  currentSessionExecutionAuthority: (session: RuntimeSessionRecord) => Promise<boolean>;
+  /** The grant that lets this sender speak to the Session; null without one. */
+  sessionCommunicationGrant: (projectId: string, session: RuntimeSessionRecord, sender: string, origin?: "hub", receiver?: string, taskId?: string, taskRevisionId?: string) =>
+    Promise<Awaited<ReturnType<ReturnType<typeof createCommunicationAuthority>["ordinaryGrant"]>> | null>;
+  /** Says a line that would come back every round once a minute. */
+  reconciliationLog: (line: string) => void;
   /** The project's owner; null when the settings name none that can be. */
   configuredOwner: (projectId: string) => Promise<string | null>;
   /** Says something in a Session, as the project's configured notice sender. */

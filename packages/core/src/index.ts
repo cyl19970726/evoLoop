@@ -3,6 +3,7 @@ import { reviewMetadata, validatePreviousReview } from "./documents/organization
 import { deriveStageProjection } from "@evoloop/contracts/stage-projection";
 import { NEW_TASK_METHOD, commandSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { commandPermissionPolicy, commandPolicy } from "./command-policy.js";
+import { assertNotTakenIntoSquad, mayBeSquadLead, requireSquadLead } from "./squads.js";
 export { commandPermissionPolicy, commandPolicy } from "./command-policy.js";
 import { applyTaskAttention } from "./task-attention-command.js";
 import { requireTaskTimingReady } from "./task-timing-guard.js";
@@ -175,15 +176,18 @@ function commandSessionId(command: Command): string | undefined {
   return undefined;
 }
 
-/** Apply the single command-class table plus decision and Session-scope gates before any domain state is read. */
-export function authorizeCommand(principal: Principal, command: Command): void {
+/**
+ * Apply the single command-class table plus decision and Session-scope gates before any domain state is read. `squadLead`: the command table's decision
+ * is left to requireSquadLead, which decides inside the transaction; everything else is asked as of anyone.
+ */
+export function authorizeCommand(principal: Principal, command: Command, squadLead = false): void {
   const policy = commandPolicy(command.type);
   // An identity's extra command (archive/restore) replaces the decision requirement for that command only; the owning
   // document permission is still required.
   const extra = policy.decision && (command.type === "document.archive" || command.type === "document.restore") &&
     principal.extraCommands?.includes(command.type) === true;
   requirePermission(principal, command.projectId, policy.permission);
-  if (policy.decision && !extra) requireDecision(principal, command.projectId, policy.permission);
+  if (policy.decision && !extra && !squadLead) requireDecision(principal, command.projectId, policy.permission);
   if (policy.permission === "session") {
     const sessionId = commandSessionId(command);
     if (sessionId && !mayAccessSession(principal, command.projectId, sessionId))
@@ -322,7 +326,12 @@ export class WorkflowService {
     const parsed = isManifestCommand(input) ? manifestCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
-    authorizeCommand(principal, command);
+    const squadLead = await mayBeSquadLead(work => this.deps.uow.read(command.projectId, work), principal, command);
+    authorizeCommand(principal, command, squadLead);
+    // Before anything is prepared for it; what this very operation did already is only told again.
+    if (squadLead) await this.deps.uow.read(command.projectId, async reader => {
+      if (!await reader.getOperation(command.operationId)) await requireSquadLead(reader, principal, command);
+    });
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
     const asksOwner = command.type === "observation.record" && command.verdict === "owner";
     // Who the user is decides who may record a use: unreadable refuses, it does not fall back to "anyone who decides".
@@ -372,13 +381,16 @@ export class WorkflowService {
         }
         return prior.result;
       }
+      // Thrown, not journalled, like every refusal for want of authority: once the file or the Task says otherwise the same operation goes through.
+      if (squadLead) await requireSquadLead(tx, principal, command);
+      if (command.type === "task.update") await assertNotTakenIntoSquad(tx, principal, command);
 
       const createdAt = this.deps.clock.now();
       let result: CommandResult;
       let effects: Effect[] = [];
       try {
         const outcome = await tx.savepoint(() => this.apply(tx, principal, command,
-          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written, saidNow));
+          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written, saidNow, squadLead));
         result = outcome.result;
         effects = outcome.effects;
         // Read after the savepoint held and before the journal: the journalled receipt is what a replay returns.
@@ -457,7 +469,7 @@ export class WorkflowService {
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false, saidNow = written): Promise<Outcome> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false, saidNow = written, squadLead = false): Promise<Outcome> {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
@@ -467,7 +479,7 @@ export class WorkflowService {
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);
-    await guardTeamCommand(tx, principal, command, this.deps, confirmationEntry);
+    await guardTeamCommand(tx, principal, command, this.deps, confirmationEntry, squadLead);
     if (isLiveUseCommand(command))
       return applyLiveUse({ tx, principal, command, now, projectOwner, nextId: () => this.deps.ids.next(),
         ...(this.deps.collaborationAuthority && { isProjectActor: this.deps.collaborationAuthority.isProjectActor }),
@@ -506,7 +518,7 @@ export class WorkflowService {
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);
     if (command.type === "session.profile.set" || command.type === "session.identity.set" || command.type.startsWith("task.assignment.")) {
-      const result = await applySessionAssignment({ tx, principal, command: command as SessionAssignmentCommand, now });
+      const result = await applySessionAssignment({ tx, principal, command: command as SessionAssignmentCommand, now, squadLead });
       const effects = [{ kind: command.type, entityId: result.entityId, version: result.version! }];
       if (command.type !== "task.assignment.set") return { result, effects };
       // Today's assignment is told to its Session in the same transaction; what cannot be told is said in the receipt.
