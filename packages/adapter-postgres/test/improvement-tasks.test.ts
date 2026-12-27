@@ -465,6 +465,7 @@ test("two that already waited when it was turned on do not hold each other up: t
   for (let i = 0; i < 3; i++) await pump.tick();
   assert.equal((await task(one)).state, "in_progress", (await entryOf(one)).suspend_reason);
   assert.equal((await task(two)).state, "todo");
+  await clear(two); await clear(one);
 });
 
 /** Those two Sessions serve a chat group each, while `work` runs: before and after it nobody is on the roster, and every one takes up everything. */
