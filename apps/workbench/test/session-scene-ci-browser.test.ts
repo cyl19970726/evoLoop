@@ -143,6 +143,28 @@ test("the small box: what did not go through has a red cross; where nothing can 
   assert.equal(await words.inputValue(), "半句");
 });
 
+test("a dimmed button says why when pressed, and keeps saying it until the pointer leaves", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css]) }));
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await box(page).waitFor();
+  const words = box(page).getByRole("textbox"), send = box(page).getByRole("button", { name: "发送" });
+  const why = page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }), closed = async () => await send.getAttribute("data-state") === "closed";
+  await page.evaluate(() => { (window as any).h.refuse = "太长了，删短一点"; });
+  await words.fill("半句");
+  await send.click();
+  await box(page).getByRole("alert").filter({ hasText: "太长了" }).waitFor();
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await until(async () => await send.getAttribute("aria-disabled") === "true", "not dimmed");
+  // The pointer has not moved since it pressed: pressing again says why, and sends nothing. (`force`: the press on a dimmed button is the point.)
+  await send.click({ force: true });
+  await why.waitFor();
+  await send.click({ force: true });
+  assert.equal(await closed(), false, "put away by a press on it");
+  assert.equal((await calls(page, "say")).length, 1);
+  await page.mouse.move(0, 0);
+  await page.getByRole("tooltip").waitFor({ state: "detached" });
+});
+
 test("changes: files of every kind, a pick of lines said in one sentence, and words that do not get through stay", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
   for (const name of ["src/login/login.css", "src/login/LoginPage.tsx", "文档/说明 一.md", "img/logo.png", "old/name.ts", "big.json"]) await page.getByRole("button", { name: new RegExp(name.replace(/[.]/g, "\\.")) }).waitFor();
