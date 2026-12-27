@@ -45,9 +45,12 @@ export function sameKind(shelf: DocShelf, id: string): { tab: DocTab; name: stri
   return found ? { tab: found[0], name: found[1], rows: shelf.tabs[found[0]], more: shelf.more.includes(found[0]) } : null;
 }
 
+/** Words marked in a document, with the revision they were marked in: it may have been written anew before they are sent. */
+export interface Marked { words: string; revisionId: string }
+
 /** What goes at the head of words said about a document (shared/pointed): which one, which revision, and the words that were marked. */
-export const aboutDocument = (document: { id: string; title: string }, revisionId: string, marked: string): Pointed =>
-  fitted({ kind: "doc", label: document.title, where: [`文档 ${document.id}，版本 ${revisionId}`], quote: marked.trim() });
+export const aboutDocument = (document: { id: string; title: string }, revisionId: string, marked: Marked | null): Pointed =>
+  fitted({ kind: "doc", label: document.title, where: [`文档 ${document.id}，版本 ${marked?.revisionId ?? revisionId}`], quote: marked?.words.trim() ?? "" });
 
 /** A sentence put into the box by a press: after what is written there, and not a second time. */
 export function takenWith(written: string, sentence: string): string {

@@ -4,28 +4,30 @@
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { MessageSquare, SquareCheck } from "lucide-react";
+import type { Marked } from "../../../shared/docs";
 import { barButton, barFrame, barHeight } from "../agent/Bar";
 
-interface Marked { words: string; top: number; left: number }
+interface Bar { picked: Marked; top: number; left: number }
 const barWidth = 190;
 
-function look(region: Element | null): Marked | null {
+function look(region: Element | null, revisionId: string): Bar | null {
   const selection = window.getSelection(), words = selection && !selection.isCollapsed && selection.rangeCount ? selection.toString().trim() : "";
   if (!region || !words) return null;
   const range = selection!.getRangeAt(0);
   if (!region.contains(range.commonAncestorContainer)) return null;
   const frame = region.getBoundingClientRect(), first = range.getClientRects()[0] ?? range.getBoundingClientRect(), above = first.top - frame.top - barHeight - 6;
-  return { words, top: above >= 0 ? above : range.getBoundingClientRect().bottom - frame.top + 6, left: Math.max(0, Math.min(first.left - frame.left, frame.width - barWidth)) };
+  return { picked: { words, revisionId }, top: above >= 0 ? above : range.getBoundingClientRect().bottom - frame.top + 6, left: Math.max(0, Math.min(first.left - frame.left, frame.width - barWidth)) };
 }
 
-export function Selected({ region, onSay, onTask }: { region: RefObject<Element | null>; onSay: (words: string) => void; onTask: (words: string) => void }) {
-  const [marked, setMarked] = useState<Marked | null>(null), shown = useRef(false);
+export function Selected({ region, revisionId, onSay, onTask }: { region: RefObject<Element | null>; /** Of the words on screen. */ revisionId: string; onSay: (picked: Marked) => void; onTask: (picked: Marked) => void }) {
+  const [marked, setMarked] = useState<Bar | null>(null), shown = useRef(false), reading = useRef(revisionId);
   shown.current = marked !== null;
+  reading.current = revisionId;
   useEffect(() => {
     // Read once the marking is done, not while it is being dragged.
     let held = false;
     const onBar = (target: EventTarget | null) => target instanceof Element && !!target.closest("[data-picked]");
-    const read = () => setMarked(look(region.current));
+    const read = () => setMarked(look(region.current, reading.current));
     const down = (event: PointerEvent) => { if (!onBar(event.target)) { held = true; setMarked(null); } };
     const up = (event: PointerEvent) => { held = false; if (!onBar(event.target)) setTimeout(read); };
     const changed = () => { if (!held) read(); };
@@ -38,7 +40,7 @@ export function Selected({ region, onSay, onTask }: { region: RefObject<Element 
     };
   }, [region]);
   if (!marked) return null;
-  const press = (then: (words: string) => void) => () => { then(marked.words); window.getSelection()?.removeAllRanges(); setMarked(null); };
+  const press = (then: (picked: Marked) => void) => () => { then(marked.picked); window.getSelection()?.removeAllRanges(); setMarked(null); };
   return (
     <div data-picked="" role="group" aria-label="选中的字" style={{ top: marked.top, left: marked.left }} className={`${barFrame} absolute`}>
       <button type="button" onMouseDown={event => event.preventDefault()} onClick={press(onSay)} className={barButton}><MessageSquare size={13} aria-hidden="true" />说一句</button>

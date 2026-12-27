@@ -4,7 +4,7 @@
  * marked in the text go with what is said.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ago, sameKind, takenWith, withoutTitle } from "../../../shared/docs";
+import { ago, sameKind, takenWith, withoutTitle, type Marked } from "../../../shared/docs";
 import { draftText, writeDraft } from "../../data/draft";
 import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -36,15 +36,15 @@ function useEscape(back: () => void) {
 }
 
 /** The words marked in each document that have not gone yet: kept while the application runs, so that looking elsewhere does not lose them. */
-const markedOf = new Map<string, string>();
-function useMarked(id: string): [string, (next: (now: string) => string) => void] {
+const markedOf = new Map<string, Marked>();
+function useMarked(id: string): [Marked | null, (next: (now: Marked | null) => Marked | null) => void] {
   const [, setTurn] = useState(0);
-  const set = useCallback((next: (now: string) => string) => {
-    const words = next(markedOf.get(id) ?? "");
-    if (words) markedOf.set(id, words); else markedOf.delete(id);
+  const set = useCallback((next: (now: Marked | null) => Marked | null) => {
+    const marked = next(markedOf.get(id) ?? null);
+    if (marked) markedOf.set(id, marked); else markedOf.delete(id);
     setTurn(turn => turn + 1);
   }, [id]);
-  return [markedOf.get(id) ?? "", set];
+  return [markedOf.get(id) ?? null, set];
 }
 
 export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: () => void; onOpen: (id: string) => void; onOpenAgent: (id: string) => void }) {
@@ -62,8 +62,8 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
   const mark = doc && current && <Mark of={{ status: doc.status, revisionId: current.id, adoptedRevisionId: doc.adoptedRevisionId }} />;
   const talks = !!lead?.chat && me?.mayMessage !== false, listed = !width || width >= listFrom, side = !width || width >= besideFrom;
   const toBox = () => { requestAnimationFrame(() => panel.current?.querySelector("textarea")?.focus()); };
-  const say = (picked: string) => { setMarked(() => picked); toBox(); };
-  const task = (picked: string) => {
+  const say = (picked: Marked) => { setMarked(() => picked); toBox(); };
+  const task = (picked: Marked) => {
     setMarked(() => picked);
     const box = `about:${talkKey(id)}`;
     void draftText(spaceId, box).then(written => { writeDraft(spaceId, box, takenWith(written, asTask)); toBox(); });
@@ -88,14 +88,14 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
                   </div>}
                   {words?.problem && <p role="alert" className="text-warning">{words.problem}</p>}
                   {words && !words.problem && !words.whole && <p role="status" className="text-text-secondary">后面还有。整份在网页工作台的“文档”里看。</p>}
-                  {talks && <Selected region={article} onSay={say} onTask={task} />}
+                  {talks && <Selected region={article} revisionId={current.id} onSay={say} onTask={task} />}
                 </article>
               </div>}
         </div>
         {/* It stays while another of the list is read, so the words do not jump in width. */}
         {talks && <aside ref={panel} aria-label={`跟${lead.name}聊这篇`} className={`flex flex-none flex-col border-border ${side ? "w-[320px] border-l" : "max-h-[55%] border-t"}`}>
           {doc && current && <Talk key={id} doc={doc} revisionId={current.id} lead={lead} marked={marked} onOpenAgent={onOpenAgent}
-            onDrop={() => setMarked(() => "")} onSent={went => setMarked(now => now === went ? "" : now)} />}
+            onDrop={() => setMarked(() => null)} onSent={went => setMarked(now => now === went ? null : now)} />}
         </aside>}
       </div>
     </>
