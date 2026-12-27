@@ -7,7 +7,7 @@ import type { Api } from "../src/main/api";
 import { findDocuments, readShelf, shelfPages } from "../src/main/docs";
 import { affectedBy, sources } from "../src/main/resources";
 import { resourceFits } from "../src/main/shapes";
-import { ago, coverOf, firstWords, tabsShown, withoutTitle, type DocShelf } from "../src/shared/docs";
+import { ago, coverOf, firstWords, markOf, tabsShown, withoutTitle, type DocShelf } from "../src/shared/docs";
 
 const projectId = randomUUID(), zone = "Asia/Shanghai";
 let count = 0;
@@ -127,4 +127,20 @@ test("when it last changed: minutes, hours of the day, yesterday with the clock,
   assert.equal(at("2026-12-21T08:00:00+08:00"), "12月21日");
   assert.equal(at("2025-12-21T08:00:00+08:00"), "2025年12月21日");
   assert.equal(ago("2026-12-21T08:00:00+08:00", null, now), "", "no zone heard of yet: no time is written");
+});
+
+test("words that were not put out are said to be so: a draft, and a put-out document that was changed since", async () => {
+  const out = randomUUID(), rows = (await readShelf(listing([
+    doc({ kind: "report", title: "发出后改过", adoptedRevisionId: out }),
+    doc({ kind: "report", title: "发出的就是这版", adoptedRevisionId: out, currentRevisionId: out }),
+  ]).api, projectId)).tabs.report;
+  assert.deepEqual(rows.map(row => [row.title, markOf(row)]).sort(), [["发出后改过", "改稿未发"], ["发出的就是这版", null]].sort());
+  assert.equal(markOf({ status: "draft", revisionId: "b", adoptedRevisionId: null }), "草稿");
+  assert.equal(markOf({ status: "published", revisionId: "b", adoptedRevisionId: null }), null);
+});
+
+test("with nothing under any tab, the whole list still has what has no kind", async () => {
+  const none = listing([doc({ kind: null, title: "没写种类" }), doc({ kind: "task", title: "任务正文" })]).api;
+  assert.deepEqual(tabsShown(await readShelf(none, projectId)), []);
+  assert.deepEqual((await findDocuments(none, projectId, {})).items.map(row => row.title), ["没写种类"]);
 });

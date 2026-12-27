@@ -1,7 +1,7 @@
 /** One document on 文档: its own first picture or table, else its first lines, then its title, who wrote it and when. */
 import { useEffect, useRef, useState } from "react";
 import { Frame } from "lucide-react";
-import { ago, coverOf, dayWords, firstWords, withoutTitle, type Cover, type DocRow } from "../../../shared/docs";
+import { ago, coverOf, dayWords, firstWords, markOf, withoutTitle, type Cover, type DocRow } from "../../../shared/docs";
 import { ask, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { Markdown, picturesNamed } from "../agent/Markdown";
 import { external, pictureFor } from "../task/place";
@@ -42,8 +42,10 @@ function Top({ cover, documentId, revisionId }: { cover: Cover; documentId: stri
   return null;
 }
 
-export function DraftTag() {
-  return <span className="flex-none rounded-sm border border-line-strong px-1.5 text-caption text-text-secondary">草稿</span>;
+/** 草稿, or 改稿未发; nothing for words that were put out. */
+export function Mark({ of }: { of: Parameters<typeof markOf>[0] }) {
+  const mark = markOf(of);
+  return mark && <span className="flex-none rounded-sm border border-line-strong px-1.5 text-caption text-text-secondary">{mark}</span>;
 }
 
 export function DocCard({ row, onOpen }: { row: DocRow; onOpen: () => void }) {
@@ -64,7 +66,7 @@ export function DocCard({ row, onOpen }: { row: DocRow; onOpen: () => void }) {
         </h3>
         <p className="flex min-h-5 items-center gap-2 text-label text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">{[who, when].filter(Boolean).join("，")}</span>
-          {row.status === "draft" && <DraftTag />}
+          <Mark of={row} />
         </p>
       </div>
     </article>
@@ -79,7 +81,7 @@ export function DayRow({ row, onOpen }: { row: DocRow; onOpen: () => void }) {
     <button ref={place} type="button" onClick={onOpen} className="flex min-w-0 items-center gap-6 px-4 py-2.5 text-left hover:bg-selected">
       <b className="w-24 flex-none font-semibold">{row.reportDay ? dayWords(row.reportDay) : row.title}</b>
       <span className="min-w-0 flex-1 truncate text-text-secondary">{body === null ? "" : firstWords(withoutTitle(body, row.title))}</span>
-      {row.status === "draft" && <DraftTag />}
+      <Mark of={row} />
       <span aria-hidden="true" className="flex-none text-muted-foreground">›</span>
     </button>
   );

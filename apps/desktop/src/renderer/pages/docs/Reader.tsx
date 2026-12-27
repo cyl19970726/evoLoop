@@ -7,7 +7,7 @@ import { Age, NothingYet } from "../ReadState";
 import { Markdown } from "../agent/Markdown";
 import { Drawing } from "../task/Drawing";
 import { DocumentImages } from "../task/Pictures";
-import { DraftTag } from "./Card";
+import { Mark } from "./Card";
 import { useNameOf, useWords } from "./read";
 
 /** Esc goes back to where this was opened from, unless something that lies on top has taken the key. */
@@ -31,7 +31,8 @@ export function Reader({ id, back }: { id: string; back: () => void }) {
   const { document: doc } = read.data;
   const body = current.body ?? words?.words ?? null;
   const who = name(current.author), when = ago(current.createdAt, zone);
-  const head = <PageHead title={doc.title} back={up} long><Age read={read} /></PageHead>;
+  const marked = <Mark of={{ status: doc.status, revisionId: current.id, adoptedRevisionId: doc.adoptedRevisionId }} />;
+  const head = <PageHead title={doc.title} back={up} long>{current.format === "html" && marked}<Age read={read} /></PageHead>;
   if (current.format === "html") return <>{head}<div className="flex min-h-0 flex-1 flex-col"><Drawing key={`${id} ${current.id}`} documentId={id} revisionId={current.id} name={doc.title} when={[who, when].filter(Boolean).join("，")} /></div></>;
   return (
     <>
@@ -41,7 +42,7 @@ export function Reader({ id, back }: { id: string; back: () => void }) {
           <h2 className="select-text text-[22px] font-semibold leading-snug [overflow-wrap:anywhere]">{doc.title}</h2>
           <p className="flex items-center gap-2 text-label text-muted-foreground">
             <span>{[who, when].filter(Boolean).join("，")}</span>
-            {doc.status === "draft" && <DraftTag />}
+            {marked}
           </p>
           {body !== null && <div className="text-body leading-[1.75] [&_h1]:mt-2 [&_h1]:text-[18px] [&_h2]:mt-3 [&_h2]:text-[17px] [&_h3]:mt-2 [&_h3]:text-[15.5px]">
             <DocumentImages documentId={id} revisionId={current.id} words={body}><Markdown source={withoutTitle(body, doc.title)} /></DocumentImages>

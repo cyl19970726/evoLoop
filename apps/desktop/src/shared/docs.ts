@@ -10,14 +10,16 @@ export type DocTab = (typeof docTabs)[number][0];
 
 export interface DocRow {
   id: string; title: string; kind: DocumentKind | null; status: DocumentStatus;
-  /** The current revision. */
+  /** The current revision: what is shown. */
   revisionId: string;
+  /** The one that was put out; null: none was. */
+  adoptedRevisionId: string | null;
   updatedAt: string | null;
   /** `YYYY-MM-DD`: of which day it is the daily report. */
   reportDay: string | null;
 }
 export const rowOf = (document: Document): DocRow => ({ id: document.id, title: document.title, kind: document.kind, status: document.status,
-  revisionId: document.currentRevisionId, updatedAt: document.updatedAt ?? null, reportDay: document.reportDay ?? null });
+  revisionId: document.currentRevisionId, adoptedRevisionId: document.adoptedRevisionId, updatedAt: document.updatedAt ?? null, reportDay: document.reportDay ?? null });
 
 export interface DocShelf {
   tabs: Record<DocTab, DocRow[]>;
@@ -27,6 +29,10 @@ export interface DocShelf {
   anyReport: boolean;
 }
 export interface DocFound { items: DocRow[]; nextCursor: string | null }
+
+/** What is said beside a document whose words, as they are shown, were not put out: a revision written after the one that was leaves it `published`. */
+export const markOf = (of: Pick<DocRow, "status" | "revisionId" | "adoptedRevisionId">): "草稿" | "改稿未发" | null =>
+  of.status === "draft" ? "草稿" : of.adoptedRevisionId !== null && of.adoptedRevisionId !== of.revisionId ? "改稿未发" : null;
 
 /** Which tab a document is read under, by name: for a list that holds several kinds. */
 export const tabNameOf = (row: Pick<DocRow, "kind" | "reportDay">): string => docTabs.find(([tab]) => tab === (row.reportDay ? "daily"

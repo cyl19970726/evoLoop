@@ -51,7 +51,7 @@ function TabBody({ shelf, tab, all, onAll, onOpen }: { shelf: DocShelf; tab: Doc
 
 export function DocsPage({ at, onGo }: { at: DocsAt; onGo: (to: DocsAt) => void }) {
   const read = useResource("docShelf"), shelf = read.data;
-  const find = at.find ?? "", words = useSettled(find.trim(), 250);
+  const find = at.find ?? "", sought = find.trim(), words = useSettled(sought, 250);
   const onOpen = (id: string) => onGo({ doc: id });
   if (at.doc) return <Reader key={at.doc} id={at.doc} back={() => onGo({ doc: undefined })} />;
   if (!shelf) return <><PageHead title="文档" /><NothingYet read={read} thing="文档" /></>;
@@ -61,10 +61,10 @@ export function DocsPage({ at, onGo }: { at: DocsAt; onGo: (to: DocsAt) => void 
       <PageHead title="文档"><Age read={read} /></PageHead>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex flex-col gap-3.5 px-7 py-5">
-          {(tabs.length > 0 || find) && <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <nav aria-label="哪一类" className="flex flex-wrap items-center gap-1">
               {docTabs.filter(([each]) => tabs.includes(each)).map(([each, name]) => {
-                const chosen = !find && each === tab, count = shelf.tabs[each].length;
+                const chosen = !sought && each === tab, count = shelf.tabs[each].length;
                 return <button key={each} type="button" aria-current={chosen ? "page" : undefined} onClick={() => onGo({ tab: each, find: undefined, all: false })}
                   className={`flex h-8 items-center gap-1.5 rounded-md border px-3 transition-colors duration-150 ${chosen ? "border-line-strong bg-selected font-semibold" : "border-transparent text-text-secondary hover:text-foreground"}`}>
                   {name}{count > 0 && <span className="text-label font-normal text-muted-foreground">{count}{shelf.more.includes(each) ? "+" : ""}</span>}
@@ -74,14 +74,15 @@ export function DocsPage({ at, onGo }: { at: DocsAt; onGo: (to: DocsAt) => void 
             <div className="ml-auto flex h-8 w-[260px] max-w-full items-center gap-2 rounded-md border border-line-strong bg-field px-2.5 text-muted-foreground focus-within:shadow-[var(--focus-ring)]">
               <Search size={14} aria-hidden="true" className="flex-none" />
               <input type="search" aria-label="找文档" placeholder="找文档" maxLength={200} value={find} onChange={event => onGo({ find: event.target.value })}
-                onKeyDown={event => { if (event.key === "Escape" && find) { event.preventDefault(); onGo({ find: "" }); } }}
+                onKeyDown={event => { if (event.key === "Escape" && find && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); onGo({ find: "" }); } }}
                 className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden" />
               {find && <button type="button" aria-label="不找了" onClick={() => onGo({ find: "" })} className="flex size-5 flex-none items-center justify-center rounded hover:bg-selected"><X size={13} aria-hidden="true" /></button>}
             </div>
-          </div>}
-          {find ? words && <Found search={words} onOpen={onOpen} />
+          </div>
+          {sought ? words && <Found search={words} onOpen={onOpen} />
             : tab ? <TabBody key={tab} shelf={shelf} tab={tab} all={!!at.all} onAll={all => onGo({ all })} onOpen={onOpen} />
-              : <p role="status" className="py-16 text-center text-text-secondary">还没有文档。</p>}
+              // Nothing under any tab is not nothing at all: a document that says no kind is on none of them.
+              : <Found onOpen={onOpen} />}
         </div>
       </div>
     </>
