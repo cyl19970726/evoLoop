@@ -100,7 +100,8 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
       at: [assignment?.updatedAt, handoff?.at], mark: `${assignment?.version ?? 0}.${handoff?.version ?? 0}` };
   };
 
-  const nameOf = async (id: string) => id === settings.owner ? "你" : shownAs(id);
+  /** Whoever wrote a record is kept as an identity alone. Where several of the team share it, nothing says which of them it was: it is the Role they share. */
+  const nameOf = async (id: string) => id === settings.owner ? "你" : shownAs(id, memberOf(id), members.filter(member => member.actorId === id).length > 1 ? null : undefined);
   /** Nothing records whether it was put back as it was. What was written when it was last reopened is all there is. */
   const lastTry = async (bad: LiveUseRecord, content: string): Promise<LastTry> => {
     const revisions = [...await reader.listTaskRevisions(bad.taskId)].sort((a, b) => a.version - b.version), then = revisions.findIndex(revision => revision.id === bad.taskRevisionId);

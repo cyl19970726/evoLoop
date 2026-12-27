@@ -83,7 +83,7 @@ const these = (groups: readonly string[]): string => groups.length > 1 ? "这几
 
 /** To the user, in 等你处理. What they answer goes to the Leader. `same`: the Leader is the one who has it, and was told as such. */
 export function userQuestion(chase: ImprovementChase, reached: { first: boolean; leader: boolean; same: boolean }, leader: Leader, now: string): Question {
-  const at = late(chase), who = { install: "动手的人", again: "动手的人", once: "动手的人", check: "核对的人", look: "约好的人", undo: "动手的人" }[at], name = shown(cut(chase.first?.shown || who, 40), who);
+  const at = late(chase), who = { install: "动手的人", again: "动手的人", once: "动手的人", check: "核对的人", look: "约好的人", undo: "动手的人" }[at], name = cut(shown(chase.first?.shown || who, who), 40); // Looked at whole: an id that was cut through is not known for one.
   const told = chase.nobody ? `${{ not_given_out: "还没有交给谁去做。", not_started: "交给人了，还没有开工。", no_holder: "看不出现在在谁手上。", no_checker: "没写由谁核对。" }[chase.nobody]}${reached.leader ? "告诉过统筹，没动。" : "统筹叫不到。"}`
     : !reached.first ? `${who}叫不到${reached.same ? "" : reached.leader ? "，也告诉过统筹" : "，统筹也叫不到"}。`
     : reached.same ? `叫过${name}，没动。` : reached.leader ? `叫过${name}，也告诉过统筹，都没动。` : `叫过${name}，没动。统筹叫不到。`;
@@ -104,7 +104,7 @@ export function userFirst(chase: ImprovementChase, leader: Leader, now: string):
 
 type Last = NonNullable<ImprovementWatch["ask"][number]["last"]>;
 /** The day is the one on which it was said to be in place: when it was put there is only written in what was handed in. */
-const foundBad = ({ handedInAt, foundBy, since }: Last, now: string) => `上次${handedInAt ? ` ${dayOf(handedInAt, now)} 说装上了，` : ""}${foundBy}说不好${since ? "（后来又开过工，没有结论）" : ""}：`;
+const foundBad = ({ handedInAt, foundBy, since }: Last, now: string) => `上次${handedInAt ? ` ${dayOf(handedInAt, now)} 说装上了，` : ""}${shown(foundBy, "") ? cut(foundBy, 40) : foundBy}说不好${since ? "（后来又开过工，没有结论）" : ""}：`;
 /**
  * What came of it the last time, before they are asked once more. Whether it was put back is not recorded: whoever reopens it writes that on a line of its
  * own (the page of the method says so), and where they did not, what they wrote is shown and nothing is made of it.
