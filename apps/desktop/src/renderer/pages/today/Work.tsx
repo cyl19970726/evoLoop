@@ -40,7 +40,9 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
  * to take up), and the goal map then names the maker's role, or the maker. So: another Task is waited for, or a name that is neither of the two.
  */
 function outOfHands(standing: GoalMap["tasks"][number], maker: string | undefined, role: string | undefined): boolean {
-  if (standing.place === "waiting_you" || standing.place === "handed_over") return true;
+  if (standing.place === "handed_over") return true;
+  // Waiting for the person: theirs to move on only where it was sent back. Otherwise the maker still has to go on after the answer.
+  if (standing.place === "waiting_you") return !!standing.back;
   if (standing.place !== "waiting_other") return false;
   return !!standing.waitingTaskId || !!standing.waitingOn && !!role && standing.waitingOn !== role && standing.waitingOn !== maker;
 }
