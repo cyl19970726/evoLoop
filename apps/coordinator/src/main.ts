@@ -1054,7 +1054,7 @@ const leaderNoticeSession = {
   target: async (projectId: string) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId),
   ready: (projectId: string, sessionId: string) => PgGroupNotices.sessionReady(pool, projectId, sessionId),
 };
-const liveUseReminder = new LiveUseReminder({ waiting: projectId => service.liveUseReminders(projectId),
+const liveUseReminder = new LiveUseReminder({ waiting: (projectId, unread) => service.liveUseReminders(projectId, unread), log: line => console.error(line),
   session: (projectId, actorId) => managedSessionOf(reminderSession, projectId, actorId), post: postReminder });
 const handoverPump = new HandoverPump({
   projects: async () => (await pool.query<{ project_id: string }>("SELECT project_id FROM project ORDER BY project_id")).rows.map(row => row.project_id),

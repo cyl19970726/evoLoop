@@ -6,9 +6,11 @@ import { fixedId } from "../task-attention/recheck.js";
 import type { AttentionPostResult } from "../session-attention/pump.js";
 
 export interface LiveUseReminderDeps {
-  waiting(projectId: string): Promise<LiveUseWaitingView>;
+  /** `unread`: which of them somebody else tells could not be read, so all of them are here. */
+  waiting(projectId: string, unread: (error: unknown) => void): Promise<LiveUseWaitingView>;
   session(projectId: string, actorId: string): Promise<string | null>;
   post(projectId: string, sessionId: string, content: string, messageId: string, operationId: string): Promise<AttentionPostResult>;
+  log(line: string): void;
 }
 
 // People read the first lines; the command and the identifiers an agent needs sit on their own last line.
@@ -20,9 +22,17 @@ export const liveUseText = (item: LiveUseWaiting): string =>
 export class LiveUseReminder {
   // Only saves the next round a look: the fixed message id is what keeps a restart from sending a second message.
   private readonly told = new Set<string>();
+  /** Projects of which it was logged, so that not every round says it again. */
+  private readonly unread = new Set<string>();
   constructor(private readonly deps: LiveUseReminderDeps) {}
   async remind(projectId: string): Promise<void> {
-    for (const item of (await this.deps.waiting(projectId)).items) {
+    const failed: unknown[] = [], { items } = await this.deps.waiting(projectId, error => { failed.push(error); });
+    if (!failed.length) this.unread.delete(projectId);
+    else if (!this.unread.has(projectId)) {
+      this.unread.add(projectId);
+      this.deps.log(`Live use reminders: the improvement tasks of project ${projectId} could not be read (${(failed[0] as { code?: string } | null)?.code ?? "no code"}); every reminder is sent`);
+    }
+    for (const item of items) {
       if (!item.due) continue;
       const key = [projectId, item.deliveryId, item.planVersion!] as const;
       const messageId = fixedId("live-use-message", ...key);
