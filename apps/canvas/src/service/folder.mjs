@@ -4,12 +4,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { INDEX, SIDE, isBoard, joinList, nameOf, numbers, readIndex, safePath, writeIndex } from "../board/format.mjs";
 import { previewSize } from "../board/page.mjs";
 import { merge } from "../board/merge.mjs";
-import { changes, onlyOurs, past, place, put, stands, untouched } from "./aside.mjs";
-import { atRest, hash, parsed, readBytes, readText, writeWhole } from "./files.mjs";
+import { SEEN, changes, half, onlyHand, past, place, put, stands, untouched } from "./aside.mjs";
+import { atRest, hash, parsed, readBytes, readText, within, writeWhole } from "./files.mjs";
 import { Hand, TRIES } from "./hand.mjs";
 
 export { hash };
@@ -62,15 +62,8 @@ export class Folder {
   at(path) {
     if (!safePath(path)) throw new CanvasError(`文件名不行：${path}`, "PATH");
     const full = join(this.root, path);
-    if (!this.within(full)) throw new CanvasError(`${path} 指到画布外面去了`, "PATH");
+    if (!within(this.root, full)) throw new CanvasError(`${path} 指到画布外面去了`, "PATH");
     return full;
-  }
-  /** @param {string} full */
-  within(full) {
-    let up = full, real = "";
-    // By what of it there is. Asked in one go: a file may be taken away between two questions.
-    while (!real) try { real = realpathSync(up); } catch { up = dirname(up); }
-    return real === this.root || real.startsWith(this.root + sep);
   }
   /** Moved or renamed while it was open: at the old place there is nothing any more, and nothing is to be made there. */
   async gone() { return (await stat(this.root).catch(() => null))?.ino !== this.born; }
@@ -89,11 +82,11 @@ export class Folder {
   }
   /** @param {string} path @returns {Promise<string | null>} */
   async text(path) { return (await this.bytes(path))?.toString("utf8") ?? null; }
-  /** Puts `next` where the text that was read stands; null takes it away. False, and nothing is changed, when somebody has written another by now. Runs under the lock. @param {string} path @param {string | Buffer | null} was @param {string | Buffer | null} next */
-  async put(path, was, next) {
+  /** Puts `next` where the text that was read stands; null takes it away. False, and nothing is changed, when somebody has written another by now. Runs under the lock. @param {string} path @param {string | Buffer | null} was @param {string | Buffer | null} next @param {boolean} [hand] for the person */
+  async put(path, was, next, hand) {
     // A list that is a link to outside: the canvas gets its own from here on, and what lies elsewhere is not touched.
-    if (path === INDEX && !this.within(join(this.root, INDEX))) { const text = await readText(join(this.root, INDEX)); if (text !== was || text === null) return false; await writeWhole(join(this.root, INDEX), text); }
-    this.at(path); return put(this.root, path, was, next);
+    if (path === INDEX && !within(this.root, join(this.root, INDEX))) { const text = await readText(join(this.root, INDEX)); if (text !== was || text === null) return false; await writeWhole(join(this.root, INDEX), text); }
+    this.at(path); return put(this.root, path, was, next, hand);
   }
   /**
    * What a program wrote into a file it had open from before another took its place. And what a program that is gone has left half done. Runs under the
@@ -101,26 +94,37 @@ export class Folder {
    */
   async late() {
     const all = changes(this.root), gone = past(all);
-    for (const one of all) {
-      const old = join(one.dir, "old"), full = join(this.root, one.real), away = () => rm(one.dir, { recursive: true, force: true }), over = gone.has(one);
-      if (one.begun) {
-        try { if (!existsSync(full) && place(old, full) === "same") { await away(); continue; } } catch { /* Where it stood is gone as well. */ }
-        await rm(join(one.dir, "new"), { force: true });
-      } else if (untouched(one)) { if (over) await away(); continue; }
-      const had = one.path ? await readBytes(old) : null; let now = one.path ? await readBytes(full) : null;
-      if (one.begun && had && !now) { await this.beside(one, `换 ${one.path} 换到一半程序就停了，原处放不回去`); await away(); continue; }
-      if (!had || [had, had.toString("utf8")].some(text => hash(text) === one.was)) { if (over) await away(); continue; }
-      await atRest(old); const came = await readBytes(old) ?? had; now = await readBytes(full);
-      if (now?.equals(came)) { await away(); continue; }
-      // Over what the person wrote, and nobody since: it stands as if it had been written a moment later, and the person's own is put back into it next.
-      const mine = now && onlyOurs(all, one, hash(now)) ? await this.hand.mine(one.path) : null;
-      if (!(now && mine === now.toString("utf8") && await put(this.root, one.path, now, { file: old }))) await this.beside(one, `有两个程序同时在写 ${one.path}，画布上留了一份`);
-      await away();
-    }
+    // One that cannot be put right holds up nothing else; in the end it is kept.
+    for (const one of all) try { await this.mend(one, all, gone.has(one)); } catch { if (gone.has(one)) await this.apart(one, "有一份挪到旁边的放不回去").catch(() => undefined); }
   }
+  /** @param {import("./aside.mjs").Change} one @param {import("./aside.mjs").Change[]} all @param {boolean} over its time */
+  async mend(one, all, over) {
+    const old = join(one.dir, "old"), full = join(this.root, one.real), away = () => rm(one.dir, { recursive: true, force: true });
+    if (!one.path) return over ? one.state[0] === "1" ? this.apart(one, "有一份挪到旁边的，不知道是哪一块的") : away() : undefined;
+    if (!within(this.root, full)) return this.apart(one, `${one.path} 指到画布外面去了`);
+    if (one.begun) {
+      const lost = `换 ${one.path} 换到一半程序就停了，原处放不回去`;
+      try {
+        if (existsSync(full)) { await atRest(full); const stands = await readBytes(full); if (stands && half(one, stands)) await rm(full); }
+        if (!existsSync(full) && place(old, full) === "same") return away();
+      } catch { return this.apart(one, lost); }
+      if (!existsSync(full)) return this.apart(one, lost);
+      await rm(join(one.dir, "new"), { force: true });
+    } else if (untouched(one)) return over ? away() : undefined;
+    const had = await readBytes(old);
+    if (!had || [had, had.toString("utf8")].some(text => hash(text) === one.was)) return over ? away() : undefined;
+    await atRest(old); const came = await readBytes(old) ?? had, now = await readBytes(full);
+    if (now?.equals(came)) return away();
+    // Over what the person wrote, and nobody since: it stands as if it had been written a moment later, and the person's own is put back into it next.
+    if (now && onlyHand(all, one, hash(now)) && await this.hand.mine(one.path) === now.toString("utf8") && await put(this.root, one.path, now, { file: old })) return away();
+    return this.apart(one, `有两个程序同时在写 ${one.path}，画布上留了一份`);
+  }
+  /** @param {import("./aside.mjs").Change} one @param {string} why */
+  async apart(one, why) { await this.beside(one, why); await rm(one.dir, { recursive: true, force: true }); }
   /** What found no place on the canvas is kept, and the agent is told where. The file itself: a program may still be writing into it. @param {{ path: string, dir: string } | { path: string, body: string }} what @param {string} why */
   async beside(what, why) {
-    const at = `${SIDE}/replaced/${"dir" in what ? basename(what.dir) : hash(what.body)}-${basename(what.path)}`, full = join(this.root, at);
+    const at = `${SIDE}/replaced/${"dir" in what ? basename(what.dir) : hash(what.body)}-${basename(what.path) || "old"}`, full = join(this.root, at);
+    if (!within(realpathSync(this.side), full)) throw new CanvasError(`${SIDE}/replaced 指到别处去了`, "PATH");
     if ("dir" in what) { await mkdir(dirname(full), { recursive: true }); place(join(what.dir, "old"), full); } else await writeWhole(full, what.body);
     await this.hand.say(`${why}，另一份放在 ${at}`);
   }
@@ -160,7 +164,7 @@ export class Folder {
     };
     await go("");
     // Not seen when it was just being put in the place of another.
-    for (const { path } of changes(this.root)) if (path && !out.includes(path) && await this.text(path) !== null) out.push(path);
+    const seen = new Set(out); for (const path of new Set(changes(this.root).filter(one => one.begun || Date.now() - one.at < SEEN).map(one => one.path))) if (path && !seen.has(path) && await this.bytes(path)) out.push(path);
     return out.sort();
   }
   async read() {
@@ -195,8 +199,8 @@ export class Folder {
       // A board that lies there and is not listed has no place yet, and none was taken from it.
       for (const path of now.unplaced) if (!now.index.boards[path]) delete was.boards[path];
       const gone = Object.keys(was.boards).filter(path => !now.index.boards[path]);
-      let { raw, index } = now, both = /** @type {string[]} */ ([]);
-      for (let tries = 0; !await this.put(INDEX, raw, this.withUnread(index, raw, gone)); tries++) {
+      let { raw, index } = now, both = /** @type {string[]} */ ([]), text = "";
+      for (let tries = 0; !await this.put(INDEX, raw, text = this.withUnread(index, raw, gone)); tries++) {
         // Written from an older copy, perhaps, or only half of it: the person's own goes back into it first.
         await atRest(join(this.root, INDEX)); await this.hand.guard();
         const then = await this.read(); if (then.broken) throw new CanvasError(`${then.trouble[0]}。先把它改对`, "BROKEN");
@@ -207,7 +211,7 @@ export class Folder {
       }
       if (both.length && raw !== null) await this.beside({ path: INDEX, body: raw }, `改 ${INDEX} 的时候别的程序也在改，同一处（${both.map(id => now.index.boards[id] ? `“${nameOf(now.index, id)}”` : now.index.pages.find(page => page.id === id)?.name ?? { order: "先后次序", pages: "页的次序", title: "画布的名字" }[id] ?? id).join("、")}）留的是命令改的`);
       // What the person has moved is remembered on, beside what the command has changed: somebody may still write the list from an older copy.
-      const text = await readText(join(this.root, INDEX)); if (text !== null) await this.hand.goesOn(INDEX, text, base => writeIndex(joinBoth(was, base, index, [])));
+      await this.hand.goesOn(INDEX, raw, text, had => { const list = parsed(had, null); return list && writeIndex(joinBoth(was, list, now.index, [])); });
       return out;
     });
   }
@@ -232,7 +236,7 @@ export class Folder {
           // Not what this was made from: written since the guard above looked, perhaps from an older copy, and perhaps only half of it is there yet.
           if (!known()) { await this.hand.guard(); now = await atRest(this.at(path)); }
           const both = known() ? text : now !== null && text !== null && typeof from === "string" && hash(from) === base ? merge(from, text, now) : null, apart = both === null && !known();
-          if (!apart && (both === now || await this.put(path, now, both))) {
+          if (!apart && (both === now || await this.put(path, now, both, true))) {
             hashes[path] = both === null ? null : hash(both); if (both !== null && both !== text) texts[path] = both;
             await this.hand.wrote(path, now, both, places[path]); break;
           }
@@ -248,7 +252,7 @@ export class Folder {
       let indexHash;
       if (index) {
         const text = this.withUnread(index.value, wasIndex, index.gone);
-        if (text === wasIndex || await this.put(INDEX, wasIndex, text)) { indexHash = hash(text); await this.hand.wrote(INDEX, wasIndex, text); } else clash.push(INDEX);
+        if (text === wasIndex || await this.put(INDEX, wasIndex, text, true)) { indexHash = hash(text); await this.hand.wrote(INDEX, wasIndex, text); } else clash.push(INDEX);
       }
       return { ok: !clash.length, seq: ++this.saves, clash, refused, hashes, indexHash, texts };
     });

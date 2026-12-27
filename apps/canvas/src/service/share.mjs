@@ -88,7 +88,7 @@ export async function takeIn(folder, other, who) {
     if (met.length) { const kept = await folder.keepAs(`${who}那边的 ${met.length} 块，和这边改了同一处`, who, his); clash.push(...met.map(one => `${one}。他那份在第 ${kept} 版`)); }
     const settle = await folder.hand.settling(wrote.map(({ path }) => path));
     for (const { path, own, text, say, into = came } of wrote) {
-      if (await folder.put(path, own, text)) { await settle(path); if (say) into.push(say); continue; }
+      if (await folder.put(path, own, text)) { if (own === null || text === null) await settle(path); else await folder.hand.goesOn(path, own, text, had => merge(own, text, had)); if (say) into.push(say); continue; }
       // Written here in this very moment: that stays, and the other side's comes the next time.
       left.push(path); if (now.index.boards[path]) index.boards[path] = now.index.boards[path];
       clash.push(`${label(path, now.index)}：你这边刚刚又改过，对方的没有放进来。再合一次`);

@@ -7,14 +7,16 @@
 // stood there, `new` what is to come. While both are there the change is not over, and at its place there may be nothing for a moment. Then `old` stays for
 // some minutes: a program that had the file open from before writes into that one, and what it writes there is looked for too. `about.json` alone stays
 // some seconds: who looked just then and saw nothing knows by it that it has to look again.
+//
+// A canvas may come from somebody else, and so may what lies there: only plain files count, and nothing is put anywhere but in the canvas.
 import { randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync, linkSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, linkSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
-import { SIDE } from "../board/format.mjs";
+import { dirname, isAbsolute, join, relative } from "node:path";
+import { INDEX, SIDE, safePath } from "../board/format.mjs";
 import { hash } from "./files.mjs";
 
-/** `was` and `now` by their hash, null where there was nothing or is to be nothing. `path` is "" where it cannot be told. `stamp`: size and time of what was moved aside. `state`: which of its files are there. `begun`: moved aside, and the change is not over. @typedef {{ dir: string, at: number, path: string, real: string, was: string | null, now: string | null, stamp: string, state: string, begun: boolean }} Change */
+/** `was` and `now` by their hash, null where there was nothing or is to be nothing. `path` is "" where it cannot be told. `hand`: made for the person, by the page's save or by putting theirs back. `stamp`: size and time of what was moved aside. `state`: which of its files are there. `begun`: moved aside, and the change is not over. @typedef {{ dir: string, at: number, path: string, real: string, was: string | null, now: string | null, hand: boolean, stamp: string, state: string, begun: boolean }} Change */
 
 /** So long after its change a file that was moved aside is still looked at. One comes with every pause in somebody's typing: so many, and so many bytes. */
 export const KEPT = 600_000, MANY = 100, ROOM = 20_000_000;
@@ -36,11 +38,12 @@ export function place(from, to) {
 
 /** The changes of a canvas that are under way or were made a moment ago, the oldest first. @param {string} root @returns {Change[]} */
 export function changes(root) {
-  let names = /** @type {string[]} */ ([]); try { names = readdirSync(join(root, SIDE, "aside")).filter(name => /^\d/.test(name)).sort(); } catch { return []; }
+  let names = /** @type {string[]} */ ([]); try { names = readdirSync(join(root, SIDE, "aside"), { withFileTypes: true }).filter(item => /^\d/.test(item.name) && item.isDirectory()).map(item => item.name).sort(); } catch { return []; }
   return names.map(name => {
-    const dir = join(root, SIDE, "aside", name), { about, old, next } = parts(dir), state = [old, next].map(file => existsSync(file) ? "1" : "0").join("");
-    let said = { path: "", real: "", was: null, now: null, stamp: "" }; try { said = JSON.parse(readFileSync(about, "utf8")); } catch { /* It is just being written, or never was. */ }
-    return { dir, at: parseInt(name, 10) || 0, ...said, state, begun: state === "11" };
+    const dir = join(root, SIDE, "aside", name), { about, old, next } = parts(dir), state = [old, next].map(file => lstatSync(file, { throwIfNoEntry: false })?.isFile() ? "1" : "0").join("");
+    let said = /** @type {any} */ (null); try { said = JSON.parse(readFileSync(about, "utf8")); } catch { /* It is just being written, or never was. */ }
+    const { path, real, was = null, now = null, hand, stamp } = said ?? {}, known = (path === INDEX || safePath(path)) && typeof real === "string" && !isAbsolute(real) && !real.split(/[\\/]/).includes("..");
+    return { dir, at: parseInt(name, 10) || 0, path: known ? path : "", real: known ? real : "", was, now, hand: hand === true, stamp: String(stamp ?? ""), state, begun: state === "11" };
   });
 }
 /** Those whose time is over, or for whom there is no room. @param {Change[]} all @returns {Set<Change>} */
@@ -54,21 +57,26 @@ export function stands(root, path) {
   for (let i = 0; i < 4; i++) { if (existsSync(join(root, path))) return true; const all = changes(root).filter(one => one.path === path); if (!all.length) return false; if (all.some(one => one.begun)) return true; }
   return false;
 }
-/** That `at` is the last of an unbroken row of changes from this one on: nobody else has written the file in between. @param {Change[]} all @param {Change} one @param {string} at its hash */
-export function onlyOurs(all, one, at) {
-  let now = one.now; for (const two of all.slice(all.indexOf(one) + 1)) if (two.path === one.path) { if (two.was !== now) return false; now = two.now; }
-  return now === at;
+/** That `at` is the last of an unbroken row of changes from this one on, each made for the person: neither an agent nor a command has written the file in between. @param {Change[]} all @param {Change} one @param {string} at its hash */
+export function onlyHand(all, one, at) {
+  let { now, hand } = one; for (const two of all.slice(all.indexOf(one) + 1)) if (two.path === one.path) { hand &&= two.hand && two.was === now; now = two.now; }
+  return hand && now === at;
+}
+/** Whether what stands there is only the beginning of what was to be put there: a program was ended while it copied. Where a file can have two names that does not happen, and it is somebody's own. @param {Change} one @param {Buffer} stands */
+export function half(one, stands) {
+  const { old, next } = parts(one.dir), twin = join(one.dir, "twin"); try { linkSync(old, twin); unlinkSync(twin); return false; } catch { /* None here. */ }
+  return [old, next].map(file => readFileSync(file)).some(whole => stands.length < whole.length && whole.subarray(0, stands.length).equals(stands));
 }
 
 /**
  * Puts `next` where `was` stands (null: nothing); null as `next` takes it away. False, and nothing is changed, when something else stands there by now.
- * Runs under the lock. @param {string} root @param {string} path @param {string | Buffer | null} was @param {string | Buffer | { file: string } | null} next
+ * Runs under the lock. @param {string} root @param {string} path @param {string | Buffer | null} was @param {string | Buffer | { file: string } | null} next @param {boolean} [hand] for the person
  */
-export async function put(root, path, was, next) {
+export async function put(root, path, was, next, hand = false) {
   const at = join(root, path), full = await realpath(at).catch(() => at);
   if (was === null && next === null) return !existsSync(full);
   const dir = join(root, SIDE, "aside", `${Date.now()}-${randomUUID().slice(0, 8)}`), { about, old, next: to } = parts(dir), given = next !== null && typeof next === "object" && "file" in next ? next.file : null;
-  const say = (/** @type {string | Buffer | null} */ was, stamp = stampOf(full)) => JSON.stringify({ path, real: relative(root, full), stamp, was: was === null ? null : hash(was), now: next === null ? null : hash(given ? readFileSync(given) : /** @type {string | Buffer} */ (next)) });
+  const say = (/** @type {string | Buffer | null} */ was, stamp = stampOf(full)) => JSON.stringify({ path, real: relative(root, full), hand, stamp, was: was === null ? null : hash(was), now: next === null ? null : hash(given ? readFileSync(given) : /** @type {string | Buffer} */ (next)) });
   if (next !== null) await mkdir(dirname(full), { recursive: true });
   await mkdir(dir, { recursive: true });
   let moved = false;

@@ -4,6 +4,7 @@
 // version, and both are told. All of it runs under the folder's lock.
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { INDEX, nameOf, numbers } from "../board/format.mjs";
 import { joinIndex, tellPlaces, withNames } from "../board/places.mjs";
 import { differences, tellDifference, tellDifferences } from "../board/differ.mjs";
@@ -77,7 +78,7 @@ export class Hand {
       const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
       const n = lost.length ? await this.folder.keepAs(`智能体重画${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }) : 0;
       // Written once more since it was read: that one is what the person's change goes into.
-      if (text !== now && !await this.folder.put(path, now, text)) { if (paths.length < tries) paths.push(path); continue; }
+      if (text !== now && !await this.folder.put(path, now, text, true)) { if (paths.length < tries) paths.push(path); continue; }
       if (lost.length) {
         all.lost = [...all.lost, { file: path, words: lost[0].replace(/^(“[^”]*”)：[\w-]+: .*$/s, "$1的样子"), version: n, at: new Date().toISOString() }].slice(-6);
         all.said.push(`你重画${name}时盖掉了使用者自己改的，新画里没有地方放：${lost.join("；")}。他那时的样子在第 ${n} 版。`);
@@ -98,11 +99,18 @@ export class Hand {
     for (const path of paths) if (files[path] && !files[path].told) said.set(path, await this.lines(path));
     return async path => { const all = await this.all(); if (!all.files[path]) return; all.said.push(...said.get(path) ?? []); await this.drop(all, path); await this.put(all); };
   }
-  /** A command has changed what the person had changed before: from here on both had its change. @param {string} path @param {string} now @param {(base: any) => string} changed */
-  async goesOn(path, now, changed) {
-    const all = await this.all(), base = all.files[path] ? parsed(await readText(this.file(path, "base")), null) : null; if (!base) return;
-    const next = changed(base); if (JSON.stringify(parsed(next, null)) === JSON.stringify(parsed(now, null))) return this.settled([path]);
-    await Promise.all([writeWhole(this.file(path, "base"), next), writeWhole(this.file(path, "mine"), now), rm(this.file(path, "steps"), { force: true })]);
+  /**
+   * A command has put `now` where `stood` was. What the person had changed before is remembered on, with the command's change in it: somebody may still write
+   * from an older copy. Where that change does not go into it, it stays as it was, and is looked at again with the next guard.
+   * @param {string} path @param {string | null} stood @param {string} now @param {(had: string) => string | null} change the command's, made in another text
+   */
+  async goesOn(path, stood, now, change) {
+    if (!(await this.all()).files[path]) return;
+    const [base, mine, steps] = await Promise.all([readText(this.file(path, "base")), readText(this.file(path, "mine")), readText(this.file(path, "steps"))]); if (base === null || mine === null) return;
+    // Somebody's older copy may have come over the person's right before the command read it.
+    const under = change(base), over = mine === stood ? now : change(mine); if (under === null || over === null) return;
+    if (path === INDEX ? isDeepStrictEqual(parsed(under, 0), parsed(over, 0)) : under === over) return this.settled([path]);
+    await Promise.all([writeWhole(this.file(path, "base"), under), writeWhole(this.file(path, "mine"), over), writeWhole(this.file(path, "steps"), JSON.stringify(parsed(steps, []).map(change).filter(Boolean)))]);
   }
   /** As the person left it; null where nothing is remembered. @param {string} path */
   async mine(path) { return (await this.all()).files[path] ? readText(this.file(path, "mine")) : null; }
