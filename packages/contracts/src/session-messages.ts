@@ -234,7 +234,10 @@ export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RE
    * act, or an older service that does not say; the words tell, so a client shows them and does not conclude that it stays stopped.
    */
   recovers?: true;
-  /** Only with `PROVIDER_HELD`: what the model service is paused for, also where the service can only be read. Absent: a reason without a name here, or an older service. */
+  /**
+   * Only with `PROVIDER_HELD`: what the model service is paused for, also where the service can only be read. Absent: a reason without a name here, a Session
+   * whose own gate is open and that only waits for the service, or an older service.
+   */
   pausedFor?: "quota" | "login";
   /** The model service itself is the cause, so another Session of the same provider would be stopped too. */
   providerWide?: true }
