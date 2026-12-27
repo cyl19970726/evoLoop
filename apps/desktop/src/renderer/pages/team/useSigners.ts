@@ -1,15 +1,20 @@
 /** Who wrote something, by what the service writes down of it: what they sign with, as the team file has it, and neither their Role nor their Session. */
 import { useMemo } from "react";
 import { signers } from "../../../shared/heard";
+import { isSeatOf } from "../../../shared/steps";
 import type { TeamMember } from "../../../shared/team";
 import { useResource, useSpace } from "../../data/hooks";
 import { knownName } from "../task/side";
 
 /** `signs`: which of the team signs with an identity, by `TeamMember.id`. Empty while the file is not read. */
-export function useSigners(members: readonly TeamMember[]): { signs: ReadonlyMap<string, string>; /** Null: nobody here answers to it, or several do. */ nameOf: (id: string) => string | null } {
-  const { actorId } = useSpace(), file = useResource("teamFile").data, signs = useMemo(() => file ? signers(members, file) : new Map<string, string>(), [file, members]);
+export function useSigners(members: readonly TeamMember[]): { signs: ReadonlyMap<string, string>; /** Null: nobody here answers to it, several do, or it is not read yet who does. */ nameOf: (id: string) => string | null } {
+  const { actorId } = useSpace(), file = useResource("teamFile").data;
+  // What the one here wrote is theirs, though one of the team signs alike.
+  const signs = useMemo(() => new Map(file ? [...signers(members, file)].filter(([id]) => id !== actorId) : []), [file, members, actorId]);
   return { signs, nameOf: id => {
     const written = id === actorId ? [] : file?.members.filter(one => one.actorId === id) ?? [];
-    return members.find(member => member.id === signs.get(id))?.name ?? (written.length ? written.length === 1 ? written[0]!.name : null : knownName(id, actorId, members));
+    if (written.length) return members.find(member => member.id === signs.get(id))?.name ?? (written.length === 1 ? written[0]!.name : null);
+    // An identity as it stands is no name: before the file is read it may be anybody's.
+    return file || id === actorId || id.startsWith("schedule:") || members.some(member => isSeatOf(member, id)) ? knownName(id, actorId, members) : null;
   } };
 }

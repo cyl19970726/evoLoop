@@ -38,7 +38,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     assert.deepEqual(await page.locator("p:has(> span > .sr-only)").evaluateAll((all: HTMLElement[]) => all.map(one => one.textContent)), ["接待组发给开发组 6 条", "开发组发给接待组 1 条", "体验组发给开发组 1 条"]);
     assert.equal(await words(squad(page, "卡在两个组中间")), "1 件卡在两个组中间 开发组交的，体验组 2 小时 48 分没接：团队交接报错修复 看这一件");
     await page.getByText("今天说的话里没算进来的：2 条，发的或收的不在团队里").waitFor({ timeout: 1_000 }); assert.equal(await runsOver(page), false);
-    for (const width of [1000, 700]) { await page.setViewportSize({ width, height: 860 }); assert.equal(await runsOver(page), false); assert.match(await words(squad(page, "开发组")), /开发乙停住了：连不上模型/); }
+    for (const width of [1000, 700]) { await page.setViewportSize({ width, height: 860 }); assert.equal(await runsOver(page), false); assert.match(await words(squad(page, "开发组")), /开发乙停住了：连不上模型/); assert.equal(await squad(page, "卡在两个组中间").evaluate((one: Element) => one.scrollHeight <= one.clientHeight + 1), true, `at ${width} all of it is inside its frame`); }
     // One under the other, what each said to the others stands in its own.
     assert.match(await words(squad(page, "接待组")), /开发组 6 条$/);
     // At work and waiting for the person at once: said of it once.
@@ -76,6 +76,8 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     await push(page, "resource:team", with_({ 开发甲: { state: "blocked" } })); await squad(page, "开发组").getByText("开发甲停住了", { exact: true }).waitFor({ timeout: 3_000 });
     await both("connection_lost"); await squad(page, "开发组").getByText("开发甲、开发乙停住了：连不上模型", { exact: true }).waitFor({ timeout: 3_000 });
     await both("native_failure"); await squad(page, "开发组").getByText("开发乙停住了：连不上模型", { exact: true }).waitFor({ timeout: 3_000 }); assert.match(await words(squad(page, "开发组")), /开发甲停住了：[^，]+，开发乙停住了：连不上模型/);
+    // One that asked the person and stands still is said to stand still, as in the list of 今天.
+    await push(page, "resource:team", with_({ "B 群助手": { state: "blocked" } })); await squad(page, "接待组").getByText("B 群助手停住了", { exact: true }).waitFor({ timeout: 3_000 }); assert.equal((await mates(page, "接待组"))[1], "B 群助手，停住了"); assert.equal(await squad(page, "接待组").getByText("在等你").count(), 0);
     // The list was not read to its end: nobody is said to have nothing.
     await push(page, "resource:openWork", { ...list, data: { tasks: [], more: true } }); await squad(page, "体验组").getByText("在手上").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await page.getByText("空着").count(), 0);
   });

@@ -177,7 +177,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
                   <p>{stands(rest, null)}</p>
                 </section>}
               </div>
-              {longest && <section aria-label="卡在两个组中间" className="flex min-h-[50px] flex-wrap items-center gap-x-3.5 gap-y-1 rounded-lg border border-line-strong bg-card px-4 py-2">
+              {longest && <section aria-label="卡在两个组中间" className="flex min-h-[50px] flex-none flex-wrap items-center gap-x-3.5 gap-y-1 rounded-lg border border-line-strong bg-card px-4 py-2">
                 <b className="flex-none font-semibold">{counted(stuck.length, work!.more)}卡在两个组中间</b>
                 <span className="min-w-0 flex-1 basis-60 truncate" title={longest.item.title ?? undefined}><span className="text-text-secondary">{title(longest.from)}{longest.item.back ? "退回" : "交"}的，{title(longest.to)}{since === null ? "还没接" : ` ${waitedFor(since)}没接`}：</span>{longest.item.title}</span>
                 <button type="button" onClick={() => onWork(longest.item.taskId!)} className="flex flex-none items-center gap-1 rounded-sm text-text-secondary hover:text-foreground hover:underline">看这一件<ChevronRight size={14} aria-hidden="true" /></button>

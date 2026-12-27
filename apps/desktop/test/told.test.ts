@@ -42,7 +42,7 @@ test("the lead knows of it when they were told since it stopped, or wrote someth
   assert.deepEqual(["10:00:00.400", "10:00:04.000", "10:00:50.000"].map(clock => leadKnows(`2026-01-01T${clock}Z`, told(lead, "10:00"), null, who, signs)), [true, true, false], "stopped again within the minute, the lead was told of the stop before");
   const wrote = (actorId: string, clock: string, more: object = {}) => ({ actionTaken: "先让它看布局那条测试。", nextCheckAt: null, publication: null, actorId, updatedAt: at(clock), ...more });
   const knows = (by: string, clock: string, more?: object) => leadKnows(since, null, wrote(by, clock, more), who, signs);
-  // The service writes down what one signs with, which the team file says; of an own Session it is the Session or the Role itself.
-  assert.deepEqual([knows("as-lead", "10:02"), knows("as-lead", "09:58"), knows("as-dev", "10:02"), knows("as-shared", "10:02"), knows("role-lead", "10:02"), knows(lead, "10:02"), knows("role-dev", "10:02"), knows("as-lead", "10:02", { reason: ownSessionNoted })],
-    [true, false, false, false, true, true, false, false], "before it, by somebody else, by an identity several sign with, and what the service wrote in their name is not theirs");
+  // The service writes down what one signs with. Whose that is the team file says; where it is the name of the Role or the Session itself, it is known without.
+  assert.deepEqual([knows("as-lead", "10:02"), knows("as-lead", "09:58"), knows("as-dev", "10:02"), knows("as-stranger", "10:02"), knows("role-lead", "10:02"), knows(lead, "10:02"), knows("role-dev", "10:02"), knows("as-lead", "10:02", { reason: ownSessionNoted })],
+    [true, false, false, false, true, true, false, false], "before it, by somebody else, by nobody it is known of, and what the service wrote in their name is not theirs");
 });
