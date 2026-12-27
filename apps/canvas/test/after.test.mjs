@@ -349,7 +349,7 @@ test("words the person changed on the agent's board, taken up by the agent and d
   { const one = await over(hers), { now, kept } = await came(one, its2, A); assert.deepEqual([now, kept], [hers2, [hers]]); assert.deepEqual((await came(one, hers2.replace("怎么关", "如何关"), A)).kept, [hers]); assert.deepEqual((await came(one, null, A)).kept, [hers]); }
   // Several at once are in one version, and a version that has it already is enough.
   { const one = await over(hers); assert.equal((await one.folder.save({ files: [{ path: B, text: hers, base: hash(was), from: was }] })).ok, true); await writeFile(one.at(B), up); await came(one, up, A); const all = await one.folder.versions(); assert.equal(all.length, 1); const { texts } = await one.folder.version(1); assert.deepEqual([texts[A].text, texts[B].text], [hers, hers]); }
-  { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await came(one, up, A); assert.equal((await one.folder.versions()).length, 1); }
+  { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await writeFile(one.at(B), page("全新的", "一张")); await came(one, up, A); assert.equal((await one.folder.versions()).length, 1); }
   // While the list is wrong no version can be kept: it waits.
   { const one = await over(hers), whole = await one.text(LIST); await writeFile(one.at(LIST), "{ 写了一半"); await writeFile(one.at(A), up); await one.folder.guard(); await writeFile(one.at(LIST), whole); assert.deepEqual((await came(one, up, A)).kept, [hers]); }
 });
