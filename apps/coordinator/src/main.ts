@@ -1345,16 +1345,35 @@ const hubConnector = new HubConnector({ credentials: machineCredentials, coordin
 if (unusedDefaultCredentials()) console.warn("Hub: machine credentials exist at the default location (~/.evoloop/machine) but EVOLOOP_MACHINE_DIR is not set, so this coordinator is NOT using them and does not connect to the Hub. The machine's own coordinator must be started with EVOLOOP_MACHINE_DIR naming that directory.");
 // When each loop last ran (/health). A new loop gets a line here.
 const loops = new Loops(clock.now);
-loops.watch("engine", runner, "pump"); loops.watch("managedLoops", managed?.runner, "pump"); loops.watch("scheduling", scheduling, "tickOnce");
-loops.watch("acceptance", acceptanceLoop, "tick"); loops.watch("sessionMessages", messagePump, "tick"); loops.watch("sessionLine", sessionLinePump, "tick");
-loops.watch("connectorIngress", connectorIngress, "tick"); loops.watch("residentQueue", residentQueue, "tick"); loops.watch("seats", seatPump, "nudge");
-loops.watch("ownSessions", ownSessions, "tick"); loops.watch("ordinarySubmissions", ordinarySealPump, "cycle"); loops.watch("supersededMessages", supersededMessagesPump, "tick");
-loops.watch("leaderResults", leaderResultNoticePump, "tick"); loops.watch("closeReady", closeReadyPump, "tick"); loops.watch("handover", handoverPump, "tick"); loops.watch("improvementTasks", improvementPump, "tick");
-loops.watch("taskAttention", taskAttentionPump, "tick"); loops.watch("sessionAttention", sessionAttentionPump, "tick"); loops.watch("opsAlerts", opsAlertPump, "tick");
-loops.watch("decisionDelivery", decisionDeliveryPump, "tick"); loops.watch("groupHarness", groupHarnessPump, "tick"); loops.watch("groupNotices", groupNoticePump, "tick");
-loops.watch("trialReview", trialReviewPump, "tick"); loops.watch("capabilityTrials", capabilityTrials, "tick"); loops.watch("providerRecovery", providerRecoveryPump, "tick");
+loops.watch("engine", runner, "pump");
+loops.watch("managedLoops", managed?.runner, "pump");
+loops.watch("scheduling", scheduling, "tickOnce");
+loops.watch("acceptance", acceptanceLoop, "tick");
+loops.watch("sessionMessages", messagePump, "tick");
+loops.watch("sessionLine", sessionLinePump, "tick");
+loops.watch("connectorIngress", connectorIngress, "tick");
+loops.watch("residentQueue", residentQueue, "tick");
+loops.watch("seats", seatPump, "nudge");
+loops.watch("ownSessions", ownSessions, "tick");
+loops.watch("ordinarySubmissions", ordinarySealPump, "cycle");
+loops.watch("supersededMessages", supersededMessagesPump, "tick");
+loops.watch("leaderResults", leaderResultNoticePump, "tick");
+loops.watch("closeReady", closeReadyPump, "tick");
+loops.watch("handover", handoverPump, "tick");
+loops.watch("improvementTasks", improvementPump, "tick");
+loops.watch("taskAttention", taskAttentionPump, "tick");
+loops.watch("sessionAttention", sessionAttentionPump, "tick");
+loops.watch("opsAlerts", opsAlertPump, "tick");
+loops.watch("decisionDelivery", decisionDeliveryPump, "tick");
+loops.watch("groupHarness", groupHarnessPump, "tick");
+loops.watch("groupNotices", groupNoticePump, "tick");
+loops.watch("trialReview", trialReviewPump, "tick");
+loops.watch("capabilityTrials", capabilityTrials, "tick");
+loops.watch("providerRecovery", providerRecoveryPump, "tick");
 loops.watch("collaboration", feishu?.enabled ? collaboration : null, "pump");
-loops.watch("groupSigners", groupSigners, "look"); void groupSigners.look(); setInterval(() => { void groupSigners.look(); }, 30_000).unref();
+loops.watch("groupSigners", groupSigners, "look");
+void groupSigners.look();
+setInterval(() => { void groupSigners.look(); }, 30_000).unref();
 const app = await buildServer({ service, ...ownSessionRoutes, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, newerMigrations, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
@@ -1536,9 +1555,45 @@ const shutdown = () => shuttingDown ??= putInOrder();
 async function putInOrder() {
   // First of all: from here on nobody waits for the writer's lock. The steps below wait for those who do.
   lease.leaving();
-  try { await hubConnector.stop(); clearInterval(acceptanceTimer); clearInterval(roleNoticeTimer); connectorIngress?.stop(); taskAttentionPump.stop(); opsAlertPump.stop(); leaderResultNoticePump.stop(); closeReadyPump.stop(); handoverPump.stop(); improvementPump.stop();
-    await ownSessions.stop(); await terminalManager.stopAll(); await seatPump.stop(); messagePump?.stop(); residentQueue.stop(); sessionLinePump.stop(); sessionAttentionPump.stop(); providerRecoveryPump?.stop(); await capabilityTrials?.stop(); decisionDeliveryPump.stop(); supersededMessagesPump.stop(); trialReviewPump.stop(); groupHarnessPump?.stop(); groupNoticePump.stop(); ordinarySealPump.stop(); await managed?.stop();
-    await collaboration.stop(); await scheduling.stop(); await app.close(); await pagesApp?.close(); unsubscribeChatMedia(); unfollowScene(); scene.close(); clearInterval(mediaSweep); turnDiffs.close(); sessionTimeline.close(); liveChat.close(); }
+  try {
+    await hubConnector.stop();
+    clearInterval(acceptanceTimer);
+    clearInterval(roleNoticeTimer);
+    connectorIngress?.stop();
+    taskAttentionPump.stop();
+    opsAlertPump.stop();
+    leaderResultNoticePump.stop();
+    closeReadyPump.stop();
+    handoverPump.stop();
+    improvementPump.stop();
+    await ownSessions.stop();
+    await terminalManager.stopAll();
+    await seatPump.stop();
+    messagePump?.stop();
+    residentQueue.stop();
+    sessionLinePump.stop();
+    sessionAttentionPump.stop();
+    providerRecoveryPump?.stop();
+    await capabilityTrials?.stop();
+    decisionDeliveryPump.stop();
+    supersededMessagesPump.stop();
+    trialReviewPump.stop();
+    groupHarnessPump?.stop();
+    groupNoticePump.stop();
+    ordinarySealPump.stop();
+    await managed?.stop();
+    await collaboration.stop();
+    await scheduling.stop();
+    await app.close();
+    await pagesApp?.close();
+    unsubscribeChatMedia();
+    unfollowScene();
+    scene.close();
+    clearInterval(mediaSweep);
+    turnDiffs.close();
+    sessionTimeline.close();
+    liveChat.close();
+  }
   finally {
     // Keep the coordinator lease while a native child may still be alive, for as long as this process lives (see stopOnSignal).
     // stop() only succeeds after the owned child's actual exit is observed.
@@ -1567,7 +1622,35 @@ endTaken = () => {
 };
 process.once("SIGINT", stopOnSignal);
 process.once("SIGTERM", stopOnSignal);
-try { await app.listen({ host: "127.0.0.1", port }); if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort }); if (!databaseIsNewer) void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`)); managed?.start(); hubConnector.start(); ordinarySealPump.start(); residentQueue.start(); sessionLinePump.start(); sessionAttentionPump.start(); decisionDeliveryPump.start(); supersededMessagesPump.start(); trialReviewPump.start(); groupHarnessPump?.start(); groupNoticePump.start(); messagePump?.start(); providerRecoveryPump?.start(); capabilityTrials?.start(); connectorIngress?.start(); leaderResultNoticePump.start(); closeReadyPump.start(); handoverPump.start(); improvementPump.start(); taskAttentionPump.start(); opsAlertPump.start(); seatPump.start(); ownSessions.start(); console.log(`evoLoop local workbench: http://127.0.0.1:${port}`); }
+try {
+  await app.listen({ host: "127.0.0.1", port });
+  if (pagesApp && pagesPort !== null) await pagesApp.listen({ host: process.env.EVOLOOP_PAGES_HOST ?? "127.0.0.1", port: pagesPort });
+  if (!databaseIsNewer) void scene.resume().then(() => scene.sweep()).catch(error => console.warn(`scene start failed: ${error instanceof Error ? error.message : String(error)}`));
+  managed?.start();
+  hubConnector.start();
+  ordinarySealPump.start();
+  residentQueue.start();
+  sessionLinePump.start();
+  sessionAttentionPump.start();
+  decisionDeliveryPump.start();
+  supersededMessagesPump.start();
+  trialReviewPump.start();
+  groupHarnessPump?.start();
+  groupNoticePump.start();
+  messagePump?.start();
+  providerRecoveryPump?.start();
+  capabilityTrials?.start();
+  connectorIngress?.start();
+  leaderResultNoticePump.start();
+  closeReadyPump.start();
+  handoverPump.start();
+  improvementPump.start();
+  taskAttentionPump.start();
+  opsAlertPump.start();
+  seatPump.start();
+  ownSessions.start();
+  console.log(`evoLoop local workbench: http://127.0.0.1:${port}`);
+}
 catch (error) { await shutdown(); throw error; }
 // Started with the other pumps, once everything above is declared. Its first tick used to run in the middle of this file and threw
 // "Cannot access 'lineRecipient' before initialization" whenever a direct dispatch was pending; with no timer set after that failure,
