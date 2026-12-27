@@ -24,7 +24,7 @@ export interface ImprovementChase {
   look: { deliveryId: string; plan: LiveUsePlan; planVersion: number } | null;
 }
 /** What came of it the last time, as the user is told: names, and in the words of whoever wrote them. */
-export interface LastTry { handedIn: string | null; foundBy: string; seen: string; reopened: { by: string; reason: string } | null }
+export interface LastTry { handedIn: string | null; foundBy: string; seen: string; reopened: { by: string; reason: string } | null; /** It was started again after that, and nobody concluded. */ since: boolean }
 export interface ImprovementWatch {
   sender: string; owner: string; everyMs: number;
   /** `last`: it was given out before and found bad. */
@@ -59,11 +59,11 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
   };
 
   const nameOf = (id: string) => id === settings.owner ? "你" : leaders.includes(id) ? "统筹" : named(id).name;
-  /** Nothing records whether it was put back as it was. What was written when it was reopened, the first revision after the one it was found bad on, is all there is. */
+  /** Nothing records whether it was put back as it was. What was written when it was last reopened is all there is. */
   const lastTry = async (bad: LiveUseRecord): Promise<LastTry> => {
     const revisions = [...await reader.listTaskRevisions(bad.taskId)].sort((a, b) => a.version - b.version), then = revisions.findIndex(revision => revision.id === bad.taskRevisionId);
-    const back = revisions.slice(then + 1).find(revision => revision.state === "todo");
-    return { handedIn: (await reader.getDelivery(bad.deliveryId))?.createdAt ?? null, foundBy: nameOf(bad.actorId), seen: bad.seen, reopened: back ? { by: nameOf(back.actorId), reason: back.reason } : null };
+    const back = revisions.filter((revision, at) => at > then && revision.state === "todo" && revisions[at - 1]?.state !== "todo"), out = back[0] ? revisions.slice(revisions.indexOf(back[0])) : [];
+    return { handedIn: (await reader.getDelivery(bad.deliveryId))?.createdAt ?? null, foundBy: nameOf(bad.actorId), seen: bad.seen, reopened: back.length ? { by: nameOf(back.at(-1)!.actorId), reason: back.at(-1)!.reason } : null, since: out.some(revision => revision.state === "in_progress") };
   };
 
   for (const item of open) {
@@ -96,7 +96,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     }
 
     const lacks = (await improvementLacks(reader, task, change, settings)).length > 0, entry = await reader.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
-    const { by, why } = whoAgrees(change, { seats, leaderNames }), byUser = !lacks && by === "user" && entry?.sourceActorId !== settings.owner;
+    const { by, why } = whoAgrees(change, { seats, leaderNames }), byUser = !lacks && by === "user" && !(entry?.source === "leader" && entry.sourceActorId === settings.owner);
     const answer = byUser ? await userSaid(reader, task, settings, leaders, hash) : null;
     if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance, last: answer.bad && await lastTry(answer.bad) });
     if (answer?.said === "open") watch.standing.push(answer.requestId!);

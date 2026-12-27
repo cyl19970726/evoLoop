@@ -437,7 +437,7 @@ test("found bad and reopened: what the user said before is over; they are asked 
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /上次试过判了不好，那以前答的“可以改”不算了。系统几分钟内会去问使用者/);
   const [again, ...more] = await told();
   assert.equal(again!.to, "user"); assert.notEqual(again!.id, first!.id); assert.deepEqual(more, []); assert.deepEqual(again!.options, ["可以改", "先不改"]);
-  for (const words of [`上次 ${installed} 装上，retro判了不好：这一周重复问了 2 次`, "换回去没有：换回去了，交接页还是原来那样", "以前答过“可以改”的，也不算了", "改成：交接先写已经问过什么。"]) assert.ok(again!.text.includes(words), words);
+  for (const words of [`上次 ${installed} 交的装上凭据，retro判了不好：这一周重复问了 2 次`, "换回去没有：换回去了，交接页还是原来那样", "以前答过“可以改”的，也不算了", "改成：交接先写已经问过什么。"]) assert.ok(again!.text.includes(words), words);
   const { facts } = (await request(again!.id)).reader_brief;
   assert.match(facts[0], /^上次 .*retro判了不好：/); assert.match(facts[1], /^换回去没有：换回去了/); assert.match(facts[2], /^改成：/);
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /不算了。已经在使用者的“等你处理”里问了/);
@@ -447,13 +447,37 @@ test("found bad and reopened: what the user said before is over; they are asked 
   const [third] = await told();
   assert.equal(third!.to, "user"); assert.ok(![first!.id, again!.id].includes(third!.id));
   assert.match(third!.text, /换回去没有：没单独写。你退回时写的是“没试好，先放回来”/);
-  await answer(third!.id, "先不改"); assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /答了“先不改”/);
+  await answer(third!.id, "可以改"); await told();
+
+  // Started once more and put back before anybody concluded: what was written then is what holds now, and that it had been out again is said.
+  await apply(await start(taskId)); await reopen(taskId, "卡住了\n换回去没有：还没换回去"); await update(taskId, text({ kind: "规矩", change: "只写问过什么。" }));
+  const [fourth] = await told();
+  assert.match(fourth!.text, /retro判了不好（后来又开过工，没有结论）：/); assert.match(fourth!.text, /换回去没有：还没换回去/); assert.doesNotMatch(fourth!.text, /先放回来/);
+  await answer(fourth!.id, "先不改"); assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /答了“先不改”/);
+});
+
+test("found bad after it had been put back once: what was written before it was tried is not what became of it", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [first] = await told(); await answer(first!.id, "可以改");
+  await apply(await start(taskId)); await reopen(taskId, "先等等\n换回去没有：还没装过"); await triedAndBad(taskId);
+  await reopen(taskId, "再试一次"); const [again] = await told();
+  assert.match(again!.text, /没单独写。统筹退回时写的是“再试一次”/); assert.doesNotMatch(again!.text, /还没装过|后来又开过工/);
+});
+
+test("found bad by the user themselves, which puts it back into the line, and reopened: they are asked all the same", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [first] = await told(); await answer(first!.id, "可以改"); await triedAndBad(taskId);
+  await reopen(taskId, "再试一次");
+  // As the service does when a use found it bad: into the line of whoever made it, in the name of whoever found that.
+  await uow.transaction(projectId, async tx => { await tx.sessionLines!.insertSessionLineEntry({ projectId, id: randomUUID(), sessionId: seats.night, taskId, state: "queued", step: null, attempt: 0, stepTry: 0, assignOperationId: null,
+    startOperationId: null, reassignOperationId: null, reserveOperationId: null, messageId: null, suspendReason: null, withdrawnReason: null, source: "rework", sourceActorId: "person", reworkObservationId: null,
+    reworkDeliveryId: await deliveryOf(taskId), scheduleId: null, releaseRule: "run_end", version: 1, appendedAt: now(), updatedAt: now() } as never); });
+  const got = await told(); assert.deepEqual(names(got), ["user"]); assert.match(got[0]!.text, /换回去没有/);
+  await takeOut(taskId); await answer(got[0]!.id, "可以改"); await append(taskId);
 });
 
 test("found good and reopened: what the user said still counts", async () => {
   const taskId = await create(text({ kind: "规矩" })), [asked] = await told(); await answer(asked!.id, "可以改");
   await apply(await start(taskId)); await handIn(taskId); await check(taskId); pass(HOUR); await conclude(taskId, "good");
-  await reopen(taskId, "还要再装一处"); assert.deepEqual(await told(), []);
+  await reopen(taskId, "还要再装一处"); assert.deepEqual((await told()).filter(item => item.to === "user"), []);
   await apply(await start(taskId));
 });
 
@@ -628,7 +652,9 @@ test("whoever it was asked as is not there any more: it stays, is said so, and t
   await pump.tick(); assert.deepEqual(pump.problems(), []);
   settings = async () => ({ ...on, sender: "crier" }); gone.add("herald");
   const after = new ImprovementPump(pumpDeps()); await after.tick();
-  assert.deepEqual(await states(asked), ["open", "open"]); assert.deepEqual(await doneAs("herald", since), []); assert.deepEqual(logged, []);
+  assert.deepEqual(await states(asked), ["open", "open"]); assert.deepEqual(await doneAs("herald", since), []);
+  // Who raised them is said once, not at every round.
+  await after.tick(); assert.deepEqual(logged, [`Improvement tasks: 2 open request(s) raised as herald in project ${projectId} cannot be taken back as them now`]);
   const [problem, ...more] = after.problems();
   assert.equal(problem!.section, "improvementTasks"); assert.equal(problem!.state, "partly"); assert.match(problem!.detail, /^2 open request/); assert.doesNotMatch(problem!.detail, /herald/); assert.deepEqual(more, []);
   for (const requestId of asked) await apply({ type: "decision.request.withdraw", requestId, expectedVersion: 1, reason: "那个身份没了" });

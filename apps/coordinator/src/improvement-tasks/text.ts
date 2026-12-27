@@ -4,7 +4,8 @@ import type { DecisionReaderBrief } from "@evoloop/contracts/decision-requests";
 import { BLOCK_END, BLOCK_HEADING, BLOCK_START, stripAcceptanceBlock } from "@evoloop/contracts/acceptance-block";
 import { AGREE, beijing, briefAbout, NOT_NOW, type ImprovementChase, type ImprovementWatch } from "@evoloop/core";
 
-const cut = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit - 1)}…`;
+/** Never through the middle of a character: half of one cannot be stored. */
+const cut = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 const lines = (...parts: (string | false | null)[]) => parts.filter(Boolean).join("\n");
 export const AGREE_OPTIONS = [AGREE, NOT_NOW], STUCK_OPTIONS = ["换个人", "先放下", "再等几天"];
 
@@ -65,19 +66,23 @@ export function userFirst(chase: ImprovementChase, leader: Leader): Question {
  * What came of it the last time, before they are asked once more. Whether it was put back is not recorded: whoever reopens it writes that on a line of its
  * own (the page of the method says so), and where they did not, what they wrote is shown and nothing is made of it.
  */
-export function lastTime(last: NonNullable<ImprovementWatch["ask"][number]["last"]>): string[] {
-  const { handedIn, foundBy, seen, reopened } = last, back = reopened?.reason.match(/^\s*(?:[-*+]\s+)?换回去没有[^\S\n]*[:：][^\S\n]*(\S.*)$/m)?.[1];
-  return [`上次${handedIn ? ` ${beijing(handedIn).slice(0, 10)} 装上，` : ""}${foundBy}判了不好：${cut(seen.replace(/\s+/gu, " ").trim(), 200)}`,
+export function lastTime(last: NonNullable<ImprovementWatch["ask"][number]["last"]>): [string, string] {
+  const { seen, reopened } = last, back = reopened?.reason.match(/^\s*(?:[-*+]\s+)?换回去没有[^\S\n]*[:：][^\S\n]*(\S.*)$/m)?.[1];
+  return [`${foundBad(last)}${cut(seen.replace(/\s+/gu, " ").trim(), 200)}`,
     `换回去没有：${back ? cut(back.trim(), 200) : reopened ? `没单独写。${reopened.by}退回时写的是“${cut(reopened.reason.replace(/\s+/gu, " ").trim(), 200)}”` : "没有写"}`];
 }
+/** The day is that of the evidence: when it was put in place is only said in there. */
+const foundBad = ({ handedIn, foundBy, since }: Parameters<typeof lastTime>[0]) => `上次${handedIn ? ` ${beijing(handedIn).slice(0, 10)} 交的装上凭据，` : ""}${foundBy}判了不好${since ? "（后来又开过工，没有结论）" : ""}：`;
 /** What is asked before anybody starts. The whole text goes with it, the acceptance table too: that is what they say yes to. */
 export function agreeQuestion(item: ImprovementWatch["ask"][number], leader: Leader): Question {
   // Written as a paragraph, the acceptance is not in the text: it goes under it, for they say yes to that as well.
   const whole = stripAcceptanceBlock(item.content) === item.content.trimEnd() ? `${item.content.trimEnd()}\n\n${BLOCK_HEADING}\n\n${item.acceptance.trim()}` : item.content;
-  const text = whole.split("\n").filter(line => ![BLOCK_START, BLOCK_END].includes(line.trim())).join("\n").trim(), last = item.last ? lastTime(item.last) : [], room = 3000 - last.join("").length, asks = "改进任务要你点头";
+  const text = whole.split("\n").filter(line => ![BLOCK_START, BLOCK_END].includes(line.trim())).join("\n").trim(), last: string[] = item.last ? lastTime(item.last) : [], room = 3000 - last.join("").length, asks = "改进任务要你点头";
   const why = `为什么要问你：${cut(item.why, 300)}。`, changes = [...text.matchAll(/^\s*(?:[-*+]\s+)?改成\s*[:：]\s*(\S.*)$/gm)];
-  return { subject: cut(`${asks}：${item.title}`, 240), readerBrief: briefAbout(asks, item.title, [...last, changes.length === 1 ? `改成：${changes[0]![1]}` : "", why, `答“${AGREE}”，统筹才能派出去；答“${NOT_NOW}”，就先不动`]),
-    question: lines(why, item.last && `这一处试过，没试好，所以要重新问你。以前答过“${AGREE}”的，也不算了。`, ...last, `答“${AGREE}”，统筹才能派出去；一次只试一处，到日子有人回来看，不好就撤。答“${NOT_NOW}”，就先不动。`, !leader?.ready && passedOn(leader),
+  // What has an address in it the card leaves out: it says so there, for the line is what they are asked again for.
+  const card = item.last ? [last[0]!, last[1]!].map((said, at) => briefAbout(asks, "", [said]).facts.length ? said : at ? "换回去没有：写在详情里" : `${foundBad(item.last!)}看到了什么，写在详情里`) : [];
+  return { subject: cut(`${asks}：${item.title}`, 240), readerBrief: briefAbout(asks, item.title, [...card, changes.length === 1 ? `改成：${changes[0]![1]}` : "", why, `答“${AGREE}”，统筹才能派出去；答“${NOT_NOW}”，就先不动`]),
+    question: lines(why, item.last && `这一处试过，没试好，所以要问你。以前答过“${AGREE}”的，也不算了。`, ...last, `答“${AGREE}”，统筹才能派出去；一次只试一处，到日子有人回来看，不好就撤。答“${NOT_NOW}”，就先不动。`, !leader?.ready && passedOn(leader),
       text.length > room ? "下面是这件任务的正文，没放完，剩下的在这件任务的页面上。" : "下面是这件任务的正文。") + `\n\n${cut(text, room)}` };
 }
 export const turnText = (projectId: string, turn: { taskId: string; title: string }): string =>

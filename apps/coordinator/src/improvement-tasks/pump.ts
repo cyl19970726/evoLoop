@@ -45,8 +45,9 @@ const requestIds = (projectId: string, chase: ImprovementChase, from: number, co
 export class ImprovementPump {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy: Promise<void> | null = null;
-  /** Requests still open that nobody may take back, by project. */
+  /** Requests still open that nobody may take back, by project; and what the log was last told about them. */
   private left = new Map<string, number>();
+  private readonly said = new Map<string, string>();
   constructor(private readonly deps: ImprovementPumpDeps) {}
   start(): void {
     if (this.timer) return;
@@ -76,7 +77,7 @@ export class ImprovementPump {
   /** For /health: how many, and what to do about it; who raised them is in the log. */
   problems(): SectionProblem[] {
     const count = [...this.left.values()].reduce((sum, kept) => sum + kept, 0);
-    return count ? [{ section: "improvementTasks", state: "partly", detail: `${count} open request(s) were raised under a former senderActorId that may not withdraw them now (not in the identity file, or without task there): the Leader or the user has to` }] : [];
+    return count ? [{ section: "improvementTasks", state: "partly", detail: `${count} open request(s) were raised under a former senderActorId that may not withdraw them now (not in the identity file, without task there, or with another token since): the Leader or the user has to` }] : [];
   }
 
   /** Returns the requests that still ask what is to be asked. */
@@ -159,7 +160,7 @@ export class ImprovementPump {
   private async raised(projectId: string): Promise<Raised[]> {
     const rows = (await this.deps.pool.query(`SELECT request_id,version,requested_by,session_id,subject,question,created_at FROM decision_request
       WHERE project_id=$1 AND state='open' AND options IN ($2::jsonb,$3::jsonb)`, [projectId, ...OURS])).rows;
-    const under = rows.map(row => [0, 60_000].flatMap(before => [row.session_id as string | null ?? "-", "-"].map(session =>
+    const under = rows.map(row => [0, 3_600_000].flatMap(before => [row.session_id as string | null ?? "-", "-"].map(session =>
       operationAt(new Date(new Date(row.created_at).getTime() - before).toISOString(), row.request_id, session, row.subject, row.question))));
     const done = new Set((await this.deps.pool.query("SELECT operation_id FROM operation_journal WHERE project_id=$1 AND command_type='decision.request.create' AND result->>'status'='applied' AND operation_id=ANY($2::uuid[])",
       [projectId, under.flat()])).rows.map(row => row.operation_id as string));
@@ -170,17 +171,20 @@ export class ImprovementPump {
    * it, and nothing else is ever done as them. Returns how many nobody may take back.
    */
   private async takeBack(projectId: string, standing: string[]): Promise<number> {
-    const back = new Map<string, number>(); let kept = 0;
+    const back = new Map<string, number>(), stay = new Map<string, number>();
     for (const { id: requestId, version, by } of await this.raised(projectId)) {
       if (standing.includes(requestId)) continue;
       try {
         const result = await this.deps.takeBack(projectId, by, { type: "decision.request.withdraw", requestId, expectedVersion: version, reason: MOVED_ON }, this.operation(requestId, "withdraw", String(version)));
-        if (!result || result.status === "rejected" && result.code === "NOT_THE_ASKER") kept++;
+        if (!result || result.status === "rejected" && result.code === "NOT_THE_ASKER") stay.set(by, (stay.get(by) ?? 0) + 1);
         else if (result.status === "rejected") throw new Error(`improvement request not withdrawn: ${result.code}`);
         else back.set(by, (back.get(by) ?? 0) + 1);
       } catch (error) { this.deps.onError(error); }
     }
     for (const [by, count] of back) this.deps.log(`Improvement tasks: took back ${count} open request(s) raised as ${by} in project ${projectId}`);
-    return kept;
+    const now = [...stay].map(([by, count]) => `Improvement tasks: ${count} open request(s) raised as ${by} in project ${projectId} cannot be taken back as them now`).join("\n");
+    if (now && now !== this.said.get(projectId)) this.deps.log(now);
+    this.said.set(projectId, now);
+    return [...stay.values()].reduce((sum, count) => sum + count, 0);
   }
 }
