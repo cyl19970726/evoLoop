@@ -884,7 +884,11 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
     const above = new ResizeObserver(() => {
       const position = readingPositions.get(scope);
       if (!position || !mayKeep.current(node) || travelling(node) || restore.current || Math.abs(pageTopOf(node, node) - position.listTop) < .5) return;
-      if (!follow.current && node.dataset.revealing === undefined && pageTopOf(node, node) < position.listTop) { restorePosition(node, position); putBack.current = node.scrollTop; }
+      if (!follow.current && node.dataset.revealing === undefined && pageTopOf(node, node) < position.listTop) {
+        // A wheel can move the list before its scroll event is heard: put back then, the place from before it would swallow the step.
+        if (Math.abs(node.scrollTop - (putBack.current ?? position.top)) >= 1) { putBack.current = null; keepPlace(scope, node, follow.current); }
+        else { restorePosition(node, position); putBack.current = node.scrollTop; }
+      }
       atRest();
     });
     for (const part of Array.from(agentPage(node)?.children ?? [])) above.observe(part);
