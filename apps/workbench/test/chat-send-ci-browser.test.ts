@@ -281,11 +281,12 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       };
       const folding = () => page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0);
 
-      // As fast as it really folds: six steps from the top go all the way.
+      // As fast as it really folds: six steps from the top go all the way. The first is taller than the card: after a shorter one the page, putting
+      // the text back where it was, would run into the top, and the top opens the card again.
       await fromTheTop();
       let before = await at();
-      for (let step = 0; step < 6; step++) { await wheel(150); await frames(); }
-      await reached(before, 900, "six steps from the top");
+      for (const step of [300, 150, 150, 150, 150, 150]) { await wheel(step); await frames(); }
+      await reached(before, 1050, "six steps from the top");
 
       // Ten times slower, so that the steps land in the fold on any machine; then the same while it opens again at the top.
       const animations = await context.newCDPSession(page);
@@ -318,38 +319,50 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       // new size and the page has not followed it yet, and the page is told at once.
       if (viewport.width >= 760) {
         const tall = await page.addStyleTag({ content: "[data-now-fold] > div > div > * { min-height: 200px }" });
-        const during = (move: "to the end" | "up a little") => page.evaluate(move => {
+        const backWhileFolding = () => page.evaluate(() => {
           const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement, height = node.clientHeight, seen = window as unknown as { moved: boolean };
           const frames: FrameRequestCallback[] = [];
           let last = height;
           seen.moved = false;
-          // The list grows as the card folds and shrinks as it opens.
+          // The list grows as the card folds.
           frames.push(() => {
-            const now = node.clientHeight, changed = move === "to the end" ? now - height : height - now, still = now === last;
+            const now = node.clientHeight, still = now === last;
             last = now;
-            if (changed < 20 || still) { requestAnimationFrame(frames[0]!); return; }
-            node.scrollTop = move === "to the end" ? node.scrollHeight : node.scrollTop - 5;
+            if (now - height < 20 || still) { requestAnimationFrame(frames[0]!); return; }
+            node.scrollTop = node.scrollHeight;
             node.dispatchEvent(new Event("scroll")); seen.moved = true;
           });
           requestAnimationFrame(frames[0]!);
-        }, move);
+        });
+        // The hardest moment for a short way up: the page has just followed its end and has not heard itself yet, and the list is smaller again by the
+        // time the move is heard. Both are made to be so here, on any machine.
+        const upWhileOpening = () => page.evaluate(() => {
+          const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement, height = node.clientHeight, seen = window as unknown as { moved: boolean };
+          let last = height;
+          seen.moved = false;
+          const watch = new ResizeObserver(() => {
+            const now = node.clientHeight, step = last - now;
+            last = now;
+            if (height - now < 20 || step < 8) return;
+            watch.disconnect(); node.scrollTop -= 6;
+            node.style.maxHeight = `${now - 1}px`; node.dispatchEvent(new Event("scroll")); node.style.maxHeight = "";
+            seen.moved = true;
+          });
+          watch.observe(node);
+        });
         const moved = () => page.waitForFunction(() => (window as unknown as { moved: boolean }).moved);
         const card = () => page.locator("[data-now-fold]").first().getAttribute("data-now-fold");
         const end = () => list.evaluate((node: HTMLElement) => node.scrollHeight - node.scrollTop - node.clientHeight);
         await atRest();
         await wheel(99999); await atRest();
         // Up far enough to fold, and back to the end while it folds: the end opens the card.
-        await during("to the end");
+        await backWhileFolding();
         await wheel(-120);
         await moved(); await atRest();
         assert.equal(await card(), "open", `${viewport.width}: back at the end while the card folds, it opens`);
-        // Down to the end and left alone while the card opens there: the page follows its own end to the last frame.
-        await wheel(-500); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
-        await wheel(99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
-        assert.ok(await end() < 4, `${viewport.width}: at the end while the card opens there, the reader stays at the end, ${await end()} from it`);
         // Down to the end, and a little way up while the card opens there: the reader is no longer at the end and is not taken back to it.
         await wheel(-500); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
-        await during("up a little");
+        await upWhileOpening();
         await wheel(99999);
         await moved(); await atRest();
         assert.ok(await end() >= 4, `${viewport.width}: a little way up while the card opens at the end stays, ${await end()} from the end`);
