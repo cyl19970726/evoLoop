@@ -265,11 +265,13 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     const byTurns = !told && (made && known.made.has(id) || at.waits === "try" && known.tried.has(id)), going = told || byTurns;
     // Given to nobody, and at work: a Session of a person's own took it.
     const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, over: !!at.task?.over || at.why === "ended" };
-    if (stop) return { ...item, stop, since: stop.since, going: false };
-    if (known.carded.has(id) || place && forThePerson(place)) {
+    const asked = known.carded.has(id), theirs = asked || !!place && forThePerson(place);
+    // Sent back, and asked of the person: that who has it stands still is said beside their name, and nobody but the person can move it on.
+    if (stop) return { ...item, stop, since: stop.since, going: false, ...item.back && theirs && { yours: true, ...asked && { asked: true } } };
+    if (theirs) {
       // The map counts from when it was handed over: what is to be used is the person's from the day agreed, what is to be tried from when it could be.
       const since = place && forThePerson(place) ? place.since : null;
-      return { ...item, yours: true, ...known.carded.has(id) && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
+      return { ...item, yours: true, ...asked && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
     }
     // Something was asked of somebody else on the way: the phase does not say so, the map does.
     if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) return { ...item, waits: "answer", by: null, from: at.by, going: false, since: place.since };

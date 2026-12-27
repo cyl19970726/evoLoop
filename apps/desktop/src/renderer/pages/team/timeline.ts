@@ -16,7 +16,8 @@ import { nobodyTries } from "./handed";
 /** `now`: goes on. `yours`: for the person. `bad`: it went wrong, or back. `late`: that is where it lies, and too long. */
 export type Look = "done" | "now" | "quiet" | "yours" | "bad" | "late";
 export interface Mark { key: string; /** Null: as it is now. */ at: string | null; text: string; look: Look }
-export interface Said { key: string; by: string | null; at: string; words: string }
+/** `signed`: who that is, is told by what they sign with alone. */
+export interface Said { key: string; by: string | null; at: string; words: string; signed?: true }
 
 export interface Known {
   detail: TaskDetail;
@@ -253,7 +254,7 @@ function meanwhile({ detail, handoffs, began, item, late, day, members, awaited,
 
 /** As it is now, where nothing above says it. */
 function standing({ item, late, words, day }: Known, going: boolean): Mark | null {
-  if (!item || item.stop) return null;
+  if (!item || item.stop && !item.yours) return null;
   const as = (text: string, look: Look): Mark => ({ key: "now", at: null, text, look });
   if (item.yours) return as("在“今天”等你", "yours");
   // That somebody is at it a Run or the goal map tells; what only the Turns of the day tell, and those not read again, is not said.
@@ -270,14 +271,15 @@ export function marksOf(known: Known): Mark[] {
   return [...[...kept, ...last(marks, room - kept.length), ...end?.at ? [end] : []].sort(inOrder), ...end && !end.at ? [end] : []];
 }
 
-/** What they said when they handed it on, the oldest first. */
-export function saidOf(detail: TaskDetail, handoffs: readonly Handoff[], began: string): Said[] {
+/** What they said when they handed it on, the oldest first. `wrote`: what was written of how it is seen to, where the lines above have only the first sentence of it. */
+export function saidOf(detail: TaskDetail, handoffs: readonly Handoff[], began: string, wrote: Pick<Said, "by" | "at" | "words"> | null = null): Said[] {
   return last([
     // Handed back by hand, that step has the words, and when they were said.
     ...(detail.deliveries ?? []).filter(item => !byHand(handoffs, item.id)).map(item => ({ key: item.id, by: authorOf(item), at: item.createdAt, words: item.technicalEvidence })),
     ...(detail.observations ?? []).map(item => ({ key: item.id, by: item.observer, at: item.createdAt, words: wordsOf(item) })),
     ...handoffs.filter(step => step.note !== pressed).map(step => ({ key: `handoff ${step.version}`, by: step.actorId, at: step.at, words: step.note })),
     ...(detail.completion?.liveUse?.records ?? []).map(item => ({ key: item.id, by: item.actorId, at: item.createdAt, words: item.seen })),
+    ...wrote ? [{ key: "follow-up", ...wrote, signed: true as const }] : [],
   ].filter(item => item.words.trim() && time(item.at) >= time(began)).sort(inOrder), most);
 }
 

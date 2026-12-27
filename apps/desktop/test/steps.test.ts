@@ -6,6 +6,7 @@ import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember } from "../src/shared/team";
 import { atNow, flowOf, rowOf, tasksIn, LEAD, longWait, standsAt, type Item, type Known, type Stopped } from "../src/shared/steps";
 import { withPast } from "../src/shared/team-day";
+import { stopWords } from "../src/shared/waiting";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
 import { colourOf, placeOf } from "../src/renderer/pages/goals/look";
@@ -225,6 +226,15 @@ test("found good though its check had failed: to be handed over anew by who made
     const [item] = flowOf([task("a", row(phase, { since: ago(60), delivery: unsound }))], [], { ...known, map }, now).long;
     assert.deepEqual([item?.step, item?.waits, item?.by, item?.back, waitWords(item!, it, () => undefined, true)], ["做", "again", "s-dev", false, "检查没过，等重交"], phase);
   }
+});
+
+test("sent back, standing still, and asked of the person: it is theirs, for nobody else can move it on; answered, it is to be made again", () => {
+  const stop: Stopped = { id: "x", memberId: "seat-dev", since: ago(30), cause: "failed", taskId: "a" }, back = row("rework", { since: ago(60), sentBack: true, delivery: sentBack });
+  const seen = (more: Partial<Known>, at = back) => { const { long, back } = flowOf([task("a", at)], [stop], { ...known, ...more }, now), item = long[0]!; return [item.yours, item.asked, item.since, !!item.stop, back, waitWords(item, it, () => undefined, true)]; };
+  const carded = new Set(["a"]), yours = new Map([place("a", { place: "waiting_you", since: ago(20) })]);
+  assert.deepEqual([seen({ carded }), seen({ map: yours })], [[true, true, ago(30), true, 1, "等你定"], [true, undefined, ago(30), true, 1, "等你定"]], "since it stopped, as every stop is counted");
+  assert.deepEqual(seen({}), [false, undefined, ago(30), true, 1, "返工"]);
+  assert.deepEqual(seen({ carded }, row("running", { since: ago(60) })), [false, undefined, ago(30), true, 0, stopWords("failed")], "not sent back: that it stands still is what is said of it");
 });
 
 test("given to a person after it was taken back from a Session: the person has it, and nobody is asked anything", () => {

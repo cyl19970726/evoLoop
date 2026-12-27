@@ -23,7 +23,6 @@ import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
 import { useLeadKnows } from "./useLeadKnows";
-import { useSigners } from "./useSigners";
 import { asked as shownAtFirst, useFlow } from "./useFlow";
 import { useOfToday } from "./useOfToday";
 
@@ -76,7 +75,7 @@ const Cell = ({ first, children }: { first: boolean; children: ReactNode }) => <
 
 /** How long, against the half hour in which it is to be taken up. */
 function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
-  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, late = long && !item.stop, ink = item.stop && !item.again ? "bg-destructive" : !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
+  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, late = long && !item.stop, ink = item.yours && (long || item.stop) ? "bg-warning" : long || item.stop && !item.again ? "bg-destructive" : "bg-running";
   return (
     // The pointer goes through it to the line, which it would lie on top of; the mark keeps its words.
     <span aria-hidden="true" className="pointer-events-none relative block h-[22px]">
@@ -108,7 +107,7 @@ function Line({ item, title, from, to, still, words, long, worst, now, seen, ope
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>
       <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop && onStop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
-        {onStop && !seen ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
+        {onStop && !seen && !item.yours ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
           : item.yours ? <button type="button" onClick={onToday} className="relative flex items-center gap-1 rounded-sm text-warning hover:underline">在“今天”等你<ChevronRight size={14} aria-hidden="true" /></button>
           : seen && <span className="block truncate text-text-secondary" title={seen}>{seen}</span>}
       </span>
@@ -136,9 +135,9 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   useEffect(() => everyMinute(setClock), []);
-  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo } = useFlow(clock);
+  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo, signs, nameOf } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const leadKnows = useLeadKnows(stops, lead), { signs, nameOf } = useSigners(members);
+  const leadKnows = useLeadKnows(stops, lead);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
