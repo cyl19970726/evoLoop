@@ -80,6 +80,12 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
   /** `ownSessionsOfOthers`: of these Sessions, those somebody opened for themselves and this reader is not that person. */
   find: FindAccess & { ownSessionsOfOthers(projectId: string, sessionIds: string[], actorId: string): Promise<readonly string[]> } = { ...NOBODY_FINDS, ownSessionsOfOthers: async () => [] }): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
+  /** Who reads what was said in a group: whoever may write there. Of all groups at once: a project manager. */
+  const readsWords = async (who: Principal, projectId: string, groupId: string | undefined): Promise<void> => {
+    const group = groupId ? await new PgGroupTakeovers(pool, projectId).groupSession(groupId) : null;
+    if (!mayWriteForGroup(who, projectId, group?.sessionActorId ?? null))
+      throw new DomainError("FORBIDDEN", groupId ? "Only this group's assistant or a project manager reads what was said in it" : "Only a project manager reads what was said in every group: name one with groupId (--group)");
+  };
   app.get("/api/projects/:projectId/group-harness/problem-cards", async request => {
     const p = project(request.params);
     await groupHarnessReader(service, request.principal, p.projectId);
@@ -98,9 +104,11 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
 
   app.get("/api/projects/:projectId/group-harness/takeovers", async request => {
     const p = project(request.params);
-    await groupHarnessReader(service, request.principal, p.projectId);
+    const who = await groupHarnessReader(service, request.principal, p.projectId);
     const q = z.strictObject({ groupId: uuid.optional(), sessionId: uuid.optional(), state: z.enum(["open", "answered"]).optional(), since: z.iso.datetime({ offset: true }).optional(),
       limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(request.query);
+    // An excerpt of what was said is in each.
+    await readsWords(who, p.projectId, q.groupId);
     return { items: await new PgGroupTakeovers(pool, p.projectId).takeovers(q) };
   });
   app.post("/api/projects/:projectId/group-harness/takeovers/:takeoverId/answer", async request => {
@@ -244,9 +252,10 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
   });
   app.get("/api/projects/:projectId/group-harness/outbound", async request => {
     const p = project(request.params);
-    await groupHarnessReader(service, request.principal, p.projectId);
+    const who = await groupHarnessReader(service, request.principal, p.projectId);
     const q = z.strictObject({ groupId: uuid.optional(), verdict: z.enum(["pass", "blocked", "would_block"]).optional(), since: z.iso.datetime({ offset: true }).optional(),
       limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(request.query);
+    await readsWords(who, p.projectId, q.groupId);
     return { items: await new PgGroupOutbound(pool, p.projectId).list(q) };
   });
 
