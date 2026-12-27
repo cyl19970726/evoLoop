@@ -12,7 +12,8 @@ import { broken, Legend, ReachMap, type Node } from "./Reach";
 
 const what: Record<Rule["key"], readonly string[]> = { work: ["派活、交活"], stuck: ["卡住了"], again: ["又没过，换做法"], raised: ["组里定不了的"], used: ["真用过了"], above: ["组长修不了的：排队停了、会话起不来、没人能试"],
   yours: ["新开销、付款代码", "新页面", "退不回去的", "新的组和岗位", "第一次对外发", "改规矩、放宽检查"] };
-const rights = [["assign", "派给谁、先做哪件"], ["rework", "退回重做，换个人做"], ["close", "试过的，关掉"]] as const;
+/** As the service parts them: to give it to somebody else is to give it out, not to send it back. */
+const rights = [["assign", "派给谁、换谁做、先做哪件"], ["rework", "退回重做"], ["close", "试过的，关掉"]] as const;
 const Title = ({ children, more }: { children: ReactNode; more?: ReactNode }) => <div className="flex min-h-8 flex-wrap items-center gap-x-4"><h2 className="text-[15px] font-semibold">{children}</h2>{more && <span className="ml-auto">{more}</span>}</div>;
 
 function When({ at, who }: { at: string | null; who: string }) {

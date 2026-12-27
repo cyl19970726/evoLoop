@@ -10,7 +10,7 @@ import { heardToday, leftOutWords, seatsOf, squadOf } from "../../../shared/hear
 import { betweenSquads, halfway, loadOf, organised, squadsAt, type Between, type Load, type Named, type SquadShown } from "../../../shared/squads";
 import type { Item } from "../../../shared/steps";
 import { sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
-import { useLink, useResource, useZone } from "../../data/hooks";
+import { useLink, useListIf, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { memberNow } from "../../shell/state";
 import { counted } from "../goals/look";
@@ -65,6 +65,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   onPerson: (memberId: string | null) => void; onSquad: (name: string | null) => void; onOpenAgent: (memberId: string) => void; /** To one Task on 协作. */ onWork: (taskId: string) => void; onToday: () => void }) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped", [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
+  const owned = useListIf("ownSessions", useResource("ownOptions").data?.allowed === true).data, mine = owned && new Set(owned.map(item => item.sessionId));
   const fileRead = useResource("teamFile"), { read: dayRead, day: today } = useOfToday("teamDay", clock), meRead = useResource("me"), me = meRead.data, askedRead = useResource("decisions"), decisions = askedRead.data, own = useResource("team"), forYou = useForYou();
   const { workRead, work, team, stops, settled, missing, flow, now, byOf, members: ever } = useFlow(clock), workOld = useTrust(workRead) === "old", { own: held } = useStops();
   const members = team?.members, one = members?.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
@@ -84,8 +85,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   if (!members || !file) return <>{head}<div className="flex flex-none px-7 pt-4"><Parts at="squads" onGo={onPart} /></div><NothingYet read={members ? fileRead : own} thing="团队" /></>;
 
   const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), /* Also by a Session one had before, which a Task goes on naming. */ at = squadsAt(ever, file), waiting = sessionsWaitingForYou(decisions);
-  // Counted only when the day was read to its end: a part of it would look like all.
-  const heard = squads.length && day?.whole && zone && me ? heardToday({ day, members, file, decisions: null, me: me.actorId ?? "", since: midnightOf(clock, zone).toISOString() }) : null;
+  // Counted only when the day was read to its end: a part of it would look like all. Of one squad what came to the person counts as well, and what of that is in no count is said; of all of them it is told on 今天.
+  const heard = squads.length && day?.whole && zone && me ? heardToday({ day, members, file, decisions: here ? decisions : null, me: me.actorId ?? "", since: midnightOf(clock, zone).toISOString(), mine }) : null;
   const leftOut = heard && leftOutWords(heard), { pairs, up } = betweenSquads(heard?.all ?? [], of, lead?.id ?? null), known = !!work && settled && !missing, seated = (items: readonly Item[]) => items.map(item => ({ ...item, by: byOf(item.taskId, item) }));
   const loads = known ? loadOf(seated([...flow.long, ...flow.fine]), at) : null, stuck = known ? halfway(seated(flow.long), at) : [], titles = new Map(squads.map(({ name, title }) => [name, title])), title = (name: string) => titles.get(name) ?? name;
   const memberOf = (id: string | null) => members.find(member => member.id === id), nowOf = (member: TeamMember) => memberNow(member, waiting, held, offline);
@@ -131,8 +132,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
     const stop = seat && stops.find(each => each.member.id === seat.id), { asks, stuck: maybe, word } = seat ? nowOf(seat) : { asks: false, stuck: false, word: null };
     return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span className="text-destructive">停住了</span> : asks || maybe ? <span className="text-warning">{asks ? "在等你" : word}</span> : word };
   };
-  // Here what came to the person counts as well; of all of them it is told on 今天.
-  const spoke = here && heard ? heardToday({ day: day!, members, file, decisions, me: me!.actorId ?? "", since: midnightOf(clock, zone!).toISOString() }).rows.find(each => each.id === `squad:${here.name}`) ?? null : null;
+  const spoke = here && heard?.rows.find(each => each.id === `squad:${here.name}`) || null;
   const rows = squads.length && width ? inRows(squads, width) : [], longest = stuck[0], since = longest?.item.since ? Math.max(0, now - Date.parse(longest.item.since)) : null;
   const way = (from: SquadShown, to: SquadShown) => pairs.find(pair => pair.from === from.name && pair.to === to.name), gapsOf = (row: readonly SquadShown[]) => row.slice(1).map((next, n) => way(row[n]!, next) || way(next, row[n]!) ? wide : narrow);
   const above = squads.length ? top : top.filter(id => id === lead?.id), rest = squads.length ? [] : top.filter(id => id !== lead?.id), called = (id: string): Named => ({ id, name: memberOf(id)!.name });

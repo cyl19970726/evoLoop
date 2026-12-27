@@ -33,9 +33,13 @@ test("the desktop pages: one squad", { skip, timeout: 180_000 }, async t => {
     assert.match(await region(page, "谁能找谁").locator("p").textContent(), /^开发甲跟开发乙、独立体验、C 群助手随时能互相说；开发乙、独立体验、C 群助手在同一件任务里能互相说$/);
     assert.deepEqual(await each(region(page, "什么事，到谁那里").getByRole("row")), ["什么事 组长 统筹 你", "派活、交活 马上 4 小时没管", "卡住了 马上 1 小时没管", "又没过，换做法 马上 4 小时没管", "组里定不了的 马上 马上", "真用过了 马上", "组长修不了的：排队停了、会话起不来、没人能试 马上", "新开销、付款代码 新页面 退不回去的 新的组和岗位 第一次对外发 改规矩、放宽检查 马上 马上"]);
     assert.deepEqual(await each(region(page, "今天的消息停在哪").getByRole("listitem")), ["组里 18 条", "组外 12 条", "到统筹 4 条", "到你 1 条"]);
-    assert.deepEqual(await region(page, "组长自己能定").getByRole("listitem").evaluateAll((all: Element[]) => all.map(one => `${one.querySelector("svg")!.getAttribute("aria-label")} ${one.textContent}`)), ["能 派给谁、先做哪件", "能 退回重做，换个人做", "能 试过的，关掉", "不能 加人、花钱、放宽检查"]);
+    assert.deepEqual(await region(page, "组长自己能定").getByRole("listitem").evaluateAll((all: Element[]) => all.map(one => `${one.querySelector("svg")!.getAttribute("aria-label")} ${one.textContent}`)), ["能 派给谁、换谁做、先做哪件", "能 退回重做", "能 试过的，关掉", "不能 加人、花钱、放宽检查"]);
+    // Sent back it is one thing, given to somebody else another: a leader may have only one of the two.
+    const filed = itsSquads(four).resources["resource:teamFile"] as { data: { squads: object[] } }, decides = (...rights: string[]) => push(page, "resource:teamFile", { ...filed, data: { ...filed.data, squads: filed.data.squads.map((one, n) => n ? one : { ...one, decides: rights }) } });
+    const may = () => region(page, "组长自己能定").getByRole("img", { name: "能", exact: true }).locator("..").allTextContents(); await decides("rework"); await page.waitForTimeout(100); assert.deepEqual(await may(), ["退回重做"]); await decides("assign"); await page.waitForTimeout(100); assert.deepEqual(await may(), ["派给谁、换谁做、先做哪件"]);
     for (const width of [1440, 1100, 900, 700]) { await page.setViewportSize({ width, height: 1000 }); assert.equal(await runsOver(page), false, `nothing runs over at ${width}`); }
-    // With no room for lines it is there in words; what of today is in no count is said here too.
+    // With no room for lines it is there in words, all of them; what of today is in no count is said here too.
+    assert.deepEqual(await region(page, "谁能找谁").locator("li span[title]").evaluateAll((all: Element[]) => all.filter(one => /随时|任务里/.test(one.getAttribute("title")!)).map(one => one.scrollWidth - one.clientWidth)), [0, 0]);
     assert.match(await words(region(page, "谁能找谁")), /在同一件任务里能互相说/); await page.getByText(/^今天说的话里没算进来的：/).waitFor({ timeout: 1_000 });
     await page.getByRole("navigation", { name: "在哪" }).getByRole("button", { name: "组织" }).click(); await region(page, "接待组").waitFor({ timeout: 3_000 }); assert.equal(await page.evaluate(() => document.activeElement?.textContent), "开发组", "the keyboard is at its name");
   });
@@ -45,6 +49,15 @@ test("the desktop pages: one squad", { skip, timeout: 180_000 }, async t => {
     const box = page.getByRole("textbox", { name: "想让开发组怎么改" }); await box.waitFor({ timeout: 3_000 }); assert.equal(typeof asked === "undefined" || !!asked, true);
     await region(page, "谁能找谁").getByRole("button", { name: /^独立体验/ }).click(); const beside = page.getByRole("complementary").getByRole("heading", { name: "独立体验" }); await beside.waitFor({ timeout: 5_000 }); assert.equal(await runsOver(page), false);
     await page.keyboard.press("Escape"); await beside.waitFor({ state: "detached", timeout: 3_000 }); await page.getByRole("heading", { name: "开发组", level: 1 }).waitFor({ timeout: 1_000 });
+  });
+
+  await t.test("what came to the person and is in no count is said to be so: asked by one of two that sign alike; one's own Session is none of it", async t => {
+    const day = itsSquads(four), file = day.resources["resource:teamFile"] as { data: { members: Array<{ name: string }> } }, asks = day.resources["resource:decisions"] as { data: { items: object[] } };
+    const alike = { ...file, data: { ...file.data, members: file.data.members.map(one => one.name === "独立体验" ? { ...one, actorId: "as-6" } : one) } }, own = "00000000-0000-4000-8000-000000000990";
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:teamFile": alike, "resource:ownOptions": { ...file, data: { allowed: true, reason: null, repositories: [], models: [], terminal: false } }, "resource:ownSessions": { ...file, data: [{ projectId: own, id: own, seatId: own, sessionId: own, sessionKey: `owned:${own}`, title: "看一眼账", mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null, firstMessage: null, activity: "idle", waitingYou: false, changes: null, pullRequest: null, createdAt: at("9:00"), lastAt: at("9:00"), version: 1 }] } } }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquad(page, "开发组");
+    const out = page.getByText(/^今天说的话里没算进来的：/), counts = async () => { const said: string = await out.innerText(); return [/(\d+) 条，发的或收的/, /(\d+) 条，几个人共用/].map(one => Number(one.exec(said)?.[1] ?? 0)); }; await out.waitFor({ timeout: 3_000 }); const [outside, shared] = await counts();
+    const question = { kind: "task_question", id: "00000000-0000-4000-8000-000000000991", title: "字段叫什么", proposedBy: "as-6", at: at("14:00"), taskId: "00000000-0000-4000-8000-000000000992" }, mine = { kind: "session_question", id: "00000000-0000-4000-8000-000000000993", title: "用哪个库", proposedBy: "as-service", sessionId: own, questions: [{}], at: at("14:01") };
+    await push(page, "resource:decisions", { ...asks, data: { ...asks.data, items: [...asks.data.items, question], sessionQuestions: [mine] } }); await out.filter({ hasText: `${shared! + 1} 条，几个人共用` }).waitFor({ timeout: 3_000 }); assert.deepEqual(await counts(), [outside, shared! + 1]);
   });
 
   await t.test("while notices do not travel in packets its leader hears of nothing: that is said, and no table of what does not happen", async t => {
