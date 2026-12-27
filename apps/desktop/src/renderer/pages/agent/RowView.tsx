@@ -339,7 +339,7 @@ const times = (tried: Step[]): Map<string, number> => tried.reduce((seen, step) 
 }, new Map<string, number>());
 
 function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tried: Step[]; last: Step | null; latest: boolean; hold: Hold | null }) {
-  const { say, sessionId, byYou, boxed } = useChatActions();
+  const { say, sessionId, byYou, boxed, lineAbove } = useChatActions();
   const [sent, setSent] = useState(false);
   const ask = (words: string) => { if (sent) return; setSent(true); say(words); };
   const action = "flex h-[30px] items-center rounded-md px-3 text-label font-semibold transition-colors duration-150";
@@ -361,7 +361,7 @@ function Failure({ turn, tried, last, latest, hold }: { turn: WorkspaceTurn; tri
       </ul>}
       {/* What happens now is said for the stop that still holds; an older one is history. */}
       {/* After their own stop the line above the box says it: not twice. */}
-      {latest && hold?.state !== "released" && !(own && boxed && !failure) && <p>{!hold || own ? why.next : hold.why ? hold.why : hold.state !== "ready" && hold.state !== "provider" && hold.state !== "stuck" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
+      {latest && hold?.state !== "released" && !(own && lineAbove === "words" && !failure) && <p>{!hold || own || hold.state === "unread" ? why.next : hold.why ? hold.why : hold.state !== "ready" && hold.state !== "provider" && hold.state !== "stuck" ? "它停住了。" : why.retry ? "它停住了，要你点“让它接着做”。" : `${why.next}处理好以后再让它接着做。`}</p>}
       {/* The Turn is over; what it started need not be. */}
       {latest && turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {/* Where the box is, the button is there: not twice. */}

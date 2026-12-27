@@ -30,7 +30,7 @@ import { changedIn } from "./files";
 import { saidGoOn } from "./goOn";
 import { lastStop, stoppedWork, waitingWords } from "./stoppedWork";
 import { useTrust } from "../trust";
-import { useHold } from "./Release";
+import { lineShown, useHold } from "./Release";
 import { useElsewhere } from "./elsewhere";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
 import { Bubble, RowView } from "./RowView";
@@ -155,12 +155,13 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
   const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
-  const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop, !!view && view.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
+  const halted = stoppedWork(rows, stop, !!view && view.older !== "end");
+  const hold = useHold(target, sessionId, view?.session === "blocked", halted, waitingWords(rows, view?.outgoing ?? []), !!halted && byYou.has(halted.turnId));
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} /></div>
     : <RowView row={row} latestFailure={row.id === latestFailure} hold={row.id === latestFailure ? hold : null} />;
 
   const actions = useMemo<ChatActions>(() => ({
-    spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, ownStop: hold?.state === "words", halting: stopping.phase !== "ready",
+    spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, lineAbove: !footer && maySpeak && lineShown(hold) ? hold.state : null, ownStop: hold?.state === "words", halting: stopping.phase !== "ready",
     toggle: id => {
       const open = new Set(kept(name).open);
       // What a closed step held is let go: it is read again if it is opened again.
