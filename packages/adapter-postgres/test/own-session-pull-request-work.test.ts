@@ -21,7 +21,7 @@ import { readGoalMap } from "../../../apps/coordinator/src/goal-map/routes.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
 import type { PullRequestDetails } from "../../../apps/coordinator/src/own-sessions/git.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
-import { PullRequestWork, pullRequestTaskId, type PullRequestWorkDeps } from "../../../apps/coordinator/src/own-sessions/work.ts";
+import { PullRequestWork, type PullRequestWorkDeps } from "../../../apps/coordinator/src/own-sessions/work.ts";
 import { taskMethodSource } from "../../../apps/coordinator/src/task-methods/index.ts";
 import { postAttentionMessage } from "../../../apps/coordinator/src/session-attention/pump.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";

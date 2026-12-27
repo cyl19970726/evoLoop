@@ -194,3 +194,25 @@ test("a real failure or unknown terminal still changes its own Run after submiss
     assert.equal(value.timing.latestEffectiveProgress?.kind, "run_terminal");
   }
 });
+
+test("a merged pull request with nothing handed in that holds is for the lead since then, or since the Task came back to the lead", () => {
+  const nobody = { assignment_state: null, assignment_target_id: null, latest_run_id: null, latest_run_state: null, delivery_id: null, own_merged: { at: at(10) } }, begun = event("task", "rev-1", 0, { state: "in_progress" });
+  const of = (events: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}) => { const { ownSessionLeft, nextAction } = leaderWorkTaskFromRow(row([begun, ...events], { ...nobody, ...extra }) as never, at(100)); return [ownSessionLeft?.at ?? ownSessionLeft, nextAction]; };
+  const wrote = (follow_up_action: string, minute: number, of = "rev-3") => ({ follow_up_action, follow_up_updated_at: at(minute), follow_up_task_revision_id: of }), says = "PR 已经合了，任务还没交付好，等统筹收";
+  assert.deepEqual(of([]), [at(10), says]);
+  // Handed in and to be tried, or somebody else has it, taken yet or not, or it is in a line: it is not for the lead.
+  const other = { assignment_task_revision_id: "rev-3", assignment_target_id: "session" };
+  for (const extra of [{ delivery_id: "delivery-3", delivery_run_id: null }, { ...other, assignment_state: "assigned" }, { ...other, assignment_state: "accepted" }, { line_session_id: "session", line_state: "queued" }]) {
+    const [left, next] = of([], extra); assert.equal(left, null, JSON.stringify(extra)); assert.doesNotMatch(next as string, /等统筹收/);
+  }
+  // Given to somebody and given back, or closed and begun again, it has waited since that, and not since it was merged.
+  const given = event("assignment", "a:v1", 20, { state: "assigned", targetId: "session" }), back = event("assignment", "a:v2", 60, { state: "released", targetId: "session" });
+  assert.deepEqual(of([given, back], { assignment_state: "released", ...wrote("我来收", 15) }), [at(60), says], "what was written before is of the time before");
+  assert.equal(of([event("delivery", "d", 20, { state: "passed" }), event("closure", "c", 30), event("task", "rev-2", 70, { state: "todo" }), event("task", "rev-3", 80, { state: "in_progress" })])[0], at(80));
+  // What the lead wrote since is said after it, its first sentence and no more; the service's own words are not said twice.
+  assert.equal(of([], wrote("我来收。先看一眼", 15))[1], `${says}；跟进里写的：我来收`);
+  assert.equal(of([], wrote("长".repeat(500), 15))[1], `${says}；跟进里写的：${"长".repeat(120)}`);
+  for (const words of ["PR 已经合了，任务还没交付好，等组长收。", "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。"]) assert.equal(of([], wrote(words, 15))[1], says, words);
+  // Not known since when: nor is it guessed, and what stands there is said whatever revision it was written on.
+  assert.deepEqual(of([], { own_merged: { at: null }, ...wrote("先放一放", 5, "rev-1") }), [{ why: "merged", at: null }, `${says}；跟进里写的：先放一放`]);
+});

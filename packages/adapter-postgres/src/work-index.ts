@@ -457,21 +457,23 @@ export async function readMerged(db: Database, projectId: string, rows: readonly
   return schema.ownSessions ? mergedPullRequestTasks(db, projectId, rows.filter(row => row.state === "in_progress").map(row => row.task_id as string)) : new Map();
 }
 export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => !wasMerged(row, phase) && ownSessionSays(row, phase) === ownSessionIsDoingIt;
+/** Somebody else has it since, or it is in the line of a Session: it is not for the lead. */
+const givenSince = (row: QueryResultRow): boolean => ["assigned", "accepted"].includes(row.assignment_state) || !!row.line_session_id;
 /** An own Session had it, and the lead is to say what becomes of it: its pull request was merged, or the service wrote that it cannot go on. */
 function ownSessionLeft(row: QueryResultRow, phase: LeaderWorkPhase): NonNullable<LeaderWorkTask["ownSessionLeft"]> | null {
   const merged = wasMerged(row, phase);
-  return merged ? { why: "merged", at: merged.at } : ownSessionSays(row, phase) === ownSessionIsStuck ? { why: "stuck", at: iso(row.follow_up_updated_at) } : null;
+  return givenSince(row) ? null : merged ? { why: "merged", at: merged.at } : ownSessionSays(row, phase) === ownSessionIsStuck ? { why: "stuck", at: iso(row.follow_up_updated_at) } : null;
 }
-/** What somebody else wrote of it once it was merged: the first sentence. Where it is not known when that was, only what is written on this revision is taken for it. */
+/** What somebody else wrote of it since it is for the lead: the first sentence. Where it is not known since when, whatever stands there. */
 function writtenSince(row: QueryResultRow, at: string | null): string {
   const words = String(row.follow_up_action ?? "").trim(), ours = [ownSessionIsDoingIt, ownSessionIsStuck, ...ownSessionMergedWords].includes(ownSessionSaid(words));
-  if (!words || ours || (at ? Date.parse(iso(row.follow_up_updated_at)) < Date.parse(at) : row.follow_up_task_revision_id !== row.current_revision_id)) return "";
-  return `；跟进里写的：${words.split(/\r?\n/, 1)[0]!.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "")}`;
+  if (!words || ours || at && Date.parse(iso(row.follow_up_updated_at)) < Date.parse(at)) return "";
+  return `；跟进里写的：${words.split(/\r?\n/, 1)[0]!.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "").slice(0, 120)}`;
 }
 /** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck or the pull request was merged. Null: it is not for them to say, as once it was given to somebody else. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
-  const merged = wasMerged(row, phase), given = ["assigned", "accepted"].includes(row.assignment_state) || !!row.line_session_id;
-  if (merged) return given ? null : `PR 已经合了，任务还没交付好，等统筹收${writtenSince(row, merged.at)}`;
+  const merged = wasMerged(row, phase);
+  if (merged) return givenSince(row) ? null : `PR 已经合了，任务还没交付好，等统筹收${writtenSince(row, merged.at)}`;
   if (ownSessionSays(row, phase) === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给统筹：等统筹定换什么做法，或者取消";
   if (!ownSessionHasIt(row, phase)) return null;
   return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
@@ -1063,9 +1065,12 @@ function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReade
   return { kind: purpose === "opinion" ? "missing-question" : "purpose-unspecified", consumer, requirement: row.task_acceptance };
 }
 
-export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): LeaderWorkTask {
-  const phase = taskPhase(row);
-  const timing = taskTiming(row, observedAt);
+export function leaderWorkTaskFromRow(read: QueryResultRow, observedAt: string): LeaderWorkTask {
+  const phase = taskPhase(read);
+  const timing = taskTiming(read, observedAt);
+  // Merged long ago, given to somebody and given back, or closed and begun again: it is for the lead since then, not all the while.
+  const began = timing.current.startedAt, merged = read.own_merged?.at as string | null | undefined;
+  const row = merged && began && Date.parse(began) > Date.parse(merged) ? { ...read, own_merged: { at: began } } : read;
   const reader = taskReaderState(row, phase);
   const personal = ["assigned", "accepted"].includes(row.personal_state);
   const review = row.personal_review;

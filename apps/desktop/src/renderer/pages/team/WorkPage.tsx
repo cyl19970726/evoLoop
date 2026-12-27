@@ -174,8 +174,8 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
     const read = follows.get(item.taskId);
     if (!read?.data) return item.stop ? null : "没读";
     const seen = seenTo(read.data.followUp, item.since);
-    // Left to the lead, the service's own note is of just that, which the line says already.
-    if (seen?.noted && item.waits === "lead") return null;
+    // The service's own note is of what the own Session came to: where it is left to the lead the line says so already, and where somebody else has it since it does not hold.
+    if (seen?.noted) return null;
     return seen?.again && zone ? againWords(seen.again, zone, now, read.freshness === "current") : item.stop ? null : seen?.what ?? null;
   };
   const line = (item: Item) => {
