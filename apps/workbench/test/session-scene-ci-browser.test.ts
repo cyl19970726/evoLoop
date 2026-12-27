@@ -134,6 +134,8 @@ test("the small box: what did not go through has a red cross; where nothing can 
   await page.keyboard.press("Enter");
   await words.focus();
   await page.getByRole("tooltip").waitFor({ state: "detached" });
+  // The pointer has rested on 发送 since it pressed it: it comes back from elsewhere.
+  await page.mouse.move(0, 0);
   await send.hover();
   await page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }).waitFor();
   assert.equal((await calls(page, "say")).length, 1);
