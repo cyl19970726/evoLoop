@@ -17,7 +17,7 @@ export const NO_GAP_MS = 6 * MINUTE;
 /** With `sources`: by entry that cannot be read, what it is read from. It names files: compared, and never told or written down as it is. `silent`: the timers were asked for them and said nothing. */
 export type OwnRoutines = OutsideRoutines & { sources: ReadonlyMap<string, string>; silent: ReadonlySet<string>;
   /** Whether this time, which a bell called and the list did not have, is settled: it is on the list now, or was certainly not called for a day. */ settled: (key: string) => boolean; /** When the list was last written. */ listedAt: number };
-interface Look { list: OutsideRoutines["list"]; listedAt: number; wrong: number; entries: Entry[]; items: Map<string, OutsideRoutine>; /** By entry that cannot be read: what it is read from. Names files: never given to anybody. */ sources: Map<string, string>; silent: Set<string>; /** By bell: the times called in the last day that are not on the list, since that was last written. */ notListed: Map<string, string[]>; /** By bell. */ settled: Map<string, { listed: (key: string) => boolean; over: (key: string) => boolean }> }
+interface Look { list: OutsideRoutines["list"]; listedAt: number; wrong: number; entries: Entry[]; items: Map<string, OutsideRoutine>; /** By entry that cannot be read: what it is read from. Names files: never given to anybody. */ sources: Map<string, string>; silent: Set<string>; /** By bell: the times called in the last day that are not on the list, since that was last written. */ notListed: Map<string, string[]>; /** By bell. */ settled: Map<string, { listed: (key: string) => boolean; stray: (key: string) => boolean; /** All that it called in the last day is known. */ certain: boolean }> }
 const nothing = (list: OutsideRoutines["list"]): Look => ({ list, listedAt: 0, wrong: 0, entries: [], items: new Map(), sources: new Map(), silent: new Set(), notListed: new Map(), settled: new Map() });
 
 export class OutsideSchedules {
@@ -40,7 +40,7 @@ export class OutsideSchedules {
   /** What is written down and told for this project (watch.ts), and for no other. */
   async own(projectId: string): Promise<OwnRoutines> {
     const { entries, said } = await this.of(projectId, () => false), { sources, silent, settled, listedAt } = await this.look(), bells = [...new Set(entries.flatMap(entry => entry.read.bell ?? []))].flatMap(bell => settled.get(bell) ?? []);
-    return { ...said, silent, listedAt, settled: key => bells.some(bell => bell.listed(key)) || bells.every(bell => bell.over(key)), sources: new Map(said.items.flatMap(({ id }) => sources.has(id) ? [[id, sources.get(id)!] as const] : [])) };
+    return { ...said, silent, listedAt, settled: key => !bells.some(bell => bell.stray(key)) && (bells.some(bell => bell.listed(key)) || bells.every(bell => bell.certain)), sources: new Map(said.items.flatMap(({ id }) => sources.has(id) ? [[id, sources.get(id)!] as const] : [])) };
   }
 
   private async of(projectId: string, alsoSees: (entry: Entry) => boolean): Promise<{ entries: Entry[]; said: OutsideRoutines }> {
@@ -95,7 +95,7 @@ export class OutsideSchedules {
       .filter(([key, { at }]) => at !== null && at >= from && !list.keys.get(name)?.has(key)).map(([key]) => key.slice(0, 64))))].sort();
     const notListed = new Map([...books.keys()].map(name => [name, strays(name, Math.max(dayAgo, listedAt))] as const)), settled = new Map([...books].map(([name, book]) => {
       const known = new Set([...list.keys.get(name) ?? []].map(key => key.slice(0, 64))), called = new Set(strays(name, dayAgo)), certain = !!book?.logRead && book.todayKnown && book.knownFrom !== null && book.knownFrom <= dayAgo;
-      return [name, { listed: (key: string) => known.has(key), over: (key: string) => certain && !called.has(key) }] as const;
+      return [name, { listed: (key: string) => known.has(key), stray: (key: string) => called.has(key), certain }] as const;
     }));
     return { list: "read", listedAt, wrong: list.wrong, entries: list.entries, items, sources, notListed, settled, silent: new Set(list.entries.flatMap(({ id, read }) => read.launchd && !answered.has(read.launchd) ? [id] : [])) };
   }

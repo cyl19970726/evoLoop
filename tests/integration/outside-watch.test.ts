@@ -240,6 +240,18 @@ test("a time that a bell called and the list does not have is settled when it is
   assert.deepEqual((await p.alerts()).filter(([kind]) => kind === "outside_list").map(([, subject, state]) => [subject, state]), [["times:todo:1030", "resolved"], ["times:patrol:0930", "resolved"]]);
 });
 
+test("two bells that call by the same name: what the list has for one is not there for the other, and that is told once", async t => {
+  const p = await place(t), service = p.start(), told = async (when: string) => (await service.look(when)).filter(({ kind }) => kind === "outside_list").map(({ event, facts }) => [event, facts.notListed]);
+  const bell = async (name: string, key: string) => ({ timeZone: "UTC", state: await p.put(`${name}.json`, JSON.stringify({ digests: {} }), at("20T00:00:00")),
+    log: await p.put(`${name}.log`, `${JSON.stringify({ at: iso("21T09:00:20"), event: "sent", key: `wake:2026-12-21:${key}` })}\n`, at("21T09:00:20")) });
+  const bells = { one: await bell("one", "patrol:09"), two: await bell("two", "patrol:09") }, by = (name: string, id: string) => ({ ...p.backup, id, title: id, when: { daily: "09:00", timeZone: "UTC" }, read: { bell: name, key: "patrol:09" } });
+  const other = { ...by("two", "other"), read: { bell: "two", key: "todo:1000" } };
+  await p.list([by("one", "first"), other], bells); assert.deepEqual(await told("21T09:31:00"), [["opened", ["patrol:09"]]]);
+  for (const minute of [32, 33, 34]) assert.deepEqual(await told(`21T09:${minute}:00`), []);
+  await p.list([by("one", "first"), { ...other, lateMinutes: 90 }], bells, at("21T09:34:30")); for (const minute of [35, 36]) assert.deepEqual(await told(`21T09:${minute}:00`), []);
+  await p.list([by("one", "first"), by("two", "second")], bells, at("21T09:36:30")); assert.deepEqual(await told("21T09:37:00"), [["resolved", ["patrol:09"]]]); assert.deepEqual(await told("21T09:38:00"), []);
+});
+
 test("the list itself: behind, unreadable, with a mistake, without the entry, gone", async t => {
   const p = await place(t); let service = p.start(); const wake = (day: string, key: string, time: string) => JSON.stringify({ at: iso(`${day}T${time}`), event: "sent", key: `wake:2026-12-${day}:${key}` });
   const bells = { notice: { timeZone: "UTC", state: await p.put("state.json", JSON.stringify({ digests: {} }), at("20T00:00:00")), log: await p.put("bell.log", `${wake("20", "todo:1000", "10:00:20")}\n`, at("20T10:00:20")) } };
