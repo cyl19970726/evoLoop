@@ -14,7 +14,7 @@ import { constants, copyFileSync, existsSync, linkSync, lstatSync, readFileSync,
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { INDEX, SIDE, safePath } from "../board/format.mjs";
-import { hash } from "./files.mjs";
+import { hash, within } from "./files.mjs";
 
 /** `was` and `now` by their hash, null where there was nothing or is to be nothing. `path` is "" where it cannot be told. `hand`: made for the person, by the page's save or by putting theirs back. `stamp`: size and time of what was moved aside. `state`: which of its files are there. `begun`: moved aside, and the change is not over. @typedef {{ dir: string, at: number, path: string, real: string, was: string | null, now: string | null, hand: boolean, stamp: string, state: string, begun: boolean }} Change */
 
@@ -77,8 +77,10 @@ export function half(one, stands) {
  * Runs under the lock. @param {string} root @param {string} path @param {string | Buffer | null} was @param {string | Buffer | { file: string } | null} next @param {boolean} [hand] for the person
  */
 export async function put(root, path, was, next, hand = false) {
-  const at = join(root, path), full = await realpath(at).catch(() => at);
-  if (was === null && next === null) return !existsSync(full);
+  // A link that is taken away, or leads to nothing: the link itself goes, never what it leads to.
+  const at = join(root, path), link = isLink(at) && (next === null || was === null && !existsSync(at)), full = link ? at : await realpath(at).catch(() => at);
+  if (!within(root, link ? dirname(full) : full)) throw Object.assign(new Error(`${path} leads out of the canvas`), { code: "PATH" });
+  if (was === null && next === null && !link) return !existsSync(full);
   const dir = join(root, SIDE, "aside", `${Date.now()}-${randomUUID().slice(0, 8)}`), { about, old, next: to } = parts(dir), given = next !== null && typeof next === "object" && "file" in next ? next.file : null;
   const say = (/** @type {string | Buffer | null} */ was, stamp = stampOf(full)) => JSON.stringify({ path, real: relative(root, full), hand, stamp, was: was === null ? null : hash(was), now: next === null ? null : hash(given ? readFileSync(given) : /** @type {string | Buffer} */ (next)) });
   if (next !== null) await mkdir(dirname(full), { recursive: true });
@@ -88,19 +90,19 @@ export async function put(root, path, was, next, hand = false) {
   try {
     await writeFile(about, say(was)); if (given) place(given, to); else await writeFile(to, /** @type {string | Buffer | null} */ (next) ?? "");
     // From here to the end of the change nothing is waited for: at its place there is no file meanwhile.
-    if (was !== null) {
+    if (was !== null || link) {
       try { renameSync(full, old); moved = true; } catch (error) {
         const { code } = /** @type {any} */ (error); if (code === "ENOENT") return false; if (code !== "EXDEV") throw error;
-        return writeOver(full, was, next === null ? null : readFileSync(to));
+        if (link) unlinkSync(full); else return writeOver(full, /** @type {string | Buffer} */ (was), next === null ? null : readFileSync(to));
       }
-      const had = readFileSync(old);
-      if (!isText(had, was)) {
+      const had = link && !isPlain(old) ? null : readFileSync(old);
+      if (had && (was === null || !isText(had, was))) {
         // Known from here on: only what is written into it later is news. `new` goes first: it never looks again as it did before anything was moved.
         const back = place(old, full); writeFileSync(about, say(had, stampOf(old)));
         unlinkSync(to); if (back === "same") unlinkSync(old); return false;
       }
     }
-    const over = next === null || !!place(to, full); unlinkSync(to);
+    const over = next === null || !!place(to, full); unlinkSync(to); if (isLink(old)) unlinkSync(old);
     return over;
   } catch (error) {
     // Whatever went wrong, it is not to be that nothing stands there. A new name takes no room on a full drive.

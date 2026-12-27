@@ -348,9 +348,10 @@ export class Folder {
   async kept(say, by, instead = {}, places = {}) {
     const now = await this.read(), all = await this.versions(), last = all.at(-1);
     if (now.broken) throw new CanvasError(`${now.trouble[0]}。先把它改对，再留版本`, "BROKEN");
-    for (const [path, text] of Object.entries(instead)) now.files[path] = { text, hash: hash(text) };
+    // The list is no board: as it was, it is the version's own list.
+    for (const [path, text] of Object.entries(instead)) if (path !== INDEX) now.files[path] = { text, hash: hash(text) }; else if (parsed(text, null)) now.index = readIndex(parsed(text, {}), Object.keys(now.files), one => previewSize(now.files[one].text)).index;
     // One whose file is gone has no place any more: it had one, in the list still, as it was remembered, or in the last version it was in.
-    const lost = Object.keys(instead).filter(path => !now.index.boards[path]), listed = lost.length ? parsed(await readText(join(this.root, INDEX)), {})?.boards : null;
+    const lost = Object.keys(instead).filter(path => path !== INDEX && !now.index.boards[path]), listed = lost.length ? parsed(await readText(join(this.root, INDEX)), {})?.boards : null;
     for (const path of lost) {
       const had = listed?.[path] ?? places[path] ?? all.findLast(one => one.index.boards[path])?.index.boards[path];
       now.index = readIndex({ ...now.index, boards: { ...now.index.boards, ...had ? { [path]: had } : {} } }, [...Object.keys(now.index.boards), path], one => previewSize(now.files[one].text)).index;

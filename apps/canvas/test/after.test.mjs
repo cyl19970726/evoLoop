@@ -213,3 +213,16 @@ test("what the agent writes away knowingly stands only once it has heard that it
   await folder.byHand(); await pause(20); const count = (await folder.versions()).length; await older(); assert.equal(await text(A), theirs, "now it is meant"); await older(); assert.equal(await text(A), theirs);
   const versions = await folder.versions(); assert.equal(versions.length, count + 1); assert.ok(readdirSync(at(".canvas/texts")).some(name => readFileSync(at(`.canvas/texts/${name}`), "utf8") === both), "it can be found again");
 });
+test("the list as the person had it is the version's own list: going back to that brings their places, and no board called like the list", async () => {
+  const one = await canvas(), { folder, at } = one, old = JSON.stringify(list()), stale = async () => { await writeFile(at(LIST), old); await folder.guard(); }, place = async () => { const { boards } = await one.index(); return [boards[A].x, boards[A].title]; };
+  await moves(folder); await folder.byHand(); await stale(); assert.deepEqual(await place(), [77, "我起的名"]); await folder.byHand(); await pause(20); await stale(); assert.deepEqual(await place(), [0, "甲"], "now it is meant");
+  const { n } = (await folder.versions()).at(-1); await folder.restore(n, [], "使用者"); assert.deepEqual(await place(), [77, "我起的名"]); const now = await folder.read(); assert.deepEqual(Object.keys(now.index.boards), [A, B]); assert.deepEqual(now.trouble, []);
+  // Put there under an older time, as `mv` of an earlier draft does: it came after it was heard, and counts.
+  const two = await canvas(); await two.save(mine, was); await two.folder.byHand(); const draft = join(two.dir, "draft.txt"), anew = async () => { await writeFile(draft, theirs); await utimes(draft, 1, 1); await rename(draft, two.at(A)); await two.folder.guard(); }; await anew(); assert.equal(await two.text(A), both); await two.folder.byHand(); await pause(20); await anew(); assert.equal(await two.text(A), theirs);
+});
+test("a board that is a link: taken away, the link goes and not what it leads to; one that leads to nothing can be written, and to outside nothing is", async () => {
+  { const { folder, at, text, dir } = await canvas(); await writeFile(at("真的.html"), was); await rm(at(A)); await symlink("真的.html", at(A)); await folder.remove([A], "智能体"); assert.equal(await text("真的.html"), was); assert.equal(fs.lstatSync(at(A), { throwIfNoEntry: false }), undefined); assert.equal(await folder.text(A), null);
+    await symlink(B, at(A)); await folder.remove([A], "智能体"); assert.equal(await text(B), was); assert.deepEqual(Object.keys((await folder.read()).files), [B, "真的.html"]); assert.deepEqual(readdirSync(join(dir, ".canvas"), { recursive: true, withFileTypes: true }).filter(item => item.isSymbolicLink()), []); }
+  { const { folder, at, text } = await canvas(); await rm(at(A)); await symlink("weg.html", at(A)); assert.equal((await folder.save({ files: [{ path: A, text: mine, base: null, from: null }] })).ok, true); assert.equal(await text(A), mine); assert.equal(existsSync(at("weg.html")), false); }
+  { const { dir, at } = await canvas(), away = join(await fresh(), "x.html"); await writeFile(away, was); await rm(at(A)); await symlink(away, at(A)); await assert.rejects(put(dir, A, was, mine), { code: "PATH" }); assert.equal(await readFile(away, "utf8"), was); }
+});
