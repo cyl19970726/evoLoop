@@ -71,7 +71,7 @@ export type Cover = { kind: "figure" | "table"; markdown: string } | { kind: "li
 
 const picture = /!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/;
 const divider = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-const coverRows = 3, coverLines = 3;
+const coverRows = 2, coverLines = 3;
 
 /** The lines outside fenced code and the settings block at the top, each with whether it is a heading. */
 function proseOf(body: string): Array<{ text: string; heading: boolean }> {
@@ -97,12 +97,22 @@ const asWords = (line: string): string => line
   .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|`)/g, "").replace(/(^|[\s(（])\*([^*\s][^*]*)\*/g, "$1$2")
   .replace(/^\s*(-{3,}|\*{3,}|_{3,})\s*$/, "").trim();
 
-/** The words of its first lines, headings left out unless there is nothing else. */
+/** A table begins where a row of cells has the dashes under it. */
+const tableFrom = (prose: ReadonlyArray<{ text: string }>, index: number): boolean => {
+  const next = prose[index + 1]?.text ?? "";
+  return prose[index]!.text.includes("|") && next.includes("|") && divider.test(next);
+};
+
+/** The words of its first lines, headings left out unless there is nothing else. A table's rows are not words; one that is all there is gives what its columns are called. */
 function plainLines(body: string): string[] {
-  const prose = proseOf(body).filter(line => !divider.test(line.text) || !line.text.includes("|"));
-  const take = (headings: boolean) => prose.filter(line => headings || !line.heading).map(line => asWords(line.text)).filter(Boolean).slice(0, coverLines);
-  const found = take(false);
-  return found.length ? found : take(true);
+  const prose = proseOf(body), outside: typeof prose = [], columns: string[] = [];
+  for (let index = 0; index < prose.length; index += 1) {
+    if (!tableFrom(prose, index)) { outside.push(prose[index]!); continue; }
+    columns.push(prose[index]!.text.split("|").map(asWords).filter(Boolean).join("，"));
+    for (index += 1; prose[index + 1]?.text.includes("|"); index += 1);
+  }
+  const take = (headings: boolean) => outside.filter(line => headings || !line.heading).map(line => asWords(line.text)).filter(Boolean).slice(0, coverLines);
+  return [take(false), take(true), columns.filter(Boolean).slice(0, coverLines)].find(lines => lines.length) ?? [];
 }
 
 export const firstWords = (body: string): string => plainLines(body)[0] ?? "";
@@ -120,9 +130,8 @@ export function coverOf(body: string): Cover {
     const text = prose[index]!.text;
     const figure = picture.exec(text);
     if (figure) return { kind: "figure", markdown: figure[0] };
-    const next = prose[index + 1]?.text ?? "";
-    if (text.includes("|") && next.includes("|") && divider.test(next)) {
-      const rows = [text, next];
+    if (tableFrom(prose, index)) {
+      const rows = [text, prose[index + 1]!.text];
       for (let row = index + 2; row < prose.length && rows.length < coverRows + 2 && prose[row]!.text.includes("|") && prose[row]!.text.trim(); row += 1) rows.push(prose[row]!.text);
       return { kind: "table", markdown: rows.join("\n") };
     }
