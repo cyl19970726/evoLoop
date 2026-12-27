@@ -36,9 +36,9 @@ export function zoomAt(/** @type {number} */ sx, /** @type {number} */ sy, /** @
   moveTo({ x: px - (px - S.cam.x) * k, y: py - (py - S.cam.y) * k, z: next });
 }
 export const zoomMiddle = (/** @type {number} */ z, smooth = true) => { const at = stageBox(), px = at.width / 2, py = at.height / 2, next = clamp(z, ZOOM.min, ZOOM.max), k = next / S.cam.z; fly({ x: px - (px - S.cam.x) * k, y: py - (py - S.cam.y) * k, z: next }, smooth ? 160 : 0); };
-export function fly(/** @type {{ x: number, y: number, z: number }} */ to, ms = 260) {
+export function fly(/** @type {{ x: number, y: number, z: number }} */ to, ms = 260, there = () => {}) {
   cancelAnimationFrame(flying);
-  if (!ms || matchMedia("(prefers-reduced-motion: reduce)").matches) return moveTo(to);
+  if (!ms || matchMedia("(prefers-reduced-motion: reduce)").matches) { moveTo(to); return there(); }
   const from = { ...S.cam }, start = performance.now(), at = stageBox(), cx = at.width / 2, cy = at.height / 2;
   // The middle of the picture goes straight and the zoom by equal shares, so it neither swings nor jumps.
   const a = { x: (cx - from.x) / from.z, y: (cy - from.y) / from.z }, b = { x: (cx - to.x) / to.z, y: (cy - to.y) / to.z };
@@ -47,7 +47,7 @@ export function fly(/** @type {{ x: number, y: number, z: number }} */ to, ms = 
     S.cam = { z, x: cx - (a.x + (b.x - a.x) * k) * z, y: cy - (a.y + (b.y - a.y) * k) * z };
     if (t >= 1) S.cam = { ...to, z: clamp(to.z, ZOOM.min, ZOOM.max) };
     put();
-    if (t < 1) flying = requestAnimationFrame(go);
+    if (t < 1) flying = requestAnimationFrame(go); else there();
   };
   flying = requestAnimationFrame(go);
 }
@@ -83,8 +83,8 @@ export function seeAll(orBack = false) {
   // Pressed again with something new on the wall: it is still the way back to where one stood before.
   const from = left && left.page === pageId() && near(S.cam, left.at) ? left.from : { ...S.cam };
   left = Math.abs(from.z / at.z - 1) < 0.02 ? null : { from, at, page: pageId(), when: Date.now() };
-  setTimeout(() => emit("camera"), STOOD + 20);
-  fly(at);
+  // Counted from when one is there: on a slow machine the way takes a while.
+  fly(at, undefined, () => { if (left) left.when = Date.now(); setTimeout(() => emit("camera"), STOOD + 20); });
 }
 export const fitBoard = (/** @type {string} */ path, ms = 260) => fit(S.index.boards[path] ?? null, { ms, most: 2 });
 /** What part of the wall is on the screen. */
