@@ -110,7 +110,7 @@ const stops: Record<string, Stopped> = {
 const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true };
 /** What stopped it in a few words, for when the service's sentence could not be read. */
 export const stopTitle = (category: string | null | undefined): string | null => category ? stops[category]?.title ?? null : null;
-const halted = "这一轮被停掉了";
+const halted = "这一轮被停掉了", brokeOff = "这一轮中途断了";
 /**
  * What closed a Session in a few words, where its Turn is not read. Null: it is not told. One that broke off by itself is written down as `interrupted`
  * too; and that somebody asked for it to stop is not that it did: it may go on for all that is known, have come to its end, or never have begun.
@@ -124,7 +124,8 @@ export function stopCause(known: { gate: Pick<SessionRecoveryGate, "causeState" 
 export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">, byYou = false): Stopped {
   const failure = turn.failure;
   if (byYou && !failure && turn.state === "interrupted") return { title: "你让它停下了", next: "说一句，它就接着做。", retry: true };
-  if (!failure) return turn.state === "interrupted" ? { title: halted, next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
+  // Broken off with nothing said of why: an engine that died is written down so too, so who stopped it is not claimed.
+  if (!failure) return turn.state === "interrupted" ? { title: brokeOff, next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
   if ((failure.category === "connection_lost" || failure.category === "native_failure") && /tim(ed? ?|e)out|ETIMEDOUT/i.test(failure.message ?? "")) return timedOut;
   return stops[failure.category] ?? stops.native_failure!;
 }

@@ -245,6 +245,8 @@ export class Space {
       }
       case "chat.delta": case "chat.item": case "chat.turn": case "chat.reset":
         if (!this.inFront) return;
+        // The engine was lost or began over: no end of the Turn told as running will come, so it is not said to be running any more.
+        if (frame.kind === "chat.reset" && this.running.delete(frame.sessionId)) { const team = this.open.get("team:"); if (team) this.emit(team); }
         if (frame.kind === "chat.turn" && (frame.turn.state === "running" ? this.running.get(frame.sessionId) !== frame.turn.id : this.running.get(frame.sessionId) === frame.turn.id)) {
           if (frame.turn.state === "running") this.running.set(frame.sessionId, frame.turn.id); else this.running.delete(frame.sessionId);
           const team = this.open.get("team:"); if (team) this.emit(team);
