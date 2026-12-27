@@ -1581,6 +1581,8 @@ test("files: a picture is looked at, fitted, zoomed, pressed twice and dragged t
   await shown.getByText("600 × 1600").waitFor();
   await shown.getByText("212 KB").waitFor();
   await image.waitFor();
+  // The row of small pictures takes its height out of the frame when it comes: the frame is measured only once it is there.
+  await page.getByRole("navigation", { name: "同一个文件夹里的图" }).waitFor();
   const percent = async () => Number.parseInt(await shown.getByLabel("现在的大小").innerText(), 10);
   const frame = await stage.boundingBox(), fitted = await image.boundingBox();
   assert.ok(Math.abs(fitted!.height - (frame!.height - 32)) < 2, "it opens fitted to the frame");
@@ -1749,11 +1751,13 @@ test("files: in a column too narrow for them in a line, no control of a picture 
   await choose("shots/tall.png");
   const shown = view("shots/tall.png");
   await shown.locator("[data-picture-stage] img").waitFor();
+  // The row of small pictures is a piece of its own and comes after the large one: what is measured here does not wait for it.
+  const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
+  await strip.waitFor();
   // The narrowest the panel gets beside the chat.
   await page.setViewportSize({ width: 420 + 331, height: 700 });
   const column = (await shown.boundingBox())!;
   assert.ok(column.width < 140, `the column is narrow: ${column.width}`);
-  const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
   for (const control of [...await shown.getByRole("button").all(), ...await strip.getByRole("button").all()]) {
     if (!await control.isVisible()) continue;
     const at = (await control.boundingBox())!, name = await control.getAttribute("aria-label");
@@ -1773,6 +1777,7 @@ test("files: the strip goes through the pictures of a folder without reading tho
   await choose("shots/tall.png");
   await view("shots/tall.png").locator("[data-picture-stage] img").waitFor();
   const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
+  await strip.waitFor();
   assert.deepEqual(await strip.getByRole("button", { name: /\.png$/ }).evaluateAll((all: Element[]) => all.map(item => item.getAttribute("aria-label"))), ["icon.png", "tall.png", "wide.png"]);
   assert.equal(await strip.getByRole("button", { name: "tall.png" }).getAttribute("aria-current"), "true");
   // The one looked at is shown small; the others are a mark and a name, and nothing of them has been read.
