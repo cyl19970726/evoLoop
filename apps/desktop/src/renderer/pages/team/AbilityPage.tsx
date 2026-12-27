@@ -125,7 +125,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                 </th>
                 {groups.flatMap(({ kind, columns: own }) => row.unread.includes(kind) ? [<td key={kind} colSpan={own.length} className="text-center text-label text-text-secondary">{(kind === "general" ? pending(member.roleId) : reading.skill) ? "正在读" : "没读到"}</td>]
                   : own.map(column => <td key={column.key} className="text-center"><At cell={row.cells[columns.indexOf(column)]!} column={column} needs={!!settings} zone={zone} now={now} /></td>))}
-                {lacking && <td className={`${lacks} px-3 @[560px]:px-6 ${row.lacks?.length ? "text-destructive" : "text-muted-foreground"}`}>{row.lacks && (row.lacks.join("、") || "不缺")}</td>}
+                {lacking && <td className={`${lacks} break-keep px-3 @[560px]:px-6 ${row.lacks?.length ? "text-destructive" : "text-muted-foreground"}`}>{row.lacks && (row.lacks.join("、") || "不缺")}</td>}
               </tr>
             );
           })}

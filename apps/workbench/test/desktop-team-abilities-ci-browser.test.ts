@@ -39,12 +39,18 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.equal(await inSight(), true); await table(page).evaluate((one: Element) => { one.scrollLeft = 120; }); assert.equal(await inSight(), true); assert.equal(await more(), true);
     await table(page).evaluate((one: Element) => { one.scrollLeft = one.scrollWidth; }); await page.waitForFunction(() => getComputedStyle(document.querySelector("section[aria-label=谁会什么] tr[aria-label=开发甲] > td:last-child")!, "::before").content === "none", undefined, { timeout: 3_000 });
     // In the smallest window as well, with room left for two of the columns; and at each side it can be seen that there are more, and gone to.
-    await page.setViewportSize({ width: 760, height: 800 }); await table(page).evaluate((one: Element) => { one.scrollLeft = 0; });
+    await page.emulateMedia({ reducedMotion: "reduce" }); await page.setViewportSize({ width: 760, height: 800 }); await table(page).evaluate((one: Element) => { one.scrollLeft = 0; });
     const between = () => table(page).evaluate((one: Element) => { const line = one.querySelector("tr[aria-label=开发甲]")!, box = one.getBoundingClientRect(), last = line.lastElementChild!.getBoundingClientRect(); return [one.scrollWidth > one.clientWidth && Math.abs(last.right - box.right) < 2, last.left - line.firstElementChild!.getBoundingClientRect().right >= 170]; });
     const right = table(page).getByRole("button", { name: "右边还有" }), left = table(page).getByRole("button", { name: "左边还有" }), at = () => table(page).evaluate((one: Element) => one.scrollLeft);
+    // The buttons are drawn anew after the table has moved: till they go by where it is, there is nothing to count.
+    const settled = () => page.waitForFunction(() => { const box = document.querySelector("section[aria-label=谁会什么]")!; return !!box.querySelector("[aria-label=左边还有]") === box.scrollLeft > 1 && !!box.querySelector("[aria-label=右边还有]") === box.scrollLeft + box.clientWidth < box.scrollWidth - 1; }, undefined, { timeout: 3_000 });
+    await settled();
     assert.deepEqual(await between(), [true, true]); assert.deepEqual([await right.count(), await left.count()], [1, 0]);
-    await right.click(); await left.waitFor({ timeout: 3_000 }); assert.deepEqual(await between(), [true, true]); assert.ok(await at() > 0);
-    for (let n = 0; n < 8 && await right.count(); n++) { const from = await at(); await right.click(); await page.waitForFunction((was: number) => document.querySelector("section[aria-label=谁会什么]")!.scrollLeft > was, from, { timeout: 3_000 }); await page.waitForTimeout(500); }
+    // What one lacks is named whole there: a line ends between two names, not in the middle of one.
+    assert.equal(await row(page, "开发甲").getByRole("cell").last().evaluate((one: Element) => { const range = document.createRange(); range.selectNodeContents(one); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; }), 1);
+    assert.equal(await row(page, "开发乙").getByRole("cell").last().evaluate((one: Element) => { const words = one.firstChild!, range = document.createRange(); range.setStart(words, 0); range.setEnd(words, 4); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; }), 1, "打开页面 is in one line");
+    await right.click(); await left.waitFor({ timeout: 3_000 }); await settled(); assert.deepEqual(await between(), [true, true]); assert.ok(await at() > 0);
+    for (let n = 0; n < 8 && await right.count(); n++) { const from = await at(); await right.click(); await page.waitForFunction((was: number) => document.querySelector("section[aria-label=谁会什么]")!.scrollLeft > was, from, { timeout: 3_000 }); await settled(); }
     assert.deepEqual([await right.count(), await left.count()], [0, 1], "at the end there is nothing more to that side");
     // The words of a mark are there without the pointer, and what a skill is for on its name.
     assert.equal(await table(page).getByRole("columnheader", { name: "shop-lookup" }).getAttribute("title"), "给一个单号，说出这一单现在的状态");

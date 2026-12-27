@@ -76,7 +76,7 @@ export function Ability({ column, all, skill, tells, opened, zone, now, onBack, 
       </h2>
       <div className={`grid items-start gap-3.5 ${how || gone ? "grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))]" : ""}`}>
         {(how || gone) && <div className="flex min-w-0 flex-col gap-3.5">{gone}{how}</div>}
-        <section aria-label={general ? "谁会" : "谁带着"} className="min-w-0 rounded-lg border border-line-strong bg-card px-4 pt-3.5">
+        <section aria-label={general ? "谁会" : "谁带着"} className="min-w-0 rounded-lg border border-line-strong bg-card px-4 pb-2 pt-3.5">
           <h3 className="flex flex-wrap items-baseline gap-x-2.5 text-[15px] font-semibold">{general ? "谁会" : "谁带着"}<span className="text-label font-normal text-text-secondary">{counts}</span></h3>
           <ul className="mt-2">
             {rows.map(({ member, cell, reading }) => {
