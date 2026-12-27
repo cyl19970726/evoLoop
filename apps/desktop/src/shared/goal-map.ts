@@ -2,9 +2,17 @@
 import type { GoalMap as Served, GoalMapGoal, GoalMapTask as ServedTask, TaskPlace } from "@evoloop/contracts/goal-map";
 
 export type { GoalMapGoal, GoalMapStage, TaskPlace } from "@evoloop/contracts/goal-map";
-/** `stopped`: of what nobody is making (`again`), what is said of the one who stands still in it. Put there by `withStands` (steps.ts), which names the lead in `waitingOn` too. */
-export type GoalMapTask = ServedTask & { stopped?: string };
+/**
+ * `stopped`: of what nobody is making (`again`), what is said of the one who stands still in it. Put there by `withStands` (steps.ts), which names the lead in `waitingOn` too.
+ * `back`: it was sent back and not handed over again, as its row in the list of open work has it. Put there by `withBack`.
+ */
+export type GoalMapTask = ServedTask & { stopped?: string; back?: true };
 export type GoalMap = Omit<Served, "tasks"> & { tasks: GoalMapTask[] };
+/** The map has a Task that was sent back under way while somebody makes it again: which these are (`ids`), the list of open work says. */
+export function withBack(map: GoalMap, ids: readonly string[]): GoalMap {
+  const sent = new Set(ids);
+  return map.tasks.some(task => sent.has(task.id)) ? { ...map, tasks: map.tasks.map(task => sent.has(task.id) ? { ...task, back: true } : task) } : map;
+}
 
 /** The places a Task is still on its way in, in the order they are listed; then those where the work is over. */
 export const openPlaces = ["waiting_you", "waiting_other", "rework", "doing", "not_started"] as const satisfies readonly TaskPlace[];

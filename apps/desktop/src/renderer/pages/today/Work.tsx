@@ -49,10 +49,11 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
         // Where it stands is the goal map's word; nobody is doing it while its agent is stopped.
         // One that goes in circles gets nowhere only with what is still its own to do.
-        const stuck = !!member && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
-        // Sent back, or left with nobody making it: it is said of the Task as 目标与任务 and its own page say it. That who does it stands is said of them.
-        const left = standing && (standing.place === "rework" || standing.again) ? standing : null;
-        const status = stoppedRole(task.owner) ? left ? { words: placeOf(left), dot: placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
+        const stuck = !!member && !standing?.back && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
+        // Sent back, or left with nobody making it: it is said of the Task as 目标与任务 and its own page say it. That who does it stands, or goes in circles, is said of them.
+        const left = standing && (standing.place === "rework" || standing.again || standing.back) ? standing : null;
+        // Nobody makes what stands still: its dot is not the blue of what is under way.
+        const status = stoppedRole(task.owner) ? left ? { words: placeOf(left), dot: left.place === "doing" && !left.again ? "bg-destructive" : placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
           : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
           : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) } : null;
         return (
