@@ -570,7 +570,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const saved = { ...words("message:" + uuid(72), "等这一轮"), state: "pending", turnId: null, occurredAt: at(5) };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), saved], [turn()]) });
     await page.getByText("正在发").waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText(/排第|排着/).locator("visible=true").count(), 0);
+    assert.equal(await page.getByText(/排第|排着/).count(), 0);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下"), step(1), saved], [turn({ state: "running", completedAt: null })], { session: "working" })) });
     await page.getByText("排第 1").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
