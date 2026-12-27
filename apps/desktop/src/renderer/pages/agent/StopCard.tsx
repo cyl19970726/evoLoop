@@ -2,13 +2,16 @@
  * A stop is said on one card, and there is one button that sets it going. It stands at the card's head while the head can be seen, and in the box,
  * where "停下" stands, when it cannot, or when no card is drawn.
  */
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
+import type { Failure as Refusal } from "../../../shared/bridge";
+import { useLink } from "../../data/hooks";
 import { goOnWords } from "./goOn";
 import type { Hold } from "./Release";
 import { stepTarget, stoppedWords } from "./rows";
 import { sayHint, stopCard, type Card } from "./stop";
 import type { Failure } from "./stoppedWork";
+import { refusalWords } from "./words";
 
 /** Where the card's head is: not drawn at all, just drawn, in sight, or out of it. */
 export type Sight = "none" | "drawn" | "seen" | "away";
@@ -58,21 +61,36 @@ export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolea
 
 /**
  * The button of the latest stop. `key`: that stop's Turn, "" where there is none; what was said for it is not said twice, by this button or by the
- * other one on its card. `line`: the places of what already waits.
+ * other one on its card. `line`: the places of what already waits. `say` answers why the words were not taken, or null once they are kept: words
+ * that were not taken leave the buttons to be pressed again.
  */
-export function useGo(card: Card | null, hold: Hold | null, key: string, line: ReadonlyArray<number | null>, say: (words: string) => void): { go: Go | null; said: boolean; answer(words: string): void } {
+export function useGo(card: Card | null, hold: Hold | null, key: string, line: ReadonlyArray<number | null>, say: (words: string) => Promise<Refusal | null>): { go: Go | null; said: boolean; answer(words: string): void } {
   const [answered, setAnswered] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ key: string; offline: boolean; words: string } | null>(null);
   // Said of a stop that has no Turn to name it by: forgotten once nothing holds.
-  if (answered === "" && !hold) setAnswered(null);
+  if (!hold) { if (answered === "") setAnswered(null); if (refused?.key === "") setRefused(null); }
+  // "Cannot reach the service" is not true any more once it is reached again.
+  const link = useLink().state;
+  useEffect(() => { if (link === "online") setRefused(now => now?.offline ? null : now); }, [link]);
   const said = answered === key;
-  const answer = (words: string) => { if (said) return; setAnswered(key); say(words); };
+  const answer = (words: string) => {
+    if (said) return;
+    setAnswered(key);
+    setRefused(null);
+    void say(words).then(why => {
+      if (!why) return;
+      setAnswered(now => now === key ? null : now);
+      const offline = why.code === "OFFLINE";
+      setRefused({ key, offline, words: offline ? "连不上服务，没发出去。" : refusalWords(why, "没发出去。") });
+    });
+  };
   const does = card?.button ?? null;
   const go: Go | null = !does ? null : {
     off: typeof does === "object" ? does.off : null,
     hint: does === "release" ? hold?.plan ?? "" : sayHint(goOnWords, line),
     busy: does === "release" && !!hold?.releasing,
     pressed: does === "say" && said,
-    trouble: does === "release" ? hold?.trouble ?? null : null,
+    trouble: does === "release" ? hold?.trouble ?? null : refused?.key === key ? refused.words : null,
     press: () => { if (does === "release") void hold?.release(); else if (does === "say") answer(goOnWords); },
   };
   return { go, said, answer };

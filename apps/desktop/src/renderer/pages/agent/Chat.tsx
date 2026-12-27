@@ -164,9 +164,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const halted = stoppedWork(rows, stop, !!view && view.older !== "end");
   const hold = useHold(target, sessionId, view?.session === "blocked", halted, waitingWords(rows, view?.outgoing ?? []), !!halted && byYou.has(halted.turnId));
   // What a button says in this chat, as if typed. Either button of a stopped Turn's card takes the place of the go on still owed after a release.
-  const say = useCallback((content: string) => {
+  const say = useCallback(async (content: string) => {
     if (sessionId) saidGoOn(spaceId, sessionId);
-    void ask("chat.send", { spaceId, target, content });
+    const reply = await ask("chat.send", { spaceId, target, content });
+    return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
   const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id));
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
@@ -223,7 +224,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const nothing = view && !shown.length && !pending.length && !outgoing.length;
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}><CardSight.Provider value={setSight}>
-      {head({ offline, resuming: hold?.state === "resuming", state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+      {head({ offline, resuming: !busy && hold?.state === "resuming", state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
