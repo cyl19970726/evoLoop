@@ -1,7 +1,7 @@
 /**
  * 日程 (canvas boards 46, 47): the service's routines (`GET …/routine-health`) as rows of today, and the dated things of the next seven days.
- * Times are said in the project's zone, whatever zone a routine was registered in. Nothing is drawn that the service has not said: a time that
- * passed with no record is only said to have passed, and a Task that was opened is not a thing done.
+ * Times are said in the project's zone, whatever zone a routine was registered in. Nothing is said that the service has not: a time with
+ * no record is never drawn as one that happened, and a Task that was opened is not a thing done.
  */
 import { routineOverdueGraceMinutes, type RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { dailyRuleInstant, scheduleWallClock, scheduleZoneFormat, type MisfirePolicy, type Occurrence } from "@evoloop/contracts/scheduling";
@@ -103,13 +103,16 @@ export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { ba
   // Fewer records than the service lists at most are all there are: nothing is known to have been due before the first of them.
   const first = listed && listed.length < recentListed ? Math.min(...listed.map(record => Date.parse(record.plannedAtUtc))) : -Infinity;
   const overdue = item.overdue ? Date.parse(item.overdue.expectedAtUtc) : Infinity, checked = item.watermarkUtc ? Date.parse(item.watermarkUtc) : -Infinity;
+  // A schedule with nothing left of its rule (its authorization is over) is not run again: nothing is coming, and nothing waits.
+  const ended = item.kind === "schedule" && item.nextAtUtc === null;
   /** What is drawn at a time of the rule that has no record; null: nothing. */
   const unrecorded = (at: number): Look | null => {
-    if (at > now) return "ahead";
+    if (at > now) return ended ? null : "ahead";
     if (listed) {
-      if (at > overdue - MINUTE) return "missed";
-      if (now - at <= routineOverdueGraceMinutes * MINUTE && checked < at) return "waiting";
-      return at < first ? null : "unsure";
+      if (ended ? near(overdue, at) : at > overdue - MINUTE) return "missed";
+      if (!ended && now - at <= routineOverdueGraceMinutes * MINUTE && checked < at) return "waiting";
+      // Before the first record and looked past by the scheduler: there was nothing then. Not looked at yet: that is not known.
+      return at < first && at <= checked ? null : "unsure";
     }
     if (near(overdue, at)) return "missed";
     // A series makes its next Task only when it is due, and the last one made is on record: nothing there at a passed time means nothing ran (its first may be another day).
@@ -252,11 +255,18 @@ export function recentRuns(item: RoutineHealthItem, zone: Zone): Run[] {
   return zone && listed ? listed.slice(-recentListed).map(record => runOf(record, zone)) : [];
 }
 
-/** The line that heads the last times of one that has no record where there should be one. */
-export const overdueLine = (item: RoutineHealthItem, zone: Zone, now: number): string | null => item.overdue && zone ? `${readTime(item.overdue.expectedAtUtc, zone, now)} 该跑，没有记录` : null;
+/**
+ * The line that heads the last times of one that has no record where there should be one. `records`: those read for the panel, which are read on their own and
+ * sooner than the list: once one of that time or later is among them, the line would say the opposite of the next.
+ */
+export function overdueLine(item: RoutineHealthItem, zone: Zone, now: number, records: ReadonlyArray<{ plannedAtUtc: string }> = []): string | null {
+  if (!item.overdue || !zone) return null;
+  const at = Date.parse(item.overdue.expectedAtUtc);
+  return records.some(record => Date.parse(record.plannedAtUtc) >= at) ? null : `${readTime(at, zone, now)} 该跑，没有记录`;
+}
 
 /** Why a time was skipped, where the record says it in words a person can read: nothing is made up for a code that is not known. */
-export const skipWords = (reason: string): string | null => reason === "overlap skipped" ? "上一次开的任务还没办完" : /[\u4e00-\u9fff]/.test(reason) ? reason : null;
+export const skipWords = (reason: string): string | null => reason === "overlap skipped" ? "当时上一次开的任务还没办完" : /[\u4e00-\u9fff]/.test(reason) ? reason : null;
 
 /** The squares of a row, said for who cannot see them: everything a square or its words tell apart is told apart here. */
 export function runsSaid(runs: readonly Run[]): string {

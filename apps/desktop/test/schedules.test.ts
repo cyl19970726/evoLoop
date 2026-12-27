@@ -255,9 +255,31 @@ test("the head of the last times names the time that has no record, with or with
 });
 
 test("why a time was skipped is said only where the record says it in words", () => {
-  assert.equal(skipWords("overlap skipped"), "上一次开的任务还没办完");
+  assert.equal(skipWords("overlap skipped"), "当时上一次开的任务还没办完");
   assert.equal(skipWords("每日例行任务合并：这一份按跳过记录"), "每日例行任务合并：这一份按跳过记录");
   assert.equal(skipWords("scheduled"), null);
   assert.equal(skipWords(""), null);
 });
 
+
+
+test("with no record at all, a time the scheduler has not looked at yet is still said", () => {
+  // Never triggered, and the watermark stands before 14:00: the service does not call it overdue for a while.
+  assert.ok(drawn(hourly([], { watermarkUtc: iso("2026-12-27T13:30:00") })).includes("14:00 unsure"));
+  assert.ok(!drawn(hourly([], { watermarkUtc: iso("2026-12-27T13:30:00") })).some(tick => tick.startsWith("13:00")), "looked at, and nothing before the first record");
+});
+
+test("the head line goes as soon as a record of that time or later has been read", () => {
+  const value = item({ overdue: { expectedAtUtc: iso("2026-12-27T09:00:00") } });
+  assert.equal(overdueLine(value, zone, now, [{ plannedAtUtc: iso("2026-12-26T09:00:00") }]), "09:00 该跑，没有记录");
+  assert.equal(overdueLine(value, zone, now, [{ plannedAtUtc: iso("2026-12-27T09:00:00") }]), null);
+  assert.equal(overdueLine(value, zone, now, [{ plannedAtUtc: iso("2026-12-27T10:00:00") }]), null);
+});
+
+test("a schedule with no time left, its authorization over, is not said to be due", () => {
+  const records = [recorded("2026-12-27T10:00:00", "created", "done")];
+  const over = hourly(records, { nextAtUtc: null, watermarkUtc: iso("2026-12-27T10:30:00") });
+  assert.deepEqual(drawn(over, at("2026-12-27T14:10:00")), ["10:00 done", "11:00 unsure", "12:00 unsure", "13:00 unsure", "14:00 unsure"]);
+  const overdue = hourly(records, { nextAtUtc: null, watermarkUtc: iso("2026-12-27T10:30:00"), overdue: { expectedAtUtc: iso("2026-12-27T11:00:00") } });
+  assert.deepEqual(drawn(overdue, at("2026-12-27T14:10:00")).slice(0, 3), ["10:00 done", "11:00 missed", "12:00 unsure"]);
+});
