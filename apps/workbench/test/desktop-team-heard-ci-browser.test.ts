@@ -24,7 +24,7 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
   await t.test("a line for each squad: what stayed in it, went to another, to the lead, to the person; and the latest, with its words", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsTalk() }); await page.setViewportSize({ width: 1440, height: 900 });
     await toHeard(page); await levels(page).waitFor({ timeout: 5_000 });
-    assert.deepEqual(await lines(page), ["|组里自己说的|发给组外的|报给统筹的|到你的", "接待组|31|0|12|1", "开发组|18|1|4|1", "复盘||0|2|0", "认不出是谁的|2 条，没算在上面"], "what the lead says goes down, and what the service sends by itself nobody said");
+    assert.deepEqual(await lines(page), ["|组里自己说的|发给组外的|报给统筹的|到你的", "接待组|31|0|12|1", "开发组|18|1|4|1", "复盘||0|2|0", "没算进来的|2 条，发的或收的不在团队里"], "what the lead says goes down, and what the service sends by itself nobody said");
     assert.deepEqual(await said(page), ["14:12 A 群助手 统筹 客人要便宜 15%，价目表没有这一档", "13:50 B 群助手 你 退款几天到账 在今天等你", "13:40 B 群助手 A 群助手 客人要便宜一点，价目表里没有这一档", "13:30 统筹 开发甲 先清旧的测试库，再接着做",
       "13:22 独立体验 开发甲 付完款找不到订单在哪，键盘弹出来的时候按钮被挡住了，往下滚也滚不到，要先收起键盘才看得见", "12:50 开发甲 统筹 测试库起不来，磁盘满了", "12:10 开发甲 你 导出要不要带备注 你答过了", "09:21 A 群助手 B 群助手 早上说的一句"]);
     const wide = (row: number, cell: number) => levels(page).getByRole("row").nth(row).locator("td").nth(cell).locator("[aria-hidden=true]").evaluate((one: Element) => one.getBoundingClientRect().width);
@@ -48,12 +48,12 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
 
   await t.test("with no squads written, a line for each that said something", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsTalk({ squads: false }) }); await toHeard(page); await levels(page).waitFor({ timeout: 5_000 });
-    assert.deepEqual(await lines(page), ["|跟别人说的|报给统筹的|到你的", "复盘|0|2|0", "A 群助手|22|12|0", "B 群助手|1|0|1", "C 群助手|8|0|0", "开发甲|17|4|1", "开发乙|1|0|0", "独立体验|1|0|0", "认不出是谁的|2 条，没算在上面"]);
+    assert.deepEqual(await lines(page), ["|跟别人说的|报给统筹的|到你的", "复盘|0|2|0", "A 群助手|22|12|0", "B 群助手|1|0|1", "C 群助手|8|0|0", "开发甲|17|4|1", "开发乙|1|0|0", "独立体验|1|0|0", "没算进来的|2 条，发的或收的不在团队里"]);
   });
 
-  await t.test("nothing written of the team: how many were said, and no table with nobody in it", async t => {
+  await t.test("nothing written of the team: how many were said and why they are in no line, and no table with nobody in it", async t => {
     const scene = itsTalk(), { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, decisions: [], resources: { ...scene.resources, "resource:teamFile": read({ sender: null, members: [], squads: [] }), "resource:decisions": read({ observedAt: at("14:41"), items: [], recentlyAnswered: [], recentlyExpired: [] }) } });
-    await toHeard(page); await page.getByText(/^今天说过 \d+ 条，都认不出是谁的。$/).waitFor({ timeout: 5_000 }); assert.equal(await levels(page).count() + await recent(page).count(), 0);
+    await toHeard(page); await page.getByText(/^今天没算进来的：\d+ 条，发的或收的不在团队里$/).waitFor({ timeout: 5_000 }); assert.equal(await levels(page).count() + await recent(page).count(), 0);
   });
 
   await t.test("what was not read is said to be so, and is no zero", async t => {
@@ -70,6 +70,21 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
     // What the other is made of is another thing: from one that was not read one can still go there, and back.
     await page.getByRole("navigation", { name: "看协作的什么" }).getByRole("button", { name: "卡在哪" }).click(); await page.getByRole("button", { name: "卡在哪" }).and(page.locator("[aria-current=page]")).waitFor({ timeout: 3_000 });
     await page.getByRole("navigation", { name: "看协作的什么" }).getByRole("button", { name: "谁收到什么" }).click(); await page.getByText("没读到", { exact: true }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("only the lead spoke: no table of nobody, and what it said is among the latest; what went straight in has its words in the chat it went to", async t => {
+    const scene = itsTalk({ squads: false }), day = scene.resources["resource:teamDay"] as { data: { said: Array<{ id: string; from: string }> } }, lead = day.data.said.filter(one => one.from === "as-0"), only = lead.map((one, n) => n === lead.length - 1 ? { ...one, inserted: true } : one);
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, decisions: [], resources: { ...scene.resources, "resource:teamDay": { ...day, data: { ...day.data, said: only } }, "resource:decisions": failed } }); await toHeard(page); await recent(page).waitFor({ timeout: 5_000 });
+    assert.equal(await levels(page).count() + await page.getByText("没算进来").count() + await page.getByText("还没有谁").count(), 0); await page.getByText("到你的有哪些没读到").waitFor({ timeout: 3_000 });
+    assert.deepEqual((await said(page)).slice(0, 2), ["13:30 统筹 开发甲 插进它正在做的，原话在对话里", "09:04 统筹 A 群助手 早上说的一句"]);
+    await recent(page).getByRole("button", { name: "插进它正在做的，原话在对话里" }).click(); await page.getByRole("heading", { name: "开发甲", level: 1 }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the day turned while it stood open: today's is asked for, and yesterday's is not shown for it", async t => {
+    const scene = itsTalk(), day = scene.resources["resource:teamDay"] as { data: object }, { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene }); await toHeard(page); await levels(page).waitFor({ timeout: 5_000 });
+    const asked = async () => (await sent("resource.refresh")).filter((one: { ref: { name: string } }) => one.ref.name === "teamDay").length, before = await asked();
+    await push(page, "resource:teamDay", { ...day, data: { ...day.data, day: "2025-12-31" } }); await page.getByText("正在读", { exact: true }).waitFor({ timeout: 3_000 }); assert.equal(await levels(page).count(), 0); assert.ok(await asked() > before, "nobody else asks for it: nothing need have happened since midnight");
+    await push(page, "resource:teamDay", day); await levels(page).waitFor({ timeout: 3_000 });
   });
 
   await t.test("nothing said yet: that, and no empty table; not while the day is not read to its end", async t => {
