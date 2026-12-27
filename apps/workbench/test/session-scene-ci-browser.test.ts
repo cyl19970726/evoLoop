@@ -1975,4 +1975,7 @@ test("files: a vector picture opens drawn, nothing in it runs, and turns to its 
   assert.equal(await view("icons/half.svg").getByRole("group", { name: "看法" }).count(), 0);
   await choose("icons/bad.svg");
   await view("icons/bad.svg").getByText("这张矢量图画不出来，看代码吧。").waitFor();
+  // Nothing is drawn: there is nothing to make larger or to copy. The file itself can still be kept.
+  for (const name of ["放大", "缩小", "复制"]) assert.equal(await view("icons/bad.svg").getByRole("button", { name }).count(), 0, name);
+  assert.equal(await view("icons/bad.svg").getByRole("button", { name: "存一份" }).count(), 1);
 });
