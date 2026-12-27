@@ -53,6 +53,20 @@ export interface Known {
 export const most = 6;
 /** The service gives it out anew when the work on it begins: who gave it, when, and that it was taken are gone then. */
 const begun = (given: TaskSessionAssignment): boolean => /^Session line: assigned on the started revision \(|^Runtime dispatch reserved with unchanged Task input$/.test(given.reason);
+/** A step of a hand-off to a person, in the two halves of a sentence: who, and what they did. The Task's 记录 says it in the same words. */
+export const handoffSaid: Record<Handoff["state"], (step: Handoff, who: (id: string) => string) => [by: string, did: string, look: Look]> = {
+  assigned: (step, who) => [who(step.assignedBy), `交给${who(step.recipientActorId)}`, "done"], accepted: (step, who) => [who(step.recipientActorId), "接了", "done"],
+  returned: (step, who) => [who(step.recipientActorId), "退回了", "bad"], submitted: (step, who) => [who(step.recipientActorId), "交回来了", "done"],
+  released: (step, who) => [who(step.actorId), "收回了", "quiet"], reviewed: (step, who) => [who(step.actorId), "核对过了", "done"],
+};
+/** Who has it by its Session, the same way. Null: nobody does. */
+export function givenSaid(assignment: TaskSessionAssignment | null, who: (id: string) => string): { at: string; by: string; did: string } | null {
+  const given = assignment && assignment.state !== "released" ? assignment : null, to = given && (given.target.kind === "owned" ? given.target.sessionId : given.recipientActorId);
+  if (!given || !to) return null;
+  // Once it was taken, who gave it and when is not in it any more.
+  const at = given.ack?.at ?? given.updatedAt;
+  return begun(given) ? { at, by: "", did: "开工了" } : given.state === "accepted" ? { at, by: who(to), did: "接了" } : { at, by: who(given.actorId), did: `交给${who(to)}` };
+}
 /** What was handed back by hand is written down as handed over once it was looked at: whoever did that spoke of no check, and did it before then. */
 const lookedAt = (handoffs: readonly Handoff[], deliveryId: string): Handoff | undefined => handoffs.find(step => step.state === "reviewed" && step.deliveryId === deliveryId);
 export const byHand = (handoffs: readonly Handoff[], deliveryId: string): boolean => !!lookedAt(handoffs, deliveryId);
@@ -88,20 +102,14 @@ function verdict(item: ConsumerObservation, flowName: string | null | undefined)
 /** What the records say, whenever it was. */
 function recorded({ detail, handoffs, assignment, revisions, followUp, item: now, who: known }: Known): Array<Mark & { at: string }> {
   const who = (id: string): string => known(id)?.name ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
-  const handed: Record<Handoff["state"], (step: Handoff) => [text: string, look: Look]> = {
-    assigned: step => [`${who(step.assignedBy)}交给${who(step.recipientActorId)}`, "done"], accepted: step => [`${who(step.recipientActorId)}接了`, "done"],
-    returned: step => [`${who(step.recipientActorId)}退回了`, "bad"], submitted: step => [`${who(step.recipientActorId)}交回来了`, "done"],
-    released: step => [`${who(step.actorId)}收回了`, "quiet"], reviewed: step => [`${who(step.actorId)}核对过了`, "done"],
-  };
   const own = new Set((detail.deliveries ?? []).map(item => item.taskRevisionId));
-  const given = assignment && assignment.state !== "released" ? assignment : null, to = given && (given.target.kind === "owned" ? given.target.sessionId : given.recipientActorId);
+  const given = givenSaid(assignment, who);
   return [
     // Handed back by hand, the steps of that say it.
     ...(detail.deliveries ?? []).filter(item => !byHand(handoffs, item.id)).map(item => { const well = item.technicalResult === "passed"; return { key: item.id, at: item.createdAt, text: `${who(authorOf(item))}交了${well ? "" : "，自己检查没过"}`, look: well ? "done" as const : "bad" as const }; }),
     ...(detail.observations ?? []).map(item => { const [text, look] = verdict(item, flow); return { key: item.id, at: item.createdAt, text: `${who(item.observer)}${text}`, look }; }),
-    ...handoffs.map(step => { const [text, look] = handed[step.state](step); return { key: `handoff ${step.version}`, at: step.at, text, look }; }),
-    // Once it was taken, who gave it and when is not in it any more.
-    ...given && to ? [{ key: "assignment", at: given.ack?.at ?? given.updatedAt, text: begun(given) ? "开工了" : given.state === "accepted" ? `${who(to)}接了` : `${who(given.actorId)}交给${who(to)}`, look: "done" as const }] : [],
+    ...handoffs.map(step => { const [by, did, look] = handoffSaid[step.state](step, who); return { key: `handoff ${step.version}`, at: step.at, text: by + did, look }; }),
+    ...given ? [{ key: "assignment", at: given.at, text: given.by + given.did, look: "done" as const }] : [],
     ...detail.completion?.handedOver ? [{ key: "handed over", at: detail.completion.handedOver.handedOverAt, text: "交出去给人用了", look: "done" as const }] : [],
     ...(use?.records ?? []).map(item => ({ key: item.id, at: item.createdAt, ...item.result === "good" ? { text: `${who(item.actorId)}用过，好用`, look: "done" as const } : { text: `${who(item.actorId)}用过，不好用`, look: "bad" as const } })),
     ...(detail.closures ?? []).map(item => ({ key: item.id, at: item.createdAt, text: "办完了", look: "done" as const })),
