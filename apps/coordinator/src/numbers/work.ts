@@ -140,15 +140,15 @@ export function stood(sessionId: string, given: Had, now: string): Stood[] {
     return at(span, { taskId: turn.taskId, stoppedBy: stop?.by ?? null, cause: turn.category ?? (stop ? "stopped" : turn.state === "unknown" ? "outcome_unknown" : "unread") });
   };
   return gapsOf(had).flatMap((gap): Stood[] => {
-    const over = had.stalls.filter(stall => meets(stall, gap)), shut = (stall: SessionStall) => stall.cause === "recovery_blocked" || stall.cause === "message_unknown";
+    const { last } = gap, over = had.stalls.filter(stall => meets(stall, gap)), shut = (stall: SessionStall) => stall.cause === "recovery_blocked" || stall.cause === "message_unknown";
     const closed = over.filter(shut).map(stall => {
-      // By the beginning of the Turn: its end is written a little later than the gate, and can be lost, found and lost again.
-      const mine = turnsOf.get(stall.sourceId) ?? [];
-      return { ...both(gap, stall), turn: mine.findLast(turn => turn.from <= stall.from) ?? mine[0] };
+      // By the beginning of the Turn: its end is written a little later than the gate, and can be lost, found and lost again. One that was found while the gate
+      // stayed closed, and then failed, ended a second time without a second record: here it stands at that end.
+      const mine = turnsOf.get(stall.sourceId) ?? [], again = last !== null && last.id === stall.sourceId && last.state !== "completed";
+      return { ...both(gap, stall), turn: again ? last : mine.findLast(turn => turn.from <= stall.from) ?? mine[0] };
     });
     // Only one stall of a Session is written down at a time, so while what waits is, a gate that closes at a Turn is not. It stays open after a Run that somebody
     // asked to stop, unless nobody knows whether that ended.
-    const { last } = gap;
     if (last && last.state !== "completed" && (last.state === "unknown" || !had.stops.some(stop => stop.turnId === last.id && stop.expected)) && !closed.some(one => one.turn === last))
       closed.unshift({ ...both(gap, { from: gap.from, until: had.opened.find(open => open >= gap.from) ?? null }), turn: last });
     /** What comes next in a stretch with an open gate: a Run that is reserved, what did begin in the end, or what waits; the first that waited as long. */

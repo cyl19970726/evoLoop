@@ -144,6 +144,13 @@ test("the gate that closes at a Turn is written a little before the end of that 
   assert.deepEqual(said(work([step("dispatched", day(12))], { turns: again, stalls: [stall(day(13), minute(60), { cause: "message_unknown" }), stall(day(14), null)] })), [[[task, "outcome_unknown", "native_failure", 2]], 0]);
 });
 
+test("a Turn that was lost, found, and then failed by itself stands still once: the gate was closed all the while, and there is one record of it", () => {
+  const found = (taskId: string | null, opened: string[]) => said(work([step("dispatched", day(12))], { opened, stalls: [stall(day(13), minute(181))],
+    turns: [turn("turn-1", day(12), day(13), { taskId, state: "unknown" }), turn("turn-1", minute(5), minute(90), { taskId, category: "quota_exhausted" })] }));
+  // Somebody opened it, or nobody did and the Session was closed.
+  for (const opened of [[minute(180)], []]) assert.deepEqual([found(null, opened), found(task, opened)], [[[], 1], [[[task, "quota_exhausted", 1]], 0]]);
+});
+
 test("one time a Session stood is one, however many wait behind and are written down after", () => {
   // Four messages came one after the other, none could begin for an hour, then all did. Each is written down from when it came until it began.
   const ids = ["task-a", "task-b", "task-c", "task-d"], hold = { sessionId: session, category: "quota_exhausted", from: day(13), until: minute(60) };
