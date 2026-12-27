@@ -7,7 +7,7 @@ import { blocks, openingOf, record, text, wordsOf, type Row } from "./rows.js";
 export interface Answer {
   /** `none`: the turn holds no words of the agent's. `closed`: what follows could not be read. */
   state: "said" | "none" | "closed";
-  /** First words, and where to open them when that is not where the owner's words are. */
+  /** First words, and where to open them when the place of the owner's words does not hold them: they are further on, or were written after the look. */
   text?: Masked; place?: Masked;
   /** The owner's next words came in the same turn, so this answers them too; someone else's words came in, so it may answer those too. */
   withNext: boolean; between: boolean;

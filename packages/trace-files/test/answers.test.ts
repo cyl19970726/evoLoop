@@ -168,6 +168,17 @@ test("a password spoken of in what was quoted or typed covers what the next tool
   }
 });
 
+test("an answer that was still being written when the records were looked at is given with its place", async t => {
+  const box = await place(t), session = new Session(id(1)).owner("甲").runs("ls").gives("a").queued("插一句", "peer").says("还在看"), before = session.text(); await box.put(file(id(1)), before);
+  const traces = box.open(), cover = await traces.refresh(); await box.more(file(id(1)), session.ends("看完了").text().slice(before.length));
+  traces.refresh = async () => cover; const [hit] = (await traces.find(all)).hits; assert.equal(hit!.answer?.text, "看完了"); assert.ok(hit!.answer.place);
+  const settled = box.open(), opened = await settled.read(hit!.answer.place); assert.ok(opened.state === "read" && opened.text.includes("看完了"));
+  assert.equal((await settled.find(all)).hits[0]!.answer!.place, (await settled.find({ saidBy: "session" })).hits[0]!.place, "once it is taken in, the place is the one the catalogue gives");
+  const same = new Session(id(2)).owner("乙").runs("ls").gives("a"), had = same.text(), other = await place(t); await other.put(file(id(2)), had);
+  const early = other.open(), then = await early.refresh(); await other.more(file(id(2)), same.ends("也看完了").text().slice(had.length)); early.refresh = async () => then;
+  const [own] = (await early.find(all)).hits; assert.equal(own!.answer?.text, "也看完了"); const whole = await other.open().read(own!.answer.place ?? own!.place); assert.ok(whole.state === "read" && whole.text.includes("也看完了"), "in the stretch of the owner's words, which has grown");
+});
+
 test("words that cannot be opened are given no answer", { skip: process.getuid?.() === 0 }, async t => {
   const box = await place(t); await box.put(file(id(1)), new Session(id(1)).owner("甲").ends("好").text()); const traces = box.open(); await traces.refresh();
   const path = join(box.records, file(id(1))); await chmod(path, 0);

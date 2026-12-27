@@ -41,12 +41,12 @@ export type Opened = { source: Masked } & (
 
 /** One message, or a piece of one, as it is shown; `piece`: of the words that opened the stretch. `own`: the agent's words. */
 interface Item extends Part { head: Masked; piece?: "said" | "command" | "pasted"; own?: true }
-type Shown = { rows: (Row | null | undefined)[]; items: Item[]; notHere: Masked[] };
+type Shown = { rows: (Row | null | undefined)[]; hash: string; items: Item[]; notHere: Masked[] };
 const textOf = (row: Row): string => text(row.timestamp) || text(record(row.attachment)?.timestamp);
 const PAGE_BYTES = 64 * 1024, WORDS = 300;
 const SESSION = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, AGENT = /agent-[A-Za-z0-9_-]{1,80}/;
 const PLACE = new RegExp(`^claude:(${SESSION.source})(?:/(${AGENT.source}))?:(\\d{1,15})-(\\d{1,15}):([0-9a-f]{12})$`);
-const place = (entry: Entry, stretch: Stretch): Masked => vouched(`claude:${entry.session}${entry.agent ? `/${entry.agent}` : ""}:${stretch.start}-${stretch.end}:${stretch.hash.slice(0, 12)}`, PLACE);
+const place = (entry: Entry, stretch: Pick<Stretch, "start" | "end" | "hash">): Masked => vouched(`claude:${entry.session}${entry.agent ? `/${entry.agent}` : ""}:${stretch.start}-${stretch.end}:${stretch.hash.slice(0, 12)}`, PLACE);
 /** The folder is covered like any text; the file name is a session or agent number the catalogue only takes in that form. */
 const fileOf = (entry: Entry): Masked => join(entry.file.split("/").map(part => vouched(part, new RegExp(`(?:${SESSION.source}|${AGENT.source})(?:\\.jsonl)?`))), "/");
 
@@ -129,20 +129,20 @@ export class Traces {
 
   /** One stretch, read and covered, or why not. One file that cannot be read does not take the answer about the others with it. */
   private async open(entry: Entry, start: number, end: number, hash: string, ahead?: number): Promise<Shown | Unopened> {
-    try { const rows = await this.original(entry, start, end, hash); return rows === "changed" ? rows : { rows, ...await this.show(rows, entry, start, end, ahead) }; }
+    try { const rows = await this.original(entry, start, end, hash); return rows === "changed" ? rows : { ...rows, ...await this.show(rows.rows, entry, start, end, ahead) }; }
     catch (error) { if (!code(error)) throw error; return isGone(error) ? "gone" : "closed"; }
   }
   /** The catalogue still holds a place that changed, so it is the catalogue that has to look again; otherwise asking anew would give the same place for ever. */
   private async lookAgain(entry: Entry, start: number, end: number, hash: string): Promise<void> { if (entry.stretches.some(item => item.start === start && item.end === end && item.hash.startsWith(hash))) await this.catalog.again(entry); }
 
   /** The lines between two bytes, only when they are still the ones the place was made from. */
-  private async original(entry: Entry, start: number, end: number, hash: string): Promise<(Row | null | undefined)[] | "changed"> {
+  private async original(entry: Entry, start: number, end: number, hash: string): Promise<{ rows: (Row | null | undefined)[]; hash: string } | "changed"> {
     const handle = await openRecord(joinPath(entry.folder, entry.file));
     try {
       if ((await handle.stat()).size < end || end <= start) return "changed";
       const seen = createHash("sha256"), rows: (Row | null | undefined)[] = [];
       const stop = await walkLines(handle, start, end, this.limits, (line, _, tooLong) => { seen.update(line); rows.push(tooLong ? undefined : rowOf(line)); return true; });
-      return stop === end && seen.digest("hex").startsWith(hash) ? rows : "changed";
+      const found = seen.digest("hex"); return stop === end && found.startsWith(hash) ? { rows, hash: found } : "changed";
     } finally { await handle.close(); }
   }
 
@@ -186,8 +186,9 @@ export class Traces {
     if (!turn.last) return { state: "none", ...turn.told };
     const { from, to = stop, ahead } = turn.last, opened = await this.open(entry, from, to, "", ahead), words = typeof opened === "string" ? undefined : opened.items.findLast(item => item.own && item.text.trim())?.text;
     if (!words) return closed();
-    const held = from === start ? undefined : entry.stretches.find(item => item.start === from && item.end === to);
-    return { state: "said", text: cut(trimmed(words), WORDS), ...(held ? { place: place(entry, held) } : {}), ...turn.told };
+    // As far as was just read: the file may have grown since the catalogue took it in. Not for one that begins after that: the catalogue could not tell what stands ahead of it.
+    const known = entry.stretches.find(item => item.start === from), elsewhere = typeof opened === "string" || !known || (from === start && known.end === to) ? {} : { place: place(entry, { start: from, end: to, hash: opened.hash }) };
+    return { state: "said", text: cut(trimmed(words), WORDS), ...elsewhere, ...turn.told };
   }
 
   /** The owner's words sent again right away, to the letter, before anything was said back, count once: the last of them, which the work went on from. `picked` goes by time. */
