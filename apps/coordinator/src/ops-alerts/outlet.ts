@@ -12,7 +12,7 @@ export type AlertOutletConfig =
 
 /** The alerts this version has words for. A newer version may have left others in the table: those are not sent, because any words of ours would be wrong. */
 export const ALERT_KINDS = ["provider_hold", "session_quota_block", "child_loss_block", "child_loss", "stall", "scheduling_stall", "leader_session_ambiguous",
-  "model_unknown", "compacting_in_circles"] as const;
+  "model_unknown", "compacting_in_circles", "outside_schedule", "outside_list"] as const;
 
 export interface AlertMessage {
   schema: "evoloop.alert.v1";

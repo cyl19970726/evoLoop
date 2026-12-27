@@ -33,6 +33,8 @@ export interface StandsAt {
   by: string | null;
   /** Who had it before, or, of what is held or waits for another Task, who has it. Null: not told. */
   from: string | null;
+  /** While it is being made: who has it, where that is not whose turn it is (`by`): it is held, or waits for another Task. */
+  has?: string;
   /** Who tried it, or used it, sent it back, and it was not handed over again yet. */
   back: boolean;
   /** Of `写清`: work on it was begun, and nobody has it any more. */
@@ -75,7 +77,7 @@ export function standsAt(row: Row): StandsAt {
   // Whether it was sent back, and why it came to nothing where it was not, the goal map asks in the same words.
   const returned = wasSentBack(row), nothing = cameToNothing(row), because = returned ? null : nothing === "check" ? "unsound" as const : nothing === "redo" ? "redo" as const : null;
   const at = (step: StepName, waits: Waits, by: string | null, from: string | null = null, more: Partial<StandsAt> = {}): StandsAt =>
-    ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...person && by === holder && { person }, ...more });
+    ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...(step === "写清" || step === "做") && holder !== null && holder !== by && { has: holder }, ...person && by === holder && { person }, ...more });
 
   // Who said last what it goes by. Somebody else may have said something after who was asked: that settles nothing. Bad in real use, by whom is not told.
   const last = current?.observationActorId ?? null, asked = current?.consumer ?? null;
