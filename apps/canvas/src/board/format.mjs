@@ -159,8 +159,9 @@ export function joinEntry(base, mine, theirs) {
 /** A stable text of the index: the same content is the same bytes. @param {Index} index */
 export const writeIndex = index => `${JSON.stringify(index, null, 2)}\n`;
 
-/** The head of the table that the page lays out for one to fill in. */
-export const COLUMNS = ["一列", "二列", "三列"];
+const cell = "border: 1px solid #d6d9df; padding: 0.6em 0.8em; height: 1.5em; text-align: left", row = (/** @type {string} */ tag, /** @type {string[]} */ words) => `<tr>${words.map(word => `<${tag} style="${cell}${tag === "th" ? "; font-weight: 600; background: #f3f4f6" : ""}">${word}</${tag}>`).join("")}</tr>`;
+/** The table that the page lays out for one to fill in. */
+export const blankTable = `<table style="border-collapse: collapse; width: 100%; font-size: 15px; background: #ffffff; color: #1a1d24">\n<tbody>\n${row("th", ["一列", "二列", "三列"])}\n${row("td", ["", "", ""])}\n${row("td", ["", "", ""])}\n</tbody>\n</table>`;
 /** The script of a board that works nothing out. */
 export const IDLE = `class Component extends DCLogic {
 renderVals() { return {}; }

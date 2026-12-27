@@ -7,7 +7,7 @@ import { mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { main } from "../src/cli.mjs";
-import { blankBoard } from "../src/board/format.mjs";
+import { blankBoard, blankTable } from "../src/board/format.mjs";
 import { KEPT, MANY, ROOM, past, put, untouched } from "../src/service/aside.mjs";
 import { Folder, hash } from "../src/service/folder.mjs";
 import { zip } from "../src/picture/zip.mjs";
@@ -346,12 +346,16 @@ test("where only little of it is gone, or it says the same in another way, it is
   { const one = await newly(lockers), more = "又一块.dc.html"; await one.folder.save({ files: [{ path: more, text: its, base: null, from: null }] }); await rm(one.at(more)); const { page } = await came(one, table([["上午", "归还"]])); assert.deepEqual([page.length, (await one.folder.versions()).length], [2, 1]); const { texts } = await one.folder.version(1); assert.deepEqual([texts[N].text, texts[more].text], [lockers, its]); }
 });
 test("a board with nothing on it yet, or only the table to be filled in, is nothing to keep", async () => {
-  const filled = table([["一列", "二列", "三列"], ["", "", ""]]);
-  for (const text of [board(""), filled]) for (const then of [its, null]) assert.deepEqual(await came(await newly(text), then), { said: "", page: [], kept: [], now: then });
+  const empty = blankBoard("新的一块", 960, 640), form = blankBoard("表格", 480, 180, `\n${blankTable}\n`);
+  for (const text of [empty, form]) for (const then of [its, null]) assert.deepEqual(await came(await newly(text), then), { said: "", page: [], kept: [], now: then });
   // The list itself is no board. All taken off again by the person; and gone back to how it was: nothing to be told.
   { const one = await canvas(); await rm(one.at(LIST)); const { index } = await one.folder.read(); assert.equal((await one.folder.save({ index: { value: index, base: hash("") } })).ok, true); await writeFile(one.at(LIST), JSON.stringify(list({ [A]: { x: 5, y: 5, w: 600, h: 300 } }))); await one.folder.guard(); assert.deepEqual([await one.folder.byHand(), (await one.folder.versions()).length], [[], 0]); }
   assert.deepEqual(await (await newly(lockers, its, lockers)).folder.byHand(), []);
-  assert.deepEqual(await came(await newly(lockers, board("")), null), { said: "", page: [], kept: [], now: null });
+  // Not a word of the person's on these, and yet something: it is in a version, whether it is written over or taken away.
+  const body = inside => `<!doctype html><html><head></head><body>${inside}</body></html>`;
+  for (const text of [form.replace("</table>", '</table><img src="p.png">'), form.replace("</table>", '</table><svg viewBox="0 0 9 9"><path d="M0 0L9 9"></path></svg>'), form.replace("#f3f4f6", "#fff4e6"), empty.replace("#ffffff", "#fff4e6"), empty.replace("#1a1d24", "#2a1d24"), body('<video src="a.mp4"></video>'), body('<div style="background: url(p.png); height: 90px"></div>'), body("<textarea>三号柜</textarea>"), body('<div id="app"></div><script src="./app.js"></script>')])
+    for (const then of [its, null]) assert.deepEqual((await came(await newly(text), then)).kept, [text]);
+  assert.deepEqual(await came(await newly(lockers, empty), null), { said: "", page: [], kept: [], now: null });
 });
 test("a new board of the person's, and an agent's older copy: the word changed since goes into it, and from then on the agent's own text is its own", async () => {
   const next = lockers.replace("五号柜", "八号柜");
@@ -367,16 +371,44 @@ test("a board the person has written into goes on being theirs under another nam
   const next = lockers.replace("五号柜", "八号柜"), M = "值班.dc.html";
   { const one = await newly(lockers, next); await rename(one.at(N), one.at(M)); await one.folder.guard(); assert.match((await one.folder.byHand()).join(), /使用者自己改过.*值班\.dc\.html.*八号柜/); assert.equal((await came(one, lockers, M)).now, next); }
   { const one = await newly(lockers); await rename(one.at(N), one.at(M)); await one.folder.guard(); const { said, page, kept } = await came(one, its, M); assert.match(said, /三号柜/); assert.deepEqual([page.length, kept], [1, [lockers]]); }
-  { const one = await newly(lockers, next); await one.folder.save({ files: [{ path: N, text: null, base: hash(next), from: next }] }); await one.folder.save({ files: [{ path: N, text: next, base: null, from: null }] }); const { said, kept } = await came(one, lockers); assert.match(said, /没有了：“周二 八号柜”/); assert.deepEqual(kept, [next]); }
+  { const one = await newly(lockers, next); await one.folder.save({ files: [{ path: N, text: null, base: hash(next), from: next }] }); await one.folder.save({ files: [{ path: N, text: next, base: null, from: null }] }); const { said, now } = await came(one, lockers); assert.match(said, /已经替你放回去/); assert.equal(now, next); }
   // An agent that has read what stood there in between; and one that puts the board where the person has another.
   { const last = next.replace("八号柜", "九号柜"), one = await newly(lockers, next, last); await rename(one.at(N), one.at(M)); await one.folder.guard(); assert.equal((await came(one, next.replace("三号柜", "一号柜"), M)).now, last.replace("三号柜", "一号柜")); }
-  { const one = await newly(lockers); await one.folder.save({ files: [{ path: M, text: its, base: null, from: null }] }); await rename(one.at(N), one.at(M)); await one.folder.guard(); assert.equal((await one.folder.version(1)).texts[M].text, its); }
+  { const one = await newly(lockers); await one.folder.save({ files: [{ path: M, text: its, base: null, from: null }] }); await rename(one.at(N), one.at(M)); await one.folder.guard(); await came(one, page("别的", "话"), M); const { texts } = await one.folder.version(1); assert.deepEqual([texts[N].text, texts[M].text], [lockers, its]); }
+  { const one = await canvas(); for (const [path, text, from] of [[A, mine, was], [N, its, null]]) await one.folder.save({ files: [{ path, text, base: from === null ? null : hash(from), from }] }); await rename(one.at(A), one.at(N)); await one.folder.guard(); await came(one, page("别的", "话")); const all = []; for (const { n } of await one.folder.versions()) all.push(...Object.values((await one.folder.version(n)).texts).map(({ text }) => text)); assert.ok(all.includes(mine) && all.includes(its)); }
+  // Where the person has taken another away before: that has no part in it.
+  { const one = await newly(lockers, next), more = next.replace("三号柜", "一号柜"), save = (text, from) => one.folder.save({ files: [{ path: M, text, base: from === null ? null : hash(from), from }] }); await save(its, null); await save(null, its); await rename(one.at(N), one.at(M)); await one.folder.guard(); await save(more, next); assert.match((await came(one, lockers, M)).now, /一号柜.*八号柜/); }
+  // Another board under the name of one taken away is that other one.
+  { const one = await newly(lockers), save = (text, from) => one.folder.save({ files: [{ path: N, text, base: from === null ? null : hash(from), from }] }); await save(null, lockers); await save(its, null); await one.folder.guard(); assert.deepEqual([await one.folder.byHand(), (await one.folder.versions()).length], [[], 0]); assert.deepEqual((await came(one, lockers)).kept, [its]); }
   // Its place on the wall is in the version, though the agent has taken it out of the list as well.
   { const one = await newly(lockers), { index, indexHash } = await one.folder.read(), without = await readFile(one.at(LIST), "utf8"); index.boards[N].x = 901; assert.equal((await one.folder.save({ index: { value: index, base: indexHash } })).ok, true); await one.folder.save({ files: [{ path: N, text: next, base: hash(lockers), from: lockers }] }); await one.folder.byHand(); await writeFile(one.at(LIST), without); await came(one, null); assert.equal((await one.folder.version(1)).index.boards[N].x, 901); }
   // Somebody else's canvas put together with this one has changed a word in it meanwhile.
   { const one = await newly(lockers); await one.folder.alone(async () => { await one.folder.put(N, lockers, next); await one.folder.hand.goesOn(N, lockers, next, had => had.replace("五号柜", "八号柜")); }); assert.deepEqual((await came(one, its)).kept, [next]); }
-  // The list cannot be read: no version can be kept, so it waits.
-  { const one = await newly(lockers), list_ = await readFile(one.at(LIST), "utf8"); await writeFile(one.at(LIST), "{"); await writeFile(one.at(N), its); await one.folder.guard(); await writeFile(one.at(LIST), list_); assert.deepEqual((await came(one, its)).kept, [lockers]); }
+  // As it was when somebody else wrote over it, however often the person had gone on with it.
+  { const third = next.replace("三号柜", "一号柜"), one = await newly(lockers, next, third, third.replace("周一", "周五")); assert.deepEqual((await came(one, its)).kept, [third.replace("周一", "周五")]); }
+});
+test("what an agent has made stays its own: taken away by the person and brought back, or copied, it may write that anew and nobody is told that something of the person's is gone", async () => {
+  const back = async (one, text) => { for (const [next, from] of [[null, text], [text, null]]) assert.equal((await one.folder.save({ files: [{ path: A, text: next, base: from === null ? null : hash(from), from }] })).ok, true); };
+  { const one = await canvas(); await one.folder.byHand(); await back(one, was); assert.deepEqual(await came(one, its, A), { said: "", page: [], kept: [], now: its }); }
+  for (const texts of [[was], [was, later, was]]) { const one = await newly(...texts); await pause(20); assert.deepEqual((await came(one, null)).kept, [was]); assert.deepEqual(await came(one, its, A), { said: "", page: [], kept: [was], now: its }); }
+  // Written by the agent while it was away: what the person had there before has no part in what they change in it now.
+  { const one = await newly(lockers, lockers.replace("五号柜", "八号柜"), lockers.replace("五号柜", "九号柜")), last = lockers.replace("五号柜", "九号柜"), more = its.replace("先登记", "先签名"); await one.folder.save({ files: [{ path: N, text: null, base: hash(last), from: last }] }); await writeFile(one.at(N), its); await one.folder.save({ files: [{ path: N, text: more, base: hash(its), from: its }] }); assert.deepEqual(readdirSync(one.at(".canvas/hand")).filter(name => /steps$/.test(name)), []); assert.match((await one.folder.byHand()).join(), /“先登记” → “先签名”/); }
+  // So many are remembered, and no more.
+  { const one = await canvas(); for (let i = 0; i < 30; i++) { const path = `第${i}块.dc.html`; await one.folder.save({ files: [{ path, text: its, base: null, from: null }] }); await one.folder.save({ files: [{ path, text: null, base: hash(its), from: its }] }); } assert.equal(Object.keys((await one.folder.hand.all()).away).length, 24); assert.equal(readdirSync(one.at(".canvas/hand")).length, 24 * 2 + 1); }
+});
+test("a folder where the person's new board was is one that is gone, and holds up no other", async () => {
+  const one = await newly(lockers); await rm(one.at(N)); await mkdir(one.at(N)); await one.folder.guard(); assert.match((await one.folder.byHand()).join(), /你删掉了.*三号柜/); assert.equal((await one.folder.version(1)).texts[N].text, lockers); assert.equal((await one.folder.save({ files: [{ path: A, text: mine, base: hash(was), from: was }] })).ok, true);
+});
+test("while no version can be kept nothing more goes over what the person had: neither what they write into the agent's text, nor its removal", async () => {
+  for (const [then, next] of /** @type {Array<[string | null, string | null]>} */ ([[its, its.replace("先登记", "先签名")], [its, null], [null, its], [its, lockers]])) {
+    const one = await newly(lockers), list_ = await readFile(one.at(LIST), "utf8"); await writeFile(one.at(LIST), "{"); if (then === null) await rm(one.at(N)); else await writeFile(one.at(N), then); await one.folder.guard();
+    const { refused } = await one.folder.save({ files: [{ path: N, text: next, base: then === null ? null : hash(then), from: then }] });
+    // The person's own again: that may stand there.
+    if (next === lockers) { assert.deepEqual([refused, await one.text(N)], [{}, lockers]); continue; }
+    assert.match(refused[N], /还没留下/); assert.equal(existsSync(one.at(N)) ? await one.text(N) : null, then);
+    await writeFile(one.at(LIST), list_); await one.folder.guard(); assert.equal((await one.folder.version(1)).texts[N].text, lockers);
+    assert.deepEqual((await one.folder.save({ files: [{ path: N, text: next, base: then === null ? null : hash(then), from: then }] })).refused, {});
+  }
 });
 test("things in one another ever deeper hold up nothing: the board is saved, and so are the others when an agent has written such a one", async () => {
   const deep = board(`${"<div>".repeat(9000)}三号柜${"</div>".repeat(9000)}`), one = await newly(deep); assert.equal(await one.text(N), deep);

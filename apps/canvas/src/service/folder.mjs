@@ -236,6 +236,9 @@ export class Folder {
           let now = await readText(this.at(path)); const known = () => now === text || (now === null ? base === null : base === hash(now));
           // Not what this was made from: written since the guard above looked, perhaps from an older copy, and perhaps only half of it is there yet.
           if (!known()) { await this.hand.guard(); now = await atRest(this.at(path)); }
+          // An agent has written over what the person had, and no version can be kept of that yet: till then nothing more goes over it.
+          const mine = await this.hand.mine(path);
+          if (mine !== null && mine !== now && mine !== text && (await this.read()).broken) { refused[path] = "智能体盖掉了你原来写的，canvas.json 又读不了，那份还没留下，先把它改对"; break; }
           const both = known() ? text : now !== null && text !== null && typeof from === "string" && hash(from) === base ? merge(from, text, now) : null, apart = both === null && !known();
           if (!apart && (both === now || await this.put(path, now, both, true))) {
             hashes[path] = both === null ? null : hash(both); if (both !== null && both !== text) texts[path] = both;
