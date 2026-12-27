@@ -29,7 +29,7 @@ test("the desktop pages: one squad", { skip, timeout: 180_000 }, async t => {
 
   await t.test("with a leader: who may write to whom, whom its things go to first, what stayed in it today, and what its leader decides; and back to them all", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsSquads(four, [{ from: ["as-me"], to: "开发甲", steer: false, start: false }, { from: ["A 群助手"], to: "开发乙", steer: false, start: false }]) }); await page.setViewportSize({ width: 1440, height: 1000 }); await toSquad(page, "开发组");
-    assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 组长，运行中", "开发乙 停住了", "独立体验 运行中", "C 群助手 空闲", "统筹 跟全组，随时", "A 群助手 接待组组长，跟开发甲，随时；能写给开发乙，随时"]);
+    assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 组长，运行中", "开发乙 停住了：连不上模型", "独立体验 运行中", "C 群助手 空闲", "统筹 跟全组，随时", "A 群助手 接待组组长，跟开发甲，随时；能写给开发乙，随时"]);
     assert.match(await region(page, "谁能找谁").locator("p").textContent(), /^开发甲跟开发乙、独立体验、C 群助手随时能互相说；开发乙、独立体验、C 群助手在同一件任务里能互相说$/);
     assert.deepEqual(await each(region(page, "什么事，到谁那里").getByRole("row")), ["什么事 组长 统筹 你", "派活、交活 马上 4 小时没管", "卡住了 马上 1 小时没管", "又没过，换做法 马上 4 小时没管", "组里定不了的 马上 马上", "真用过了 马上", "组长修不了的：排队停了、会话起不来、没人能试 马上", "新开销、付款代码 新页面 退不回去的 新的组和岗位 第一次对外发 改规矩、放宽检查 马上 马上"]);
     assert.deepEqual(await each(region(page, "今天的消息停在哪").getByRole("listitem")), ["组里 18 条", "组外 12 条", "到统筹 4 条", "到你 1 条"]);
@@ -69,12 +69,12 @@ test("the desktop pages: one squad", { skip, timeout: 180_000 }, async t => {
 
   await t.test("without a leader: no rules of whom things go to, for there are none; who is in it, and what is written of who may write to whom", async t => {
     const day = itsSquads(none), { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquad(page, "开发组");
-    assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了", "统筹 跟全组，随时"]); for (const name of ["什么事，到谁那里", "组长自己能定"]) assert.equal(await region(page, name).count(), 0);
-    const map = region(page, "谁能找谁"), filed = (within: "task" | "project") => itsSquads(none, [{ between: ["开发甲", "开发乙", "统筹"], within }]).resources["resource:teamFile"] as { data: object }, three = ["开发甲 运行中", "开发乙 停住了", "统筹 跟全组，随时"];
+    assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了：连不上模型", "统筹 跟全组，随时"]); for (const name of ["什么事，到谁那里", "组长自己能定"]) assert.equal(await region(page, name).count(), 0);
+    const map = region(page, "谁能找谁"), filed = (within: "task" | "project") => itsSquads(none, [{ between: ["开发甲", "开发乙", "统筹"], within }]).resources["resource:teamFile"] as { data: object }, three = ["开发甲 运行中", "开发乙 停住了：连不上模型", "统筹 跟全组，随时"];
     await push(page, "resource:teamFile", filed("task")); await map.getByText("开发甲、开发乙在同一件任务里能互相说").waitFor({ timeout: 3_000 }); assert.deepEqual(await each(map.getByRole("listitem")), three); for (const said of ["同一件任务里", "统筹直接管"]) await map.getByText(said, { exact: true }).waitFor({ timeout: 1_000 });
     await push(page, "resource:teamFile", filed("project")); await map.getByText("开发甲、开发乙随时能互相说").waitFor({ timeout: 3_000 }); assert.deepEqual(await each(map.getByRole("listitem")), three); assert.equal(await map.getByText("同一件任务里", { exact: true }).count(), 0);
     // Nothing written of who may write to whom: who is in it, and no word of that.
-    const all = filed("task"); await push(page, "resource:teamFile", { ...all, data: { ...all.data, lines: null } }); await region(page, "谁在里面").waitFor({ timeout: 3_000 }); assert.deepEqual(await each(region(page, "谁在里面").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了", "统筹直接管"]); assert.equal(await map.count(), 0);
+    const all = filed("task"); await push(page, "resource:teamFile", { ...all, data: { ...all.data, lines: null } }); await region(page, "谁在里面").waitFor({ timeout: 3_000 }); assert.deepEqual(await each(region(page, "谁在里面").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了：连不上模型", "统筹直接管"]); assert.equal(await map.count(), 0);
   });
 
   await t.test("what was not read is said to be so, and one that was written out of the file is not kept", async t => {

@@ -10,6 +10,7 @@ import { heardToday, leftOutWords, seatsOf, squadOf } from "../../../shared/hear
 import { betweenSquads, halfway, loadOf, organised, squadsAt, type Between, type Load, type Named, type SquadShown } from "../../../shared/squads";
 import type { Item } from "../../../shared/steps";
 import { sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
+import { stopWords } from "../../../shared/waiting";
 import { useLink, useListIf, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { memberNow } from "../../shell/state";
@@ -94,7 +95,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   const mate = ({ id, name }: Named, named: boolean) => {
     const member = memberOf(id), words = <>{<span className="relative flex-none"><Face id={id ?? name} name={name} />{member && <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card ${nowOf(member).dot}`} />}</span>}{named && <span className="truncate font-semibold">{name}</span>}</>;
     if (!member) return <span key={name} title={name} className="flex min-w-0 items-center gap-2 text-text-secondary">{words}{!named && <span className="sr-only">{name}</span>}</span>;
-    const { asks, word } = nowOf(member), told = [name, asks ? "在等你" : word].filter(Boolean).join("，");
+    const { asks, word } = nowOf(member), stop = stops.find(each => each.member.id === member.id), told = [name, stop ? stopWords(stop.cause) : asks ? "在等你" : word].filter(Boolean).join("，");
     return <button key={member.id} type="button" data-opens={member.id} aria-label={told} title={told} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className={`flex min-w-0 items-center gap-2 rounded-md transition-opacity duration-150 hover:opacity-75 ${member.id === one ? "outline outline-2 outline-offset-2 outline-line-strong" : ""}`}>{words}</button>;
   };
   /** What there is to say of some of them now: how much they are at, who stands still, who waits for the person. */
@@ -106,7 +107,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
     else if (load && works.length) parts.push(["works", `${names(works)}在忙`]);
     if (load?.waiting) parts.push(["waiting", `${counted(load.waiting, work!.more)}等着接`]);
     if (load?.held) parts.push(["held", `${load.going || load.waiting ? "另有 " : ""}${counted(load.held, work!.more)}在手上`]);
-    if (still.length) parts.push(["still", <span className="text-destructive">{names(still.map(stop => stop.member))}停住了</span>]);
+    for (const why of new Set(still.map(stop => stopWords(stop.cause)))) parts.push([why, <span className="text-destructive">{names(still.filter(stop => stopWords(stop.cause) === why).map(stop => stop.member))}{why}</span>]);
     if (stuck.length) parts.push(["stuck", <span className="text-warning">{names(stuck)}可能卡住</span>]);
     if (asking.length) parts.push(["asks", <span className="text-warning">{names(asking)}在等你</span>]);
     if (!parts.length && load && !work!.more && all.length && all.every(member => nowOf(member).now === "idle")) parts.push(["idle", all.length > 1 ? "都空着" : "空着"]);
@@ -130,7 +131,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
 
   const seats = seatsOf(members, file), faceOf = (name: string, seat = seats.get(name)) => {
     const stop = seat && stops.find(each => each.member.id === seat.id), { asks, stuck: maybe, word } = seat ? nowOf(seat) : { asks: false, stuck: false, word: null };
-    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span className="text-destructive">停住了</span> : asks || maybe ? <span className="text-warning">{asks ? "在等你" : word}</span> : word };
+    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span title={stopWords(stop.cause)} className="text-destructive">{stopWords(stop.cause)}</span> : asks || maybe ? <span className="text-warning">{asks ? "在等你" : word}</span> : word };
   };
   const spoke = here && heard?.rows.find(each => each.id === `squad:${here.name}`) || null;
   const rows = squads.length && width ? inRows(squads, width) : [], longest = stuck[0], since = longest?.item.since ? Math.max(0, now - Date.parse(longest.item.since)) : null;

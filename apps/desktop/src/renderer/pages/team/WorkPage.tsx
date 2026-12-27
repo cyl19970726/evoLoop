@@ -24,6 +24,7 @@ import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
 import { useLeadKnows } from "./useLeadKnows";
+import { useSigners } from "./useSigners";
 import { asked as shownAtFirst, useFlow } from "./useFlow";
 import { useOfToday } from "./useOfToday";
 
@@ -138,7 +139,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   useEffect(() => everyMinute(setClock), []);
   const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const leadKnows = useLeadKnows(stops, lead);
+  const leadKnows = useLeadKnows(stops, lead, members), { nameOf } = useSigners(members);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
@@ -174,7 +175,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   };
   /** What is being done about one that waits too long, or when it is looked at again. Of one that stands still the rest is said beside the list. */
   const seenOf = (item: Item, long: boolean): string | null => {
-    if (item.again) return zone && [knownName(item.again.by, actorId, members), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
+    if (item.again) return zone && [nameOf(item.again.by), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
     if (!item.taskId || !long || item.yours) return null;
     const read = follows.get(item.taskId);
     if (!read?.data) return item.stop ? null : "没读";

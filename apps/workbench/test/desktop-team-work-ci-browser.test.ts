@@ -54,7 +54,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.match(await words(lines(page, "正常等着").nth(2)), /独 独立体验.*统 统筹.*试过了，等关掉/);
     await yours.getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
     // Its time is over and nothing newer was written: it waits too long after all, and says so. With no time written there is the way to who deals with it.
-    const follow = (nextCheckAt: string | null) => push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt, publication: null, actorId: uuid(100), updatedAt: at("12:41") } })), stopped = lines(page, "等太久了").filter({ hasText: "导出改版" });
+    const follow = (nextCheckAt: string | null) => push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt, publication: null, actorId: "as-0", updatedAt: at("12:41") } })), stopped = lines(page, "等太久了").filter({ hasText: "导出改版" });
     await toWork(page); await follow(at("14:00")); await stopped.getByText("说好 14:00 再看，还没有新的").waitFor({ timeout: 5_000 }); assert.deepEqual(await titles(page, "等太久了"), ["团队交接报错修复", "导出改版", "退款几天到账，怎么答"]);
     await follow(null); await stopped.getByRole("button", { name: "看它怎么处理" }).click(); await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
     // Anywhere on a line opens it: the bar too, which lies on top of it.
@@ -148,7 +148,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const day = itsWork(), left = (n: number, title: string, since: string, why: string) => work(n, title, "做", "lead", since, { by: "leader", why });
     // By their name, whatever that is.
     (day.resources["resource:team"] as { data: { members: Array<{ name: string; lead?: boolean }> } }).data.members.find(each => each.lead)!.name = "小周";
-    const note = (actionTaken: string, when: string, reason = "服务照 PR 登记的任务，服务记的。", nextCheckAt: string | null = at("14:00", 1)) => read({ followUp: { actionTaken, reason, nextCheckAt, publication: null, actorId: uuid(100), updatedAt: at(when) } });
+    const note = (actionTaken: string, when: string, reason = "服务照 PR 登记的任务，服务记的。", nextCheckAt: string | null = at("14:00", 1)) => read({ followUp: { actionTaken, reason, nextCheckAt, publication: null, actorId: "as-0", updatedAt: at(when) } });
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [`resource:recovery:${uuid(206)}`]: read({ gate: { phase: "open" }, hold: null }),
       "resource:openWork": { ...read({ tasks: [left(407, "设置页加搜索", "13:00", "merged"), left(411, "导出文件名乱码", "14:30", "stuck"), left(416, "对账单加合计", "12:41", "merged")], more: false }), readAt: at("14:41") },
       [`resource:taskFollowUp:${uuid(407)}`]: note("PR 已经合了，任务还没交付好，等组长收。", "13:00"), [`resource:taskFollowUp:${uuid(411)}`]: note("会话接着做不下去，原因由服务发给组长，等组长定。", "14:30"),
