@@ -21,6 +21,8 @@ test('list documents sends the type, status and title search to the server and k
       ['brief', 'active', '每日简报', '5', 'eyJ2IjoxfQ']);
     assert.equal((await invoke(['list', 'documents', '--kind', 'daily_report'])).code, 0);
     assert.equal(new URL(seen[1]!).searchParams.get('kind'), 'daily_report');
+    assert.equal((await invoke(['list', 'documents', '--kind', 'unkinded'])).code, 0);
+    assert.equal(new URL(seen[2]!).searchParams.get('kind'), 'unkinded');
     const help = JSON.parse((await invoke(['help'])).stdout);
     assert.ok(help.commands.some((line: string) => line.startsWith('list documents --project') && line.includes('brief')));
   } finally { fetch.mock.restore(); }

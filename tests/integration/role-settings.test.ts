@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadIntegrations, useRoleCompositions } from "../../apps/coordinator/src/configuration.js";
-import { readRoleCompositions, type UnreadableRole } from "../../apps/coordinator/src/role-composition.js";
+import { readRoleCompositions, unreadableProjects, type UnreadableRole } from "../../apps/coordinator/src/role-composition.js";
 import { flowProject } from "./flow-fixture.js";
 
 test("role.settings.configure keeps its own versions, binds the runtime and replaces the Role's skills and models", async t => {
@@ -65,4 +65,7 @@ test("role.settings.configure keeps its own versions, binds the runtime and repl
   assert.deepEqual(await future(5, { skills: ["evoloop-workflow"], can: ["pr.create"], future: 1 }), [[{ can: [] }], [[p.roleId, 5, "future"]]]);
   assert.deepEqual(await future(6, { skills: ["evoloop-workflow"], future: 1 }), [[], [[p.roleId, 6, "future"]]]);
   assert.deepEqual(await future(7, { can: ["pr.create"] }), [[{ can: ["pr.create"] }], []]);
+  const counts = async () => { const unreadable: UnreadableRole[] = []; await readRoleCompositions(p.pool, unreadable); return unreadableProjects([], unreadable).includes(p.projectId); };
+  await future(8, { future: 1 }); assert.equal(await counts(), true);
+  await p.pool.query("UPDATE role_definition SET state='retired' WHERE project_id=$1 AND role_id=$2", [p.projectId, p.roleId]); assert.equal(await counts(), false);
 });

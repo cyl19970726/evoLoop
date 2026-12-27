@@ -1,0 +1,75 @@
+/** What 文档 is read from: the service's list of documents, by the kinds its tabs stand for (`shared/docs`). Metadata only; a body is read when a card or a page shows it. */
+import type { Document, Page } from "@evoloop/contracts";
+import { projectPath, ServiceError, type Api } from "./api";
+import { rowOf, type DocFound, type DocRow, type DocShelf, type DocTab } from "../shared/docs";
+
+/** How many pages of 100 are read of one kind before its number is no total any more. */
+export const shelfPages = 5;
+
+async function whole(api: Api, projectId: string, query: string): Promise<{ items: Document[]; more: boolean }> {
+  const items: Document[] = [];
+  let cursor = "", next: string | null = null;
+  for (let page = 0; page < shelfPages; page += 1) {
+    const answer: Page<Document> = await api.read<Page<Document>>(projectPath(projectId, `/documents?limit=100&${query}${cursor}`));
+    items.push(...answer.items); next = answer.nextCursor;
+    if (!next) break;
+    cursor = `&cursor=${encodeURIComponent(next)}`;
+  }
+  return { items, more: next !== null };
+}
+
+/** The kinds each tab is made of. A draft counts everywhere but in 报告, which is only what was formally put out. */
+const sources: ReadonlyArray<readonly [DocTab, readonly string[]]> = [
+  ["daily", ["kind=daily_report&status=active"]],
+  ["spec", ["kind=spec&status=active"]],
+  ["review", ["kind=organization_review&status=active"]],
+  ["report", ["kind=other_report&status=published"]],
+  ["talk", ["kind=discussion&status=active", "kind=issue&status=active"]],
+  ["other", ["kind=brief&status=active", "kind=unkinded&status=active"]],
+];
+const newestFirst = (a: DocRow, b: DocRow) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || b.id.localeCompare(a.id);
+
+/**
+ * Two kinds under one tab, each read up to its own cap: drawn only back to where both are read. What is older than the last one read of a
+ * cut-off kind would stand above the ones of it that are not read.
+ */
+function together(answers: ReadonlyArray<{ items: Document[]; more: boolean }>): DocRow[] {
+  if (answers.length === 1) return answers[0]!.items.map(rowOf);
+  const reached = answers.flatMap(answer => answer.more ? [answer.items.at(-1)?.updatedAt ?? ""] : []).sort().at(-1) ?? "";
+  return answers.flatMap(answer => answer.items).map(rowOf).filter(row => (row.updatedAt ?? "") >= reached).sort(newestFirst);
+}
+
+export async function readShelf(api: Api, projectId: string): Promise<DocShelf> {
+  let unkindedUnread = false as boolean;
+  /** A service from before `unkinded` refuses the word: the rest is read all the same, and the page says what it could not list. */
+  const readOne = (query: string) => whole(api, projectId, query).catch(error => {
+    if (!query.startsWith("kind=unkinded") || !(error instanceof ServiceError) || error.status !== 400) throw error;
+    unkindedUnread = true;
+    return { items: [] as Document[], more: false };
+  });
+  const read = await Promise.all(sources.map(async ([tab, queries]) => {
+    const answers = await Promise.all(queries.map(readOne));
+    // Of one kind they come in the service's order (the daily ones by their day); two kinds together go by when they last changed.
+    return { tab, rows: together(answers), more: answers.some(answer => answer.more) };
+  }));
+  const tabs = Object.fromEntries(read.map(({ tab, rows }) => [tab, rows])) as DocShelf["tabs"];
+  const one = async (kind: string) => (await api.read<Page<Document>>(projectPath(projectId, `/documents?limit=1&kind=${kind}&status=active`))).items.length > 0;
+  const anyReport = tabs.report.length > 0 || await one("other_report") || await one("delivery_report");
+  return { tabs, more: read.filter(item => item.more).map(item => item.tab), anyReport, ...unkindedUnread ? { unkindedUnread: true as const } : {} };
+}
+
+/**
+ * The documents a title search finds, or (`kind: "report"`, 看全部 of 报告) every report that is no daily one, drafts and handed-in ones
+ * included. A Task's own text is read on its Task. The service filters by one kind only, so a page can hold nothing to show: the next is
+ * read then, a few at most, and 更多 goes on from where it stopped.
+ */
+export async function findDocuments(api: Api, projectId: string, { search, kind, cursor }: { search?: string; kind?: "report"; cursor?: string }): Promise<DocFound> {
+  const query = ["limit=100", "status=active", kind && `kind=${kind}`, search && `search=${encodeURIComponent(search)}`].filter(Boolean).join("&");
+  let next: string | null = cursor ?? null, items: Document[] = [];
+  for (let page = 0; page < shelfPages && items.length === 0 && (page === 0 || next !== null); page += 1) {
+    const answer: Page<Document> = await api.read<Page<Document>>(projectPath(projectId, `/documents?${query}${next ? `&cursor=${encodeURIComponent(next)}` : ""}`));
+    next = answer.nextCursor;
+    items = answer.items.filter(item => item.kind !== "task" && !(kind === "report" && item.reportDay));
+  }
+  return { items: items.map(rowOf), nextCursor: next };
+}
