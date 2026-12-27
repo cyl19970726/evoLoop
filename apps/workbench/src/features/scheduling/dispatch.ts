@@ -17,9 +17,9 @@ const reasons: Record<string, string> = {
   POLICY_REVOKED: "直派策略已撤销，这次交给 Leader",
   POLICY_CIRCUIT_OPEN: "直派已熔断（队伍项的运行连续失败），这次交给 Leader",
   CIRCUIT_OPEN: "直派已熔断（队伍项的运行连续失败），改回交 Leader",
-  RETURNED_TO_LEADER: "任务模板或职责绑定变了，直派不再有效，这次交给 Leader",
+  RETURNED_TO_LEADER: "任务模板或职责写的内容变了，直派不再有效，这次交给 Leader",
   TEMPLATE_CHANGED: "任务模板变了，直派不再有效",
-  ROLE_BINDING_CHANGED: "职责绑定变了，直派不再有效",
+  ROLE_BINDING_CHANGED: "职责写的内容变了，直派不再有效",
   NO_AVAILABLE_SESSION: "名单里没有能接收的会话，交给 Leader",
   BUSINESS_IDENTITY_UNBOUND: "名单里的会话没有绑定业务身份，交给 Leader",
 };

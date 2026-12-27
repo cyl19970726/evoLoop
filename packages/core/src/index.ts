@@ -27,7 +27,8 @@ import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveU
 export { beijing, sendsBack } from "./live-use.js";
 export { AGREE, IMPROVEMENT_METHOD, MOVED_ON, NOT_NOW } from "./improvement-gate.js";
 export { nextChase } from "./improvement-chase.js";
-export type { ImprovementChase, ImprovementWatch } from "./improvement-watch.js";
+export { improvementInShort, plainHeadings } from "./improvement-tasks.js";
+export type { ImprovementChase, ImprovementWatch, LastTry } from "./improvement-watch.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
@@ -1668,11 +1669,11 @@ export class WorkflowService {
     return this.read(principal, projectId, async reader => this.waitingView(reader, principal.actorId));
   }
   /** The same list for the service's own reminders: no caller, so nothing is "for you". Whoever looks at an 改进任务 is told by `improvementWatch`'s caller. */
-  async liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+  async liveUseReminders(projectId: string, unread: (error: unknown) => void = () => {}): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     // What cannot be read keeps nobody else from being told; the two send under one message id, so none is told twice.
     const settings = await Promise.resolve(this.deps.improvementTasks?.(projectId)).catch(() => null);
     return this.deps.uow.read(projectId, async reader => {
-      const view = await this.waitingView(reader, null), taken = settings?.sender ? await improvementLooks(reader, settings) : null;
+      const view = await this.waitingView(reader, null), taken = settings?.sender ? await improvementLooks(reader, settings).catch(error => { unread(error); return null; }) : null;
       return taken ? { ...view, items: view.items.filter(item => !taken.has(item.taskId)) } : view;
     });
   }

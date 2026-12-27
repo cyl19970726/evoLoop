@@ -73,7 +73,8 @@ try {
 
   // The coordinator goes away for a minute while the client is open, and says something new after it is back.
   service("stop");
-  await page.until("正在重新连接"); await wait(11_000); await page.until("离线，内容截至");
+  // Nothing is written until the break is ten seconds old.
+  await wait(11_000); await page.until("离线", 50, "aside [role=status]");
   say(`服务停了：侧栏说 ${JSON.stringify(await page.read(`document.querySelector("aside [role=status]").innerText.split("\\n")[0]`))}，聊天还在，发送按钮${await page.read(`[...document.querySelectorAll("button")].find(item => item.getAttribute("aria-label") === "发送").disabled`) ? "按不了" : "还能按"}`);
   await page.picture(join(out, "5-服务停了.png"));
   await wait(49_000);
@@ -92,7 +93,7 @@ try {
 
   service("stop");
   [page, took] = await opened("第 1 个要你定的事");
-  await page.press("统筹"); await page.until("第 19999 段"); await page.until("离线，内容截至");
+  await page.press("统筹"); await page.until("第 19999 段"); await page.until("离线", 50, "aside [role=status]");
   say(`断网打开：${took} ms 后看到上次的内容，${JSON.stringify(await page.read(`document.querySelector("aside [role=status]").innerText.split("\\n")[0]`))}`);
   await page.picture(join(out, "6-断网打开.png"));
   service("start");
