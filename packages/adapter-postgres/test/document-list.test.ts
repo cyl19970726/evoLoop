@@ -133,6 +133,21 @@ async function deliver(report: { documentId: string; revisionId: string }, body:
 const refused = async (command: Record<string, unknown>, who: Principal = lead) =>
   await workflow.execute(who, { projectId: p, operationId: randomUUID(), ...command } as never) as { status: string; code?: string; message?: string };
 
+test("没写种类: the documents that say no kind and that no Task handed in, page by page", async () => {
+  const kindless = [];
+  for (let i = 0; i < 4; i += 1) kindless.push(await save(`没写种类 ${i}`, null));
+  const handed = await save("没写种类的交付", null);
+  await deliver(handed, "# 没写种类的交付");
+  const report = await save("没写种类里不该有的报告", "report"), brief = await save("没写种类里不该有的简报", "brief");
+  const all = await readAll("unkinded"), ids = all.map(d => d.id);
+  for (const made of kindless) assert.ok(ids.includes(made.documentId));
+  assert.equal(new Set(ids).size, ids.length, "pages of three neither repeat");
+  assert.equal(ids.length, (await readAll()).filter(d => d.kind === null).length - 1, "nor skip: every one without a kind but the one handed in");
+  assert.ok(all.every(d => d.kind === null), "no report, no brief, no Task's own text");
+  for (const other of [handed, report, brief]) assert.ok(!ids.includes(other.documentId));
+  assert.ok((await readAll("delivery_report")).some(d => d.id === handed.documentId), "what was handed in is listed there");
+});
+
 test("日报: the reports that say which day they are of, the latest day first, every one of a day, delivered or not, and in no other report list", async () => {
   const days = ["2026-12-20", "2026-12-23", "2026-12-24", "2026-12-23", "2026-12-22", "2026-12-23"];
   const made = [];

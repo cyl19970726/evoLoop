@@ -2,6 +2,8 @@ import { useCallback, useState } from "react";
 import type { AppView } from "../../shared/bridge";
 import { useResource } from "../data/hooks";
 import { AgentPage } from "../pages/AgentPage";
+import { DocsPage, type DocsAt } from "../pages/docs/DocsPage";
+import { SchedulePage, type ScheduleAt } from "../pages/schedule/SchedulePage";
 import { GoalsPage } from "../pages/GoalsPage";
 import { TaskPage } from "../pages/TaskPage";
 import { NewSessionPage } from "../pages/session/NewSessionPage";
@@ -41,8 +43,12 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const onPart = useCallback((part: Part) => inTeam({ part: part === "abilities" ? part : undefined }), [inTeam]);
   const onPerson = useCallback((id: string | null) => inTeam({ person: id ?? undefined }), [inTeam]);
   const onTeamTask = useCallback((id: string | null) => inTeam({ task: id ?? undefined }), [inTeam]);
+  const onDocs = useCallback((to: DocsAt) => setPlace(from => ({ ...from.kind === "docs" && from, ...to, kind: "docs" })), []);
+  const onSchedule = useCallback((to: ScheduleAt) => setPlace({ kind: "schedule", ...to }), []);
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
+    if (place.kind === "docs") return <DocsPage at={place} onGo={onDocs} onOpenAgent={openAgent} />;
+    if (place.kind === "schedule") return <SchedulePage at={place} onGo={onSchedule} onOpenAgent={openAgent} onOpenTask={openTask} />;
     if (place.kind === "team" && place.side === "work") return <WorkPage task={place.task ?? null} onSide={onSide} onTask={onTeamTask} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "team" && place.part) return <AbilityPage person={place.person ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onOpenAgent={openAgent} />;
     if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;

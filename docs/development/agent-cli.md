@@ -124,7 +124,7 @@ npm run --silent cli -- context "$TASK_ID" --project "$PROJECT_ID"
 npm run --silent cli -- command schema task.create
 ```
 
-`list documents` 按当前修订时间倒序返回（`daily_report` 例外，见下）（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或三个不是类型的筛选：`daily_report`（写了是哪一天的日报，按那一天从新到旧）、`delivery_report`（被某项任务的交付当作产物，写了日期的日报除外）、`other_report`（类型为 report，两样都不是）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。写日报：`document.create` 的 `kind` 填 `report`，`reportDay` 填那一天，比如 `"2026-12-25"`；已有的用 `document.reportDay.set` 补。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
+`list documents` 按当前修订时间倒序返回（`daily_report` 例外，见下）（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或四个不是类型的筛选：`daily_report`（写了是哪一天的日报，按那一天从新到旧）、`delivery_report`（被某项任务的交付当作产物，写了日期的日报除外）、`other_report`（类型为 report，两样都不是）、`unkinded`（保存时没写种类，也不是哪项任务的交付）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。写日报：`document.create` 的 `kind` 填 `report`，`reportDay` 填那一天，比如 `"2026-12-25"`；已有的用 `document.reportDay.set` 补。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
 
 `task UUID --history` 展示已保存的真实修订及当时状态；`document UUID --revision UUID`、`original DOCUMENT_UUID --revision UUID [--out NEW_DIRECTORY]` 指向固定原件。`context` 应带回 Task 的封存依据及可读来源，并明确 `complete` 或逐项 `partial`；总读取预算为 16 MiB，超限时列出未读固定 ID，可按其修订逐项调用 `original`。来源失败时不可把最近版本猜作任务依据。HTML 与资源包导出只进入调用者指定的私有**新目录**，其父目录须已存在；可放在仓库外，或明确被 Git 忽略的本机目录，不公开原件。对于运行、负责人讨论、日程等，按 `list`/`read` 的实际帮助读取。普通 `get /api/...` 保留为同源只读兼容入口。
 
@@ -725,7 +725,7 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 ## Leader 通知包
 
-Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT/leader-notice-packets/PACKET` 读每一项的状态与版本，读当前 Task 和固定来源，再用 `command run` 提交 `leader.notice.handle`（`command schema leader.notice.handle` 取结构）：`noticeId`、`expectedVersion`、`disposition`（`handled` 或 `deferred`）、`reason`，延后要写 `notBefore`。重复提交同一操作安全；版本过期（`VERSION_CONFLICT`）要重新读。只读到这包不算处理，一轮正常结束只记“已看到”。
+Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT/leader-notice-packets/PACKET` 读每一项的状态与版本，读当前 Task 和固定来源，再用 `command run` 提交 `leader.notice.handle`（`command schema leader.notice.handle` 取结构）：`noticeId`、`expectedVersion`、`disposition`（`handled` 或 `deferred`）、`reason`，延后要写 `notBefore`；`packetId` 写是哪一包，可以不写，组长要写。重复提交同一操作安全；版本过期（`VERSION_CONFLICT`）要重新读。只读到这包不算处理，一轮正常结束只记“已看到”。
 
 被阻塞的包（读到后那一轮失败且恢复门关闭）不会自动重发，它出现在 `work` 的 Leader 索引（`blockedNoticePackets`，带包编号和提示）。先按 Session 恢复流程恢复恢复门，再用 `request leader.notice.recover --project UUID --id 包编号 --file BODY.json --receipt UUID`（body 只写 `{"reason":"..."}`，需要项目管理决定权）恢复这一包，其中的项进入下一包。`leader.notice.recover` 带 `expectedOperationId` 等四个 ID 的旧形式仍用于迁移前已有的、消息被拒绝的通知。包的步骤（打包、已送、观察）只由配置里的通知发送身份运行，不是 Agent 的命令。
 

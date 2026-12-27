@@ -153,12 +153,13 @@ export interface Document {
 }
 export type DocumentKind = "task" | "issue" | "spec" | "discussion" | "report" | "organization_review" | "brief";
 /**
- * What a document list can be filtered by: a stored kind, or one of three that are not kinds: 日报 (a report that says which day it is
- * of, delivered or not; the latest day first), 交付报告 (a document some Task's Delivery names as its artifact) and 其他报告 (a report that
- * is neither). Newest change first; `updatedAt` is the time of the current revision.
+ * What a document list can be filtered by: a stored kind, or one of four that are not kinds: 日报 (a report that says which day it is
+ * of, delivered or not; the latest day first), 交付报告 (a document some Task's Delivery names as its artifact), 其他报告 (a report that
+ * is neither) and 没写种类 (`unkinded`: a document saved without a kind that no Delivery names). Newest change first; `updatedAt` is the
+ * time of the current revision.
  */
-export const documentListKindSchema = /* @__PURE__ */ z.union([documentKindSchema, /* @__PURE__ */ z.enum(["daily_report", "delivery_report", "other_report"])]);
-export type DocumentListKind = DocumentKind | "daily_report" | "delivery_report" | "other_report";
+export const documentListKindSchema = /* @__PURE__ */ z.union([documentKindSchema, /* @__PURE__ */ z.enum(["daily_report", "delivery_report", "other_report", "unkinded"])]);
+export type DocumentListKind = DocumentKind | "daily_report" | "delivery_report" | "other_report" | "unkinded";
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 /** A list's lifecycle filter: one stored status, or every status that is not archived. */
 export type DocumentStatusFilter = DocumentStatus | "active";
