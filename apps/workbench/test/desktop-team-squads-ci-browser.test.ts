@@ -14,7 +14,13 @@ const toSquads = async (page: any) => {
   await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button", { name: "组织" }).click();
 };
 const mates = (page: any, name: string) => squad(page, name).locator("button:not([data-squad])").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label")));
-const runsOver = (page: any) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll("section")].some(one => one.scrollWidth > one.clientWidth + 1));
+/** Laid out anew after the window changed, which takes a frame or more: nothing runs over once that holds for ten in a row. */
+const runsOver = (page: any): Promise<boolean> => page.evaluate(async () => {
+  for (let calm = 0, until = performance.now() + 3_000; performance.now() < until;) {
+    await new Promise(requestAnimationFrame); if (document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll("section")].some(one => one.scrollWidth > one.clientWidth + 1)) calm = 0; else if (++calm === 10) return false;
+  }
+  return true;
+});
 const failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
 
 test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, async t => {
@@ -64,7 +70,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     await squad(page, "卡在两个组中间").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在手上 接待组 3 条");
     assert.equal(await words(squad(page, "开发组")), "开发组 今天报统筹 4 条 开发甲 组长 1 件在办，另有 1 件在手上，开发乙停住了"); assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 1 件在手上，A 群助手可能卡住，B 群助手在等你");
     // It waits for another Task: whose turn it is there is nobody's, and it is with them all the same.
-    await push(page, "resource:openWork", tasks({ [uuid(410)]: { step: "做", waits: "task", by: null, from: uuid(205), has: uuid(207), task: { id: uuid(407), title: "设置页加搜索", over: null } }, [uuid(403)]: {}, [uuid(411)]: {} })); await page.waitForTimeout(200); assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在手上 接待组 3 条");
+    await push(page, "resource:openWork", tasks({ [uuid(410)]: { step: "做", waits: "task", by: null, from: uuid(205), has: uuid(207), task: { id: uuid(407), title: "设置页加搜索", over: null } }, [uuid(403)]: {}, [uuid(411)]: {} })); await squad(page, "开发组").getByText("在手上").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在手上 接待组 3 条");
     // The list was not read to its end: nobody is said to have nothing.
     await push(page, "resource:openWork", { ...list, data: { tasks: [], more: true } }); await squad(page, "体验组").getByText("在手上").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await page.getByText("空着").count(), 0);
   });
