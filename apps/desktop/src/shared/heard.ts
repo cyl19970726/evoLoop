@@ -1,6 +1,6 @@
 /** Who said how much to whom today, and how far up it went (canvas board 83): what stayed among themselves, what went to the lead, what came to this person. */
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
-import type { TeamRevision } from "@evoloop/contracts/team";
+import type { SquadRight } from "@evoloop/contracts/team-spec";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
 import type { TeamDay } from "./team-day";
 import type { TeamMember } from "./team";
@@ -29,14 +29,10 @@ export interface TeamFile {
   members: Array<{ name: string; roleId: string; actorId: string; sessionId: string | null }>;
   /** The identity the service's own notices are sent with. */
   sender: string | null;
-  squads: Array<{ name: string; title: string; lead: string | null; members: string[] }>;
+  squads: Array<{ name: string; title: string; lead: string | null; members: string[]; /** What its leader may decide of its own Tasks. */ decides: SquadRight[]; /** When the one above hears of what the leader has; null: nobody leads it. */ up: { stuck: string; again: string; done: "now" | "daily" } | null }>;
+  /** Who may write to whom, the lines a squad brings among them: by name, and a sender that is none of them by what it signs with. `always`: not only inside a Task they share. */
+  lines: Array<{ between: string[]; always: boolean } | { from: string[]; to: string }>;
 }
-
-/** Of what the service has written; null: nothing was ever written of the team, or it was cleared. */
-export const teamFileOf = (written: Pick<TeamRevision, "spec"> | null): TeamFile => ({
-  members: (written?.spec?.members ?? []).map(({ name, roleId, actorId, sessionId }) => ({ name, roleId, actorId, sessionId: sessionId ?? null })), sender: written?.spec?.notices?.sender ?? null,
-  squads: (written?.spec?.squads ?? []).map(({ name, title, lead, members }) => ({ name, title: title ?? name, lead: lead ?? null, members })),
-});
 
 const most = 200;
 /** What a message begins with, without the marks it is written with. */

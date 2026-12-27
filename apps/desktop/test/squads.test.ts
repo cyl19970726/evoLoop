@@ -10,8 +10,9 @@ import type { TeamMember } from "../src/shared/team";
 const member = (id: string, more: Partial<TeamMember> = {}): TeamMember => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: `s-${id}`, state: null, sessionIds: [`s-${id}`], ...more }) as TeamMember;
 const members = [member("lead", { lead: true }), member("a1"), member("a2"), member("a3"), member("b1"), member("solo")];
 const signed = (id: string, more: object = {}) => ({ name: id, roleId: `role-${id}`, actorId: `as-${id}`, sessionId: null, ...more });
-const squads: TeamFile["squads"] = [{ name: "a", title: "甲组", lead: "a1", members: ["a1", "a2", "a3"] }, { name: "b", title: "乙组", lead: null, members: ["b1"] }];
-const file = (more: Partial<TeamFile> = {}): TeamFile => ({ members: members.map(({ id }) => signed(id)), sender: "as-service", squads, ...more });
+const squad = (name: string, title: string, lead: string | null, members: string[]): TeamFile["squads"][number] => ({ name, title, lead, members, decides: [], up: null });
+const squads = [squad("a", "甲组", "a1", ["a1", "a2", "a3"]), squad("b", "乙组", null, ["b1"])];
+const file = (more: Partial<TeamFile> = {}): TeamFile => ({ members: members.map(({ id }) => signed(id)), sender: "as-service", lines: [], squads, ...more });
 const item = (id: string, more: Partial<Item>): Item => ({ key: id, taskId: id, title: id, step: "做", waits: "take", since: null, by: null, from: null, back: false, yours: false, going: false, over: false, ...more });
 
 test("each squad with who leads it first and once; the lead and who is in none stand above them", () => {
@@ -19,13 +20,13 @@ test("each squad with who leads it first and once; the lead and who is in none s
   assert.deepEqual(all.top, ["lead", "solo"]);
   assert.deepEqual(all.squads.map(({ title, lead, people }) => [title, lead?.id ?? null, people.map(one => one.id)]), [["甲组", "a1", ["a2", "a3"]], ["乙组", null, ["b1"]]]);
   // Written into a squad all the same, the one all of them report to stays above.
-  const inside = organised(members, file({ squads: [{ name: "a", title: "甲组", lead: null, members: ["lead", "a1"] }] }));
+  const inside = organised(members, file({ squads: [squad("a", "甲组", null, ["lead", "a1"])] }));
   assert.equal(inside.top[0], "lead"); assert.deepEqual(inside.squads[0]!.people.map(one => one.id), ["a1"]);
   assert.deepEqual(organised(members, file({ squads: [] })), { top: members.map(one => one.id), squads: [] });
 });
 
 test("one written down who is not in the list is still named, and a squad led by them is not said to have no leader", () => {
-  const { squads: [one], top } = organised(members, file({ members: [...file().members, signed("gone")], squads: [{ name: "a", title: "甲组", lead: "gone", members: ["a2", "nobody"] }] }));
+  const { squads: [one], top } = organised(members, file({ members: [...file().members, signed("gone")], squads: [squad("a", "甲组", "gone", ["a2", "nobody"])] }));
   assert.deepEqual(one!.lead, { id: null, name: "gone" }); assert.deepEqual(one!.people, [{ id: "a2", name: "a2" }, { id: null, name: "nobody" }]);
   assert.deepEqual(top, ["lead", "a1", "a3", "b1", "solo"]);
 });
@@ -37,8 +38,8 @@ test("who belongs together goes by role and Session, not by what they sign with:
   const { rows, shared } = heardToday({ day: { owners: {}, said: [{ id: "m1", at: "2026-01-15T01:00:00.000Z", from: "as-a1", sessionId: "s-a2" }, { id: "m2", at: "2026-01-15T01:00:00.000Z", from: "both", sessionId: "s-a1" }] }, members, file: alike, decisions: null, me: "me", since: "2026-01-15T00:00:00.000Z" });
   assert.deepEqual(rows.map(({ id, own, others }) => [id, own, others]), [["squad:a", 1, 0], ["squad:b", 0, 0]]); assert.equal(shared, 1, "whose words those were cannot be told");
   const seats = [member("x", { roleId: "r", sessionIds: ["sx"] }), member("y", { roleId: "r", sessionIds: ["sy"] })], line = (name: string, sessionId: string | null) => ({ name, roleId: "r", actorId: name, sessionId });
-  assert.deepEqual([...squadOf(seats, { members: [line("y", "sy")], sender: null, squads: [{ name: "a", title: "甲组", lead: null, members: ["y"] }] })], [["y", "a"]]);
-  assert.deepEqual([...squadOf(seats, { members: [line("y", null)], sender: null, squads: [{ name: "a", title: "甲组", lead: null, members: ["y"] }] })], [], "which of two seats is not said");
+  assert.deepEqual([...squadOf(seats, { members: [line("y", "sy")], sender: null, lines: [], squads: [squad("a", "甲组", null, ["y"])] })], [["y", "a"]]);
+  assert.deepEqual([...squadOf(seats, { members: [line("y", null)], sender: null, lines: [], squads: [squad("a", "甲组", null, ["y"])] })], [], "which of two seats is not said");
 });
 
 test("what is said from one squad to another, each way by itself, and what is told the lead; the rest is between nobody", () => {
@@ -53,8 +54,8 @@ test("what lies between two squads: handed on by one, for the other to take up",
   assert.deepEqual(halfway(long, at).map(({ item, from, to }) => [item.key, from, to]), [["over", "a", "b"], ["signed", "b", "a"]]);
   // Two seats of one role, both in the squad: which of them is not told, and need not be.
   const two = [member("x", { roleId: "r" }), member("y", { roleId: "r" }), member("b1")], line = (name: string, roleId: string) => ({ name, roleId, actorId: name, sessionId: `s-${name}` });
-  const written: TeamFile = { sender: null, members: [line("x", "r"), line("y", "r"), line("b1", "role-b1")], squads: [{ name: "a", title: "甲组", lead: null, members: ["x", "y"] }, { name: "b", title: "乙组", lead: null, members: ["b1"] }] };
-  assert.equal(squadsAt(two, written)("r"), "a"); assert.equal(squadsAt(two, { ...written, squads: [{ name: "a", title: "甲组", lead: null, members: ["x"] }] })("r"), null, "one of them is in none");
+  const written: TeamFile = { sender: null, lines: [], members: [line("x", "r"), line("y", "r"), line("b1", "role-b1")], squads: [squad("a", "甲组", null, ["x", "y"]), squad("b", "乙组", null, ["b1"])] };
+  assert.equal(squadsAt(two, written)("r"), "a"); assert.equal(squadsAt(two, { ...written, squads: [squad("a", "甲组", null, ["x"])] })("r"), null, "one of them is in none");
 });
 
 test("how much each squad is at, and how much waits for it to be taken up", () => {

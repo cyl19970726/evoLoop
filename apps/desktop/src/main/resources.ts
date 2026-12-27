@@ -8,10 +8,11 @@ import type { SessionExecutionProfile, SessionRecoveryGate, SessionRecoveryView 
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { TeamRevision } from "@evoloop/contracts/team";
-import { firstLine, teamFileOf } from "../shared/heard";
+import { firstLine } from "../shared/heard";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam, teamRule } from "./team";
+import { teamFileOf } from "./team-file";
 import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
 import { readClosings, readOpenWork, readZone } from "./today";

@@ -1,12 +1,12 @@
 /**
  * 团队 · 成员 · 组织 (canvas board 42): who belongs together and who leads them, how much each squad is at, and what goes on between them today
  * (shared/squads.ts). An arrow is there only where something was said. What a thing was about, how it came out and whether it was too much are
- * counted by nothing yet, and not drawn; neither is a squad opened by itself (board 57).
+ * counted by nothing yet, and not drawn. The name of a squad opens it in the place of them all (Squad.tsx, board 57).
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUp, ChevronRight, LoaderCircle } from "lucide-react";
 import { everyMinute, midnightOf } from "../../../shared/day";
-import { heardToday, leftOutWords, squadOf } from "../../../shared/heard";
+import { heardToday, leftOutWords, seatsOf, squadOf } from "../../../shared/heard";
 import { betweenSquads, halfway, loadOf, organised, squadsAt, type Between, type Load, type Named, type SquadShown } from "../../../shared/squads";
 import type { Item } from "../../../shared/steps";
 import { sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
@@ -22,6 +22,7 @@ import { Face } from "./Face";
 import { waitedFor } from "./handed";
 import { Parts, type Part } from "./Parts";
 import { Person } from "./Person";
+import { Squad } from "./Squad";
 import { Tabs, type Side } from "./Tabs";
 import { Tell } from "./Tell";
 import { useTrack } from "./Track";
@@ -60,11 +61,11 @@ function Sides({ there, back, title }: { there: Between | undefined; back: Betwe
   );
 }
 
-export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWork, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
-  onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; /** To one Task on 协作. */ onWork: (taskId: string) => void; onToday: () => void }) {
+export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, onOpenAgent, onWork, onToday }: { /** Whose column is open. */ person: string | null; /** The one opened, by its name in the file. */ squad: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
+  onPerson: (memberId: string | null) => void; onSquad: (name: string | null) => void; onOpenAgent: (memberId: string) => void; /** To one Task on 协作. */ onWork: (taskId: string) => void; onToday: () => void }) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped", [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
-  const fileRead = useResource("teamFile"), { read: dayRead, day: today } = useOfToday("teamDay", clock), meRead = useResource("me"), me = meRead.data, decisions = useResource("decisions").data, own = useResource("team"), forYou = useForYou();
+  const fileRead = useResource("teamFile"), { read: dayRead, day: today } = useOfToday("teamDay", clock), meRead = useResource("me"), me = meRead.data, askedRead = useResource("decisions"), decisions = askedRead.data, own = useResource("team"), forYou = useForYou();
   const { workRead, work, team, stops, settled, missing, flow, now, byOf } = useFlow(clock), workOld = useTrust(workRead) === "old", { own: held } = useStops();
   const members = team?.members, one = members?.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   const [box, width] = useTrack();
@@ -74,7 +75,12 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
     <PageHead title="团队"><Tabs at="members" onGo={onSide} /><span className="[&>*+*]:hidden">{([["team", own], ["file", fileRead], ["day", dayRead], ["work", workRead]] as const).map(([key, read]) => <Age key={key} read={read} />)}</span>
       {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
   );
-  const file = fileRead.data;
+  const file = fileRead.data, here = file?.squads.find(each => each.name === squad), left = useRef<string | null>(null), gone = !!squad && !!file && fileRead.freshness === "current" && !here;
+  // Written out of the file while it was open: there is nothing of it to show.
+  useEffect(() => { if (gone) onSquad(null); }, [gone, onSquad]);
+  // Back from one of them, the keyboard is at its name again.
+  const opened = here?.name ?? null, drawn = !!members && !!file;
+  useEffect(() => { if (!drawn) return; if (!opened && left.current && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-squad="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true }); left.current = opened; }, [opened, drawn]);
   if (!members || !file) return <>{head}<div className="flex flex-none px-7 pt-4"><Parts at="squads" onGo={onPart} /></div><NothingYet read={members ? fileRead : own} thing="团队" /></>;
 
   const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), at = squadsAt(members, file), waiting = sessionsWaitingForYou(decisions);
@@ -107,7 +113,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
     const told = up.get(name), far = pairs.filter(pair => pair.from === name && !besides.includes(pair.to));
     return (
       <section key={name} aria-label={called} className="flex min-w-0 flex-1 flex-col gap-2.5 rounded-lg border border-line-strong bg-card px-4 py-3.5">
-        <div className="flex items-baseline gap-3"><h2 className="min-w-0 truncate text-[15px] font-semibold">{called}</h2>{!!told && <span className="ml-auto flex flex-none items-center gap-1 text-label text-text-secondary"><ArrowUp size={13} aria-hidden="true" />今天报{lead ? lead.name : "统筹"} <span className="tabular-nums">{told} 条</span></span>}</div>
+        <div className="flex items-baseline gap-3"><h2 className="min-w-0 truncate text-[15px] font-semibold"><button type="button" data-squad={name} onClick={() => onSquad(name)} className="max-w-full truncate rounded-sm hover:underline">{called}</button></h2>{!!told && <span className="ml-auto flex flex-none items-center gap-1 text-label text-text-secondary"><ArrowUp size={13} aria-hidden="true" />今天报{lead ? lead.name : "统筹"} <span className="tabular-nums">{told} 条</span></span>}</div>
         <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-2">
           {head && <><span className="flex min-w-0 items-center gap-2">{mate(head, true)}<span className="flex-none text-label text-text-secondary">组长</span></span>{people.length > 0 && <span aria-hidden="true" className="h-[26px] w-px flex-none bg-line-strong" />}</>}
           {people.map(each => mate(each, !head && people.length < 3))}
@@ -119,6 +125,12 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
     );
   };
 
+  const seats = seatsOf(members, file), faceOf = (name: string) => {
+    const seat = seats.get(name), stop = seat && stops.find(each => each.member.id === seat.id), { asks, word } = seat ? nowOf(seat) : { asks: false, word: null };
+    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span className="text-destructive">停住了</span> : asks ? <span className="text-warning">在等你</span> : word };
+  };
+  // Here what came to the person counts as well; of all of them it is told on 今天.
+  const spoke = here && heard ? heardToday({ day: day!, members, file, decisions, me: me!.actorId ?? "", since: midnightOf(clock, zone!).toISOString() }).rows.find(each => each.id === `squad:${here.name}`) ?? null : null;
   const rows = squads.length && width ? inRows(squads, width) : [], longest = stuck[0], since = longest?.item.since ? Math.max(0, now - Date.parse(longest.item.since)) : null;
   const way = (from: SquadShown, to: SquadShown) => pairs.find(pair => pair.from === from.name && pair.to === to.name), gapsOf = (row: readonly SquadShown[]) => row.slice(1).map((next, n) => way(row[n]!, next) || way(next, row[n]!) ? wide : narrow);
   const above = squads.length ? top : top.filter(id => id === lead?.id), rest = squads.length ? [] : top.filter(id => id !== lead?.id), called = (id: string): Named => ({ id, name: memberOf(id)!.name });
@@ -129,6 +141,11 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
         {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /> : (
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-7 py-4">
+              {here ? <>
+                <Squad key={here.name} squad={here} file={file} members={members} me={me?.actorId ?? ""} lead={lead} said={spoke} asked={!!decisions} faceOf={faceOf} seatOf={name => seats.get(name)} onBack={() => onSquad(null)} />
+                {unheard && <p role="status">今天谁跟谁说过话没读到</p>}
+                {spoke && !decisions && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
+              </> : <>
               <div className="flex"><Parts at="squads" onGo={onPart} /></div>
               <div ref={box}>
                 {(above.length > 0 || !!forYou) && <section aria-label={lead?.name ?? "没进组的"} className={`mx-auto flex min-h-[58px] w-full flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-line-strong bg-card px-4 py-3 ${squads.length ? "max-w-[520px]" : ""}`}>
@@ -166,8 +183,9 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
                 {(missing || !work && workOld) && <p role="status">哪个组手上有几件没读全</p>}
                 {leftOut && <p className="text-text-secondary">今天说的话里没算进来的：{leftOut}</p>}
               </>}
+              </>}
             </div>
-            {lead?.chat && me?.mayMessage !== false && !one && <div className="px-2"><Tell about={{ key: "squads", name: "怎么分组", label: "想怎么分组、谁报给谁", asks: "想怎么分组、谁报给谁，直接说" }} lead={lead} onOpenAgent={onOpenAgent} /></div>}
+            {lead?.chat && me?.mayMessage !== false && !one && <div className="px-2"><Tell key={here?.name ?? ""} about={here ? { key: `squad:${here.name}`, name: here.title, label: `想让${here.title}怎么改`, asks: "比如：两次没过就告诉我" } : { key: "squads", name: "怎么分组", label: "想怎么分组、谁报给谁", asks: "想怎么分组、谁报给谁，直接说" }} lead={lead} onOpenAgent={onOpenAgent} /></div>}
           </div>
         )}
         {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border"><Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /></aside>}

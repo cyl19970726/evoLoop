@@ -13,11 +13,11 @@ test("who signs with what and who belongs together; read again when looked at, w
   const from = await service(t), app = client(t, tempDir(t), testCipher, patient); let now: unknown = written();
   from.routes = (method, path) => method === "GET" && path === "/team" ? { status: 200, body: now } : null;
   const spaceId = await signedIn(app, from), ref = { name: "teamFile" } as const, first = see<TeamFile>(app, spaceId, ref), squads = (count: number) => (item: { data?: TeamFile | null; freshness: string }) => item.data?.squads.length === count && item.freshness === "current";
-  assert.deepEqual((await first.until(squads(0))).data, { members: [{ name: "dev-a", roleId: role, actorId: "as-1", sessionId: session }, { name: "dev-b", roleId: role, actorId: "as-2", sessionId: null }], sender: "as-service", squads: [] });
+  assert.deepEqual((await first.until(squads(0))).data, { members: [{ name: "dev-a", roleId: role, actorId: "as-1", sessionId: session }, { name: "dev-b", roleId: role, actorId: "as-2", sessionId: null }], sender: "as-service", squads: [], lines: [] });
   first.leave(); now = written("dev"); const read = see<TeamFile>(app, spaceId, ref);
-  assert.deepEqual((await read.until(squads(1))).data!.squads, [{ name: "dev", title: "dev", lead: null, members: ["dev-b"] }]);
+  assert.deepEqual((await read.until(squads(1))).data!.squads, [{ name: "dev", title: "dev", lead: null, members: ["dev-b"], decides: [], up: null }]);
   now = written("dev", "reception"); app.setVisible(false); app.setVisible(true); await read.until(squads(2));
-  now = null; from.drop(); assert.deepEqual((await read.until(squads(0))).data, { members: [], sender: null, squads: [] }, "nothing was ever written of the team");
+  now = null; from.drop(); assert.deepEqual((await read.until(squads(0))).data, { members: [], sender: null, squads: [], lines: [] }, "nothing was ever written of the team");
 });
 
 test("the first line of a message, and none of the rest of it; one that is gone says so", async t => {

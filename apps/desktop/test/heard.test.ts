@@ -8,7 +8,9 @@ import type { TeamMember } from "../src/shared/team";
 const member = (id: string, more: Partial<TeamMember> = {}): TeamMember => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: `s-${id}`, state: null, sessionIds: [`s-${id}`], ...more }) as TeamMember;
 const members = [member("lead", { lead: true }), member("a1"), member("a2"), member("b1"), member("solo")];
 const signed = (id: string, more: object = {}) => ({ name: id, roleId: `role-${id}`, actorId: `as-${id}`, sessionId: null, ...more });
-const file = (squads: TeamFile["squads"] = []): TeamFile => ({ members: members.map(({ id }) => signed(id)), sender: "as-service", squads });
+type Written = Pick<TeamFile["squads"][number], "name" | "title" | "lead" | "members">;
+const squad = (one: Written): TeamFile["squads"][number] => ({ decides: [], up: null, ...one });
+const file = (squads: Written[] = []): TeamFile => ({ members: members.map(({ id }) => signed(id)), sender: "as-service", lines: [], squads: squads.map(squad) });
 let count = 0;
 const said = (from: string, to: string, at = `2026-01-15T0${count % 9}:00:00.000Z`): DaySaid => ({ id: `m${++count}`, at, from: `as-${from}`, sessionId: `s-${to}` });
 const heard = (all: DaySaid[], more: Partial<Parameters<typeof heardToday>[0]> = {}) => heardToday({ day: { owners: {}, said: all }, members, file: file(), decisions: null, me: "as-me", since: "2026-01-15T00:00:00.000Z", ...more });
@@ -59,7 +61,7 @@ test("what this person says and what the service sends by itself are not counted
 
 test("an identity is somebody's when only one signs with it", () => {
   const two = [member("x", { roleId: "r", sessionIds: ["sx"] }), member("y", { roleId: "r", sessionIds: ["sy"] })];
-  const signs = (list: object[]) => [...signers(two, { members: list as TeamFile["members"], sender: null, squads: [] })];
+  const signs = (list: object[]) => [...signers(two, { members: list as TeamFile["members"], sender: null, squads: [], lines: [] })];
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "as-y", sessionId: "sy" }]), [["as-x", "x"], ["as-y", "y"]]);
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "both", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "both", sessionId: "sy" }]), []);
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: null }]), [], "two seats of the role, and it is not said which");
@@ -77,7 +79,7 @@ test("what a message begins with is told without the marks it is written with, a
 });
 
 test("two that sign alike are still in their squad: what is said to them stays in it, and only what they say is nobody's", () => {
-  const list = [...members, member("a3")], alike: TeamFile = { sender: null, members: list.map(({ id }) => signed(id, id === "a2" || id === "a3" ? { actorId: "both" } : {})), squads: [{ name: "a", title: "甲组", lead: null, members: ["a1", "a2", "a3"] }] };
+  const list = [...members, member("a3")], alike: TeamFile = { sender: null, members: list.map(({ id }) => signed(id, id === "a2" || id === "a3" ? { actorId: "both" } : {})), lines: [], squads: [squad({ name: "a", title: "甲组", lead: null, members: ["a1", "a2", "a3"] })] };
   assert.deepEqual([...squadOf(list, alike)], [["a1", "a"], ["a2", "a"], ["a3", "a"]]);
   const decisions = { items: [{ kind: "decision_request", id: "q", title: "买不买", detail: "", proposedBy: "both", at: "2026-01-15T03:00:00.000Z", sessionId: "s-a2" }] } as unknown as Parameters<typeof heardToday>[0]["decisions"];
   const today = heard([said("a1", "a2"), said("a1", "a3"), { ...said("a2", "a1"), from: "both" }], { members: list, file: alike, decisions });
