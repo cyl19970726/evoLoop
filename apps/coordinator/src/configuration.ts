@@ -205,6 +205,12 @@ const integrationSchema = z.strictObject({
     /** How long each one who was told has before the next one is. No shorter than a round of the check (main.ts, `improvementPump`). */
     remindEveryMinutes: z.number().int().min(5).max(43_200).default(1440) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
+  /**
+   * The projects that `evoloop numbers` answers for, and who besides the owner and the Leader may ask (docs/architecture/contracts.md, 改前改后的数). Not listed: as if
+   * there were no such command. An identity that several groups share is not let in by its name here.
+   */
+  numbers: z.array(z.strictObject({ projectId: z.uuid(), readerActorIds: z.array(z.string().trim().min(1).max(100)).max(20).default([]) })).max(200)
+    .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),
     sender: z.string().trim().min(1).max(100),
@@ -544,7 +550,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
     team: { runtime: configuration.runtime && { ...configuration.runtime }, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
     automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
-    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks,
+    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks, numbers: configuration.numbers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
     scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, teamGrants: configuration.teamGrants, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,

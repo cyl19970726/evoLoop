@@ -3,7 +3,7 @@ import { boardsOn, bounds, nameOf, noteSize, numbers, overlap } from "../../boar
 import { differences } from "../../board/differ.mjs";
 import { tellPlaces } from "../../board/places.mjs";
 import { INKS, KINDS, kindOf } from "../wall/notes.mjs";
-import { S, commit, flush, lastDone, select, takeBack } from "../base/store.mjs";
+import { S, commit, flush, lastDone, onItsWay, select, takeBack } from "../base/store.mjs";
 import { fitBoard } from "../wall/camera.mjs";
 import { net } from "../base/net.mjs";
 import { clock } from "./comments.mjs";
@@ -21,7 +21,7 @@ export function versionList() {
 /** Everything as it was then, as one change that can be undone. @param {number} n */
 export async function backTo(n) {
   // How it is now stays in the list as well: the way back from here is not only the word that goes away in a moment.
-  if (await flush()) await net.keep(`回到第 ${n} 版之前`);
+  if (await flush()) await net.keep(`回到第 ${n} 版之前`); else if (onItsWay()) return void toast("刚才改的还没存上，先不回去");
   const then = await net.version(n);
   const files = /** @type {Record<string, string | null>} */ (Object.fromEntries([...S.files.keys()].map(path => [path, null])));
   for (const [path, file] of Object.entries(then.files)) files[path] = /** @type {any} */ (file).text;
@@ -45,7 +45,7 @@ function mapsOf(moved, then, n) {
 }
 /** @param {number} n */
 export async function compare(n) {
-  await flush();
+  if (!await flush() && onItsWay()) return void toast("刚才改的还没存上，先不比");
   const then = await net.version(n), was = then.files, all = [...new Set([...then.index.order ?? [], ...S.index.order])], pairs = all.filter(path => was[path]?.text !== S.files.get(path)?.text || (then.index.boards[path]?.title ?? "") !== (S.index.boards[path]?.title ?? "") || then.index.boards[path]?.w !== S.index.boards[path]?.w || then.index.boards[path]?.h !== S.index.boards[path]?.h);
   const narrow = innerWidth <= 720, room = (/** @type {boolean} */ big) => (Math.min(innerWidth - 56, 1320) - (narrow ? 42 : 80)) / (big || narrow ? 1 : 2);
   const view = (/** @type {string} */ path, /** @type {any} */ board, /** @type {number | undefined} */ version, /** @type {boolean} */ here, /** @type {string[]} */ rings) => {

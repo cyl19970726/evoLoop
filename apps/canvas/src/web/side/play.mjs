@@ -2,7 +2,7 @@
 import { nameOf, reading } from "../../board/format.mjs";
 import { S, emit } from "../base/store.mjs";
 import { net } from "../base/net.mjs";
-import { flush } from "../base/store.mjs";
+import { flush, onItsWay } from "../base/store.mjs";
 import { h, iconButton, toast, writing } from "../base/ui.mjs";
 
 /** An address outside: a board may ask for it by itself, so the person says yes, and sees which. @param {unknown} href */
@@ -24,6 +24,7 @@ export async function play(file, how = {}) {
   /** @type {HTMLIFrameElement | null} */ let frame = null;
   const show = (/** @type {string} */ path) => {
     now = path;
+    if (onItsWay(path)) toast("刚才改的还没存上，这里看到的是之前的");
     const board = S.index.boards[path];
     frame?.remove();
     frame = /** @type {HTMLIFrameElement} */ (h("iframe", { title: nameOf(S.index, path), sandbox: "allow-scripts allow-forms allow-modals", src: net.run(path, how.still && !board.is_interactive ? "still" : "play") }));
