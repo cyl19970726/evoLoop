@@ -229,8 +229,20 @@ export function sessionSendBlock(state: string | null | undefined, hasNativeThre
  */
 export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" | "TURN_UNSETTLED"; reason: string; action: string;
   canRelease: boolean;
+  /**
+   * It gets going again without anybody doing anything. Never together with `canRelease`, and never where the service can only be read. Absent: somebody has to
+   * act, or an older service that does not say; the words tell, so a client shows them and does not conclude that it stays stopped.
+   */
+  recovers?: true;
+  /**
+   * Only with `PROVIDER_HELD`: what the model service is paused for, also where the service can only be read. Absent: a reason without a name here, or an
+   * older service.
+   */
+  pausedFor?: "quota" | "login";
   /** The model service itself is the cause, so another Session of the same provider would be stopped too. */
   providerWide?: true }
+/** `held`: null while the Session's own gate is open. `pausedFor` also then: the paused model service starts nothing in it either. */
+export type SessionStop = { held: RecoveryHold | null } & Pick<RecoveryHold, "pausedFor">;
 /**
  * `phase` of the Session's recovery gate (null: no gate); `causeState` and `failureCategory` of what closed it (an `unknown`
  * outcome must be checked first: a release is refused until it is); `selfReleasing`: the service
@@ -240,7 +252,7 @@ export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RE
  */
 export function recoveryHold(value: RecoveryGate & { readOnly?: boolean }): RecoveryHold | null {
   const held = holdOf(value);
-  return held && { ...held, reason: whileReadOnly(held.reason, value.readOnly) };
+  return held && whileReadOnlyHeld(held, value.readOnly);
 }
 /**
  * What is said of a wait that the service ends by itself (a gate it opens, a release under way, a Turn it checks, a message it sends again), also where it
@@ -258,24 +270,43 @@ export function whileReadOnly<T extends string | null | undefined>(words: T, rea
   ] as const) if (said.test(words)) return words.replace(said, `${now}这个服务现在只能看，要等装上新版才会${then}。`) as T;
   return words;
 }
+/** What goes with a reason wherever it is told: at a seat, of words that wait, and of a direct input. */
+export const holdMarks = (held: Pick<RecoveryHold, "recovers" | "pausedFor">): Pick<RecoveryHold, "recovers" | "pausedFor"> =>
+  ({ ...(held.recovers ? { recovers: true } : {}), ...(held.pausedFor ? { pausedFor: held.pausedFor } : {}) });
+/** The same of a reason with its marks, also one that was kept while the service could still write: where it can only be read, nothing gets going by itself. */
+export function whileReadOnlyHeld<T extends { reason: string; recovers?: true }>(held: T, readOnly: boolean | undefined): T {
+  if (!readOnly) return held;
+  const { recovers: _recovers, ...said } = held;
+  return { ...said, reason: whileReadOnly(held.reason, true) } as T;
+}
 interface RecoveryGate { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
   selfReleasing?: boolean; settled?: "completed" | "never_began" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
   /** A lost Codex child cut the last Turn off; the service opens the gate by itself once the child is back (migration 214). */
-  childLossReleasing?: boolean }
+  childLossReleasing?: boolean;
+  /** The gate belongs to a claimed Task: once it goes on, it comes to the acceptance, and a person decides that. */
+  claimed?: boolean;
+  /** Why the message that goes first when the gate opens waits (its saved reason); one that needs somebody holds up all behind it. */
+  pinnedWait?: string | null }
+/** What a paused model service is paused for, where the reason has a name here (RecoveryHold.pausedFor). */
+export const pausedForOf = (category: string | null | undefined): Pick<RecoveryHold, "pausedFor"> =>
+  category === "quota_exhausted" ? { pausedFor: "quota" } : category === "authentication_failed" ? { pausedFor: "login" } : {};
 function holdOf(value: RecoveryGate): RecoveryHold | null {
   if (!value.phase || value.phase === "open") return null;
   const after = "恢复后，话会按先后顺序自动送过去。";
   const wait = (code: RecoveryHold["code"], reason: string, action = after): RecoveryHold => ({ code, reason, action, canRelease: false });
+  // Only what it takes to the end: a person's decision that comes next, or first, is still a person's.
+  const alone = !value.claimed && clearsByItself(value.pinnedWait);
+  const itself = (code: RecoveryHold["code"], reason: string): RecoveryHold => ({ ...wait(code, reason), ...(alone ? { recovers: true } : {}) });
   if (value.providerHold) return { ...wait("PROVIDER_HELD", value.providerHold === "authentication_failed"
-    ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。"), providerWide: true };
+    ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。"), providerWide: true, ...pausedForOf(value.providerHold) };
   if (value.phase === "awaiting_acceptance") return wait("RECOVERY_IN_PROGRESS", "会话在等交付验收。", "验收通过后，话会按先后顺序自动送过去。");
-  if (value.phase !== "blocked") return wait("RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。");
-  if (value.settled) return wait("RECOVERY_BLOCKED", value.settled === "completed" ? "上一轮已经做完了，会话会自动恢复。"
+  if (value.phase !== "blocked") return itself("RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。");
+  if (value.settled) return itself("RECOVERY_BLOCKED", value.settled === "completed" ? "上一轮已经做完了，会话会自动恢复。"
     : "上一轮没有跑起来，会话几分钟内会自动恢复。那条消息没有做，也不会重发，需要的话请再说一次。");
   if (value.causeState === "unknown") return wait("RECOVERY_BLOCKED", "会话停住了：上一轮结果不明，要先核对。", "核对清楚后，话才能按先后顺序送过去。");
-  if (value.selfReleasing) return { ...wait("RECOVERY_BLOCKED", "模型服务一时没有容量，会话暂停着，会自动恢复。"), providerWide: true };
+  if (value.selfReleasing) return { ...itself("RECOVERY_BLOCKED", "模型服务一时没有容量，会话暂停着，会自动恢复。"), providerWide: true };
   // The interrupted message itself is not sent again (only a service without room is a case for that): its sender says it again if needed.
-  if (value.childLossReleasing) return wait("RECOVERY_BLOCKED", "Codex 引擎进程断开，打断了上一轮；引擎接上后会话会自动恢复。被打断的那一轮不会重做（消息不重发，Run 不重跑），需要的话请再说一次。");
+  if (value.childLossReleasing) return itself("RECOVERY_BLOCKED", "Codex 引擎进程断开，打断了上一轮；引擎接上后会话会自动恢复。被打断的那一轮不会重做（消息不重发，Run 不重跑），需要的话请再说一次。");
   if (value.unreleasable) return wait("RECOVERY_BLOCKED", value.unreleasable === "retry_decision"
     ? "会话停住了：一项任务失败了，要先在会话页决定是否重试。" : "会话停住了：它的模型设置还没确认，要先在会话页核对。",
     "处理好以后，话会按先后顺序送过去。");
@@ -313,3 +344,9 @@ export function waitCodeOf(reason: string | null | undefined): string | null {
  */
 export const PASSING_WAITS = ["DRAINING", "RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY", "SESSION_INPUT_BUSY"] as const;
 export const isPassingWait = (reason: string | null | undefined): boolean => (PASSING_WAITS as readonly (string | null)[]).includes(waitCodeOf(reason));
+/**
+ * Nobody has to act on the message: it has no saved reason, one that passes, a time at which it is sent again (RATE_LIMITED), or only the closed
+ * gate of its Session (RECOVERY_BLOCKED), which says nothing of the message itself.
+ */
+export const clearsByItself = (reason: string | null | undefined): boolean =>
+  !reason || isPassingWait(reason) || ["RATE_LIMITED", "RECOVERY_BLOCKED"].includes(waitCodeOf(reason) ?? "");

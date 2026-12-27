@@ -990,11 +990,12 @@ test("an engine nothing may be started on leaves the Session and the Run as they
     const why = "Claude Code 2.1.318 太旧，要 2.1.319 或更新。还没开始，换好以后自动接着做。";
     assert.deepEqual(said(), [[reserved.id, null, "session_create", "unavailable", why], [session.id, requested.id, "run_start", "unavailable", why], [session.id, reviewed.id, "run_start", "unavailable", why]]);
     assert.deepEqual([runner.notCreatedYet(projectId, reserved.id), runner.notCreatedYet(projectId, session.id)], [why, null], "whoever asked for the Session can be told");
+    assert.deepEqual(runner.runsNotStarted(), [requested.id, reviewed.id]);
     wrong = { ...wrong, version: null }; await runner.pump();
     assert.ok(said().length === 3 && said().every(fault => fault[4] === "读不出 Claude Code 的版本，不知道能不能用。还没开始，读得出来以后自动接着做。"));
     wrong = null; await runner.pump(); await runner.pump();
     assert.deepEqual([runtime.creates, runtime.starts, reserved.state, requested.state, reviewed.state, said()], [1, 2, "ready", "running", "running", []]);
-    assert.equal(runner.notCreatedYet(projectId, reserved.id), null);
+    assert.equal(runner.notCreatedYet(projectId, reserved.id), null); assert.deepEqual(runner.runsNotStarted(), []);
   } finally { await runner.stop(); }
 });
 

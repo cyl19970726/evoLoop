@@ -477,7 +477,7 @@ test("an unreadable repository hands nothing over; a passed date is listed and t
   assert.match((await indexRow(taskId)).nextAction, /约定的真用时间已过/);
 
   const sent: string[] = [];
-  const reminder = () => new LiveUseReminder({ waiting: id => workflow.liveUseReminders(id),
+  const reminder = () => new LiveUseReminder({ waiting: (id, unread) => workflow.liveUseReminders(id, unread), log: line => { throw new Error(line); },
     session: async (_project, actorId) => actorId === user.actorId ? sessionId : null,
     post: async (_project, _session, content, messageId) => { sent.push(`${messageId} ${content}`); return { ok: true }; } });
   const one = reminder();

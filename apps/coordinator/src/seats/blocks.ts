@@ -1,6 +1,6 @@
 import type { SeatBlock, SeatHoldCode, SeatWaitCode } from "@evoloop/contracts/seats";
 import type { SessionMediaRecord } from "@evoloop/contracts/session-media";
-import type { RecoveryHold } from "@evoloop/contracts/session-messages";
+import { holdMarks, type RecoveryHold } from "@evoloop/contracts/session-messages";
 
 /** What a person sees when their words are kept: plain short sentences, with no codes, interface names or file names. */
 const BLOCKS: Record<SeatHoldCode, [reason: string, ...actions: string[]]> = {
@@ -50,7 +50,7 @@ export const letsOthersPass = (held: { code: SeatHoldCode } | null): boolean => 
 export function recoveryBlock(held: RecoveryHold, otherProvider = false): SeatBlock {
   const change = held.providerWide ? otherProvider ? "或者给席位换一个用别的模型服务的主会话。" : null
     : held.code === "RECOVERY_BLOCKED" ? "或者给席位换一个主会话。" : null;
-  return { code: held.code, reason: held.reason, canRelease: held.canRelease, actions: change ? [held.action, change] : [held.action] };
+  return { code: held.code, reason: held.reason, canRelease: held.canRelease, ...holdMarks(held), actions: change ? [held.action, change] : [held.action] };
 }
 
 /** The same seat without a main Session, for a sender who may only enter some Sessions. */

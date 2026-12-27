@@ -11,6 +11,8 @@ export const ownSessionScope = (id: string) => `own-session:${id}`;
 export const ownSessionIsDoingIt = "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。";
 /** The same once the Session does not go on: the Leader is told why. */
 export const ownSessionIsStuck = "会话接着做不下去，原因由服务发给组长，等组长定。";
+/** The same once its pull request was merged with nothing handed in that holds: nobody is at it any more. The Leader is told first, where he can be. */
+export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，等组长收。";
 /** Why those are written. By it they are told from what the Leader says, in whose name they are: also when they are to be looked at again is no word of the Leader's. */
 export const ownSessionNoted = "服务照 PR 登记的任务，服务记的。";
 export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");

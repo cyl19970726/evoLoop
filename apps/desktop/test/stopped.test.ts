@@ -151,8 +151,9 @@ test("a stop of one's own waits for words and not for a release", () => {
     unknown as ResourceTypes["recovery"];
   assert.equal(stateOfStop(known, true), "words");
   assert.equal(stateOfStop({ ...known, gate: { phase: "message_pending" } as never }, true), "ready");
-  assert.equal(stopLine("它", "words", null, false, ""), "你让它停下了，说一句就接着做。");
-  assert.equal(stopLine("开发", "words", null, false, "先前排着的 2 句会先送过去。"), "你让开发停下了，说一句就接着做。先前排着的 2 句会先送过去。");
+  // The card names who stopped it: the line says only what to do, and how many go first.
+  assert.equal(stopLine("它", "words", null, false, ""), "说一句就接着做。");
+  assert.equal(stopLine("开发", "words", null, false, "，先送排着的 2 句"), "说一句就接着做，先送排着的 2 句。");
 });
 
 test("an agent's own name is not said twice", () => {

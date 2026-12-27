@@ -75,6 +75,24 @@ test("somebody else has the lock for three seconds and writes nothing: read only
   await back(Date.now(), 7000); await until("said", async () => heard.at(-1), can => can === true); assert.deepEqual(heard.filter((can, n) => can !== heard[n - 1]), [true, false, true]); assert.equal(service().pid, pid);
 });
 
+test("a question stays on its owner's list while the service cannot write, no answer is taken meanwhile, and afterwards it is answered", async t => {
+  const id = randomUUID(), { pid } = service(), other = await another(t);
+  const asked = async () => ((await ok("/decisions-for-me")).sessionQuestions ?? []).filter((item: { sessionId: string }) => item.sessionId === sessionId);
+  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "让我选", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+  const { sessionId } = await until("open", () => ok(`/own-sessions/${id}`), view => view.state === "open" && !!view.sessionId);
+  const [question] = await until("it asks", asked, found => found.length === 1);
+  await cut(); await other.has; await until("read only", health, status => status === 503);
+  assert.deepEqual((await asked()).map((item: { id: string }) => item.id), [question.id]);
+  const answer = async () => { const reply = await fetch(`${origin}/api/commands`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${tokens.owner}` },
+    body: JSON.stringify({ type: "session.input.reply", projectId, operationId: randomUUID(), inputRequestId: question.id, expectedVersion: question.version, answers: { [question.questions[0].id]: ["页面顶部"] } }) });
+    return { status: reply.status, body: await reply.json() as { status?: string } }; };
+  assert.equal((await answer()).status, 503);
+  await other.end(); await back(Date.now(), 7000); assert.equal(service().pid, pid);
+  assert.deepEqual((await asked()).map((item: { id: string }) => item.id), [question.id]);
+  assert.equal((await answer()).body.status, "applied");
+  await until("it goes on to its end", () => ok(`/own-sessions/${id}`), view => view.activity === "idle"); assert.deepEqual(await asked(), []);
+});
+
 for (const stuck of [false, true]) test(`somebody else became the writer: the service ends within 20 seconds${stuck ? ", also when something keeps it from stopping" : ""}, and writes nothing more`, async t => {
   await working(); const other = await another(t), ended = once(service(), "exit") as Promise<[number | null]>;
   // A request that never gets to its end keeps the web server from closing.

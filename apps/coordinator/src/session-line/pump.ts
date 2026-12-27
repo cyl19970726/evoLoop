@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
 import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
-import { isPassingWait, waitCodeOf } from "@evoloop/contracts/session-messages";
+import { clearsByItself, waitCodeOf } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
 import { IMPROVEMENT_METHOD, type WorkflowService } from "@evoloop/core";
 import { ConfigurationSectionClosed } from "../configuration-sections.js";
@@ -300,11 +300,10 @@ export class SessionLinePump {
     if (entry.step === "confirm") {
       const message = await wf.getSessionMessageRecord(lead, projectId, entry.messageId!);
       if (!message) return void await this.suspend(projectId, entry, lead, "MESSAGE_MISSING", "the confirmation request was never recorded");
-      // These reasons clear without the line, so the entry keeps waiting: one that passes by itself, such as a release (`isPassingWait`), the
+      // These reasons clear without the line, so the entry keeps waiting: one that passes by itself, such as a release, the
       // provider had no room and the same message is sent again at its retry time (RATE_LIMITED), or the Session is stopped or recovering
       // and the request goes out when it is released (RECOVERY_BLOCKED).
-      const parked = isPassingWait(message.blockedReason) || /^(RATE_LIMITED|RECOVERY_BLOCKED)\b/.test(message.blockedReason ?? "");
-      if (failedMessage.has(message.state) || (message.blockedReason && !parked))
+      if (failedMessage.has(message.state) || !clearsByItself(message.blockedReason))
         return void await this.suspend(projectId, entry, lead, "MESSAGE_UNDELIVERED", `the confirmation request ${message.state}${message.blockedReason ? `: ${message.blockedReason}` : ""}`);
       const assignment = await wf.getTaskAssignment(lead, projectId, entry.taskId);
       const confirmation = assignment ? await wf.getAssignmentConfirmation(lead, projectId, entry.taskId, assignment.version) : null;
