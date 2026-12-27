@@ -45,6 +45,10 @@ export interface DirectInputCapability {
   reasonCode: string; observedAt: string;
   /** Only when the reason is that the Session is stopped or recovering: offer the release exactly when true. */
   canRelease?: boolean;
+  /** Then also: it gets going again without anybody doing anything (RecoveryHold). */
+  recovers?: true;
+  /** And what the model service is paused for (RecoveryHold). */
+  pausedFor?: "quota" | "login";
   /** Which authorization or condition is missing, in words, when the grant is the reason. */
   detail?: string;
 }
