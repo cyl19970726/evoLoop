@@ -53,6 +53,53 @@ export interface Known {
 export const most = 6;
 /** The service gives it out anew when the work on it begins: who gave it, when, and that it was taken are gone then. */
 const begun = (given: TaskSessionAssignment): boolean => /^Session line: assigned on the started revision \(|^Runtime dispatch reserved with unchanged Task input$/.test(given.reason);
+/** A step of a hand-off to a person, in the two halves of a sentence: who, and what they did. The Task's 记录 says it in the same words. */
+export const handoffSaid: Record<Handoff["state"], (step: Handoff, who: (id: string) => string) => [by: string, did: string, look: Look]> = {
+  assigned: (step, who) => [who(step.assignedBy), `交给${who(step.recipientActorId)}`, "done"], accepted: (step, who) => [who(step.recipientActorId), "接了", "done"],
+  returned: (step, who) => [who(step.recipientActorId), "退回了", "bad"], submitted: (step, who) => [who(step.recipientActorId), "交回来了", "done"],
+  released: (step, who) => [who(step.actorId), "收回了", "quiet"], reviewed: (step, who) => [who(step.actorId), "核对过了", "done"],
+};
+/** Who has it by its Session, the same way. Null: nobody does. */
+export function givenSaid(assignment: TaskSessionAssignment | null, who: (id: string) => string): { at: string; by: string; did: string } | null {
+  const given = assignment && assignment.state !== "released" ? assignment : null, to = given && (given.target.kind === "owned" ? given.target.sessionId : given.recipientActorId);
+  if (!given || !to) return null;
+  // Once it was taken, who gave it and when is not in it any more.
+  const at = given.ack?.at ?? given.updatedAt;
+  return begun(given) ? { at, by: "", did: "开工了" } : given.state === "accepted" ? { at, by: who(to), did: "接了" } : { at, by: who(given.actorId), did: `交给${who(to)}` };
+}
+/** Put back to be done, in the same words in 协作 and in the Task's 记录. Null: the wording did not put it back. */
+export const putBack = (state: string, before: string): string | null => state !== "todo" || before === "todo" ? null : before === "in_progress" ? "退回待办" : "重开了";
+/** What the service writes when the end of a Task lets its Session go; 办完了 or 取消了 says that. And what it writes before what a Session lacked. */
+const ended = "任务已结束", sentBack = /^Returned by the Session: /, removed = /^Removed from the Session line: /;
+/**
+ * Each time it was given to a Session, taken on or taken back, from the versions of that, oldest first. Written anew for whoever has it already (before
+ * they took it, or by the service as work began) is not said again.
+ */
+export function givenHistory(versions: readonly TaskSessionAssignment[], who: (id: string) => string): Array<{ key: string; at: string; by: string; did: string; why: string }> {
+  let has: string | null = null, took = false;
+  return [...versions].sort((a, b) => a.version - b.version).flatMap(given => {
+    const to = given.target.kind === "owned" ? given.target.sessionId : given.recipientActorId;
+    const line = (by: string, did: string, why = "") => [{ key: `assignment ${given.version}`, at: given.updatedAt, by, did, why }];
+    if (given.state === "released") {
+      const had = has ?? to;
+      has = null; took = false;
+      if (given.reason === ended) return [];
+      return had && sentBack.test(given.reason) ? line(who(had), "退回了", given.reason.replace(sentBack, "")) : line(who(given.actorId), "收回了", given.reason.replace(removed, ""));
+    }
+    const same = has === to;
+    has = to; took &&= same;
+    if (!to || begun(given)) return [];
+    if (given.state === "assigned") {
+      // Given to them again once they had taken it: that is a new handing, to be taken anew.
+      if (same && !took) return [];
+      took = false;
+      return line(who(given.actorId), `交给${who(to)}`);
+    }
+    if (took) return [];
+    took = true;
+    return line(who(to), "接了");
+  });
+}
 /** What was handed back by hand is written down as handed over once it was looked at: whoever did that spoke of no check, and did it before then. */
 const lookedAt = (handoffs: readonly Handoff[], deliveryId: string): Handoff | undefined => handoffs.find(step => step.state === "reviewed" && step.deliveryId === deliveryId);
 export const byHand = (handoffs: readonly Handoff[], deliveryId: string): boolean => !!lookedAt(handoffs, deliveryId);
@@ -63,6 +110,15 @@ function handedAt(item: Delivery, handoffs: readonly Handoff[]): string {
 }
 /** What the button writes for who takes a hand-off over (task/Mine.tsx). */
 const pressed = "接手了";
+/** What was said with a step of a hand-off, by whoever took it. */
+export const handoffWords = (step: Handoff): string => step.note === pressed ? "" : step.note;
+
+/** The service lets go of a hand-off by itself as it closes or cancels the Task, at the same instant: nobody took it back. */
+export function toldHandoffs(handoffs: readonly Handoff[], detail: { closures?: ReadonlyArray<{ createdAt: string }>; revision: { state: string; createdAt: string } },
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null): Handoff[] {
+  const over = new Set([...detail.closures ?? [], ...[...revisions ?? [], detail.revision].filter(one => one.state === "cancelled")].map(one => time(one.createdAt)));
+  return handoffs.filter(step => step.state !== "released" || !over.has(time(step.at)));
+}
 
 const time = (at: string): number => Date.parse(at);
 const inOrder = (a: { at: string | null }, b: { at: string | null }): number => (a.at === null ? Infinity : time(a.at)) - (b.at === null ? Infinity : time(b.at)) || 0;
@@ -90,27 +146,21 @@ function verdict(item: ConsumerObservation, flowName: string | null | undefined)
 /** What the records say, whenever it was. */
 function recorded({ detail, handoffs, assignment, revisions, followUp, item: now, who: known }: Known): Array<Mark & { at: string }> {
   const who = (id: string | null): string => (id === null ? null : known(id)?.name) ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
-  const handed: Record<Handoff["state"], (step: Handoff) => [text: string, look: Look]> = {
-    assigned: step => [`${who(step.assignedBy)}交给${who(step.recipientActorId)}`, "done"], accepted: step => [`${who(step.recipientActorId)}接了`, "done"],
-    returned: step => [`${who(step.recipientActorId)}退回了`, "bad"], submitted: step => [`${who(step.recipientActorId)}交回来了`, "done"],
-    released: step => [`${who(step.actorId)}收回了`, "quiet"], reviewed: step => [`${who(step.actorId)}核对过了`, "done"],
-  };
   const own = new Set((detail.deliveries ?? []).map(item => item.taskRevisionId));
-  const given = assignment && assignment.state !== "released" ? assignment : null, to = given && (given.target.kind === "owned" ? given.target.sessionId : given.recipientActorId);
+  const given = givenSaid(assignment, who);
   return [
     // Handed back by hand, the steps of that say it.
     ...(detail.deliveries ?? []).filter(item => !byHand(handoffs, item.id)).map(item => { const well = item.technicalResult === "passed"; return { key: item.id, at: item.createdAt, text: `${who(authorOf(item))}交了${well ? "" : "，自己检查没过"}`, look: well ? "done" as const : "bad" as const }; }),
     ...(detail.observations ?? []).map(item => { const [text, look] = verdict(item, flow); return { key: item.id, at: item.createdAt, text: `${who(item.observer)}${text}`, look }; }),
-    ...handoffs.map(step => { const [text, look] = handed[step.state](step); return { key: `handoff ${step.version}`, at: step.at, text, look }; }),
-    // Once it was taken, who gave it and when is not in it any more.
-    ...given && to ? [{ key: "assignment", at: given.ack?.at ?? given.updatedAt, text: begun(given) ? "开工了" : given.state === "accepted" ? `${who(to)}接了` : `${who(given.actorId)}交给${who(to)}`, look: "done" as const }] : [],
+    ...toldHandoffs(handoffs, detail, revisions).map(step => { const [by, did, look] = handoffSaid[step.state](step, who); return { key: `handoff ${step.version}`, at: step.at, text: by + did, look }; }),
+    ...given ? [{ key: "assignment", at: given.at, text: given.by + given.did, look: "done" as const }] : [],
     ...detail.completion?.handedOver ? [{ key: "handed over", at: detail.completion.handedOver.handedOverAt, text: "交出去给人用了", look: "done" as const }] : [],
     ...(use?.records ?? []).map(item => ({ key: item.id, at: item.createdAt, ...item.result === "good" ? { text: `${who(item.actorId)}用过，好用`, look: "done" as const } : { text: `${who(item.actorId)}用过，不好用`, look: "bad" as const } })),
     ...(detail.closures ?? []).map(item => ({ key: item.id, at: item.createdAt, text: "办完了", look: "done" as const })),
     ...(revisions ?? []).flatMap((item, index) => {
       const before = revisions![index - 1], by = byItself.test(item.reason) ? null : item.actorId, text = item.state === "cancelled" ? `${who(by)}取消了` : !before ? `${who(item.actorId)}写下的` : before.state === "todo" && item.state === "in_progress" ? "开工了"
         // The service writes it anew for its own ends, too, and each time something is handed over.
-        : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(by)}${item.state === "todo" && before.state !== "todo" ? "重开了" : "改了任务"}`;
+        : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(by)}${putBack(item.state, before.state) ?? "改了任务"}`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
     // Left to the lead, the service's own note of it is what is said last of all; not where the person is asked.

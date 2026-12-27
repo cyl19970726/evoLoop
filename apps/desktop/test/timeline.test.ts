@@ -7,7 +7,7 @@ import type { Item } from "../src/shared/steps";
 import type { TeamMember } from "../src/shared/team";
 import type { DayTurn } from "../src/shared/team-day";
 import { longWords } from "../src/renderer/pages/team/handed";
-import { beganAt, checksOf, marksOf, saidOf, type Known } from "../src/renderer/pages/team/timeline";
+import { beganAt, checksOf, marksOf, saidOf, type Known, givenHistory } from "../src/renderer/pages/team/timeline";
 
 /** `11:55` on the day of the tests, in UTC. */
 const at = (time: string, day = 15) => `2026-01-${day}T${time.padStart(5, "0")}:00.000Z`;
@@ -251,7 +251,7 @@ test("a Task that was over and is written as to be done again was opened again, 
   const told = (...states: string[]) => seen({ detail: task({ deliveries: [], state: "todo", revision: { id: "r0", state: "todo", actorId: "role-统筹", reason: "", createdAt: at("8:00") } }), revisions: revisions(...states), item: null, day: null }).map(([, text]) => text);
   assert.deepEqual(told("todo", "in_progress", "done", "todo"), ["统筹写下的", "开工了", "统筹重开了"]);
   assert.deepEqual(told("todo", "cancelled", "todo"), ["统筹写下的", "统筹取消了", "统筹重开了"]);
-  assert.deepEqual(told("todo", "in_progress", "todo"), ["统筹写下的", "开工了", "统筹重开了"], "begun, and put back to where it was not");
+  assert.deepEqual(told("todo", "in_progress", "todo"), ["统筹写下的", "开工了", "统筹退回待办"], "begun, and put back to be done: the words 记录 has for it");
   assert.deepEqual(told("todo", "todo"), ["统筹写下的", "统筹改了任务"]);
 });
 
@@ -312,4 +312,31 @@ test("by an old reading of the day nobody is said to be at it now", () => {
   assert.deepEqual(seen({ ...of, detail: task({ deliveries: [] }), awaited: null, turns: [], words: "正在做", item: item({ step: "写清", waits: "assign", by: null, going: true }) }).at(-1), [null, "正在做", "now"]);
   // That a Run is under way the list itself tells.
   assert.deepEqual(seen({ ...of, detail: task({ deliveries: [] }), awaited: dev, turns: [], words: "正在做", item: item({ step: "做", waits: "work", by: "s-开发", going: true }) }).at(-1), [null, "正在做", "now"]);
+});
+
+test("what a Session was given and was taken from it, out of every version of that: said when it changes hands, not when it is written anew", () => {
+  const version = (n: number, state: "assigned" | "accepted" | "released", reason = "派给它", seat = "s-开发") => ({ projectId: "p", taskId: "t1", taskRevisionId: "rev", version: n,
+    target: { kind: "owned" as const, sessionId: seat }, recipientActorId: "role-开发", state, ack: null, actorId: "role-统筹", reason, updatedAt: at(`${8 + n}:00`) });
+  const who = (id: string) => ({ "role-统筹": "统筹", "s-开发": "开发", "s-试用": "试用" })[id] ?? "别人";
+  const said = (...versions: Array<ReturnType<typeof version>>) => givenHistory(versions, who).map(line => `${line.by}${line.did}${line.why ? `：${line.why}` : ""}`);
+  // The latest first, as the service gives them.
+  assert.deepEqual(said(version(4, "released", "先做别的"), version(3, "assigned", "Session line: assigned on the started revision (entry e1)"), version(2, "accepted"), version(1, "assigned")),
+    ["统筹交给开发", "开发接了", "统筹收回了：先做别的"]);
+  assert.deepEqual(said(version(1, "assigned"), version(2, "assigned", "改过任务，再发一遍"), version(3, "released", "Returned by the Session: 缺样张; 缺账号"), version(4, "assigned", "派给它", "s-试用")),
+    ["统筹交给开发", "开发退回了：缺样张; 缺账号", "统筹交给试用"]);
+  assert.deepEqual(said(version(1, "assigned"), version(2, "released", "任务已结束")), ["统筹交给开发"], "办完了 says that");
+  assert.deepEqual(said(version(1, "assigned"), version(2, "accepted"), version(3, "accepted")), ["统筹交给开发", "开发接了"], "taken once");
+  assert.deepEqual(said(version(1, "assigned"), version(2, "accepted"), version(3, "assigned"), version(4, "accepted")),
+    ["统筹交给开发", "开发接了", "统筹交给开发", "开发接了"], "taken, then given to them anew: finished, opened again, or sent back to be made again");
+  assert.deepEqual(said(version(1, "assigned"), version(2, "released", "Removed from the Session line: 先做别的")), ["统筹交给开发", "统筹收回了：先做别的"]);
+});
+
+
+test("closing or cancelling lets go of a hand-off by itself: nobody is said to have taken it back", () => {
+  const step = (version: number, state: string, time: string) => ({ taskId: "t1", version, state, at: at(time), note: "做完了", assignedBy: "role-统筹", recipientActorId: "role-开发", actorId: "role-统筹" }) as unknown as NonNullable<Known["handoffs"]>[number];
+  const handoffs = [step(2, "released", "13:00"), step(1, "assigned", "12:00")];
+  const taken = (more: Parameters<typeof known>[0]) => seen({ handoffs, ...more }).map(mark => mark[1] as string).filter(text => text.includes("收回了"));
+  assert.deepEqual(taken({}), ["统筹收回了"]);
+  assert.deepEqual(taken({ detail: task({ closures: [{ id: "c1", createdAt: at("13:00") }] }) }), []);
+  assert.deepEqual(taken({ revisions: [{ id: "r0", state: "cancelled", actorId: "role-统筹", reason: "", createdAt: at("13:00") }] as unknown as Known["revisions"] }), []);
 });
