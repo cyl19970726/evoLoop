@@ -81,7 +81,7 @@ export interface GoalMapGoal {
   id: string;
   /** 目标全文。页面取第一行当标题。 */
   outcome: string;
-  /** 这个目标看哪个数；没登记是 null。旧版服务一律是 null。 */
+  /** 这个目标看哪个数；没登记是 null。旧版服务一律是 null，分得开的是 `GoalMap.measures`。 */
   measure: GoalMeasure | null;
 }
 
@@ -128,6 +128,8 @@ export interface GoalMap {
   today: string;
   timeZone: string;
   goals: GoalMapGoal[];
+  /** 这一版服务登记得了、读得出目标看哪个数：这时 `measure` 是 null 才是“还没定”。旧版服务没有这一格，不能说没定。 */
+  measures?: true;
   /** 按到期日排，没有到期日的在后。 */
   stages: GoalMapStage[];
   /** 全部任务，含已关闭和已取消的。 */

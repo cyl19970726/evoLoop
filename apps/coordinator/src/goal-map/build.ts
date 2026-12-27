@@ -124,7 +124,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   };
 }
 
-/** Three days without a reading are said on the page: a number without its day would pass for today's. */
+/** Three days without a reading are counted for the page: a number nobody read for so long would pass for today's. */
 const unreadAfterDays = 3;
 export function goalMeasure(measure: Omit<GoalMeasure, "unreadDays">, today: string, name: (id: string) => string): GoalMeasure {
   const last = measure.readings.at(-1), days = last ? Math.round((Date.parse(today) - Date.parse(last.readOn)) / 86_400_000) : 0;
@@ -154,7 +154,7 @@ export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: s
 
   const today = dayIn(asOf, timeZone);
   return {
-    asOf, today, timeZone,
+    asOf, today, timeZone, measures: true,
     goals: facts.goals.map(goal => {
       const measure = facts.measures.get(goal.id);
       return { id: goal.id, outcome: goal.outcome, measure: measure ? goalMeasure(measure, today, lookup.name) : null };

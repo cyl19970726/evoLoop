@@ -64,6 +64,8 @@ after(async () => {
 test("a goal nobody named a number for says so, and a number is read only after it is named", async () => {
   assert.equal(await seen(), null);
   await refused(reading(randomUUID(), 1, "2026-12-26"), "INVALID_STATE", /先登记/);
+  // `null` of an older service says nothing: this one says that it would know.
+  assert.equal((await app.inject({ url: `/api/projects/${projectId}/goal-map` })).json<GoalMap>().measures, true);
 });
 
 test("the number, its target and every reading by day, with where it was read and by whom; three days without one are counted", async () => {
@@ -152,6 +154,18 @@ test("only who may decide writes it, and nothing that cannot be so is taken", as
   for (const bad of [{ value: "12" }, { value: 1e16 }, { source: " " }, { source: "两\n行" }, { readOn: "昨天" }])
     await assert.rejects(send({ ...reading(measureId, 1, "2026-12-26"), ...bad }), { code: "INVALID_COMMAND" }, JSON.stringify(bad));
   await assert.rejects(send({ ...orders, measureId: randomUUID(), better: "more" }), { code: "INVALID_COMMAND" });
+});
+
+test("an ID in capitals is the same ID, a command sent twice writes once, and of two that put one reading right at once one is told so", async () => {
+  const goal = randomUUID(), measureId = randomUUID(), readingId = randomUUID();
+  await apply({ type: "goal.create", goalId: goal, outcome: "第四个", constraints: "无", consumer: "lead", authority: "lead", scope: "全部", owner: "lead" });
+  await apply({ ...orders, goalId: goal.toUpperCase(), measureId: measureId.toUpperCase() });
+  const once = { ...reading(measureId.toUpperCase(), 7, "2026-12-26"), goalId: goal, readingId: readingId.toUpperCase(), operationId: randomUUID() };
+  assert.deepEqual([await send(once), await send(once)].map(result => result.status), ["applied", "applied"]);
+  assert.deepEqual((await seen(goal))!.readings.map(r => [r.id, r.measureId, r.value]), [[readingId, measureId, 7]]);
+  const both = await Promise.all([8, 9].map(value => send({ ...reading(measureId, value, "2026-12-26", { corrects: readingId }), goalId: goal })));
+  assert.deepEqual(both.map(result => result.status).sort(), ["applied", "rejected"]);
+  assert.equal((await seen(goal))!.readings.length, 1);
 });
 
 test("a long line gives the last hundred and says there is more; whoever has the goals open is told of each", async () => {

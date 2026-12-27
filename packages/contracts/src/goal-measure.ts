@@ -2,7 +2,8 @@ import { z } from "zod";
 
 // The number a goal is watched by (docs/architecture/goal-map.md, 目标看哪个数). People read the number somewhere and write it here; the service
 // never works it out. Its own module, parsed through `manifestCommandSchema`, so the workbench's first load does not carry it.
-const id = z.uuid(), common = { projectId: id, operationId: id };
+// Upper case is taken and kept as the database gives it back: what is compared with it is written alike.
+const id = z.uuid().toLowerCase(), common = { projectId: z.uuid(), operationId: z.uuid() };
 const line = (max: number) => z.string().trim().min(1).max(max).refine(text => !/[\r\n]/.test(text), "One line only");
 const amount = z.number().min(-1e15).max(1e15);
 
