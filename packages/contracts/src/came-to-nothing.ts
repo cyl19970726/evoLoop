@@ -4,7 +4,7 @@
  */
 import type { LeaderWorkTask } from "./work-index.js";
 
-type Row = Pick<LeaderWorkTask, "sentBack" | "phase" | "taskState" | "latestRun" | "delivery" | "assignment" | "personalHandoff" | "sessionLine">;
+type Row = Pick<LeaderWorkTask, "sentBack" | "phase" | "taskState" | "latestRun" | "delivery" | "assignment" | "personalHandoff" | "sessionLine" | "ownSessionLeft">;
 /** Somebody who tried it, or really used it, sent it back, and nothing was handed over since. Only a service that does not say has its phase taken for that. */
 export const wasSentBack = (row: Pick<Row, "sentBack" | "phase">): boolean => row.sentBack ?? row.phase === "rework";
 
@@ -16,11 +16,14 @@ export const goesOn = (row: Pick<Row, "sessionLine">): boolean => row.sessionLin
 
 /**
  * Why nobody is making it though it was begun: `broke`, the last Run broke off or was stopped; `check`, what was handed over failed its check; `redo`,
- * it is to be made again, and the service does not say why; `nobody`, it is still to be given to somebody. Null: none of these, or the service is from
- * before `sentBack`. Whether somebody sent it back is asked apart: making it again may come to nothing as well.
+ * it is to be made again, and the service does not say why; `nobody`, it is still to be given to somebody; `merged` and `stuck`, a Session of a person's
+ * own had it and left it to the lead (`ownSessionLeft`). Null: none of these, or the service is from before `sentBack`. Whether somebody sent it back is
+ * asked apart: making it again may come to nothing as well.
  */
-export function cameToNothing(row: Row): "broke" | "check" | "redo" | "nobody" | null {
+export function cameToNothing(row: Row): "broke" | "check" | "redo" | "nobody" | "merged" | "stuck" | null {
   if (row.sentBack === undefined || row.sentBack === null || row.taskState === "todo") return null;
+  // Written last of all that is known of it. Given to somebody since, it is theirs.
+  if (row.ownSessionLeft && !row.sentBack && !somebodyHas(row)) return row.ownSessionLeft.why;
   const run = row.latestRun, ended = run?.state === "failed" || run?.state === "interrupted";
   if (row.phase === "rework") return ended && !run?.stopped ? "broke" : row.delivery?.technicalResult === "failed" ? "check" : row.sentBack ? null : "redo";
   if (!["ready", "unassigned", "awaiting_assignment"].includes(row.phase)) return null;

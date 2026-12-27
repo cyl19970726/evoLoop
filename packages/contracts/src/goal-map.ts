@@ -50,10 +50,11 @@ export interface GoalMapTask {
    */
   working?: boolean;
   /**
-   * 开了工，现在没人在做，也没有人退回过它，因为什么：`broke` 是跑断了或被停下，`check` 是交了、检查没过，`redo` 是要重做、说不上为什么，`nobody` 是还没派给谁。
+   * 开了工，现在没人在做，也没有人退回过它，因为什么：`broke` 是跑断了或被停下，`check` 是交了、检查没过，`redo` 是要重做、说不上为什么，`nobody` 是还没派给谁，
+   * `merged` 和 `stuck` 是使用者自己开的会话留给统筹的：PR 合了、任务还没交付好，或者会话做不下去；这两种的 `since` 是留给统筹的那一刻。
    * 只在 `doing` 里、`working` 不是 true 时给；旧版服务没有这一格，它把断了的、检查没过的都算在 `rework` 里。有人退回过的一律是 `rework`，退回以后重做又断了也是。
    */
-  again?: "broke" | "check" | "redo" | "nobody";
+  again?: "broke" | "check" | "redo" | "nobody" | "merged" | "stuck";
   /** 最近一次看过当前交付、记了结论的是谁，什么时候；`name` 是 null：查不到名字。没有交付、没人看过是 null。旧版服务没有这一格。 */
   checkedBy?: { id: string; name: string | null; at: string } | null;
   /** 当前交付指向的 PR 链接；交付不是 PR 或还没有交付是 null。是否已合并这里不说。 */

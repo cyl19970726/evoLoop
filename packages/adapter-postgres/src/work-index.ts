@@ -450,6 +450,11 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
 const ownSessionSays = (row: QueryResultRow, phase: LeaderWorkPhase): string | null =>
   row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework" ? null : row.follow_up_action;
 export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => ownSessionSays(row, phase) === ownSessionIsDoingIt;
+/** An own Session had it, and the lead is to say what becomes of it, since the service wrote so. */
+function ownSessionLeft(row: QueryResultRow, phase: LeaderWorkPhase): NonNullable<LeaderWorkTask["ownSessionLeft"]> | null {
+  const says = ownSessionSays(row, phase), why = says === ownSessionWasMerged ? "merged" : says === ownSessionIsStuck ? "stuck" : null;
+  return why && { why, at: iso(row.follow_up_updated_at) };
+}
 /** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck or the pull request was merged. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
   if (ownSessionSays(row, phase) === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给组长：等组长定换什么做法，或者取消";
@@ -1083,7 +1088,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : flowResponsible(row, phase, conventionResponsible(row, phase, taskResponsibility(row, phase, timing))), assignment,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
-    sentBack: row.sent_back ?? null,
+    sentBack: row.sent_back ?? null, ownSessionLeft: ownSessionLeft(row, phase),
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
     acceptanceConvention: acceptanceConvention(row),

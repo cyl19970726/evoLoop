@@ -275,6 +275,14 @@ test("whom it waits for is only making it, or trying it, where that is what is w
   assert.deepEqual(does("统筹", { step: "试", waits: "held", why: "ended", over: true, by: "leader" }, task()), ["统筹在办这件，到 12:26"]);
 });
 
+test("left to the lead by a Session of a person's own: that is said once, as it is now, and not by the service's note as well", () => {
+  const of = { detail: task({ deliveries: [] }), awaited: lead, words: "PR 已经合了，等统筹收", followUp: { at: at("13:20"), text: "统筹：PR 已经合了，任务还没交付好，等组长收" } };
+  const says = (waits: Item["waits"], late: boolean) => seen({ ...of, late, item: item({ step: "做", waits, by: "leader", from: null }) }).filter(([, text]) => text!.includes("PR 已经合了"));
+  assert.deepEqual([says("lead", false), says("lead", true)], [[[null, "PR 已经合了，等统筹收", "quiet"]], [[null, "PR 已经合了，等统筹收", "late"]]]);
+  // An older service does not say that it was left: then the note is all there is of it.
+  assert.equal(says("assign", true).length, 2);
+});
+
 test("who gave their word on it and speaks of it once more is not trying it again", () => {
   const architect = seat("架构", { state: "working" }), team = [dev, tester, architect, lead];
   const of = { members: team, detail: task({ observations: [saw("used", "12:00", { observer: "role-架构" })] }), turns: [turn("架构", "11:56", "12:01", "t1"), turn("架构", "14:30", null, "t1")] };

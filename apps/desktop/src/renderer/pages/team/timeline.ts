@@ -85,7 +85,7 @@ function verdict(item: ConsumerObservation, flowName: string | null | undefined)
 }
 
 /** What the records say, whenever it was. */
-function recorded({ detail, handoffs, assignment, revisions, followUp, who: known }: Known): Array<Mark & { at: string }> {
+function recorded({ detail, handoffs, assignment, revisions, followUp, item: now, who: known }: Known): Array<Mark & { at: string }> {
   const who = (id: string): string => known(id)?.name ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
   const handed: Record<Handoff["state"], (step: Handoff) => [text: string, look: Look]> = {
     assigned: step => [`${who(step.assignedBy)}交给${who(step.recipientActorId)}`, "done"], accepted: step => [`${who(step.recipientActorId)}接了`, "done"],
@@ -110,7 +110,8 @@ function recorded({ detail, handoffs, assignment, revisions, followUp, who: know
         : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}${item.state === "todo" && before.state !== "todo" ? "重开了" : "改了任务"}`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
-    ...followUp ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
+    // Left to the lead, that note is the service's own, and its words are what is said last of all.
+    ...followUp && now?.waits !== "lead" ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
   ];
 }
 

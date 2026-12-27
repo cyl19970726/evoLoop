@@ -4,7 +4,7 @@ import test from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember } from "../src/shared/team";
-import { atNow, flowOf, rowOf, tasksIn, LEAD, longWait, standsAt, type Known, type Stopped } from "../src/shared/steps";
+import { atNow, flowOf, rowOf, tasksIn, LEAD, longWait, standsAt, type Item, type Known, type Stopped } from "../src/shared/steps";
 import { withPast } from "../src/shared/team-day";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
@@ -98,6 +98,9 @@ const twice: Array<[string, Facts, LeaderWorkTask, Partial<GoalMapTask>]> = [
   ["held in the line of who is to have it", whole(), row("unassigned", { assignment: { ...had, taskRevisionId: "r0" }, sessionLine: { sessionId: "s-dev", state: "suspended" } }), { place: "doing", again: "nobody" }],
   ["reworded, and to be given out anew", whole(), row("unassigned", { assignment: { ...had, taskRevisionId: "r0" } }), { place: "doing", again: "nobody" }],
   ["to be made again, and nothing says why", whole(), row("rework"), { place: "doing", again: "redo" }],
+  ["the pull request of a person's own Session was merged, and nothing handed in", whole(), row("ready", { assignment: null, ownSessionLeft: { why: "merged", at: ago(5) } }), { place: "doing", again: "merged" }],
+  ["the same, and its check had failed", whole({ deliveries: [{ ...made, technicalResult: "failed" }] }), row("rework", { assignment: null, delivery: handed({ technicalResult: "failed" }), ownSessionLeft: { why: "merged", at: ago(5) } }), { place: "doing", again: "merged" }],
+  ["a person's own Session cannot go on", whole(), row("ready", { assignment: null, ownSessionLeft: { why: "stuck", at: ago(5) } }), { place: "doing", again: "stuck" }],
   ["sent back, and only reworded since", whole({ revision: { id: "r2", createdAt: day(5), acceptance: "1. 甲" }, deliveries: [made], observations: [said("failed")] }), row("unassigned", { sentBack: true, currentRevisionId: "r2", assignment: { ...had, taskRevisionId: "r1" }, delivery: handed() }), { place: "rework" }],
   ["sent back, given out again, and that Run broke off", whole({ revision: { id: "r2", createdAt: day(5), acceptance: "1. 甲" }, deliveries: [made], observations: [said("failed")] }), row("rework", { sentBack: true, currentRevisionId: "r2", ...run("failed"), delivery: handed() }), { place: "rework" }],
   ["sent back, and at work on it by a new Run", whole({ revision: { id: "r2", createdAt: day(5), acceptance: "1. 甲" }, deliveries: [made], observations: [said("failed")] }), row("running", { sentBack: true, currentRevisionId: "r2", ...run("running"), delivery: handed() }), { place: "doing", working: true }],
@@ -130,10 +133,23 @@ for (const [name, detail, item, standing] of twice) test(`the list and the Task'
   if (standing.place === "rework") assert.deepEqual([line.back, placeOf(place)], [true, "返工"]);
   if (standing.again) {
     const words = waitWords(line, null, () => undefined, false);
-    assert.deepEqual([step!.note, step!.tone, placeOf(place)], [standing.again === "nobody" ? words : `role-dev，${words}`, "still", words]);
+    assert.deepEqual([step!.note, step!.tone, placeOf(place)], [["nobody", "merged", "stuck"].includes(standing.again) ? words : `role-dev，${words}`, "still", words]);
   }
   // In a colour of its own only while somebody is at it.
   if (standing.place === "rework") assert.equal(step!.tone, "still");
+});
+test("what a person's own Session left to the lead waits for the lead, at 做: it is not to be given to anybody, and waits since it was left", () => {
+  const left = (why: string, minutes: number) => task(why, row("ready", { assignment: null, since: ago(600), ownSessionLeft: { why, at: ago(minutes) } }));
+  const flow = flowOf([left("merged", 5), left("stuck", 45)], [], { ...known, made: new Set(["merged"]) }, now), seen = (items: Item[]) => items.map(({ taskId, step, waits, by, from, going, since }) => [taskId, step, waits, by, from, going, since]);
+  assert.deepEqual(seen(flow.fine), [["merged", "做", "lead", LEAD, null, false, ago(5)]], "that the lead talks about it is not that it is being made");
+  assert.deepEqual(seen(flow.long), [["stuck", "做", "lead", LEAD, null, false, ago(45)]]);
+  assert.deepEqual([...flow.fine, ...flow.long].map(item => waitWords(item, null, () => undefined, false)), ["PR 已经合了，等统筹收", "会话做不下去，等统筹定"]);
+  assert.deepEqual(flow.steps.map(step => [step.name, step.count, step.unasked]), [["写清", 0, 0], ["做", 2, 0], ["试", 0, 0], ["上线", 0, 0]]);
+  // Read a moment before the list, the map still has the Session at it.
+  const before = new Map([["merged", { id: "merged", place: "doing", working: true } as GoalMapTask]]);
+  assert.deepEqual(seen(flowOf([left("merged", 5)], [], { ...known, map: before }, now).fine), [["merged", "做", "lead", LEAD, null, false, ago(5)]]);
+  // Given to somebody since, it is theirs.
+  assert.deepEqual([standsAt(row("ready", { ownSessionLeft: { why: "merged", at: ago(5) } })).by, standsAt(row("ready", { assignment: null, ownSessionLeft: null })).waits], ["s-dev", "assign"]);
 });
 test("who stands still is in the lists wherever that is, also at a Task that waits for its day of use", () => {
   const use = task("use", row("awaiting_live_use", { delivery: passed, liveUse: { by: "小林", dueAt: ago(-3000), where: "订单页" } })), stop = (minutes: number) => [{ id: "s1", memberId: "m1", since: ago(minutes), taskId: "use", cause: "连不上模型" }];

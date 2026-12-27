@@ -196,6 +196,19 @@ test("rework is what somebody sent back, until it is handed over anew or made ag
     ["a database that cannot tell", seen("rework", { ...theirs, sentBack: null, ...run("failed") }), ["rework", undefined, false]],
   ] as const) assert.deepEqual(got, want, what);
 });
+test("an own Session had it and left it to the lead: that is what is said, since then, and not that it is to be given to somebody", () => {
+  const at = "2026-12-01T09:00:00.000Z", left = (why: "merged" | "stuck") => ({ assignment: null, sentBack: false, ownSessionLeft: { why, at } });
+  const seen = (phase: string, change: Partial<LeaderWorkTask>, rest: Partial<GoalMapTaskFacts> = {}) => { const { place, again, working, since } = doing(phase, change, rest); return [place, again, working, since === at]; };
+  for (const why of ["merged", "stuck"] as const) for (const [what, got, want] of [
+    ["not handed in", seen("ready", left(why)), ["doing", why, false, true]],
+    ["its check had failed", seen("rework", { ...left(why), ...failedCheck }), ["doing", why, false, true]],
+    ["given to somebody and given back", seen("ready", { ...left(why), assignment: assigned("released") }), ["doing", why, false, true]],
+    ["given to somebody since", seen("ready", { ...left(why), assignment: assigned("accepted") }), ["doing", undefined, false, false]],
+    ["in somebody's line since", seen("ready", { ...left(why), sessionLine: { sessionId: "s1", state: "queued" } as never }), ["doing", undefined, false, false]],
+    ["sent back", seen("rework", { ...left(why), sentBack: true }), ["rework", undefined, false, false]],
+    ["I am asked something", seen("ready", left(why), { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false, false]],
+  ] as const) assert.deepEqual(got, want, `${why}: ${what}`);
+});
 
 test("somebody outside has taken it: whether they are at it is not known here, so nothing is said", () => {
   const outside = (state: string, rest: Partial<GoalMapTaskFacts> = {}) => doing("ready", { assignment: assigned(state, { targetKind: "external", targetId: "elsewhere" }) }, rest);

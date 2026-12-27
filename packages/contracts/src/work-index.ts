@@ -192,6 +192,11 @@ export interface LeaderWorkTask {
    * False unless the Task is `in_progress`; null: the database is from before migration 200; absent: the service is older. Ask `wasSentBack` (came-to-nothing.ts).
    */
   sentBack?: boolean | null;
+  /**
+   * A Session of a person's own had it, and it is for the lead now: `merged`, its pull request was merged with nothing handed in that can be closed;
+   * `stuck`, the Session cannot go on. `at`: since when. Of the current revision only; null: neither; absent: the service is older.
+   */
+  ownSessionLeft?: { why: "merged" | "stuck"; at: string } | null;
   /** The Task's declared acceptance convention (DEC-042); null when it declared nothing. `readiness` is null until a delivery exists. */
   acceptanceConvention?: {
     acceptanceTarget: "human" | "leader" | "business_session" | "named_agent" | null;

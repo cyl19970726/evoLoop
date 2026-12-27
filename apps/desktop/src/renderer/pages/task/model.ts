@@ -260,7 +260,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
   // What nobody is making is said as everywhere, after who has it; made again now, it was sent back all the same.
-  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : standing?.again ? [standing.again === "nobody" && !standing.stopped ? "" : owner, placeOf(standing)].filter(Boolean).join("，") : delivery ? `${owner}，检查没过` : owner,
+  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : standing?.again ? [["nobody", "merged", "stuck"].includes(standing.again) && !standing.stopped ? "" : owner, placeOf(standing)].filter(Boolean).join("，") : delivery ? `${owner}，检查没过` : owner,
     standing?.again || standing?.place === "rework" ? "still" : "working");
   else add("做", "ahead", owner);
 

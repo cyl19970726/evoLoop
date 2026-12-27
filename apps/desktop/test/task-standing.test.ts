@@ -46,6 +46,9 @@ test("what came to nothing, and what was sent back: the card, the Task's page an
   assert.deepEqual(says(failed, "doing", "check"), same("检查没过，等重交"));
   assert.deepEqual(says(none, "doing", "redo"), same("等重做"), "nothing says why");
   for (const row of [nobody, null]) assert.deepEqual(says(none, "doing", "nobody", { row }), same("还没派人", ""), "to be given to somebody: no name before it");
+  // A person's own Session had it: it is for the lead now, whoever the Task belongs to.
+  for (const row of [{ unasked: false, back: false }, null]) assert.deepEqual([says(none, "doing", "merged", { row }), says(failed, "doing", "stuck", { row })], [same("PR 已经合了，等统筹收", ""), same("会话做不下去，等统筹定", "")]);
+  assert.deepEqual(says(none, "doing", "stuck", { stop: true }), same(stopped), "it still stands, and why is said");
   assert.deepEqual(says(none, "doing", "nobody", { stop: true, row: { unasked: false, back: false } }), same(stopped), "given to nobody, and one of the person's own stands still in it");
   for (const [what, facts] of Object.entries({ "by who tried it": tried, "by a real use": used, "and made again, which broke off": redone }))
     assert.deepEqual(says(facts, "rework"), ["返工", "返工", "开发甲返工", "rework", "rework", "still"], what);

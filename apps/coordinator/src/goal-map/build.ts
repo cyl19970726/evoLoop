@@ -90,10 +90,13 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   else if (responsible.kind === "session") waitingOn = responsible.id ? lookup.session(responsible.id) : null;
   else if (personKinds.has(responsible.kind)) waitingOn = person(responsible.id, responsible.kind);
 
+  // Under way, and nobody is at it.
+  const nothing = place === "doing" && !atWork ? cameToNothing(task) : null;
   const since = place === "cancelled" ? null
     : place === "used" ? facts.usedAt ?? task.dates.completedAt
     : place === "handed_over" ? facts.handedAt ?? task.dates.completedAt
     : byAsk && !personPhase ? facts.ask!.at
+    : nothing === "merged" || nothing === "stuck" ? task.ownSessionLeft!.at
     : task.timing.current.startedAt;
 
   const open = place !== "cancelled" && !closed;
@@ -101,8 +104,6 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const toAccept = place === "waiting_you" && phase === "awaiting_acceptance" && !byAsk && task.reader?.kind !== "opinion";
   // Nothing here sees what somebody outside does once they have taken it: not said, rather than that nobody is at it.
   const outside = open && task.assignment?.targetKind === "external" && task.assignment.state === "accepted";
-  // Under way, and nobody is at it.
-  const nothing = place === "doing" && !atWork ? cameToNothing(task) : null;
   const checkedBy = task.delivery?.observationActorId, checker = checkedBy ? lookup.name(checkedBy) : null;
   return {
     id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,

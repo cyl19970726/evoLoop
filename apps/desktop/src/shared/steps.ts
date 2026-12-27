@@ -17,9 +17,9 @@ export const stopsAt = ["写清", "做", "试", "上线"] as const satisfies rea
 
 /**
  * What it waits for: to be given to somebody, taken by the one it was given to, its turn there, the work itself, the work to be handed over, to be made
- * again, tried, brought out, closed, really used, another Task; `check`: whoever gave it out by hand is to look at what came back; `unsure`: how the last Run ended is not known; `held`: something else holds it.
+ * again, tried, brought out, closed, really used, another Task; `lead`: a Session of a person's own left it, and the lead is to say what becomes of it; `check`: whoever gave it out by hand is to look at what came back; `unsure`: how the last Run ended is not known; `held`: something else holds it.
  */
-export type Waits = "assign" | "take" | "turn" | "work" | "unsure" | "hand" | "again" | "try" | "release" | "close" | "use" | "check" | "task" | "held";
+export type Waits = "assign" | "take" | "turn" | "work" | "unsure" | "hand" | "again" | "lead" | "try" | "release" | "close" | "use" | "check" | "task" | "held";
 
 /** In the place of an identifier: the one who gives the others their work, where the service names nobody. */
 export const LEAD = "leader";
@@ -43,15 +43,15 @@ export interface StandsAt {
   dueAt?: string;
   /**
    * Of `held`: why. `ended`: it was to wait for another Task before it was tried, and that one is over; the last are what has to be done before it
-   * can be tried. Of `again`: `unsound`, its check failed; `redo`, it is not told why. Of `turn`: which in the line it is.
+   * can be tried. Of `again`: `unsound`, its check failed; `redo`, it is not told why. Of `lead`: why it was left. Of `turn`: which in the line it is.
    */
-  why?: "unsound" | "redo" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
+  why?: "unsound" | "redo" | "merged" | "stuck" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
   place?: number;
   /** It was given to a person by hand, and they have it. */
   person?: true;
 }
 
-type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "owner" | "responsible" | "assignment" | "personalHandoff" | "sessionLine" | "liveUse" | "waitingTask" | "consumerAnswer" | "sentBack" | "latestRun" | "delivery" | "flowSteps" | "acceptanceConvention"
+type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "owner" | "responsible" | "assignment" | "personalHandoff" | "sessionLine" | "liveUse" | "waitingTask" | "consumerAnswer" | "sentBack" | "ownSessionLeft" | "latestRun" | "delivery" | "flowSteps" | "acceptanceConvention"
   | "pendingImpactCount" | "queueHold" | "dependencies" | "timing">;
 
 /** Null where either is not told. */
@@ -98,6 +98,7 @@ export function standsAt(row: Row): StandsAt {
     const session = flow.find(each => each.state === "waiting" && each.actorId === who)?.sessionId;
     return at("试", "try", session ?? who, from, { since: ended ? null : marked ? later(since, marked) : since });
   };
+  if (nothing === "merged" || nothing === "stuck") return at("做", "lead", LEAD, null, { since: row.ownSessionLeft!.at, why: nothing });
   switch (phase) {
     case "awaiting_acceptance": return toTry(timing.current, { kind: responsible.kind, id: named });
     case "awaiting_release": return at("上线", "release", named, by);
@@ -165,7 +166,7 @@ export const longWait = 30 * 60_000;
 export const longStop = 10 * 60_000;
 
 /** Nobody is making it, and nobody sent it back: 协作, the goal map and the page of the Task say it in these words. */
-export const undoneWords: Record<NonNullable<GoalMapTask["again"]>, string> = { broke: "没做成，等重做", check: "检查没过，等重交", redo: "等重做", nobody: "还没派人" };
+export const undoneWords: Record<NonNullable<GoalMapTask["again"]>, string> = { broke: "没做成，等重做", check: "检查没过，等重交", redo: "等重做", nobody: "还没派人", merged: "PR 已经合了，等统筹收", stuck: "会话做不下去，等统筹定" };
 /** Of what nobody is making, who stands still in it says why. */
 export function withStops(map: GoalMap, stops: ReadonlyArray<Pick<Stopped, "taskId" | "cause">>): GoalMap {
   const stopOf = (task: GoalMapTask) => task.again && stops.find(each => each.taskId === task.id);
@@ -231,7 +232,7 @@ export interface Flow {
 
 const byAge = (a: { since: string | null }, b: { since: string | null }): number => (a.since ?? "9999").localeCompare(b.since ?? "9999");
 /** To be taken up by somebody: with nobody at it, it waits. The rest was taken up, or nobody can take it up yet. */
-const takenUp: ReadonlySet<Item["waits"]> = new Set(["assign", "take", "hand", "again", "try", "release", "close", "check", "answer"]);
+const takenUp: ReadonlySet<Item["waits"]> = new Set(["assign", "take", "hand", "again", "lead", "try", "release", "close", "check", "answer"]);
 /** The half hour counts for it. */
 export const toTakeUp = (item: Item): boolean => !item.stop && !item.going && (item.yours || takenUp.has(item.waits));
 
@@ -249,7 +250,8 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     const place = known.map.get(id), stop = stopped.get(id), at = { ...row, step: stepOf(row, !!stop || place?.working === true) };
     // `working` is of who makes it, and was read when the Task last changed: a Turn begins and ends without that. Whether somebody is bringing it out
     // or closing it is told by nothing. The map has a Run whose end is not known down as at work, too.
-    const made = at.step === "写清" || at.step === "做", told = at.waits === "work" || made && place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by));
+    // Left to the lead, nobody makes it: the map was read before that, and that the lead speaks about it is no making.
+    const made = (at.step === "写清" || at.step === "做") && at.waits !== "lead", told = at.waits === "work" || made && place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by));
     const byTurns = !told && (made && known.made.has(id) || at.waits === "try" && known.tried.has(id)), going = told || byTurns;
     // Given to nobody, and at work: a Session of a person's own took it.
     const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, over: !!at.task?.over || at.why === "ended" };

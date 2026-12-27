@@ -20,7 +20,7 @@ import { readGoalMap, registerGoalMapRoutes } from "../../apps/coordinator/src/g
 import { createLeaderWorkIndexReader } from "../../apps/coordinator/src/work-management/work-index.ts";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.ts";
 import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
-import { ownSessionIsDoingIt, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -484,9 +484,12 @@ test("whether anybody is at work on a Task, whose work it was, and who looked at
     expectedVersion, waitingOn: { kind: "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null, nextCheckAt: new Date(Date.now() + 864e5).toISOString(), releaseHandoff: null, reason: "Say who has it" });
   await says(ownSessionIsDoingIt, 0); await apply({ type: "task.assignment.release", taskId, expectedVersion: 1, reason: "Hand back" });
   assert.deepEqual(await one(taskId), { ...nobody, working: true, now: null, of: null }, "given back: not theirs any more");
-  await says(ownSessionWasMerged, 1); assert.deepEqual(await one(taskId), { ...nobody, now: null, of: null }, "merged, and nobody hands it in");
-  await says(ownSessionIsDoingIt, 2); assert.equal((await one(taskId)).working, true);
-  await says("等那个会话回话再派", 3); assert.equal((await one(taskId)).working, false);
+  // It is for the lead then, since it was written; the list has the same.
+  const left = async () => { const { again, since } = (await read("person")).tasks.find(task => task.id === taskId)!, had = (await list()).find(item => item.taskId === taskId)!.ownSessionLeft; assert.equal(had ? had.why : "nobody", again); if (had) assert.equal(had.at, since); return again; };
+  await says(ownSessionWasMerged, 1); assert.deepEqual(await one(taskId), { ...nobody, now: null, of: null }, "merged, and nobody hands it in"); assert.equal(await left(), "merged");
+  await says(ownSessionIsStuck, 2); assert.deepEqual([await left(), (await one(taskId)).working], ["stuck", false]);
+  await says(ownSessionIsDoingIt, 3); assert.equal((await one(taskId)).working, true);
+  await says("等那个会话回话再派", 4); assert.equal((await one(taskId)).working, false); assert.equal(await left(), "nobody", "words of the lead's own");
 
   // Run and handed in by another than the one who gave it back, looked at, closed: it is the other's, and that and who looked last both stay.
   const deliveryId = await deliver(taskId); await observe(taskId, deliveryId, checker, "used");

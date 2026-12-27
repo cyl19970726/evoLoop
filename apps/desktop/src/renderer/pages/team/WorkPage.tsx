@@ -170,7 +170,8 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
   /** What is being done about one that waits too long, or when it is looked at again. Of one that stands still the rest is said beside the list. */
   const seenOf = (item: Item, long: boolean): string | null => {
     if (item.again) return zone && [knownName(item.again.by, actorId, members), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
-    if (!item.taskId || !long || item.yours) return null;
+    // Left to the lead, what was written is the service's own note of just that, which the line says already.
+    if (!item.taskId || !long || item.yours || item.waits === "lead") return null;
     const read = follows.get(item.taskId);
     if (!read?.data) return item.stop ? null : "没读";
     const seen = seenTo(read.data.followUp, item.since);
