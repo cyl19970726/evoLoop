@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
-import { dayTicks, everyWords, inDayOrder, misfireWords, nextAt, nextWords, outcomeWords, recentRuns, repeats, runsSaid, troubles, weekOf, whenParts, whenWords } from "../src/shared/schedules";
+import { dayTicks, everyWords, inDayOrder, misfireWords, nextAt, nextWords, outcomeWords, recentRuns, repeats, runsSaid, troubles, weekOf, whenParts, whenWords, routineRow } from "../src/shared/schedules";
+import { dotLook, squareLook } from "../src/renderer/pages/schedule/look";
 
 const zone = "Asia/Shanghai";
 const at = (text: string) => Date.parse(`${text}+08:00`);
@@ -202,4 +203,20 @@ test("the last times a routine came round: what became of each, a late one told 
   const twice = recentRuns(withRecent([run("2026-12-26T02:00:00", "created", "done"), run("2026-12-27T02:00:00", "created", "done")]), zone);
   assert.equal(runsSaid(twice), "最近 2 次：办完了 2 次");
   assert.equal(runsSaid([]), "");
+});
+
+test("one that ran late is not drawn as one on time: the day's dot says what the square says", () => {
+  const late = { ...trigger("2026-12-27T02:00:00", "created", "done"), observedAtUtc: iso("2026-12-27T08:00:00") };
+  const row = routineRow(item({ lastTrigger: late, ...{ recent: [{ plannedAtUtc: late.plannedAtUtc, observedAtUtc: late.observedAtUtc, state: "created", task: { taskId: "t", state: "done" } }] } }), zone, now);
+  assert.equal(row.ticks[0]!.look, "late");
+  assert.equal(row.runs[0]!.ran, "late");
+  assert.match(dotLook(row.ticks[0]!.look, row.often), /bg-warning/);
+  assert.match(squareLook(row.runs[0]!.ran), /bg-warning/);
+  assert.equal(dayTicks(item({ lastTrigger: { ...late, observedAtUtc: null } }), zone, now).ticks[0]!.look, "done", "nothing says when it was opened: not called late");
+});
+
+test("a routine that comes round many times a day says so, a daily one does not", () => {
+  assert.equal(routineRow(every(180), zone, now).often, true);
+  assert.equal(routineRow(every(1440), zone, now).often, false);
+  assert.equal(routineRow(item(), zone, now).often, false);
 });

@@ -55,7 +55,7 @@ function slots(item: RoutineHealthItem, from: number, to: number): number[] {
 }
 
 /** The day `now` falls on in the zone, from its midnight to the next: not always 24 hours. */
-function todayIn(zone: string, now: number): [number, number] {
+export function todayIn(zone: string, now: number): [number, number] {
   const from = midnightOf(now, zone).getTime();
   return [from, midnightOf(from + DAY * 1.5, zone).getTime()];
 }
@@ -77,9 +77,12 @@ export function whenWords(item: RoutineHealthItem, zone: Zone, now: number): str
   return often ? `${often} ${main}` : main;
 }
 
-/** `done`, `doing`, `skipped`: what the last record says of that time. `missed`: due and no record. `past` / `ahead`: nothing more is known. */
-export type Look = "done" | "doing" | "skipped" | "missed" | "past" | "ahead";
+/** `done`, `doing`, `skipped`: what the last record says of that time; `late`: done, but opened too long after it to be called on time. `missed`: due and no record. `past` / `ahead`: nothing more is known. The rest are what is said of one outside the service. */
+export type Look = "done" | "late" | "doing" | "skipped" | "missed" | "past" | "ahead" | "failed" | "seen" | "unsure" | "waiting";
 export interface Tick { at: number; look: Look }
+
+/** Opened longer after its time than the service waits before it calls one overdue. */
+const cameLate = (planned: string, observed: string | null): boolean => observed !== null && Date.parse(observed) - Date.parse(planned) > routineOverdueGraceMinutes * MINUTE;
 
 export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { band: boolean; ticks: Tick[] } {
   if (!zone) return { band: false, ticks: [] };
@@ -88,7 +91,7 @@ export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { ba
   const near = (a: number, b: number) => Math.abs(a - b) < MINUTE;
   const recorded = last ? Date.parse(last.plannedAtUtc) : NaN, ran = recorded >= from && recorded < to && recorded <= now;
   const state = last?.outcome === "created" ? last.task?.state : undefined;
-  const came: Look = last?.outcome === "skipped" ? "skipped" : state === "done" ? "done" : state && state !== "cancelled" ? "doing" : "past";
+  const came: Look = last?.outcome === "skipped" ? "skipped" : state === "done" ? (cameLate(last!.plannedAtUtc, last!.observedAtUtc) ? "late" : "done") : state && state !== "cancelled" ? "doing" : "past";
   for (const at of slots(item, from, to)) {
     if (ran && near(recorded, at)) ticks.push({ at, look: came });
     else if (item.state === "active") {
@@ -103,7 +106,7 @@ export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { ba
   return { band: false, ticks: ticks.sort((a, b) => a.at - b.at) };
 }
 
-const dateWords = (day: string): string => `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
+export const dateWords = (day: string): string => `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
 
 /** The next planned time. One that comes by the minute has gone past what was read before it is read again: counted on by its rule. */
 export function nextAt(item: RoutineHealthItem, now: number): string | null {
@@ -123,20 +126,29 @@ export function nextWords(next: string | null, zone: Zone, now: number): string 
   return `${dateWords(day)} ${clock}`;
 }
 
-/** The rows as a day goes (board 46): the ones that come oftenest first, then by the time of day; those that are not running, last. */
-export function inDayOrder(items: readonly RoutineHealthItem[], zone: Zone, now: number): RoutineHealthItem[] {
-  const [from, to] = zone ? todayIn(zone, now) : [0, 0];
-  const place = (item: RoutineHealthItem): number[] => {
-    const resting = item.state === "active" ? 0 : 1;
-    if (item.rule?.kind === "interval") return [resting, 0, item.rule.everyMinutes];
-    const at = zone ? slots(item, from, to)[0] : undefined;
-    return [resting, 1, at === undefined ? DAY : at - from];
-  };
-  return [...items].sort((a, b) => {
-    const one = place(a), other = place(b);
-    return one.map((value, n) => value - other[n]!).find(Boolean) ?? a.title.localeCompare(b.title, "zh-CN");
-  });
+/** Where a routine stands among the rows: those that are not running last; the ones that come oftenest first, then by the time of day. */
+export function dayPlace(item: RoutineHealthItem, zone: Zone, now: number): number[] {
+  const resting = item.state === "active" ? 0 : 1;
+  if (item.rule?.kind === "interval") return [resting, 0, item.rule.everyMinutes];
+  const [from, to] = zone ? todayIn(zone, now) : [0, 0], at = zone ? slots(item, from, to)[0] : undefined;
+  return [resting, 1, at === undefined ? DAY : at - from];
 }
+
+/** A row of the table, whether the service runs it or a timer of the computer. */
+export interface Row { id: string; outside: boolean; title: string; /** How often, and when. */ how: string; band: boolean; ticks: Tick[]; /** It comes round more than once a day. */ often: boolean; runs: Run[]; next: string; resting: boolean; place: number[] }
+
+export const byPlace = <T extends { place: number[]; title: string }>(rows: readonly T[]): T[] =>
+  [...rows].sort((a, b) => a.place.map((value, n) => value - b.place[n]!).find(Boolean) ?? a.title.localeCompare(b.title, "zh-CN"));
+
+/** The rows as a day goes (board 46). */
+export const inDayOrder = (items: readonly RoutineHealthItem[], zone: Zone, now: number): RoutineHealthItem[] =>
+  byPlace(items.map(item => ({ item, title: item.title, place: dayPlace(item, zone, now) }))).map(each => each.item);
+
+export const routineRow = (item: RoutineHealthItem, zone: Zone, now: number): Row => {
+  const { band, ticks } = dayTicks(item, zone, now);
+  return { id: item.id, outside: false, title: item.title, how: whenWords(item, zone, now), band, ticks, often: item.rule?.kind === "interval" && item.rule.everyMinutes * MINUTE < DAY, runs: recentRuns(item, zone),
+    next: item.state === "stopped" ? "停了" : item.state === "paused" ? "停着" : nextWords(nextAt(item, now), zone, now), resting: item.state !== "active", place: dayPlace(item, zone, now) };
+};
 
 export interface Trouble { id: string; words: string }
 export function troubles(items: readonly RoutineHealthItem[], zone: Zone, now: number): Trouble[] {
@@ -199,16 +211,16 @@ export function outcomeWords(outcome: Occurrence["state"], taskState: string | u
 
 /** One of the last times a routine came round, as the service lists them (`recent`). An older service and a timed series list none. */
 export interface Recent { plannedAtUtc: string; observedAtUtc: string; state: "created" | "queued" | "skipped"; task: { taskId: string; state: string } | null }
-export type Ran = "done" | "late" | "open" | "cancelled" | "skipped" | "queued" | "unknown";
+export type Ran = "done" | "late" | "open" | "cancelled" | "skipped" | "queued" | "unknown" | "failed" | "missed" | "seen";
 /** `said`: what became of it; `words`: the same after its day and time. */
 export interface Run { at: number; ran: Ran; said: string; words: string }
 
-/** The last seven of them, oldest first. Late: opened longer after its time than the service waits before it calls one overdue. */
+/** The last seven of them, oldest first. */
 export function recentRuns(item: RoutineHealthItem, zone: Zone): Run[] {
   const listed = (item as RoutineHealthItem & { recent?: Recent[] }).recent;
   if (!zone || !listed) return [];
   return listed.slice(-7).map(({ plannedAtUtc, observedAtUtc, state, task }) => {
-    const at = Date.parse(plannedAtUtc), late = state === "created" && Date.parse(observedAtUtc) - at > routineOverdueGraceMinutes * MINUTE;
+    const at = Date.parse(plannedAtUtc), late = state === "created" && cameLate(plannedAtUtc, observedAtUtc);
     const ran: Ran = state !== "created" ? state : !task ? "unknown" : task.state === "done" ? (late ? "late" : "done") : task.state === "cancelled" ? "cancelled" : "open";
     const said = ran === "late" ? "晚了才开，办完了" : ran === "open" && late ? "晚了才开，还没办完" : ran === "unknown" ? "开了任务，结果没读到" : outcomeWords(state, task?.state);
     return { at, ran, said, words: `${dateWords(dayOf(at, zone))} ${clockTime(at, zone)} ${said}` };
