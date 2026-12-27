@@ -4,9 +4,9 @@
 // Then comes the wrapped rest of a covered line, and last, near any place where a password is spoken of, whatever could be a value.
 // When in doubt it covers: a covered commit hash costs a second look, a printed key costs the key.
 
-import { called, calledPassword, handedOver, reachIn, tellable, TELLS, valueSpans } from "./chat.js";
+import { called, calledPassword, handedOver, reachIn, TELLS, valueSpans } from "./chat.js";
 import { farthest, nearSpans, reachBack, reachOn, reachOver, tellingLines, type Reach } from "./nearby.js";
-import { Known, ORDINARY, lateSpans, passwordSpans, strong, unescaped, type Span } from "./passwords.js";
+import { Known, ORDINARY, knowable, lateSpans, passwordSpans, strong, unescaped, type Span } from "./passwords.js";
 
 declare const masked: unique symbol;
 export type Masked = string & { readonly [masked]: true };
@@ -323,13 +323,20 @@ export function maskAmong(text: string, around: { before?: readonly string[]; af
   return atLast(replaced(covered, [...spans, ...again.spans(covered)], () => COVER) as Masked);
 }
 /** Of each word here that could be known again as a password, its longest run of letters and digits, or all of it where that is too short to look for: where else that is said, it may be told as one. What `maskAmong` covers anyway is not among them. */
-export const askAfter = (text: string): string[] => [...new Set(valueSpans(text).map(([from, to]) => text.slice(from, to)).filter(word => tellable(word) && !strong(word)).map(word => {
+export const askAfter = (text: string): string[] => [...new Set(valueSpans(text).map(([from, to]) => text.slice(from, to)).filter(word => knowable(word) && (!strong(word) || called(word))).map(word => {
   const run = word.split(/[^A-Za-z0-9]+/).reduce((best, one) => one.length > best.length ? one : best);
   return run.length < 4 ? word : run;
 }))];
-/** The passwords that are written as such in any of these, to be covered where one stands without the word. Not what merely stands near one. `known`: goes on with these. */
+/**
+ * The passwords that are written as such in any of these, to be covered where one stands without the word. Not what merely stands near one, nor what comes
+ * after a comma: 密码改好了，单号 X. The name of a plan is one only right after the colon. `known`: goes on with these.
+ */
 export function toldIn(texts: Iterable<string>, known = new Known()): Known {
-  for (const text of texts) for (const word of [...passwordSpans(text, tellingName).map(([from, to]) => text.slice(from, to)), ...calledPassword(text)]) { const bare = word.replace(/["'`)\]}>,;:.]+$/, ""); if (tellable(bare)) known.add(bare, true); }
+  const learn = (word: string, sure: boolean): void => { const bare = word.replace(/["'`)\]}>,;:.]+$/, ""); if (knowable(bare) && (sure || !called(bare))) known.add(bare, true); };
+  for (const text of texts) {
+    for (const part of text.split(/[，。；！？]/)) for (const [from, to] of passwordSpans(part, tellingName)) learn(part.slice(from, to), false);
+    for (const word of calledPassword(text)) learn(word, true);
+  }
   return known;
 }
 export { TELLS };

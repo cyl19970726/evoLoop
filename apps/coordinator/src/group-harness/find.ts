@@ -22,7 +22,7 @@ export interface FindStore {
   sessions(filter: { since: string; until: string }): Promise<Array<{ groupId: string; sessionId: string }>>;
   holding(filter: { word: string; sessionIds: readonly string[]; groupId?: string | undefined; since: string; until: string; place?: string | undefined; limit: number }): Promise<GroupWords[]>;
   around(words: readonly GroupWords[]): Promise<Array<{ before: string[]; after: string[] }>>;
-  saying(asked: ReadonlyArray<{ groupId: string; piece: string }>, telling: string): Promise<string[]>;
+  saying(asked: ReadonlyArray<{ groupId: string; piece: string }>, telling: string): Promise<Array<{ groupId: string; text: string }>>;
   orderRefs(groupIds: readonly string[]): Promise<string[]>;
   asked(line: GroupFindAsked): Promise<string>;
   told(line: GroupFindTold): Promise<void>;
@@ -57,7 +57,7 @@ export async function findWords(store: FindStore, mayRead: (sessionIds: string[]
   const kept = new Map(settings.groups.filter(group => group.owners.length).map(group => [group.groupId, group.owners]));
   const asked = await store.asked({ actorId: query.actorId, at: query.now(), word: maskAmong(word, {}), since, until, searched: groups });
   const orders = new Set((sessionIds.length ? await store.orderRefs([...new Set(mine.map(one => one.groupId))]) : []).map(ref => ref.replace(/^#/, ""))), items: FoundGroupWords[] = [];
-  const told = toldIn([]), askedAfter = new Set<string>(), others = () => new Promise(done => setImmediate(done));
+  const told = new Map(groups.map(group => [group, toldIn([])])), askedAfter = new Set<string>(), others = () => new Promise(done => setImmediate(done));
   let more = false, notAll = false, covered = false, place = query.after, next: string | null = null;
   for (const size of sessionIds.length ? PAGES : []) {
     const page = await store.holding({ word, sessionIds, groupId, since, until, place, limit: size });
@@ -68,9 +68,9 @@ export async function findWords(store: FindStore, mayRead: (sessionIds: string[]
       const likely = page.slice(from, from + AT_A_TIME).filter(one => placeOf(maskAmong(whole(one), {}, orders), sought) >= 0), near = likely.length ? await store.around(likely) : [];
       const pieces = likely.flatMap(one => askAfter(one.text).map(piece => ({ groupId: one.groupId, piece }))).filter(({ groupId, piece }) => { const key = `${groupId} ${piece}`; return !askedAfter.has(key) && askedAfter.add(key); });
       const telling = pieces.length ? await store.saying(pieces, TELLS) : [];
-      for (let n = 0; n < telling.length; n += AT_A_TIME) { if (n) await others(); toldIn(telling.slice(n, n + AT_A_TIME), told); }
+      for (let n = 0; n < telling.length; n += AT_A_TIME) { if (n) await others(); for (const { groupId, text } of telling.slice(n, n + AT_A_TIME)) toldIn([text], told.get(groupId)); }
       for (const [n, one] of likely.entries()) {
-        const shown = maskAmong(whole(one), near[n]!, orders, told), at = placeOf(shown, sought);
+        const shown = maskAmong(whole(one), near[n]!, orders, told.get(one.groupId)), at = placeOf(shown, sought);
         if (at < 0) continue;
         if (items.length === limit) { more = true; break; }
         const { sender, place: shownAt, text: _, ...rest } = one;

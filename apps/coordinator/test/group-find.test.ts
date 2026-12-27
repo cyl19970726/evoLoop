@@ -26,7 +26,7 @@ const holds = (all: GroupWords[], more: { asked?: Asked[]; orders?: string[]; to
     const open = all.filter(one => filter.sessionIds.includes(one.sessionId) && one.text.toLowerCase().includes(filter.word.toLowerCase()));
     return open.slice(filter.place ? open.findIndex(one => one.place === filter.place) + 1 : 0).slice(0, filter.limit); },
   around: async words => words.map(one => ({ before: [], after: [], ...more.told?.[one.id] })),
-  saying: async (asked, telling) => { more.pieces?.push(...asked.map(one => one.piece)); return [...all.map(one => one.text), ...more.elsewhere ?? []].filter(text => new RegExp(telling, "i").test(text) && asked.some(one => text.includes(one.piece))); },
+  saying: async (asked, telling) => { more.pieces?.push(...asked.map(one => one.piece)); return [...all, ...(more.elsewhere ?? []).map(text => ({ groupId: "g-1", text }))].filter(({ groupId, text }) => new RegExp(telling, "i").test(text) && asked.some(one => one.groupId === groupId && text.includes(one.piece))).map(({ groupId, text }) => ({ groupId, text })); },
   orderRefs: async () => more.orders ?? [], asked: async line => { more.records?.push(line); return "line"; }, told: async line => { more.records?.push(line); },
 });
 const everybody = async (ids: string[]) => new Set(ids);
@@ -126,6 +126,11 @@ test("there is more only when there is, over pages too, and it ends where it is 
   assert.deepEqual([found.items.map(one => one.id), found.more, asked.map(one => one.place)], [["out-451"], false, [undefined, "200"]]);
   const flood = await look(holds([said(0, "型号 abc1 到货"), ...many(2001, "密码：Abc12345!")]), "abc1");
   assert.deepEqual([flood.items.length, flood.more, flood.next, flood.notes], [1, true, null, [NOT_ALL_READ, MAY_BE_COVERED, ALL]]);
+});
+
+test("what one group calls a password is none in another", async () => {
+  const { items } = await look(holds([said(1, "卡头 hjk70526"), said(2, "卡头 hjk70526", { groupId: "g-2" })], { elsewhere: ["密码：hjk70526"] }), "卡头");
+  assert.deepEqual(items.map(one => [one.groupId, one.text]), [["g-1", `卡头 ${COVER}`], ["g-2", "卡头 hjk70526"]]);
 });
 
 test("a word is asked after once, and what is told of it holds for all pages", async () => {

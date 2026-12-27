@@ -100,7 +100,7 @@ function ruled(text: string, rules: readonly Rule[]): Span[] {
 /** Letters with a number or a sign among them, and no name, link, file or address: once somebody says that it is a password, it can be known again elsewhere. */
 export const knowable = (word: string): boolean => word.length >= 6 && word.length <= 40 && mixed(word) && !ADDRESS.test(word);
 /** What stands after the colon where a password is spoken of, whatever is said in between: 密码是：X, 密码（新）：X, password is: X. `also`: more ways to speak of one. */
-export const saidWords = (text: string, also: string): string[] => [...text.matchAll(new RegExp(`(?:${SAID}|${TYPED}|${also})[^\\n:：]{0,12}[:：][ \\t　]*${LEAD}(${WORD})`, "gi"))].map(hit => hit[1]!);
+export const saidWords = (text: string, also: string): string[] => [...text.matchAll(new RegExp(`(?:${SAID}|${TYPED}|${also})[^\\n:：，,。；;]{0,12}[:：][ \\t　]*${LEAD}(${WORD})`, "gi"))].map(hit => hit[1]!);
 
 /** `password: >-` with the value on the lines below, further in than the name. */
 function blocks(text: string, telling: (name: string) => boolean, spans: Span[]): void {

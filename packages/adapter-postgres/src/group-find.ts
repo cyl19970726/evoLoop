@@ -92,11 +92,11 @@ export class PgGroupFind {
   }
 
   /** Everything ever said in a group, by anybody, that holds one of the pieces asked about there and one of the words of `telling` (a pattern). */
-  async saying(asked: ReadonlyArray<{ groupId: string; piece: string }>, telling: string): Promise<string[]> {
+  async saying(asked: ReadonlyArray<{ groupId: string; piece: string }>, telling: string): Promise<Array<{ groupId: string; text: string }>> {
     // By the pattern first, once for each message; the pieces, of which there may be thousands, are looked for in what is left.
     const said = (table: string) => `SELECT group_id, text FROM ${table} WHERE project_id=$1 AND group_id=ANY($2::uuid[]) AND text ~* $4`;
     return (await this.pool.query(`WITH s AS MATERIALIZED (${said("group_outbound")} UNION ${said("group_incoming_message")})
-      SELECT DISTINCT s.text FROM s JOIN unnest($2::uuid[],$3::text[]) q(group_id,piece) ON s.group_id=q.group_id AND strpos(s.text,q.piece)>0`, [this.projectId, asked.map(one => one.groupId), asked.map(one => one.piece), telling])).rows.map(x => x.text);
+      SELECT DISTINCT s.group_id, s.text FROM s JOIN unnest($2::uuid[],$3::text[]) q(group_id,piece) ON s.group_id=q.group_id AND strpos(s.text,q.piece)>0`, [this.projectId, asked.map(one => one.groupId), asked.map(one => one.piece), telling])).rows.map(x => ({ groupId: x.group_id, text: x.text }));
   }
   /** The numbers on record as orders in these groups, open and done. */
   async orderRefs(groupIds: readonly string[]): Promise<string[]> {
