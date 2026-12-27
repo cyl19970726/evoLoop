@@ -1,7 +1,7 @@
 /** The two ways to say something while it is busy, always out beside the send button, and which one was chosen last. */
 import { useCallback, useEffect, useState } from "react";
 import { ask, useSpace } from "../../data/hooks";
-import { litAmong, rememberedWay, wayNames, type Way } from "./ways";
+import { litAmong, rememberedWay, shortNames, wayNames, type Way } from "./ways";
 
 const icons: Record<Way, string> = { interject: "M3 17h18M12 3v9m-4-3.5 4 4 4-4", queue: "M3 17h9M18 5v9m-4-3.5 4 4 4-4" };
 export function WayIcon({ way, size = 15, className = "" }: { way: Way; size?: number; className?: string }) {
@@ -40,12 +40,13 @@ export function useWay(): [Way, (next: Way) => void] {
 /**
  * `ways`: those that can be said now. `coming`: whether words can go in is not known yet, so the room for that way is left, and it shows when the
  * answer does. The names stay as long as their own line, with stop and send, has room for them: who answers takes the line above first. Only
- * narrower than that do they give way to the signs and keys. The widths are those of the box inside its padding.
+ * narrower than that is each said in a word of its own, without sign or key: those two alone do not tell the ways apart, and both are still shown
+ * to whoever points at one. The widths are those of the box inside its padding.
  */
 export function HowToSend({ ways, coming, chosen: kept, choose }: { ways: readonly Way[]; coming: boolean; chosen: Way; choose: (next: Way) => void }) {
   const lit = litAmong(ways, kept), two = ways.length === 2 || coming;
   const shown: Way[] = coming ? ["interject", "queue"] : [...ways];
-  const narrow = two ? "@max-[24.5rem]:sr-only" : "@max-[18.5rem]:sr-only";
+  const room = two ? { whole: "@max-[24.5rem]:hidden", short: "hidden @max-[24.5rem]:inline" } : { whole: "@max-[18.5rem]:hidden", short: "hidden @max-[18.5rem]:inline" };
   return (
     <div role="radiogroup" aria-label="怎么发" className="flex flex-none items-center rounded-[7px] border border-line-strong">
       {shown.map(way => {
@@ -55,9 +56,10 @@ export function HowToSend({ ways, coming, chosen: kept, choose }: { ways: readon
             // The writing goes on in the box.
             onMouseDown={event => event.preventDefault()} onClick={() => { if (ways.length === 2) choose(way); }}
             className={`flex h-7 items-center gap-1.5 whitespace-nowrap rounded-[5px] px-2 text-label transition-opacity duration-150 ${on ? "bg-line-strong text-foreground" : "text-text-secondary hover:bg-selected"} ${hidden ? "invisible opacity-0" : "opacity-100"}`}>
-            <WayIcon way={way} />
-            <span className={narrow}>{wayNames[way]}</span>
-            <kbd className="font-sans text-caption font-semibold text-text-secondary">{on ? "⏎" : "⌘⏎"}</kbd>
+            <WayIcon way={way} className={room.whole} />
+            <span className={room.whole}>{wayNames[way]}</span>
+            <span className={room.short}>{shortNames[way]}</span>
+            <kbd className={`font-sans text-caption font-semibold text-text-secondary ${room.whole}`}>{on ? "⏎" : "⌘⏎"}</kbd>
           </button>
         );
       })}
