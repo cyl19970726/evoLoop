@@ -29,7 +29,7 @@ export interface Computer {
 }
 const noComputer: Computer = { copyPicture: () => Promise.reject(new Error("none")), downloads: () => { throw new Error("none"); }, reveal: () => undefined };
 const notSaved: Record<NotSaved["code"], string> = { TOO_LARGE: "超过 20 MB，没有存。", NOT_AN_IMAGE: "这不是图片，没有存。", NAME_TAKEN: "“下载”里同名的太多了，没有存。" };
-const notCopied: Failure = { code: "NOT_COPIED", message: "没能复制这张图。" };
+const notCopied: Failure = { code: "NOT_COPIED", message: "没复制成" };
 
 const placeOf = ({ page, id }: { page: string; id?: string | undefined }) => id ? `${page}:${id}` : page;
 
@@ -83,7 +83,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
         return { ok: true, value: { id, name: written } };
       } catch (error) {
         // Never the error's own text: it may hold a path.
-        return { ok: false, error: error instanceof NotSaved ? { code: error.code, message: notSaved[error.code] } : { code: "NOT_SAVED", message: "没能存到“下载”。" } };
+        return { ok: false, error: error instanceof NotSaved ? { code: error.code, message: notSaved[error.code] } : { code: "NOT_SAVED", message: "没存成" } };
       }
     },
     "picture.reveal": ({ id }) => {

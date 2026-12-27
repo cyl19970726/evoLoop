@@ -4,12 +4,13 @@
  */
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from "react";
 import { Button, IconButton } from "@evoloop/ui";
-import { Check, Copy, Download, Maximize, Minus, Plus } from "lucide-react";
+import { Check, Copy, Download, Maximize, Minus, Plus, X } from "lucide-react";
 import type { Keep } from "./keep";
 import "./view.css";
 import type { Zoom } from "./useZoom";
 import { fileSize } from "./words";
 import type { Point, Size } from "./zoom";
+import { copiedPictureLimit } from "../../../shared/picture";
 
 export interface StageProps {
   zoom: Zoom;
@@ -83,47 +84,61 @@ export function Measures({ size, bytes }: { size: Size | null; bytes: number | n
   </>;
 }
 
-/** Draws what is on show at its own size, as PNG: a GIF gives the frame it is at. */
-async function asPng(image: HTMLImageElement, size: Size): Promise<Uint8Array> {
+/** Draws what is on show at its own size, as PNG: a GIF gives the frame it is at. Null where it is too large to be drawn. */
+async function asPng(image: HTMLImageElement, size: Size): Promise<Blob | null> {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(size.w));
   canvas.height = Math.max(1, Math.round(size.h));
   canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>(done => canvas.toBlob(done, "image/png"));
-  if (!blob) throw new Error("too large to draw");
-  return new Uint8Array(await blob.arrayBuffer());
+  return new Promise<Blob | null>(done => canvas.toBlob(done, "image/png"));
 }
 
-type Told = { kind: "copied" } | { kind: "saved"; id: string } | { kind: "failed"; message: string } | null;
+/** All there is to say when nothing more is known. Anything longer says why, or what to do instead. */
+const notCopied = "没复制成", notSaved = "没存成";
+
+type Told = { kind: "copied" } | { kind: "saved"; id: string } | { kind: "failed"; of: "copy" | "save"; words: string; crossed: boolean } | null;
 /** Copy and keep, and what came of it beside them. Give it a `key` of the picture: what was said of one is not said of the next. */
 export function KeepTools({ keep, name, size, bytes, image }: { keep: Keep; name: string; size: Size | null; bytes: Uint8Array | null; image: () => HTMLImageElement | null }) {
   const [told, setTold] = useState<Told>(null);
   const clear = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(clear.current), []);
-  const say = (next: Told) => { clearTimeout(clear.current); setTold(next); };
+  /** `later`: what it comes to after two seconds; left out, it stays. */
+  const say = (next: Told, later?: Told) => {
+    clearTimeout(clear.current);
+    setTold(next);
+    if (later !== undefined) clear.current = setTimeout(() => setTold(later), 2000);
+  };
+  // A cross on the button that did not do it. Bare words go with the cross; the others stay until the next press.
+  const fail = (of: "copy" | "save", words: string) => {
+    const next = { kind: "failed" as const, of, words, crossed: true };
+    say(next, words === notCopied || words === notSaved ? null : { ...next, crossed: false });
+  };
   const copy = async () => {
     const element = image();
     if (!element || !size) return;
     let failed: string | null;
-    try { failed = await keep.copy(await asPng(element, size)); } catch { failed = "没能复制这张图。"; }
-    say(failed ? { kind: "failed", message: failed } : { kind: "copied" });
-    if (!failed) clear.current = setTimeout(() => setTold(null), 2000);
+    try {
+      const png = await asPng(element, size);
+      failed = !png || png.size > copiedPictureLimit ? "太大，存一份" : await keep.copy(new Uint8Array(await png.arrayBuffer()));
+    } catch { failed = notCopied; }
+    if (failed) fail("copy", failed); else say({ kind: "copied" }, null);
   };
   const save = async () => {
     if (!bytes) return;
-    const done = await keep.save(name, bytes).catch(() => ({ message: "没能存到“下载”。" }));
-    say("id" in done ? { kind: "saved", id: done.id } : { kind: "failed", message: done.message });
+    const done = await keep.save(name, bytes).catch(() => ({ message: notSaved }));
+    if ("id" in done) say({ kind: "saved", id: done.id }); else fail("save", done.message);
   };
+  const crossed = told?.kind === "failed" && told.crossed ? told.of : null;
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2">
       <div className="flex flex-wrap items-center justify-end">
-        <IconButton compact label="复制" icon={told?.kind === "copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />} disabled={!bytes || !size} onClick={() => void copy()} />
-        <IconButton compact label="存一份" icon={<Download aria-hidden="true" />} disabled={!bytes} onClick={() => void save()} />
+        <IconButton compact label="复制" icon={told?.kind === "copied" ? <Check aria-hidden="true" /> : crossed === "copy" ? <X aria-hidden="true" /> : <Copy aria-hidden="true" />} disabled={!bytes || !size} onClick={() => void copy()} />
+        <IconButton compact label="存一份" icon={crossed === "save" ? <X aria-hidden="true" /> : <Download aria-hidden="true" />} disabled={!bytes} onClick={() => void save()} />
       </div>
       <span role="status" className="flex items-center gap-2 text-small empty:hidden">
         {told?.kind === "copied" && "已复制"}
         {told?.kind === "saved" && <>存到下载了<Button variant="link" onClick={() => keep.reveal(told.id)}>在访达里看</Button></>}
-        {told?.kind === "failed" && <span className="text-warning">{told.message}</span>}
+        {told?.kind === "failed" && <span className="text-text-secondary">{told.words}</span>}
       </span>
     </div>
   );

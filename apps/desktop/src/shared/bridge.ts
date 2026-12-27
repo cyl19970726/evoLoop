@@ -17,6 +17,7 @@ import { resourceRef, type ResourceName, type ResourceTypes } from "./resources"
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
 import { ownSessionCreateRequest, ownSessionEndRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
+import { copiedPictureLimit } from "./picture";
 
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
 
@@ -346,7 +347,7 @@ export const requestSchemas = {
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
   /** The picture on show, which the page has drawn to PNG, onto this computer's clipboard. The page itself has no clipboard permission. */
-  "picture.copy": z.strictObject({ png: z.instanceof(Uint8Array).refine(bytes => bytes.length <= 64 * 1024 * 1024) }),
+  "picture.copy": z.strictObject({ png: z.instanceof(Uint8Array).refine(bytes => bytes.length <= copiedPictureLimit) }),
   /**
    * A picture the person keeps, written into the downloads folder under its own name (beside a file already there, never over it) and checked by
    * the main process first: at most 20 MB, and a picture by its bytes (main/save-picture.ts). `id` answers `picture.reveal`.

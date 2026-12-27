@@ -18,7 +18,7 @@ import { Rows } from "./Rows";
 import { SayBox, useBoxed } from "./SayBox";
 import "./scene.css";
 import { useSteadyRead } from "./steady";
-import { folderOf, isDocument, isPicture, picturesIn } from "../view/paths";
+import { folderOf, isDocument, isPicture, isRaster, picturesIn } from "../view/paths";
 import { lookedAt, remember, useSide, type Side } from "../view/remembered";
 import { unreadable } from "../view/words";
 
@@ -160,7 +160,8 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   ), [chosen, path, whole]); // eslint-disable-line react-hooks/exhaustive-deps
   const say = box && pick ? <div className="sticky left-0 pl-28"><SayBox props={props} focus={pick.focus} /></div> : null;
 
-  const changes = patch && <Button variant="secondary" size="compact" onClick={() => showChanges(path)}><FileDiff aria-hidden="true" />看改动</Button>;
+  // Of a raster picture the changes page can only say it is a binary file: no way there from here.
+  const changes = patch && !isRaster(path) && data?.kind !== "image" && <Button variant="secondary" size="compact" onClick={() => showChanges(path)}><FileDiff aria-hidden="true" />看改动</Button>;
   const sides = drawable !== null ? <Sides names={["图", "代码"]} side={side} choose={setSide} /> : laid !== null ? <Sides names={["排好版", "源码"]} side={side} choose={setSide} /> : null;
   const reading = <p className="px-4 py-3 text-small text-text-secondary">正在读…</p>;
   if (data?.kind === "image" || drawable !== null && paged)
@@ -207,7 +208,7 @@ export function Files({ props, read: { data: listed, error }, chosen, choose, fo
       <Tree chosen={chosen} choose={choose} folds={folds} fold={fold} changed={changed} untold={untold} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {chosen === null ? <p className="px-4 py-3 text-small text-text-secondary">点一个文件来看。</p>
-          : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p><Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button></div>
+          : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p>{!isRaster(chosen) && <Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button>}</div>
           : <View key={chosen} props={props} path={chosen} patch={patch} showChanges={showChanges} choose={choose} />}
         {picture !== null && beside.length > 1 && beside.includes(picture) && <Suspense fallback={null}><Strip sessionId={props.sessionId} paths={beside} chosen={picture} choose={choose} /></Suspense>}
       </div>

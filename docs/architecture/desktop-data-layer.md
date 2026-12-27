@@ -171,7 +171,7 @@ const reply = await ask("command.run", { spaceId, command: { type: "decision.req
 
 `ask` 不抛错，看 `ok`。打开外面的链接用 `ask("external.open", { url })`，只放行 `https:` 和 `mailto:`。
 
-页面的剪贴板权限一律关着，也碰不到文件，图的两件事交给主进程：`picture.copy { png }`（页面用 canvas 画成 PNG，主进程核过文件头再写进剪贴板）；`picture.save { name, bytes }` 直接写进“下载”文件夹，重名在扩展名前加 ` (1)`、` (2)`，从不覆盖；名字只取最后一段、去掉控制字符、截短，扩展名跟内容对齐；按文件头认出是图（SVG 按文字认）才写，最大 20 MB。回 `{ id, name }`，`picture.reveal { id }` 在访达里看这次启动以来存过的那一份，页面拿不到路径。
+页面的剪贴板权限一律关着，也碰不到文件，图的两件事交给主进程：`picture.copy { png }`（页面用 canvas 画成 PNG，超过 64 MB 或画不出来就自己说太大、不发；主进程核过文件头再写进剪贴板）；`picture.save { name, bytes }` 直接写进“下载”文件夹，重名在扩展名前加 ` (1)`、` (2)`，从不覆盖；名字只取最后一段、去掉控制字符、截短，扩展名跟内容对齐；按文件头认出是图（SVG 按文字认）才写，最大 20 MB。回 `{ id, name }`，`picture.reveal { id }` 在访达里看这次启动以来存过的那一份，页面拿不到路径。
 
 ## 6. 断网时
 

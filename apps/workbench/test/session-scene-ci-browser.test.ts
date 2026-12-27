@@ -1384,7 +1384,7 @@ const bytesOf = (width: number, height: number) => ({ base64: png(width, height)
 const picture = (path: string, mediaId: string, width: number, height: number, byteSize = 212 * 1024) => ({ kind: "image", path, byteSize, mediaId, width, height });
 const words_ = (path: string, text: string, truncated = false) => ({ kind: "text", path, byteSize: text.length, text, truncated });
 const folder = (...names: string[]) => ({ items: names.map(name => ({ name, kind: name.includes(".") ? "file" : "directory", change: null })) });
-const media = { "m-tall": bytesOf(600, 1600), "m-tall2": bytesOf(600, 1600), "m-wide": bytesOf(2400, 400), "m-icon": bytesOf(24, 24), "m-far": bytesOf(120, 80) };
+const media = { "m-tall": bytesOf(600, 1600), "m-tall2": bytesOf(600, 1600), "m-login": bytesOf(780, 1688), "m-wide": bytesOf(2400, 400), "m-icon": bytesOf(24, 24), "m-far": bytesOf(120, 80) };
 
 async function files(t: TestContext, reads: Record<string, unknown>, more: Record<string, unknown> = {}) {
   const page = await open(t, scene({ tab: "files", media, ...more }, reads));
@@ -1471,6 +1471,84 @@ test("files: a picture whose size the service could not read is still shown, at 
   await shown.locator("[data-picture-stage] img").waitFor();
   await shown.getByText("2400 × 400").waitFor();
   assert.ok(Number.parseInt(await shown.getByLabel("现在的大小").innerText(), 10) < 100, "fitted by the size the picture itself gives");
+});
+
+test("files: a changed raster picture, deleted or not, has no way to its changes; a changed vector picture has one", { skip, timeout: 60_000 }, async t => {
+  const binary = (path: string, change = "update") => file(path, `diff --git a/${path} b/${path}\nBinary files a/${path} and b/${path} differ\n`, { change });
+  const drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>';
+  const { page, choose, view } = await files(t, {
+    "changes:uncommitted": changes([binary("shots/tall.png"), file("shots/mark.svg", patchOf(1, ["+<circle/>"])), binary("shots/gone.png", "delete")]),
+    "tree:": folder("shots"), "tree:shots": folder("mark.svg", "tall.png"),
+    "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600), "file:shots/mark.svg": words_("shots/mark.svg", drawing),
+  });
+  const toChanges = (path: string) => view(path).getByRole("button", { name: "看改动" });
+  await choose("shots/tall.png");
+  await view("shots/tall.png").locator("[data-picture-stage] img").waitFor();
+  assert.equal(await toChanges("shots/tall.png").count(), 0);
+  await choose("shots/mark.svg");
+  await view("shots/mark.svg").locator("[data-picture-stage] img").waitFor();
+  await toChanges("shots/mark.svg").waitFor();
+  await page.getByRole("button", { name: /^改过的/ }).click();
+  await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /gone\.png/ }).click();
+  await page.getByText("这个文件删掉了。").waitFor();
+  assert.equal(await page.getByRole("button", { name: "看改动" }).count(), 0);
+});
+
+test("files: at the width the panel has on a 1440 window, a picture's name, measures and tools are one line", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("登录页-390.png"),
+    "file:shots/登录页-390.png": picture("shots/登录页-390.png", "m-login", 780, 1688, 55 * 1024) });
+  await choose("shots/登录页-390.png");
+  const shown = view("shots/登录页-390.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  // Beside a chat of 420 px: the tree's 212 and 502 for the picture.
+  await page.setViewportSize({ width: 420 + 714, height: 900 });
+  assert.equal(Math.round((await shown.boundingBox())!.width), 502);
+  const boxes: { y: number; width: number; height: number }[] = [];
+  for (const one of [shown.getByRole("heading"), shown.getByText("780 × 1688"), ...await shown.getByRole("button").all()]) boxes.push((await one.boundingBox())!);
+  const middles = boxes.map(box => box.y + box.height / 2);
+  assert.ok(Math.max(...middles) - Math.min(...middles) < 4, `more than one line: ${middles.map(Math.round).join(" ")}; widths ${boxes.map(box => Math.round(box.width)).join(" ")}`);
+});
+
+test("files: a picture too large to copy says so, and nothing is handed to the main process", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("tall.png"), "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600) });
+  await choose("shots/tall.png");
+  const shown = view("shots/tall.png"), copy = shown.getByRole("button", { name: "复制" });
+  await shown.locator("[data-picture-stage] img").waitFor();
+  const said = shown.getByRole("status").filter({ hasText: "太大，存一份" }), cross = copy.locator("svg.lucide-x");
+  // A drawing over the limit, without making one: the canvas is told what to answer.
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = done => done(new Blob([new Uint8Array(64 * 1024 * 1024 + 1)], { type: "image/png" })); });
+  await copy.click();
+  await said.waitFor();
+  await cross.waitFor();
+  assert.deepEqual(await calls(page, "copy"), []);
+  // The cross goes; what to do instead stays.
+  await cross.waitFor({ state: "detached" });
+  assert.equal(await said.count(), 1);
+  // Too large to be drawn at all.
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = done => done(null); });
+  await copy.click();
+  await cross.waitFor();
+  await said.waitFor();
+  assert.deepEqual(await calls(page, "copy"), []);
+});
+
+test("files: a copy or a keep that fails crosses its button for a moment, in few words and not in the warning colour", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("tall.png"), "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600) });
+  await choose("shots/tall.png");
+  const shown = view("shots/tall.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  const said = shown.getByRole("status");
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = () => { throw new Error("no canvas"); }; (window as any).h.saveFails = "没存成"; });
+  for (const [button, words] of [["复制", "没复制成"], ["存一份", "没存成"]] as const) {
+    const pressed = shown.getByRole("button", { name: button }), cross = pressed.locator("svg.lucide-x");
+    await pressed.click();
+    await said.filter({ hasText: words }).waitFor();
+    await cross.waitFor();
+    assert.doesNotMatch(await said.filter({ hasText: words }).innerHTML(), /warning/);
+    // Cross and words go together.
+    await cross.waitFor({ state: "detached" });
+    assert.equal(await said.filter({ hasText: words }).count(), 0);
+  }
 });
 
 test("files: in a column too narrow for them in a line, no control of a picture leaves the column", { skip, timeout: 60_000 }, async t => {

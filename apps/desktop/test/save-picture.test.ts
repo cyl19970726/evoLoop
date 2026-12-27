@@ -76,7 +76,7 @@ test("the page copies, saves and shows again only through the main process, whic
   assert.deepEqual(await handle("picture.copy", { png }), { ok: true, value: null });
   assert.deepEqual((await handle("picture.copy", { png: bytes("<svg/>") }) as any).error.code, "NOT_COPIED");
   clipboardFails = true;
-  assert.equal((await handle("picture.copy", { png }) as any).error.message, "没能复制这张图。");
+  assert.equal((await handle("picture.copy", { png }) as any).error.message, "没复制成");
   const saved = await handle("picture.save", { name: "/etc/hosts", bytes: png }) as any;
   assert.equal(saved.value.name, "hosts.png");
   assert.deepEqual((await handle("picture.save", { name: "x.sh", bytes: bytes("#!/bin/sh") }) as any).error, { code: "NOT_AN_IMAGE", message: "这不是图片，没有存。" });

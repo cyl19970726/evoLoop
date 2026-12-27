@@ -1,7 +1,8 @@
 /** Which files the viewer looks at, and where a picture named inside a document is. */
 import { external } from "../task/place";
 
-export const isPicture = (path: string): boolean => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
+export const isRaster = (path: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(path);
+export const isPicture = (path: string): boolean => isRaster(path) || /\.svg$/i.test(path);
 export const isDocument = (path: string): boolean => /\.(md|markdown)$/i.test(path);
 export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 export const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
