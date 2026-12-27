@@ -10,7 +10,8 @@ import { previewPath, previewPort, previewRect, type PickedElement, type Preview
 import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
-import type { ImageType } from "@evoloop/contracts/session-media";
+import { MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
+import type { Attached } from "./attach";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
@@ -124,6 +125,8 @@ export interface OutgoingMessage {
   queued?: true;
   /** Somebody else said it: it is shown as theirs, and nothing is offered on it. */
   other?: true;
+  /** The pictures and files that go with the words, in the order the engine has them. */
+  attachments?: Attached[];
   operationId: string;
   messageId: string;
   content: string;
@@ -148,6 +151,11 @@ export interface ChatView {
   outgoing: OutgoingMessage[];
   /** What the agent is doing; null when not known. */
   session: ProjectSessionState | null;
+  /**
+   * Of a seat's chat: the Session a picture or file goes up to (null: the seat has none) and whether its engine takes pictures (null: not known
+   * yet). Absent from a Session's own chat, which takes neither.
+   */
+  uploadsTo?: { sessionId: string | null; takesImages: boolean | null };
 }
 /** The first message is always a snapshot. `renderer/data` applies the patches: a page only ever sees the whole view. */
 export type ChatPush =
@@ -221,6 +229,8 @@ export type CommandOutcome =
   | { status: "unconfirmed"; operationId: string };
 
 const text = z.string().trim().min(1).max(16000);
+const measure = z.number().int().nonnegative().nullable();
+const attached = z.strictObject({ mediaId: z.uuid(), sessionId: z.uuid(), kind: z.enum(["image", "file"]), name: z.string().max(200), byteSize: measure, width: measure, height: measure });
 const draftKey = z.string().min(1).max(200);
 export const requestSchemas = {
   /** The token goes in here once and never comes back out. On success the new space is already the current one. */
@@ -263,8 +273,16 @@ export const requestSchemas = {
   "document.words": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /** The pictures attached to that revision, as `task.pictures` gives a Task's. */
   "document.pictures": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  /**
+   * One picture or file goes up to the Session that holds the seat now, after the ones this seat was given before it. The page keeps the bytes
+   * until the words are sent: a change of main Session needs them again.
+   */
+  "chat.attach": z.strictObject({ spaceId, seatId: z.uuid(), name: z.string().min(1).max(1000), mediaType: z.string().max(100).optional(),
+    bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= MEDIA_LIMITS.fileBytes) }),
   /** Answers as soon as the words are written down here (with `wait`, once the service has); what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
+    /** What went up with `chat.attach` and goes with these words. Only to a seat. */
+    attachments: z.array(attached).max(MEDIA_LIMITS.attachmentsPerInput).optional(),
     /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
     fromBox: z.boolean().default(false),
     /**
@@ -373,6 +391,7 @@ export interface RequestValues {
   "chat.older": null;
   "chat.away": null;
   "chat.withdraw": null;
+  "chat.attach": Attached;
   "chat.entry": WorkspaceEntry;
   "scene.read": SceneReads[keyof SceneReads];
   "scene.undo": SceneUndone;
@@ -411,7 +430,7 @@ export interface RequestValues {
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;
-  "chat.edit": { text: string };
+  "chat.edit": { text: string; attachments?: Attached[] };
   "operation.dismiss": null;
   "command.run": CommandOutcome;
   "turn.stop": { turnId: string | null; runId?: string };
