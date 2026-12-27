@@ -7,11 +7,11 @@ import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionExecutionProfile, SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
-import type { TeamRevision } from "@evoloop/contracts/team";
-import { firstLine, teamFileOf } from "../shared/heard";
+import { firstLine } from "../shared/heard";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
 import { readTeam, teamRule } from "./team";
+import { readTeamFile } from "./team-file";
 import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
 import { openWorkRule, readClosings, readOpenWork, readZone } from "./today";
@@ -161,7 +161,7 @@ export const sources: Record<ResourceName, Source> = {
   openWork: { read: readOpenWork, version: () => openWorkRule },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
   teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole || !Array.isArray(body.said) },
-  teamFile: { read: async (api, projectId) => teamFileOf(await api.read<TeamRevision | null>(projectPath(projectId, "/team"))) },
+  teamFile: { read: readTeamFile },
   messageWords: { read: async (api, projectId, id) => ({ words: firstLine((await api.read<{ message: Pick<SessionMessageRecord, "content"> }>(projectPath(projectId, `/session-messages/${id}`))).message.content) }) },
   health: { read: api => readHealth(api) },
   me: { read: readMe },
