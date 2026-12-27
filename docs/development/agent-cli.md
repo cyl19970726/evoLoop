@@ -124,7 +124,7 @@ npm run --silent cli -- context "$TASK_ID" --project "$PROJECT_ID"
 npm run --silent cli -- command schema task.create
 ```
 
-`list documents` 按当前修订时间倒序返回（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或两个关系筛选：`delivery_report`（被某项任务的交付当作产物）、`other_report`（类型为 report 且不是交付产物）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
+`list documents` 按当前修订时间倒序返回（`daily_report` 例外，见下）（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或三个不是类型的筛选：`daily_report`（写了是哪一天的日报，按那一天从新到旧）、`delivery_report`（被某项任务的交付当作产物，写了日期的日报除外）、`other_report`（类型为 report，两样都不是）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。写日报：`document.create` 的 `kind` 填 `report`，`reportDay` 填那一天，比如 `"2026-12-25"`；已有的用 `document.reportDay.set` 补。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
 
 `task UUID --history` 展示已保存的真实修订及当时状态；`document UUID --revision UUID`、`original DOCUMENT_UUID --revision UUID [--out NEW_DIRECTORY]` 指向固定原件。`context` 应带回 Task 的封存依据及可读来源，并明确 `complete` 或逐项 `partial`；总读取预算为 16 MiB，超限时列出未读固定 ID，可按其修订逐项调用 `original`。来源失败时不可把最近版本猜作任务依据。HTML 与资源包导出只进入调用者指定的私有**新目录**，其父目录须已存在；可放在仓库外，或明确被 Git 忽略的本机目录，不公开原件。对于运行、负责人讨论、日程等，按 `list`/`read` 的实际帮助读取。普通 `get /api/...` 保留为同源只读兼容入口。
 
@@ -228,8 +228,8 @@ evoloop project plan "$DIR" --project "$PROJECT" [--create-operation "$CREATE_OP
 evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--create-operation "$CREATE_OP"]
 ```
 
-1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
-2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
+1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、组带来的线、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
+2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。团队文件写了 `squads` 时多一项 `squads`，用平常话写出谁带谁、组长能定什么、什么事到谁那里（`team plan` 也有）。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
 3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。Lead 是引导出来的，没有 `firstTaskId`，它的文字改了也照样 `role.revise`，不用补首 Task；单文件 `role plan` 时写当前版本和 `reason` 即可。这种不写 `firstTaskId` 的修订必须保持 `templateKey: lead`、`roleClass: system`，计划时就拒绝。
 4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
 5. 空项目要分几轮，中间几步故意不在 YAML 里：

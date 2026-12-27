@@ -1,4 +1,4 @@
-import { sessionDispatchHead } from "./session-dispatch-order.js";
+import { interjectionUnsettled, sessionDispatchHead } from "./session-dispatch-order.js";
 import type { PoolClient, QueryResultRow } from "pg";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import type { RateLimitedAttempt, ResumeRefusalReceipt, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
@@ -202,8 +202,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
       -- Its own confirmation request is exempt.
       AND (m.state<>'queued' OR ${hasSessionLinePriority("m")})
       -- A message whose interjection is being sent or not yet known must not also be delivered as a new Turn; a refused interjection lets it go on.
-      AND (m.state<>'queued' OR NOT EXISTS(SELECT 1 FROM session_direct_input di WHERE di.project_id=m.project_id
-        AND di.from_message_id=m.message_id AND di.state IN ('attempted','unknown')))
+      AND (m.state<>'queued' OR NOT ${interjectionUnsettled("m")})
       AND (m.state<>'queued' OR (NOT EXISTS(SELECT 1 FROM session_message_processing busy
           WHERE busy.project_id=m.project_id AND busy.session_id=m.session_id AND busy.state IN ('dispatching','running','unknown'))
         AND NOT EXISTS(SELECT 1 FROM session_message older WHERE older.project_id=m.project_id

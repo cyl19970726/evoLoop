@@ -178,6 +178,8 @@ async function applyDocumentPayload(
   if (current && command.kind !== undefined && command.kind !== current.kind &&
       !(command.kind === "organization_review" && (current.kind === "report" || current.kind === null)))
     throw new DomainError("INVALID_DOCUMENT_KIND", "Only an existing report can be classified as an organization review");
+  if (current?.reportDay && kind !== "report")
+    throw new DomainError("INVALID_DOCUMENT_KIND", `这份是 ${current.reportDay} 的日报。先去掉这一天，再改成复盘。`);
   const previous = current ? await tx.getDocumentPayloadRevision(current.id, current.currentRevisionId) : null;
   const organizationReview = reviewMetadata(kind, command.organizationReview, previous?.organizationReview);
   await validatePreviousReview(organizationReview, command.projectId, command.documentId,

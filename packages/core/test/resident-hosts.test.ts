@@ -86,10 +86,11 @@ test("routing observes an existing formal owned binding and fences a revoked lin
   const domainId=randomUUID(),linkId=randomUUID();
   const current:BusinessDomain={projectId,id:domainId,version:1,currentRevisionId:randomUUID(),title:"Development",
     roleId,routingReason:"reviewed mapping",authorizationEvidence:"Role trial",state:"active",actorId:"reviewer",createdAtUtc:now};
-  const links:HostLink[]=[];
+  const links:HostLink[]=[],role={state:"active",accepted:true};
   const reader={getProject:async()=>({id:projectId,title:"test",createdAt:now}),
     getBusinessDomain:async()=>current,
-    getRole:async()=>({projectId,id:roleId,version:1,state:"active",proposal:{title:"Development"}}),
+    getRole:async()=>({projectId,id:roleId,version:1,state:role.state,proposal:{title:"Development"}}),
+    getLastStandingRevision:async()=>role.accepted?{state:"active"}:null,
     listHostLinks:async()=>links,
     listSessionBindings:async()=>[{sessionId}],
     getRuntimeSession:async()=>({projectId,id:sessionId,roleId,state:"ready",nativeThreadId:"native"})};
@@ -99,6 +100,13 @@ test("routing observes an existing formal owned binding and fences a revoked lin
   assert.equal(owned.status,"owned-ready");
   assert.equal(owned.link,null);
   assert.equal(owned.automaticStart,false);
+  // A revision that is pending leaves the Role as it was accepted last; one never accepted, or on its way out, has no place yet or any more.
+  for(const [state,accepted,status] of [["candidate",true,"owned-ready"],["deferred",true,"owned-ready"],["candidate",false,"role-unavailable"],
+    ["deferred",false,"role-unavailable"],["retirement-pending",true,"role-unavailable"],["retired",true,"role-unavailable"]] as const){
+    Object.assign(role,{state,accepted});
+    assert.equal((await service.getDomainRoute(reviewer,projectId,domainId)).status,status,`${state} ${accepted}`);
+  }
+  Object.assign(role,{state:"active",accepted:true});
   links.push({projectId,id:linkId,roleId,version:2,host:{kind:"owned",sessionId},claimedCapabilities:["read"],
     verifiedCapabilities:[],evidence:"withdrawn",observer:"reviewer",observedAtUtc:now,state:"revoked",actorId:"reviewer",createdAtUtc:now});
   assert.equal((await service.getDomainRoute(reviewer,projectId,domainId)).status,"unlinked");

@@ -62,7 +62,7 @@ function mockApi() {
         tools, lastIsToolResult, markers: Object.fromEntries(Object.entries(MARKERS).map(([key, value]) => [key, raw.includes(value)])),
         builtinSkillsShown: BUILTIN_SKILL_NAMES.filter(name => raw.includes(name)),
         agentsMdCopies: raw.split(MARKERS.agentsMd).length - 1, adapterInstructions: raw.includes(ADAPTER_INSTRUCTIONS_PREFIX),
-        mentionsMemoryFile: raw.includes("MEMORY.md"), peerMarker: raw.includes(PEER_MARKER) };
+        mentionsMemoryFile: raw.includes("MEMORY.md"), peerMarker: raw.includes(PEER_MARKER), holds: text => raw.includes(JSON.stringify(text).slice(1, -1)) };
       requests.push(record);
       served.set(mode, (served.get(mode) ?? 0) + 1);
       notify();
@@ -236,9 +236,15 @@ export async function conformance({ bin = bundledBinary(), keep = false } = {}) 
     let binding = await adapter.create(spec);
     const ledger = new TurnLedger(join(configDir, "evoloop-ledger"));
     // A Turn that does not settle in time is interrupted and reported (timedOut) so later checks still run.
-    const turn = async (mode, between, settleMs = 90_000, on = { adapter, binding }) => {
+    const turn = async (mode, between, settleMs = 90_000, on = { adapter, binding }, words) => {
       const operationId = randomUUID(), started = Date.now(), from = api.requests.length;
-      const startedTurn = await on.adapter.startTurn(on.binding, `[evoloop-run-operation:${operationId}]\nMODE=${mode}\nConformance probe; follow the mock.`, operationId);
+      const input = words ?? `[evoloop-run-operation:${operationId}]\nMODE=${mode}\nConformance probe; follow the mock.`;
+      // The history may show a Turn as over a moment before the adapter takes the next one; a caller waits and asks again.
+      let startedTurn;
+      while (!startedTurn) startedTurn = await on.adapter.startTurn(on.binding, input, operationId).catch(async error => {
+        if (error?.name !== "RuntimeLocalBusyError" || Date.now() - started > 5_000) throw error;
+        await wait(50);
+      });
       if (between) await within(between(startedTurn), 90_000, `the ${mode} probe step`);
       let deadline = Date.now() + settleMs, timedOut = false;
       for (;;) {
@@ -337,6 +343,27 @@ export async function conformance({ bin = bundledBinary(), keep = false } = {}) 
     facts.t8 = { status: t8.turn.status, costUsd: t8.turn.costUsd };
     check("S4 the session resumes after kill -9", t8.turn.status === "completed", facts.t8);
 
+    // W: what arrives is what was written, in a new Session and in a resumed one. Every file here is made for this and holds one random mark.
+    const beside = join(root, "beside"), commandBody = `MARK-${randomUUID()}`;
+    await mkdir(join(beside, "with space"), { recursive: true });
+    await writeFile(join(cwd, ".claude", "commands", "words-cmd.md"), `---\ndescription: probe\n---\n${commandBody}\n`);
+    const named = async (path, words) => { const inside = `MARK-${randomUUID()}`; await writeFile(path, `${inside}\n`); return { words, inside }; };
+    const asWritten = facts.asWritten = [];
+    for (const [kind, one] of Object.entries({
+      "absolute path": n => named(join(beside, n), `Look at @${join(beside, n)}`),
+      "path in the working directory": n => named(join(cwd, n), `Look at @${n}`),
+      "path with a space": n => named(join(beside, "with space", n), `Look at @"${join(beside, "with space", n)}"`),
+      command: n => ({ words: `/words-cmd ${n}`, inside: commandBody }),
+    })) {
+      const wordsBinding = await adapter.create({ ...spec, sessionId: randomUUID() });
+      for (const session of ["new", "resumed"]) {
+        const { words, inside } = await one(`${randomUUID()}.txt`);
+        const said = await turn("text", undefined, 90_000, { adapter, binding: wordsBinding }, words), first = said.requests.find(request => request.tools.length > 0);
+        asWritten.push({ kind, session, status: said.turn.status, wordForWord: first?.holds(words) ?? null, more: said.requests.some(request => request.holds(inside)) });
+      }
+    }
+    check("W what arrives is what was written, in a new and in a resumed Session", asWritten.length === 8 && asWritten.every(entry => entry.status === "completed" && entry.wordForWord === true && entry.more === false), asWritten);
+
     // Direct SDK probe of system/init and result fields the adapter does not expose.
     const probe = sdk.query({ prompt: (async function* () {
       yield { type: "user", message: { role: "user", content: "MODE=text\nprobe" }, parent_tool_use_id: null, uuid: randomUUID() };
@@ -381,11 +408,13 @@ export async function conformance({ bin = bundledBinary(), keep = false } = {}) 
       extraAdapters.at(-1).bindings.push(extraBinding);
       await rm(join(root, "project-hook-ran"), { force: true });
       const result = await turn("text", undefined, 90_000, { adapter: extra, binding: extraBinding });
-      const main = result.requests.find(request => request.mode === "text");
+      const main = result.requests.find(request => request.mode === "text"), hooked = await hookRan();
+      const resumed = (await turn("text", undefined, 90_000, { adapter: extra, binding: extraBinding })).requests.find(request => request.mode === "text");
       const [argvLine] = (await argv()).filter(line => line.includes(extraBinding.nativeSessionId));
       return { status: result.turn.status, observed: result.turn.observedCapabilities ?? null, markers: main?.markers ?? null,
         builtinSkillsShown: main?.builtinSkillsShown ?? null, agentsMdCopies: main?.agentsMdCopies ?? null,
-        adapterInstructions: main?.adapterInstructions ?? null, projectHookRan: await hookRan(),
+        adapterInstructions: main?.adapterInstructions ?? null, projectHookRan: hooked,
+        beside: [main, resumed].map(request => ({ skills: request?.markers.capSkill ?? null, claudeMd: request?.markers.project ?? null })),
         flags: [...new Set((argvLine ?? "").split(" ").filter(part => part.startsWith("--")).map(part => part.split("=")[0]))] };
     };
     facts.builtinSkillsWithoutAllowlist = main1?.builtinSkillsShown ?? null;
@@ -417,6 +446,11 @@ export async function conformance({ bin = bundledBinary(), keep = false } = {}) 
     check("L2 project mode adds no instructions of its own", project.adapterInstructions === false, project.adapterInstructions);
     check("L2 project mode with a plan reaches the model with the linked skill and no built-ins", project.markers?.capSkill === true && project.builtinSkillsShown?.length === 0,
       { markers: project.markers, builtinSkillsShown: project.builtinSkillsShown }, filterControl);
+
+    // These come with the words; a newer Claude Code is asked again.
+    facts.besideWords = { explicit: explicit.beside, project: project.beside };
+    check("W the Role's skills are still listed beside the words, in a new and in a resumed Session", [...explicit.beside, ...project.beside].every(entry => entry.skills === true), facts.besideWords);
+    check("W the project CLAUDE.md is still read beside the words, in a new and in a resumed Session", project.beside.every(entry => entry.claudeMd === true), facts.besideWords);
 
     const extraPids = [];
     for (const extra of extraAdapters) {
