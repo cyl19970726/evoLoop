@@ -24,7 +24,7 @@ function Bar({ name, count, most, look }: { name: string; count: number; most: n
   return (
     <li className="flex items-center gap-3">
       <span className="w-[76px] flex-none truncate">{name}</span>
-      <span aria-hidden="true" className="h-3.5 flex-1 overflow-hidden rounded-sm bg-raised"><span style={{ width: `max(${count ? 3 : 0}px, ${count / most * 100}%)` }} className={`block h-full rounded-sm ${look}`} /></span>
+      <span aria-hidden="true" className="h-3.5 flex-1 overflow-hidden rounded-sm bg-selected"><span style={{ width: `max(${count ? 3 : 0}px, ${count / most * 100}%)` }} className={`block h-full rounded-sm ${look}`} /></span>
       <span className="w-14 flex-none text-right tabular-nums">{count} 条</span>
     </li>
   );
@@ -46,7 +46,7 @@ export function Squad({ squad, file, members, me, lead, said, asked, faceOf, sea
     <div className="@container flex flex-col gap-3.5">
       <nav aria-label="在哪" className="flex min-h-9 items-center gap-2"><button ref={back} type="button" onClick={onBack} className="rounded-sm text-text-secondary hover:text-foreground hover:underline">组织</button><span aria-hidden="true" className="text-muted-foreground">/</span><h1 className="min-w-0 truncate text-[17px] font-semibold">{squad.title}</h1></nav>
       <section aria-label={written ? "谁能找谁" : "谁在里面"}>
-        <Title more={written && (broken(reach) || !leader) && <span className="flex items-center gap-4 text-label text-text-secondary">{broken(reach) && <Legend />}{!leader && `${above}直接管`}</span>}>{written ? "谁能找谁" : "谁在里面"}</Title>
+        <Title more={written && (broken(reach) || !leader) && <span className="flex items-center gap-4 text-label text-text-secondary">{broken(reach) && <Legend />}{!leader && <span>{above}直接管</span>}</span>}>{written ? "谁能找谁" : "谁在里面"}</Title>
         {written ? <ReachMap reach={reach} leader={leader} people={people} isAbove={who => who.kind === "one" && !!seatOf(who.name)?.lead} nameOf={nameOf} outsideOf={outsideOf}
             nodeOf={name => { const { body, under } = faceOf(name); return { body, under: name === leader ? <>组长{under && <>，{under}</>}</> : under }; }} />
           : <ul className="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg border border-line-strong bg-card px-4 py-3.5">{people.map(name => { const { body, under } = faceOf(name); return <li key={name} className="flex min-w-0 items-center gap-2.5">{body}<span className="text-label text-text-secondary">{name === leader ? "组长" : under}</span></li>; })}
