@@ -24,6 +24,7 @@ const marks: ReadonlyArray<readonly [Mark, string]> = [["can", "试过，会"], 
 const words = Object.fromEntries(marks) as Record<Mark, string>;
 
 const answered = (read: Snapshot<unknown>) => !!read.data || read.freshness === "failed" || read.freshness === "saved";
+const waitMs = 1_000;
 /** The service has nothing of the kind to tell: that is not one that was not read. */
 const without = (read: Snapshot<unknown>) => notThere(read) || read.error?.code === "CAPABILITY_UNAVAILABLE";
 
@@ -47,8 +48,9 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
   useEffect(() => everyMinute(setNow), []);
   const roles = [...new Set(team?.members.map(member => member.roleId))], trials = useResources("roleTrials", roles);
   const one = team?.members.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
-  // The columns are made of what all of them have: none is drawn before the last of them has answered.
-  const [opened, setOpened] = useState(false), here = [settingsRead, skillsRead].every(answered) && roles.every(id => trials.has(id));
+  // The columns are made of what all of them have, so for a moment the last of them is waited for; after that each line comes as it is read.
+  const [opened, setOpened] = useState(false), [waited, setWaited] = useState(false), here = [settingsRead, skillsRead].every(answered) && (waited || roles.every(id => trials.has(id)));
+  useEffect(() => { const timer = setTimeout(() => setWaited(true), waitMs); return () => clearTimeout(timer); }, []);
   if (team && here && !opened) setOpened(true);
 
   // Any of them may be the one that was read before and not again: it is said once.
@@ -64,6 +66,7 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
   const seen = marks.filter(([mark]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)));
   const groups = (["general", "skill"] as const).map(kind => ({ kind, columns: columns.filter(column => column.kind === kind) })).filter(group => group.columns.length > 0);
   const lacking = rows.some(row => row.lacks?.length), counted = columns.some(column => column.can !== null), unread = rows.some(row => row.unread.length > 0);
+  const reading = roles.some(id => !trials.has(id));
   // With no column of that kind there is no cell to say it in.
   const nowhere = (kind: Kind) => !groups.some(group => group.kind === kind) && rows.some(row => row.unread.includes(kind));
 
@@ -128,7 +131,7 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
                   {seen.map(([mark, name]) => <li key={mark} className="flex items-center gap-1.5"><Sign mark={mark} />{name}</li>)}
                 </ul>
               </div>
-              {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? "谁试过什么没读到" : "谁带着哪些 Skill 没读到"}</p>)}
+              {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? reading ? "正在读谁试过什么" : "谁试过什么没读到" : "谁带着哪些 Skill 没读到"}</p>)}
               {!settings && !without(settingsRead) && <p role="status">谁要用什么没读到</p>}
               {columns.length > 0 ? table : !unread && <p>还没有一个人试过，也没有给谁配 Skill。</p>}
             </div>

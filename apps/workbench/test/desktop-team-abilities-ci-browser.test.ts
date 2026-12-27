@@ -76,6 +76,23 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await row(page, "新来的").getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal(await row(page, "新来的").getByText("没读到").count(), 0);
   });
 
+  await t.test("one reading that takes long does not hold back the others: its line says that it is being read", async t => {
+    const scene = itsAbilities(), slow = `resource:roleTrials:${uuid(106)}`, waiting = { data: null, readAt: null, freshness: "checking", error: null };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [slow]: waiting } });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    await row(page, "开发乙").getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的");
+    assert.equal(await table(page).getByText("没读到").count(), 0); assert.equal(await table(page).getByText("几个人真会").count(), 0, "not all of them are known yet");
+    await push(page, slow, scene.resources[slow]); await table(page).getByText("几个人真会").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("needed and never tried by anybody: no number under it, and nothing red", async t => {
+    const scene = itsAbilities(), empty = Object.fromEntries(Array.from({ length: 8 }, (_, n) => [`resource:roleTrials:${uuid(100 + n)}`, read({ items: [] })]));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, ...empty, "resource:roleSkills": read({ commit: null, items: [] }) } });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await table(page).getByRole("columnheader").allInnerTexts(), ["通用", "读写代码", "跑命令", "看图", "打开页面", "当场提问"], "only what somebody has to be able to do");
+    assert.deepEqual([...new Set(await said(page, "开发甲"))], ["还没试", "没试过"]); assert.equal(await table(page).getByText("几个人真会").count(), 0);
+  });
+
   await t.test("more columns than there is room for: the table is moved sideways, the names stay, and the page does not", async t => {
     const scene = itsAbilities(), many = Array.from({ length: 12 }, (_, n) => ({ name: `a-longer-skill-name-${n}`, description: null }));
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:roleSkills": read({ commit: null, items: [{ roleId: uuid(100), skills: many, missing: [] }] }) } });
