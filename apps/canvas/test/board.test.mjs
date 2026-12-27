@@ -118,6 +118,11 @@ test("what was spoken of is followed also when it says something else now; what 
   // Figures taken anew say nothing alike; in a table the column tells which is which, as long as the row is the same one and has as many cells.
   const table = (...cells) => `<table><tr><th>店</th><th>单</th><th>人</th></tr><tr>${cells.map(cell => `<td>${cell}</td>`).join("")}</tr></table>`, cell = (now, n) => { const all = html => [...parsing.parse(html).byId.values()].filter(el => el.tag === "td"), was = table("东门店", "12", "34"), there = follower(was, now)(all(was)[n].id); return there ? `${all(now).findIndex(el => el.id === there.id)}${there.changed ? " changed" : ""}` : "gone"; };
   assert.deepEqual([cell(table("东门店", "15", "58"), 1), cell(table("东门店", "15", "58"), 2), cell(table("东门店", "7", "15", "58"), 1)], ["1 changed", "2 changed", "gone"]);
+  // The table has moved on by a week: the figure is out of it, and what stands in its column now is that of the next one.
+  assert.deepEqual([cell(table("东门店", "34", "58"), 1), cell(table("东门店", "34", "58"), 2)], ["gone", "1"]);
+  // One of two like ones is worded anew, all of them are given another look: the other one still says which is which.
+  const dressed = (...all) => `<div>${all.map(one => `<b style="color:red">${one}</b>`).join("")}</div>`, plain = dressed("甲", "打开", "打开", "乙").replaceAll(' style="color:red"', ""), third = (now, n = 2) => { const all = html => [...parsing.parse(html).byId.values()].filter(el => el.tag === "b"), there = follower(plain, now)(all(plain)[n].id); return there ? all(now).findIndex(el => el.id === there.id) : -1; };
+  assert.deepEqual([third(dressed("甲", "打开", "点这里打开它", "乙")), third(dressed("甲", "点这里打开它", "打开", "乙"), 1), third(dressed("甲", "登记", "核对", "乙"))], [2, 1, -1]);
   const drawn = extra => `<div>${extra}<svg><rect x="1" y="2" width="30"/><circle r="4"/></svg></div>`, id = [...parsing.parse(drawn("")).byId.values()].find(el => el.tag === "circle").id; assert.deepEqual(follower(drawn(""), drawn("<p>加</p><svg><circle r=\"9\"/></svg>"))(id)?.changed, false);
 });
 

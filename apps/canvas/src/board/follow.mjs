@@ -24,7 +24,7 @@ export function follower(was, now) {
   /** What it says; a picture says how it is written. @param {string} html @param {El} el */
   const says = (html, el) => { const text = html.slice(el.start, el.end); return text.replace(/<(style|script)\b.*?<\/\1>|<[^>]*>/gis, " ").replace(/\s+/g, " ").trim() || text; };
   const before = (/** @type {El} */ el) => says(was, el), after = (/** @type {El} */ el) => says(now, el), inside = (/** @type {El} */ el) => /** @type {El[]} */ (el.kids.filter(kid => kid.type === "el"));
-  /** Which of `next` the one at `at` of `kin` is. Those that are clearly one another are sure. One alone between two of them is the one that was there; of several, as many as there were, each is taken in its order only if it still says something like it. @param {El[]} kin @param {El[]} next @param {number} at */
+  /** Which of `next` the one at `at` of `kin` is. Those that are clearly one another are sure. One alone between two of them is the one that was there; of several, as many as there were, each is taken in its order only if it still says something like it, or all the others do. @param {El[]} kin @param {El[]} next @param {number} at */
   const among = (kin, next, at) => {
     if (kin.length * next.length > 2500) return kin.length === next.length && like(before(kin[at]), after(next[at])) >= LIKE ? next[at] : null;
     const said = next.map(after), share = kin.map(kid => { const text = before(kid); return said.map(one => like(text, one)); });
@@ -32,7 +32,7 @@ export function follower(was, now) {
     if (sure[at] >= 0) return next[sure[at]];
     let from = at, to = at; while (from >= 0 && sure[from] < 0) from--; while (to < kin.length && sure[to] < 0) to++;
     const low = from < 0 ? -1 : sure[from], high = to < kin.length ? sure[to] : next.length, left = next.map((_, k) => k).filter(k => k > low && k < high && !sure.includes(k));
-    const one = left.length === to - from - 1 ? left[at - from - 1] : -1; return one >= 0 && (left.length === 1 || share[at][one] >= LIKE) ? next[one] : null;
+    const one = left.length === to - from - 1 ? left[at - from - 1] : -1; return one >= 0 && (share[at][one] >= LIKE || left.every((k, i) => k === one || share[from + 1 + i][k] >= LIKE)) ? next[one] : null;
   };
   /** Between the neighbours that stayed as they were. @param {El} el @param {El} bed */
   const between = (el, bed) => {
@@ -44,8 +44,8 @@ export function follower(was, now) {
       if (cut.end <= at) { by += n - (cut.end - cut.start); continue; }
       const kin = mine.slice(cut.start, cut.end).filter(kid => kid.tag === el.tag), next = theirs.slice(cut.start + by, cut.start + by + n).filter(kid => kid.tag === el.tag);
       const found = next.length ? among(kin, next, kin.indexOf(el)) : null;
-      // Figures taken anew say nothing alike: in a row of a table that has as many cells as it had, the column tells.
-      return found ?? (/^t[dh]$/.test(el.tag) && mine.length === theirs.length && theirs[at].tag === el.tag ? theirs[at] : null);
+      // Figures taken anew say nothing alike: in a row of a table where as many cells came as went, and at the same place, the column tells.
+      return found ?? (/^t[dh]$/.test(el.tag) && mine.length === theirs.length && kin.length === next.length ? next[kin.indexOf(el)] : null);
     }
     return theirs[at + by] ?? null;
   };
