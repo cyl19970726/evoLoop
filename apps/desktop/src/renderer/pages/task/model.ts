@@ -7,7 +7,7 @@ import { capabilityName } from "@evoloop/contracts/capability-names";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
-import { undoneWords, type OfRow } from "../../../shared/steps";
+import { leftToLead, undoneWords, type OfRow } from "../../../shared/steps";
 import { shortDay, type Zone } from "../../../shared/day";
 import { placeOf } from "../goals/look";
 
@@ -252,7 +252,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   const unasked = phase === "doing" && !made && !back && !!row?.unasked;
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
   // Begun, and nobody has it any more: it is to be given to somebody first, as the list has it.
-  else if (unasked) add("写清", "now", undoneWords.nobody, "still");
+  else if (unasked) add("写清", "now", undoneWords("nobody"), "still");
   // The wording is written anew by many things, so the current one's time is not when this step ended: the first one under way is. Not
   // read, or never under way: no time rather than a wrong one.
   else add("写清", "done", "", "idle", revisions?.find(item => item.state === "in_progress")?.createdAt ?? null);
@@ -260,7 +260,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
   // What nobody is making is said as everywhere, after who has it; made again now, it was sent back all the same.
-  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : standing?.again ? [["nobody", "merged", "stuck"].includes(standing.again) && !standing.stopped ? "" : owner, placeOf(standing)].filter(Boolean).join("，") : delivery ? `${owner}，检查没过` : owner,
+  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : standing?.again ? [(standing.again === "nobody" || leftToLead(standing)) && !standing.stopped ? "" : owner, placeOf(standing)].filter(Boolean).join("，") : delivery ? `${owner}，检查没过` : owner,
     standing?.again || standing?.place === "rework" ? "still" : "working");
   else add("做", "ahead", owner);
 

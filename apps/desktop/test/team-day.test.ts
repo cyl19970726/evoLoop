@@ -125,6 +125,7 @@ test("what is being done about a stop is what was written on its Task since it s
   assert.equal(seenTo(wrote, null), null, "it is not known when it stopped");
   assert.equal(seenTo({ ...wrote, publication: { publishedAt: at("12:39"), publicationRef: "x" } }, at("12:36")), null, "the words are from before the publication");
   assert.deepEqual(seenTo({ ...wrote, reason: ownSessionNoted }, at("12:36"))?.again, null, "written by the service: the lead said nothing of when they look at it again");
+  assert.equal(seenTo({ ...wrote, reason: ownSessionNoted, actionTaken: "PR 已经合了，任务还没交付好，等组长收。" }, at("12:36"))?.what, "PR 已经合了，任务还没交付好，等统筹收", "written by an earlier service: said as it is said now");
   assert.equal(seenTo(null, at("12:36")), null); assert.equal(seenTo(undefined, at("12:36")), null);
 });
 

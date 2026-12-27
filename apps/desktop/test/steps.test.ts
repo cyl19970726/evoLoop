@@ -144,6 +144,7 @@ test("what a person's own Session left to the lead waits for the lead, at 做: i
   assert.deepEqual(seen(flow.fine), [["merged", "做", "lead", LEAD, null, false, ago(5)]], "that the lead talks about it is not that it is being made");
   assert.deepEqual(seen(flow.long), [["stuck", "做", "lead", LEAD, null, false, ago(45)]]);
   assert.deepEqual([...flow.fine, ...flow.long].map(item => waitWords(item, null, () => undefined, false)), ["PR 已经合了，等统筹收", "会话做不下去，等统筹定"]);
+  assert.deepEqual([...flow.fine, ...flow.long].map(item => waitWords(item, { name: "小周", it: "它" }, () => undefined, false)), ["PR 已经合了，等小周收", "会话做不下去，等小周定"]);
   assert.deepEqual(flow.steps.map(step => [step.name, step.count, step.unasked]), [["写清", 0, 0], ["做", 2, 0], ["试", 0, 0], ["上线", 0, 0]]);
   // Read a moment before the list, the map still has the Session at it.
   const before = new Map([["merged", { id: "merged", place: "doing", working: true } as GoalMapTask]]);

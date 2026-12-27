@@ -2,7 +2,7 @@
  * What each agent did today, stretch by stretch (canvas board 84). Made of the day's scheduling events (`work-board/events`): when a Run or the
  * Turn of a message began and when it ended. The words of a message are not among them.
  */
-import { ownSessionNoted } from "@evoloop/contracts/own-session-store";
+import { ownSessionNoted, ownSessionSaid } from "@evoloop/contracts/own-session-store";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
 import { clockTime } from "./day";
 import type { ResourceTypes } from "./resources";
@@ -164,6 +164,6 @@ export function hoursOf({ from, to }: { from: number; to: number }, width: numbe
  */
 export function seenTo(followUp: ResourceTypes["taskFollowUp"]["followUp"] | undefined, since: string | null): { by: string; what: string; again: string | null } | null {
   if (!followUp || followUp.publication || !since || Date.parse(followUp.updatedAt) < Date.parse(since)) return null;
-  const line = followUp.actionTaken.trim().split(/\r?\n/, 1)[0]!, what = line.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "");
+  const line = ownSessionSaid(followUp.actionTaken.trim()).split(/\r?\n/, 1)[0]!, what = line.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "");
   return what ? { by: followUp.actorId, what, again: followUp.reason === ownSessionNoted ? null : followUp.nextCheckAt } : null;
 }

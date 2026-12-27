@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { hasPermission, type AcceptanceItem, type CommandResult, type ConsumerObservation, type Principal, type TaskState } from "@evoloop/contracts";
-import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionNoted, ownSessionWasMerged, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionNoted, ownSessionSaid, ownSessionWasMerged, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { SessionMessageRecord, SessionMessageState } from "@evoloop/contracts/session-messages";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -528,7 +528,7 @@ export class PullRequestWork {
     const done = `${task.revisionId}:${words}`, leaders = words !== ownSessionIsDoingIt;
     if (!hasPermission(leader, projectId, "management") || this.doing.get(task.id) === done) return true;
     const now = await this.deps.uow.transaction(projectId, async tx => tx.attention?.getFollowUp(task.id)), version = now?.version ?? 0;
-    const stands = now?.taskRevisionId === task.revisionId ? now.actionTaken : null;
+    const stands = now?.taskRevisionId === task.revisionId ? ownSessionSaid(now.actionTaken) : null;
     const stays = stands === null ? words === ownSessionWasMerged : stands === words || ![ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged].includes(stands);
     const result = stays ? null : await this.deps.execute(leader, { type: "task.attention.followUp.set", projectId,
       operationId: fixedId("own-pr-doing", this.start, task.id, done, String(version)), taskId: task.id, expectedTaskVersion: task.version, expectedTaskRevisionId: task.revisionId,

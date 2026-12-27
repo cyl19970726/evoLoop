@@ -166,11 +166,19 @@ export const longWait = 30 * 60_000;
 export const longStop = 10 * 60_000;
 
 /** Nobody is making it, and nobody sent it back: 协作, the goal map and the page of the Task say it in these words. */
-export const undoneWords: Record<NonNullable<GoalMapTask["again"]>, string> = { broke: "没做成，等重做", check: "检查没过，等重交", redo: "等重做", nobody: "还没派人", merged: "PR 已经合了，等统筹收", stuck: "会话做不下去，等统筹定" };
-/** Of what nobody is making, who stands still in it says why. */
-export function withStops(map: GoalMap, stops: ReadonlyArray<Pick<Stopped, "taskId" | "cause">>): GoalMap {
-  const stopOf = (task: GoalMapTask) => task.again && stops.find(each => each.taskId === task.id);
-  return map.tasks.some(stopOf) ? { ...map, tasks: map.tasks.map(task => { const stop = stopOf(task); return stop ? { ...task, stopped: stopWords(stop.cause) } : task; }) } : map;
+const undone = { broke: "没做成，等重做", check: "检查没过，等重交", redo: "等重做", nobody: "还没派人" };
+/** `lead`: the name of the one it was left to, where that is known. */
+export const undoneWords = (why: NonNullable<GoalMapTask["again"]>, lead?: string | null): string =>
+  why === "merged" ? `PR 已经合了，等${lead ?? "统筹"}收` : why === "stuck" ? `会话做不下去，等${lead ?? "统筹"}定` : undone[why];
+/** Left to the lead by a Session of a person's own: it is for nobody else, whoever the Task belongs to. */
+export const leftToLead = (task: Pick<GoalMapTask, "again">): boolean => task.again === "merged" || task.again === "stuck";
+/** Of what nobody is making, who stands still in it says why, and the lead it was left to goes by their name (`lead`; null: not known). */
+export function withStands(map: GoalMap, stops: ReadonlyArray<Pick<Stopped, "taskId" | "cause">>, lead: string | null): GoalMap {
+  const stopOf = (task: GoalMapTask) => task.again && stops.find(each => each.taskId === task.id), named = (task: GoalMapTask) => lead !== null && leftToLead(task);
+  return map.tasks.some(task => stopOf(task) || named(task)) ? { ...map, tasks: map.tasks.map(task => {
+    const stop = stopOf(task);
+    return stop || named(task) ? { ...task, ...stop && { stopped: stopWords(stop.cause) }, ...named(task) && { waitingOn: lead } } : task;
+  }) } : map;
 }
 
 /** One that stands still (`useStops`). `cause`: what stopped it, in a few words. `taskId` null: it was at none; undefined: not read. `reading`: what is known of it is still on its way. */

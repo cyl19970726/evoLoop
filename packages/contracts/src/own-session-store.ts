@@ -10,9 +10,13 @@ export const ownSessionScope = (id: string) => `own-session:${id}`;
 /** What the service writes on a Task that such a Session is doing. The work list knows its own words by them: anybody else's stay as they are. */
 export const ownSessionIsDoingIt = "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。";
 /** The same once the Session does not go on: the Leader is told why. */
-export const ownSessionIsStuck = "会话接着做不下去，原因由服务发给组长，等组长定。";
+export const ownSessionIsStuck = "会话接着做不下去，原因由服务发给统筹，等统筹定。";
 /** The same once its pull request was merged with nothing handed in that holds: nobody is at it any more. The Leader is told first, where he can be. */
-export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，等组长收。";
+export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，等统筹收。";
+/** The last two as they were written before they called the Leader 统筹, as every page does: those still stand on Tasks. */
+const written: ReadonlyMap<string, string> = new Map([["会话接着做不下去，原因由服务发给组长，等组长定。", ownSessionIsStuck], ["PR 已经合了，任务还没交付好，等组长收。", ownSessionWasMerged]]);
+/** What is written on a Task, the service's own words as they are now. Whoever compares it with one of these, or shows it, asks here first. */
+export const ownSessionSaid = (words: string): string => written.get(words) ?? words;
 /** Why those are written. By it they are told from what the Leader says, in whose name they are: also when they are to be looked at again is no word of the Leader's. */
 export const ownSessionNoted = "服务照 PR 登记的任务，服务记的。";
 export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");

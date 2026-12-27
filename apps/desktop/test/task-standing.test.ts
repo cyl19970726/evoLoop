@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { phaseOf, standingOf, stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import type { GoalMap, GoalMapTask, TaskPlace } from "../src/shared/goal-map";
-import { withStops, type OfRow } from "../src/shared/steps";
+import { withStands, type OfRow } from "../src/shared/steps";
 import { colourOf, placeOf } from "../src/renderer/pages/goals/look";
 import { taskFacts } from "../src/renderer/pages/task";
 import { goalMap } from "./fixture/goal-map";
@@ -32,8 +32,8 @@ test("what came to nothing, and what was sent back: the card, the Task's page an
   const none = { ...detail(), deliveries: [] } as unknown as Facts, tried = { ...detail(), observations: [{ id: "o1", deliveryId: "d1", observer: "我", result: "notUsed", createdAt: at(1) }] } as unknown as Facts;
   const used = { ...detail(), observations: [{ id: "o1", deliveryId: "d1", observer: "我", result: "used", createdAt: at(1) }], completion: { boundary: "used", liveUse: { records: [{ deliveryId: "d1", result: "bad", createdAt: at(1), usedAt: at(1) }] } } } as unknown as Facts;
   const redone = { ...tried, revision: { ...tried.revision, id: "r2", createdAt: at(1) } } as Facts;
-  const says = (facts: Facts, place: TaskPlace, again?: GoalMapTask["again"], { stop = false, row = null as OfRow | null, waited = 5 } = {}) => {
-    const drawn = map(place), list = withStops({ ...drawn, tasks: drawn.tasks.map(task => ({ ...task, since: new Date(now - waited * minute).toISOString(), ...again && { again } })) }, stop ? [{ taskId: "t1", cause: "连不上模型" }] : []);
+  const says = (facts: Facts, place: TaskPlace, again?: GoalMapTask["again"], { stop = false, row = null as OfRow | null, waited = 5, lead = null as string | null } = {}) => {
+    const drawn = map(place), list = withStands({ ...drawn, tasks: drawn.tasks.map(task => ({ ...task, since: new Date(now - waited * minute).toISOString(), ...again && { again } })) }, stop ? [{ taskId: "t1", cause: "连不上模型" }] : [], lead);
     const standing = standingOf(list, facts)!, card = taskFacts(facts, standing);
     const step = stepsOf(facts, "我", id => id, null, standing, null, "Asia/Shanghai", row).find(step => step.state === "now")!;
     return [card.status.words, placeOf(list.tasks[0]!), step.note, card.status.place, colourOf(list.tasks[0]!), step.tone];
@@ -49,6 +49,10 @@ test("what came to nothing, and what was sent back: the card, the Task's page an
   // A person's own Session had it: it is for the lead now, whoever the Task belongs to.
   for (const row of [{ unasked: false, back: false }, null]) assert.deepEqual([says(none, "doing", "merged", { row }), says(failed, "doing", "stuck", { row })], [same("PR 已经合了，等统筹收", ""), same("会话做不下去，等统筹定", "")]);
   assert.deepEqual(says(none, "doing", "stuck", { stop: true }), same(stopped), "it still stands, and why is said");
+  // By their name, where the team tells who that is: in the words, and in whose turn it is.
+  assert.deepEqual([says(none, "doing", "merged", { lead: "小周" }), says(none, "doing", "stuck", { lead: "小周" })], [same("PR 已经合了，等小周收", ""), same("会话做不下去，等小周定", "")]);
+  const left = { ...map("doing"), tasks: map("doing").tasks.map(task => ({ ...task, again: "merged" as const, waitingOn: "统筹" })) };
+  assert.deepEqual([withStands(left, [], "小周"), withStands(left, [], null), withStands(map("doing"), [], "小周")].map(list => list.tasks[0]!.waitingOn), ["小周", "统筹", map("doing").tasks[0]!.waitingOn]);
   assert.deepEqual(says(none, "doing", "nobody", { stop: true, row: { unasked: false, back: false } }), same(stopped), "given to nobody, and one of the person's own stands still in it");
   for (const [what, facts] of Object.entries({ "by who tried it": tried, "by a real use": used, "and made again, which broke off": redone }))
     assert.deepEqual(says(facts, "rework"), ["返工", "返工", "开发甲返工", "rework", "rework", "still"], what);
