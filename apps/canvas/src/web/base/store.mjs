@@ -186,20 +186,29 @@ export const redo = () => { clearToast("undo"); back(undone, done, "after"); };
 // To the folder and back
 
 let timer = 0, tries = 0, seq = 0;
+/** Boards that can be saved only once the index can be read, by the hash of what stands in the folder till then; and after which save it was last found good. @type {Map<string, string | null>} */ const unready = new Map(); let good = -1;
+/** What an index that cannot be read holds up, as it was said last. @type {"" | "places" | "boards"} */ let heldUp = "";
+/** Says so for as long as it is so. */
+function sayList() {
+  const now = [...dirtyFiles].some(path => unready.has(path)) ? "boards" : S.broken ? "places" : "";
+  if (now === heldUp) return;
+  heldUp = now;
+  if (now) toast(now === "boards" ? "画布的清单坏了，你写的先留在这一页，改好了会自己存" : `${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000, "broken"); else clearToast("broken");
+}
 /** After which save each text was read that stands here as the folder's. @type {Map<string, number>} */ const readAt = new Map();
 /** The write that is under way; true when it went well. @type {Promise<boolean> | null} */ let running = null;
 /** On its way to the folder: as good as not written, until the answer is there. @type {Map<string, string | null>} */ const sendingFiles = new Map();
 /** @type {Set<string>} */ const sendingIndex = new Set();
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => void write(), 220); if (!S.saving) { S.saving = true; emit("saving"); } };
 // While the index cannot be read, the boards are written and the places wait.
-const waiting = () => dirtyFiles.size > 0 || !S.broken && dirtyIndex.size > 0;
+const waiting = () => [...dirtyFiles].some(path => !unready.has(path)) || !S.broken && !unready.size && dirtyIndex.size > 0;
 /** A text is still on its way to the folder: what runs there runs the old one. */
 export const onItsWay = () => dirtyFiles.size > 0 || sendingFiles.size > 0;
 /** Everything done so far is in the folder; false when it could not be put there. */
 export async function flush() {
   clearTimeout(timer);
   for (let i = 0; i < 100 && (running || waiting()); i++) if (!await (running ?? write())) return false;
-  return !dirtyIndex.size;
+  return !dirtyIndex.size && !dirtyFiles.size;
 }
 /** @returns {Promise<boolean>} */
 async function write() {
@@ -208,13 +217,14 @@ async function write() {
   const went = await running;
   running = null;
   if (went && waiting()) return write();
-  if (went && !dirtyIndex.size && S.saving) { S.saving = false; emit("saving"); }
+  if (went && !dirtyIndex.size && !dirtyFiles.size && S.saving) { S.saving = false; emit("saving"); }
+  sayList();
   return went;
 }
 /** As much at a time as the service takes in one go; the places come with the last. */
 async function once() {
   const paths = /** @type {string[]} */ ([]); let size = 0;
-  for (const path of dirtyFiles) { const file = S.files.get(path); size += (file?.text.length ?? 0) + (file?.base.length ?? 0); if (paths.length && size > 5e6) break; paths.push(path); }
+  for (const path of dirtyFiles) { if (unready.has(path)) continue; const file = S.files.get(path); size += (file?.text.length ?? 0) + (file?.base.length ?? 0); if (paths.length && size > 5e6) break; paths.push(path); }
   const keys = S.broken || paths.length < dirtyFiles.size ? [] : [...dirtyIndex];
   if (!paths.length && !keys.length) return true;
   for (const path of paths) { sendingFiles.set(path, S.files.get(path)?.text ?? null); dirtyFiles.delete(path); }
@@ -230,6 +240,8 @@ async function once() {
     sendingFiles.clear(); sendingIndex.clear();
     const clash = new Set(said.clash);
     for (const path of paths) if (clash.has(path)) dirtyFiles.add(path);
+    // Not saved, and it goes by itself as soon as it can; the index may have been found good since, before this answer came.
+    for (const [path, there] of Object.entries(said.held ?? {})) { dirtyFiles.add(path); if (good < said.seq) unready.set(path, /** @type {string | null} */ (there)); }
     for (const [path, why] of Object.entries(said.refused ?? {})) toast(`${path}：${why}，没有存上`, null, 9000);
     for (const [path, hash] of Object.entries(said.hashes)) {
       const file = S.files.get(path), text = sent.get(path);
@@ -290,7 +302,7 @@ function offerMine() {
 export async function refresh() {
   const now = await net.state();
   // Another run of the service counts from the start.
-  if (now.moved) { seq = now.seq; readAt.clear(); }
+  if (now.moved) { seq = now.seq; good = -1; readAt.clear(); }
   take({ ...now, files: { ...now.files, ...Object.fromEntries([...S.files].filter(([path, file]) => !now.files[path] && file.hash).map(([path]) => [path, null])) } });
   return now;
 }
@@ -343,6 +355,8 @@ export function take(news) {
       continue;
     }
     if (mine?.hash === theirs.hash) continue;
+    // Taken away here, and only waiting for that when they wrote it: it is there anew, as if it had been away already.
+    if (!mine && unready.has(path) && unready.get(path) !== theirs.hash) { gone.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
     if (!mine) { if (gone.has(path)) { if (gone.get(path)?.hash !== theirs.hash) rewritten(path, theirs.text); gone.set(path, { hash: theirs.hash, base: theirs.text }); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
     readAt.set(path, news.seq ?? 0);
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
@@ -380,7 +394,7 @@ export function take(news) {
     }
   }
   if (news.trouble) S.trouble = news.trouble;
-  if (news.broken !== undefined && news.broken !== S.broken) { S.broken = news.broken; if (S.broken) toast(`${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000, "broken"); else clearToast("broken"); }
+  if (news.broken !== undefined) { S.broken = news.broken; if (!S.broken) { good = news.seq ?? seq; unready.clear(); } sayList(); }
   if (kept.length) toast(`智能体拿掉了 ${kept.join("、")}，你刚改过，先留着`, null, 9000);
   // What was there to be read for a while has been seen: the marks are for what came since.
   if (changed.length) for (const [path, since] of S.looked) if (Date.now() - since > SEEN) { S.looked.delete(path); S.fresh.delete(path); }
@@ -389,11 +403,11 @@ export function take(news) {
   if (turned) emit("page");
   if (changed.length) emit("texts", { files: changed, drawn: false, theirs: true, was });
   if (lost) emit("select");
-  if (!running && (dirtyFiles.size || dirtyIndex.size)) soon();
+  if (!running && (dirtyFiles.size || dirtyIndex.size || S.saving)) soon();
 }
 export async function load() {
   const now = await net.state();
-  S.index = now.index; S.indexBase = copy(now.index); S.indexHash = now.indexHash; seq = now.seq; S.name = now.name; S.root = now.root; S.threads = now.threads; S.versions = now.versions; S.trouble = now.trouble; S.broken = now.broken;
+  S.index = now.index; S.indexBase = copy(now.index); S.indexHash = now.indexHash; seq = now.seq; S.name = now.name; S.root = now.root; S.threads = now.threads; S.versions = now.versions; S.trouble = now.trouble; S.broken = now.broken; heldUp = now.broken ? "places" : "";
   S.files = new Map(Object.entries(now.files).map(([path, file]) => [path, { text: /** @type {any} */ (file).text, base: /** @type {any} */ (file).text, hash: /** @type {any} */ (file).hash }]));
   S.page = now.index.pages.some((/** @type {any} */ page) => page.id === (now.index.launch?.page ?? now.page)) ? now.index.launch?.page ?? now.page : undefined;
   return now;

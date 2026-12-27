@@ -1,0 +1,33 @@
+// The page's own way of saving, without a browser: its store as it is, on the real service, with the little it needs of a page put there. What is said at
+// the bottom of the page can be read; how often it saves is counted; an answer can be held back.
+const real = globalThis.fetch;
+/** @type {any} */ let now = null;
+const made = () => {
+  const el = /** @type {any} */ ({ dataset: {}, style: {}, className: "", textContent: "", children: [], isConnected: false, setAttribute() {}, addEventListener() {} });
+  el.append = (...all) => { for (const one of all) if (typeof one === "string") el.textContent += one; else { one.remove(); one.parent = el; one.isConnected = true; el.children.push(one); } };
+  el.remove = () => { el.parent?.children.splice(el.parent.children.indexOf(el), 1); el.parent = null; el.isConnected = false; };
+  Object.defineProperty(el, "firstElementChild", { get: () => el.children[0] ?? null });
+  return el;
+};
+Object.assign(globalThis, { window: globalThis, location: { origin: "" }, document: { createElement: made, body: made(), activeElement: null } });
+globalThis.fetch = async (path, given) => { const page = now; if (path === "/api/save") page.saves++; const answer = await real(new URL(String(path), page.url), given); if (path === "/api/save") await page.held; return answer; };
+// A word that stays at the bottom for minutes is not what a test waits for in the end.
+const later = globalThis.setTimeout;
+globalThis.setTimeout = /** @type {any} */ ((work, ms, ...more) => { const timer = later(work, ms, ...more); if (ms > 5000) timer.unref(); return timer; });
+let n = 0;
+/** One page of this service. @param {string} url @param {{ deaf?: boolean }} [how] deaf: it hears nothing till `hears` is called */
+export async function leaf(url, { deaf = false } = {}) {
+  const page = now = /** @type {any} */ ({ url, saves: 0, held: null, news: [] }), store = await import(`../src/web/base/store.mjs?${n++}`); let end = new AbortController();
+    page.hears = async () => {
+    end.abort(); end = new AbortController();
+    const line = await real(new URL("/api/events", page.url), { signal: end.signal }), read = /** @type {any} */ (line.body).pipeThrough(new TextDecoderStream()); let left = "";
+    void (async () => { for await (const piece of read) { const all = (left + piece).split("\n\n"); left = all.pop() ?? ""; for (const one of all) if (one.startsWith("event: files\n")) { page.news.push(JSON.parse(one.slice(one.indexOf("data: ") + 6))); store.take(page.news.at(-1)); } } })().catch(() => undefined);
+  };
+  page.close = () => end.abort();
+  page.says = () => { const read = el => [el.textContent, ...el.children.flatMap(read)].filter(Boolean); return read(document.body); };
+  page.lines = () => [...document.body.children].flatMap(box => [...box.children]);
+  for (const line of page.lines()) line.remove();
+  if (!deaf) await page.hears();
+  await store.load();
+  return Object.assign(page, store);
+}

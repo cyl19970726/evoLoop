@@ -402,13 +402,22 @@ test("a folder where the person's new board was is one that is gone, and holds u
 test("while no version can be kept nothing more goes over what the person had: neither what they write into the agent's text, nor its removal", async () => {
   for (const [then, next] of /** @type {Array<[string | null, string | null]>} */ ([[its, its.replace("先登记", "先签名")], [its, null], [null, its], [its, lockers]])) {
     const one = await newly(lockers), list_ = await readFile(one.at(LIST), "utf8"); await writeFile(one.at(LIST), "{"); if (then === null) await rm(one.at(N)); else await writeFile(one.at(N), then); await one.folder.guard();
-    const { refused } = await one.folder.save({ files: [{ path: N, text: next, base: then === null ? null : hash(then), from: then }] });
+    const { held } = await one.folder.save({ files: [{ path: N, text: next, base: then === null ? null : hash(then), from: then }] });
     // The person's own again: that may stand there.
-    if (next === lockers) { assert.deepEqual([refused, await one.text(N)], [{}, lockers]); continue; }
-    assert.match(refused[N], /还没留下/); assert.equal(existsSync(one.at(N)) ? await one.text(N) : null, then);
+    if (next === lockers) { assert.deepEqual([held, await one.text(N)], [{}, lockers]); continue; }
+    assert.deepEqual(Object.keys(held), [N]); assert.equal(existsSync(one.at(N)) ? await one.text(N) : null, then);
     await writeFile(one.at(LIST), list_); await one.folder.guard(); assert.equal((await one.folder.version(1)).texts[N].text, lockers);
-    assert.deepEqual((await one.folder.save({ files: [{ path: N, text: next, base: then === null ? null : hash(then), from: then }] })).refused, {});
+    assert.deepEqual((await one.folder.save({ files: [{ path: N, text: next, base: then === null ? null : hash(then), from: then }] })).held, {});
   }
+});
+test("the list that can be read again right after the save has looked after what the person had: that is kept first all the same", async () => {
+  const one = await newly(lockers), good = await one.text("canvas.json"), its = board("<p>别人的</p>"), next = board("<p>别人的，又加一句</p>"), guard = one.folder.hand.guard.bind(one.folder.hand); let looks = 0;
+  await writeFile(one.at("canvas.json"), "{"); await writeFile(one.at(N), its); one.folder.hand.guard = async () => { await guard(); if (!looks++) await writeFile(one.at("canvas.json"), good); };
+  const said = await one.folder.save({ files: [{ path: N, text: next, base: hash(its), from: its }] }); assert.deepEqual([said.ok, said.held, await one.text(N)], [true, {}, next]);
+  assert.deepEqual((await Promise.all((await one.folder.versions()).map(({ n }) => one.folder.version(n)))).map(kept => kept.texts[N]?.text), [lockers]);
+  // Never kept, as when somebody writes on and on: then it is not written over either, and the page tries again.
+  const other = await newly(lockers); await writeFile(other.at(N), its); other.folder.hand.guard = async () => undefined;
+  assert.deepEqual([(await other.folder.save({ files: [{ path: N, text: next, base: hash(its), from: its }] })).clash, await other.text(N)], [[N], its]);
 });
 test("things in one another ever deeper hold up nothing: the board is saved, and so are the others when an agent has written such a one", async () => {
   const deep = board(`${"<div>".repeat(9000)}三号柜${"</div>".repeat(9000)}`), one = await newly(deep); assert.equal(await one.text(N), deep);

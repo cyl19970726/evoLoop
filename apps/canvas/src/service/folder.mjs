@@ -218,13 +218,13 @@ export class Folder {
 
   /**
    * Files with the text they were made from. One that has changed since is put together when the two changes touch different places; one where they do
-   * not is not written and is named in `clash`, one that cannot be a board in `refused`. The others are written all the same.
+   * not is not written and is named in `clash`, one that cannot be a board in `refused`, one that can only be written when the list can be read again in `held`, with the hash of what stands there. The others are written all the same.
    * @param {{ files?: Array<{ path: string, text: string | null, base: string | null, from?: string }>, index?: { value: any, base: string, gone?: string[] } }} given
    */
   save(given) {
     return this.alone(async () => {
       await this.hand.guard();
-      const clash = /** @type {string[]} */ ([]), refused = /** @type {Record<string, string>} */ ({}), hashes = /** @type {Record<string, string | null>} */ ({}), texts = /** @type {Record<string, string>} */ ({});
+      const clash = /** @type {string[]} */ ([]), refused = /** @type {Record<string, string>} */ ({}), held = /** @type {Record<string, string | null>} */ ({}), hashes = /** @type {Record<string, string | null>} */ ({}), texts = /** @type {Record<string, string>} */ ({});
       const wasIndex = await readText(join(this.root, INDEX)), places = parsed(wasIndex, {})?.boards ?? {};
       for (const { path, text, base, from } of given.files ?? []) {
         if (!isBoard(path) || !safePath(path)) { refused[path] = "这个文件名不行"; continue; }
@@ -236,9 +236,14 @@ export class Folder {
           let now = await readText(this.at(path)); const known = () => now === text || (now === null ? base === null : base === hash(now));
           // Not what this was made from: written since the guard above looked, perhaps from an older copy, and perhaps only half of it is there yet.
           if (!known()) { await this.hand.guard(); now = await atRest(this.at(path)); }
-          // An agent has written over what the person had, and no version can be kept of that yet: till then nothing more goes over it.
+          // An agent has written over what the person had, and no version can be kept of that yet: till then nothing more goes over it, and this waits.
           const mine = await this.hand.mine(path);
-          if (mine !== null && mine !== now && mine !== text && (await this.read()).broken) { refused[path] = "智能体盖掉了你原来写的，canvas.json 又读不了，那份还没留下，先把它改对"; break; }
+          if (mine !== null && mine !== now && mine !== text && text !== now) {
+            if ((await this.read()).broken) { held[path] = now === null ? null : hash(now); break; }
+            // It can be read, but could not a moment ago when the guard looked; or somebody has written since. That is kept first.
+            if (tries === TRIES) { clash.push(path); break; }
+            await this.hand.guard(); continue;
+          }
           const both = known() ? text : now !== null && text !== null && typeof from === "string" && hash(from) === base ? merge(from, text, now) : null, apart = both === null && !known();
           if (!apart && (both === now || await this.put(path, now, both, true))) {
             hashes[path] = both === null ? null : hash(both); if (both !== null && both !== text) texts[path] = both;
@@ -258,7 +263,7 @@ export class Folder {
         const text = this.withUnread(index.value, wasIndex, index.gone);
         if (text === wasIndex || await this.put(INDEX, wasIndex, text, true)) { indexHash = hash(text); await this.hand.wrote(INDEX, wasIndex, text); } else clash.push(INDEX);
       }
-      return { ok: !clash.length, seq: ++this.saves, clash, refused, hashes, indexHash, texts };
+      return { ok: !clash.length, seq: ++this.saves, clash, refused, held, hashes, indexHash, texts };
     });
   }
   /** A picture, video or font, under its content's name. @param {string} name @param {Buffer} body */
