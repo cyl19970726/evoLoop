@@ -274,12 +274,12 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await page.goto(`${base}/p/${projectId}/sessions`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  // Without a selected agent the Sessions space opens the directory page (统筹安排 is under 团队, Task 0f8c7a15).
-  // /sessions without a selected agent is 统筹安排, the team space's home (docs/frontend/pages/team.md); the directory is in the inner rail.
-  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
+  // /sessions without a selected agent opens 团队 (docs/frontend/pages/team.md); its sidebar lists every agent, and that is
+  // the way from there to an agent's page.
+  await page.getByRole("heading", { name: "团队", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).pathname, `/p/${projectId}/team`);
   if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown") await page.getByRole("button", { name: "展开项目导航" }).click();
-  const directory = page.locator("aside[aria-label=项目导航] .session-navigation");
-  await directory.locator(".session-nav-item").filter({ hasText: "时间线分页会话" }).click();
+  await page.locator("aside[aria-label=项目导航] [data-team-rail-person]").filter({ hasText: "时间线分页会话" }).click();
   await page.getByRole("heading", { name: "时间线分页会话" }).waitFor();
   const shellLayout = async () => page.locator("[data-shell=frame]").evaluate(element => ({
     rail: element.getAttribute("data-rail"),
@@ -735,7 +735,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   assert.ok((await directPage.locator(".session-direct-receipt").innerText()).includes(originalInputId));
   await directPage.getByText("只按原输入核对，不会重发", { exact: false }).waitFor();
   await directPage.getByRole("button", { name: "核对结果（不会重发）" }).click();
-  await directPage.locator("[data-receipt-phase]").waitFor();   // the checked receipt is now the composer's one receipt line, not a second notice
+  // The check finds the input received: the notice that asked for the check goes, and nothing else takes its place.
+  await directPage.locator(".session-direct-receipt").waitFor({ state: "detached" });
   assert.equal(await directPage.locator(".session-direct-receipt").count(), 0, "an accepted receipt does not repeat itself in a second block");
   assert.equal(await directPage.getByRole("combobox", { name: "消息" }).inputValue(), "", "a received input leaves nothing to send again");
   await directPage.getByRole("combobox", { name: "消息" }).fill("核对之后的新一条");
@@ -1046,8 +1047,9 @@ test("revocation invalidates a held homepage, inspector and cache until an expli
   assert.ok((await dispatch.getByRole("link", { name: "查看任务与指令" }).getAttribute("href"))?.includes(taskId));
   assert.equal(await page.getByRole("article", { name: "我发出的消息", exact: true }).count(), 1, "only the ordinary saved message is mine");
   if (await page.locator(".workspace-tools-toggle").getAttribute("aria-expanded") !== "true") await page.locator(".workspace-tools-toggle").click();
+  // Opening a step reads its original by itself. 读取原始输入与输出 is on screen only until that read starts, or after it
+  // failed, so there is nothing to press here: the output appearing is the read having happened.
   await page.getByRole("button", { name: "查看工具详情：执行命令", exact: true }).click();
-  await page.getByRole("button", { name: "读取原始输入与输出", exact: true }).click();
   await page.getByText("PRIVATE_DETAIL_OUTPUT", { exact: true }).waitFor();
   holdHomepage = true;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
