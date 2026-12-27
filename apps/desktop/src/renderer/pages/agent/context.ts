@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { Pointed } from "../../../shared/pointed";
 import type { Step } from "./rows";
+import type { Hold } from "./Release";
 
 /** What a row can do. The value stays the same while one chat is open, so rows are not drawn again for it. */
 export interface ChatActions {
@@ -20,6 +21,8 @@ export interface ChatActions {
   releasable: boolean;
   /** The box is below, with the line that says why it is stopped: the button to set it going is there. */
   boxed: boolean;
+  /** What the line above the box is written for. Null: there is no such line, or no box. */
+  lineAbove: Hold["state"] | null;
   /** The one reading stopped it: what they say next sets it going. */
   ownStop: boolean;
   /** Stop was pressed and its Turn has not ended: what is said now is kept and goes as soon as it has. */
