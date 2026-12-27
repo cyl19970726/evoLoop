@@ -186,7 +186,7 @@ export const redo = () => { clearToast("undo"); back(undone, done, "after"); };
 // To the folder and back
 
 let timer = 0, tries = 0, seq = 0;
-/** Boards that could not be saved while the index could not be read, till they have been sent again and the answer is there: what stands in the folder by then, and whether they can be sent. @type {Map<string, { hash: string | null, ready: boolean }>} */ const held = new Map();
+/** Boards that could not be saved, or only once the index can be read again, till they have been sent again and the answer is there: what stands in the folder by then, where it is known, and whether they can be sent. @type {Map<string, { hash: string | null, ready: boolean }>} */ const held = new Map();
 const heldBack = (/** @type {string} */ path) => held.get(path)?.ready === false;
 /** After which save the index was last found good. */ let good = -1;
 /** What an index that cannot be read holds up, as it was said last. @type {"" | "places" | "boards"} */ let heldUp = "";
@@ -269,7 +269,8 @@ async function once() {
     if (keys.length && !clash.has("canvas.json")) { S.indexHash = said.indexHash; S.indexBase = index; } else for (const key of keys) dirtyIndex.add(key);
     if (said.ok) { tries = 0; clearToast("save"); } else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
   } catch (error) {
-    for (const path of paths) dirtyFiles.add(path);
+    // It may have been written all the same: what the folder has is not known, and till it is, what was written here gives way to nothing.
+    for (const path of paths) { dirtyFiles.add(path); if (S.files.has(path)) held.set(path, { hash: "", ready: true }); }
     for (const key of keys) dirtyIndex.add(key);
     sendingFiles.clear(); sendingIndex.clear();
     if (!S.away) toast(`没有存上：${/** @type {Error} */ (error).message}`, { label: "再存", run: () => { tries = 0; void write(); } }, 60_000, "save");

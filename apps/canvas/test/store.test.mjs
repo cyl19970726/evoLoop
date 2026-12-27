@@ -2,7 +2,7 @@
 // the file by itself. All of it by the page's own way of saving.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { Folder, hash } from "../src/service/folder.mjs";
 import { serve } from "../src/service/server.mjs";
 import { leaf } from "./leaf.mjs";
@@ -80,6 +80,19 @@ test("what waited does not give way either when it is sent and does not arrive: 
     assert.equal(page.S.files.get(path).text, mine, said); assert.equal(page.S.saving, true, said); assert.equal(page.says().includes("用我的"), false, said);
     await mends(); await page.flush(); await till(() => !page.S.saving, "it is settled"); const all = [await text(path)]; for (const { n } of await folder.versions()) all.push((await folder.version(n)).texts[path]?.text); for (const one of [mine, again]) assert.ok(all.includes(one), `${said}: ${one}`); page.close();
   }
+});
+test("nor does what could not be sent the first time: another board in the same save cannot be written, or the answer is lost; with the list good as well", async t => {
+  const mine = its.replace("领走", "带走"), again = its.replace("领走", "拿走"), lost = page => { page.held = { then: (_, no) => { page.held = null; no(new Error("lost")); } }; };
+  for (const list of ["wrong", "good"]) for (const how of ["another", "lost"]) {
+    const { page, at, text, folder, breaks, mends } = await begun(t), said = `${list}, ${how}`; if (list === "wrong") await breaks();
+    await writeFile(at(N), its); await till(() => page.S.broken === (list === "wrong") && page.S.files.get(N).text === its, "the page has heard"); if (how === "another") { await rm(at(A)); await mkdir(at(A)); } else lost(page);
+    page.commit("改字", { files: { [N]: mine, ...how === "another" ? { [A]: more } : {} } }); assert.equal(await page.flush(), false); assert.ok(page.says().some(one => one.startsWith("没有存上")), page.says().join());
+    const heard = page.news.length; if (how === "another") page.sending = async () => { throw new Error("gone"); }; await writeFile(at(N), again); await till(() => page.news.slice(heard).some(one => one.files?.[N]?.text === again), "both wrote in one place"); await pause(400); page.sending = null;
+    if (how === "another") { assert.equal(page.S.files.get(N).text, mine, said); await rm(at(A), { recursive: true }); } if (list === "wrong") await mends();
+    await page.flush(); await till(() => !page.S.saving, "it is settled"); const all = [await text(N)]; for (const { n } of await folder.versions()) all.push((await folder.version(n)).texts[N]?.text); for (const one of [mine, again]) assert.ok(all.includes(one), `${said}: ${one}`); page.close();
+  }
+  // It had been written, though the page does not know: taken back, it is not called saved while the folder has something else.
+  const { page, text, writes } = await begun(t, { deaf: true }); lost(page); writes(more); assert.equal(await page.flush(), false); assert.equal(await text(N), more); page.undo(); assert.equal(await page.flush(), true); assert.equal(page.S.files.get(N).text, await text(N));
 });
 test("what is written over it while it is on its way, before the answer is there: page and folder agree in the end, and nothing is without a version", async t => {
   const mine = its.replace("领走", "带走"), again = its.replace("领走", "拿走");
