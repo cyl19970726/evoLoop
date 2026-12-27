@@ -2,7 +2,7 @@
 /**
  * Answers as `gh` does for the few things asked of it here, about pull requests kept in <stand>/gh/prs.json. The branch heads are read from the
  * stand's own remote with git, so a pull request says what was really pushed. Every call is written to <stand>/gh/calls.log, and anything not
- * understood fails loudly. `stand.ts set <directory> gh=down` makes every call fail as with no network.
+ * understood fails loudly. A merge moves the base branch of that remote. `stand.ts set <directory> gh=down` makes every call fail as with no network.
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,7 +22,8 @@ const current = () => git("rev-parse", "--abbrev-ref", "HEAD");
 const shown = pr => {
   const head = git("ls-remote", "origin", `refs/heads/${pr.headRefName}`).split("\t")[0] || pr.headRefOid;
   const commits = head ? git("rev-list", `origin/${pr.baseRefName}..${head}`).split("\n").filter(Boolean).map(oid => ({ oid })) : [];
-  const whole = { ...pr, headRefOid: head, commits, statusCheckRollup: [], isDraft: false };
+  // Once merged it keeps the commits it brought, which are no longer ahead of the base.
+  const whole = { ...pr, headRefOid: head, commits, statusCheckRollup: [], isDraft: false, ...(pr.merged ?? {}) };
   const fields = value("--json");
   return fields ? Object.fromEntries(fields.split(",").map(name => [name, whole[name] ?? null])) : whole;
 };
@@ -34,6 +35,37 @@ const find = which => {
   const branch = which ?? current();
   return list.filter(pr => pr.headRefName === branch).sort((a, b) => (b.state === "OPEN") - (a.state === "OPEN") || b.number - a.number)[0];
 };
+
+/** Really merges, in the stand's remote: its base branch moves on, as it would on GitHub. */
+function merge() {
+  const rest = args.slice(2), plain = ["--merge", "-m", "--squash", "-s", "--delete-branch", "-d", "--admin", "--auto"], valued = ["--match-head-commit", "--subject", "-t", "--body", "-b"];
+  const given = [];
+  for (let index = 0; index < rest.length; index += 1) {
+    const [name] = rest[index].split("=");
+    if (valued.includes(name)) { if (!rest[index].includes("=")) index += 1; }
+    else if (!rest[index].startsWith("-")) given.push(rest[index]);
+    else if (!plain.includes(rest[index])) fail(`the stand's gh does not know: gh ${args.join(" ")}`);
+  }
+  const pr = find(given[0]), any = (...names) => names.some(name => rest.includes(name));
+  if (!pr) fail("no such pull request");
+  if (pr.state !== "OPEN") fail(`pull request #${pr.number} is ${pr.state.toLowerCase()}, not open`);
+  const identity = { GIT_AUTHOR_NAME: "试场", GIT_AUTHOR_EMAIL: "stand@example.invalid", GIT_COMMITTER_NAME: "试场", GIT_COMMITTER_EMAIL: "stand@example.invalid" };
+  const remote = (...command) => execFileSync("git", ["--git-dir", at("remote.git"), ...command], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...identity } }).toString().trim();
+  const base = remote("rev-parse", "--verify", `refs/heads/${pr.baseRefName}`), head = remote("rev-parse", "--verify", `refs/heads/${pr.headRefName}`);
+  const expected = value("--match-head-commit");
+  if (expected && expected !== head) fail("Head branch was modified. Review and try the merge again.");
+  const commits = remote("rev-list", `${base}..${head}`).split("\n").filter(Boolean).map(oid => ({ oid }));
+  if (!commits.length) fail(`No commits between ${pr.baseRefName} and ${pr.headRefName}`);
+  let tree;
+  try { tree = remote("merge-tree", "--write-tree", base, head).split("\n")[0]; }
+  catch { fail(`Pull request #${pr.number} is not mergeable: the merge commit cannot be cleanly created.`); }
+  const squash = any("--squash", "-s"), subject = value("--subject") ?? value("-t") ?? (squash ? `${pr.title} (#${pr.number})` : `Merge pull request #${pr.number} from ${pr.headRefName}`);
+  const commit = remote("commit-tree", tree, "-p", base, ...(squash ? [] : ["-p", head]), "-m", subject, "-m", value("--body") ?? value("-b") ?? pr.title);
+  remote("update-ref", `refs/heads/${pr.baseRefName}`, commit, base);
+  if (any("--delete-branch", "-d")) remote("update-ref", "-d", `refs/heads/${pr.headRefName}`, head);
+  save(all().map(row => row.number === pr.number ? { ...row, state: "MERGED", mergedAt: new Date().toISOString(), merged: { headRefOid: head, commits, mergeCommit: { oid: commit } } } : row));
+  console.log(`✓ Merged pull request #${pr.number} (${pr.title})`);
+}
 
 const [group, action] = args, operand = args[2] && !args[2].startsWith("-") ? args[2] : undefined;
 if (group === "auth" && action === "status") process.stdout.write("Logged in to the stand\n");
@@ -53,8 +85,9 @@ else if (group === "pr" && action === "list") {
   const number = list.length + 1, url = `https://example.invalid/stand/pull/${number}`;
   save([...list, { number, url, title: value("--title") ?? value("-t") ?? git("log", "-1", "--format=%s"), body: value("--body") ?? value("-b") ?? "", state: "OPEN", headRefName: head, baseRefName: base, headRefOid: null }]);
   console.log(url);
-} else if (group === "pr" && (action === "merge" || action === "close")) {
+} else if (group === "pr" && action === "merge") merge();
+else if (group === "pr" && action === "close") {
   const pr = find(operand);
   if (!pr) fail("no such pull request");
-  save(all().map(row => row.number === pr.number ? { ...row, state: action === "merge" ? "MERGED" : "CLOSED", ...(action === "merge" ? { mergedAt: new Date().toISOString() } : {}) } : row));
+  save(all().map(row => row.number === pr.number ? { ...row, state: "CLOSED" } : row));
 } else fail(`the stand's gh does not know: gh ${args.join(" ")}`);

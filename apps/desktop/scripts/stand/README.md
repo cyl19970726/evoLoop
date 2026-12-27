@@ -1,6 +1,6 @@
 # 试场
 
-真的协调服务、自己的 PostgreSQL、一个不问任何模型的假引擎（要真模型时见“真引擎”）。不连 GitHub，不碰任何在跑的实例。
+真的协调服务、自己的 PostgreSQL、一个不问任何模型的假引擎（要真模型时见“真引擎”和“Claude 席位”）。不连 GitHub，不碰任何在跑的实例。
 
 先在仓库根上 `npm run build`（至少 `npm run build:packages`），`EVOLOOP_PG_BIN_DIR` 指向 PostgreSQL 18 的 bin。
 
@@ -17,7 +17,8 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --own
 - 三个智能体。开发甲的目录是一个工作树（`fix/login-mobile`），开发乙的是游离检出（只看）。对它们说场面里的话就真的改。
 - 第二个项目和另外两个身份（不是所有者的人、只看小项目的人），用来试该拒绝的。
 - 一个不属于任何工作树的服务，用来试“别的端口不许连”。
-- `bin/gh`：假的 `gh`，PR 记在 `gh/prs.json`，每次调用记在 `gh/calls.log`。只认 `pr list|view|create|merge|close` 和 `auth status`，别的直接报错。
+- `bin/gh`：假的 `gh`，PR 记在 `gh/prs.json`，每次调用记在 `gh/calls.log`。只认 `pr list|view|create|merge|close` 和 `auth status`，别的直接报错。`pr merge` 真把远端的 `main` 往前推（合不干净就拒绝）。
+- `online/`：“线上”那一份，是远端 `main` 的一个副本。只有 `bin/deploy` 动它。
 - `bin/prepare`：给仓库配置的 `prepare` 用的命令。
 - 自己开会话：大项目开着（仓库就是上面那个，带终端）。没有写 `projectOwners`，所有者是这一段里的 `ownerActorId`。
 
@@ -53,6 +54,30 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --real --gat
 - **还没说过话的会话，重启以后说不进话。** 引擎没说过话的线程不落盘，服务读不到，话一直排着（库里原因是 `Owned native Thread could not be read`），发话人那边看着是“已发出”。试重启前，先对要用的席位说一句。
 - 插话进到正在跑的这一轮；排在后面的话等这一轮完再送；打断、强停以后会话停住，放行后按顺序送。
 
+## Claude 席位（`--claude`）
+
+席位和自己开的会话都是 Claude，用依赖里带的那一个引擎程序，不用本机装的。**花的是使用者的模型额度。** `CI` 里直接拒绝，只支持 macOS。
+
+先给它一个自己的配置目录，在里面登一次。没登过就停下，试场不会建一半：
+
+```bash
+CLAUDE_CONFIG_DIR=<配置目录> claude auth login
+node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --claude <配置目录>
+```
+
+登录留在那个目录上，试场不拷也不删，`down` 以后还能再用。不要给正在跑的实例的配置目录：有别人账本的目录会被拒。
+
+- `--model` 换模型，默认 `claude-sonnet-5-6`。
+- `--seats 组长,群助手,复盘,试的人` 换席位的名字，第一个是统筹那种。`--edit 复盘` 指明哪一个的目录能改（默认第二个），别的是只看的游离检出。
+- 同时最多两轮，每轮最多 60 步。
+- 席位的命令行里有 `evoloop`，各是各的身份；有假的 `gh` 和 `deploy`。提交的名字邮箱是“试场”的。
+- 仓库里多一个 `AGENTS.md`，写着怎么合、怎么上线。
+
+**笼子**（`sandbox-exec`）：主目录里只读得到试场、配置目录、这个仓库、Node 和钥匙串，只写得了试场和配置目录；实例默认的端口 4318 连不上。**主目录以外它都能动。** 还有两处要知道：
+
+- 引擎的登录在钥匙串里，笼子分不开引擎和它跑的命令：席位用 `security` 读得到钥匙串里不弹框的条目。
+- 钥匙串的文件在主目录里，笼子不让写。登录到期续签时存不存得回去没有试过，存不回就要再登一次。
+
 ## 捣乱
 
 | 要试的 | 怎么做 |
@@ -77,7 +102,8 @@ node --import tsx apps/desktop/scripts/stand/stand.ts up /tmp/stand --real --gat
 
 ## 现在试不到的
 
-- 只假了 Codex，没有假 Claude。
+- 假引擎只假了 Codex，没有假 Claude。
+- Claude 席位没有插话、看图、带选项问人（服务对 Claude 就是这样）。
 - 服务还没有的接口，试场也没有。
 
 ## 写接口的人注意
