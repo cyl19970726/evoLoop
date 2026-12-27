@@ -7,7 +7,7 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import type { WorkflowService } from "@evoloop/core";
 import { migrate } from "@evoloop/adapter-postgres";
-import { findPlace, PgGroupFind, type GroupFindRecord, type GroupWords } from "@evoloop/adapter-postgres/group-find";
+import { findPlace, PgGroupFind, type GroupFindAsked, type GroupFindTold, type GroupWords } from "@evoloop/adapter-postgres/group-find";
 import { COVER } from "@evoloop/trace-files/mask";
 import { findWords, MAY_BE_COVERED, NOT_ALL_READ, notHere, type FindStore } from "../src/group-harness/find.ts";
 import { harnessWiring } from "../src/group-harness/wiring.ts";
@@ -15,21 +15,22 @@ import { ConfigurationRefused } from "../src/configuration-sections.ts";
 import { buildServer } from "../src/server.js";
 
 const said = (n: number, text: string, more: Partial<GroupWords> = {}): GroupWords => ({ from: "assistant", id: `out-${n}`, groupId: "g-1", groupLabel: "群一", sessionId: "s-1", turnId: null, at: `t-${n}`, atIs: "written",
-  kind: "message", verdict: "pass", sendState: "sent", sender: null, text, place: String(n), ...more });
-const wrote = (n: number, text: string, more: Partial<GroupWords> = {}) => said(n, text, { from: "group", id: `cursor-${n}`, kind: null, verdict: null, sendState: null, sender: "wx-1", ...more });
+  verified: null, kind: "message", verdict: "pass", sendState: "sent", sender: null, text, place: String(n), ...more });
+const wrote = (n: number, text: string, more: Partial<GroupWords> = {}) => said(n, text, { from: "group", id: `cursor-${n}`, kind: null, verdict: null, sendState: null, sender: "wx-1", verified: true, ...more });
 interface Asked { sessionIds: readonly string[]; place?: string | undefined }
 /** Holds these, newest first, and gives them out page by page as the database does; `told` is what stands around each. */
-const holds = (all: GroupWords[], more: { asked?: Asked[]; orders?: string[]; told?: Record<string, { before?: string[]; after?: string[] }>; elsewhere?: string[]; records?: GroupFindRecord[] } = {}): FindStore => ({
-  sessions: async () => [...new Map(all.map(one => [`${one.groupId}|${one.sessionId}`, { groupId: one.groupId, sessionId: one.sessionId }])).values()],
+type GroupFindLine = GroupFindAsked | GroupFindTold;
+const holds = (all: GroupWords[], more: { asked?: Asked[]; orders?: string[]; told?: Record<string, { before?: string[]; after?: string[] }>; elsewhere?: string[]; empty?: string[]; records?: GroupFindLine[] } = {}): FindStore => ({
+  sessions: async () => [...(more.empty ?? []).map(groupId => ({ groupId, sessionId: "s-1" })), ...new Map(all.map(one => [`${one.groupId}|${one.sessionId}`, { groupId: one.groupId, sessionId: one.sessionId }])).values()],
   holding: async filter => { more.asked?.push(filter);
     const open = all.filter(one => filter.sessionIds.includes(one.sessionId) && one.text.toLowerCase().includes(filter.word.toLowerCase()));
     return open.slice(filter.place ? open.findIndex(one => one.place === filter.place) + 1 : 0).slice(0, filter.limit); },
   around: async words => words.map(one => ({ before: [], after: [], ...more.told?.[one.id] })),
   saying: async asked => [...all.map(one => one.text), ...more.elsewhere ?? []].filter(text => asked.some(one => text.includes(one.piece))),
-  orderRefs: async () => more.orders ?? [], record: async asked => { more.records?.push(asked); },
+  orderRefs: async () => more.orders ?? [], asked: async line => { more.records?.push(line); return "line"; }, told: async line => { more.records?.push(line); },
 });
 const everybody = async (ids: string[]) => new Set(ids);
-const range = { actorId: "review", at: "now", since: "a", until: "b", limit: 50 }, settings = { days: 14, groups: [{ groupId: "g-1", owners: [{ senderId: "wx-9", label: "群主" }] }] };
+const range = { actorId: "review", now: () => "now", since: "a", until: "b", limit: 50 }, settings = { days: 14, groups: [{ groupId: "g-1", owners: [{ senderId: "wx-9", label: "群主" }] }] };
 const look = (store: FindStore, word: string, more: { mayRead?: typeof everybody; limit?: number } = {}) => findWords(store, more.mayRead ?? everybody, settings, { ...range, word, limit: more.limit ?? 50 });
 const ALL = notHere(14, 0);
 
@@ -37,7 +38,7 @@ test("the words come covered, cut around the word after covering", async () => {
   const found = await look(holds([said(1, `${"前".repeat(400)}卡头换了，密码 Abc12345! ${"后".repeat(400)}`)]), "卡头"), [one] = found.items;
   assert.ok(one!.text.startsWith("…前") && one!.text.endsWith("后…") && one!.text.includes(`卡头换了，密码 ${COVER}`), one!.text);
   assert.ok(one!.text.length < 320 && !one!.text.includes("Abc12345"));
-  assert.deepEqual(Object.keys(one!).sort(), ["at", "atIs", "by", "from", "groupId", "groupLabel", "id", "kind", "sendState", "sessionId", "text", "turnId", "verdict"]);
+  assert.deepEqual(Object.keys(one!).sort(), ["at", "atIs", "by", "from", "groupId", "groupLabel", "id", "kind", "sendState", "sessionId", "text", "turnId", "verdict", "verified"]);
   assert.deepEqual(found.notes, [MAY_BE_COVERED, ALL], "something shown is covered");
   // Never through the middle of a face, on either side, wherever the cut falls.
   for (const [ahead, behind] of [["", ""], ["a", ""], ["", "a"]] as const) { const faces = (await look(holds([said(1, `${"😀".repeat(200)}${ahead}卡头${behind}${"😀".repeat(200)}`)]), "卡头")).items[0]!.text; assert.equal(faces.isWellFormed(), true, faces); }
@@ -48,6 +49,7 @@ test("who said it is named as the configuration names them, never by what the gr
   assert.deepEqual(found.items.map(one => one.by), ["群助手", "群主", "群里的人", "群里的人", "群里的人"]);
   assert.ok(!JSON.stringify(found).includes("wx-"));
   assert.deepEqual([found.groups, found.notes], [2, [notHere(14, 1)]], "one of them has nobody written down, so what is said there is not kept");
+  assert.deepEqual((await look(holds([said(1, "没说到")], { empty: ["g-7", "g-8"] }), "卡头")).notes, [MAY_BE_COVERED, notHere(14, 2)], "also of groups in which nothing was said");
 });
 
 test("a password that is there is answered like one that is not", async () => {
@@ -62,14 +64,21 @@ test("a password that is there is answered like one that is not", async () => {
 
 test("what stands alone is covered by what was said around it, and by where it was called a password", async () => {
   const shown = async (text: string, told: { before?: string[]; after?: string[] } = {}, others: GroupWords[] = []) => (await look(holds([wrote(1, text), ...others], { told: { "cursor-1": told } }), "卡头")).items[0]!.text;
-  assert.equal(await shown("卡头\nAbc12345!"), "卡头\nAbc12345!", "nothing tells that it is one");
-  assert.equal(await shown("卡头\nAbc12345!", { before: ["密码发我", "someone@example.com"] }), `卡头\n${COVER}`);
-  assert.equal(await shown("卡头\nAbc12345!", { before: ["someone@example.com"] }), `卡头\n${COVER}`, "alone, right after an address");
+  assert.equal(await shown("卡头\nhjk70526"), "卡头\nhjk70526", "nothing tells that it is one");
+  assert.equal(await shown("卡头\nAbc12345!"), `卡头\n${COVER}`, "looks like one by itself");
+  assert.equal(await shown("卡头\nhjk70526", { before: ["密码发我", "someone@example.com"] }), `卡头\n${COVER}`);
+  assert.equal(await shown("卡头\nhjk70526", { before: ["someone@example.com", "收到"] }), `卡头\n${COVER}`, "alone, a little after an address");
   assert.equal(await shown("卡头 A-7730021 到了吗", { before: ["someone@example.com 退了"] }), "卡头 A-7730021 到了吗", "in a sentence after an address it is likelier something else");
   assert.equal(await shown("卡头 A-7730021 到了吗", { before: ["密码改好了"] }), `卡头 ${COVER} 到了吗`);
-  assert.equal(await shown("卡头\nAbc12345!", { after: ["上面是密码"] }), `卡头\n${COVER}`);
-  assert.equal(await shown("卡头\nAbc12345!", {}, [said(2, "卡头的密码：Abc12345!")]), `卡头\n${COVER}`, "called one elsewhere");
-  assert.deepEqual((await look(holds([wrote(1, "卡头 (Abc12345!) 登不上")], { elsewhere: ["密码：Abc12345!"] }), "卡头")).items.map(one => one.text), [`卡头 (${COVER}) 登不上`], "also out of the time that was asked for");
+  assert.equal(await shown("卡头\nhjk70526", { after: ["上面是密码"] }), `卡头\n${COVER}`);
+  assert.equal(await shown("卡头\nhjk70526", {}, [said(2, "卡头的密码：hjk70526")]), `卡头\n${COVER}`, "called one elsewhere");
+  const elsewhere = async (orders: string[]) => (await look(holds([wrote(1, "卡头 (hjk70526) 登不上")], { elsewhere: ["密码：hjk70526"], orders }), "卡头")).items.map(one => one.text);
+  assert.deepEqual([await elsewhere([]), await elsewhere(["hjk70526"])], [[`卡头 (${COVER}) 登不上`], ["卡头 (hjk70526) 登不上"]], "also out of the time that was asked for; not an order on record");
+});
+
+test("that something shown is covered is said also where the cut goes through the sign for it", async () => {
+  for (let far = 140; far < 160; far++) assert.deepEqual((await look(holds([said(1, `卡头${"字".repeat(far)}密码：Abc12345!`)]), "卡头")).notes, [MAY_BE_COVERED, ALL], String(far));
+  assert.deepEqual((await look(holds([said(1, "卡头到了")]), "卡头")).notes, [ALL]);
 });
 
 test("of a message that was cut when it was kept, the last run of signs is not shown: it may be half a key", async () => {
@@ -88,14 +97,20 @@ test("an order on record is found and shown beside an address, one that is not i
   assert.deepEqual((await look(holds([said(1, "someone@example.com 单号 7730021,5550001")], { orders: ["7730021"] }), "单号")).items.map(one => one.text), [`someone@example.com 单号 ${COVER}`], "one of the two is on nobody's record");
 });
 
+test("the numbers of orders are those of the groups the reader may read, whichever of them was asked for", async () => {
+  const groups: string[][] = [], store = { ...holds([said(1, "卡头"), said(2, "卡头", { groupId: "g-2", sessionId: "s-2" }), said(3, "卡头", { groupId: "g-3", sessionId: "s-3" })]), orderRefs: async (ids: readonly string[]) => { groups.push([...ids]); return []; } };
+  const found = await findWords(store, async ids => new Set(ids.filter(id => id !== "s-3")), settings, { ...range, word: "卡头", groupId: "g-1" });
+  assert.deepEqual([groups, found.groups, found.items.map(one => one.groupId)], [[["g-1", "g-2"]], 1, ["g-1"]]);
+});
+
 test("only the Sessions the reader may read are asked for; of the others nothing is told, not even how many", async () => {
-  const asked: Asked[] = [], records: GroupFindRecord[] = [], all = [said(1, "卡头 一"), said(2, "卡头 二", { groupId: "g-2", sessionId: "s-2" })];
+  const asked: Asked[] = [], records: GroupFindLine[] = [], all = [said(1, "卡头 一"), said(2, "卡头 二", { groupId: "g-2", sessionId: "s-2" })];
   const found = await look(holds(all, { asked, records }), "卡头", { mayRead: async ids => new Set(ids.filter(id => id === "s-1")) });
   assert.deepEqual([found.groups, found.items.map(one => one.sessionId), asked.map(one => one.sessionIds)], [1, ["s-1"], [["s-1"]]]);
   asked.length = 0;
   assert.deepEqual(await look(holds(all, { asked, records }), "卡头", { mayRead: async () => new Set<string>() }), { groups: 0, items: [], more: false, next: null, notes: [MAY_BE_COVERED, ALL] });
   assert.deepEqual(asked, [], "nothing is read for who may read none");
-  assert.deepEqual(records.map(one => [one.searched, one.found]), [[["g-1"], [{ groupId: "g-1", items: 1 }]], [[], []]]);
+  assert.deepEqual(records.map(one => "searched" in one ? one.searched : one.found), [["g-1"], [{ groupId: "g-1", items: 1 }], [], []]);
 });
 
 test("there is more only when there is, over pages too, and it ends where it is too much", async () => {
@@ -120,11 +135,14 @@ test("the service answers others while much is covered", async () => {
 });
 
 test("nothing is given out that could not be written down, and what is written down holds no word of what was found", async () => {
-  const records: GroupFindRecord[] = [], store = holds([said(1, "卡头 一"), wrote(2, "卡头 二")], { records });
-  await assert.rejects(look({ ...store, record: async () => { throw new Error("no room"); } }, "卡头"), /no room/);
-  await look(store, "卡头"); await look(store, `sk-ant-api03-${"aB3".repeat(12)}`);
-  assert.deepEqual(records, [{ actorId: "review", at: "now", word: "卡头", since: "a", until: "b", searched: ["g-1"], found: [{ groupId: "g-1", items: 2 }], more: false },
-    { actorId: "review", at: "now", word: COVER, since: "a", until: "b", searched: ["g-1"], found: [], more: false }]);
+  const records: GroupFindLine[] = [], store = holds([said(1, "卡头 一"), wrote(2, "卡头 二")], { records });
+  // Without the first line nothing is looked for; without the second nothing is given out.
+  const looked: string[] = [], refused = async () => { throw new Error("no room"); };
+  await assert.rejects(look({ ...store, asked: refused, holding: async () => { looked.push("holding"); return []; }, saying: async () => { looked.push("saying"); return []; } }, "卡头"), /no room/); assert.deepEqual(looked, []);
+  await assert.rejects(look({ ...store, told: refused }, "卡头"), /no room/); records.length = 0;
+  await look(store, "卡头"); await look(store, "Lqs73025!");
+  assert.deepEqual(records, [{ actorId: "review", at: "now", word: "卡头", since: "a", until: "b", searched: ["g-1"] }, { actorId: "review", at: "now", asked: "line", found: [{ groupId: "g-1", items: 2 }], more: false },
+    { actorId: "review", at: "now", word: COVER, since: "a", until: "b", searched: ["g-1"] }, { actorId: "review", at: "now", asked: "line", found: [], more: false }]);
 });
 
 test("nobody may look but whom the enabled entry names; a file that cannot be read names nobody", async () => {
@@ -180,6 +198,9 @@ before(async () => {
     await come(g1, 60 * 24 * 8, "八天前问过 A-7730021");
     // One says it and the password comes alone, the one after the other; days later it is said again in passing.
     await come(g2, 100, "账号 other@example.com，密码下一条发"); await come(g2, 99, "Qwe59124!"); await come(g2, 98, "收到没"); await come(g2, 60, "Abc12345! 登不上");
+    // Read only days after it was said, and answered by an assistant's message of which nobody knows whether it got out.
+    await come(g2, 60 * 24 * 5 + 1, "账号密码发一下", { seen_at: ago(60 * 24) }); await come(g2, 60 * 24 * 5, "hjk70526 这个", { seen_at: ago(60 * 24) });
+    await send(g2, s2, 60 * 24 * 9 + 1, "密码下一条发", { send_state: "pending", sent_at: null }); await come(g2, 60 * 24 * 9, "kbz48213 那个");
     // Five in one moment.
     for (let n = 0; n < 5; n++) await come(g2, 200, `同时到的第 ${n} 条`, { seen_at: ago(150) });
     await send(g2, s2, 200, "同时到的，助手也说了一条");
@@ -192,6 +213,8 @@ before(async () => {
     groupHarnessFind: async (projectId: string) => projectId === p ? { readers: ["review", "seesown", "onlyone", "nosession", "stranger"], days: 14, groups: [{ groupId: g1, owners: [{ senderId: "wx-boss", label: "群主" }] }] } : null,
     credentials: [who("review"), who("seesown"), who("leader", { permissions: ["task", "session", "document", "management"], decisions: true }), who("onlyone", { sessionIds: [s1] }), who("nosession", { permissions: ["task"] }), who("stranger", { projectIds: [elsewhere] })],
     ownSessions: { hidden: async (_project: string, ids: string[], actorId: string) => actorId === "seesown" ? [] : ids.filter(id => id === own) } } as never);
+  // The same name as an account of the Hub.
+  app.addHook("onRequest", async request => { if (request.headers["x-hub"] && request.principal) request.principal = { ...request.principal, origin: "hub" }; });
 });
 after(async () => {
   await app?.close(); await pool.end();
@@ -221,7 +244,8 @@ test("page by page each comes once, those of one moment too", async () => {
   const seen: string[] = []; let after: string | null = null; const window = { since: ago(300), until: ago(0) };
   do { const { said }: { said: Answer } = await find("review", { has: "同时到的", limit: 2, ...window, ...after === null ? {} : { after } }); assert.equal(said.more, said.next !== null); seen.push(...said.items.map(one => one.text)); after = said.next; } while (after !== null);
   assert.deepEqual([seen.length, [...seen].sort()], [6, [...[0, 1, 2, 3, 4].map(n => `同时到的第 ${n} 条`), "同时到的，助手也说了一条"].sort()]);
-  for (const place of ["", "[]", "x", JSON.stringify(["now", "group", g1, "1"]), JSON.stringify(["2026-12-01 10:00:00+00", "group", g1, "1", "2"]), JSON.stringify(["2026-12-01 10:00:00+00", "nobody", g1, "1"])]) assert.equal(findPlace(place), false, place);
+  for (const place of ["", "[]", "x", JSON.stringify(["now", "group", g1, "1"]), JSON.stringify(["2026-12-01 10:00:00+00", "group", g1, "1", "2"]), JSON.stringify(["2026-12-01 10:00:00+00", "nobody", g1, "1"]), ...["2026-99-99 10:00:00+00", "2026-02-30 10:00:00+00", "2026-12-01 25:00:00+00", "2026-12-01 10:00:00+99"].map(at => JSON.stringify([at, "group", g1, "1"]))]) assert.equal(findPlace(place), false, place);
+  for (const at of ["2026-12-01 10:00:00+00", "2026-12-01 10:00:00.123456+08", "2024-02-29 23:59:59-03:30"]) assert.equal(findPlace(JSON.stringify([at, "group", g1, "1"])), true, at);
   assert.equal((await find("review", { has: "a", after: "[]" })).statusCode, 400);
 });
 
@@ -236,8 +260,10 @@ test("a Session outside the reader's is not read, not listed and not counted, no
 });
 
 test("to everybody who is not named, or may not open a Session, nothing is at this address", async () => {
-  const none = async (who: string, payload: unknown) => { const { statusCode, body } = await ask(who, payload); return [statusCode, body.replace("/find", "")]; }, nowhere = async (who: string, payload: unknown) => { const { statusCode, body } = await ask(who, payload, "nothing"); return [statusCode, body.replace("/nothing", "")]; };
-  for (const who of ["leader", "nosession", "stranger"]) for (const payload of [{ has: "A-7730021" }, {}, "{ not json"]) { const got = await none(who, payload); assert.equal(got[0], payload === "{ not json" ? 400 : 404); assert.deepEqual(got, await nowhere(who, payload)); }
+  const post = async (who: string, project: string, path: string, payload: string, type = "application/json") => { const { statusCode, body, headers } = await app.inject({ method: "POST", url: `/api/projects/${project}/group-harness/${path}`, headers: { authorization: `Bearer ${token(who === "fromhub" ? "review" : who)}`, "content-type": type, ...who === "fromhub" ? { "x-hub": "1" } : {} }, payload }); return [statusCode, headers["content-type"], body.replace(`/${path}`, "")]; };
+  for (const who of ["leader", "nosession", "stranger", "fromhub"]) for (const [project, payload, type, status] of [[p, JSON.stringify({ has: "A-7730021" }), undefined, 404], [p, "{}", undefined, 404], [p, "{ not json", undefined, 400], [p, "<a/>", "application/xml", 404], [p, "{}", "application/json; charset=utf-8", 404], ["not-a-project", "{}", undefined, 404]] as const) {
+    const got = await post(who, project, "find", payload, type); assert.equal(got[0], status, `${who} ${payload}`); assert.deepEqual(got, await post(who, project, "nothing", payload, type));
+  }
   assert.equal((await app.inject({ url: `/api/projects/${p}/group-harness/find?has=a`, headers: { authorization: `Bearer ${token("review")}` } })).statusCode, 404, "it is not read, it is asked");
 });
 
@@ -249,6 +275,9 @@ test("passwords are covered and cannot be asked after; an order on record is sho
   // Whatever time is asked for: where it is called a password, or what it came after, is looked up all the same.
   const one = { since: ago(61), until: ago(59) }, other = { since: ago(99.5), until: ago(98.5) };
   assert.deepEqual([await texts("review", { has: "Abc12345!", ...one }), await texts("review", { has: "登不上", ...one }), await texts("review", { has: "Qwe59124!", ...other })], [[], [`${COVER} 登不上`], []]);
+  // Read days later, it is still covered by what was said right before it; so it is after what may or may not have got out.
+  const late = { since: ago(60 * 24 * 10), until: ago(60 * 24 * 4) };
+  assert.deepEqual([await texts("review", { has: "这个", ...late }), await texts("review", { has: "那个", ...late }), await texts("review", { has: "hjk7", ...late })], [[`${COVER} 这个`], [`${COVER} 那个`], []]);
   const covered = (await find("review", { has: "7730099" })).said;
   assert.deepEqual([covered.items, covered.notes], [[], notes]);
 });
@@ -270,12 +299,14 @@ test("what stands around a message: three before and two after, of both sides, b
 });
 
 test("each time is written down: who, when, for what, where and how much; not a word of what was found", async () => {
-  const count = async () => Number((await pool.query("SELECT count(*) FROM operation_journal WHERE command_type='group.find'")).rows[0].count), had = await count();
-  await find("review", { has: "已出卡", since: ago(60), until: ago(0) }); await ask("leader", { has: "已出卡" }); await find("review", { has: "" });
-  assert.equal(await count(), had + 1, "not of who may not, nor of a question it refused");
-  const row = (await pool.query("SELECT * FROM operation_journal WHERE command_type='group.find' ORDER BY created_at DESC LIMIT 1")).rows[0], { operationId, searched, ...result } = row.result;
-  assert.deepEqual([row.actor_id, row.project_id, operationId, searched.toSorted()], ["review", p, row.operation_id, [g1, g2].toSorted()]);
-  assert.deepEqual(result, { status: "applied", word: "已出卡", since: ago(60), until: ago(0), found: [{ groupId: g1, items: 1 }], more: false });
+  const lines = async () => (await pool.query("SELECT * FROM operation_journal WHERE command_type LIKE 'group.find%' ORDER BY created_at, command_type")).rows, had = (await lines()).length;
+  const { body } = await find("review", { has: "已出卡", since: ago(60), until: ago(0) }); await ask("leader", { has: "已出卡" }); await find("review", { has: "" });
+  const written = (await lines()).slice(had), [asked, told] = written;
+  assert.deepEqual(written.map(row => [row.command_type, row.actor_id, row.project_id, row.result.operationId === row.operation_id]), [["group.find", "review", p, true], ["group.find.told", "review", p, true]], "not of who may not, nor of a question it refused");
+  assert.deepEqual({ ...asked.result, searched: asked.result.searched.toSorted() }, { status: "applied", operationId: asked.operation_id, word: "已出卡", since: ago(60), until: ago(0), searched: [g1, g2].toSorted() });
+  assert.deepEqual(told.result, { status: "applied", operationId: told.operation_id, asked: asked.operation_id, found: [{ groupId: g1, items: 1 }], more: false });
+  assert.ok(!body.includes(asked.operation_id) && !body.includes(told.operation_id), "the number of a line is told to nobody");
+  await assert.rejects(pool.query("UPDATE operation_journal SET actor_id='somebody' WHERE operation_id=$1", [asked.operation_id]));
   writable = false;
   try { assert.equal((await ask("review", { has: "已出卡" })).statusCode, 503, "a service that may not write does not answer"); } finally { writable = true; }
 });

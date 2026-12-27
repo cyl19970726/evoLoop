@@ -81,15 +81,13 @@ export function nearSpans(text: string, before: Reach = [0, 0], after = 0): Span
     return spans.map(([from, to]): Span => [line.from + from, line.from + to]);
   });
 }
-/**
- * How far into the next message reaches what this one speaks of at its end. `chat`: messages of a group, where many talk of many things and an address is in
- * every other one: after it only what stands alone on its line is likely its password.
- */
-export function reachOn(text: string, chat = false): Reach {
+/** How far into the next message reaches what this one speaks of at its end. */
+export function reachOn(text: string): Reach {
   const lines = linesOf(text.slice(-2 * EDGE * LONG)).slice(-EDGE);
-  const address = !!lines.at(-1)?.address;
-  return [lines.some(line => line.tells) ? NEAR : address && !chat ? 1 : 0, lines.some(line => line.names) || address && chat ? NEAR : 0];
+  return [lines.some(line => line.tells) ? NEAR : lines.at(-1)?.address ? 1 : 0, lines.some(line => line.names) ? NEAR : 0];
 }
+/** The same from messages of a group of people around one. All of that one is near: people write short, and often somebody else's message stands between. */
+export const reachIn = (texts: readonly string[]): Reach => [texts.some(text => SPOKEN.test(unescaped(text))) ? Infinity : 0, texts.some(text => ADDRESS.test(text) || NAMED.test(text)) ? Infinity : 0];
 /** What a command speaks of anywhere in it, for what it gave back: which of its lines gave the first one is not known. */
 export const reachOver = (text: string): Reach => [SPOKEN.test(unescaped(text)) ? NEAR : 0, 0];
 /** How many of the last lines of the message ahead are near what this one speaks of at its start. */

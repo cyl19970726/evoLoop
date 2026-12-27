@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { COVER, IMAGE, mask as alone } from "../src/index.ts";
-import { UNSHOWN, coverTogether, knownIn, maskAfter, maskAmong, maskPart, maskValue, strongIn, toldIn, type Known, type Masked } from "../src/mask.ts";
+import { UNSHOWN, coverTogether, knownIn, maskAfter, maskAmong, maskPart, maskValue, askAfter, toldIn, type Known, type Masked } from "../src/mask.ts";
 import { partsOf } from "../src/rows.ts";
 import { alphabets, leaked, random } from "./records.ts";
 
@@ -313,10 +313,28 @@ test("the number of an order on record stays beside an address or a password, an
   assert.equal(maskAmong(plain, {}, none), plain);
 });
 
-test("a message is covered by what was said right before and right after it, and by where a word of it is told as a password", () => {
-  const among = (text: string, before: string[] = [], after: string[] = [], told: string[] = [], kept: string[] = []) => maskAmong(text, { before, after }, new Set(kept), toldIn(told));
-  assert.deepEqual([among("Abc12345!"), among("Abc12345!", ["密码发我"]), among("Abc12345!", ["密码发我", "好", "稍等"]), among("Abc12345!", ["密码发我", "一", "二", "三", "四", "五"]), among("Abc12345!", [], ["这是密码"]), among("Abc12345!", ["someone@example.com"])], ["Abc12345!", COVER, COVER, "Abc12345!", COVER, COVER]);
-  assert.deepEqual([among("7730021 到了吗", ["someone@example.com"]), among("7730021 到了吗", ["密码发我"]), among("7730021 到了吗", ["密码发我"], [], [], ["7730021"]), among("7730021", ["someone@example.com"], [], [], ["7730021"])], ["7730021 到了吗", `${COVER} 到了吗`, "7730021 到了吗", "7730021"]);
-  assert.deepEqual([among("登不上 Abc12345! 啊", [], [], ["密码：Abc12345!"]), among("登不上 Abc12345! 啊", [], [], ["单号 Abc12345! 退了"])], [`登不上 ${COVER} 啊`, "登不上 Abc12345! 啊"]);
-  assert.deepEqual([strongIn("登不上 (Abc12345!) 和 x-Kbz48213-y，单号 7730021 见 https://example.com/order，Abc12345!"), strongIn("都是平常话 hello world 2026-12-01"), strongIn("用 a!B2c#4d 登")], [["Abc12345", "Kbz48213"], [], ["a!B2c#4d"]]);
+test("a message among others is covered by what is said around it, wherever in it and however far apart the lines are", () => {
+  const among = (text: string, before: string[] = [], after: string[] = [], kept: string[] = []) => maskAmong(text, { before, after }, new Set(kept)), weak = "hjk70526", six = "一\n二\n三\n四\n五\n六";
+  assert.equal(among(weak), weak, "nothing tells that it is one");
+  for (const [before, after] of [[["密码发我"], []], [["密码发我", "好", "稍等"], []], [["密码发我", six], []], [[], ["这是密码"]], [[], ["好", "上面是密码"]], [["someone@example.com"], []], [["someone@example.com", "收到"], []], [[], ["someone@example.com"]], [["账号发一下"], []]])
+    assert.deepEqual([among(weak, before, after), among(`好\n稍等\n${weak}`, before, after)], [COVER, `好\n稍等\n${COVER}`], JSON.stringify([before, after]));
+  assert.deepEqual([among("7730021 到了吗", ["someone@example.com"]), among("7730021 到了吗", ["密码发我"]), among("7730021 到了吗", ["密码发我"], [], ["7730021"]), among("7730021", ["someone@example.com"], [], ["7730021"])],
+    ["7730021 到了吗", `${COVER} 到了吗`, "7730021 到了吗", "7730021"], "in a sentence after an address it is likelier something else");
+});
+
+test("what looks like a password by itself is covered in a group whoever says it and with nothing around it; the names of models and plans are not", () => {
+  for (const word of ["Abc12345!", "Lqs73025!", "Wmr70526", "Qwe59124!", "aB3$kk"]) for (const text of [word, `${word} 还是登不上`, `登不上 (${word})，多谢`, `我用的${word}`]) assert.equal(maskAmong(text, {}), text.replace(word, COVER), text);
+  for (const text of ["Pro20x 开好了", "Plus5x 换 Max20x", "GPT-5.6-Sol 和 Claude4.5 都能用", "iPhone15Pro 上的 iOS18.2", "见 https://example.com/a/order12", "2026-12-01 10:30 到", "单号 A-7730021", "someone@example.com 退了"]) assert.equal(maskAmong(text, {}), text, text);
+  assert.equal(maskAmong("单号 Kbz48213x 到了", {}, new Set(["Kbz48213x"])), "单号 Kbz48213x 到了", "on record as an order");
+  assert.equal(maskAmong("密码：Tiger22，还有 Tiger22 登不上", {}), `密码：${COVER}，还有 ${COVER} 登不上`);
+});
+
+test("a word told as a password in one place is known again in another, however it was put", () => {
+  const again = (word: string, ...told: string[]) => maskAmong(`登不上 ${word} 啊`, {}, undefined, toldIn(told));
+  for (const told of ["密码：hjk70526", "密码是：hjk70526", "密码改成：hjk70526", "密码为：hjk70526。", "密码（新）：hjk70526", "password is: hjk70526", "密码：hjk70526.", "账号 someone@example.com 密码 hjk70526"]) assert.equal(again("hjk70526", told), `登不上 ${COVER} 啊`, told);
+  for (const told of ["单号 hjk70526 退了", "密码改好了", "密码：7730021"]) assert.equal(again("hjk70526", told), "登不上 hjk70526 啊", told);
+  assert.equal(maskAmong("登不上 hjk70526 啊", {}, new Set(["hjk70526"]), toldIn(["密码：hjk70526"])), "登不上 hjk70526 啊", "on record as an order");
+  assert.equal(again("7730021", "密码：7730021"), "登不上 7730021 啊", "of numbers alone it is not known");
+  for (const word of ["Pro20x", "someone@example.com", "wechat"]) assert.equal(again(word, `密码：${word}`), `登不上 ${word} 啊`, word);
+  assert.deepEqual([askAfter("登不上 (hjk70526) 和 x-kbz48213-y，单号 7730021 见 https://example.com/order，Abc12345!，hjk70526"), askAfter("都是平常话 hello world 2026-12-01 Pro20x"), askAfter("用 a!b#cd 登")], [["hjk70526", "kbz48213"], [], ["a!b#cd"]]);
 });

@@ -390,6 +390,12 @@ export function improvementSenderProblems(loaded: Pick<Awaited<ReturnType<typeof
   const wrong = orWithout(() => loaded.improvementTasks, []).flatMap(({ projectId, senderActorId }, at) => senderActorId && !mayWrite(people, projectId, senderActorId) ? [at] : []);
   return wrong.length ? [{ section: "improvementTasks", state: "partly", detail: wrong.map(at => `${at}.senderActorId: not in the identity file for this project with task and session`).join("; ") }] : [];
 }
+/** Somebody named for 按词找 whom nobody can be, or who may not open a Session: to whoever comes as that name nothing is there, and the answer does not say why. */
+export function findReaderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "groupHarness">, people: readonly Principal[]): SectionProblem[] {
+  const wrong = (loaded.groupHarness ?? []).flatMap(({ projectId, findReaderActorIds }, at) => findReaderActorIds.flatMap((actorId, n) =>
+    people.some(person => person.actorId === actorId && hasPermission(person, projectId, "session")) ? [] : [`${at}.findReaderActorIds.${n}`]));
+  return wrong.length ? [{ section: "groupHarness", state: "partly", detail: wrong.map(place => `${place}: not in the identity file for this project with session`).join("; ") }] : [];
+}
 /** What the gate before an 改进任务 asks; null: the project has not turned it on. */
 export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">, projectId: string, people: readonly Principal[]): ImprovementSettings | null {
   const entry = loaded.improvementTasks.find(item => item.projectId === projectId);

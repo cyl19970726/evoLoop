@@ -246,23 +246,28 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
     return { items: await new PgGroupOutbound(pool, p.projectId).list(q) };
   });
 
-  // 按词找, for whom the private configuration names. A POST: each time is written down, and the word stays out of the address.
-  app.post("/api/projects/:projectId/group-harness/find", { preValidation: async (request, reply) => {
-    // Asked before anything is said about the question: to everybody else nothing is at this address. An account of the Hub may carry the same name and is another.
-    const { projectId } = project(request.params), who = request.principal;
-    if (!who || who.origin === "hub" || !hasPermission(who, projectId, "session") || !(await find.settings(projectId))?.readers.includes(who.actorId)) { reply.callNotFound(); return reply; }
-  } }, async (request, reply) => {
+  /** An account of the Hub may carry the same name and is another. */
+  const mayFind = async ({ params, principal: who }: { params: unknown; principal: Principal | null }): Promise<boolean> => {
+    const projectId = z.object({ projectId: uuid }).safeParse(params).data?.projectId;
+    return !!projectId && !!who && who.origin !== "hub" && hasPermission(who, projectId, "session") && !!(await find.settings(projectId))?.readers.includes(who.actorId);
+  };
+  // 按词找, for whom the private configuration names. A POST: each time is written down first, and the word stays out of the address.
+  app.post("/api/projects/:projectId/group-harness/find", {
+    // To everybody else nothing is at this address, whatever they send there: an unknown address does not mind of what kind a body is, and minds one that cannot be read.
+    onRequest: async (request, reply) => { const kind = request.headers["content-type"]; if (kind && !app.hasContentTypeParser(kind.split(";")[0]!.trim().toLowerCase()) && !await mayFind(request)) { reply.callNotFound(); return reply; } },
+    preValidation: async (request, reply) => { if (!await mayFind(request)) { reply.callNotFound(); return reply; } },
+  }, async (request, reply) => {
     const { projectId } = project(request.params), who = await groupHarnessReader(service, request.principal, projectId), settings = await find.settings(projectId);
     if (!settings) { reply.callNotFound(); return reply; }
     const q = z.strictObject({ has: z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/), groupId: uuid.optional(), since: z.iso.datetime({ offset: true }).optional(), until: z.iso.datetime({ offset: true }).optional(),
       after: z.string().max(600).refine(findPlace, "写上一次回答里给的 next").optional(), limit: z.number().int().min(1).max(50).default(20) }).parse(request.body);
-    const at = clock.now(), window = ledgerWindow(at, q.since, q.until, FIND_DAYS);
+    const window = ledgerWindow(clock.now(), q.since, q.until, FIND_DAYS);
     if (!window) throw new DomainError("INVALID_INPUT", `开始要早于结束，一次最多找 ${FIND_DAYS} 天。`);
     const mayRead = async (ids: string[]) => {
       const mine = ids.filter(id => mayAccessSession(who, projectId, id)), others = new Set(mine.length ? await find.ownSessionsOfOthers(projectId, mine, who.actorId) : []);
       return new Set(mine.filter(id => !others.has(id)));
     };
-    return { has: q.has, ...window, ...await findWords(new PgGroupFind(pool, projectId), mayRead, settings, { actorId: who.actorId, at, word: q.has, groupId: q.groupId, ...window, after: q.after, limit: q.limit }) };
+    return { has: q.has, ...window, ...await findWords(new PgGroupFind(pool, projectId), mayRead, settings, { actorId: who.actorId, now: () => clock.now(), word: q.has, groupId: q.groupId, ...window, after: q.after, limit: q.limit }) };
   });
 
   // The per-turn ledger (§5.6): per group and local day, or per Turn. The review and the daily report read this instead of the chat.
