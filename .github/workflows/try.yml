@@ -1,0 +1,36 @@
+name: Try
+run-name: ${{ github.ref_name }}
+on:
+  push:
+    branches: ["try/**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/test-postgres
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" --no-save --no-audit --no-fund playwright-core@1.65.0
+          printf 'export EVOLOOP_BROWSER_TEST_REQUIRED=1 EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE=%s/playwright/node_modules/playwright-core/index.js EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH=/usr/bin/google-chrome\n' "$RUNNER_TEMP" > .try/browser.env
+          mkdir -p out
+      - run: bash -eo pipefail .try/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out
+          path: out
+          if-no-files-found: ignore
+          retention-days: 3
