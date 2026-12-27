@@ -103,6 +103,10 @@ test("a board taken away after a save of it that failed stays away, and one way 
     await page.flush(); if (list === "wrong") await mends(); await till(() => !page.S.saving, "it is settled"); await pause(300); await assert.rejects(text(N), { code: "ENOENT" }, said); assert.equal(page.S.files.has(N), false, said); assert.equal(page.says().some(failed), false, said);
     page.undo(); assert.equal(await page.flush(), true); assert.deepEqual([await text(N), page.S.files.get(N).text], [more, more], said); page.close();
   }
+  // The next time it arrives, and gives way there: that is said, and not that it was not saved.
+  { const { page, at, text, texts, writes } = await begun(t), mine = its.replace("领走", "带走"), again = its.replace("领走", "拿走"); await writeFile(at(N), its); await till(() => page.S.files.get(N).text === its, "the page has it");
+    page.sending = async () => { throw new Error("gone"); }; writes(mine); assert.equal(await page.flush(), false); await writeFile(at(N), again); await page.refresh(); page.sending = null; await page.flush(); await till(() => !page.S.saving, "it is settled");
+    assert.deepEqual([await text(N), page.S.files.get(N).text, (await texts()).includes(mine)], [again, again, true]); assert.ok(page.says().includes("用我的"), page.says().join()); assert.equal(page.says().some(failed), false, page.says().join()); page.close(); }
   // It had arrived, and the news says so before it is sent again: also while a place goes on waiting for the list.
   for (const list of ["good", "wrong"]) {
     const { page, text, breaks, writes } = await begun(t, { deaf: true }); page.held = { then: (_, no) => { page.held = null; no(new Error("lost")); } };

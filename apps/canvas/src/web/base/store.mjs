@@ -268,7 +268,8 @@ async function once() {
       if (typeof real === "string") { file.text = had === text ? real : both ? had : merge(/** @type {string} */ (text), had, real) ?? had; if (file.text !== had) { const texts = new Map([[path, had]]), lost = follow(texts); emit("texts", { files: [path], drawn: false, was: texts }); if (lost) emit("select"); } }
     }
     if (keys.length && !clash.has("canvas.json")) { S.indexHash = said.indexHash; S.indexBase = index; } else for (const key of keys) dirtyIndex.add(key);
-    if (said.ok) { tries = 0; clearToast("save"); } else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
+    clearToast("save");
+    if (said.ok) tries = 0; else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
   } catch (error) {
     // It may have been written all the same: what the folder has is not known, and till it is, what was written here gives way to nothing.
     for (const path of paths) { dirtyFiles.add(path); if (S.files.has(path)) held.set(path, { hash: "", ready: true }); }
