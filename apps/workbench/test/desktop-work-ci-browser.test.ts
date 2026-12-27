@@ -168,8 +168,9 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
       return read({ ...map, tasks: entry === null ? [] : [first, { ...map.tasks[0]!, id: other, title: "先修接口" }] });
     };
     const made = scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]])] }));
-    made.resources["resource:goalMap"] = mapped({});
-    made.resources[assigned] = read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } });
+    const resources: Record<string, unknown> = made.resources;
+    resources["resource:goalMap"] = mapped({});
+    resources[assigned] = read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } });
     const { page } = await open(t, dist, made);
     const panel = await toTab(page, "任务");
     const says = async (words: string) => {
@@ -203,8 +204,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
 
   await t.test("看改动 opens what this branch has and says how much of it is not committed; the other ways in are as before", async t => {
     const made = scene(session({ work: work("to_merge"), changes: { files: 2 } }), task({ deliveries: [delivery(1)] }));
-    const branch = made.sceneReads["changes:branch"];
-    made.sceneReads["changes:uncommitted"] = { ...branch, range: "uncommitted", files: [{ ...branch.files[0]!, path: "notes.txt" }] };
+    const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
+    reads["changes:uncommitted"] = { ...branch, range: "uncommitted", files: [{ ...branch.files[0]!, path: "notes.txt" }] };
     const { page } = await open(t, dist, made);
     const panel = await toTab(page, "任务");
     const changes = page.getByRole("region", { name: "改动" }), note = changes.getByText("个还没提交");
@@ -223,7 +224,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await note.waitFor({ state: "detached", timeout: 5_000 });
 
     // The branch not read: how many of it are not committed is not said either.
-    made.sceneReads["changes:branch"] = { ...branch, files: [], unavailable: "这一段读不了" };
+    reads["changes:branch"] = { ...branch, files: [], unavailable: "这一段读不了" };
     const again = (await open(t, dist, made)).page;
     await (await toTab(again, "任务")).getByRole("button", { name: "看改动" }).click();
     await again.getByText("这一段读不了").waitFor({ timeout: 5_000 });

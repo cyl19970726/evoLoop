@@ -108,7 +108,7 @@ function Side(props: Props) {
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
-          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { setPort(next); to("preview"); }, toChanges: () => to("changes"), open: url => io.openExternal(url) })
+          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { setPort(next); to("preview"); }, toChanges: () => { setPicked("branch"); to("changes"); }, open: url => io.openExternal(url) })
             : <Pr sessionId={props.sessionId} own={props.own} />)}
         </>}
       </div>

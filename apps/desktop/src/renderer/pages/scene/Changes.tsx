@@ -58,6 +58,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const data = saying ? pick.on : fresh.data;
   // The span of what is on screen: it may have moved on by itself under a pick.
   const showing = saying ? pick.of : range;
+  // All of the branch holds what is not committed too: how much of it that is, where the service has a count of it.
+  const loose = showing === "branch" && data && !data.unavailable ? props.own?.changes?.files : 0;
   // The same work tree read again is nothing new; another span of it is, as after a commit.
   const newer = saying && !!fresh.data && (range !== pick.of || (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree));
 
@@ -158,6 +160,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        {!!loose && <span className="flex-none text-small">其中 {loose} 个还没提交</span>}
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         <span className="ml-auto min-w-0 truncate font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
       </div>

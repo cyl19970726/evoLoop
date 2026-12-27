@@ -10,9 +10,9 @@ import { shortDay } from "../../../shared/day";
 import { stepNames, workShown, type StepMark, type StepTone } from "../../../shared/work";
 import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { Asks, useTaskAsks } from "../task/Asks";
-import { deliveryOf, type Facts } from "../task/model";
+import { conversationSessionOf, deliveryOf, standingOf, type Facts } from "../task/model";
 import type { Mark } from "../task/results";
-import { knownName } from "../task/side";
+import { askedInChat, knownName, whoseTurn } from "../task/side";
 import { triedOf } from "./tried";
 
 const tones: Record<StepTone, { text: string; dot: string }> = {
@@ -52,8 +52,20 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const members = useResource("team").data?.members ?? [];
   const name = (id: string) => knownName(id, space.actorId, members);
   const tester = detail?.proposal?.consumer ?? null, who = tester ? name(tester) : null;
-  const view = workShown(work, who, detail ? detail.deliveries?.length ?? 0 : null, own.activity);
   const asks = useTaskAsks(work.taskId ?? "");
+  // Once tried it waits for somebody. Who is asked for as the Task's own page asks, so that the two cannot name different people.
+  const map = useResource("goalMap").data, decisions = useResource("decisions").data;
+  const assignment = useResourceIf("taskAssignment", work.taskId).data?.assignment;
+  const next = () => {
+    if (work.step !== "to_merge" || !detail) return null;
+    const sessionId = conversationSessionOf(assignment, detail.task.state);
+    const seats = sessionId ? members.find(each => each.sessionId === sessionId)?.sessionIds ?? [sessionId] : null;
+    const turn = whoseTurn(detail, space.actorId, standingOf(map, detail), id => map?.tasks.find(item => item.id === id)?.title,
+      asks.state === "asked" ? "card" : seats && askedInChat(decisions, seats, detail.task.id, new Date(asks.now)) ? "chat" : null);
+    // Waiting for another Task is not waiting for a person.
+    return turn && !turn.taskId ? turn.who : null;
+  };
+  const view = workShown(work, who, detail ? detail.deliveries?.length ?? 0 : null, own.activity, next());
 
   const when = (at: string) => shortDay(at, zone);
   const newest = <T,>(items: readonly T[] | undefined, at: (item: T) => string) => items?.reduce<T | undefined>((best, item) => !best || at(item) >= at(best) ? item : best, undefined);
