@@ -3,11 +3,12 @@ import type { ReactNode } from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { OpenWork } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
+import { useResources } from "../../data/hooks";
 import { maybeStuck, stateNow } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
 import type { GoalMap } from "../../../shared/goal-map";
 import { colourOf, placeOf } from "../goals/look";
-import { newest, standingOf } from "../task/model";
+import { standingOf } from "../task/model";
 import { named } from "../task/side";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
@@ -35,16 +36,13 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
 };
 
 /**
- * Whether what a Task waits for is surely not its maker. 「等别人」 covers their own too: a Run nobody heard the end of, a basis to look over,
- * something to be marked first. So it takes another Task waited for, or what was handed in on this wording and passed, for somebody else to try.
+ * Whether what a Task waits for is surely not its maker. 「等别人」 covers their own too (a Run nobody heard the end of, a basis to look over, an answer
+ * to take up), and the goal map then names the maker's role, or the maker. So: another Task is waited for, or a name that is neither of the two.
  */
-function outOfHands(standing: GoalMap["tasks"][number], detail: TaskDetail | undefined): boolean {
+function outOfHands(standing: GoalMap["tasks"][number], maker: string | undefined, role: string | undefined): boolean {
   if (standing.place === "waiting_you" || standing.place === "handed_over") return true;
   if (standing.place !== "waiting_other") return false;
-  if (standing.waitingTaskId) return true;
-  const handed = newest(detail?.deliveries), consumer = detail?.proposal?.consumer;
-  return !standing.working && handed?.taskRevisionId === detail?.revision.id && handed?.technicalResult === "passed" &&
-    !!consumer && consumer !== detail?.task.owner && (detail?.proposal?.acceptancePrecondition ?? "none") === "none";
+  return !!standing.waitingTaskId || !!standing.waitingOn && !!role && standing.waitingOn !== role && standing.waitingOn !== maker;
 }
 
 export function Doing({ tasks, details, map, others, stuck: circling, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
@@ -52,6 +50,8 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
+  // A role's title is what the goal map writes for a Task that waits for that role: read for the roles that stand still.
+  const roles = useResources("role", [...new Set(tasks.flatMap(task => task.owner && stoppedRole(task.owner) ? [task.owner] : []))]);
   return (
     <ul className={box}>
       {tasks.map(task => {
@@ -67,10 +67,11 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
         // Sent back, or left with nobody making it: it is said of the Task as 目标与任务 and its own page say it. That who does it stands, or goes in circles, is said of them.
         const left = standing && (standing.place === "rework" || standing.again || standing.back) ? standing : null;
         // Out of its maker's hands for certain, it is not held up by them: that they stand still is not said of it, and who it waits for is, as 目标与任务 has it.
-        const elsewhere = standing && !left && outOfHands(standing, detail) ? standing : null;
+        const still = stoppedRole(task.owner);
+        const elsewhere = still && standing && !left && outOfHands(standing, member?.name, roles.get(task.owner!)?.data?.proposal.title) ? standing : null;
         const awaited = elsewhere?.place === "waiting_other" ? named(elsewhere)!.waitingOn : null;
         // Nobody makes what stands still: its dot is not the blue of what is under way.
-        const status = stoppedRole(task.owner) && !elsewhere ? left ? { words: placeOf(left), dot: left.place === "doing" && !left.again ? "bg-destructive" : placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
+        const status = still && !elsewhere ? left ? { words: placeOf(left), dot: left.place === "doing" && !left.again ? "bg-destructive" : placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
           : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
           : awaited ? { words: `等${awaited}`, dot: placeDot("waiting_other") }
           : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) }
