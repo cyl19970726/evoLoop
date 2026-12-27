@@ -149,7 +149,7 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
 
   // After a restart the bytes are the service's: where they cannot be had, an empty square would say nothing of what hangs there.
   await t.test("a picture that cannot be drawn says its file name, on the square and under the pointer", async t => {
-    const kept = JSON.stringify([hanging(1, "发票.png"), hanging(2, "对账单截图.png")]);
+    const kept = JSON.stringify([hanging(1, "发票.png"), hanging(2, "对账单截图.png")].map(item => ({ ...item, uploadedAt: new Date().toISOString() })));
     const { page } = await open(t, dist, scene({ drafts: { [`media:${box}`]: kept }, media: { [uuid(701)]: png } }));
     await tray(page).getByRole("img", { name: "发票.png" }).waitFor({ timeout: 5_000 });
     const nameless = tray(page).locator("li").nth(1);
