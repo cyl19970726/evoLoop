@@ -232,7 +232,9 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
 
 let building: Promise<string> | null = null;
 
-after(async () => { if (building) await rm(await building, { recursive: true, force: true }); });
+// A build that failed is told by the tests that asked for it. Thrown again here it would skip the `after` hooks that
+// follow, a file's own browser would stay open, and the run would never end.
+after(async () => { await building?.then(dist => rm(dist, { recursive: true, force: true }), () => {}); });
 
 /** The pages, built once for every group of a file. */
 export function pages(): Promise<string> {
