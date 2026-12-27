@@ -85,8 +85,8 @@ test("somebody named for 按词找, and two groups of which nobody can tell who 
   assert.match(serviceLog(), /groupHarness: 0\.findReaderActorIds\.0: shut out, as it may speak for several groups: it signs for 0, and for 2 nobody can tell who signs/);
   await databaseAway(0, async () => {
     // It may not write then, which is another matter and its status says so.
-    const began = Date.now(), { configuration } = await (await fetch(`${origin}/health`)).json() as { configuration: unknown };
-    assert.deepEqual(configuration, partly); assert.ok(Date.now() - began < 2000, "it does not wait for the database");
+    const began = Date.now(), { configuration, loops } = await (await fetch(`${origin}/health`)).json() as { configuration: unknown; loops: Record<string, { lastRunAt: string | null }> };
+    assert.deepEqual(configuration, partly); assert.ok(loops.groupSigners?.lastRunAt, "when it was asked last is told"); assert.ok(Date.now() - began < 2000, "it does not wait for the database");
   });
   assert.doesNotMatch(serviceLog().slice(serviceLog().lastIndexOf("shut out")), /every section is right again/);
 });

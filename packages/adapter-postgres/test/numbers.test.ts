@@ -438,6 +438,8 @@ test("the first word in a group: what they said, what its assistant sent through
   assert.deepEqual(await never(at(15, 411), at(15, 500)), [], "it was looked at, and could not be read");
   assert.deepEqual(await looked("first-10", "example\\.py say", 1), [9, 4, undefined], "it knows the command, which did not send");
   assert.deepEqual(await looked("first-11", "example\\.py say"), [9, 3, undefined]);
+  await pool.query("UPDATE group_turn_observation SET bypass_sends=NULL,bypass_sent_at=NULL WHERE group_id=$1", [groups[1]]);
+  assert.deepEqual(await never(at(15, 300), at(15, 403)), [], "from before that was counted: nobody knows");
 });
 
 test("real use that went badly, by when it was used; before there was such a record, none is no answer", async () => {

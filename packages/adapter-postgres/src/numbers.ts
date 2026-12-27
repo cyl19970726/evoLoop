@@ -135,7 +135,7 @@ export class NumbersReads {
   /** The groups whose assistant was looked at in Turns of the window that could be read, and in none of them sent past the gate, or tried to: as far as the configuration knows such a command. */
   async groupsNeverPastGate({ from, to }: NumbersWindow): Promise<string[]> {
     return (await this.rows(`SELECT group_id FROM group_turn_observation WHERE project_id=$1 AND turn_settled_at>=$2 AND turn_started_at<$3 AND read_state='read'
-      GROUP BY group_id HAVING COALESCE(max(bypass_sends),0)=0`, from, to)).map(x => x.group_id);
+      GROUP BY group_id HAVING max(bypass_sends)=0`, from, to)).map(x => x.group_id);
   }
 
   async platformTurns(window: NumbersWindow, code: string): Promise<PlatformTurns> {
