@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MessageGroup, MessageGroupHealth } from "@evoloop/contracts/message-groups";
-import { byAttention, countGroups, filterGroups, readGroup, rosterSentence } from "../src/features/groups/groupModel.ts";
+import { byAttention, countGroups, filterGroups, handBackState, readGroup, rosterSentence } from "../src/features/groups/groupModel.ts";
 
 const now = Date.parse("2026-11-10T03:00:00.000Z");
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -15,7 +15,7 @@ const group = (over: Partial<MessageGroup> = {}): MessageGroup => {
   n += 1;
   return { projectId: "p", id: `g${n}`, provider: "wechat", connectionId: "wx", conversationId: `c${n}@chatroom`, label: `客户群 0${n}`, conversationKind: "group",
     audience: "customer", ownerActorId: reader, sessionId: `s${n}`, wake: "doorbell", reporterActorId: "doorbell", replyLimitMinutes: 10, connectionLabel: null,
-    state: "active", trialUntil: null, stateNote: null, changedBy: "leader", health: health(), healthReportedAt: ago(1), healthReportedBy: "doorbell",
+    state: "active", heldFrom: null, trialUntil: null, stateNote: null, changedBy: "leader", health: health(), healthReportedAt: ago(1), healthReportedBy: "doorbell",
     registeredBy: "leader", version: 1, createdAt: ago(600), updatedAt: ago(600), ...over };
 };
 
@@ -37,7 +37,7 @@ test("the word follows what a person set first, then the health the reporter sen
 
 test("flagged groups come first and the roster sentence names them", () => {
   const readings = [
-    group({ label: "JUN 群", audience: "agency" }),
+    group({ label: "1 号群", audience: "agency" }),
     group({ label: "客户群 04", health: health({ unanswered: 1, unansweredSince: ago(26) }) }),
     group({ label: "代理机构群 11", audience: "agency", state: "human", changedBy: reader }),
     group({ label: "代理机构群 17", audience: "agency", health: health({ problem: "微信发送端暂停了" }) }),
@@ -54,4 +54,11 @@ test("flagged groups come first and the roster sentence names them", () => {
   assert.equal(rosterSentence(countGroups([]), reader).startsWith("群名册里还没有群"), true);
   const filtered = filterGroups(readings, { channel: "all", audience: "agency", state: "flagged", query: "" }, () => null);
   assert.deepEqual(filtered.map(reading => reading.group.label).sort(), ["代理机构群 11", "代理机构群 17"]);
+});
+
+test("handing back returns the group to where it was taken from, and to trial when that is not on record, whatever its dates say", () => {
+  assert.equal(handBackState(group({ state: "human", heldFrom: "active" })), "active");
+  assert.equal(handBackState(group({ state: "paused", heldFrom: "trial" })), "trial");
+  assert.equal(handBackState(group({ state: "human", heldFrom: null })), "trial", "a group added without a trial date");
+  assert.equal(handBackState(group({ state: "human", heldFrom: null, trialUntil: "2026-01-01" })), "trial", "a trial date that has passed");
 });

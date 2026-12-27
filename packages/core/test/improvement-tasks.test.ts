@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contentWithAcceptance } from "../src/live-use.js";
 import { assertAfterCloseLine } from "../src/required-lines.js";
-import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
+import { agreedText, agreedTo, improvementGaps, improvementInShort, meets, placeOf, plainHeadings, readImprovement, sameChange, seatKind, whoAgrees, withNames, type Seat } from "../src/improvement-tasks.js";
 
 const body = (more: Record<string, string | null> = {}) => Object.entries({
   出自哪件真事: "上周三夜班的一次交接。", 什么毛病: "同一个问题被问了两遍。",
@@ -51,7 +51,7 @@ test("only the author's own headings are read: not an example in a code block, n
   assert.equal(readImprovement(`${example}\n${body()}`).installBy, "2027-02-03");
   const withTable = contentWithAcceptance(body(), [{ how: "打开", expect: "看到" }], "没人看");
   assert.deepEqual(improvementGaps(readImprovement(withTable), plan), []);
-  assert.equal(agreedText(withTable), agreedText(body()));
+  assert.notEqual(agreedText(withTable), agreedText(body()), "but what is accepted is part of what was agreed to");
 });
 
 test("marks, colons and separators people really type are read the same", () => {
@@ -63,6 +63,37 @@ test("marks, colons and separators people really type are read the same", () => 
 test("the numbers before may say how they are counted: that line is neither a gap nor asked for", () => {
   assert.deepEqual(gaps({ 以前的数: "一周里重复问了 7 次\n数法：重复提问，只算夜班" }), []);
   assert.deepEqual(gaps({ 以前的数: "数法：重复提问，只算夜班\n\n一周里重复问了 7 次" }), []);
+});
+
+test("in short: the first sentence of what is wrong, and the one line that says what it becomes", () => {
+  const short = (fault: string, rest: string) => improvementInShort(body({ 什么毛病: fault, ...what("规矩", "night-a", "没有", rest) }));
+  assert.deepEqual(short("交接只写做到哪。客人被问了两遍。", "\n原来：只写做到哪。\n- **改成**：先写问过什么。\n"), { fault: "交接只写做到哪。", change: "先写问过什么" });
+  assert.deepEqual(short("- **交接只写做到哪**\n- 还有别的", ""), { fault: "交接只写做到哪", change: null });
+  assert.deepEqual(short("```\n报错\n```\n\n一开就报错！要重开。", "改成：甲\n改成：乙"), { fault: "一开就报错！", change: null }, "two of them are not one, and what the machine said is not a sentence");
+  assert.deepEqual(improvementInShort(""), { fault: null, change: null });
+});
+
+test("the same change is the same words about what changes and for whom: for more people it is another one", () => {
+  const change = (who: string, to = "先写问过什么。") => body(what("规矩", who, "没有", `\n改成：${to}`));
+  assert.ok(sameChange(change("night-a"), change("night-a").replace("2027-02-03", "2027-03-03"))); assert.ok(sameChange(change("night-a"), change("night-a").replaceAll("\n", "\r\n")));
+  assert.ok(!sameChange(change("night-a"), change("所有人"))); assert.ok(!sameChange(change("night-a"), change("night-a", "只写问过什么。")));
+  const under = (how: string) => `${change("night-a", "照下面的新写法。")}\n## 新写法\n\n${how}\n`;
+  assert.ok(sameChange(under("先写问过什么"), under("先写问过什么"))); assert.ok(!sameChange(under("先写问过什么"), under("只写做到哪")), "what it becomes may stand further down: every word counts");
+  assert.ok(!sameChange(body(what("规矩")), body(what("规矩"))), "where no line says what it becomes, nothing is said about it");
+});
+
+test("headings are shown without their marks, and an example in a code block stays as it is", () =>
+  assert.equal(plainHeadings("## 什么毛病：\r\n字\n### **一** ##\n```\n# 留着\n```\n#不是"), "【什么毛病】\n字\n【一】\n```\n# 留着\n```\n#不是"));
+
+test("who it is for and who raised it are shown by the name a person knows, where that name is all the line says", () => {
+  const names = new Map([["night", "夜班助理"], ["day-2", "日班助理"]]);
+  const text = (who: string, by: string) => `## 什么毛病\n\nnight 没写\n\n谁：night\n\n## 改哪一样\n\n- **改到谁**：${who}\n改成：night 先写\n\n\`\`\`\n改到谁：night\n\`\`\`\n\n## 谁提的\n\n谁：${by}\n原话在哪：night`;
+  const team = ["night", "day-2", "retro"], shows = (who: string, by: string) => withNames(text(who, by), names, team);
+  assert.equal(shows("night", "day-2 "), text("夜班助理", "日班助理"), "those two lines and no other");
+  assert.equal(shows("night。", "night"), text("夜班助理", "夜班助理"));
+  for (const [who, by] of [["night、day-2", "night（值夜的）"], ["所有人", "nights"], ["所有人、nights", "retro"], ["retro", "统筹"], ["", "所有人"], ["待定", "retro"]] as const) assert.equal(shows(who, by), text(who, by), "nothing is guessed at");
+  // Who agrees to it has to see which name is wrong, by the same reading that keeps it from being given out.
+  for (const [who, reads] of [["nights", "nights（团队里没有）"], ["night、nights， day-3。", "night、nights（团队里没有）， day-3（团队里没有）"], ["夜班的 night", "夜班的 night（团队里没有）"]] as const) assert.equal(shows(who, "nights"), text(reads, "nights"));
 });
 
 test("money needs the line that says how it was worked out; 说不准 about money counts as money", () => {
@@ -101,6 +132,24 @@ test("one for many is judged by the list: every name written out, and the Leader
   for (const extra of ["leader", "retro", "所有人"]) assert.equal(by(what("做法", [...names, extra].join("、")), many), "user", extra);
 });
 
+const roster: Seat[] = [...seats.map(seat => ({ ...seat, group: seat.name.startsWith("night-") || seat.name === "leader" })), { name: "dev", kind: "other" }, { name: "group-odd", kind: null, group: true }];
+const place = (who: string, team = roster) => placeOf(readImprovement(body(what("做法", who))).members, team);
+
+test("one for groups takes up those groups; whatever else it says, or if that cannot be told, it takes up everything, and says why", () => {
+  assert.deepEqual(place("night-a"), { groups: ["night-a"], why: "" });
+  assert.deepEqual(place("night-b、night-a、night-b").groups, ["night-b", "night-a"]);
+  assert.deepEqual(place("group-odd").groups, ["group-odd"], "on the roster it is a group, whatever its Role says");
+  for (const [who, why] of [["所有人", "改到所有人"], ["所有人、night-a", "改到所有人"], ["night-a、leader", "改到统筹"], ["retro", "改到复盘"], ["night-a、dev", "群名册里没有「dev」"], ["odd", "群名册里没有「odd」"],
+    ["night-c", "团队里没有「night-c」"], ["Night-A", "团队里没有「Night-A」"], ["", "没写清改到谁"], ["待定", "没写清改到谁"], ["、", "没写清改到谁"], ["night-a\n改到谁：night-b", "没写清改到谁"]] as const)
+    assert.deepEqual(place(who), { groups: null, why }, who);
+  assert.deepEqual(place("night-a", seats), { groups: null, why: "群名册里没有「night-a」" }, "nobody is on a roster");
+});
+
+test("two meet when they share a group, or when one of them takes up everything", () => {
+  const all = place("所有人"), a = place("night-a"), b = place("night-b"), both = place("night-a、night-b");
+  for (const [one, other, met] of [[a, b, false], [a, a, true], [a, both, true], [b, both, true], [a, all, true], [all, all, true]] as const) { assert.equal(meets(one, other), met); assert.equal(meets(other, one), met); }
+});
+
 test("nobody agrees to their own: it goes by who raised it, never by who wrote it down", () => {
   assert.equal(by(), "leader");
   for (const raised of [null, "", "谁：retro", "原话在哪：记录第 3 条", "retro 提的", "谁：待定\n原话在哪：记录第 3 条"]) assert.equal(by({ 谁提的: raised }), "user", String(raised));
@@ -130,6 +179,11 @@ test("what was agreed to is the whole text but the date it goes in, and nothing 
   assert.notEqual(agreedText(`${body()}\n\n还有一句。`), agreed);
   assert.equal(agreedText(`${body()}\n\n`), agreed, "blank lines at the end say nothing");
   assert.notEqual(agreedText(body({ 哪天装: "2027-02-03\n### 改哪一样\n哪一类：规矩" })), agreed);
+  const table = (row: string) => `${body()}\n\n[//]: # (evoloop:acceptance)\n## 怎样算完成\n\n${row}\n\n[//]: # (/evoloop:acceptance)\n`;
+  assert.notEqual(agreedText(table("1. 第一行就是")), agreed, "the acceptance table is part of it"); assert.notEqual(agreedText(table("1. 改成：别的一套")), agreedText(table("1. 第一行就是")));
+  const task = { content: body(), acceptance: "第一行就是已经问过什么" };
+  assert.notEqual(agreedTo({ ...task, acceptance: "随便写一行就行" }), agreedTo(task), "written beside it, it is part of it too");
+  assert.equal(agreedTo({ ...task, content: body({ 哪天装: "2027-02-05" }) }), agreedTo(task));
 });
 
 test("a Role is the Leader's by its template or because the project's notices go to it; one with neither template nor class is not known", () => {

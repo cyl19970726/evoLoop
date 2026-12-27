@@ -4,6 +4,13 @@ import { test } from "node:test";
 import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, words, turn, chatOf, type Scene, stood, open, pages, push, request, toToday, now, pass } from "./desktop-pages-harness";
 import { taskKit, waitingMap } from "./desktop-task-kit";
 
+/** A heading's size and weight. */
+const look = (found: any) => found.evaluate((element: Element) => { const { fontSize, fontWeight } = getComputedStyle(element); return `${fontSize} ${fontWeight}`; });
+
+/** A button that is not to be pressed stays where it is, dimmed, and says why to who rests on it. */
+const dimmed = (scope: any, name: string, why: string) => scope.getByRole("button", { name, exact: true })
+  .and(scope.locator(`[aria-disabled="true"][aria-description="${why}"]`)).waitFor({ timeout: 5_000 });
+
 test("the Task page: what is asked is answered there, and words half typed stay", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -45,17 +52,15 @@ test("the Task page: what is asked is answered there, and words half typed stay"
     await stood(page);
     assert.equal(await start.isDisabled(), false);
     await start.click();
-    await main.getByText("正在核对最新的").waitFor({ timeout: 5_000 });
+    await main.getByRole("status", { name: "正在核对最新的" }).waitFor({ timeout: 5_000 });
     for (const freshness of ["failed", "saved"]) {
       await push(page, "resource:decisions", { ...read(none), freshness });
-      await main.getByText("没读到最新的，先不能开工").waitFor({ timeout: 5_000 });
-      assert.equal(await start.count(), 0);
+      await dimmed(main, "让统筹开工", "没读到最新的，先不能开工");
     }
     await push(page, "resource:decisions", read(none));
     await start.waitFor({ timeout: 5_000 });
     await push(page, "link", { state: "offline" });
-    await main.getByText("现在离线，接上以后才能开工").waitFor({ timeout: 5_000 });
-    assert.equal(await start.count(), 0);
+    await dimmed(main, "让统筹开工", "现在离线，接上以后才能开工");
   });
 
   await t.test("turned down after the page was left and come back to: the words are in the box again, and why", async t => {
@@ -117,8 +122,7 @@ test("the Task page: what is asked is answered there, and words half typed stay"
     const { page, sent } = await open(t, dist, scene(detail(), { decisions: [asked] }));
     await toTask(page);
     const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" });
-    await main.getByText("先答上面问你的，再开工").waitFor({ timeout: 5_000 });
-    assert.equal(await start.count(), 0);
+    await dimmed(main, "让统筹开工", "先答上面问你的，再开工");
     await main.getByRole("tab", { name: "对话" }).click();
     await main.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 5_000 });
     assert.equal(await main.getByRole("region", { name: "需要你选择" }).count(), 1, "not a second card in the chat");
@@ -198,6 +202,30 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     assert.deepEqual((await sent("document.pictures")).map(input => [input.documentId, input.revisionId]), [[documentId, uuid(702)]]);
   });
 
+  await t.test("what was handed in says how its pull request stands and what it is called", async t => {
+    const address = "https://code.example/a/b/pull/12";
+    const snapshot = { number: 12, title: "按钮跟着屏幕宽度走", url: address, state: "merged", headBranch: "fix", baseBranch: "main", headSha: "a".repeat(40), commitCount: 1, checks: [] };
+    const scened = scene(detail({}, { artifactRef: address, artifactRevision: "a".repeat(40) }));
+    const { page } = await open(t, dist, { ...scened, resources: { ...scened.resources,
+      [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot, fetchedAt: at(9), stale: false, error: null }] }) } });
+    await toTask(page);
+    const main = page.locator("main");
+    await main.getByRole("tab", { name: "交来的" }).click();
+    const card = main.getByRole("tabpanel", { name: "交来的" });
+    await card.getByText("按钮跟着屏幕宽度走", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await card.getByText("已合并", { exact: true }).count(), 1);
+    if (process.env.EVOLOOP_TASK_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_TASK_SHOTS}/task-pull-request.png` });
+    // The client itself could not ask again: what it still holds says nothing of what may have changed since.
+    const held = (state: string) => ({ ...read({ items: [{ number: 12, snapshot: { ...snapshot, state }, fetchedAt: at(9), stale: false, error: null }] }),
+      freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
+    await push(page, `resource:taskPullRequests:${taskId}`, held("open"));
+    await card.getByText("已合并", { exact: true }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await card.getByText("开着", { exact: true }).count(), 0);
+    assert.equal(await card.getByText("按钮跟着屏幕宽度走", { exact: true }).count(), 1);
+    await push(page, `resource:taskPullRequests:${taskId}`, held("merged"));
+    await card.getByText("已合并", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("a linked pull request that the delivery does not name is not shown as what was handed in", async t => {
     const linked = "https://code.example/a/b/pull/12", named = "https://code.example/a/b/pull/7";
     const pulls = { [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot: { number: 12, url: linked } }] }) };
@@ -235,7 +263,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     const history = `resource:taskRevisions:${taskId}`, unread = { data: null, readAt: null, error: null };
     const { page } = await open(t, dist, { ...scened, resources: { ...scened.resources, [history]: { ...unread, freshness: "checking" } } });
     await toTask(page);
-    const main = page.locator("main"), said = main.getByText("改动记录还没读到");
+    const main = page.locator("main"), said = main.getByRole("status").filter({ hasText: "记录不全" });
     await main.getByRole("tab", { name: "记录" }).click();
     await main.getByRole("list", { name: "记录" }).waitFor({ timeout: 5_000 });
     assert.equal(await said.count(), 0);
@@ -243,6 +271,17 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     await said.waitFor({ timeout: 5_000 });
     await push(page, history, read([]));
     await said.waitFor({ state: "detached", timeout: 5_000 });
+    // Who it was handed to and taken from is read apart: not read, or not read to the end, is said just so.
+    for (const name of ["taskHandoffs", "taskAssignmentHistory"]) {
+      await push(page, `resource:${name}:${taskId}`, { ...unread, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
+      await said.waitFor({ timeout: 5_000 });
+      await push(page, `resource:${name}:${taskId}`, read({ items: [], nextCursor: null }));
+      await said.waitFor({ state: "detached", timeout: 5_000 });
+      await push(page, `resource:${name}:${taskId}`, read({ items: [], nextCursor: 5 }));
+      await said.waitFor({ timeout: 5_000 });
+      await push(page, `resource:${name}:${taskId}`, read({ items: [], nextCursor: null }));
+      await said.waitFor({ state: "detached", timeout: 5_000 });
+    }
   });
 
   await t.test("the Document handed in is read on the right; a long title unfolds; Esc goes to the box first, then back", async t => {
@@ -302,7 +341,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     assert.equal(await box.evaluate((element: HTMLElement) => element === element.ownerDocument.activeElement), true);
     await stood(page);
     await go.click();
-    await main.getByText("写一句哪里不对，再按").waitFor({ timeout: 5_000 });
+    await main.getByPlaceholder("写一句哪里不对，再按").waitFor({ timeout: 5_000 });
     assert.equal(await box.getAttribute("aria-invalid"), "true");
     await box.fill("第三列还是英文");
     assert.equal(await box.getAttribute("aria-invalid"), "false");
@@ -345,14 +384,14 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     // Something else on its way makes the page look over what it keeps, ahead of the box's own next look.
     await page.evaluate("window.standing = { state: 'unknown' }");
     await push(page, "operations", [{ operationId: "other", type: "chat.send", createdAt: at(8), state: "sending", error: null }]);
-    await main.getByText("服务没有收到，可以再交一次。").waitFor({ timeout: 8_000 });
+    await main.getByRole("alert").filter({ hasText: "没送到，再点一次" }).waitFor({ timeout: 8_000 });
     await main.getByText("少了一笔").first().waitFor({ timeout: 2_000 });
     await back.waitFor({ timeout: 2_000 });
     assert.equal(await page.getByText(/没有交上去/).count(), 0);
   });
 
   await t.test("after the hand-in the page says which it was: sent back, or passed", async t => {
-    for (const [press, said] of [["不对", "退回了，等返工"], ["看到了", "通过了"]] as const) {
+    for (const [press, said] of [["不对", "退回了"], ["看到了", "通过了"]] as const) {
       const { page, sent } = await open(t, dist, scene(detail()));
       await toTask(page);
       const main = page.locator("main");
@@ -367,7 +406,11 @@ test("the Task page: what was handed in opens, the times are the ones that happe
       if (press === "不对") {
         await main.getByRole("button", { name: "铺满" }).click();
         await page.getByRole("region", { name: "铺开" }).waitFor({ timeout: 5_000 });
-        await page.locator("header").getByText(said).waitFor({ timeout: 1_000 });
+        // Spread, the steps say it, once the Task is read again.
+        await push(page, `resource:task:${taskId}`, read(detail({ observations: [{ id: uuid(501), deliveryId: detail().deliveries![0]!.id, observer: "owner", result: "notUsed", reason: "少了一笔", createdAt: at(6), actorId: "owner", observerKind: "human" }] })));
+        const of = waitingMap();
+        await push(page, "resource:goalMap", read({ ...of, tasks: [{ ...of.tasks[0]!, place: "rework", forYou: false }] }));
+        await page.getByRole("region", { name: "铺开" }).getByText(/返工/).first().waitFor({ timeout: 5_000 });
         await page.keyboard.press("Escape");
       }
       assert.equal((await sent("command.run")).length, 1);
@@ -383,7 +426,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     await start.waitFor({ timeout: 5_000 });
     await start.hover();
     await push(page, `resource:task:${taskId}`, read(detail({ ...waiting, task: { ...waiting.task, state: "in_progress", version: 2 } })));
-    await main.getByRole("status").filter({ hasText: "已经开工了" }).waitFor({ timeout: 5_000 });
+    await start.waitFor({ state: "detached", timeout: 5_000 });
     assert.equal(await start.count(), 0);
   });
 });
@@ -427,7 +470,7 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await push(page, resource, { ...read(before), freshness: "checking" });
     await stood(page);
     await press();
-    await page.locator("main").getByText(/正在核对/).waitFor({ timeout: 5_000 });
+    await page.locator("main").getByRole("status", { name: "正在核对最新的" }).waitFor({ timeout: 5_000 });
   };
   /** Nothing went, whatever is said of it: looked at first, so that a press that went anyway is what fails. */
   const notSent = async (page: any, sent: (name: string) => Promise<any[]>) => {
@@ -454,7 +497,7 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await overAReading(page, accepted, () => good.click());
     await push(page, resource, read({ ...(accepted as object), ...meanwhile }));
     await notSent(page, sent);
-    await main.getByText(`${said}，没有发。看一眼再点。`).waitFor({ timeout: 5_000 });
+    await main.getByText(`没发：${said}`).waitFor({ timeout: 5_000 });
     assert.equal(await box.inputValue(), "对得上");
   });
 
@@ -479,7 +522,7 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await overAReading(page, mine, () => main.getByRole("button", { name: "交结果" }).click());
     await push(page, resource, read(detail({ personalHandoff: handoff, deliveries: [delivery] })));
     await notSent(page, sent);
-    await main.getByText("换了新的交付，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
+    await main.getByText("没发：换了新的交付").waitFor({ timeout: 5_000 });
     assert.equal(await box.inputValue(), "打过了，说好周三");
   });
 
@@ -493,7 +536,7 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     await overAReading(page, review, () => main.getByRole("button", { name: "看完了，没问题" }).click());
     await push(page, resource, read(under({ observations: [saw(503, uuid(101), result)] })));
     await notSent(page, sent);
-    await main.getByText("这份交付刚有人交过验收或意见，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
+    await main.getByText("没发：这份交付刚有人交过验收或意见").waitFor({ timeout: 5_000 });
   });
 
   await t.test("what goes is what was there at the press: the box is locked meanwhile", async () => {
@@ -510,7 +553,7 @@ test("the Task page: a press held over a reading is done only if nothing it goes
     const { page, sent, main, box, good } = await use({ clock: now() });
     await overAReading(page, accepted, () => good.click());
     await pass(page, 5_000);
-    await main.getByText("等了 5 秒还没读到最新的，没有发。可以再点一次。").waitFor({ timeout: 5_000 });
+    await main.getByText("没发出去，再点一次").waitFor({ timeout: 5_000 });
     assert.equal(await box.isEditable(), true);
     await push(page, resource, read(accepted));
     await stood(page);
@@ -533,7 +576,7 @@ test("the Task page: a press held over a reading is done only if nothing it goes
       proposal: { consumer: uuid(101), acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: [{ how: "导出一份", expect: "对得上" }] } })));
     await toTask(page);
     const main = page.locator("main");
-    await main.getByText("交给使用者定").waitFor({ timeout: 5_000 });
+    await main.getByText("等使用者定").waitFor({ timeout: 5_000 });
     assert.equal(await main.getByText("没通过").count(), 0);
   });
 
@@ -567,7 +610,7 @@ test("the Task page: what only the person can do is said there, only on what is 
     await box.getByRole("heading", { name: "统筹交给你接手" }).waitFor({ timeout: 5_000 });
     await box.getByText("给老客打电话，记下怎么说的").waitFor();
     assert.equal(await main.getByRole("button", { name: "让统筹开工" }).count(), 0);
-    await main.getByText("等你接手，见上面").waitFor();
+    await main.getByRole("status").filter({ hasText: /^等你接手$/ }).waitFor();
     // A reason typed and then thought better of is not the result.
     await stood(page);
     await box.getByRole("button", { name: "接不了" }).click();
@@ -576,12 +619,12 @@ test("the Task page: what only the person can do is said there, only on what is 
     await box.getByRole("button", { name: "不退了" }).click();
     await stood(page);
     await box.getByRole("button", { name: "接过来" }).click();
-    await main.getByText("已经记下，还在读回").waitFor({ timeout: 5_000 });
+    await main.getByRole("status", { name: "已经记下，还在读回。" }).waitFor({ timeout: 5_000 });
     const [first, ...others] = await commands(sent);
     assert.deepEqual([first.type, first.action, first.expectedVersion, others.length], ["task.handoff.respond", "accept", 2, 0]);
     await toToday(page);
     await toTask(page);
-    await main.getByText("已经记下，还在读回").waitFor({ timeout: 5_000 });
+    await main.getByRole("status", { name: "已经记下，还在读回。" }).waitFor({ timeout: 5_000 });
     assert.equal(await main.getByRole("button", { name: "接过来" }).isDisabled(), true);
     const accepted = step("accepted", 3, "接手了");
     await push(page, history, read({ items: [accepted, handoff], nextCursor: null }));
@@ -589,10 +632,10 @@ test("the Task page: what only the person can do is said there, only on what is 
     const taken = main.getByRole("region", { name: "你接手的" });
     await taken.getByRole("heading", { name: "你接手了，做完在这里交结果" }).waitFor({ timeout: 5_000 });
     await taken.getByText("给老客打电话，记下怎么说的").waitFor({ timeout: 5_000 });
-    assert.equal(await main.getByText("已经记下，还在读回").count(), 0);
+    assert.equal(await main.getByRole("status", { name: "已经记下，还在读回。" }).count(), 0);
     assert.equal(await taken.getByRole("textbox", { name: "结果" }).inputValue(), "");
     assert.deepEqual(Object.keys(await kept(sent)).filter(key => key.startsWith("words:")), [], "nothing is left to be told as unsent");
-    await main.getByText("你接手了，做完在上面交结果").waitFor();
+    await main.getByRole("status").filter({ hasText: /^你接手了$/ }).waitFor();
     // Where the step that handed it over cannot be had, the Task's own words stand there.
     await push(page, history, { data: null, readAt: null, freshness: "failed", error: { code: "HTTP_404", message: "没有" } });
     await taken.getByText("导出对不上").waitFor({ timeout: 5_000 });
@@ -617,7 +660,7 @@ test("the Task page: what only the person can do is said there, only on what is 
     await main.getByText("给老客打电话，记下怎么说的").waitFor({ timeout: 5_000 });
     await main.getByRole("region", { name: "交接" }).getByRole("status").filter({ hasText: "结果交上去了" }).waitFor({ timeout: 5_000 });
     await main.locator("[role=status]").filter({ hasText: /^结果交上去了，等.+核对$/ }).nth(1).waitFor({ timeout: 5_000 });
-    assert.equal(await main.getByText("等你接手，见上面").count(), 0);
+    assert.equal(await main.getByRole("status").filter({ hasText: /^等你接手$/ }).count(), 0);
   });
 
   await t.test("what was taken of a Task nobody opens again is let go when that delivery is gone, the Task closed or not there", async t => {
@@ -669,7 +712,7 @@ test("the Task page: what only the person can do is said there, only on what is 
   await t.test("nothing is set going or handed in on a Task that could not be read again", async t => {
     const { page, sent } = await open(t, dist, scene(detail()));
     await toTask(page);
-    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" }), held = main.getByText("正在核对最新的");
+    const main = page.locator("main"), start = main.getByRole("button", { name: "让统筹开工" }), held = main.getByRole("status", { name: "正在核对最新的" });
     await start.waitFor({ timeout: 5_000 });
     for (const key of [resource, assignment]) {
       const before = key === resource ? detail() : { assignment: null };
@@ -680,8 +723,9 @@ test("the Task page: what only the person can do is said there, only on what is 
       await start.click();
       await held.waitFor({ timeout: 5_000 });
       await push(page, key, { ...read(before), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
-      await main.getByText("没读到最新的任务，先不能开工").waitFor({ timeout: 5_000 });
-      assert.equal(await start.count(), 0);
+      await dimmed(main, "让统筹开工", "没读到最新的任务，先不能开工");
+      // What was held is said to have gone nowhere.
+      await main.getByText("没发出去", { exact: true }).waitFor({ timeout: 5_000 });
       await push(page, key, read(before));
       await start.waitFor({ timeout: 5_000 });
     }
@@ -690,7 +734,7 @@ test("the Task page: what only the person can do is said there, only on what is 
     await stood(page);
     await start.click();
     await push(page, resource, read(detail({ task: { ...(detail() as any).task, version: 9 } })));
-    await main.getByText("任务刚有改动，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
+    await main.getByText("没发：任务刚有改动").waitFor({ timeout: 5_000 });
     assert.equal((await sent("chat.send")).length, 0);
     // Held, and read back as it was: sent, once.
     await push(page, resource, read(detail()));
@@ -710,15 +754,14 @@ test("the Task page: what only the person can do is said there, only on what is 
     const hand = main.getByRole("button", { name: "看完了，没问题" });
     await hand.waitFor({ timeout: 5_000 });
     await push(page, resource, { ...read(review), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
-    await main.getByText("没读到最新的任务，先不能交").waitFor({ timeout: 5_000 });
-    assert.equal(await hand.isDisabled(), true);
+    await dimmed(main, "看完了，没问题", "没读到最新的任务，先不能交");
   });
 
   await t.test("a verdict the service took and the Task does not show yet stays taken, after leaving and after opening again", async t => {
     const review = detail({ task: { id: taskId, title: "把导出改对", state: "in_progress", owner: uuid(100), content: "导出对不上", currentRevisionId: "rev", version: 4 }, deliveries: [delivery] });
     const { page, sent } = await open(t, dist, scene(review));
     await toTask(page);
-    const main = page.locator("main"), taken = main.getByText("已经记下，还在读回");
+    const main = page.locator("main"), taken = main.getByRole("status", { name: "已经记下，还在读回。" });
     await main.getByRole("button", { name: "看到了" }).click();
     await stood(page);
     await main.getByRole("button", { name: "看完了，没问题" }).click();
@@ -732,11 +775,11 @@ test("the Task page: what only the person can do is said there, only on what is 
     // Opened again, with what this computer had written down.
     const again = await open(t, dist, scene(review, { drafts: await kept(sent) }));
     await toTask(again.page);
-    await again.page.locator("main").getByText("已经记下，还在读回").waitFor({ timeout: 5_000 });
+    await again.page.locator("main").getByRole("status", { name: "已经记下，还在读回。" }).waitFor({ timeout: 5_000 });
     assert.equal(await again.page.locator("main").getByRole("button", { name: "看到了" }).count(), 0);
     await push(again.page, resource, read({ ...review, observations: [{ id: uuid(500), deliveryId: delivery.id, observer: "owner", result: "used", reason: "1 处都看到了", evidence: "在客户端任务页逐处看的", createdAt: at(8), actorId: "owner", observerKind: "human",
       conditionReview: { results: [{ number: 1, result: "passed" }] } }] }));
-    await again.page.locator("main").getByText("已经记下，还在读回").waitFor({ state: "detached", timeout: 5_000 });
+    await again.page.locator("main").getByRole("status", { name: "已经记下，还在读回。" }).waitFor({ state: "detached", timeout: 5_000 });
     // Read back: the record of it goes.
     await again.page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key.startsWith("task-done:") && input.text === ""), undefined, { timeout: 5_000 });
   });
@@ -749,15 +792,27 @@ test("the Task page: what only the person can do is said there, only on what is 
     await toTask(page);
     const box = page.locator("main").getByRole("region", { name: "等你收尾" });
     await box.getByRole("button", { name: "关掉这件任务" }).click();
-    await box.getByText("已经记下，还在读回").waitFor({ timeout: 5_000 });
+    await box.getByRole("status", { name: "已经记下，还在读回。" }).waitFor({ timeout: 5_000 });
     const [close, ...others] = await commands(sent);
     assert.deepEqual([close.type, close.deliveryId, close.expectedVersion, close.acceptanceResult, close.acceptanceEvidence, others.length], ["task.close", delivery.id, 4, "met", "1 处都看到了", 0]);
     const without = scene(accepted);
     without.resources!["resource:me"] = read({ mayRelease: false, mayMessage: true, mayAccept: true, mayClose: false, identityKind: "human" });
     const other = await open(t, dist, without);
     await toTask(other.page);
-    await other.page.locator("main").getByText("这个身份关不了").waitFor({ timeout: 5_000 });
+    await other.page.locator("main").getByText("请项目所有者在网页工作台关").waitFor({ timeout: 5_000 });
     assert.equal(await other.page.locator("main").getByRole("button", { name: "关掉这件任务" }).count(), 0);
+  });
+
+  await t.test("words that may or may not have gone are not marked as not sent", async t => {
+    const { page } = await open(t, dist, scene(detail()));
+    await toTask(page);
+    const main = page.locator("main");
+    await page.evaluate(() => { (window as any).standing = { state: "unknown" }; });
+    await main.getByRole("button", { name: "让统筹开工" }).click();
+    const said = main.getByRole("alert").filter({ hasText: "发出去没有不清楚" });
+    await said.waitFor({ timeout: 8_000 });
+    assert.equal(await said.locator("svg.text-warning").count(), 1, "the warning triangle, not the cross");
+    assert.equal(await said.locator("svg.text-destructive").count(), 0);
   });
 
   await t.test("setting work going that was not confirmed can be sent again as the same operation, and stays said after opening again", async t => {
@@ -774,17 +829,17 @@ test("the Task page: what only the person can do is said there, only on what is 
     assert.equal(retried.operationId, first.operationId);
     assert.equal((await sent("chat.send")).length, 1);
     await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
-    await main.getByText("已跟统筹说").waitFor({ timeout: 8_000 });
+    await main.getByText("跟统筹说了").waitFor({ timeout: 8_000 });
     // Nobody may have acted on it: said once more, as a new operation.
     await stood(page);
     await main.getByRole("button", { name: "再说一次" }).click();
     await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "chat.send").length === 2, undefined, { timeout: 5_000 });
     const [before, after] = await sent("chat.send");
     assert.notEqual(after.operationId, before.operationId);
-    await main.getByText("已跟统筹说").waitFor({ timeout: 8_000 });
+    await main.getByText("跟统筹说了").waitFor({ timeout: 8_000 });
     const reopened = await open(t, dist, scene(detail(), { drafts: await kept(sent) }));
     await toTask(reopened.page);
-    await reopened.page.locator("main").getByText("已跟统筹说").waitFor({ timeout: 5_000 });
+    await reopened.page.locator("main").getByText("跟统筹说了").waitFor({ timeout: 5_000 });
     assert.equal(await reopened.page.locator("main").getByRole("button", { name: "让统筹开工" }).count(), 0);
   });
 
@@ -798,10 +853,10 @@ test("the Task page: what only the person can do is said there, only on what is 
     await box.fill("对得上");
     await stood(page);
     await main.getByRole("button", { name: "好用", exact: true }).click();
-    await main.getByText("已经记下，还在读回").waitFor({ timeout: 5_000 });
+    await main.getByRole("status", { name: "已经记下，还在读回。" }).waitFor({ timeout: 5_000 });
     await toToday(page);
     await toTask(page);
-    await main.getByText("已经记下，还在读回").waitFor({ timeout: 5_000 });
+    await main.getByRole("status", { name: "已经记下，还在读回。" }).waitFor({ timeout: 5_000 });
     assert.equal(await box.count(), 0);
     assert.equal((await commands(sent)).length, 1);
   });
@@ -928,8 +983,8 @@ test("the Task page: what the person pressed there changes it without a word, wh
 
   const redelivered = (by = uuid(100)) => read(detail({ task: state, completion: toUse([], null),
     deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(9), actorId: by, artifactRevision: "2" }] }));
-  const replaced = (page: any) => page.getByRole("status").filter({ hasText: "要看的换成新的一版了" });
-  const voided = (page: any) => page.getByRole("status").filter({ hasText: "之前点的没交，作废了" });
+  const replaced = (page: any) => page.getByRole("status").filter({ hasText: "换成新一版了" });
+  const voided = (page: any) => page.getByRole("status").filter({ hasText: "要看的换了，点的没交" });
 
   await t.test("delivered again while it is being looked at, nothing pressed: offered, and not a thing after leaving and coming back", async t => {
     const { page } = await open(t, dist, scene(review));
@@ -1016,6 +1071,7 @@ test("the Task page: what the person pressed there changes it without a word, wh
     await toTask(page);
     // It is up for acceptance: what the Task is stands beside that, with the card on top.
     await page.getByRole("region", { name: "请你看" }).waitFor({ timeout: 5_000 });
+    assert.equal(await look(page.getByRole("region", { name: "请你看" }).getByRole("heading").first()), "16px 600");
     const shown = page.getByRole("tabpanel", { name: "说明" }).getByRole("group", { name: "不好用" });
     await shown.getByText("第三列还是英文", { exact: true }).waitFor({ timeout: 5_000 });
     await shown.getByText("上一版的", { exact: true }).waitFor({ timeout: 5_000 });
@@ -1202,10 +1258,11 @@ test("the Task page: what was tried stands beside each condition", { skip, timeo
     assert.deepEqual(await (await table(page)).getByRole("columnheader").allInnerTexts(), ["要做到", "第 1 次"]);
   });
 
-  await t.test("the check failed and nobody answered: the map's rework is not said as sent back", async t => {
-    const { page } = await open(t, dist, waiting(task({ deliveries: [{ ...delivery, technicalResult: "failed" }] }), "rework"));
+  await t.test("the check failed and nobody answered: it is not said as sent back, and the steps say what it is", async t => {
+    const { page } = await open(t, dist, waiting(task({ deliveries: [{ ...delivery, technicalResult: "failed" }] }), "doing", { again: "check" }));
     await toTask(page);
     await tab(page, "验收 0/3").waitFor({ timeout: 5_000 });
+    await page.getByText("检查没过，等重交").first().waitFor({ timeout: 5_000 }); assert.equal(await page.getByText("返工").count(), 0);
   });
 
   await t.test("written as entries: both sides, and what does not count said once", async t => {
@@ -1295,7 +1352,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     assert.equal(await scrolled(page), 200, "what is being read does not move");
     assert.equal(await page.getByRole("button", { name: "重看第 1 处" }).count(), 1, "what was marked stays");
     assert.equal(await hand(page).isDisabled(), true);
-    await page.getByRole("region", { name: "请你看" }).getByText("又交了一版，先看现在的").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "请你看" }).getByText("又交了一版").count(), 0, "said once, at the head");
     assert.equal(await handedName(page), "repo:docs/export.md");
     await page.getByRole("button", { name: "铺满" }).click();
     const whole = page.getByRole("region", { name: "铺开" });
@@ -1307,8 +1364,8 @@ test("the Task page: while it waits for the person, what they read changes only 
     await down(page);
     await anew(page).click();
     await anew(page).waitFor({ state: "detached", timeout: 5_000 });
-    await head(page, "之前点的没交，作废了").waitFor({ timeout: 5_000 });
-    assert.equal(await head(page, "要看的换成新的一版了").count(), 0);
+    await head(page, "要看的换了，点的没交").waitFor({ timeout: 5_000 });
+    assert.equal(await head(page, "换成新一版了").count(), 0);
     assert.equal(await scrolled(page), 0, "read from the top");
     assert.equal(await handedName(page), "repo:docs/export-again.md");
     assert.equal((await commands(sent)).length, 0);
@@ -1317,7 +1374,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     await see(page);
     await hand(page).click();
     await page.waitForFunction("window.sent.some(item => item[0] === 'command.run')");
-    await head(page, "之前点的没交，作废了").waitFor({ state: "detached", timeout: 5_000 });
+    await head(page, "要看的换了，点的没交").waitFor({ state: "detached", timeout: 5_000 });
     assert.equal((await commands(sent))[0]!.deliveryId, again.id);
   });
 
@@ -1378,7 +1435,7 @@ test("the Task page: while it waits for the person, what they read changes only 
       revision: { ...revision, id: "rev2", content: "改过的话。", createdAt: at(8) } })));
     await offered(page, "任务改过了").waitFor({ timeout: 5_000 });
     assert.equal(await hand(page).isDisabled(), true);
-    await page.getByRole("region", { name: "请你看" }).getByText("任务改过了，先看现在的").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "请你看" }).getByText("任务改过了").count(), 0, "said once, at the head");
     assert.equal(await page.getByText("改过的话。").count(), 0);
     await anew(page).click();
     await page.getByText("改过的话。").first().waitFor({ timeout: 5_000 });
@@ -1403,7 +1460,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     await push(page, resource, redelivered({ observations: [saw("used", "owner", 4)] }));
     await offered(page, "又交了一版").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("button", { name: "好用", exact: true }).isDisabled(), true);
-    await page.getByRole("region", { name: "真用下来" }).getByText("又交了一版，先看现在的").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "真用下来" }).getByText("又交了一版").count(), 0, "said once, at the head");
     await anew(page).click();
     await page.getByRole("region", { name: "请你看" }).waitFor({ timeout: 5_000 });
   });
@@ -1443,7 +1500,7 @@ test("the Task page: while it waits for the person, what they read changes only 
     assert.equal(await page.getByRole("heading", { name: /^请你看/ }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "重看第 1 处" }).count(), 1);
     await anew(page).click();
-    await page.getByRole("heading", { name: /^要看/ }).waitFor({ timeout: 5_000 });
+    await page.getByRole("heading", { name: /^等.+后看/ }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("opened on a saved reading with the pointer on the page: the latest takes its place, step and all", async t => {
@@ -1467,11 +1524,11 @@ test("the Task page: while it waits for the person, what they read changes only 
     await push(page, resource, anewly("rev2"));
     await offered(page, "这件任务往下走了").waitFor({ timeout: 5_000 });
     assert.equal(await hand(page).isDisabled(), true);
-    await page.getByRole("region", { name: "请你看" }).getByText("这件任务往下走了，先看现在的").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "请你看" }).getByText("这件任务往下走了").count(), 0, "said once, at the head");
     assert.equal(await page.getByText("任务改过了", { exact: false }).count(), 0);
     await push(page, resource, anewly("rev3", { state: "cancelled" }));
     await offered(page, "任务取消了").waitFor({ timeout: 5_000 });
-    await page.getByRole("region", { name: "请你看" }).getByText("任务取消了，先看现在的").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "请你看" }).getByText("任务取消了").count(), 0, "said once, at the head");
   });
 
   await t.test("the pull request that only the newer delivery names does not turn up under the one being looked at", async t => {
@@ -1563,8 +1620,11 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
   await t.test("title, where it stands, the words and the table; beside them only what there is", async t => {
     const { page } = await open(t, dist, spread(made(), waiting));
     await toTask(page);
+    // The headings of one level look alike, those written in the words among them: 16 in two columns, 20 spread.
+    assert.equal(await look(two(page).getByRole("heading", { name: "出了什么事" })), "16px 600");
     await open_(page);
     await whole(page).getByRole("heading", { name: "把导出改对", level: 2 }).waitFor({ timeout: 5_000 });
+    for (const name of ["出了什么事", "怎样算完成"]) assert.equal(await look(whole(page).getByRole("heading", { name })), "20px 600", name);
     await whole(page).getByText("等别人", { exact: true }).waitFor({ timeout: 5_000 });
     await whole(page).getByRole("table", { name: "验收" }).or(whole(page).getByText("重放一遍")).first().waitFor({ timeout: 5_000 });
     const size = (words: string) => whole(page).getByText(words).evaluate((element: Element) => parseFloat(getComputedStyle(element).fontSize));
@@ -1575,6 +1635,21 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     assert.equal((await beside(page, "谁").innerText()).replace(/\s+/g, " ").trim(), "谁 登记 统筹 做 开发甲");
     await beside(page, "成果").getByRole("button", { name: /docs\/export\.md/ }).waitFor({ timeout: 5_000 });
     assert.equal(await two(page).count(), 0);
+  });
+
+  await t.test("passed this time with nothing said: what failed the time before is not set under its row", async t => {
+    const again = { ...delivery, id: uuid(402), createdAt: at(5) };
+    const tried = (of: string, minute: number, result: "passed" | "failed", more: Record<string, string> = {}) => ({ id: uuid(500 + minute), deliveryId: of, observer: "owner", actorId: "owner",
+      observerKind: "human", result: result === "passed" ? "used" : "notUsed", createdAt: at(minute), conditionReview: { results: [{ number: 1, condition: "重放一遍", result, ...more }] } });
+    const { page } = await open(t, dist, spread(made({ deliveries: [delivery, again], observations: [tried(delivery.id, 4, "failed", { reason: "横屏时按钮被盖住了" }), tried(again.id, 6, "passed")] }), waiting));
+    await toTask(page);
+    await open_(page);
+    const table = whole(page).getByRole("table", { name: "验收" });
+    await table.getByRole("img", { name: "过", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await table.getByText("横屏时按钮被盖住了").count(), 0);
+    // Its own mark still says it.
+    await table.getByRole("button", { name: /没过，看原因/ }).click();
+    await table.getByText("横屏时按钮被盖住了").waitFor({ timeout: 5_000 });
   });
 
   await t.test("Esc goes back to the two columns first, then leaves", async t => {
@@ -1870,18 +1945,17 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     await toTask(page);
     const main = page.locator("main");
     await main.getByText("还没定谁来试", { exact: true }).waitFor({ timeout: 5_000 });
-    await main.getByText("谁来试还没定，开工前由统筹定").waitFor({ timeout: 5_000 });
     // The service says it has the words: only then are they said.
     await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
     await main.getByRole("button", { name: "让统筹开工" }).click();
     await page.waitForFunction("window.sent.some(item => item[0] === 'chat.send')");
     assert.equal((await sent("chat.send"))[0].content, "任务“把导出改对”写清楚了，还没定谁来试。请先定一个没参与做的人来试，写进任务，再安排开工。");
-    await main.getByText("已跟统筹说").waitFor({ timeout: 8_000 });
+    await main.getByText("跟统筹说了").waitFor({ timeout: 8_000 });
     const named = (id: string, list: string[]) => read(detail({ ...todo, task: { ...todo.task, currentRevisionId: id }, revision: wording(id, list),
       proposal: { consumer: "tester", completionBoundary: "delivered", acceptanceMode: "independent_agent" } }));
     await push(page, `resource:task:${taskId}`, named("rev-named", conditions));
     await main.getByText("tester来试").waitFor({ timeout: 5_000 });
-    await main.getByText("已跟统筹说").waitFor();
+    await main.getByText("跟统筹说了").waitFor();
     assert.equal(await main.getByRole("button", { name: "让统筹开工" }).count(), 0);
     assert.equal((await sent("chat.send")).length, 1);
     // Other words are another thing to start: the button is there for them.
@@ -1890,7 +1964,8 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
 
     const neither = await open(t, dist, scene(detail({ task: { ...todo.task, owner: null }, deliveries: [], proposal: { completionBoundary: "delivered" } })));
     await toTask(neither.page);
-    await neither.page.locator("main").getByText("谁做、谁来试还没定，开工前由统筹定").waitFor({ timeout: 5_000 });
+    await neither.page.locator("main").getByText("还没定谁做").waitFor({ timeout: 5_000 });
+    await neither.page.locator("main").getByText("还没定谁来试").waitFor({ timeout: 5_000 });
 
     // What is not written still holds it.
     const unwritten = await open(t, dist, scene(detail({ ...todo, revision: { ...wording("rev", []), acceptance: "" }, proposal: { completionBoundary: "delivered" } })));
@@ -1906,4 +1981,81 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     await toTask(page);
     await page.locator("header").getByText("订单页让对账的人一次办完").waitFor({ timeout: 5_000 });
   });
+});
+
+test("the Task page's pull request: a merge tells no event, so it is asked again while looked at; one that was not read is said to be unread", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
+  const address = "https://code.example/a/b/pull/12", reading = `resource:taskPullRequests:${taskId}`;
+  const snapshot = { number: 12, title: "改导出", url: address, state: "open", headBranch: "fix", baseBranch: "main", headSha: "a".repeat(40), commitCount: 1, checks: [] };
+  const item = (more: object) => read({ items: [{ number: 12, snapshot, fetchedAt: at(9), stale: false, error: null, ...more }] });
+  const made = scene(detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ ...delivery, artifactRef: address, artifactRevision: "a".repeat(40) }] }));
+  // Read at 8:59 by the page's clock, which stands later than that.
+  const { page } = await open(t, dist, { ...made, clock: at(70), resources: { ...made.resources, [reading]: item({}) } });
+  await toTask(page);
+  await page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "resource.refresh" && input.ref.name === "taskPullRequests"), undefined, { timeout: 8_000 });
+  const main = page.locator("main");
+  await main.getByRole("tab", { name: "交来的" }).click();
+  const card = main.getByRole("tabpanel", { name: "交来的" });
+  await card.getByText("开着", { exact: true }).waitFor({ timeout: 5_000 });
+  // The service did not get to read it.
+  await push(page, reading, item({ snapshot: null, stale: true, error: "读取 PR #12 失败" }));
+  await card.getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await card.getByText("开着", { exact: true }).count(), 0);
+  // Nothing of it was had at all.
+  await push(page, reading, item({ snapshot: { ...snapshot, state: "merged" } }));
+  await card.getByText("已合并", { exact: true }).waitFor({ timeout: 5_000 });
+  await push(page, reading, { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
+  await card.getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+});
+
+test("the Task page's 记录 says who it was given to, who took it back and that it was put back to be done later, in 协作's words", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, scene, toTask } = taskKit();
+  const wording = (id: string, state: string, minute: number) => ({ revision: { id, state, createdAt: at(minute), actorId: uuid(101), reason: "" }, basis: null });
+  const given = { projectId: uuid(1), taskId, taskRevisionId: "rev", version: 1, teamVersion: 1, recipientActorId: uuid(100), assignedBy: uuid(101), actorId: uuid(101), at: at(2), note: "", state: "assigned" };
+  const made = scene(detail());
+  made.resources![`resource:taskHandoffs:${taskId}`] = read({ items: [given, { ...given, version: 2, at: at(4), state: "released" }] });
+  made.resources![`resource:taskRevisions:${taskId}`] = read([wording("r0", "todo", 1), wording("r1", "in_progress", 3), wording("rev", "todo", 5)]);
+  const { page } = await open(t, dist, made);
+  await toTask(page);
+  await page.getByRole("tab", { name: "记录" }).click();
+  const list = page.getByRole("list", { name: "记录" });
+  await list.getByText("收回了").waitFor({ timeout: 5_000 });
+  const lines = (await list.getByRole("listitem").allInnerTexts()).map(line => line.replace(/\s+/g, " "));
+  assert.match(lines.join("\n"), /统筹 退回待办.*\n统筹 收回了.*\n.*开工.*\n统筹 交给开发甲/s);
+  assert.doesNotMatch(lines.join("\n"), /改了任务/);
+});
+
+test("the Task page's 记录 says all a Session was given and lost, names no one where seats share an identity, and writes a hand-in by hand once", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
+  const handed = { ...delivery, technicalEvidence: "照样张跑过了" };
+  const version = (n: number, state: string, minute: number, reason: string) => ({ projectId: uuid(1), taskId, taskRevisionId: "rev", version: n, target: { kind: "owned", sessionId }, recipientActorId: uuid(100),
+    state, ack: null, actorId: uuid(101), reason, updatedAt: at(minute) });
+  const step = (n: number, state: string, minute: number, more: Record<string, unknown> = {}) => ({ projectId: uuid(1), taskId, taskRevisionId: "rev", version: n, teamVersion: 1, recipientActorId: uuid(100),
+    assignedBy: uuid(101), actorId: uuid(101), at: at(minute), note: "", state, ...more });
+  const task = detail({ deliveries: [handed], closures: [{ id: uuid(303), createdAt: at(12), actorId: uuid(101), reason: "做完了", acceptanceEvidence: "" }] }), made = scene({ ...task, revision: { ...task.revision, actorId: uuid(101), reason: "" } });
+  const seat =(id: string, name: string, role: string, session: string) => ({ id, name, roleId: role, chat: { sessionKey: `owned:${id}` }, sessionId: session, state: "idle", sessionIds: [session] });
+  made.resources!["resource:team"] = read({ members: [seat("m1", "开发甲", uuid(100), sessionId), seat("m3", "开发乙", uuid(100), uuid(202)), seat("m2", "统筹", uuid(101), uuid(201))] });
+  made.resources![`resource:taskAssignmentHistory:${taskId}`] = read({ items: [version(4, "released", 7, "先做别的"), version(3, "assigned", 5, "Session line: assigned on the started revision (entry e1)"),
+    version(2, "accepted", 4, "接了"), version(1, "assigned", 3, "派给它")], nextCursor: null });
+  made.resources![`resource:taskHandoffs:${taskId}`] = read({ items: [step(6, "released", 12, { note: "做完了" }), step(5, "assigned", 10, { note: "再理一下" }), step(4, "reviewed", 9, { deliveryId: handed.id, note: "看过，可以" }),
+    step(3, "submitted", 8, { note: "照样张跑过了" }), step(2, "accepted", 2, { note: "接手了" })], nextCursor: null });
+  const { page } = await open(t, dist, made);
+  await toTask(page);
+  await page.getByRole("tab", { name: "记录" }).click();
+  const list = page.getByRole("list", { name: "记录" });
+  await list.getByText("收回了").waitFor({ timeout: 5_000 });
+  const lines = (await list.getByRole("listitem").allInnerTexts()).map(line => line.replace(/\s+/g, " ")).join("\n");
+  assert.match(lines, /统筹 核对过了.*看过，可以/);
+  assert.match(lines, /别人 交回来了.*照样张跑过了/);
+  assert.match(lines, /统筹 交给别人.*再理一下/);
+  assert.match(lines, /统筹 办完了.*做完了/);
+  assert.equal(lines.match(/收回了/g)!.length, 1, "closing lets go of the hand-off by itself");
+  assert.doesNotMatch(lines, /接手了/, "what a button writes by itself is not said");
+  assert.match(lines, /统筹 收回了.*先做别的/);
+  assert.match(lines, /开发甲 接了/);
+  assert.match(lines, /统筹 交给开发甲/);
+  assert.doesNotMatch(lines, /交付了|开工了/);
 });

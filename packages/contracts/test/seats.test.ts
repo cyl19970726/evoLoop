@@ -1,4 +1,4 @@
-import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN, whileReadOnly } from "@evoloop/contracts/session-messages";
+import { PASSING_WAITS, recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN, whileReadOnly } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inSeatSegment, seatAssignRequest, seatEntryTime, seatSendRequest } from "../src/seats.js";
@@ -62,6 +62,10 @@ test("a stopped Session is described by what stopped it, and a release is asked 
   assert.match(say({ phase: "blocked", failureCategory: "authentication_failed" })![1]!, /登录.*要放行/);
   assert.doesNotMatch(say({ phase: "blocked", causeState: "unknown", selfReleasing: false })![1]!, /放行/);
   assert.doesNotMatch(say({ phase: "blocked", failureCategory: "rate_limited", selfReleasing: true })![1]!, /放行/);
+  // The service was to open it by itself, and minutes later it is still closed: what stopped it is said, and that a person is needed now.
+  assert.deepEqual(say({ phase: "blocked", failureCategory: "rate_limited", roomOverdue: true }), ["RECOVERY_BLOCKED", "会话上次因模型服务没有容量停住了，到点没自己恢复，要放行。"]);
+  assert.equal(recoveryHold({ phase: "blocked", failureCategory: "rate_limited", roomOverdue: true })!.canRelease, true);
+  assert.doesNotMatch(say({ phase: "blocked", roomOverdue: true, providerHold: "quota_exhausted" })![1]!, /放行/, "a pause comes first");
   // Clear by now, so the service opens it: said although the gate still carries the outcome it was closed with, and with no code of ours in it.
   const done = say({ phase: "blocked", causeState: "unknown", settled: "completed" })![1]!, never = say({ phase: "blocked", causeState: "failed", failureCategory: "never_started", settled: "never_began" })![1]!;
   assert.match(done, /做完了.*自动恢复/); assert.match(never, /没有跑起来.*自动恢复.*不会重发/s);
@@ -89,13 +93,66 @@ test("where the service can only be read nothing goes on by itself, and nobody i
     assert.match(soon.reason, /会自动恢复/); assert.doesNotMatch(now.reason, /自动恢复/); assert.match(now.reason, /只能看，要等装上新版才会恢复。/);
     assert.doesNotMatch(now.reason, /会话|放行|插话/, "the desktop app would show only that it stopped");
     // Only that is said otherwise: what came of the last Turn, and that its words are not sent again.
-    assert.equal(now.reason.slice(0, 9), soon.reason.slice(0, 9)); assert.equal(/再说一次/.test(now.reason), /再说一次/.test(soon.reason)); assert.deepEqual({ ...now, reason: "" }, { ...soon, reason: "" });
+    assert.equal(now.reason.slice(0, 9), soon.reason.slice(0, 9)); assert.equal(/再说一次/.test(now.reason), /再说一次/.test(soon.reason)); const { recovers, ...rest } = soon;
+    assert.equal(recovers, true); assert.deepEqual({ ...now, reason: "" }, { ...rest, reason: "" });
   }
   assert.deepEqual(recoveryHold({ phase: "blocked", readOnly: true }), recoveryHold({ phase: "blocked" }));
   // Also where the words were saved, with a code before them and what follows after them; and only there.
   const saved = `RECOVERY_BLOCKED: ${recoveryHold({ phase: "blocked", selfReleasing: true })!.reason}恢复后，话会按先后顺序自动送过去。`;
   assert.equal(whileReadOnly(saved, false), saved); assert.equal(whileReadOnly(null, true), null); assert.equal(whileReadOnly("MESSAGE_GRANT_MISSING: x", true), "MESSAGE_GRANT_MISSING: x");
   assert.equal(whileReadOnly(saved, true), "RECOVERY_BLOCKED: 模型服务一时没有容量，先停着。这个服务现在只能看，要等装上新版才会恢复。恢复后，话会按先后顺序自动送过去。");
+});
+
+test("what gets going again by itself says so, and only that", () => {
+  type Gate = Parameters<typeof recoveryHold>[0];
+  const itself: Gate[] = [{ phase: "blocked", settled: "completed", causeState: "unknown" }, { phase: "blocked", settled: "never_began", causeState: "failed" },
+    { phase: "blocked", selfReleasing: true, failureCategory: "rate_limited" }, { phase: "blocked", childLossReleasing: true, causeState: "interrupted" },
+    { phase: "retrying" }, { phase: "reworking" }, { phase: "message_pending" }];
+  const somebody: Gate[] = [{ phase: "awaiting_acceptance" }, { phase: "blocked", providerHold: "quota_exhausted" }, { phase: "blocked", providerHold: "authentication_failed" },
+    { phase: "blocked", causeState: "unknown" }, { phase: "blocked", unreleasable: "retry_decision" }, { phase: "blocked", unreleasable: "model_settings" },
+    { phase: "blocked" }, { phase: "blocked", failureCategory: "quota_exhausted" }, { phase: "blocked", failureCategory: "authentication_failed" },
+    // The account comes first: what the service would open by itself stays shut while it is spent.
+    { phase: "blocked", selfReleasing: true, providerHold: "quota_exhausted" }, { phase: "retrying", providerHold: "authentication_failed" }];
+  for (const gate of itself) assert.equal(recoveryHold(gate)!.recovers, true, JSON.stringify(gate));
+  for (const gate of somebody) assert.equal("recovers" in recoveryHold(gate)!, false, JSON.stringify(gate));
+  for (const note of ["原轮次已失败，没有完成时间", "原轮次已中断，没有完成时间", "原生线程仍在活动", "无法确认原生线程空闲或未加载"])
+    assert.equal("recovers" in unsettledTurn(`${WAIT_FOR_UNDATED_TURN}：${note}`)!, false, note);
+  for (const gate of [...itself, ...somebody]) {
+    const held = recoveryHold(gate)!;
+    assert.equal(!!held.recovers && held.canRelease, false, "never both: wait, and release it");
+    assert.equal("recovers" in recoveryHold({ ...gate, readOnly: true })!, false, "nothing goes on where the service can only be read");
+  }
+});
+
+test("what goes on by itself for now ends with a person, or is held up by one: it does not say that it gets going", () => {
+  type Gate = Parameters<typeof recoveryHold>[0];
+  const without = (gate: Gate) => { const { recovers: _recovers, ...rest } = recoveryHold(gate)!; return rest; };
+  for (const gate of [{ phase: "blocked", settled: "completed" }, { phase: "blocked", settled: "never_began" }, { phase: "blocked", selfReleasing: true },
+    { phase: "blocked", childLossReleasing: true }, { phase: "retrying" }, { phase: "reworking" }, { phase: "message_pending" }] as Gate[]) {
+    const say = (more: Partial<Gate>) => { const held = recoveryHold({ ...gate, ...more })!;
+      // The words and the button stay as they are.
+      assert.deepEqual(without({ ...gate, ...more }), without(gate)); return "recovers" in held; };
+    assert.equal(say({ claimed: true }), false, "a claimed Task comes to its acceptance next");
+    // The words that go first wait for the Session, or for nothing: they go. PASSING_WAITS, and the gate's own reason, which the pump saves on them.
+    for (const wait of [null, ...PASSING_WAITS.map(code => `${code}: x`), "RATE_LIMITED: x", "RECOVERY_BLOCKED: x"]) assert.equal(say({ pinnedWait: wait }), true, String(wait));
+    for (const wait of ["MEDIA_NOT_STORED: x", "IMAGE_INPUT_UNSUPPORTED: x", "MESSAGE_GRANT_MISSING: x", "MESSAGE_BUDGET_EXHAUSTED: x", "EXECUTION_PROFILE_NOT_ALLOWED: x",
+      "SESSION_SET_ASIDE: x", "Session execution profile changed before the retried dispatch; nothing was sent"]) assert.equal(say({ pinnedWait: wait }), false, wait);
+  }
+});
+
+test("a paused model service says what for, and nothing else does", () => {
+  const why = (value: Parameters<typeof recoveryHold>[0]) => recoveryHold(value)!;
+  for (const phase of ["blocked", "message_pending"]) for (const readOnly of [false, true]) {
+    assert.equal(why({ phase, providerHold: "quota_exhausted", readOnly }).pausedFor, "quota");
+    assert.equal(why({ phase, providerHold: "authentication_failed", readOnly }).pausedFor, "login");
+    // A category of later is not taken for a spent quota, whatever the words say.
+    const later = why({ phase, providerHold: "a_new_category", readOnly });
+    assert.equal(later.code, "PROVIDER_HELD"); assert.equal("pausedFor" in later, false);
+  }
+  // It stopped for that, and the pause is over: what helps now is a release.
+  for (const gate of [{ phase: "blocked", failureCategory: "quota_exhausted" }, { phase: "blocked", failureCategory: "authentication_failed" }, { phase: "blocked", selfReleasing: true },
+    { phase: "blocked" }, { phase: "message_pending" }, { phase: "awaiting_acceptance" }]) assert.equal("pausedFor" in why(gate), false, JSON.stringify(gate));
+  assert.equal("pausedFor" in unsettledTurn(`${WAIT_FOR_UNDATED_TURN}：原轮次已失败，没有完成时间`)!, false);
 });
 
 test("a release is offered only when it would do something", () => {

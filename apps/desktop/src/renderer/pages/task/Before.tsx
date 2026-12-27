@@ -3,6 +3,9 @@ import { Check, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ChatTarget } from "../../../shared/bridge";
 import { useSettles } from "../agent/settle";
+import { Reading } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
+import { Why } from "../../shell/Why";
 import type { AsksState } from "./Asks";
 import { sayKey, wordingKey } from "./kept";
 import { queuedWords, unwritten, type Facts } from "./model";
@@ -18,17 +21,20 @@ export interface Tell { to: string; target: ChatTarget }
  * `id` names this saying of this Task: left and come back, it is not said twice. `hold`: not to be pressed now, `gone` not even shown; what was
  * said already is still told.
  */
-function Told({ tell, id, words, when, situation, children }: { tell: Tell; id: string; words: string; when: Current; situation: Situation; children: ReactNode }) {
+function Told({ tell, id, words, when, situation, why, children }: { tell: Tell; id: string; words: string; when: Current; situation: Situation; why?: string | null; children: ReactNode }) {
   const say = useSay(id, tell.target), settles = useSettles(), gone = when === "old";
   const { note, holding, press } = useWhenCurrent<{ how: "send" | "repeat" | "resend"; words: string }>(when, situation, ({ how, words }) => how === "repeat" ? say.repeat(words) : void (how === "resend" ? say.resend?.() : say.send(words)));
   return (
     <span ref={settles} className="flex flex-none items-center gap-2">
-      {say.trouble && <span role="alert" className="text-label text-warning">{say.trouble}</span>}
-      {note && <span role="status" className="text-label text-text-secondary">{note}</span>}
-      {say.state === "told" ? <><span role="status" className="text-label text-text-secondary">已跟{tell.to}说</span>
+      {say.trouble && <NotDone className="text-label" unknown={say.unknown}>{say.trouble}</NotDone>}
+      {holding && <Reading what="正在核对最新的" />}
+      {note && <span role="status" className="text-label">{note}</span>}
+      {say.state === "told" ? <><span role="status" className="flex items-center gap-1.5 text-label"><Check size={14} aria-hidden="true" className="text-(--role-green)" />跟{tell.to}说了</span>
         {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "repeat", words })} className="h-7 rounded-md px-2.5 text-label text-text-secondary hover:bg-selected hover:text-foreground">再说一次</button>}</>
-        : say.state === "waiting" ? <><span role="status" className="text-label text-text-secondary">还没确认{tell.to}收到</span>
-          {say.resend && !gone && <button type="button" disabled={holding} onClick={() => press({ how: "resend", words })} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</>
+        : say.state === "waiting" ? say.resend ? <><span role="status" className="text-label">没收到回话</span>
+          {!gone && <button type="button" disabled={holding} onClick={() => press({ how: "resend", words })} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">再发一次</button>}</> : <Reading what="正在发" />
+          // Not to be pressed now: it stays where it is, and says why to who rests on it.
+          : why ? <Why words={why}><button type="button" aria-disabled="true" className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold opacity-50">{children}</button></Why>
           : !gone && <button type="button" disabled={say.state === "reading" || holding} onClick={() => press({ how: "send", words })} className="h-7 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected disabled:opacity-50">{children}</button>}
     </span>
   );
@@ -37,7 +43,7 @@ function Told({ tell, id, words, when, situation, children }: { tell: Tell; id: 
 function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; words: string; end?: ReactNode }> }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-heading">{title}</h2>
+      <h2 className="text-body font-semibold">{title}</h2>
       <ul className="rounded-lg border border-border bg-card">
         {rows.map((row, index) => (
           <li key={index} className="flex min-h-[46px] items-center gap-2.5 border-t border-border py-1.5 pl-3.5 pr-2.5 first:border-t-0">
@@ -51,8 +57,8 @@ function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; word
   );
 }
 
-/** Why work cannot be set going, when it is not known that nothing is asked. */
-const notClear = { offline: "现在离线，接上以后才能开工", unknown: "还没读到有没有要你答的", old: "没读到最新的，先不能开工" } as const;
+/** Why work cannot be set going, when what is asked of the person cannot be gone by. Not read yet, a mark turns. */
+const notClear = { offline: "现在离线，接上以后才能开工", old: "没读到最新的，先不能开工" } as const;
 
 export function Before({ situation, detail, asks, current, given, queue, owner, trier, writer, leader }: {
   situation: Situation; detail: Facts; owner: string | null; trier: string | null;
@@ -85,6 +91,9 @@ export function Before({ situation, detail, asks, current, given, queue, owner, 
   const started = detail.task.state !== "todo" || !!detail.deliveries?.length;
   // In a queue, it is not for the person to set going, unless the queue has stopped for something the lead has to look at.
   const queued = queue.trust === "fresh" ? queuedWords(queue.entry) : null;
+  // Why work is not to be set going now; null: it may be, or what is in the way is said beside the button or in the lists above.
+  const blocked = current === "old" ? "没读到最新的任务，先不能开工" : lacking ? null : asks === "asked" ? "先答上面问你的，再开工" : queued ? null
+    : asks === "offline" || asks === "old" ? notClear[asks] : (asks === "clear" || asks === "checking") && queue.trust === "old" ? "没读到开工队伍，还不知道能不能开工" : null;
   // Setting work going also waits for the reading of what is asked of the person.
   const going: Current = current === "old" || asks !== "clear" && asks !== "checking" || queue.trust === "old" ? "old"
     : current === "checking" || asks === "checking" || queue.trust === "unknown" ? "checking" : "current";
@@ -92,18 +101,16 @@ export function Before({ situation, detail, asks, current, given, queue, owner, 
     <div className="flex min-h-full flex-col gap-5">
       <Group title="写清楚了吗" rows={written.length ? written : [{ ok: true, words: "怎样算完成写清了" }]} />
       <Group title="谁来" rows={who} />
-      <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
-        {started ? <p role="status" className="flex-1 text-text-secondary">已经开工了</p> : given ? <p role="status" className="flex-1 text-text-secondary">{given}</p>
-          : current === "old" ? <p role="status" className="flex-1 text-warning">没读到最新的任务，先不能开工</p>
-          : lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
-          : asks === "asked" ? <p className="flex-1 text-warning">先答上面问你的，再开工</p>
-          : queued ? <p role="status" className="flex-1 text-warning">{queued.words}</p>
-            : (asks === "clear" || asks === "checking") && queue.trust === "old" ? <p role="status" className="flex-1 text-warning">没读到开工队伍，还不知道能不能开工</p>
-            : (asks === "clear" || asks === "checking") && queue.trust === "unknown" ? <p role="status" className="flex-1 text-text-secondary">还不知道能不能开工</p>
-            : asks === "clear" || asks === "checking" ? <p className={`flex-1 ${nobody ? "text-warning" : "text-text-secondary"}`}>{nobody ? leader ? `${nobody}还没定，开工前由${leader.to}定` : `${nobody}还没定` : "可以开工了"}</p>
-              : <p role="status" className="flex-1 text-text-secondary">{notClear[asks]}</p>}
-        {!started && !given && !lacking && asks !== "asked" && !queued?.waits && leader && <Told id={sayKey(detail.task.id, wordingKey(detail.revision), "start")} tell={leader} words={start} when={going} situation={situation}>让{leader.to}开工</Told>}
-      </div>
+      {!started && <div className="mt-auto flex items-center gap-3 border-t border-border pt-3">
+        {given ? <p role="status" className="flex flex-1 items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-running" />{given}</p>
+          : current !== "old" && lacking ? <p className="flex-1 text-warning">还差 {lacking} 样，补齐才能开工</p>
+          : current !== "old" && asks !== "asked" && queued ? <p role="status" title={queued.more} className="flex flex-1 items-center gap-2"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${queued.dot}`} />{queued.words}</p>
+          // With nobody to tell there is no button to rest on: the reason is written.
+          : blocked && !leader ? <p role="status" className="flex-1">{blocked}</p>
+          : <span className="flex flex-1">{(asks === "unknown" || (asks === "clear" || asks === "checking") && queue.trust === "unknown") && <Reading />}</span>}
+        {!given && leader && (blocked !== null || !lacking && asks !== "asked" && !queued?.waits) &&
+          <Told id={sayKey(detail.task.id, wordingKey(detail.revision), "start")} tell={leader} words={start} when={going} why={blocked} situation={situation}>让{leader.to}开工</Told>}
+      </div>}
     </div>
   );
 }

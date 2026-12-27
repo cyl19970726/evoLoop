@@ -3,6 +3,7 @@ import { reviewMetadata, validatePreviousReview } from "./documents/organization
 import { deriveStageProjection } from "@evoloop/contracts/stage-projection";
 import { NEW_TASK_METHOD, commandSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { commandPermissionPolicy, commandPolicy } from "./command-policy.js";
+import { assertNotTakenIntoSquad, mayBeSquadLead, requireSquadLead } from "./squads.js";
 export { commandPermissionPolicy, commandPolicy } from "./command-policy.js";
 import { applyTaskAttention } from "./task-attention-command.js";
 import { requireTaskTimingReady } from "./task-timing-guard.js";
@@ -21,14 +22,19 @@ import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } 
 import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
 import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
+import { improvementLooks, watchImprovements } from "./improvement-watch.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
+export { AGREE, IMPROVEMENT_METHOD, MOVED_ON, NOT_NOW } from "./improvement-gate.js";
+export { nextChase } from "./improvement-chase.js";
+export { improvementInShort, plainHeadings } from "./improvement-tasks.js";
+export type { ImprovementChase, ImprovementWatch, LastTry } from "./improvement-watch.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
 import { currentRetentions, validateDispatchBasis, validateReselectedOriginals, validateSelectedExternalBasis } from "./runtime/basis.js";
-import { applyRole, applyRoleBootstrap, RoleRuleError, takesNewWork } from "./roles/index.js";
+import { applyRole, applyRoleBootstrap, RoleRuleError, standingOf, takesNewWork } from "./roles/index.js";
 import { applyRoleRuntime } from "./roles/runtime.js";
 import { applyResident } from "./resident-hosts.js";
 import { applySessionMessage } from "./session-messages/index.js";
@@ -41,6 +47,7 @@ import { applyTeam, guardTeamCommand } from "./team.js";
 import { acceptanceNobodyCouldGive } from "./acceptance-signable.js";
 import { applyFlow, flowPin, flowReviewConditions } from "./flow.js";
 import { applyRoleSettings } from "./role-settings.js";
+import { applyGoalMeasure } from "./goal-measure.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
@@ -49,7 +56,7 @@ import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
 import { applyDecisionRequest, recipientSubjects } from "./decision-requests/index.js";
-export { recipientSubjects } from "./decision-requests/index.js";
+export { briefAbout, recipientSubjects } from "./decision-requests/index.js";
 import { applyMessageGroup } from "./message-groups/index.js";
 import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assignments";
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
@@ -74,7 +81,7 @@ const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE
 import { applyProviderHoldRelease } from "./provider-hold.js";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
 import { applySessionRecovery, releasedByWords, releaseOwnStop, type RecoveryAuthority } from './session-recovery.js';
-export { MODEL_CHANGE_UNSUPPORTED_MESSAGE, releaseOwnStop } from './session-recovery.js';
+export { MODEL_CHANGE_UNSUPPORTED_MESSAGE, releasedByWords, releaseOwnStop } from './session-recovery.js';
 import type { SessionRecoveryView } from '@evoloop/contracts/session-recovery';
 
 export { DomainError } from "@evoloop/contracts/ports";
@@ -169,15 +176,18 @@ function commandSessionId(command: Command): string | undefined {
   return undefined;
 }
 
-/** Apply the single command-class table plus decision and Session-scope gates before any domain state is read. */
-export function authorizeCommand(principal: Principal, command: Command): void {
+/**
+ * Apply the single command-class table plus decision and Session-scope gates before any domain state is read. `squadLead`: the command table's decision
+ * is left to requireSquadLead, which decides inside the transaction; everything else is asked as of anyone.
+ */
+export function authorizeCommand(principal: Principal, command: Command, squadLead = false): void {
   const policy = commandPolicy(command.type);
   // An identity's extra command (archive/restore) replaces the decision requirement for that command only; the owning
   // document permission is still required.
   const extra = policy.decision && (command.type === "document.archive" || command.type === "document.restore") &&
     principal.extraCommands?.includes(command.type) === true;
   requirePermission(principal, command.projectId, policy.permission);
-  if (policy.decision && !extra) requireDecision(principal, command.projectId, policy.permission);
+  if (policy.decision && !extra && !squadLead) requireDecision(principal, command.projectId, policy.permission);
   if (policy.permission === "session") {
     const sessionId = commandSessionId(command);
     if (sessionId && !mayAccessSession(principal, command.projectId, sessionId))
@@ -316,8 +326,15 @@ export class WorkflowService {
     const parsed = isManifestCommand(input) ? manifestCommandSchema.safeParse(input) : commandSchema.safeParse(input);
     if (!parsed.success) throw new DomainError("INVALID_COMMAND", parsed.error.message);
     const command = parsed.data;
-    authorizeCommand(principal, command);
+    const squadLead = await mayBeSquadLead(work => this.deps.uow.read(command.projectId, work), principal, command);
+    authorizeCommand(principal, command, squadLead);
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
+    // To pass a notice on is for a squad's leader alone, whatever else that identity may decide.
+    const asLead = squadLead || command.type === "leader.notice.raise";
+    // Before anything is prepared for it; what this very operation did already is only told again.
+    if (asLead) await this.deps.uow.read(command.projectId, async reader => {
+      if ((await reader.getOperation(command.operationId))?.commandHash !== commandHash) await requireSquadLead(reader, principal, command);
+    });
     const asksOwner = command.type === "observation.record" && command.verdict === "owner";
     // Who the user is decides who may record a use: unreadable refuses, it does not fall back to "anyone who decides".
     const projectOwner = command.type === "task.liveUse.record"
@@ -355,7 +372,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
-      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId) };
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, now: this.deps.clock.now(), settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -366,13 +383,16 @@ export class WorkflowService {
         }
         return prior.result;
       }
+      // Thrown, not journalled, like every refusal for want of authority: once the file or the Task says otherwise the same operation goes through.
+      if (asLead) await requireSquadLead(tx, principal, command);
+      if (command.type === "task.update") await assertNotTakenIntoSquad(tx, principal, command);
 
       const createdAt = this.deps.clock.now();
       let result: CommandResult;
       let effects: Effect[] = [];
       try {
         const outcome = await tx.savepoint(() => this.apply(tx, principal, command,
-          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written, saidNow));
+          createdAt, subjectsFor, methodResultReview, bypassedStaffingChecks, confirmationEntry, guardMessagePost, projectOwner, written, saidNow, squadLead));
         result = outcome.result;
         effects = outcome.effects;
         // Read after the savepoint held and before the journal: the journalled receipt is what a replay returns.
@@ -451,16 +471,17 @@ export class WorkflowService {
   }
   private async apply(tx: Transaction, principal: Principal, command: Command, now: string, subjectsFor: (actorId: string) => string[],
     methodResultReview: MethodResultReview | undefined, bypassedStaffingChecks: readonly StaffingBypassCode[],
-    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false, saidNow = written): Promise<Outcome> {
+    confirmationEntry?: string, guardMessagePost?: SessionMessagePostGuard, projectOwner: string | null = null, written = false, saidNow = written, squadLead = false): Promise<Outcome> {
     if (command.type === "task.handoff.approve" || command.type === "task.handoff.sendBack")
       return reviewPersonalHandoff(tx, principal, command, now, this.deps,
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
     if (command.type === "flow.configure") return applyFlow(tx, principal, command, now);
     if (command.type === "role.settings.configure") return applyRoleSettings(tx, principal, command, now);
+    if (command.type === "goal.measure.set" || command.type === "goal.reading.record") return applyGoalMeasure(tx, principal, command, now);
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);
-    await guardTeamCommand(tx, principal, command, this.deps, confirmationEntry);
+    await guardTeamCommand(tx, principal, command, this.deps, confirmationEntry, squadLead);
     if (isLiveUseCommand(command))
       return applyLiveUse({ tx, principal, command, now, projectOwner, nextId: () => this.deps.ids.next(),
         ...(this.deps.collaborationAuthority && { isProjectActor: this.deps.collaborationAuthority.isProjectActor }),
@@ -499,7 +520,7 @@ export class WorkflowService {
     if (command.type === "session.input.reply")
       return applyNativeInputReply(tx, principal, command, now);
     if (command.type === "session.profile.set" || command.type === "session.identity.set" || command.type.startsWith("task.assignment.")) {
-      const result = await applySessionAssignment({ tx, principal, command: command as SessionAssignmentCommand, now });
+      const result = await applySessionAssignment({ tx, principal, command: command as SessionAssignmentCommand, now, squadLead });
       const effects = [{ kind: command.type, entityId: result.entityId, version: result.version! }];
       if (command.type !== "task.assignment.set") return { result, effects };
       // Today's assignment is told to its Session in the same transaction; what cannot be told is said in the receipt.
@@ -743,8 +764,8 @@ export class WorkflowService {
         await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
-        const ownerRole = await tx.getRole(command.owner);
         const decisionOnly = command.acceptanceTarget === "decision";
+        const ownerRole = decisionOnly ? await standingOf(await tx.getRole(command.owner), tx) : null;
         if (decisionOnly && !(command.kind === "research" && !!command.stageId && command.consumer === command.owner &&
           ownerRole?.proposal?.templateKey === "cognition" && hasDecisionAuthority(principal, command.projectId, "task")))
           problems.push(new DomainError("ACCEPTANCE_POLICY", "acceptanceTarget decision is only for a cognition Role's research Task in a stage, with consumer equal to owner and Task decision authority; every other Task requires current delivery use"));
@@ -1663,9 +1684,21 @@ export class WorkflowService {
   async liveUseWaiting(principal: Principal, projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     return this.read(principal, projectId, async reader => this.waitingView(reader, principal.actorId));
   }
-  /** The same list for the service's own reminders: no caller, so nothing is "for you". */
-  liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
-    return this.deps.uow.read(projectId, reader => this.waitingView(reader, null));
+  /** The same list for the service's own reminders: no caller, so nothing is "for you". Whoever looks at an 改进任务 is told by `improvementWatch`'s caller. */
+  async liveUseReminders(projectId: string, unread: (error: unknown) => void = () => {}): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    // What cannot be read keeps nobody else from being told; the two send under one message id, so none is told twice.
+    const settings = await Promise.resolve(this.deps.improvementTasks?.(projectId)).catch(() => null);
+    return this.deps.uow.read(projectId, async reader => {
+      const view = await this.waitingView(reader, null), taken = settings?.sender ? await improvementLooks(reader, settings).catch(error => { unread(error); return null; }) : null;
+      return taken ? { ...view, items: view.items.filter(item => !taken.has(item.taskId)) } : view;
+    });
+  }
+  /** The project has turned 改进任务 on: only there does its method name change what the service does. */
+  async improvementOn(projectId: string): Promise<boolean> { return !!await this.deps.improvementTasks?.(projectId); }
+  /** What the service has to do by itself for the project's 改进任务; null: the project has not turned that on, or names nobody to write as. */
+  async improvementWatch(projectId: string): Promise<import("./improvement-watch.js").ImprovementWatch | null> {
+    const settings = await this.deps.improvementTasks?.(projectId) ?? null;
+    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text), this.deps.clock.now())) : null;
   }
   private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     const observedAt = this.deps.clock.now(), limit = 500;
@@ -1938,6 +1971,8 @@ export class WorkflowService {
   }); }
   getRole(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => required(await reader.getRole(roleId), "Role")); }
   listRoles(principal: Principal, projectId: string, limit = 50, cursor?: string) { return this.read(principal, projectId, reader => reader.listRoles(pageLimit(limit), cursor)); }
+  /** The Role's latest trial or active revision; null for one never accepted. */
+  getLastStandingRoleRevision(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, reader => reader.getLastStandingRevision(roleId)); }
   listRoleRevisions(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => { required(await reader.getRole(roleId), "Role"); return reader.listRevisions(roleId); }); }
   getRoleRevision(principal: Principal, projectId: string, roleId: string, revisionId: string) { return this.read(principal, projectId, async reader => {
     required(await reader.getRole(roleId), "Role");

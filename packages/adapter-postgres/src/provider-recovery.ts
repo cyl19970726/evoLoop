@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { HOLD_OVER_AFTER_MS, HOLD_TOLD_AFTER_MS, NEVER_BEGAN_GATE_WAIT_MS, NEVER_BEGAN_OPENINGS_AN_HOUR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS, SETTLED_GATE_MAX_AGE_MS, nextProbeAt } from "@evoloop/contracts/provider-hold";
+import { HOLD_OVER_AFTER_MS, HOLD_TOLD_AFTER_MS, NEVER_BEGAN_GATE_WAIT_MS, NEVER_BEGAN_OPENINGS_AN_HOUR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS, SETTLED_GATE_MAX_AGE_MS, holdsProvider, nextProbeAt } from "@evoloop/contracts/provider-hold";
 import { NEVER_STARTED_FAILURE_CATEGORY, REFUSED_AT_START_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import type { ProviderProbeResult } from "@evoloop/contracts/runtime";
 import { MESSAGE_SENDER_SESSION_SQL, derivedUuidSql } from "./child-loss.js";
@@ -32,7 +32,11 @@ export async function claimDueProbes(db: Queryable, projectId: string, now: stri
   return claimed;
 }
 
-/** Records how a try ended. One that did not pass moves the next try; a reset time the provider gave this time replaces the older one. */
+/**
+ * Records how a try ended. One that did not pass moves the next try; a reset time the provider gave this time replaces the older one. The pause
+ * is for what the last answer said: a login that ends while the quota is spent needs a person, and waiting for the quota would not help. It is
+ * still tried, so it goes on by itself once somebody has logged in. The version stays: who reads the pause meanwhile can still release it.
+ */
 export async function settleProbe(db: Queryable, projectId: string, probe: DueProbe, result: ProviderProbeResult, now: string): Promise<void> {
   const failure = result.outcome === "refused" ? result.failure : null;
   const resetAt = failure?.quotaResetAt ?? null;
@@ -40,9 +44,12 @@ export async function settleProbe(db: Queryable, projectId: string, probe: DuePr
     WHERE project_id=$1 AND hold_id=$2 AND attempt=$3 AND finished_at IS NULL`,
     [projectId, probe.holdId, probe.attempt, now, result.outcome, failure?.category ?? null,
       (failure?.summary ?? (result.outcome === "error" ? result.detail : null))?.slice(0, 1000) ?? null, resetAt]);
+  const cause = holdsProvider(failure?.category) ? failure : null;
   if (result.outcome !== "passed")
-    await db.query("UPDATE runtime_provider_hold SET next_probe_at=$4 WHERE project_id=$1 AND hold_id=$2 AND state='held' AND probe_attempts=$3",
-      [projectId, probe.holdId, probe.attempt, nextProbeAt(probe.attempt, now, resetAt)]);
+    await db.query(`UPDATE runtime_provider_hold SET next_probe_at=$4,category=COALESCE($5,category),
+        reason=CASE WHEN category=$5 THEN reason ELSE COALESCE($6,reason) END
+      WHERE project_id=$1 AND hold_id=$2 AND state='held' AND probe_attempts=$3`,
+      [projectId, probe.holdId, probe.attempt, nextProbeAt(probe.attempt, now, resetAt), cause?.category ?? null, cause ? cause.summary.trim().slice(0, 1000) || cause.category : null]);
 }
 
 export interface ChildLossGate { sessionId: string; version: number; causeId: string; resumeMessageId: string | null; causeKind: "run" | "message"; lossReason: string; lostAt: string }
@@ -131,6 +138,7 @@ interface HoldNotice { holdId: string; provider: "codex" | "claude"; messageId: 
 export interface LongStop extends HoldNotice { category: string; openedAt: string; nextProbeAt: string | null;
   /** What waits for this provider and goes on by itself with it: Tasks in a Session's queue, and messages. What stands there for a person does not count. */
   tasks: number; messages: number }
+export interface LoginFoundLate extends HoldNotice { openedAt: string; nextProbeAt: string | null }
 export interface LongStopOver extends HoldNotice {
   /** The Leader was told that it stopped. */
   told: boolean;
@@ -140,11 +148,15 @@ export interface LongStopOver extends HoldNotice {
   leftBehind: number }
 
 const stoppedNoticeSql = (h: string) => derivedUuidSql("provider-stopped-message", `${h}.hold_id::text`);
+const loginNoticeSql = (h: string) => derivedUuidSql("provider-login-message", `${h}.hold_id::text`);
 const overNoticeSql = (h: string) => derivedUuidSql("provider-over-message", `${h}.hold_id::text`);
 /** SQL: a notice with this id was posted. The message is the only record of it, so a restart tells nothing twice. */
 const postedSql = (h: string, id: string) => `EXISTS(SELECT 1 FROM session_message n WHERE n.project_id=${h}.project_id AND n.message_id=${id})`;
 const holdNotice = (row: Record<string, any>): HoldNotice =>
   ({ holdId: row.hold_id, provider: row.provider, messageId: row.notice_message_id, operationId: row.notice_operation_id });
+
+/** What the notice of a long stop says where the login has ended: that is how it is known whether it was told. */
+export const LOGIN_ENDED = "登录失效了";
 
 /** The pauses open for an hour that the Leader was not told of, whoever has the alert: that it got through is not yet somebody who looked at it. */
 export async function listLongStops(db: Queryable, projectId: string, now: string): Promise<LongStop[]> {
@@ -165,6 +177,16 @@ export async function listLongStops(db: Queryable, projectId: string, now: strin
     ORDER BY h.opened_at,h.hold_id`, [projectId, now])).rows;
   return rows.map(row => ({ ...holdNotice(row), category: row.category, openedAt: row.opened_at.toISOString(),
     nextProbeAt: row.next_probe_at?.toISOString() ?? null, tasks: row.tasks, messages: row.messages }));
+}
+
+/** The stops the Leader was told of as a spent quota, where a later try found that the login has ended too: told once for each, whatever it says after that. */
+export async function listLoginsFoundLate(db: Queryable, projectId: string): Promise<LoginFoundLate[]> {
+  const rows = (await db.query(`SELECT h.hold_id,h.provider,h.opened_at,h.next_probe_at,${loginNoticeSql("h")} AS notice_message_id,
+      ${derivedUuidSql("provider-login-operation", "h.hold_id::text")} AS notice_operation_id
+    FROM runtime_provider_hold h JOIN session_message told ON told.project_id=h.project_id AND told.message_id=${stoppedNoticeSql("h")}
+    WHERE h.project_id=$1 AND h.state='held' AND h.category='authentication_failed' AND position($2 in told.content)=0 AND NOT ${postedSql("h", loginNoticeSql("h"))}
+    ORDER BY h.opened_at,h.hold_id`, [projectId, LOGIN_ENDED])).rows;
+  return rows.map(row => ({ ...holdNotice(row), openedAt: row.opened_at.toISOString(), nextProbeAt: row.next_probe_at?.toISOString() ?? null }));
 }
 
 /** That a stop is over is news for so long to a Leader that was not told of the stop; after it, and at the first start of a version that tells, it is not. */

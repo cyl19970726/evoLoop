@@ -23,7 +23,8 @@
 | [受管 Session 编制](#6-受管-session-编制所需配置) | `residentQueue.roleActors`、`runtime.materialCli`、`runtime.grants` 等 | 无（逐项见该节） | `session prepare` 每次重读；`runtime.enabled`、新增 HTTP 令牌、`runtime.grants` 新增的工作目录或模型要重启 | [准备或复用受管 Session](agent-cli.md#准备或复用受管-session) |
 | [加人规则与试行回看任务](#8-加人规则与试行回看任务) | `staffing` | 不拦、不建任务（未配置或 `enabled:false`） | 每次新建 Session 和每轮回看都重读；`pollIntervalMs` 只在启动时读 | [分工检查与加人规则](../architecture/contracts.md#分工检查与加人规则) |
 | [任务方法的结果回看](../product/tasks-and-documents.md#这一类事怎样越做越好) | `methodResultReviewers`（每个项目一项：`projectId`、`actorId`） | 空：任务关闭时不请任何人看 | 启动时读，改后重启 | [验收：声明、接力与关闭条件](../architecture/contracts.md#验收声明接力与关闭条件) |
-| [改进任务开工前的一道门](../architecture/contracts.md#改进任务开工前的一道门) | `improvementTasks`（每个项目一项，只写 `projectId`）。开之前先看两样：`projectOwners` 写了使用者是谁，不然归使用者点头的派不出去；团队文件里认得出统筹（岗位模板是 `lead`，或收 Leader 通知），不然全归使用者 | 空：不拦 | 派活、开工时重读，只在碰到这一类任务时读。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改进任务](../architecture/contracts.md#改进任务开工前的一道门) |
+| [改进任务开工前的一道门](../architecture/contracts.md#改进任务开工前的一道门) | `improvementTasks`（每个项目一项：`projectId`；可选 `senderActorId`，写了才[催人、问使用者](../architecture/contracts.md#改进任务过了日子没动系统来催)；可选 `remindEveryMinutes`，整数，最小 5，默认 1440）。后两个键旧版本不认识，写了整份配置都不收：先装认识它们的版本再写，要退回旧版本，先把它们拿掉。`senderActorId` 不能是统筹或使用者，要有 `task`、`session` 权限，进得了统筹的会话。换掉或拿掉它，旧的那个身份先在身份文件里留 10 分钟，让它把问过的收回（收了几条，日志里有）；删早了、收走了 `task`、换过令牌的都收不回，要统筹或使用者自己撤，是谁发的看日志。换了身份，以前答过“可以改”还没派的不算了，答过“再等几天”的也会再问一遍。开之前先看两样：`projectOwners` 写了使用者是谁，不然归使用者点头的派不出去；团队文件里认得出统筹（岗位模板是 `lead`，或收 Leader 通知），不然全归使用者 | 空：不拦、不催 | 派活、开工时重读，只在碰到这一类任务时读；催的那一轮每 5 分钟读一次。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改进任务](../architecture/contracts.md#改进任务开工前的一道门) |
+| [改前改后的数](../architecture/contracts.md#改前改后的数) | `numbers`（每个项目一项：`projectId`；可选 `readerActorIds`，使用者和统筹以外谁能问，最多 20 个，几个群共用的身份写了也不行，`/health` 会写 `partly`；群会话要认得出签名的身份，见 `runtime.materialCli`） | 空：谁问都像问一个不存在的地址 | 每次问的时候重读。装上带这一段的版本以后再写：旧版本不认识这个段名，整份配置都不收 | [改前改后的数](../architecture/contracts.md#改前改后的数) |
 | [阶段关注](#5-阶段关注) | 没有开关，门槛用命令修订 | 服务运行就评估，每 30 秒一次 | 不适用 | [阶段等待由事实推导](../architecture/contracts.md#阶段等待由事实推导) |
 | [用量上限与上下文交接](#7-用量上限与上下文交接) | `runtime.dailyBudget`、`runtime.contextBudget` | 都不限 | 上限与开关在每个普通结果通知前重读；账本时区在启动时读 | [长会话的上下文交接](../architecture/session-runtime.md#长会话的上下文交接与每日用量上限) |
 
@@ -33,7 +34,7 @@
 
 | 写错的是 | 会怎样 |
 | --- | --- |
-| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`、`improvementTasks`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发。**有四段例外：** `repositories`、`feishu`、`knowledge`、`methodResultReviewers` 服务只在启动时读一次，开着的时候才写错，还照启动时那份在用（`as_started`），重启以后才关 |
+| `sessionMessages`、`directInputs`、`residentQueue`、`scheduling`、`automaticAcceptance`、`flowCheckSenders`、`methodResultReviewers`、`leaderResultNotices`、`repositories`、`feishu`、`knowledge`、`messageConnectors`、`improvementTasks`、`numbers`，以及 `runtime` 里的 `grants`、`delegationTemplates`、`browserRead` | 这一段关着（`closed`）：上一份里写的也不算。要用到它的请求回 503 `CONFIGURATION_SECTION_CLOSED`，说出是哪一段（`numbers` 只对使用者和统筹这样回，别人是 404）；后台要用到它的活停在原地，不会当成“没有授权”去拒掉，也不会换别人发。**有四段例外：** `repositories`、`feishu`、`knowledge`、`methodResultReviewers` 服务只在启动时读一次，开着的时候才写错，还照启动时那份在用（`as_started`），重启以后才关 |
 | `sessionStallMinutes`、`alerts` | 接着用上一份对的（`previous`）；服务刚起来、没有上一份，就当没写（`unset`）。`alerts` 写成关的，或者 `outlet` 跟上一份不一样，一律当没写：不再往旧地址发 |
 | `runtime` 里其余的数字和开关 | 接着用上一份对的（`previous`）。`materialCli`、`dailyBudget`、`contextBudget`、`blockedVersions` 自己写对了的用新的，文件里找不到的照上一份。服务刚起来、没有上一份，整份不收，服务起不来 |
 | `orchestration`、`staffing`、`projectOwners`、`runtime.materialCli`、`runtime.dailyBudget`、`runtime.contextBudget`、`runtime.blockedVersions`，不认识的段名，整份不是 JSON | 整份不收（`refused`）：这几处空着反而更宽。要读配置的事都停下，正在跑的会话接着跑；这时候重启，服务起不来 |
@@ -392,12 +393,12 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 提供方暂停、全组织停摆这两类事，原来只有桌面会话里的文字和工作台页面顶部的横幅，没人打开工作台就没人知道（2026-11-13 DeepSeek 额度用完，暂停 34.5 小时，使用者全程没有收到任何工作台之外的通知）。现在系统自己向一个**配置好的出口**发一条消息，不依赖 Leader、需求 Session 或有人打开工作台。
 
 **什么时候发。** 每个有读、写、审阅身份的项目，每 15 秒评估一次（`pollIntervalMs`）：
-1. **提供方暂停打开**：发一条“提供方已暂停”，写明提供方、原因类别（额度用完／认证失败）、开始时间（UTC）、受影响的 Session（职责和短编号，最多列 6 个，另报总数）、当时压着几件活（就绪未派、在队伍里排队、等验收各多少）和提供方给的原因（先脱敏、截到 200 字）。**放行**时再发一条“已放行”，写共暂停多久、放行人和理由。
+1. **提供方暂停打开**：发一条“提供方已暂停”，写明提供方、原因类别（额度用完／认证失败）、开始时间（UTC）、受影响的 Session（职责和短编号，最多列 6 个，另报总数）、当时压着几件活（就绪未派、在队伍里排队、等验收各多少）和提供方给的原因（先脱敏、截到 200 字）。打开时是额度用完、后来自动试调才试出登录也失效的，再补一条，写明要先重新登录；一条暂停只补一次，等第一条送到（或者放弃）以后才补。补的那条还没送出去，暂停就放行了，或者又试出登录是好的，就撤掉不发。**放行**时再发一条“已放行”，写共暂停多久、放行人和理由。
 2. **额度挡住的会话（迁移 211）**：会话的恢复门因一次消息或 Run 失败而关上（只算失败关门；之后因有界认领释放要复核、执行配置要复核等原因再关上的不算），那次失败的类别是模型额度或余额用完（`failure_category=quota_exhausted`），而它的提供方现在没有暂停，就发一条“会话因模型额度用完被挡住”，写明会话（职责和短编号）、从什么时候起、排着几条消息、错误类别和分类后的原因、模型、挡住它的那条消息或 Run；提供方是在挡住之后放行的，再写放行时间和这个会话没接回的拒绝码（例如 `PROFILE_NOT_ACTIVE`）。最常见的就是这种：暂停放行了，这个会话没跟着接回，门一直关着（一次真实事故中，一个会话这样被挡了十几个小时，没有任何告警）。没有暂停、直接被额度失败挡住的会话也一样发。提供方暂停期间不发这一条，暂停自己的告警已经说了。门打开（有人用 `runtime.session.recovery.resume` 放行）、换成别的原因、或会话关闭时，发一条“不再被额度挡住”，写共挡住多久、放行人和理由；时间不早于告警打开的时刻，会话关闭的按关闭时间。同一个原因放行后又挡住，算新的一段，另发一条。鉴权失败、启动前被拒、普通的原生失败都不发这一条。负责人自己开的会话（own Session）不报。**这条只给运营值守**：它只走下面的出口，不写进任何会话，不开决定请求，也不找负责人。这条告警**确实送到**（`open_delivered_at` 有值、告警仍打开）之后 30 分钟内，同一个会话的“卡住”提醒不发给统筹（`session_attention_skip` 记 `QUOTA_ON_CALL`），留给值守处理；满 30 分钟还挡着，照旧告诉统筹，只告诉一次。没配出口、出口发不出去、告警泵不看这个项目时，统筹照旧在“卡住”满 `sessionStallMinutes` 时收到。项目有受管需求会话时，卡住提醒照常发给需求会话，不等这 30 分钟：需求身份管实例运维，不是负责人，这是有意的。
 3. **Codex 子进程断开（迁移 214）**：被断开打断、系统没有自动接回的会话，一个会话一条“没有自动恢复”（`child_loss_block`，键 `child-loss:<会话>:<原消息或 Run>:<段>`，段是关门时刻或 `in-flight`，再次关门另起一段），写明会话、断开原因和时间、被打断的消息或 Run、系统为什么没放开；门不再等那一轮时发一条恢复。可恢复的断开先等系统自己接回，最多 3 分钟（没有完成时间的那一轮最多 13 分钟）。另外每个断开的子进程发一条记录（`child_loss`，键 `child-loss-child:<startId>`），列出它打断的每一轮、发送方、是否已自动接回；只发这一条，没有恢复消息。**这两条只给运营值守**，不开决定请求，也不找负责人。`child_loss_block` 确实送到之后 30 分钟内，执行中断通知不发给需求会话或统筹；满 30 分钟还没好照旧发，一次断开只发一条。“卡住”提醒不等值守，门关上满 `sessionStallMinutes` 照样发，发过、还没好的，执行中断通知不再发第二条；执行中断先发了、后面排着的话又满了卡住时限，“卡住”还会再发一条。没配出口或发不出去时照旧马上发执行中断通知。配了出口、这一段的告警还没打开时，执行中断通知先等告警；到应发时刻再过 3 分钟加先手时间仍没有告警，才照旧发。细节见[会话运行时](../architecture/session-runtime.md#被子进程断开打断的会话自动放开)。
 3. **停摆**：从最近一次**真正开始的 Run** 起、或最近一次提供方放行起、或项目创建起，超过 `stallMinutes`（默认 30 分钟）没有新的 Run，现在没有 Run 在跑，**没有提供方暂停（暂停已经说明了原因，不再叠一条）**，并且有活在等（就绪未派的 Task、队伍里排队的项、**还没有任何观察的**等验收交付），才发一条“已超过 N 分钟没有新的 Run”。**普通消息 Turn 不算 Run，两个方向都不算**：它不会让停摆发不出来（周期性的需求代班消息短于阈值时，若算活动就永远不告警），也不会结束一次已发出的停摆（否则先发“停摆已解除”、再发第二条新告警，周期性消息会来回刷屏）。停摆只在**停摆开始之后创建了一个真正开始的新 Run**（越过启动前检查、有原生 Turn，或已在运行／已结束）、或不再有活在等时结束；**真正开始＝正在运行，或运行过并结束（completed、interrupted，或拿到原生 Turn 之后才 failed）；停在 requested 或 dispatching（预留了、没开始，派发卡住正是这条告警要抓的）、结果未知（unknown），以及启动前检查失败（RECIPIENT_UNBOUND 一类，没有原生 Turn）的 Run 都不算开始**：它既不结束已发出的停摆（不发恢复、不重发 opened，重复多少次都一样），也不推迟尚未发出的停摆，发一条“停摆已解除”；停摆期间新打开的提供方暂停不结束它。已有 `notUsed`／`failed` 观察的交付是已退回作者的，已有 `used` 观察的是已验收的，都不算等验收。安静时段没有活在等不发。
 
-**排程停摆（Task 70da6d67，迁移 120）。** 告警泵直接读排程泵自己的状态（不经过任何日程，所以排程停了也藏不住）：`state=error`，或最近一次轮询 `lastTickAt` 比阈值还旧（没有轮询过时从告警泵启动算起），就发一条“排程停摆”，写明项目、state、最近错误的开头（脱敏、截短）、`lastTickAt` 和阈值；恢复后发“排程已恢复”。一次轮询正在进行时排程状态显示 `running` 且清掉了上次的错误，所以 `running` 时按上一次已结束的结果判断（错误仍是错误），恢复要求一次成功的轮询（`idle` 或 `no-authority`、没有错误）；刚启动、还不知道上次结果时见到 `running` 不算恢复。慢失败的轮询因此只算一次停摆。阈值默认取“两个排程轮询间隔（60 秒）”和 5 分钟中较大的，可在 `alerts` 里用 `schedulingStallMinutes` 覆盖（可省略）。排程健康、只是没有日程到点时照常轮询，不算停摆；排程未启用、已停止或本实例没有写权限不盯。一个项目同时最多一条未恢复的排程停摆（`kind=scheduling_stall`，键 `scheduling:<时间>`），出口失败只记错误，排程和执行服务不受影响。
+**排程停摆（Task 70da6d67，迁移 120）。** 告警泵直接读排程泵自己的状态（不经过任何日程，所以排程停了也藏不住）：`state=error`，或最近一次轮询 `lastTickAt` 比阈值还旧（没有轮询过时从告警泵启动算起），就发一条“排程停摆”，写明项目、state、最近错误的开头（脱敏、截短）、`lastTickAt` 和阈值。`state=error` 多半是一步出错，其余的照旧做完；读不了配置的，一轮都没跑，也是 `error`。所以写“出错的那部分没做成，别的日程不一定受影响”，哪一种看最近错误；没有轮询的，写日程不会开 Run。恢复后发“排程已恢复”。一次轮询正在进行时排程状态显示 `running` 且清掉了上次的错误，所以 `running` 时按上一次已结束的结果判断（错误仍是错误），恢复要求一次成功的轮询（`idle` 或 `no-authority`、没有错误）；刚启动、还不知道上次结果时见到 `running` 不算恢复。慢失败的轮询因此只算一次停摆。阈值默认取“两个排程轮询间隔（60 秒）”和 5 分钟中较大的，可在 `alerts` 里用 `schedulingStallMinutes` 覆盖（可省略）。排程健康、只是没有日程到点时照常轮询，不算停摆；排程未启用、已停止或本实例没有写权限不盯。一个项目同时最多一条未恢复的排程停摆（`kind=scheduling_stall`，键 `scheduling:<时间>`），出口失败只记错误，排程和执行服务不受影响。
 
 **提供方暂停只解释它自己的 Session（Task 70da6d67）。** 上面“停摆”条件里的“没有提供方暂停”改为：暂停只解释**只有被暂停提供方的 Session 才能做的活**——就绪未派的 Task（其负责 Role 有 Session 且全在被暂停的提供方上）、排在被暂停 Session 名下的队伍项、等验收且验收人的 Session 全在被暂停提供方上的交付，这些不计入。其余提供方的 Session 有活在等、又超过阈值没有新 Run 时照常发停摆，文字里写“另有 N 个 Session 因 <提供方> 暂停”。跟着 Flow 走的交付有几个检查席，验收人只是第一个，还没有人答过的一律计入。验收人若查不到对应 Session，按未被解释计。这两种都可能多报。**已开的停摆**只在停摆开始后有新 Run、或已经没有任何活在等时结束；停摆期间新开的提供方暂停不结束它（结束判断计入被暂停 Session 的活）。
 
@@ -406,9 +407,11 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 - 换了型号、引擎还是不认识，旧的结束，另发一条。会话开始关了，也结束。
 - 两次评估之间来了又走的，不发。两次评估之间好过一阵、又不认识同一个型号的，算同一条。自己开的会话不报：客户端在它那一页和侧栏写着。
 
+**服务外面定时的活（迁移 230）。** 备份、清磁盘、叫醒席位的铃这些，写进清单的，该跑没跑、没跑成、看不到，各发一条（`outside_schedule`，键 `outside:<哪一样>:<看到的毫秒>`；看不到的按读它的地方合成一条，`run` 是 `unseen`，有哪几样在 `titles`），好了再发一条；清单自己没跟上、读不懂、有几样写错，各发一条 `outside_list`。什么算漏、什么时候关，见[会叫人](../architecture/outside-schedules.md#会叫人)。没配出口也照样记，只是不发。
+
 **不认识的种类不发。** 退回旧版以后，表里可能留着新版才有的种类。旧版不发它们，也不改它们，等新版装回来再收。迁移 217 以前的版本没有这条规矩：那时还没送出去的新种类，会被它发成“停摆”；开始那条送过、好了那条没送的，会被它发成“停摆已解除”。
 
-**不重复。** 每次事件是一行 `ops_alert`（提供方暂停按暂停编号 `hold:<id>`，额度挡住的会话按 `quota-block:<会话>:<失败的消息或 Run>:<门关上的时刻>`，一段一条，同一会话同时至多一条打开的，停摆按开始时刻 `stall:<时间>`），开始消息和恢复消息各记送达时间；服务重启、换一个协调器实例、重复评估都不会再发一遍。试满 12 次放弃的消息不再进每轮的发送批次，不会挤掉新的告警。
+**不重复。** 每次事件是一行 `ops_alert`（提供方暂停按暂停编号 `hold:<id>`，后来补的那条是 `hold:<id>:login`，它只有开始消息，恢复看暂停自己那条；额度挡住的会话按 `quota-block:<会话>:<失败的消息或 Run>:<门关上的时刻>`，一段一条，同一会话同时至多一条打开的，停摆按开始时刻 `stall:<时间>`），开始消息和恢复消息各记送达时间；服务重启、换一个协调器实例、重复评估都不会再发一遍。试满 12 次放弃的消息不再进每轮的发送批次，不会挤掉新的告警。
 
 **出口。** 只有一种通用出口，由需求 Session 在私有集成配置（`EVOLOOP_INTEGRATIONS_FILE`）的 `alerts` 里接到使用者实际收得到的通道，用哪个通道不在这里决定：
 
@@ -419,7 +422,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 或 `"outlet": { "kind": "command", "argv": ["/绝对路径/notify", "…"], "timeoutMs": 10000 }`。webhook 把告警作为 JSON `POST` 出去（只接受 http/https，不跟随重定向，不读取也不保存对方的回答）；command 不经 shell，告警 JSON 写到它的标准输入，环境只有 `PATH`（要别的环境变量请在脚本里自己设）。没有 `alerts` 或 `enabled` 为 false 就一条也不发。
 
-**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
+**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`／`outside_schedule`／`outside_list`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
 
 **结果通知找不到唯一统筹。** 从第二席实际就绪与通知泵启用或重启的较晚时点起算五分钟。泵按绑定和关闭事件还原连续并存时段，即使稍后才轮询到双席也按原时点计时。首次开启前，重启或重新取得写入权后重新计时。告警已开启且双席阻塞持续时，重启沿用原告警和投递回执。两轮之间恢复过单席时，从下一席实际就绪重新计时。确有待送结果时记录 `leader_session_ambiguous`，今天页和团队页从项目的 `runtime/leader-recipient-alert` 读取同一事件与完整会话编号。通知按现有需求身份绑定发送，同时由已配置的外部告警出口发送开始和解除消息。需求会话的投递独立于外部出口；排查送达时可按项目与告警键核对 `leader_recipient_alert_delivery` 的原消息、操作、投递时间和拒绝原因。
 
@@ -560,6 +563,7 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 - **导入通知没有正式命令。** 迁移导入的 Leader 通知只能由维护者直接标记，没有权限检查和操作回执（见[迁移之后先处理导入的通知](#迁移之后先处理导入的通知)）。
 - **即时输入的能力查询不核运行时。** 对 Claude 或非 alpha.6 的 Codex 也可能回答 `steer`，提交时才被拒绝或记为未知（见 [Session 运行时 §3](../architecture/session-runtime.md#3-即时输入执行中收到的消息怎样处理)）。
 - **托管压缩只在 alpha.6 可用。** 隔离测试只用替身，不验证有认证的模型压缩。
+- **统筹停住的时候，改进任务照样算告诉过它。** 话在它那里排着，过一个间隔就去问使用者。不另外处理：统筹停住那张卡，使用者早就看得到。
 - **上下文交接仍由维护者执行。** 服务会暂停普通通知并生成摘要，但不会自动创建新原生线程、迁移 Leader 目标或替使用者确认接手；这套操作尚未在正式实例做长期运行验收。
 
 ## Session 队伍调度程序
@@ -625,6 +629,8 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 ## Leader 通知包
 
 **开关（默认关闭）。** 在 `leaderResultNotices` 里加 `"packets": true`：之后新产生的通知走通知包；不写或 `false` 时，新通知仍是一条通知一条消息，与未发布这个功能时一致（迁移 089 本身只加一列和一张开关表，不改变既有行为）。通知泵每轮重读配置并把开关抄进数据库，不需要重启。`enabled:false` 时不投递新通知，但已发出的包仍会收尾（对账、取消没开始的包消息）。回退：把 `packets` 改回 `false`——没进过包的通知回到旧路径，进过包的项由包处理完。上线要先看发布顺序：089 不得早于 084–088 进入正式库。
+
+团队文件里写了有组长的组，要开着这个开关组长才收得到；关着时通知照旧都到 Leader。`GET /api/projects/PROJECT/work-management/notices` 的 `packets` 说现在开没开。组长收不到满 10 分钟，压着的卡住类通知会报给 Leader；这个时长由正在跑的协调服务自己数，重启后重新数。
 
 通知泵在发现等待中的新通知时按包送达：最早一项等满 60 秒、Leader 空闲、没有可以开始的人的消息排队、恢复门打开才合成一包并发一条消息。包的步骤（`leader.noticePacket.build`、`.sent`、`.observe`）只由配置里的通知发送身份（`senderActorId`）运行，Leader 和其他有 `management` 类别与决定权的身份不能运行；它们的处置命令 `leader.notice.handle` 需要 `management` 类别。逐项状态、各步骤和恢复见[接口合同](../architecture/contracts.md#leader-通知层)。
 

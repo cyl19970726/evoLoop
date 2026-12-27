@@ -1,14 +1,20 @@
 /** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, LoaderCircle } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, chatDraftKey, useDraft, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { dropped, useHanging } from "../../data/tray";
+import { pasteAttaches } from "../../../shared/attach";
+import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
+import { Reading, Spoken } from "../../shell/Reading";
+import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
+import { engineNames, type Engine } from "../agent/who";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
 import { justMade, notSent } from "./made";
@@ -36,6 +42,9 @@ export function NewSessionPage({ onOpenSession }: { onOpenSession: (id: string) 
 function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenSession: (id: string) => void }) {
   const { id: spaceId } = useSpace(), link = useLink(), list = useResource("ownSessions");
   const [text, setText] = useDraft(draftKey), [choices, keep] = useChoices();
+  // A first sentence carries nothing yet: what is pasted or dropped here says so, and is not taken.
+  const [hung, refusals] = useHanging(spaceId, draftKey, null), takeOff = useCallback((id: string) => refusals.remove(id), [refusals]);
+  const notYet = { closed: "new-session" as const, takesImages: null };
   const [trouble, setTrouble] = useState<string | null>(null), [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null), going = useRef(false), here = useRef(true), back = useBackToBox(box);
   useEffect(() => { here.current = true; box.current?.focus(); return () => { here.current = false; }; }, []);
@@ -63,7 +72,8 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     const words = text.trim();
     if (going.current || !choices || !model || !words || offline) return;
     if (words.length > 16_000) return setTrouble("太长了，删短一点");
-    if (mode === "branch_existing" && !branch) return setTrouble("先选一条分支");
+    // The button that picks it says so.
+    if (mode === "branch_existing" && !branch) return;
     const body: Body = { text: words, mode, model: model.model, ...mode === "talk" ? {} : { repositoryId: repository!.id }, ...branch ? { branch } : {} };
     going.current = true; setSending(true); setTrouble(null);
     const stop = (why: string) => { going.current = false; setSending(false); setTrouble(why); };
@@ -79,7 +89,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     // Another one now, and the one before was never answered: if it was made all the same, this would be a second for the same work.
     if (sent && !again) {
       const before = await ask("own.find", { spaceId, id: sent.ids.id });
-      if (!before.ok) return stop("上一次建没建还查不到，先不发。");
+      if (!before.ok) return stop("没发出去，再按一次。");
       if (before.value) {
         if (sent.body.text !== words) {
           // They go to its own box, after anything already there; one with no box leaves them where they are.
@@ -96,9 +106,9 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
     }
     const ids = again ?? { operationId: crypto.randomUUID(), id: crypto.randomUUID(), messageId: crypto.randomUUID() };
     // Not sent unless it is written down: without that, a restart would forget it and send it as a new one.
-    if (!await keep({ sent: { ids, body } })) return stop("这次请求没能记在这台电脑上，先不发。");
+    if (!await keep({ sent: { ids, body } })) return stop("没发出去：这台电脑没记下来。");
     const reply = await ask("own.create", { spaceId, create: { ...ids, ...body } });
-    if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话，不知道建没建。再按一次发送，不会建出两个。" : reply.error.message);
+    if (!reply.ok) return stop(reply.error.code === "UNREACHABLE" ? "没收到回话。再按一次发送，不会建出两个。" : reply.error.message);
     taken(spaceId, words);
     open(reply.value);
   };
@@ -110,11 +120,19 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   };
 
   return (
-    <form onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2">
-      {offline && <p role="status" className="text-label text-warning">离线，写的话会留着，接上以后再发。</p>}
-      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+    <form onSubmit={event => { event.preventDefault(); void send(); }} className="flex flex-col gap-2"
+      onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
+      onDrop={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); void refusals.offer(dropped(event.dataTransfer), notYet, false); } }}>
+      {trouble && <p role="alert" className="text-label">{trouble}</p>}
       <div className="flex flex-col gap-3 rounded-xl border border-line-strong bg-raised p-3.5 transition-colors duration-150 focus-within:border-figure-rest">
+        <Tray tiles={hung.tiles} remove={takeOff} />
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
+          onPaste={event => {
+            const files = event.clipboardData.files;
+            if (!pasteAttaches(event.clipboardData.getData("text/plain"), [...files].map(file => file.name))) return;
+            event.preventDefault();
+            void refusals.offer([...files].map(file => ({ file, folder: false })), notYet, true);
+          }}
           className="max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent leading-6 outline-none [field-sizing:content]" />
         <div className="flex min-w-0 items-center gap-2">
           {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
@@ -122,15 +140,15 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
           <span className="flex-1" />
-          {model && <Pick label={`模型：${model.name}`} align="end" onClose={back.onCloseAutoFocus} shown={<span className="truncate">{model.name}</span>}>
-            {options.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === model.model} onSelect={() => { back.chosen(); void keep({ model: item.model }); }} />)}
+          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="truncate">{model.name}</span>{/* Nothing to choose here: a session begins with it never set. */}<HowHard effort={null} /></>}>
+            <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
           </Pick>}
-          <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices} title={offline ? "离线，草稿会留着" : "发送"}
+          <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices || mode === "branch_existing" && !branch} title={offline ? "离线，草稿会留着" : "发送"}
             className="flex size-8 flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
-            <ArrowUp size={16} aria-hidden="true" />
+            {sending ? <LoaderCircle size={16} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={16} aria-hidden="true" />}
           </button>
+          {sending && <Spoken what="正在建" />}
         </div>
-        {sending && <p role="status" className="text-label text-text-secondary">正在建</p>}
       </div>
     </form>
   );
@@ -142,13 +160,25 @@ function Pick({ label, shown, children, align = "start", onClose }: { label: str
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} className="flex h-8 min-w-0 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
+        <button type="button" aria-label={label} className="flex h-8 min-w-0 max-w-[280px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align} className="max-h-[320px] w-[240px] overflow-y-auto" onCloseAutoFocus={onClose}>{children}</DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** The models under whose engine they run: what is picked is who does the work. */
+function Models({ models, chosen, onSelect }: { models: OwnSessionOptions["models"]; chosen: string; onSelect: (model: string) => void }) {
+  const groups = (Object.keys(engineNames) as Engine[]).map(engine => ({ engine, models: models.filter(item => item.runtime === engine) })).filter(group => group.models.length);
+  return groups.map((group, index) => (
+    <DropdownMenuGroup key={group.engine} aria-label={engineNames[group.engine]}>
+      {index > 0 && <DropdownMenuSeparator />}
+      <DropdownMenuLabel className="flex items-center py-1"><EngineMark engine={group.engine} /></DropdownMenuLabel>
+      {group.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === chosen} onSelect={() => onSelect(item.model)} />)}
+    </DropdownMenuGroup>
+  ));
 }
 
 function Choice({ name, chosen, onSelect, side }: { name: string; chosen: boolean; onSelect: () => void; side?: string }) {
@@ -166,7 +196,7 @@ function Modes({ box, spaceId, repositoryId, mode, branch, onMode }: { box: RefO
   const [open, setOpen] = useState(false), [branches, setBranches] = useState(false), back = useBackToBox(box);
   const pick = (next: OwnSessionMode, picked: string | null) => { back.chosen(); onMode(next, picked); };
   const change = (next: boolean) => { setOpen(next); if (!next) setBranches(false); };
-  const shown = mode === "branch_existing" && branch ? `接着 ${branch} 改` : modeNames[mode];
+  const shown = mode === "branch_existing" ? branch ? `接着 ${branch} 改` : "选一条分支" : modeNames[mode];
   return (
     <DropdownMenu open={open} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
@@ -219,9 +249,9 @@ function Branches({ spaceId, repositoryId, chosen, back, onPick }: { spaceId: st
           </DropdownMenuItem>
         ))}
         <p role="status" className="px-2.5 py-1 text-label text-text-secondary">
-          {!read ? "正在读" : "trouble" in read ? read.trouble : read.items.length ? "" : q ? "没有这样的分支" : "还没有别的分支"}
+          {!read ? <Reading /> : "trouble" in read ? read.trouble : read.items.length ? "" : q ? "没有这样的分支" : "还没有别的分支"}
         </p>
-        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>再读一次</DropdownMenuItem>}
+        {read && "trouble" in read && <DropdownMenuItem onSelect={event => { event.preventDefault(); setRead(null); setTries(value => value + 1); }}>重读</DropdownMenuItem>}
       </div>
     </>
   );
@@ -232,7 +262,7 @@ function GoOn({ onOpen }: { onOpen: (id: string) => void }) {
   const list = useResource("ownSessions"), decisions = useResource("decisions"), zone = useZone(), link = useLink();
   const waiting = sessionsWaitingForYou(decisions.data), offline = link.state === "offline" || link.state === "stopped";
   const items = list.data?.filter(item => item.state !== "ended") ?? [];
-  if (!items.length) return list.error && !list.data ? <p role="status" className="text-label text-warning">会话没读到</p> : null;
+  if (!items.length) return list.error && !list.data ? <p role="status" className="text-label">会话没读到</p> : null;
   return (
     <section aria-label="接着做" className="rounded-[10px] border border-border">
       <h2 className="flex h-11 items-center border-b border-border px-3.5 font-semibold">接着做</h2>

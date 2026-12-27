@@ -75,7 +75,7 @@ Accept: text/event-stream
 | --- | --- |
 | `task` | 任务详情和任务列表。交付、验收、分派、依赖、计划变了也报成 `task` |
 | `document` | `documents/:id/revisions` 和文档列表 |
-| `goal`、`stage` | `goals/:id`、`stages/:id`。里程碑信息变了报成 `stage`。`stage` 还要重读 `decisions-for-me` |
+| `goal`、`stage` | `goals/:id`、`stages/:id`。里程碑信息变了报成 `stage`，目标登记了看哪个数、记了一次读数报成 `goal`。两样都要重读 `goal-map`，`stage` 还要重读 `decisions-for-me` |
 | `role`、`discussion` | `roles/:id`、`discussions/:id`；都还要重读 `decisions-for-me`，职责提案和讨论里的提问在那里等人定。任务停在哪也跟着提问变，`discussion` 还要重读 `goal-map`。职责的试能力有了进展也报成 `role`，开着能力表就重读 `capability-check` |
 | `message` | `session-messages/:id`。使用者和别的会话发来的话从这里来，不走 `chat.item` |
 | `direct_input` | `sessions/:sessionId/direct-inputs/:id`。插进当前一轮的话 |
@@ -96,7 +96,7 @@ Accept: text/event-stream
 | `state` | 条件 |
 | --- | --- |
 | `closed` | 会话已关闭 |
-| `starting` | 已登记或正在创建 |
+| `starting` | 已登记或正在创建。自己开的会话在会话列表里多一种：建好了、第一句还没开始做，也是 `starting`（[自己开会话](own-sessions.md)），这里的事件说 `idle` |
 | `unknown` | 服务确认不了它的状态 |
 | `blocked` | 恢复门关着，等人处理 |
 | `working` | 有没结束的 Run，或有正在处理的消息 |

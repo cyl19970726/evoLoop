@@ -12,15 +12,16 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import type { AuthConfig, Command, CommandResult, MergeFact, Principal } from "@evoloop/contracts";
 import type { OwnSessionPullRequest, OwnSessionWork } from "@evoloop/contracts/own-sessions";
-import { ownSessionIsDoingIt } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { liveOwnSessions } from "../src/own-sessions.ts";
+import { liveOwnSessions, pullRequestTaskId } from "../src/own-sessions.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
+import { readGoalMap } from "../../../apps/coordinator/src/goal-map/routes.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
 import type { PullRequestDetails } from "../../../apps/coordinator/src/own-sessions/git.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
-import { PullRequestWork, pullRequestTaskId, type PullRequestWorkDeps } from "../../../apps/coordinator/src/own-sessions/work.ts";
+import { PullRequestWork, type PullRequestWorkDeps } from "../../../apps/coordinator/src/own-sessions/work.ts";
 import { taskMethodSource } from "../../../apps/coordinator/src/task-methods/index.ts";
 import { postAttentionMessage } from "../../../apps/coordinator/src/session-attention/pump.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
@@ -110,6 +111,10 @@ before(async () => {
   writeFileSync(join(repository, "README.md"), "一\n");
   git(repository, "add", "-A"); git(repository, "commit", "-m", "start"); git(repository, "push", "origin", "main");
   mkdirSync(join(directory, "trees"), { recursive: true });
+  // After each Turn the branch is asked for a pull request opened by hand. The computer's own `gh` cannot say for this remote, and is asked again
+  // and again: those of the tests before then take all the places of a look. This one says that there is none, which is asked once for each Turn.
+  mkdirSync(join(directory, "bin")); writeFileSync(join(directory, "bin", "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  process.env.PATH = `${join(directory, "bin")}:${process.env.PATH}`;
 });
 after(async () => {
   for (const one of services) await one.stop();
@@ -206,6 +211,22 @@ test("it is registered with the page 改软件 of this repository, which has to 
   const one = await opened(), at = await look(one), { task: made, proposal, revisions } = await task(one.taskId);
   assert.ok(made, at.why!);
   assert.deepEqual([revisions[0]!.method, proposal!.parts], ["method-change-software", [{ kind: "pull_request", name: "PR", fromMethod: true }]]);
+});
+
+test("one that was there before the Session is somebody else's: shown, and nothing is done with it until the owner asks for it here", async () => {
+  const one = await opened({ createdAt: "2020-01-01T00:00:00Z", body: "什么都没写", checks: [check("unit", "failure")], mergeable: false });
+  const { step, why } = await look(one, {}, 3);
+  assert.equal(step, "not_registered"); assert.match(why!, /会话开始以前就开着/);
+  assert.equal((await task(one.taskId)).task, null);
+  assert.deepEqual([ran, told, said, await queued(one)], [[], [], [], []]);
+  assert.equal(await recordedState(one), "open");
+  await pool.query("INSERT INTO own_session_operation(project_id,operation_id,own_session_id,action,request_hash,created_at) VALUES($1,$2,$3,'pull_request',$4,$5)",
+    [projectId, randomUUID(), one.id, "a".repeat(64), now()]);
+  await look(one, { body: body(), checks: green, mergeable: true });
+  assert.ok((await task(one.taskId)).task, "asked for here: theirs to have tried");
+  const own = await opened({ createdAt: new Date(Date.now() + 60 * MINUTE).toISOString() });
+  await look(own);
+  assert.ok((await task(own.taskId)).task, "opened after the Session was, in the conversation");
 });
 
 test("registered, handed in when its checks passed, tried, merged: one step after another, each once", async () => {
@@ -332,7 +353,7 @@ test("told twice and nothing pushed: then it is the Leader's, and still goes on 
   await turnsOver(one); let at = await look(one, {}, 3);
   assert.deepEqual([at.step, told.length], ["leader", 1]); assert.match(at.why!, /说了两次，没有推新的提交/); assert.match(told[0]!.words, /没看到日期[^]*PR 的评论里[^]*task\.reopen/);
   // The work list no longer says that the Session is at it.
-  assert.match(await nextAction(one), /接着做不下去，原因由服务发给组长/); restart(); await look(one); assert.match(await nextAction(one), /接着做不下去/);
+  assert.match(await nextAction(one), /接着做不下去，原因由服务发给统筹/); restart(); await look(one); assert.match(await nextAction(one), /接着做不下去/);
   // What the Leader writes there himself is his, also after the service comes up again.
   const { task: it } = await task(one.taskId), before = await written(one);
   await apply("lead", { type: "task.attention.followUp.set", taskId: one.taskId, expectedTaskVersion: it!.version, expectedTaskRevisionId: it!.currentRevisionId, expectedVersion: before.version,
@@ -661,7 +682,7 @@ test("a failed check or a conflict that was heard and nothing pushed for it: sai
     at = await look(one, {}, 2); assert.deepEqual([at.step, (await heard(one)).length, told.length], [step, 2, 0]); assert.match((await heard(one))[1]!, second); assert.match((await heard(one))[1]!, /要是觉得不用改，把为什么写成 PR 上的一条评论/);
     assert.match(await nextAction(one), /一个会话在做/);
     await turnsOver(one); at = await look(one, {}, 3); assert.deepEqual([at.step, (await heard(one)).length, told.length], ["leader", 2, 1]);
-    assert.match(at.why!, /说了两次，没有推新的提交/); assert.match(told[0]!.words, words); assert.match(told[0]!.words, /PR 的评论里[^]*task\.reopen/); assert.match(await nextAction(one), /接着做不下去，原因由服务发给组长/);
+    assert.match(at.why!, /说了两次，没有推新的提交/); assert.match(told[0]!.words, words); assert.match(told[0]!.words, /PR 的评论里[^]*task\.reopen/); assert.match(await nextAction(one), /接着做不下去，原因由服务发给统筹/);
     restart(); await look(one, {}, 4); assert.deepEqual([(await heard(one)).length, told.length], [2, 1]);
     // The Leader's new way is said to it; nothing pushed for that either is the Leader's again.
     await apply("lead", { type: "task.reopen", taskId: one.taskId, expectedVersion: (await task(one.taskId)).task!.version, reason: "先把测试改对" });
@@ -855,6 +876,71 @@ test("merged before it was tried through: the Leader is told once, and the Task 
   const never = await opened({ state: "merged", mergedAt: now() });
   // Nothing is left to be said of it: it is shown as the pull request it is, like every one from before who tries was named.
   assert.deepEqual([await look(never), await recordedState(never), ran], [undefined, "merged", []]);
+});
+
+test("merged and not handed in: once the Leader was told, nobody is said to be at it any more, on the work list and on the goal map", async () => {
+  const merged = () => ({ state: "merged" as const, mergedAt: now() });
+  const working = async (one: Opened) => (await readGoalMap(pool, projectId, owner)).tasks.find(item => item.id === one.taskId)!.working;
+  const said = async (one: Opened) => { const { version, actionTaken, waitingOn } = await written(one); return { version, words: actionTaken, waitsFor: waitingOn?.kind, next: await nextAction(one), working: await working(one) }; };
+
+  // Not told yet: what stands there stays, and it is looked at again.
+  const never = await opened({ checks: [check("unit", "pending")] }); await look(never);
+  const before = await said(never);
+  assert.deepEqual([before.words, before.waitsFor, before.next, before.working], [ownSessionIsDoingIt, "session", "一个会话在做，等它交付；不用再派人", true]);
+  state.hears = "later";
+  try { await look(never, merged(), 2); assert.deepEqual([await said(never), await recordedState(never), told.length], [before, "open", 0]); } finally { state.hears = "told"; }
+  // Somebody else wrote to the Task just then: it is done at the next look, and he is not told twice.
+  const held = workDeps.execute; let lost = 0;
+  workDeps.execute = async (principal, command) => { if (!lost && command.type === "task.attention.followUp.set") { lost++; return { status: "rejected", operationId: command.operationId, code: "VERSION_CONFLICT", message: "changed" } as CommandResult; } return held(principal, command); };
+  try { await look(never); assert.deepEqual([lost, await said(never), await recordedState(never), told.length], [1, before, "open", 1]); } finally { workDeps.execute = held; }
+  await look(never);
+  const after = { version: before.version + 1, words: ownSessionWasMerged, waitsFor: "leader", next: "PR 已经合了，任务还没交付好，等统筹收", working: false };
+  assert.deepEqual([await said(never), await recordedState(never), told.length, (await task(never.taskId)).task!.state], [after, "merged", 1, "in_progress"]);
+  assert.match(told[0]!.words, /没等试完就合了。任务还开着，请定怎么收/);
+
+  // Sent back, and merged before it was handed in again; whether the Session was at it, or was stuck and the Leader had it.
+  for (const stuck of [false, true]) {
+    const back = await opened(); await look(back, {}, 3); await answer(back, "failed"); await look(back);
+    if (stuck) { await turnsOver(back); await look(back, {}, 3); await turnsOver(back); await look(back, {}, 3); }
+    const was = await said(back); assert.deepEqual([was.words, was.working], stuck ? [ownSessionIsStuck, false] : [ownSessionIsDoingIt, true]);
+    await look(back, merged()); const is = await said(back);
+    assert.deepEqual([is.words, is.waitsFor, is.working, await recordedState(back)], [ownSessionWasMerged, "leader", false, "merged"]);
+    assert.match(is.next, /不需要再验收；PR 已经合了，任务还没交付好，等统筹收$/);
+  }
+
+  // What an earlier service had written of it, calling the Leader by another name, are the service's own words too.
+  const from = await opened({ checks: [check("unit", "pending")] }); await look(from); const { task: earlier } = await task(from.taskId);
+  await apply("lead", { type: "task.attention.followUp.set", taskId: from.taskId, expectedTaskVersion: earlier!.version, expectedTaskRevisionId: earlier!.currentRevisionId, expectedVersion: (await written(from)).version,
+    waitingOn: { kind: "leader", id: null }, decision: "waiting", actionTaken: "会话接着做不下去，原因由服务发给组长，等组长定。", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
+  assert.deepEqual([(await said(from)).next, (await said(from)).working], ["会话接着做不下去，原因由服务发给统筹：等统筹定换什么做法，或者取消", false]);
+  await look(from, merged()); assert.deepEqual([(await said(from)).words, await recordedState(from)], [ownSessionWasMerged, "merged"]);
+
+  // What the Leader wrote there himself is his.
+  const his = await opened({ checks: [check("unit", "pending")] }); await look(his); const { task: it } = await task(his.taskId);
+  await apply("lead", { type: "task.attention.followUp.set", taskId: his.taskId, expectedTaskVersion: it!.version, expectedTaskRevisionId: it!.currentRevisionId, expectedVersion: (await written(his)).version,
+    waitingOn: { kind: "user", id: null }, decision: "waiting", actionTaken: "先放一放", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
+  const own = await said(his), left = async (one: Opened) => (await readLeaderWorkTask(pool, projectId, one.taskId, now()))!.ownSessionLeft; assert.equal(await left(his), null);
+  await look(his, merged()); assert.deepEqual([await said(his), await recordedState(his), told.length], [{ ...own, next: "PR 已经合了，任务还没交付好，等统筹收；跟进里写的：先放一放" }, "merged", 1]);
+  // That it was merged the Session's own record says, but not since when: the service never wrote it on the Task. No other wording of the Task changes it.
+  assert.deepEqual(await left(his), { why: "merged", at: null });
+  const reworded = (await task(his.taskId)).task!; await apply("lead", { type: "task.update", taskId: his.taskId, expectedVersion: reworded.version, title: "换个题目", content: reworded.content, owner: reworded.owner, reason: "改字" });
+  assert.deepEqual([await left(his), await working(his)], [{ why: "merged", at: null }, false]);
+  // The Session has gone on to another pull request: of this one its record says nothing any more, what the service wrote does.
+  const since = (await left(never))!; assert.ok(since.at); await pool.query("UPDATE own_session SET pull_request_number=pull_request_number+100000,pull_request_url=pull_request_url||'00000',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, never.id]);
+  await apply("lead", { type: "task.attention.followUp.set", taskId: never.taskId, expectedTaskVersion: (await task(never.taskId)).task!.version, expectedTaskRevisionId: (await task(never.taskId)).task!.currentRevisionId, expectedVersion: (await written(never)).version,
+    waitingOn: { kind: "leader", id: null }, decision: "waiting", actionTaken: "我来收", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
+  assert.deepEqual(await left(never), since);
+
+  // Nobody can ever be told: it is not looked at again, so what stands there is put right all the same.
+  const alone = await opened({ checks: [check("unit", "pending")] }); await look(alone); state.hears = "never";
+  try { await look(alone, merged()); assert.deepEqual([(await said(alone)).words, await recordedState(alone), told.length], [ownSessionWasMerged, "merged", 0]); } finally { state.hears = "told"; }
+
+  // Handed in, tried or not: as it was.
+  for (const tried of [false, true]) {
+    const handed = await opened(); await look(handed, {}, 3); if (tried) { await answer(handed, "used"); await look(handed); }
+    const stands = await said(handed); assert.equal(stands.working, false);
+    await look(handed, merged()); assert.deepEqual([await said(handed), await recordedState(handed), told.length], [stands, "merged", tried ? 0 : 1]);
+  }
 });
 
 test("a Task that handed the same pull request in already is shown and left alone", async () => {

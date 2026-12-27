@@ -3,11 +3,12 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
 import { flowStepText } from "@evoloop/contracts/flow";
 import { judgeTodoNoticeInTransaction } from "./leader-result-notices.js";
+import { packetsOn, passedOnSql, raisedSql, raisedOf, raiseSquadNotice } from "./squad-notices.js";
 import type { LeaderNoticeCandidate, LeaderNoticePacket, LeaderNoticePacketAttempt, LeaderNoticePacketItem, LeaderNoticePacketTransaction } from "@evoloop/contracts/leader-notice-packets";
 
 type Row = QueryResultRow;
 const iso = (value: Date | string | null): string | null => value === null ? null : value instanceof Date ? value.toISOString() : value;
-const packetOf = (r: Row): LeaderNoticePacket => ({ projectId: r.project_id, id: r.packet_id, sessionId: r.session_id, itemCount: r.item_count,
+const packetOf = (r: Row): LeaderNoticePacket => ({ projectId: r.project_id, id: r.packet_id, sessionId: r.session_id, squad: r.squad ?? null, itemCount: r.item_count,
   byteCount: r.byte_count, contentHash: r.content_hash, content: r.content, messageId: r.message_id, messageOperationId: r.message_operation_id, state: r.state, createdAt: iso(r.created_at)!, sentAt: iso(r.sent_at),
   deliveredAt: iso(r.delivered_at), endedAt: iso(r.ended_at) });
 const itemOf = (r: Row): LeaderNoticePacketItem => ({ projectId: r.project_id, packetId: r.packet_id, noticeId: r.notice_id, position: r.position,
@@ -23,24 +24,29 @@ function flowText(steps: Parameters<typeof flowStepText>[0][]): string {
   return open.length ? `流转还差：${open.map(flowStepText).join("；")}` : "流转要求的检查都已通过，可以关闭";
 }
 
-/** Candidates: a notice never packaged, a returned item (unknown, requeue), or a deferred one whose time has come. */
+/**
+ * Candidates: a notice never packaged, a returned item (unknown, requeue), or a deferred one whose time has come. Also one taken back because the squad's leader
+ * had dealt with the matter, once that leader passes it on after all.
+ */
 const CANDIDATES = `
   SELECT n.*, i.item_state, i.item_read_before, i.item_version, i.eligible_at,
     CASE WHEN n.kind='observation_used' THEN (SELECT jsonb_agg(jsonb_build_object('checkId',s.check_id,'verdict',s.accepts_verdict,'state',s.state,'actorId',s.actor_id,'unchecked',s.unchecked) ORDER BY s.ord)
       FROM consumer_observation o CROSS JOIN LATERAL flow_delivery_steps(o.project_id,o.delivery_id) s
       WHERE o.project_id=n.project_id AND o.observation_id=n.source_event_id AND s.required) END AS flow_steps,
+    ${raisedSql} AS raised,
     EXTRACT(EPOCH FROM (now() - COALESCE(i.eligible_at, n.occurred_at))) AS waited_seconds
   FROM leader_result_notice n
   LEFT JOIN LATERAL (
     SELECT x.state AS item_state, x.read_before AS item_read_before, x.version AS item_version,
       CASE WHEN x.state='handled' THEN x.defer_until ELSE x.updated_at END AS eligible_at,
-      x.requeue, x.disposition, x.defer_until, p.state AS packet_state
+      x.requeue, x.disposition, x.defer_until, x.withdrawn_reason, p.state AS packet_state
     FROM leader_notice_packet_item x JOIN leader_notice_packet p ON p.project_id=x.project_id AND p.packet_id=x.packet_id
     WHERE x.project_id=n.project_id AND x.notice_id=n.notice_id ORDER BY x.created_at DESC, x.packet_id DESC LIMIT 1) i ON true
   WHERE n.project_id=$1 AND n.via_packet AND n.blocked_reason IS NULL AND n.state IN ('pending','linked')
     AND (i.item_state IS NULL
       OR (i.item_state='unknown' AND i.requeue AND i.packet_state<>'blocked')
-      OR (i.item_state='handled' AND i.disposition='deferred' AND i.defer_until<=now()))`;
+      OR (i.item_state='handled' AND i.disposition='deferred' AND i.defer_until<=now())
+      OR (n.kind='squad_raised' AND i.withdrawn_reason='SQUAD_NOTICE_SETTLED' AND ${passedOnSql("n.project_id", "n.source_event_id")}))`;
 
 export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
   constructor(private readonly client: PoolClient, private readonly projectId: string) {}
@@ -49,12 +55,7 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
     return r.rows.map(row => ({ noticeId: row.notice_id, kind: row.kind, level: row.level === "immediate" ? "immediate" as const : "digest" as const, sourceEventId: row.source_event_id, taskId: row.task_id,
       taskRevisionId: row.task_revision_id, sourceRef: row.source_ref, occurredAt: iso(row.occurred_at)!, sourceActorId: row.source_actor_id,
       sourceSessionId: row.source_session_id, state: row.state, readBefore: row.item_read_before === true, version: row.item_version ?? 0,
-      waitedSeconds: Number(row.waited_seconds), ...(row.flow_steps ? { flowText: flowText(row.flow_steps) } : {}) }));
-  }
-  /** Seconds the earliest candidate has waited, by the database clock (null when there is none). */
-  async earliestWaitSeconds(): Promise<number | null> {
-    const r = await this.client.query(`SELECT EXTRACT(EPOCH FROM (now()-min(COALESCE(eligible_at,occurred_at)))) AS waited FROM (${CANDIDATES}) c`, [this.projectId]);
-    return r.rows[0]?.waited === null || r.rows[0]?.waited === undefined ? null : Number(r.rows[0].waited);
+      waitedSeconds: Number(row.waited_seconds), ...(row.flow_steps ? { flowText: flowText(row.flow_steps) } : {}), ...(row.raised ? { raised: raisedOf(row.source_ref, row.raised) } : {}) }));
   }
   async getLeaderNoticePacket(packetId: string): Promise<LeaderNoticePacket | null> {
     const r = await this.client.query("SELECT * FROM leader_notice_packet WHERE project_id=$1 AND packet_id=$2", [this.projectId, packetId]);
@@ -73,6 +74,7 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
   async listBlockedLeaderNoticePackets(): Promise<LeaderNoticePacket[]> {
     return (await this.client.query("SELECT * FROM leader_notice_packet WHERE project_id=$1 AND state='blocked' ORDER BY created_at", [this.projectId])).rows.map(packetOf);
   }
+  async packetsOn(): Promise<boolean> { return packetsOn(this.client, this.projectId); }
   /** Copy the private-configuration switch: whether notices created from now on go by packet. */
   async setPacketMode(enabled: boolean): Promise<void> {
     await this.client.query(`INSERT INTO leader_notice_packet_mode(project_id,enabled) VALUES($1,$2)
@@ -131,9 +133,9 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
       if (due.rows[0]?.due !== true) throw new DomainError("PACKET_NOT_DUE", "The earliest notice has not waited long enough");
     }
     // A packet of withdrawals only records the withdrawn items; no message exists, so it is born ended.
-    await this.client.query(`INSERT INTO leader_notice_packet(project_id,packet_id,session_id,item_count,byte_count,content_hash,content,message_id,message_operation_id,state,created_at,ended_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [this.projectId, input.packetId, input.sessionId, withdrawOnly ? withdraw.length : input.noticeIds.length, bytes, sha(input.content), input.content,
-      input.messageId, input.operationId, withdrawOnly ? "withdrawn" : "building", input.at, withdrawOnly ? input.at : null]);
+    await this.client.query(`INSERT INTO leader_notice_packet(project_id,packet_id,session_id,item_count,byte_count,content_hash,content,message_id,message_operation_id,state,created_at,ended_at,squad)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [this.projectId, input.packetId, input.sessionId, withdrawOnly ? withdraw.length : input.noticeIds.length, bytes, sha(input.content), input.content,
+      input.messageId, input.operationId, withdrawOnly ? "withdrawn" : "building", input.at, withdrawOnly ? input.at : null, input.squad ?? null]);
     let position = 0;
     const link = async (noticeId: string) => {
       const row = candidates.get(noticeId)!;
@@ -206,9 +208,9 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
   }
 
   async handleLeaderNoticeItem(input: Parameters<LeaderNoticePacketTransaction["handleLeaderNoticeItem"]>[0]): Promise<LeaderNoticePacketItem> {
-    const item = (await this.client.query(`SELECT * FROM leader_notice_packet_item WHERE project_id=$1 AND notice_id=$2 ORDER BY created_at DESC, packet_id DESC LIMIT 1 FOR UPDATE`,
-      [this.projectId, input.noticeId])).rows[0];
-    if (!item) throw new DomainError("NOT_FOUND", "This notice was never in a packet");
+    const item = (await this.client.query(`SELECT * FROM leader_notice_packet_item WHERE project_id=$1 AND notice_id=$2 AND ($3::uuid IS NULL OR packet_id=$3)
+      ORDER BY created_at DESC, packet_id DESC LIMIT 1 FOR UPDATE`, [this.projectId, input.noticeId, input.packetId])).rows[0];
+    if (!item) throw new DomainError("NOT_FOUND", input.packetId ? "This notice is not in that packet" : "This notice was never in a packet");
     // The same decision repeated (same operation) returns what it did; any other repeat has to name the current version.
     if (item.last_operation_id === input.operationId) return itemOf(item);
     if (item.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "The item changed since you read it", item.version);
@@ -218,6 +220,10 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
       last_operation_id=$8,version=version+1,updated_at=$9 WHERE project_id=$1 AND packet_id=$2 AND notice_id=$3 RETURNING *`,
     [this.projectId, item.packet_id, input.noticeId, input.disposition, input.disposition === "deferred" ? input.notBefore : null, input.actorId, input.reason, input.operationId, input.at]);
     return itemOf(r.rows[0]);
+  }
+
+  raiseLeaderNotice(input: Parameters<LeaderNoticePacketTransaction["raiseLeaderNotice"]>[0]): Promise<boolean> {
+    return raiseSquadNotice(this.client, this.projectId, input);
   }
 
   async recoverLeaderNoticePacket(input: Parameters<LeaderNoticePacketTransaction["recoverLeaderNoticePacket"]>[0]): Promise<LeaderNoticePacket> {

@@ -90,10 +90,10 @@ test("what could not be read is said", () => {
   assert.equal(tasksUnread(read(map, "current"), false), null);
   assert.equal(tasksUnread(read(null, "checking"), false), null);
   assert.match(tasksUnread(read(map, "failed"), true)!, /没读到最新的/);
-  assert.match(tasksUnread(read({ ...map, truncated: true }, "current"), false)!, /没有列全/);
+  assert.match(tasksUnread(read({ ...map, truncated: true }, "current"), false)!, /还有更多/);
   assert.match(tasksUnread(read(null, "failed", "HTTP_404"), true)!, /服务版本旧/);
   assert.match(tasksUnread(read(null, "failed", "FORBIDDEN"), true)!, /没有权限/);
-  assert.match(tasksUnread(read(null, "saved"), true)!, /离线/);
+  assert.match(tasksUnread(read(null, "saved"), true)!, /还没读过/);
   assert.match(tasksUnread(read(null, "failed"), true)!, /没读到/);
 });
 

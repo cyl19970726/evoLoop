@@ -1,7 +1,8 @@
 // Where each Task stands (docs/architecture/goal-map.md). Pure over what was read: the phase and the responsible party are the task list's.
 import type { GoalMapTaskFacts, GoalMapFacts } from "@evoloop/adapter-postgres/goal-map";
 import { canSignAcceptance, judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
-import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
+import { cameToNothing, wasSentBack } from "@evoloop/contracts/came-to-nothing";
+import type { GoalMap, GoalMapTask, GoalMeasure, TaskPlace } from "@evoloop/contracts/goal-map";
 import { nobodyCanSign } from "../work-management/unsignable.js";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { dayIn, deriveStageProjection, stageAwaitsReview, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
@@ -54,11 +55,17 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   }
   if (facts.ask?.mine) mine = true;
 
+  const cancelled = phase === "cancelled" || task.taskState === "cancelled";
+  // A Run nothing was heard from may still be going: under way here as on the work board. Its turn in a line having come is not a Run yet.
+  const atWork = !cancelled && !closed && (phase === "running" || phase === "unknown" || facts.hasTurn || facts.ownSessionHasIt);
+  // `rework` to the service is also a Run that broke off and a check that failed, which nobody sent back. And what was sent back is so until it is handed
+  // over anew, whatever its phase became since: given out again, reworded, stopped. Only while somebody is making it again it is under way.
+  const back = wasSentBack(task) && !atWork && (phase === "rework" || !personPhase && !facts.ask && !stuckPhases.has(phase));
   let place: TaskPlace;
-  if (phase === "cancelled" || task.taskState === "cancelled") place = "cancelled";
+  if (cancelled) place = "cancelled";
   else if (facts.usedForReal) place = "used";
   else if (closed || phase === "awaiting_live_use") place = "handed_over";
-  else if (phase === "rework") place = "rework";
+  else if (back) place = "rework";
   else if (personPhase || facts.ask) place = mine ? "waiting_you" : "waiting_other";
   else if (stuckPhases.has(phase)) place = "waiting_other";
   else place = task.taskState === "todo" ? "not_started" : "doing";
@@ -70,6 +77,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const prerequisite = task.waitingTask?.taskId ?? unmet ?? (responsible.kind === "task" ? responsible.id : null);
   const waitingTaskId = place === "waiting_other" && !byAsk ? prerequisite : null;
 
+  // Under way, and nobody is at it.
+  const nothing = place === "doing" && !atWork ? cameToNothing(task) : null, toLead = nothing === "merged" || nothing === "stuck";
   // The pages call the lead 统筹 and nothing else (docs/frontend/principles.md).
   const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "统筹" : null;
   let waitingOn: string | null = null;
@@ -77,6 +86,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
   else if (byAsk) waitingOn = lookup.name(facts.ask!.from);
   else if (waitingTaskId) waitingOn = lookup.title(waitingTaskId);
+  // The list still names the role the Task belongs to.
+  else if (toLead) waitingOn = person(null, "leader");
   // Nothing says who will mark the precondition or put the delivery right: the Task's owner, not the consumer the list names.
   else if (held) waitingOn = task.owner ? lookup.role(task.owner) : null;
   else if (responsible.kind === "role") waitingOn = responsible.id ? lookup.role(responsible.id) : null;
@@ -87,13 +98,12 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     : place === "used" ? facts.usedAt ?? task.dates.completedAt
     : place === "handed_over" ? facts.handedAt ?? task.dates.completedAt
     : byAsk && !personPhase ? facts.ask!.at
+    : toLead ? task.ownSessionLeft!.at
     : task.timing.current.startedAt;
 
   const open = place !== "cancelled" && !closed;
   const toUse = place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf);
   const toAccept = place === "waiting_you" && phase === "awaiting_acceptance" && !byAsk && task.reader?.kind !== "opinion";
-  // A Run nothing was heard from may still be going: under way here as on the work board. Its turn in a line having come is not a Run yet.
-  const atWork = open && (phase === "running" || phase === "unknown" || facts.hasTurn || facts.ownSessionHasIt);
   // Nothing here sees what somebody outside does once they have taken it: not said, rather than that nobody is at it.
   const outside = open && task.assignment?.targetKind === "external" && task.assignment.state === "accepted";
   const checkedBy = task.delivery?.observationActorId, checker = checkedBy ? lookup.name(checkedBy) : null;
@@ -107,10 +117,19 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
     workSessionId: facts.ranBy ?? (task.assignment?.targetKind === "owned" && task.assignment.state !== "released" ? task.assignment.targetId : null),
     ...atWork || !outside ? { working: atWork } : {},
+    ...nothing ? { again: nothing } : {},
     checkedBy: checkedBy && facts.checkedAt ? { id: checkedBy, name: checker === checkedBy ? null : checker, at: facts.checkedAt } : null,
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
     dependsOn: task.dependencies.map(dependency => dependency.taskId),
   };
+}
+
+/** Three days without a reading are counted for the page: a number nobody read for so long would pass for today's. */
+const unreadAfterDays = 3;
+export function goalMeasure(measure: Omit<GoalMeasure, "unreadDays">, today: string, name: (id: string) => string): GoalMeasure {
+  const last = measure.readings.at(-1), days = last ? Math.round((Date.parse(today) - Date.parse(last.readOn)) / 86_400_000) : 0;
+  return { ...measure, setBy: name(measure.setBy), readings: measure.readings.map(reading => ({ ...reading, by: name(reading.by) })),
+    unreadDays: days >= unreadAfterDays ? days : null };
 }
 
 export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: string, timeZone: string, person: (id: string) => boolean): GoalMap {
@@ -133,9 +152,13 @@ export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: s
   const current = new Set(facts.goals.flatMap(goal => project(facts.stages.filter(stage => stage.goalId === goal.id)).currentStageId ?? []));
   const deliverables = new Map(facts.stages.map(stage => [stage.id, stage.deliverable]));
 
+  const today = dayIn(asOf, timeZone);
   return {
-    asOf, today: dayIn(asOf, timeZone), timeZone,
-    goals: facts.goals.map(goal => ({ id: goal.id, outcome: goal.outcome, measure: null })),
+    asOf, today, timeZone, measures: true,
+    goals: facts.goals.map(goal => {
+      const measure = facts.measures.get(goal.id);
+      return { id: goal.id, outcome: goal.outcome, measure: measure ? goalMeasure(measure, today, lookup.name) : null };
+    }),
     stages: project(facts.stages).stages.map(stage => ({
       id: stage.id, goalId: stage.goalId,
       name: stage.shortName?.trim() || deliverables.get(stage.id)?.split("\n").map(line => line.trim()).find(Boolean) || "未命名阶段",

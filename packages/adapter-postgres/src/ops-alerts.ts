@@ -15,10 +15,38 @@ const ON_CALL_ALONE = "interval '30 minutes'";
 /** SQL: the opening message of the alert `alert` got through, and less than half an hour before `now`. */
 export const onCallAloneSql = (alert: string, now: string) => `${alert}.open_delivered_at > ${now} - ${ON_CALL_ALONE}`;
 
+/** SQL: the model services of the project whose pause is open. */
+export const heldProvidersSql = (project: string, column: "provider" | "opened_at" = "provider") => `SELECT ${column} FROM runtime_provider_hold WHERE project_id=${project} AND state='held'`;
+
 /** Opens the alert of a provider pause (kind `provider_hold`, subject the provider); an existing alert with the key is left as it is. */
 export async function openProviderHoldAlert(db: Queryable, value: { projectId: string; alertKey: string; provider: string; openedAt: string | null; details: unknown }): Promise<void> {
   await db.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,'provider_hold',$3,'open',$4,$5::jsonb) ON CONFLICT DO NOTHING`,
     [value.projectId, value.alertKey, value.provider, value.openedAt, JSON.stringify(value.details)]);
+}
+
+/** What the alerts of these pauses say they are for, by key, and whether their opening message got through or, after `tries`, was given up on; one that has none is not in it. */
+export async function providerHoldAlertsSaid(db: Queryable, projectId: string, keys: string[], tries: number): Promise<Map<string, { category: string | null; settled: boolean }>> {
+  const rows = (await db.query(`SELECT alert_key,details->>'category' AS category,open_delivered_at IS NOT NULL OR open_attempts>=$3 AS settled
+    FROM ops_alert WHERE project_id=$1 AND alert_key=ANY($2)`, [projectId, keys, tries])).rows;
+  return new Map(rows.map(row => [row.alert_key, { category: row.category, settled: row.settled }]));
+}
+
+/**
+ * Takes back the messages of `recordProviderHoldLogin` that did not get through and are no longer so: the pause is over, or a later try found the login in
+ * order. Sent late, such a message would tell somebody to log in for nothing. It is removed, not marked: it was never told, and may have to be again.
+ */
+export async function dropProviderHoldLogins(db: Queryable, projectId: string): Promise<void> {
+  await db.query(`DELETE FROM ops_alert a WHERE a.project_id=$1 AND a.kind='provider_hold' AND a.alert_key LIKE 'hold:%:login' AND a.open_delivered_at IS NULL
+    AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=a.project_id AND a.alert_key='hold:'||h.hold_id||':login' AND h.state='held' AND h.category='authentication_failed')`, [projectId]);
+}
+
+/**
+ * One more message about a pause whose alert is out: it needs a login after all. It is over when it is written, so only its opening message is sent, and the
+ * alert of the pause alone says when that is released. The key is the pause's, so it is said once.
+ */
+export async function recordProviderHoldLogin(db: Queryable, value: { projectId: string; alertKey: string; provider: string; at: string; details: unknown }): Promise<void> {
+  await db.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,resolved_at,resolved_delivered_at,details)
+    VALUES($1,$2,'provider_hold',$3,'resolved',$4,$4,$4,$5::jsonb) ON CONFLICT DO NOTHING`, [value.projectId, value.alertKey, value.provider, value.at, JSON.stringify(value.details)]);
 }
 
 /** Resolves an open provider-pause alert and replaces its details. */
@@ -68,7 +96,7 @@ export interface QuotaBlockedSession {
 }
 
 /** The gate's blocked-since, to the millisecond (what an ISO string keeps), so a block and the alert that names it compare equal. */
-const blockedSinceSql = (g: string) => `date_trunc('milliseconds',COALESCE(${g}.blocked_since,${g}.updated_at))`;
+export const blockedSinceSql = (g: string) => `date_trunc('milliseconds',COALESCE(${g}.blocked_since,${g}.updated_at))`;
 
 /**
  * Team Sessions whose recovery gate a quota failure closed (`quotaClosedGateSql`) and that no open pause of their provider explains: while

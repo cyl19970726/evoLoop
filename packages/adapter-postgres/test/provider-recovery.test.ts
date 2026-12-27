@@ -13,7 +13,7 @@ import type { ProviderProbeResult } from '@evoloop/contracts/runtime';
 import type { SessionMessageRecord } from '@evoloop/contracts/session-messages';
 import { migrate,PostgresUnitOfWork } from '../src/index.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
-import { ProviderRecoveryPump } from '../../../apps/coordinator/src/provider-recovery/pump.ts';
+import { ProviderRecoveryPump, longStopText } from '../../../apps/coordinator/src/provider-recovery/pump.ts';
 
 const url=process.env.TEST_DATABASE_URL!;
 const schema=`el_recover_${randomUUID().replaceAll('-','').slice(0,16)}`;
@@ -165,6 +165,30 @@ test('a spent quota is tried at its reset time, moved on while refused, and rele
   assert.equal((await gate(a))?.phase,'open');
   await service.preflightDispatch(projectId,queued.id);
   assert.deepEqual((await probes()).map(p=>[p.attempt,p.outcome]),[[1,'refused'],[2,'passed']],'each try is on record');
+});
+
+test('a login that ends while the quota is spent: the pause says so from then on, is still tried, and says the quota again when that is the answer',async()=>{
+  const s=await session();
+  await failTurn(await send(s),SPENT);
+  const queued=await send(s),first=(await holds())[0]!;
+  const loggedOut=turnFailure({message:'401 Unauthorized'},new Date(time))!;
+  let answer:ProviderProbeResult={outcome:'refused',failure:loggedOut};
+  const {asked,tick}=recovery(async()=>answer);
+  const next=async()=>{time=Date.parse((await holds())[0]!.nextProbeAt!);await tick();return (await holds())[0]!;};
+  const login=await next();
+  assert.deepEqual([login.category,login.reason,login.state,login.version],['authentication_failed',loggedOut.summary,'held',first.version]);
+  assert.ok(Date.parse(login.nextProbeAt!)>time,'it goes on by itself once somebody has logged in');
+  const toLeader=(hold:typeof login)=>longStopText({...hold,tasks:0,messages:0});
+  assert.match(toLeader(login),/登录失效了.*要先有人重新登录。系统会在 .* 自己再试/,'the Leader is not told only to wait');assert.doesNotMatch(toLeader(first),/登录/);
+  await assert.rejects(service.preflightDispatch(projectId,queued.id),/鉴权失败/);
+  // No answer, and a refusal that says nothing of either, leave it as it is.
+  answer={outcome:'error',detail:'no engine'};assert.equal((await next()).category,'authentication_failed');
+  answer={outcome:'refused',failure:{...SPENT,category:'provider_unavailable',summary:'no room'}};
+  const same=await next();assert.deepEqual([same.category,same.reason],['authentication_failed',login.reason]);
+  answer={outcome:'refused',failure:SPENT};const spent=await next();assert.deepEqual([spent.category,spent.reason],['quota_exhausted',SPENT.summary]);
+  answer={outcome:'refused',failure:{...SPENT,summary:'said in other words'}};assert.equal((await next()).reason,SPENT.summary,'the same again is nothing new');
+  answer={outcome:'passed'};assert.equal((await next()).state,'released');assert.equal(asked.length,6);
+  assert.equal((await gate(s))?.phase,'open');
 });
 
 test('the tries have an end, after which the pause waits for a person, who could release it all along',async()=>{
@@ -415,4 +439,39 @@ test('no Leader is one line in the log, one that comes later is told, and a refu
   await flaky.tick();await flaky.tick();assert.equal(flaky.posts(),1,'not every round');
   fails=false;at(131);await flaky.tick();assert.equal(flaky.told.length,1);
   await absent.tick();assert.deepEqual(absent.told,[],'told already');
+});
+
+/** What a try that is told to log in writes down, or one that hears of the quota again. */
+const nowSays=(holdId:string,category:'authentication_failed'|'quota_exhausted')=>pool.query('UPDATE runtime_provider_hold SET category=$3 WHERE project_id=$1 AND hold_id=$2',[projectId,holdId,category]);
+
+test('a login found gone after the Leader was told of a spent quota: it hears that once more, and only once',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},hold=await stops(await session());
+  const {told,tick,posts}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);assert.match(told[0]!,/额度用完了/);
+  at(70);await tick();assert.equal(told.length,1,'nothing new');
+  await nowSays(hold.id,'authentication_failed');at(90);await tick();
+  assert.equal(told.length,2);assert.match(told[1]!,/Codex .*额度用完.*登录也失效了.*要先有人重新登录/);assert.ok(told[1]!.includes(clockOf(0)),'since when');
+  assert.ok(told[1]!.includes(hold.nextProbeAt!),'when it is tried again');
+  await tick();await nowSays(hold.id,'quota_exhausted');at(100);await tick();await nowSays(hold.id,'authentication_failed');at(110);await tick();
+  const restarted=telling(()=>lead);await restarted.tick();
+  assert.deepEqual([told.length,posts(),restarted.posts()],[2,2,0],'back and forth, or after a restart, it is not said again');
+  at(125);await letGo();at(131);await tick();assert.equal(told.length,3);assert.match(told[2]!,/恢复了/);
+});
+
+test('a Leader who was told of the login within the hour, or who cannot read, does not hear of it apart',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},hold=await stops(await session());
+  await nowSays(hold.id,'authentication_failed');
+  const {told,tick}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);assert.match(told[0]!,/登录失效了/);
+  at(90);await tick();await nowSays(hold.id,'quota_exhausted');await tick();await nowSays(hold.id,'authentication_failed');at(120);await tick();
+  assert.equal(told.length,1);
+});
+
+test('a login found gone is not told to a Leader on that very provider, nor once the pause is over',async()=>{
+  let lead:Leader={sessionId:await session('claude'),provider:'claude'};
+  const hold=await stops(await session()),{told,tick}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);
+  const there=lead;lead={sessionId:await session(),provider:'codex'};
+  await nowSays(hold.id,'authentication_failed');at(70);await tick();assert.equal(told.length,1,'it could not read it');
+  await letGo();lead=there;at(71);await tick();assert.equal(told.length,1);
 });

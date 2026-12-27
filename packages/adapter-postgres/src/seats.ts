@@ -1,7 +1,7 @@
 import { teamSessionSql } from "./own-sessions.js";
 import { isAssignmentNoticeSql } from "./assignment-notices.js";
 import { attachedMedia, attachMedia, carryMedia, mediaOf, type MediaRow } from "./chat-media.js";
-import { readRecoveryHold, readUnsettledTurn } from "./session-recovery.js";
+import { readSessionStop, readUnsettledTurn } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
@@ -9,7 +9,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { SeatLeftReason, SeatMessageRecord, SeatRecord, SeatSessionChange, SeatTenureRecord, SeatTransaction, SeatTransfer,
   SeatWorkItem } from "@evoloop/contracts/seats";
 import type { SessionMediaRecord } from "@evoloop/contracts/session-media";
-import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
+import { readTeam, type Team } from "@evoloop/contracts/team-spec";
 
 const iso = (value: Date | string): string => value instanceof Date ? value.toISOString() : value;
 const seat = (r: QueryResultRow): SeatRecord => ({ projectId: r.project_id, seatId: r.seat_id, roleId: r.role_id, name: r.name,
@@ -145,7 +145,7 @@ export class PgSeats implements SeatTransaction {
   }
   async teamHistory() {
     const r = await this.client.query("SELECT version,spec,actor_id,reason,at FROM team_revision WHERE project_id=$1 ORDER BY version", [this.projectId]);
-    return r.rows.map(row => ({ version: row.version as number, spec: row.spec === null ? null : teamSchema.parse(row.spec),
+    return r.rows.map(row => ({ version: row.version as number, ...readTeam(row.spec),
       actorId: row.actor_id as string, reason: row.reason as string, at: iso(row.at) }));
   }
   async liveSessions() {
@@ -157,9 +157,9 @@ export class PgSeats implements SeatTransaction {
     return readUnsettledTurn(this.client, this.projectId, sessionId);
   }
   async retrying(sessionId: string) {
-    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message WHERE project_id=$1 AND session_id=$2
-      AND state='queued' AND retry_at IS NOT NULL) AS retrying`, [this.projectId, sessionId]);
-    return r.rows[0].retrying as boolean;
+    const r = await this.client.query(`SELECT blocked_reason FROM session_message WHERE project_id=$1 AND session_id=$2
+      AND state='queued' AND retry_at IS NOT NULL ORDER BY created_at,message_id LIMIT 1`, [this.projectId, sessionId]);
+    return r.rows[0] ? { blockedReason: r.rows[0].blocked_reason as string | null } : null;
   }
   async otherProvider(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM runtime_session here JOIN runtime_session other
@@ -173,8 +173,8 @@ export class PgSeats implements SeatTransaction {
       [this.projectId, sessionId]);
     return r.rows[0].found as boolean;
   }
-  recoveryHold(sessionId: string, readOnly = false) {
-    return readRecoveryHold(this.client, this.projectId, sessionId, undefined, readOnly);
+  stop(sessionId: string, readOnly = false) {
+    return readSessionStop(this.client, this.projectId, sessionId, undefined, readOnly);
   }
   async running(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state='running')

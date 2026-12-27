@@ -1,12 +1,15 @@
 import type { AlertMessage } from "./outlet.js";
 import { redact } from "../session-messages/error-line.js";
 import { childLossWhyText } from "@evoloop/contracts/provider-hold";
+import { outsideText, type OutsideAlertDetails } from "../outside-schedules/words.js";
 
 export interface PendingWork { ready: number; queued: number; awaitingAcceptance: number }
 export interface AffectedSession { sessionId: string; role: string | null }
-export interface AlertDetails {
+export interface AlertDetails extends OutsideAlertDetails {
   sessionIds?: string[]; since?: string;
   provider?: string; category?: string; reason?: string; heldAt?: string;
+  /** A provider pause that was told as a spent quota, and turned out to need a login. */
+  loginFoundLate?: true;
   releasedBy?: string; releaseReason?: string;
   sessions?: AffectedSession[]; sessionTotal?: number; pending?: PendingWork;
   lastRunAt?: string | null; stallMinutes?: number;
@@ -63,6 +66,8 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     text = event === "opened"
       ? `【evoLoop 告警】结果通知停发。从 ${details.since} 起有多个统筹会话同时就绪，已满五分钟。请确认保留哪个接收会话：${details.sessionIds?.join("、")}。`
       : `【evoLoop 恢复】项目 ${projectId} 的双统筹阻塞告警已于 ${resolvedAt} 解除。`;
+  } else if (kind === "provider_hold" && event === "opened" && details.loginFoundLate) {
+    text = `【evoLoop 告警】${providerName(details.provider)} 提供方还停着：打开时是额度用完，后来试出登录也失效了，要先重新登录，光等额度恢复没有用。${sessionsText(details)}；现在${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}`;
   } else if (kind === "provider_hold" && event === "opened") {
     text = `【evoLoop 告警】${providerName(details.provider)} 提供方已暂停（${categoryText(details.category)}）。从 ${openedAt} 起不再开始新的 Turn；${sessionsText(details)}；当时${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
   } else if (kind === "provider_hold") {
@@ -109,9 +114,11 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     else if (details.troubleEnded === "closed") text = `【evoLoop 更新】会话 ${who} 开始关了，“${what}”到此结束，共 ${lasted}。`;
     else text = circles ? `【evoLoop 恢复】会话 ${who} 不再原地打转，共 ${lasted}（${since} 至 ${resolvedAt}）。这一轮停了，或者压缩以后又有地方了。`
       : `【evoLoop 恢复】会话 ${who} 又跑了一轮，引擎没再说不认识型号${model}，共 ${lasted}（${since} 至 ${resolvedAt}）。`;
+  } else if (kind === "outside_schedule" || kind === "outside_list") {
+    text = outsideText(kind, event, details, { openedAt, resolvedAt, lasted: duration(openedAt, resolvedAt ?? openedAt) });
   } else if (kind === "scheduling_stall" && event === "opened") {
     const error = details.lastError ? redact(details.lastError).replace(/\s+/g, " ").slice(0, 120) : "";
-    text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，日程在此期间不会开 Run；恢复后会再发一条恢复消息。`;
+    text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，${details.schedulingState === "error" ? "出错的那部分没做成，别的日程不一定受影响" : "日程在此期间不会开 Run"}；恢复后会再发一条恢复消息。`;
   } else if (kind === "scheduling_stall") {
     text = `【evoLoop 恢复】排程已恢复，停摆共持续 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。`;
   } else if (event === "opened") {

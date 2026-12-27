@@ -123,10 +123,10 @@ try {
   service.goalMap = { ...service.goalMap!, tasks: service.goalMap!.tasks.map(task => task.id === edge ? { ...task, title: title2 } : task) };
   service.emit({ kind: "object.changed", objectType: "task", objectId: edge, revision: null, sessionId: null, seatId: null });
   const named = () => page!.read<boolean>(`document.querySelector("[data-task='${edge}']").innerText.includes("${title2}")`);
-  await wait(3500); check("new data waits under the pointer, and the head says how old this is", !await named() && await page!.read<boolean>(`document.querySelector("header, main").innerText.includes("内容截至")`));
+  await wait(3500); check("new data waits under the pointer, and the head says how old this is", !await named() && await page!.read<boolean>(`document.querySelector("header, main").innerText.includes("截至")`));
   await page!.picture(join(out, "13-新数据在等.png"));
   while (!await named() && Date.now() - rested < 14_000) await wait(50); const took = Date.now() - rested; await wait(200);
-  check("after ten seconds it is there, and nothing is said any more", took > 9_000 && took < 12_500 && !await page!.read<boolean>(`document.body.innerText.includes("内容截至")`), `${took} ms`);
+  check("after ten seconds it is there, and nothing is said any more", took > 9_000 && took < 12_500 && !await page!.read<boolean>(`document.body.innerText.includes("截至")`), `${took} ms`);
 
   await page!.press("列表"); await page!.until("真用过"); await wait(200);
   const counts = await page!.read<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll("[data-count]")].map(item => [item.dataset.count, item.innerText]))`);
@@ -174,7 +174,7 @@ try {
   };
   await again("loading the page again", async () => { await page!.call("Page.reload"); await wait(1500); });
   await again("quitting", async () => { const ended = new Promise(done => page.process.once("exit", done)); void page!.inMain("electron.app.quit()").catch(() => undefined); await ended; await open(); });
-  await wait(300); await service.close(); await page!.until("内容截至"); await page!.picture(join(out, "8-离线.png"));
+  await wait(300); await service.close(); await page!.until("截至"); await page!.picture(join(out, "8-离线.png"));
   check("no errors on the page", !page!.problems.length, page!.problems.join("\n"));
 } finally {
   await page!?.close(); await service.close().catch(() => undefined);

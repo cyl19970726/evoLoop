@@ -122,7 +122,7 @@ try {
 
   await service.close();
   page = await Page.open(data);
-  await page.until("群助手"); await page.until("正在重新连接"); await page.until("离线，内容截至");
+  await page.until("群助手"); await page.until("离线", 50, "aside [role=status]");
   await page.picture(join(out, "5-断网打开.png"));
   problems.push(...page.problems);
 } finally {

@@ -1,10 +1,12 @@
 import { hasDecisionAuthority, mayAccessSession, type Command, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { TeamCommand, Handoff, Member } from "@evoloop/contracts/team";
+import { leadersGetNothing, ledSquads } from "@evoloop/contracts/team-spec";
 import type { WorkflowDependencies } from "./index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
+import { takesNewWork } from "./roles/index.js";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -13,7 +15,7 @@ const active = (h: Handoff | null | undefined) => h?.state === "assigned" || h?.
 export async function checkNamedDispatch(tx: Transaction, principal: Principal, projectId: string,
   taskId: string, to: Member, deps: WorkflowDependencies) {
   const role = await tx.getRole(to.roleId);
-  if (!role || !["active", "trial"].includes(role.state)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
+  if (!await takesNewWork(role, tx)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
   if (to.sessionId) {
     const session = await tx.getRuntimeSession(to.sessionId);
     if (session?.state !== "ready" || session.roleId !== to.roleId ||
@@ -48,10 +50,10 @@ async function followSeats(tx: Transaction, input: Parameters<NonNullable<Transa
 
 /** Route identity comes from the authenticated sender and the target's business binding. */
 export async function guardTeamCommand(tx: Transaction, principal: Principal, c: Command,
-  deps: WorkflowDependencies, confirmationEntry?: string) {
+  deps: WorkflowDependencies, confirmationEntry?: string, squadLead = false) {
   const check = (sessionId: string | undefined, action: "message" | "dispatch" | "manual", taskId?: string | null, receiver?: string | null) =>
     deps.communicationCheck?.(tx, { projectId: c.projectId, sender: principal.actorId, origin: principal.origin,
-      sessionId, action, taskId, receiver });
+      sessionId, action, taskId, receiver, ...(squadLead && { squadLead }) });
   if (c.type === "session.message.post" || c.type === "session.message.confirmSuperseded") {
     const message = c.type === "session.message.post" ? c : await tx.sessionMessages?.getSessionMessage(c.messageId);
     if (message?.target.kind === "external") await check(undefined, "manual", message.context?.taskId);
@@ -100,8 +102,8 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     effects: [{ kind: c.type, entityId, version }],
   });
   if (c.type === "team.configure") {
-    const previous = await store.current();
-    if ((previous?.version ?? 0) !== c.expectedVersion) fail("VERSION_CONFLICT", "Team changed. Read team show.");
+    // By number only: a revision a newer version wrote can be replaced from here without being readable here.
+    if ((await store.version() ?? 0) !== c.expectedVersion) fail("VERSION_CONFLICT", "Team changed. Read team show.");
     for (const m of c.spec?.members ?? []) {
       const role = await tx.getRole(m.roleId);
       if (!role || !["trial", "active"].includes(role.state)) fail("ROLE_UNAVAILABLE", "Approve every Role before binding members");
@@ -116,6 +118,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     const version = c.expectedVersion + 1;
     await store.configure({ projectId, version, spec: c.spec, actorId, at, reason: c.reason });
     const notices = c.spec ? await followSeats(tx, { spec: c.spec, version, actorId, at, operationId, reason: c.reason }) : [];
+    if (ledSquads(c.spec).length && !await tx.leaderNoticePackets?.packetsOn()) notices.push(leadersGetNothing(c.spec!.notices!.to));
     const applied = done(projectId, version);
     return notices.length ? { ...applied, result: { ...applied.result, notices } } : applied;
   }

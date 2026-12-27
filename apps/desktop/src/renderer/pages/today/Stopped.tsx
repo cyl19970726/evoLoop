@@ -1,6 +1,5 @@
 /** A stopped agent on 今天: the person can set it going right here, or is told why it stands; one that goes in circles can be stopped here. */
 import { useEffect, useRef } from "react";
-import { AlertTriangle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { useChat, useResource, useResourceIf } from "../../data/hooks";
@@ -18,7 +17,7 @@ import type { Stop } from "./useStops";
 const name = "rounded-sm font-semibold hover:underline";
 
 /** The same button as in its chat, with the same go on after it: the chat is read to know what there is to take up again. */
-export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Stop; chat: ChatTarget; slots: Slots; onOpenAgent: (memberId: string) => void }) {
+export function useSetGoing(stop: Pick<Stop, "sessionId" | "cause">, target: ChatTarget) {
   const chat = useChat(target), view = chat.data;
   const build = useRef(rowBuilder());
   const rows = view ? build.current(view.segments, { open: new Set(), details: new Map() }, [], false, view.older !== "end") : [];
@@ -28,6 +27,11 @@ export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Sto
   const cause = failed ? stoppedWords(failed.turn).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
   // Pressed before the chat is read, nothing would be said to go on with.
   const unread = !view && chat.freshness !== "failed";
+  return { cause, hold: hold && unread ? { ...hold, releasing: true } : hold };
+}
+
+export function StopCard({ stop, chat, slots, onOpenAgent }: { stop: Stop; chat: ChatTarget; slots: Slots; onOpenAgent: (memberId: string) => void }) {
+  const { cause, hold } = useSetGoing(stop, chat);
   const settles = useSettles(), released = hold?.state === "released";
   const press = (ended: Promise<Released>) => {
     slots.press(stop.id, `${stop.member.name}接着做了`, { question: stop.member.name, answer: "接着做了" });
@@ -38,21 +42,21 @@ export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Sto
   return (
     <section ref={settles} aria-label={`${stop.member.name}停住了`} className="appear flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold">
-        <AlertTriangle size={14} aria-hidden="true" className="flex-none text-warning" />
+        <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-destructive" />
         <span><button type="button" className={name} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button> 停住了{cause && `：${cause}`}</span>
       </h3>
       {hold && <>
         {hold.state !== "released" && hold.why && <p className="select-text">{hold.why}</p>}
-        <ReleaseInCard hold={unread ? { ...hold, releasing: true } : hold} onPress={press} />
+        <ReleaseInCard hold={hold} onPress={press} />
       </>}
     </section>
   );
 }
 
 /** Why it stands, for one the person here cannot set going. */
-const standing = ({ state, why, cause }: Stop): string => state === null ? "没读到原因"
+export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "cause">): string => state === null ? "没读到原因"
   : state === "outdated" ? outdated
-  : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“让它接着做”。`
+  : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“接着做”。`
   : why ?? cause ?? "没读到原因";
 
 /** Works and gets nowhere: `since`, `words` and `percent` are the service's (canvas board 92). */
@@ -71,7 +75,7 @@ function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { s
       <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(member.id)}>{member.name}</button>
       <div className="min-w-0 flex-[1_1_240px] text-label text-text-secondary">
         <p className="select-text text-pretty">{words}</p>
-        {note && <p role="alert" className="text-warning">{note}</p>}
+        {note && <p role="alert" className="flex items-center gap-1.5 text-foreground"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />{note}</p>}
       </div>
       {percent !== undefined && <Memory percent={percent} />}
       <button type="button" className={small} onClick={() => onOpenAgent(member.id)}>去看</button>

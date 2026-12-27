@@ -1,8 +1,9 @@
-/** 再试一次 at the top of a Session, for a pull request that was not made: what the button of the changes tab does, standing as it stands. */
+/** 再试 at the top of a Session, for a pull request that was not made: what the button of the changes tab does, standing as it stands. */
 import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useLink, useSpace } from "../../data/hooks";
+import { noAnswer, NotDone } from "../../shell/NotDone";
 import { prButton, useAskedForPr } from "../scene/asked";
 import { operationFor } from "./operation";
 
@@ -17,11 +18,11 @@ export function PrAgain({ session }: { session: OwnSession }) {
     const reply = await ask("own.pullRequest", { spaceId, id: session.id, operationId });
     setBusy(false);
     if (reply.ok) askedForPr(session.version);
-    else setTrouble(reply.error.code === "UNREACHABLE" ? "没收到回话，再按一次，不会做两遍。" : reply.error.message);
+    else setTrouble(reply.error.code === "UNREACHABLE" ? noAnswer : reply.error.message);
   };
   return (
     <>
-      {trouble && <span role="alert" className="text-label text-warning">{trouble}</span>}
+      {trouble && <NotDone unknown={trouble === noAnswer} className="text-label">{trouble}</NotDone>}
       <Button variant="secondary" size="compact" disabled={busy || button.off || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{button.words}</Button>
     </>
   );

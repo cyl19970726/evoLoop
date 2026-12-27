@@ -1,12 +1,13 @@
 import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
-import { alertableSessions, endedSessionQuotaAlerts, listQuotaBlockedSessions, openEngineTroubleAlert, openEngineTroubleAlerts, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
+import { alertableSessions, dropProviderHoldLogins, endedSessionQuotaAlerts, heldProvidersSql, listQuotaBlockedSessions, openEngineTroubleAlert, openEngineTroubleAlerts, openProviderHoldAlert, openSchedulingStallAlert, providerHoldAlertsSaid, recordProviderHoldLogin, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
   resolveEngineTroubleAlert, resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss, resolveChildLossBlockAlert } from "@evoloop/adapter-postgres/child-loss";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs } from "@evoloop/contracts/provider-hold";
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
 import type { EngineTroubles } from "../runtime/engine-troubles.js";
+import type { OutsideWatch } from "../outside-schedules/watch.js";
 import { ALERT_KINDS, sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
 
 export interface AlertSettings { enabled: boolean; pollIntervalMs: number; stallMinutes: number; schedulingStallMinutes?: number | undefined; outlet: AlertOutletConfig }
@@ -43,7 +44,7 @@ export class OpsAlertPump {
   private readonly createdAt = new Date();
   /** The scheduler's last status that was not `running` (a tick in flight shows `running` with its error cleared): what a running tick is judged by. */
   private settled: { state: string; lastError: string | null } | null = null;
-  constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>;
+  constructor(private readonly deps: { pool: Pool; /** What runs on a timer outside the service: written down here also where no alert is configured. */ outside?: Pick<OutsideWatch, "look" | "tell">; /** Whether the instance can work (/health): it goes round here, also where no alert is configured. */ work?: { look(): Promise<void> }; notifyRequirements?: (projectId: string) => Promise<void>;
     /** How long a loss the system recovers from is held back before it is an alert (CHILD_LOSS_ALERT_HOLD_MS); tests shorten it. */
     childLossHoldMs?: number;
     /** How old a loss whose original is still in flight must be before it is an alert (CHILD_LOSS_MIN_AGE_MS); tests shorten it. */
@@ -64,6 +65,9 @@ export class OpsAlertPump {
   private now(): Date { return this.deps.now?.() ?? new Date(); }
 
   private async cycle(): Promise<void> {
+    // Before the settings of the alerts are read: it does not depend on them.
+    try { await this.deps.work?.look(); } catch (error) { this.deps.onError?.(error); }
+    try { if (this.deps.outside && this.deps.canWrite()) await this.deps.outside.look(new Set(await this.deps.projects())); } catch (error) { this.deps.onError?.(error); }
     const settings = await this.deps.settings();
     if ((!settings?.enabled && !this.deps.notifyRequirements) || !this.deps.canWrite()) return;
     for (const projectId of new Set(await this.deps.projects())) {
@@ -71,7 +75,7 @@ export class OpsAlertPump {
       try { await this.deps.notifyRequirements?.(projectId); } catch (error) { this.deps.onError?.(error); }
       if (!settings?.enabled) continue;
       // Each step is separate: a fault in one never keeps the others, or delivery, from running.
-      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileEngineTroubles(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
+      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileEngineTroubles(projectId), async () => this.deps.outside?.tell(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
     }
   }
@@ -86,7 +90,7 @@ export class OpsAlertPump {
     // a delivery waiting for acceptance when its consumer's Sessions (by actor) all are: the consumer agreed on up to the delivery's own revision, which
     // the start and the Delivery wrote anew without repeating it. In a Flow several seats check, and the consumer is only the first: counted, whoever is
     // paused. No held provider: nothing is left out.
-    const held = "(SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held')";
+    const held = `(${heldProvidersSql("$1")})`;
     const team = `s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")}`;
     const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where})
       AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where} AND s.runtime_provider NOT IN ${held}))`;
@@ -113,7 +117,7 @@ export class OpsAlertPump {
   private async pausedSessions(projectId: string): Promise<{ provider: string; sessions: number }[]> {
     return (await this.deps.pool.query(`SELECT s.runtime_provider AS provider, count(*)::int AS sessions FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed'
       AND ${teamSessionSql("s.project_id", "s.session_id")}
-      AND s.runtime_provider IN (SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held') GROUP BY s.runtime_provider ORDER BY s.runtime_provider`, [projectId])).rows
+      AND s.runtime_provider IN (${heldProvidersSql("$1")}) GROUP BY s.runtime_provider ORDER BY s.runtime_provider`, [projectId])).rows
       .map(r => ({ provider: String(r.provider), sessions: Number(r.sessions) }));
   }
 
@@ -128,15 +132,24 @@ export class OpsAlertPump {
       sessions: sessions.map(s => ({ sessionId: s.session_id, role: s.role ?? null })), sessionTotal: sessions[0] ? Number(sessions[0].total) : 0, pending: await this.pending(projectId) };
   }
 
-  /** One alert per provider pause (key `hold:<hold id>`), opened while it is held and resolved when it is released; the facts are read when it opens. */
+  /**
+   * One alert per provider pause (key `hold:<hold id>`), opened while it is held and resolved when it is released; the facts are read when it opens.
+   * One message more, at most, where it turns out later to need a login (key `hold:<hold id>:login`).
+   */
   private async reconcileHolds(projectId: string): Promise<void> {
     const { pool } = this.deps;
     const held = (await pool.query("SELECT hold_id,provider,category,reason,opened_at FROM runtime_provider_hold WHERE project_id=$1 AND state='held'", [projectId])).rows;
     for (const hold of held) {
-      const key = `hold:${hold.hold_id}`;
-      if ((await pool.query("SELECT 1 FROM ops_alert WHERE project_id=$1 AND alert_key=$2", [projectId, key])).rows[0]) continue;
+      const key = `hold:${hold.hold_id}`, login = `${key}:login`, said = await providerHoldAlertsSaid(pool, projectId, [key, login], MAX_DELIVERY_ATTEMPTS), first = said.get(key);
+      if (first) {
+        // It opened for a spent quota, and a later try found that the login has ended too: waiting does not help any more. Never ahead of the first message.
+        if (hold.category === "authentication_failed" && first.category !== hold.category && first.settled && !said.has(login))
+          await recordProviderHoldLogin(pool, { projectId, alertKey: login, provider: hold.provider, at: this.now().toISOString(), details: { ...await this.holdDetails(projectId, hold), loginFoundLate: true } });
+        continue;
+      }
       await openProviderHoldAlert(pool, { projectId, alertKey: key, provider: hold.provider, openedAt: iso(hold.opened_at), details: await this.holdDetails(projectId, hold) });
     }
+    await dropProviderHoldLogins(pool, projectId);
     for (const alert of (await pool.query("SELECT alert_key,details FROM ops_alert WHERE project_id=$1 AND kind='provider_hold' AND state='open'", [projectId])).rows) {
       const holdId = String(alert.alert_key).slice("hold:".length);
       const hold = (await pool.query("SELECT state,released_at,released_by,release_reason FROM runtime_provider_hold WHERE project_id=$1 AND hold_id=$2", [projectId, holdId])).rows[0];

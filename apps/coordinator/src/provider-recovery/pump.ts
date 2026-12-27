@@ -7,8 +7,8 @@
 import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_PROBE_MAX_ATTEMPTS, PROVIDER_RECOVERY_ACTOR } from "@evoloop/contracts/provider-hold";
 import type { CommandInput, CommandResult, Principal } from "@evoloop/contracts";
 import type { ProviderProbeResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import { claimDueProbes, listChildLossGates, listLongStops, listLongStopsOver, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe,
-  type ChildLossGate, type LongStop, type LongStopOver, type SelfOpeningKind } from "@evoloop/adapter-postgres/provider-recovery";
+import { LOGIN_ENDED, claimDueProbes, listChildLossGates, listLoginsFoundLate, listLongStops, listLongStopsOver, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe,
+  type ChildLossGate, type LoginFoundLate, type LongStop, type LongStopOver, type SelfOpeningKind } from "@evoloop/adapter-postgres/provider-recovery";
 import { listChildLossSenderNotices } from "@evoloop/adapter-postgres/child-loss";
 import { lengthText, providerName } from "../ops-alerts/message.js";
 
@@ -71,9 +71,14 @@ export function neverBeganSenderText(notice: { messageId: string; sessionId: str
 
 /** What the Leader is told of a provider that has stopped for an hour. Never the provider's own words. */
 export function longStopText(stop: Pick<LongStop, "provider" | "category" | "openedAt" | "nextProbeAt" | "tasks" | "messages">): string {
-  return `【模型服务停着】${providerName(stop.provider)} 的${stop.category === "authentication_failed" ? "登录失效了" : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
+  return `【模型服务停着】${providerName(stop.provider)} 的${stop.category === "authentication_failed" ? LOGIN_ENDED : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
     + (stop.tasks || stop.messages ? `在等它的有 ${stop.tasks} 件活、${stop.messages} 句话，都还排着，不用重派。` : "现在没有活在等它。")
-    + (stop.nextProbeAt ? `系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : `系统不会再自己试，要有人${stop.category === "authentication_failed" ? "重新登录，再" : ""}放行。`);
+    + (stop.nextProbeAt ? `${stop.category === "authentication_failed" ? "要先有人重新登录。" : ""}系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : `系统不会再自己试，要有人${stop.category === "authentication_failed" ? "重新登录，再" : ""}放行。`);
+}
+/** Told as a spent quota, and a later try found the login gone too. */
+export function loginFoundLateText(stop: Pick<LoginFoundLate, "provider" | "openedAt" | "nextProbeAt">): string {
+  return `【模型服务停着】${providerName(stop.provider)} 从 ${stop.openedAt} 停到现在，先前说的是额度用完，后来试出登录也失效了，要先有人重新登录。`
+    + (stop.nextProbeAt ? `登录好了，系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : "系统不会再自己试，登录好了要有人放行。");
 }
 export function longStopOverText(over: Pick<LongStopOver, "provider" | "since" | "stoppedMs" | "releasedAt" | "leftBehind">): string {
   return `【模型服务恢复了】${providerName(over.provider)} 从 ${over.since} 起一共停了 ${lengthText(over.stoppedMs)}，${over.releasedAt} 放行。`
@@ -185,13 +190,14 @@ export class ProviderRecoveryPump {
   }
 
   /**
-   * A stop of an hour: the Leader hears of it once, and once that it is over. A Leader on that very provider could not read it, so it hears
+   * A stop of an hour: the Leader hears of it once, once more where it turns out to need a login, and once that it is over. A Leader on that very provider could not read it, so it hears
    * only at the end, how long that was. The alert of the on-call makes no difference (listLongStops).
    */
   private async tellLeader(projectId: string): Promise<void> {
     if (!this.deps.leader || !this.deps.tellSender) return;
     const now = this.now();
     const notices = [...(await listLongStops(this.deps.pool, projectId, now)).map(stop => ({ ...stop, text: longStopText(stop), due: (readsNow: boolean) => readsNow })),
+      ...(await listLoginsFoundLate(this.deps.pool, projectId)).map(stop => ({ ...stop, text: loginFoundLateText(stop), due: (readsNow: boolean) => readsNow })),
       ...(await listLongStopsOver(this.deps.pool, projectId, now)).map(over => ({ ...over, text: longStopOverText(over), due: (readsNow: boolean) => over.told || !readsNow }))]
       .filter(notice => !this.senderGivenUp.has(notice.messageId) && !this.senderRetryAt.has(notice.messageId));
     if (!notices.length) return;

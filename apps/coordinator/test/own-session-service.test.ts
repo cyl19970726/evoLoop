@@ -7,13 +7,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { at, mine, ok, theirs, until } from "./own-session-harness.js";
+import { at, connect, ok, over, projectId, rows, theirs, until, wait } from "./own-session-harness.js";
 
 test("the owner reads the own Session, undoes and restores its changes, and ends it; everybody else is told there is none", async () => {
   const id = randomUUID();
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "改三个文件", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const idle = () => until("idle", () => ok(`/own-sessions/${id}`), view => view.state === "open" && view.activity === "idle");
-  const opened = await idle(), sessionId = opened.sessionId as string, seatId = opened.seatId as string, key = `owned:${sessionId}`;
+  const opened = await over(id), sessionId = opened.sessionId as string, seatId = opened.seatId as string, key = `owned:${sessionId}`;
   const work = `/session-work/${encodeURIComponent(key)}`, session = `/sessions/${sessionId}`;
 
   // The words and the steps, one step in full, and the earlier part a page back.
@@ -32,7 +31,7 @@ test("the owner reads the own Session, undoes and restores its changes, and ends
   await until("said", () => ok(`${work}/timeline?limit=50`), value => JSON.stringify(value.entries).includes("读几个文件"));
   const missed = await ok(`${work}/timeline/updates?after=${encodeURIComponent(from)}&waitMs=0`);
   assert.ok(missed.resetRequired || JSON.stringify(missed.entries).includes("读几个文件"), JSON.stringify(missed).slice(0, 600));
-  await idle();
+  await over(id);
 
   const reads = [`${work}`, `${work}/timeline`, item, `${work}/timeline/updates?waitMs=0`, `${work}/messages`, `${work}/activities`, `${work}/profile`,
     `${session}/media`, `${session}/scene/changes?range=uncommitted`, `${session}/scene/tree`, `${session}/scene/processes`, `${session}/turns/${encodeURIComponent(step.turnId)}/diff`,
@@ -85,4 +84,22 @@ test("the owner reads the own Session, undoes and restores its changes, and ends
   await ok(`${work}/timeline`);
   assert.equal((await theirs(`${work}/timeline`)).status, 404);
   assert.equal(existsSync(tree), false);
+});
+
+test("a Session that was just made is starting until its first words begin a Turn; it is idle only after that", async t => {
+  // While this is held the first words, and only they, get as far as the Session's queue and stay there: the pump passes them over and waits for nothing.
+  const client = await connect(); t.after(() => client.end().catch(() => {}));
+  const id = randomUUID(), messageId = randomUUID(), seen: string[] = [];
+  // The key of its dispatch: `messageDispatchKey` in packages/adapter-postgres/src/session-messages.ts.
+  await client.query("SELECT pg_advisory_lock(hashtextextended('session-message-dispatch:' || $1::text || ':' || $2::text, 0))", [projectId, messageId]);
+  const read = async () => { const view = await ok(`/own-sessions/${id}`); if (seen.at(-1) !== view.activity) seen.push(view.activity); return view; };
+  await ok("/own-sessions", { operationId: randomUUID(), id, messageId, text: "改三个文件", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+  const { sessionId } = await until("open", read, view => view.state === "open");
+  await until("the words are with the Session", async () => { await read(); return rows("SELECT 1 FROM session_message WHERE message_id=$1 AND state='queued'", [messageId]); }, found => found.length === 1);
+  for (let more = 0; more < 10; more++) { await read(); await wait(100); }
+  assert.deepEqual(seen, ["starting"]);
+  await client.end();
+  await until("idle", read, view => view.activity === "idle");
+  assert.deepEqual(seen.filter(state => state !== "working"), ["starting", "idle"]);
+  assert.deepEqual((await rows("SELECT state FROM session_message_processing WHERE session_id=$1", [sessionId])).map(row => row.state), ["completed"]);
 });

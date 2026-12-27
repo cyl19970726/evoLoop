@@ -39,6 +39,8 @@ export const commandPermissionPolicy = {
 
   "goal.create": task(),
   "goal.revise": task(),
+  "goal.measure.set": task(true),
+  "goal.reading.record": task(true),
   "stage.propose": task(),
   "stage.phaseKey.set": task(true),
   // Two tiers (stage.milestone.set in workflow.ts): task permission always; changing dueOn or checkMethod of a stage that is no longer proposed also needs decision authority.
@@ -107,6 +109,7 @@ export const commandPermissionPolicy = {
   "message.group.update": management(true),
   "message.group.health.report": task(),
   "leader.notice.handle": task(true),
+  "leader.notice.raise": task(true),
   "leader.noticePacket.build": task(),
   "leader.noticePacket.observe": task(),
   "leader.noticePacket.recover": task(true),

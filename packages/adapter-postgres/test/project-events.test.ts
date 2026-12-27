@@ -97,7 +97,7 @@ because("no page of the desktop client's first release shows it; read again when
   evaluation_head evaluation_revision git_source_ref group_daily_todo group_incoming_seen group_order group_order_reminder group_outbound group_practice
   group_problem_card group_problem_occurrence group_takeover group_turn_observation message_group orchestration_decision orchestration_dispatch
   orchestration_event orchestration_inbox orchestration_loop orchestration_operation orchestration_submission pull_request_status task_proposal
-  task_acceptance_human_read task_acceptance_observation_link ops_alert`);
+  task_acceptance_human_read task_acceptance_observation_link ops_alert outside_schedule_run`);
 because("delivery bookkeeping of notices; the message it sends reports itself", `leader_notice_packet leader_notice_packet_attempt leader_notice_packet_item
   leader_notice_packet_mode leader_recipient_alert_delivery leader_result_notice session_attention session_attention_delivery session_attention_skip
   pre_turn_review_decision session_message_read_receipt`);
@@ -105,6 +105,7 @@ because("measurements written all the time; read with the page that shows them",
   client_render_error session_compaction runtime_provider_hold runtime_provider_hold_probe`);
 because("part of the conversation, read with the timeline", "session_media turn_diffs turn_diff_files published_pages published_page_links");
 because("bookkeeping of own Sessions; the own_session row reports itself", "own_session_role own_session_operation");
+because("read again by the page while a question is open; whoever else follows the project must not learn that something was asked", "own_session_question");
 
 test("every table with a project says whether it writes an event", async () => {
   const { rows } = await pool.query(`SELECT c.relname AS name, EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid

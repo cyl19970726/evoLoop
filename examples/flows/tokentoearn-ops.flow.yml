@@ -15,7 +15,7 @@ spec:
     - id: user-check
       to: [user-check]
     - id: group-reply
-      to: [group-jun]
+      to: [group-1]
   onNotUsed: author
   escalate:
     notStarted: 2h

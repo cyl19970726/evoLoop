@@ -1,5 +1,5 @@
 // `evoloop group …`: the 群助手 harness from the group assistant's and the reviewer's side (docs/architecture/group-assistant-harness.md).
-// Reads are plain GETs; each write is one POST whose result is printed, never retried here.
+// Reads are plain GETs, except `find`, which is written down; each write is one POST whose result is printed, never retried here.
 import { randomUUID } from "node:crypto";
 import { CliApiError } from "./client.js";
 import { GroupSendJournalError, groupSendOperationId, groupSendTextHash, type GroupGateMode, type GroupSendJournal, type GroupSendRecord, type GroupSendRun } from "./group-send.js";
@@ -50,7 +50,7 @@ export const groupHelp = [
   "group notice-retry NOTICE_UUID --project UUID --group UUID [--again] (post one group's copy again: a refused one; or one delivered to a Session the group has left (a copy still waiting there is cancelled first; one still in hand there is refused until it is done); one already relayed into the group only with --again)",
   "group cards --project UUID [--all] (problem cards: platform rejections counted per error code across groups; --all adds superseded generations)",
   "group card CODE --project UUID [--version GENERATION] (one card with every occurrence)",
-  "group takeovers --project UUID [--group UUID] [--session UUID] [--state open|answered] [--since ISO] (owner corrections, questions and take-overs)",
+  "group takeovers --project UUID [--group UUID] [--session UUID] [--state open|answered] [--since ISO] (owner corrections, questions and take-overs; without --group for a project manager only)",
   "group takeover answer TAKEOVER_UUID --project UUID --cause TEXT (--practice TEXT [--keywords a,b] [--scope group|project] | --no-practice TEXT)",
   "group practices --project UUID [--group UUID (its own and the project-wide ones)] [--all (retired too)]",
   "group practice add --project UUID (--group UUID | --every-group) --text TEXT [--keywords a,b] [--source group_message|leader] [--source-ref TEXT] [--operation UUID]",
@@ -61,17 +61,18 @@ export const groupHelp = [
   "group reminders --project UUID [--group UUID] [--since ISO] (second failures, stalls and agreed reminder times the harness raised)",
   "group send --project UUID --group UUID --operation KEY (--file BODY.txt | --stdin | --text TEXT) [--daily-todo] [--for-notice NOTICE_UUID [--again (relay a notice this machine relayed to the group before)]] (the send gate judges it; --for-notice: it relays that group notice; a message it lets through is sent once by EVOLOOP_GROUP_SEND_COMMAND; KEY is a UUID or 1-100 letters, digits and ._:- naming this one message, reused unchanged on a retry)",
   "group late --project UUID --group UUID (record this group's sends made while the send gate was away, now that it answers; group send also does it for a few each time)",
-  "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes)",
+  "group outbound --project UUID [--group UUID] [--verdict pass|blocked|would_block] [--since ISO] (what the gate passed, stopped, or would have stopped while it only observes; without --group for a project manager only)",
+  "group find --project UUID --has WORD [--group UUID] [--since ISO (default 7 days before)] [--until ISO] [--limit 1..50] [--after NEXT (as the last answer gave it, with the same --since and --until)] (按词找: what was said with this word in it, by the group assistants and by the people in the groups, over every group whose Session you may read, at most 30 days, 20 at a time; only for whom the private configuration names, and each time is written down; keys and passwords are covered; an order number is a word too; turnId goes to work timeline --turn-id)",
   "group ledger --project UUID [--group UUID] [--session UUID (with --by turn)] [--since ISO] [--until ISO] [--by day|turn] [--time-zone IANA] (per-turn ledger: sent, with a result, blocked, around the gate, takeovers, platform writes and rejections)",
   "group answer --project UUID --group UUID (--cursor CURSOR | --outbound OUTBOUND_UUID) [--request SHORT_ID (what you think it answers: checked, never used to pick)] [--no-send] (群里作答: this group message answers a decision request of the person who wrote it. The service reads the sender and the words from the group's own records; it closes the one request it answers, or asks 是指哪一条 once, or refuses; a question or a one-line hint on how to answer goes to the group through the send gate here, once per message, unless --no-send. A message not yet stored is settled when its Turn's reads are, and you are told)",
-  "group answers --project UUID [--group UUID] [--state waiting|answered|clarify|resolved|lapsed|refused] [--since ISO] (the answers pointed at in groups and what became of each)",
+  "group answers --project UUID [--group UUID] [--state waiting|answered|clarify|resolved|lapsed|refused] [--since ISO] (the answers pointed at in groups and what became of each; without --group for a project manager only)",
   "group plan --project UUID (--like GROUP_UUID | --like-session SESSION_UUID | --session SESSION_UUID) --conversation ID --label NAME --operation KEY [--short NAME (a new Session)] [--session SESSION_UUID (the group already has its assistant's Session: none is opened)] [--private] [--audience agency|customer|internal] [--owner ACTOR] [--owners NAME=SENDER_ID,...] [--reply-minutes N] [--provider NAME] [--connection ID] [--wake doorbell|connector] [--reporter ACTOR (who reports its health; needed when the template group is not registered)] [--superior MEMBER] [--member NAME] [--cwd PATH] [--resume PLAN_UUID (carry on from a plan voided halfway: its Session and registered group are used)] (add a group like an existing one: the seven steps, and one question to the project owner; nothing else is written, and nothing is to be changed, the private lines neither, until the owner agrees. Sender ids stay in the lines printed here, never sent)",
   "group plan PLAN_UUID --project UUID (the plan, each step looked at again now: what is done, what waits, the lines to add, how to undo)",
   "group plans --project UUID [--limit N]",
   "group apply PLAN_UUID --project UUID (once the owner agreed: open the Session, register the group, add the member and its channels; each as your own command, done ones skipped)",
 ];
 /** Option names the group commands take, for the CLI's option parser. */
-export const groupValueOptions = ["resume", "like", "like-session", "wake", "reporter", "short", "conversation", "label", "audience", "owner", "owners", "reply-minutes", "connection", "superior", "member", "cwd", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone", "groups", "for-notice", "outbound", "request"] as const;
+export const groupValueOptions = ["has", "after", "resume", "like", "like-session", "wake", "reporter", "short", "conversation", "label", "audience", "owner", "owners", "reply-minutes", "connection", "superior", "member", "cwd", "cause", "practice", "no-practice", "keywords", "scope", "text", "group", "since", "source-ref", "step", "waiting-on", "remind-at", "remind-note", "note", "stuck-hours", "verdict", "until", "by", "time-zone", "groups", "for-notice", "outbound", "request"] as const;
 export const groupSwitches = ["all", "every-group", "daily-todo", "private", "again", "no-send"] as const;
 
 const uuid = (value: string | undefined, label: string): string => {
@@ -226,6 +227,12 @@ export async function groupCommand(args: GroupArgs, client: GroupClient, project
     if (args.option("session") && by !== "turn") throw new GroupUsageError("--session reads Turns: add --by turn.");
     return client.get(`${base}/ledger${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), sessionId: args.option("session") && uuid(args.option("session"), "Session"),
       since: args.option("since"), until: args.option("until"), by, timeZone: args.option("time-zone") })}`);
+  }
+  if (noun === "find") {
+    const has = args.option("has")?.trim();
+    if (!has) throw new GroupUsageError("group find needs --has WORD: the word to look for.");
+    const group = args.option("group"), limit = args.option("limit"), since = args.option("since"), until = args.option("until"), after = args.option("after");
+    return client.post(`${base}/find`, { has, ...group ? { groupId: uuid(group, "Group") } : {}, ...since ? { since } : {}, ...until ? { until } : {}, ...after ? { after } : {}, ...limit ? { limit: Number(limit) } : {} });
   }
   if (noun === "outbound")
     return client.get(`${base}/outbound${query({ groupId: args.option("group") && uuid(args.option("group"), "Group"), verdict: args.option("verdict"), since: args.option("since") })}`);

@@ -8,9 +8,9 @@ import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { ask, useResource, useSpace } from "../../data/hooks";
-import { ink, mark, placeOf } from "../goals/look";
-import { repository, type Neighbours, type Turn } from "./side";
-import { referenceOf, type Piece } from "./pieces";
+import { colourOf, ink, mark, placeOf } from "../goals/look";
+import type { Neighbours, Turn } from "./side";
+import { readOf, referenceOf, type Piece } from "./pieces";
 import { PieceList, states } from "./PieceList";
 import type { Step } from "./model";
 import { OtherPictures } from "./Pictures";
@@ -72,13 +72,13 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
         <article className="mx-auto flex max-w-[860px] flex-col gap-5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="select-text text-[22px] font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
-            {standing && <span className={`flex items-center gap-1.5 text-label ${ink[standing.place]}`}>
-              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[standing.place]}`} />{placeOf(standing)}</span>}
+            {standing && <span className={`flex items-center gap-1.5 text-label ${ink[colourOf(standing)]}`}>
+              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[colourOf(standing)]}`} />{placeOf(standing)}</span>}
           </div>
           {complaint}
           <Story detail={detail} big />
           <OtherPictures />
-          <h3 className="text-heading">怎样算完成</h3>
+          <h3 className="text-heading font-semibold">怎样算完成</h3>
           <Acceptance detail={detail} name={name} onRecords={() => onTwo("records")} />
         </article>
       </div>
@@ -136,7 +136,7 @@ function Around({ around, here, title, age, onOpenTask }: { around: Neighbours; 
       <div className="flex flex-col">
         {(before.length > 0 || unread > 0) && <><Side tasks={before} note={unread > 0 ? `${unread} 件没读到` : null} onOpenTask={onOpenTask} />{link}</>}
         <div className="flex items-start gap-2 py-1"><Dot task={here} /><Named task={here} title={title} strong /></div>
-        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? "可能还有没读到的" : null} onOpenTask={onOpenTask} /></>}
+        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />可能不全</span> : null} onOpenTask={onOpenTask} /></>}
       </div>
       {age}
     </Part>
@@ -144,7 +144,7 @@ function Around({ around, here, title, age, onOpenTask }: { around: Neighbours; 
 }
 
 /** One side: five, and the rest when asked for. */
-function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: string | null; onOpenTask: (taskId: string) => void }) {
+function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: ReactNode; onOpenTask: (taskId: string) => void }) {
   const [whole, setWhole] = useState(false);
   const shown = whole ? tasks : tasks.slice(0, 5);
   return (
@@ -153,17 +153,17 @@ function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: string 
         <button type="button" onClick={() => onOpenTask(task.id)} className="-mx-2 flex w-[calc(100%+16px)] items-start gap-2 rounded-md px-2 py-1 text-left hover:bg-selected"><Dot task={task} /><Named task={task} title={task.title} /></button>
       </li>)}
       {tasks.length > shown.length && <li><button type="button" onClick={() => setWhole(true)} className="ml-4 rounded-sm py-1 text-label underline underline-offset-2 hover:text-foreground">还有 {tasks.length - shown.length} 件</button></li>}
-      {note && <li className="ml-4 py-1 text-label text-warning">{note}</li>}
+      {note && <li className="ml-4 py-1 text-label text-text-secondary">{note}</li>}
     </ul>
   );
 }
 
-const Dot = ({ task }: { task: GoalMapTask | null }) => <span aria-hidden="true" className={`mt-[7px] size-2 flex-none rounded-full border ${task ? mark[task.place] : "border-dashed border-muted-foreground"}`} />;
+const Dot = ({ task }: { task: GoalMapTask | null }) => <span aria-hidden="true" className={`mt-[7px] size-2 flex-none rounded-full border ${task ? mark[colourOf(task)] : "border-dashed border-muted-foreground"}`} />;
 
 const Named = ({ task, title, strong = false }: { task: GoalMapTask | null; title: string; strong?: boolean }) => (
   <span className="flex min-w-0 flex-col">
     <span className={`truncate ${strong ? "font-semibold" : ""}`}>{title}</span>
-    {task && <span className={`text-label ${ink[task.place]}`}>{placeOf(task)}</span>}
+    {task && <span className={`text-label ${ink[colourOf(task)]}`}>{placeOf(task)}</span>}
   </span>
 );
 
@@ -172,8 +172,7 @@ const Named = ({ task, title, strong = false }: { task: GoalMapTask | null; titl
  * hand-in may name another's. An address that cannot be opened goes to what was handed in, which says so.
  */
 function PullRow({ pull, pulls, onNoAddress }: { pull: Pull; pulls: PullRequestsView | null | undefined; onNoAddress?: () => void }) {
-  const read = pulls?.items.find(item => item.number === pull.number)?.snapshot, url = pull.url?.startsWith("https://") ? pull.url : null;
-  const state = read && (!pull.url || repository(pull.url) === repository(read.url)) ? read.state : null;
+  const url = pull.url?.startsWith("https://") ? pull.url : null, state = readOf(pulls?.items ?? [], pull)?.state;
   const open = url ? () => void ask("external.open", { url }) : onNoAddress;
   const words = <>
     <GitBranch size={14} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">PR {pull.number}</span>

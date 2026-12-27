@@ -10,13 +10,16 @@ import { previewPath, previewPort, previewRect, type PickedElement, type Preview
 import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
-import type { ImageType } from "@evoloop/contracts/session-media";
+import { MEDIA_LIMITS, type ImageType } from "@evoloop/contracts/session-media";
+import type { Attached, Hanging } from "./attach";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
 import { ownSessionCreateRequest, ownSessionEndRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
+import { copiedPictureLimit } from "./picture";
+import type { DocFound } from "./docs";
 
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
 
@@ -124,6 +127,8 @@ export interface OutgoingMessage {
   queued?: true;
   /** Somebody else said it: it is shown as theirs, and nothing is offered on it. */
   other?: true;
+  /** The pictures and files that go with the words, in the order the engine has them. */
+  attachments?: Attached[];
   operationId: string;
   messageId: string;
   content: string;
@@ -148,6 +153,11 @@ export interface ChatView {
   outgoing: OutgoingMessage[];
   /** What the agent is doing; null when not known. */
   session: ProjectSessionState | null;
+  /**
+   * Of a seat's chat: the Session a picture or file goes up to (null: the seat has none) and whether its engine takes pictures (null: not known
+   * yet). Absent from a Session's own chat, which takes neither.
+   */
+  uploadsTo?: { sessionId: string | null; takesImages: boolean | null };
 }
 /** The first message is always a snapshot. `renderer/data` applies the patches: a page only ever sees the whole view. */
 export type ChatPush =
@@ -221,6 +231,8 @@ export type CommandOutcome =
   | { status: "unconfirmed"; operationId: string };
 
 const text = z.string().trim().min(1).max(16000);
+const measure = z.number().int().nonnegative().nullable();
+const attached = z.strictObject({ mediaId: z.uuid(), sessionId: z.uuid(), kind: z.enum(["image", "file"]), name: z.string().max(200), byteSize: measure, width: measure, height: measure });
 const draftKey = z.string().min(1).max(200);
 export const requestSchemas = {
   /** The token goes in here once and never comes back out. On success the new space is already the current one. */
@@ -261,10 +273,27 @@ export const requestSchemas = {
   "task.pictures": z.strictObject({ spaceId, taskId: z.uuid() }),
   /** The words of one fixed revision of a Document: what was handed in, as it was then. One page from the start; `whole` false says there is more. Not kept on this computer. */
   "document.words": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  /** The whole of an evoLoop skill, at the version `roleSkills` names. */
+  "skill.words": z.strictObject({ spaceId, roleId: z.uuid(), name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), commit: z.string().regex(/^[a-f0-9]{40}$/), hash: z.string().regex(/^[a-f0-9]{64}$/) }),
+  /** 文档: a title search over every document, or (`kind`) every report; `cursor` as the last answer gave it (main/docs.ts). */
+  "documents.find": z.strictObject({ spaceId, search: z.string().trim().min(1).max(200).optional(), kind: z.literal("report").optional(), cursor: z.string().min(1).max(512).optional() }),
   /** The pictures attached to that revision, as `task.pictures` gives a Task's. */
   "document.pictures": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  /**
+   * One picture or file goes up to the Session that holds the seat now, after the ones this seat was given before it. The page keeps the bytes
+   * until the words are sent: a change of main Session needs them again.
+   */
+  "chat.attach": z.strictObject({ spaceId, seatId: z.uuid(), name: z.string().min(1).max(1000), mediaType: z.string().max(100).optional(),
+    bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= MEDIA_LIMITS.fileBytes) }),
+  /**
+   * The Session that holds the seat now, asked of the service each time: words that waited for something to go up are said to the one there is
+   * then, not the one there was when send was pressed.
+   */
+  "chat.uploadsTo": z.strictObject({ spaceId, seatId: z.uuid() }),
   /** Answers as soon as the words are written down here (with `wait`, once the service has); what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
+    /** What went up with `chat.attach` and goes with these words. Only to a seat. */
+    attachments: z.array(attached).max(MEDIA_LIMITS.attachmentsPerInput).optional(),
     /** The words are the ones in the chat's box: its draft goes. Words sent by a button leave the draft alone. */
     fromBox: z.boolean().default(false),
     /**
@@ -343,11 +372,20 @@ export const requestSchemas = {
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(4_000_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
-  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent"]), id: z.uuid().optional() }),
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional() }),
   /** Room for a new session's request with its longest first words, however they have to be written in JSON. */
-  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
+  /** The picture on show, which the page has drawn to PNG, onto this computer's clipboard. The page itself has no clipboard permission. */
+  "picture.copy": z.strictObject({ png: z.instanceof(Uint8Array).refine(bytes => bytes.length <= copiedPictureLimit) }),
+  /**
+   * A picture the person keeps, written into the downloads folder under its own name (beside a file already there, never over it) and checked by
+   * the main process first: at most 20 MB, and a picture by its bytes (main/save-picture.ts). `id` answers `picture.reveal`.
+   */
+  "picture.save": z.strictObject({ name: z.string().max(1024), bytes: z.instanceof(Uint8Array) }),
+  /** Shows in Finder a picture saved since the application was started. No path goes with it. */
+  "picture.reveal": z.strictObject({ id: z.uuid() }),
 } as const;
 export type RequestName = keyof typeof requestSchemas;
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
@@ -376,6 +414,8 @@ export interface RequestValues {
   "chat.older": null;
   "chat.away": null;
   "chat.withdraw": null;
+  "chat.attach": Attached;
+  "chat.uploadsTo": { sessionId: string | null };
   "chat.entry": WorkspaceEntry;
   "scene.read": SceneReads[keyof SceneReads];
   "scene.undo": SceneUndone;
@@ -410,11 +450,13 @@ export interface RequestValues {
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
   "document.words": { words: string; html: boolean; whole: boolean };
+  "skill.words": { words: string };
+  "documents.find": DocFound;
   "document.pictures": TaskPictures;
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };
   "chat.retry": null;
-  "chat.edit": { text: string };
+  "chat.edit": { text: string; attachments?: Hanging[] };
   "operation.dismiss": null;
   "command.run": CommandOutcome;
   "turn.stop": { turnId: string | null; runId?: string };
@@ -426,6 +468,9 @@ export interface RequestValues {
   "place.read": { text: string | null };
   "place.write": null;
   "external.open": null;
+  "picture.copy": null;
+  "picture.save": { id: string; name: string };
+  "picture.reveal": null;
 }
 
 /** `window.evoloop`, the only thing the preload script puts on the page. */

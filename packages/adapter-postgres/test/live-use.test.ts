@@ -19,6 +19,7 @@ import { projectEventHead, readProjectEvents } from "../src/project-events.ts";
 import { PgTaskTimingQueries, PgTaskTimingStore } from "../src/task-timing.ts";
 import { PgTaskOrigins } from "../src/task-origin.ts";
 import { sendsBack } from "../../core/src/live-use.ts";
+import { cameToNothing, wasSentBack } from "@evoloop/contracts/came-to-nothing";
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { gitMergeFacts } from "../../../apps/coordinator/src/completion/merge-facts.ts";
 import { reworkBlock } from "../../../apps/coordinator/src/session-line/dispatch-text.ts";
@@ -476,7 +477,7 @@ test("an unreadable repository hands nothing over; a passed date is listed and t
   assert.match((await indexRow(taskId)).nextAction, /约定的真用时间已过/);
 
   const sent: string[] = [];
-  const reminder = () => new LiveUseReminder({ waiting: id => workflow.liveUseReminders(id),
+  const reminder = () => new LiveUseReminder({ waiting: (id, unread) => workflow.liveUseReminders(id, unread), log: line => { throw new Error(line); },
     session: async (_project, actorId) => actorId === user.actorId ? sessionId : null,
     post: async (_project, _session, content, messageId) => { sent.push(`${messageId} ${content}`); return { ok: true }; } });
   const one = reminder();
@@ -1040,6 +1041,40 @@ test("a new revision with the same content is not a changed Task: rework after a
   await apply({ type: "task.start", taskId: back.taskId, expectedVersion: await version(back.taskId), reason: "Again" });
   const changed = await messageOf(use(back.taskId, back.deliveryId, "good", "现在打开能看到了。"), user);
   assert.match(changed.message, /任务改过了/);
+});
+
+test("sent back it stays until it is handed over anew, whatever comes of making it again; what nobody sent back only came to nothing", async () => {
+  const seen = async (taskId: string) => { const row = await indexRow(taskId); return [row.phase, row.sentBack, wasSentBack(row), cameToNothing(row)]; };
+  // A Run that broke off holds its Session, so each has its own.
+  const breaksOff = async (taskId: string) => { const runId = randomUUID();
+    await apply({ type: "runtime.run.reserve", runId, taskId, sessionId: await freshSession(), expectedVersion: await version(taskId), input: "Do it again." });
+    await finishRun(runId, "failed"); };
+  const handIn = (taskId: string, ref: string) => deliver(taskId, { artifactRef: `doc://${ref}`, artifactRevision: "r1", contentHash: hash(ref) });
+  const failed = (taskId: string, deliveryId: string) => apply({ type: "observation.record", taskId, deliveryId, observer: checker.actorId, observerKind: "agent",
+    result: "failed", evidence: "Opened", reason: "Broken", conditionResults: [{ number: 1, result: "failed", reason: "打不开" }] }, checker);
+
+  const tried = await started();
+  await failed(tried, await handIn(tried, "tried"));
+  assert.deepEqual(await seen(tried), ["rework", true, true, null], "sent back by who tried it");
+  await redo(tried); await breaksOff(tried);
+  assert.deepEqual(await seen(tried), ["rework", true, true, "broke"], "given out again, which writes it anew, and that broke off");
+  await redo(tried); await handIn(tried, "tried-again");
+  assert.deepEqual(await seen(tried), ["awaiting_acceptance", false, false, null], "handed over anew");
+  await redo(tried); await breaksOff(tried);
+  assert.deepEqual(await seen(tried), ["rework", false, false, "broke"], "what was sent back was the one before");
+
+  const used = await accepted(212, plan());
+  used.merge(); await workflow.recordHandovers(projectId);
+  assert.equal((await indexRow(used.taskId)).sentBack, false);
+  await apply(use(used.taskId, used.deliveryId, "bad", "打开是一片空白。"), user);
+  assert.deepEqual(await seen(used.taskId), ["rework", true, true, null], "sent back by a real use");
+  await redo(used.taskId); await breaksOff(used.taskId);
+  assert.deepEqual(await seen(used.taskId), ["rework", true, true, "broke"]);
+
+  const never = await started();
+  assert.equal((await indexRow(never)).sentBack, false);
+  await breaksOff(never);
+  assert.deepEqual(await seen(never), ["rework", false, false, "broke"], "never handed over");
 });
 
 test("one Task whose words cannot be compared does not stop the work list, and a cancelled Task is not compared", async t => {

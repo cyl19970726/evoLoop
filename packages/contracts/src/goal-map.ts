@@ -49,6 +49,12 @@ export interface GoalMapTask {
    * （旧版服务也没有）不能当成没人在做；`place` 不是 `doing` 时，false 也不说明没人在做（比如真人接了手）。
    */
   working?: boolean;
+  /**
+   * 开了工，现在没人在做，也没有人退回过它，因为什么：`broke` 是跑断了或被停下，`check` 是交了、检查没过，`redo` 是要重做、说不上为什么，`nobody` 是还没派给谁，
+   * `merged` 和 `stuck` 是使用者自己开的会话留给统筹的：PR 合了、任务还没交付好，或者会话做不下去；这两种的 `since` 是留给统筹的那一刻。
+   * 只在 `doing` 里、`working` 不是 true 时给；旧版服务没有这一格，它把断了的、检查没过的都算在 `rework` 里。有人退回过的一律是 `rework`，退回以后重做又断了也是。
+   */
+  again?: "broke" | "check" | "redo" | "nobody" | "merged" | "stuck";
   /** 最近一次看过当前交付、记了结论的是谁，什么时候；`name` 是 null：查不到名字。没有交付、没人看过是 null。旧版服务没有这一格。 */
   checkedBy?: { id: string; name: string | null; at: string } | null;
   /** 当前交付指向的 PR 链接；交付不是 PR 或还没有交付是 null。是否已合并这里不说。 */
@@ -75,8 +81,45 @@ export interface GoalMapGoal {
   id: string;
   /** 目标全文。页面取第一行当标题。 */
   outcome: string;
-  /** 目标要看的业务数；现在没有地方登记，一律 null。 */
-  measure: null;
+  /** 这个目标看哪个数；没登记是 null。旧版服务一律是 null，分得开的是 `GoalMap.measures`。 */
+  measure: GoalMeasure | null;
+}
+
+/** 看哪个数、要到多少、读到过多少。都是人写的，服务不算。 */
+export interface GoalMeasure {
+  /** 现在算数的那条登记的编号，记新读数时填它。 */
+  id: string;
+  /** 看哪个数，一句话。 */
+  what: string;
+  unit: string | null;
+  /** 要到多少。 */
+  target: number;
+  /** 越大越好（`higher`）还是越小越好（`lower`）。 */
+  better: "higher" | "lower";
+  /** 哪天前（YYYY-MM-DD）；没写是 null。 */
+  dueOn: string | null;
+  /** 谁登记的，给人看的名字。 */
+  setBy: string;
+  setAt: string;
+  /** 读到的，按哪天读的从旧到新，最后一条就是“现在”。写错改过的只有改后的；换过看哪个数的，没有以前那个数的。最多最近 100 次。 */
+  readings: GoalReading[];
+  /** 更早的还有，这里没给全。 */
+  more: boolean;
+  /** 最近一次到今天满三天了是几天，页面写“N 天没读了”；没满三天，或者一次都没读过，是 null。 */
+  unreadDays: number | null;
+}
+
+export interface GoalReading {
+  id: string;
+  /** 它是给哪条登记读的。要改这一条，`measureId` 填这个，不填现在那条的。 */
+  measureId: string;
+  value: number;
+  /** 哪天读的（YYYY-MM-DD）。 */
+  readOn: string;
+  /** 从哪读的：一句话或一个链接。 */
+  source: string;
+  /** 谁写的，给人看的名字。 */
+  by: string;
 }
 
 export interface GoalMap {
@@ -85,6 +128,8 @@ export interface GoalMap {
   today: string;
   timeZone: string;
   goals: GoalMapGoal[];
+  /** 这一版服务登记得了、读得出目标看哪个数：这时 `measure` 是 null 才是“还没定”。旧版服务没有这一格，不能说没定。 */
+  measures?: true;
   /** 按到期日排，没有到期日的在后。 */
   stages: GoalMapStage[];
   /** 全部任务，含已关闭和已取消的。 */

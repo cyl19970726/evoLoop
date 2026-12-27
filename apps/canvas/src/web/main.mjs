@@ -1,10 +1,10 @@
 // The page: the wall, the bars round it, the keyboard. Everything that is done is done in the other files; here it is put together.
 import { boardsOn, nameOf, numbers, reading } from "../board/format.mjs";
-import { S, commit, emit, flush, load, nothing, on, pageId, redo, refresh, select, shownBoards, shownNotes, take, undo } from "./base/store.mjs";
+import { S, commit, emit, flush, keepHere, load, nothing, on, pageId, redo, refresh, select, shownBoards, shownNotes, take, undo, waited } from "./base/store.mjs";
 import { canGoBack, everything, fit, fitAll, fitBoard, moveTo, seeAll, seen, setCamera, zoomMiddle } from "./wall/camera.mjs";
 import { callIt, elOf, hit, markOf, startFrames, wordsOf } from "./wall/frames.mjs";
 import { startNotes } from "./wall/notes.mjs";
-import { chosen, help, rename, setHover, startOverlay, whenPressed } from "./wall/overlay.mjs";
+import { chosen, help, rename, setHover, setRing, startOverlay, whenPressed } from "./wall/overlay.mjs";
 import { addNote, addPage, align, duplicate, duplicatePage, flip, group, lock, movePage, nudge, removeChosen, removePage, renamePage, step, tidyUp, toPage, ungroup } from "./edit/edit.mjs";
 import { holdSpace, measure, paper, startPointer, whenPointed } from "./wall/pointer.mjs";
 import { markedWords, stopWriting, writeEl, writeNote } from "./edit/typing.mjs";
@@ -16,7 +16,7 @@ import { canLook, canSwap, copy, copyAs, copyLook, copyNow, dropFiles, paste, pa
 import { compare, keep } from "./side/compare.mjs";
 import { crop, cropping, endCrop } from "./edit/crop.mjs";
 import { net } from "./base/net.mjs";
-import { askLine, clearToast, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, writing } from "./base/ui.mjs";
+import { askLine, clearToast, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, unlessPressed, watchPresses, writing } from "./base/ui.mjs";
 import { bounds } from "../board/format.mjs";
 import { kindOf } from "./wall/notes.mjs";
 
@@ -39,13 +39,14 @@ const whichWay = () => { const back = canGoBack(); allOrBack.textContent = back 
 whichWay(); on("still", whichWay);
 const pageName = h("b"), zoomNum = h("span.num"), bars = { left: h("div.bar.left"), right: h("div.bar.right"), tools: h("div.bar.tools", { role: "toolbar", "aria-label": "工具" }), corner: h("div.bar.corner") };
 app.append(bars.left, bars.right, bars.tools, bars.corner);
+watchPresses(); const drawBars = unlessPressed(() => Object.values(bars), barsAnew);
 startPanel(app, () => drawBars());
 // The name keeps clear of the bar on the right, whatever that holds.
 new ResizeObserver(() => app.style.setProperty("--bar", `${bars.right.offsetWidth}px`)).observe(bars.right);
 
 const SHAPES = /** @type {Array<[string, string, string]>} */ ([["rect", "square", "方框"], ["oval", "circle", "圆"], ["line", "line", "线"], ["arrow", "arrow", "箭头"], ["table", "table", "表格"], ["section", "section", "一片"]]);
 export function setTool(/** @type {string} */ tool, shape = S.shape) { S.tool = tool; S.shape = shape; if (tool !== "select") setHover(null); emit("tool"); drawBars(); emit("select-moved"); }
-function drawBars() {
+function barsAnew() {
   bars.left.replaceChildren(h("button.tb", { type: "button", title: "哪一页", onclick: (/** @type {Event} */ event) => pagesMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, pageName, icon("down", 14)));
   const page = S.index.pages.find(item => item.id === pageId())?.name;
   pageName.replaceChildren(S.name, ...page ? [h("span.page", null, page)] : []);
@@ -57,7 +58,7 @@ function drawBars() {
   const tool = (/** @type {string} */ id, /** @type {string} */ name, /** @type {string} */ label) => iconButton(name, label, () => setTool(id), { class: S.tool === id ? "on" : "", "aria-pressed": String(S.tool === id) }), shape = SHAPES.find(([id]) => id === S.shape) ?? SHAPES[0];
   bars.tools.replaceChildren(tool("select", "pointer", "选 V"), tool("hand", "hand", "拖着看 H"), h("span.sep"), tool("text", "text", "写字 T"), tool("frame", "frame", "加一块 F"), tool("note", "note", "便签 N"), tool("pen", "pen", "手画 P"),
     iconButton(shape[1], shape[2], () => setTool("shape", S.shape), { class: S.tool === "shape" ? "on" : "" }), iconButton("down", "别的形状", event => menu(event.currentTarget, SHAPES.map(([id, name, label]) => ({ label, icon: name, keys: { rect: "R", oval: "O", line: "L", arrow: "A" }[id], run: () => setTool("shape", id) })), { up: true }), { size: 12, class: "thin" }),
-    h("span.sep"), tool("say", "say", "点一处说一句 C"));
+    h("span.sep"), tool("say", "say", "点一处或圈一片，说一句 C"));
   const open = S.threads.filter(thread => thread.state !== "done").length;
   bars.corner.replaceChildren(iconButton("talks", "说过的话", () => togglePanel("said"), { class: openTab() === "said" ? "on" : "" }));
   if (open) bars.corner.firstElementChild?.append(h("span.count", null, String(open)));
@@ -229,7 +230,7 @@ on("name-section", (/** @type {string} */ id) => nameSection(id));
 on("on-wall", (/** @type {{ file: string, say?: boolean, at?: { x: number, y: number } }} */ { file, say, at }) => {
   if (S.index.boards[file].page && S.index.boards[file].page !== pageId()) goPage(S.index.boards[file].page);
   select({ boards: [file] }); fitBoard(file, 0);
-  if (say) { setTool("say"); return toast("点一处，就能说"); }
+  if (say) { setTool("say"); return toast("点一处或圈一片，就能说"); }
   const el = at && hit(file, at.x, at.y); if (el) writeEl(file, markOf(el), at);
 });
 /** What the person did by hand and an agent's new drawing had no place for: said once, with the way to how it was. */
@@ -288,7 +289,7 @@ function asItStood() {
     moveTo(cam); return true;
   } catch { return false; }
 }
-addEventListener("beforeunload", event => { if (S.writing) stopWriting(); if (S.saving) { void flush(); event.preventDefault(); } });
+addEventListener("beforeunload", event => { if (S.writing) stopWriting(); if (S.saving) { void flush(); keepHere(); event.preventDefault(); } });
 
 addEventListener("unhandledrejection", event => { const said = event.reason instanceof Error ? event.reason.message : String(event.reason); if (said && !S.away) toast(said, null, 9000); });
 
@@ -300,8 +301,7 @@ try {
   await load();
   emit("index"); emit("page"); drawBars();
   if (!asItStood() && !goTo(location.hash)) { const many = boardsOn(S.index, S.page).length > 8, first = plain || many ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = reading(S.index, S.page); if (top && !many && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
-  if (!plain) takeUp();
-  if (piece) fit(piece, { ms: 0, most: 2 });
+  if (piece) { fit(piece, { ms: 0, most: 2 }); if (new URLSearchParams(location.hash.slice(1)).has("ring")) setRing(() => ({ area: piece, things: [] })); }
   const wrong = S.trouble.find(say => !/文件有，位置表里没有/.test(say));
   if (wrong && !plain) toast(wrong, null, 9000);
   if (!boardsOn(S.index, S.page).length && !shownNotes().length) toast("还空着。按 F 加一块，或让智能体来画");
@@ -314,7 +314,8 @@ try {
     else { S.away = moved = false; clearToast("away"); toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !old) { old = true; anew(); } }); }
   });
   stage.focus({ preventScroll: true });
-  /** @type {any} */ (window).canvasReady = allDrawn();
+  // It listens already: what is written meanwhile is not missed. And the page is the person's: what they have begun by then keeps the focus.
+  /** @type {any} */ (window).canvasReady = (async () => { if (!plain) { await waited(); takeUp(); } return allDrawn(); })();
 } catch (error) { app.replaceChildren(h("div.gone", null, `打不开这张画布：${/** @type {Error} */ (error).message}`)); }
 /** Once every board of the page is on the wall, whether by its text or by its script. */
 async function allDrawn() {

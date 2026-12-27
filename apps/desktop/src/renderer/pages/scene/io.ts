@@ -7,6 +7,7 @@ import type { SceneChanges, SceneProcesses, SceneRange, SceneTree } from "@evolo
 import type { FileReadResult } from "@evoloop/contracts/session-media";
 import type { PreviewOutside, PreviewRect, PreviewState, PreviewStill } from "../../../shared/preview";
 import type { TerminalPush } from "../../../shared/terminal";
+import type { Keep, Loaded } from "../view/keep";
 import type { PickedElement } from "./pointed";
 
 export type { PreviewState };
@@ -15,6 +16,8 @@ export interface Read<T> {
   /** Null: not read yet, or not to be had. Kept while it is read again. */
   data: T | null;
   error: string | null;
+  /** The code the refusal came with, where there is one. */
+  code?: string | null;
   reading: boolean;
   /** Read it once more now. */
   again(): void;
@@ -26,7 +29,8 @@ export interface Reads {
   "scene.processes": { input: Record<string, never>; data: SceneProcesses };
 }
 /** A sentence to show in place of what was asked for. */
-export interface Refused { message: string }
+/** `unanswered`: no answer came, so it is not known whether it was done. */
+export interface Refused { message: string; unanswered?: boolean }
 export const refused = (value: unknown): value is Refused => !!value && typeof value === "object" && "message" in value;
 
 export interface TerminalInfo { id: string; title: string; state: "open" | "exited" }
@@ -66,6 +70,11 @@ export interface Preview {
 
 export interface SceneIO {
   useRead<N extends keyof Reads>(name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]>;
+  /** Whether the agent has a Turn under way. */
+  useWorking(): boolean;
+  /** Says one sentence to whoever is at work here, by the way the chat's box goes and with nothing else: what is picked stays in the box. Null where
+   * it went; else why it did not. */
+  useTell(): (words: string) => Promise<string | null>;
   /** The whole of one command: its output as far as the service keeps it. */
   command(turnId: string, nativeItemId: string): Promise<{ output: string; cut: boolean } | Refused>;
   /** `noExclude`: refused because the service does not know yet how to leave a file out; nothing was undone. */
@@ -73,6 +82,10 @@ export interface SceneIO {
   restore(input: { undoId: string; expectedTree: string }): Promise<Refused | null>;
   pullRequest(): Promise<Refused | null>;
   openExternal(url: string): void;
+  /** The bytes of a picture the service keeps for this Session (`scene.file` says which). */
+  media(mediaId: string, variant: "thumb" | "original"): Promise<Loaded>;
+  /** Copying a picture and keeping one. */
+  keep: Keep;
   /** Words half typed, kept by Session on this computer. */
   useKept(key: string): [string, (text: string) => void];
   /** Null: the service does not open terminals, or not for this Session. */

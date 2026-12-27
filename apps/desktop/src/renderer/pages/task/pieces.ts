@@ -4,7 +4,7 @@
  */
 import type { TaskDetail } from "@evoloop/contracts";
 import { parseArtifactReference, type ArtifactReference } from "@evoloop/contracts/artifact-reference";
-import { pullRequestNumberOf, type PullRequestsView } from "@evoloop/contracts/pull-requests";
+import { pullRequestNumberOf, type PullRequestStatus, type PullRequestsView } from "@evoloop/contracts/pull-requests";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
 import { repository } from "./side";
 
@@ -16,6 +16,21 @@ export function referenceOf(held: Held): ArtifactReference | null {
   catch { return null; }
 }
 
+/** `unread`: it was asked after and how it stands now was not had. */
+type PullState = "open" | "merged" | "closed" | "unread";
+
+/**
+ * What was read of a pull request. Null: nothing of it yet. The service reads by number in this Project's repository, and the hand-in may name
+ * another's. Of a read that failed only what cannot change since is still said of how it stands: merged.
+ */
+export function readOf(pulls: readonly PullRequestStatus[], pull: { number: number; url: string | null }): { title: string | null; state: PullState | null } | null {
+  const found = pulls.find(item => item.number === pull.number), snapshot = found?.snapshot;
+  if (!found) return null;
+  if (!snapshot) return { title: null, state: "unread" };
+  if (pull.url && repository(pull.url) !== repository(snapshot.url)) return null;
+  return { title: snapshot.title?.trim() || null, state: found.stale && snapshot.state !== "merged" ? "unread" : snapshot.state ?? null };
+}
+
 export interface Piece {
   key: string;
   /** None: no kind fits it. */
@@ -25,7 +40,7 @@ export interface Piece {
   /** What the Task called it, or a pull request's number and title. None: the label says it all. */
   name: string | null;
   held: Held;
-  pull: { number: number; url: string | null; state: "open" | "merged" | "closed" | null } | null;
+  pull: { number: number; url: string | null; state: PullState | null } | null;
 }
 
 /** As a heading of its own, where there is no column for the kind. */
@@ -50,10 +65,7 @@ export function piecesOf(delivery: Pick<Delivery, "artifactRef" | "artifactRevis
   const piece = (key: string, kind: PartKind | null, called: string | null, held: Held, address: { number: number; url: string | null } | null): Piece => {
     const label = kind ? partWords[kind].title : "交来的东西";
     if (kind === "pull_request" && address) {
-      const snapshot = pulls.find(item => item.number === address.number)?.snapshot;
-      // The service reads by number in this Project's repository, and the hand-in may name another's.
-      const read = snapshot && (!address.url || repository(address.url) === repository(snapshot.url)) ? snapshot : null;
-      const title = read?.title?.trim();
+      const read = readOf(pulls, address), title = read?.title;
       return { key, kind, label: title ? label : `${label} ${address.number}`, name: title ? `#${address.number} ${title}` : null, held,
         pull: { ...address, state: read?.state ?? null } };
     }

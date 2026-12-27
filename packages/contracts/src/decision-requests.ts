@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OutsideTrouble } from "./routine-health.js";
 
 const id = z.uuid();
 const text = z.string().trim().min(1).max(4000);
@@ -172,6 +173,8 @@ export interface ClosedDecision {
   id: string; title: string; question: string; state: "answered" | "expired"; proposedBy: string; taskId: string | null; sessionId: string | null; turnId: string | null;
   answer: string | null; reason: string | null; answeredBy: string | null; at: string; expiresAt: string | null; defaultAnswer: string | null; expiryNote: string | null;
   category: DecisionCategory | null; delivery: DecisionDelivery | null;
+  /** When it was asked; `at` is when it was closed. A service from before has no such field. */
+  askedAt?: string;
   /** Answered in a group and recorded by someone else: shown as such, never as the answerer's own answer in the workbench. */
   answerRelay?: DecisionAnswerRelay | null;
 }
@@ -187,6 +190,8 @@ export interface DecisionsForMe {
   recentlyAnswered?: ClosedDecision[]; recentlyExpired?: ClosedDecision[];
   pendingMethodReviews?: { id: string; taskId: string; requestedFrom: string; version: number; at: string }[];
   sessionAttention?: SessionStallAttention[];
+  /** Only for the person the project belongs to, and not counted in `items`. Not there: this service cannot say, or does not know yet. */
+  outsideTroubles?: OutsideTrouble[];
 }
 
 /** The group message a recorder points at: an incoming message by its cursor, or a message sent through the send gate by its id. */

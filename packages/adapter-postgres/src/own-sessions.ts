@@ -1,10 +1,32 @@
+import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore, OwnSessionTurn, OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionMergedWords, ownSessionNoted, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
+import { addQuestion, questionAsks, questionsOf, settleQuestion } from "./own-session-questions.js";
+
+/** The Task a pull request of an own Session is registered as: the same pull request is the same Task, whichever Session it was opened from. */
+export function pullRequestTaskId(projectId: string, url: string): string {
+  const hex = createHash("sha256").update(["own-pr-task", projectId, pullRequestUrl(url) ?? url].join("\u0000")).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+/**
+ * Of these Tasks, those whose pull request was merged. Two records say so, and neither is ever taken back: the Session's own, which knows its newest pull
+ * request only, and what the service wrote on the Task when it saw it, also under whatever was written there since; the same words of anybody else are not it. `at`: when it first wrote so; null: it
+ * never did, as where the Leader had words of his own there already.
+ */
+export async function mergedPullRequestTasks(db: Pick<PoolClient, "query">, projectId: string, taskIds: readonly string[]): Promise<Map<string, { at: string | null }>> {
+  if (!taskIds.length) return new Map();
+  const asked = new Set(taskIds), recorded = await db.query("SELECT pull_request_url FROM own_session WHERE project_id=$1 AND pull_request_state='merged'", [projectId]);
+  const found = new Map<string, { at: string | null }>(recorded.rows.map(row => pullRequestTaskId(projectId, row.pull_request_url)).filter(id => asked.has(id)).map(id => [id, { at: null }]));
+  const noted = await db.query(`SELECT task_id::text AS task_id,min(created_at) AS at FROM task_attention_follow_up_revision
+    WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND action_taken=ANY($3::text[]) AND reason=$4 GROUP BY task_id`, [projectId, taskIds, ownSessionMergedWords, ownSessionNoted]);
+  for (const row of noted.rows) found.set(row.task_id, { at: iso(row.at) });
+  return found;
+}
 
 /**
  * A column written into a subquery must say its table. Without it the subquery's own column of that name answers, the condition
@@ -40,7 +62,7 @@ export const openedBySql = (project: string, session: string, actor: string) => 
 
 /**
  * Which of these IDs are an own Session's, and who opened it. An ID may be the own Session, its seat, a Session the seat has or
- * had, something said or done in one, or the Role kept for own Sessions, which the team's Role list leaves out too.
+ * had, something said or done in one, a question put to the team from it, or the Role kept for own Sessions, which the team's Role list leaves out too.
  */
 export async function ownOpeners(db: Pick<Pool, "query">, projectId: string, ids: readonly string[]): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
@@ -55,7 +77,8 @@ export async function ownOpeners(db: Pick<Pool, "query">, projectId: string, ids
     SELECT a.id,o.owner_actor_id FROM about a JOIN own_session o ON o.project_id=$1 AND (a.id IN (o.own_session_id,o.seat_id,o.role_id)
       OR o.session_id=a.session_id
       OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=$1 AND had.seat_id=o.seat_id AND had.session_id=a.session_id)
-      OR EXISTS (SELECT 1 FROM agent_seat_message said WHERE said.project_id=$1 AND said.seat_id=o.seat_id AND said.message_id=a.id))`,
+      OR EXISTS (SELECT 1 FROM agent_seat_message said WHERE said.project_id=$1 AND said.seat_id=o.seat_id AND said.message_id=a.id)
+      OR EXISTS (SELECT 1 FROM own_session_question asked WHERE asked.project_id=$1 AND asked.own_session_id=o.own_session_id AND asked.question_id=a.id))`,
   [projectId, ids]);
   return new Map(rows.map(r => [r.id as string, r.owner_actor_id as string]));
 }
@@ -90,10 +113,23 @@ export class PgOwnSessions implements OwnSessionStore {
       ORDER BY own_session_id`, [this.projectId]);
     return r.rows.map(record);
   }
+  async unrecorded() {
+    const r = await this.client.query(`SELECT s.*,t.at AS turn_at FROM own_session s CROSS JOIN LATERAL (SELECT max(started_at) AS at FROM session_message_processing
+        WHERE project_id=s.project_id AND session_id=s.session_id AND native_turn_id IS NOT NULL AND state NOT IN ('dispatching','running','unknown')) t
+      WHERE s.project_id=$1 AND s.state IN ('open','kept') AND s.branch IS NOT NULL AND s.pull_request_message_id IS NULL AND t.at IS NOT NULL
+        AND (s.pull_request_number IS NULL OR s.pull_request_state<>'open' OR s.problem IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM session_message_processing WHERE project_id=s.project_id AND session_id=s.session_id AND state IN ('dispatching','running'))
+      ORDER BY s.own_session_id`, [this.projectId]);
+    return r.rows.map(row => ({ record: record(row), turn: iso(row.turn_at) }));
+  }
   openers(ids: readonly string[]) { return ownOpeners(this.client, this.projectId, ids); }
   async operation(operationId: string): Promise<OwnSessionOperation | null> {
     const r = (await this.client.query("SELECT * FROM own_session_operation WHERE project_id=$1 AND operation_id=$2", [this.projectId, operationId])).rows[0];
     return r ? { operationId: r.operation_id, ownSessionId: r.own_session_id, action: r.action, requestHash: r.request_hash, createdAt: iso(r.created_at) } : null;
+  }
+  async askedForPullRequest(id: string) {
+    return !!(await this.client.query(`SELECT 1 FROM own_session_operation WHERE project_id=$1 AND own_session_id=$2 AND action='pull_request'
+      UNION ALL SELECT 1 FROM own_session WHERE project_id=$1 AND own_session_id=$2 AND end_how='pull_request' LIMIT 1`, [this.projectId, id])).rowCount;
   }
   async deliveredBy(value: OwnSessionPullRequest) {
     const r = await this.client.query("SELECT task_id,artifact_ref FROM delivery WHERE project_id=$1 AND artifact_ref ~* ('/pull/' || $2::text || '([/?#].*)?$') ORDER BY created_at DESC,delivery_id DESC",
@@ -113,7 +149,8 @@ export class PgOwnSessions implements OwnSessionStore {
     return (r.rows[0]?.state as ProjectSessionState | null) ?? "starting";
   }
   async lastSaid(seatId: string) {
-    const r = await this.client.query("SELECT max(created_at) AS at FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2", [this.projectId, seatId]);
+    const r = await this.client.query(`SELECT greatest((SELECT max(created_at) FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2),
+      (SELECT max(q.asked_at) FROM own_session_question q JOIN own_session o USING(project_id,own_session_id) WHERE q.project_id=$1 AND o.seat_id=$2)) AS at`, [this.projectId, seatId]);
     return r.rows[0]?.at ? iso(r.rows[0].at) : null;
   }
   async waiting(sessionId: string) {
@@ -121,6 +158,10 @@ export class PgOwnSessions implements OwnSessionStore {
       WHERE project_id=$1 AND session_id=$2 AND state='pending' AND supported) AS waiting`, [this.projectId, sessionId]);
     return r.rows[0].waiting as boolean;
   }
+  questions(id: string) { return questionsOf(this.client, this.projectId, id); }
+  asks(messageId: string) { return questionAsks(this.client, this.projectId, messageId); }
+  async addQuestion(v: OwnSessionQuestionRecord) { this.scope(v.projectId); await addQuestion(this.client, v); }
+  settleQuestion(v: OwnSessionQuestionNow) { this.scope(v.projectId); return settleQuestion(this.client, v); }
 
   async unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]> {
     const r = await this.client.query(`SELECT * FROM (

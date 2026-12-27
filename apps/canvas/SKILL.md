@@ -13,7 +13,7 @@ A canvas is a folder: `canvas.json` says where each board is, and each board is 
 C=<the folder of this SKILL.md>/bin/canvas.mjs   # needs Node 24; pictures and the check also need Chrome
 D=<the canvas folder>                            # anywhere; if `new` says it will go along into git and you do not want that, put it where git does not look
 node $C new $D --title "what this canvas is about"
-node $C add $D Main.dc.html --title "what this board finds" --w 1280 --h 720
+node $C add $D Main.dc.html --title "its name in two or three words" --w 1440 --h 900
 node $C open $D                                  # prints an address, http://127.0.0.1:…, for the person
 ```
 
@@ -21,14 +21,15 @@ node $C open $D                                  # prints an address, http://127
 
 1. **Know what the person should understand.** List the boards, one sentence of finding for each. Copy out the figures that matter and the decisions the person has to make, line by line, and check the finished drawing against that list. If something that would change the result is open and the person is there, ask one question made from their material; otherwise decide, and say in one line what you assumed.
 2. **Read before you draw**, all that apply:
+   - [mechanism.md](references/mechanism.md): FIRST when the question is what the architecture is, how something works, which layers it needs or whether it is sound. It finds what is worth drawing; without it one gets screens and general remarks.
    - [drawing.md](references/drawing.md): how a thing is made clear. Always.
-   - [looks.md](references/looks.md): how it is made to look good. Always. Open [looks/all.png](references/looks/all.png) with your image tool, choose ONE look for the whole wall, and read the source of that one sample.
-   - [diagrams.md](references/diagrams.md): FIRST for structures, layers and flows. Without it these come out as a page of small pale boxes.
+   - [looks.md](references/looks.md): how it is made to look good. Always. **Before the first board, write down what each colour stands for, what all boards share, and what each thing looks like.** The colours come from the subject, not from the samples.
+   - [diagrams.md](references/diagrams.md): for structures, layers and flows: how they are laid out. Without it these come out as a page of small boxes.
    - [format.md](references/format.md): how the files are written. Before your first board, and for anything people can click.
-3. **Open it, then fill it.** `add` the boards with their titles and places, `open`, then write one after the other. The person can watch it grow.
-4. **Write files.** Write and change the `.dc.html` files directly; the open page follows by itself. To put a board into an area or behind another one, `add` and `move` take `--in AREA` and `--after BOARD`; `list` shows areas and boards, and in which boards a word stands.
+3. **Open it, then fill it.** `add` the boards with their titles and places, `open`, then write. **The first board is finished before the second is begun**: draw it, look at its picture, change it until it is good, for it settles the colours, the letters and the parts of all the others. Then two or three at a time, each looked at before the next. The person can watch it grow.
+4. **Write files.** Write and change the `.dc.html` files directly; the open page follows by itself. The person may be changing the same board: both changes are kept, so go on writing files as you do, each in one go. Only what a program writes into a file it has held open for more than ten minutes may go unseen. To put a board into an area or behind another one, `add` and `move` take `--in AREA` and `--after BOARD`; `list` shows areas and boards, and in which boards a word stands.
 5. **Check it before you say it is done.**
-   - `check` finds words cut off, overlapping, running over the edge of their card, too small or too pale, empty places left in, lines and words that are covered, and boards of nothing but boxes and words. Work until nothing is marked “必须改”. Where it says “整个看不见”, it is right if you cannot find the thing in the picture: look which one it means.
+   - `check` finds words cut off, overlapping, running over the edge of their card or close to it, too small or too pale, columns that miss each other by a little, empty places left in, lines and words that are covered, and boards of nothing but boxes and words. Work until nothing is marked “必须改”. Where it says “整个看不见”, it is right if you cannot find the thing in the picture: look which one it means.
    - `shot --wall` and `shot BOARD`: **open the pictures with your image tool and look**, then say in your own words what you see. A picture you did not open is not a check. After a change, take it anew.
    - Let somebody read it who knows nothing of it: with only titles and pictures, can they say what each board tells?
 6. **Keep a version**: `keep D "what changed"`. The person can look at two side by side with the changes ringed. `diff` tells which words and places changed, `shot --version N` shows how it was, `restore` goes back. Boards nobody needs go with `remove`; their words stay in the versions.
@@ -37,6 +38,7 @@ node $C open $D                                  # prints an address, http://127
 ## When the person has spoken
 
 - `said` gives what the person said by pointing at the wall, `wait` waits for the next thing. Each is given once. If nobody speaks in time, the exit code is 3.
+- They may also draw a ring round a part of a board, or round several boards. Then `said` lists what lies in it. Look before you change anything: `shot --said N` is a picture of that place with the ring as they drew it. What they say holds for all of it, not for the first thing on the list.
 - "This one", "here": run `view` first. It tells which board they are looking at and what they have selected.
 - "Board 67" is the number at the start of a title (“67 · …”); where titles have none, the number written on the wall. The commands take the same.
 - If a change takes a while, answer first and then change. Do not leave them waiting.

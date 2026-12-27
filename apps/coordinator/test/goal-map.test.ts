@@ -155,6 +155,67 @@ test("started, and nobody is at work on it: the place stays, and the Task says s
   assert.equal(doing("closed", { taskState: "done" }, { hasTurn: true, ownSessionHasIt: true }).working, false);
 });
 
+const run = (state: string, stopped = false) => ({ latestRun: { runId: "x", state, sessionId: "s1", stopped: stopped ? { by: "lead", at: "2026-12-01T00:00:00.000Z", reason: null } : null } }) as never as Partial<LeaderWorkTask>;
+const failedCheck = { delivery: { deliveryId: "d", taskRevisionId: revision, technicalResult: "failed" } } as never as Partial<LeaderWorkTask>;
+test("rework is what somebody sent back, until it is handed over anew or made again; what nobody sent back is under way, and says why nobody is at it", () => {
+  const theirs = { assignment: assigned("accepted"), sentBack: false }, back = { ...theirs, sentBack: true }, stopped = run("interrupted", true);
+  // A Run writes the Task anew: who took it before that has it of the revision before, and who had not is asked to take it once more.
+  const before = { ...theirs, assignment: assigned("accepted", { taskRevisionId: "older" }) }, asked = { ...theirs, assignment: assigned("assigned") };
+  const seen = (phase: string, change: Partial<LeaderWorkTask>, rest: Partial<GoalMapTaskFacts> = {}) => { const { place, again, working } = doing(phase, change, rest); return [place, again, working]; };
+  for (const [what, got, want] of [
+    ["stopped", seen("ready", { ...theirs, ...stopped }), ["doing", "broke", false]],
+    ["stopped, taken before it began", seen("unassigned", { ...before, ...stopped }), ["doing", "broke", false]],
+    ["stopped, begun out of a line and not taken", seen("awaiting_assignment", { ...asked, ...stopped }), ["doing", "broke", false]],
+    ["stopped, and given to another, who has not taken it", seen("awaiting_assignment", { sentBack: false, assignment: assigned("assigned", { targetId: "s2" }), ...stopped }), ["doing", undefined, false]],
+    ["held in the line of who is to have it", seen("unassigned", { ...before, sessionLine: { sessionId: "s1", state: "suspended" } as never }), ["doing", "nobody", false]],
+    ["reworded, and to be given out anew", seen("unassigned", before), ["doing", "nobody", false]],
+    ["given to nobody", seen("ready", { assignment: null, sentBack: false }), ["doing", "nobody", false]],
+    ["given to nobody, and an own Session has it", seen("ready", { assignment: null, sentBack: false }, { ownSessionHasIt: true }), ["doing", undefined, true]],
+    ["given out, and not taken yet", seen("awaiting_assignment", asked), ["doing", undefined, false]],
+    ["broke off", seen("rework", { ...theirs, ...run("failed") }), ["doing", "broke", false]],
+    ["lost", seen("rework", { ...theirs, ...run("interrupted") }), ["doing", "broke", false]],
+    ["its check failed", seen("rework", { ...theirs, ...run("completed"), ...failedCheck }), ["doing", "check", false]],
+    ["sent back", seen("rework", { ...back, ...run("completed") }), ["rework", undefined, false]],
+    ["sent back, and the next Run broke off", seen("rework", { ...back, ...run("failed") }), ["rework", undefined, false]],
+    ["sent back, and the next Run was stopped", seen("ready", { ...back, ...stopped }), ["rework", undefined, false]],
+    ["sent back, and stopped, taken before it began", seen("unassigned", { ...before, sentBack: true, ...stopped }), ["rework", undefined, false]],
+    ["sent back, stopped, and given back", seen("unassigned", { assignment: null, sentBack: true, ...stopped }), ["rework", undefined, false]],
+    ["sent back, and only reworded since", seen("unassigned", { ...before, sentBack: true }), ["rework", undefined, false]],
+    ["sent back, and given out again", seen("awaiting_assignment", { ...asked, sentBack: true }), ["rework", undefined, false]],
+    ["sent back, and in a line again", seen("ready", { ...back, sessionLine: { sessionId: "s1", state: "queued" } as never }), ["rework", undefined, false]],
+    ["sent back, made again, and not handed over", seen("awaiting_delivery", { ...back, ...run("completed") }), ["rework", undefined, false]],
+    ["sent back, and an own Session makes it again", seen("rework", back, { ownSessionHasIt: true }), ["doing", undefined, true]],
+    ["sent back, and it waits for another Task", seen("blocked", back), ["waiting_other", undefined, false]],
+    ["sent back, given out again, and I am asked something", seen("ready", back, { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false]],
+    ["sent back, and made again now", seen("running", { ...back, ...run("running") }), ["doing", undefined, true]],
+    ["stopped, and given back", seen("ready", { assignment: assigned("released"), sentBack: false, ...stopped }), ["doing", "nobody", false]],
+    ["stopped, and in a line again", seen("unassigned", { ...before, ...stopped, sessionLine: { sessionId: "s1", state: "queued" } as never }), ["doing", undefined, false]],
+    ["broke off, and an own Session has it", seen("rework", { ...theirs, ...run("failed") }, { ownSessionHasIt: true }), ["doing", undefined, true]],
+    ["broke off, and I am asked something", seen("rework", { ...theirs, ...run("failed") }, { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false]],
+    ["to be made again, and nothing says why", seen("rework", { ...theirs, ...run("completed") }), ["doing", "redo", false]],
+    ["a database that cannot tell", seen("rework", { ...theirs, sentBack: null, ...run("failed") }), ["rework", undefined, false]],
+  ] as const) assert.deepEqual(got, want, what);
+});
+test("an own Session had it and left it to the lead: that is what is said, since then, and not that it is to be given to somebody", () => {
+  const at = "2026-12-01T09:00:00.000Z", left = (why: "merged" | "stuck") => ({ assignment: null, sentBack: false, ownSessionLeft: { why, at } });
+  const seen = (phase: string, change: Partial<LeaderWorkTask>, rest: Partial<GoalMapTaskFacts> = {}) => { const { place, again, working, since } = doing(phase, change, rest); return [place, again, working, since === at]; };
+  for (const why of ["merged", "stuck"] as const) for (const [what, got, want] of [
+    ["not handed in", seen("ready", left(why)), ["doing", why, false, true]],
+    ["its check had failed", seen("rework", { ...left(why), ...failedCheck }), ["doing", why, false, true]],
+    ["given to somebody and given back", seen("ready", { ...left(why), assignment: assigned("released") }), ["doing", why, false, true]],
+    ["given to somebody since", seen("ready", { ...left(why), assignment: assigned("accepted") }), ["doing", undefined, false, false]],
+    ["in somebody's line since", seen("ready", { ...left(why), sessionLine: { sessionId: "s1", state: "queued" } as never }), ["doing", undefined, false, false]],
+    ["sent back", seen("rework", { ...left(why), sentBack: true }), ["rework", undefined, false, false]],
+    ["I am asked something", seen("ready", left(why), { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false, false]],
+  ] as const) assert.deepEqual(got, want, `${why}: ${what}`);
+  assert.deepEqual([doing("ready", { ...left("merged"), ownSessionLeft: { why: "merged", at: null } })].map(({ again, since }) => [again, since]), [["merged", null]], "not told since when");
+  // The list names the role the Task belongs to; whoever is waited for is said in the same words as everywhere.
+  const of = { ...left("merged"), owner: "role", responsible: { kind: "role", id: "role", label: "" } } as Partial<LeaderWorkTask>;
+  assert.deepEqual([doing("ready", of).waitingOn, doing("ready", { ...of, ownSessionLeft: null }).waitingOn === "统筹"], ["统筹", false]);
+  // Done by a person by hand and handed back, it is for whoever gave it to them to look at.
+  const handedBack = doing("ready", { ...of, personalHandoff: { state: "submitted", recipientActorId: other, version: 3, taskRevisionId: revision, reviewBy: consumer } }); assert.deepEqual([handedBack.place, handedBack.again], ["waiting_other", undefined]);
+});
+
 test("somebody outside has taken it: whether they are at it is not known here, so nothing is said", () => {
   const outside = (state: string, rest: Partial<GoalMapTaskFacts> = {}) => doing("ready", { assignment: assigned(state, { targetKind: "external", targetId: "elsewhere" }) }, rest);
   assert.equal("working" in JSON.parse(JSON.stringify(outside("accepted"))), false);
@@ -204,7 +265,7 @@ test("a stage whose Tasks are all over waits for a look back before its day, lik
   const map = (canReview: boolean) => buildGoalMap({ tasks: [at("over", "closed", "done", "1"), at("over", "cancelled", "cancelled", "2"), at("open", "closed", "done", "3"), at("open", "ready", "in_progress", "4"),
     at("dropped", "cancelled", "cancelled", "5"), at("late", "ready", "in_progress", "6"), at("proposed", "closed", "done", "7")], truncated: false,
     goals: [{ id: "g", outcome: "目标" }], stages, milestones: new Map([["over", { stageId: "over", dueOn: "2027-01-31" }], ["late", { stageId: "late", dueOn: "2026-11-30" }]]), reviews: new Map(),
-    names: new Map(), roleTitles: new Map(), sessionRoles: new Map() } as unknown as GoalMapFacts, { ...reader(consumer), canReview }, "2026-12-02T00:00:00.000Z", "UTC", () => false);
+    names: new Map(), measures: new Map(), roleTitles: new Map(), sessionRoles: new Map() } as unknown as GoalMapFacts, { ...reader(consumer), canReview }, "2026-12-02T00:00:00.000Z", "UTC", () => false);
   assert.deepEqual(map(true).stages.filter(item => item.reviewForYou).map(item => item.id).sort(), ["late", "over"]);
   assert.deepEqual(map(false).stages.filter(item => item.reviewForYou), []);
   assert.equal(map(true).stages.find(item => item.id === "over")!.statusLabel, "进行中", "the word for its state stays");

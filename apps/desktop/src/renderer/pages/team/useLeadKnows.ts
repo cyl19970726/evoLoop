@@ -1,0 +1,10 @@
+/** Of which stops there is something to be seen with the lead (`leadKnows`). Only for those there is a way to them: without it there would be nothing about it there. */
+import type { TeamMember } from "../../../shared/team";
+import { leadKnows } from "../../../shared/told";
+import { useResources } from "../../data/hooks";
+import type { Stop } from "../today/useStops";
+
+export function useLeadKnows(stops: readonly Stop[], lead: TeamMember | undefined): (stop: Stop) => boolean {
+  const ids = [...new Set(stops.flatMap(({ taskId }) => taskId ? [taskId] : []))], told = useResources("taskTold", ids);
+  return ({ taskId, since }) => !!lead && !!taskId && leadKnows(since, told.get(taskId)?.data, lead);
+}

@@ -30,30 +30,62 @@ interface Line { text: string; /** Inside a code block: words like any others, b
 /** The author's text: without the acceptance table the service keeps in it, and with one kind of line end. */
 const authored = (content: string): string => stripAcceptanceBlock(content.replace(/\r\n?/g, "\n")).trimEnd();
 
-/** The lines under each heading, up to the next one. A heading that stands there twice has two entries. */
-function partsOf(text: string): Map<string, Line[][]> {
-  const parts = new Map<string, Line[][]>();
-  let current: Line[] | null = null, fence = "";
-  text.split("\n").forEach((line, at) => {
+/** Every line, and the heading it is, if it is one. */
+function linesOf(text: string): { title: string | undefined; line: Line }[] {
+  let fence = "";
+  return text.split("\n").map((line, at) => {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1] ?? "", code = !!fence || !!mark;
     if (fence) { if (mark.startsWith(fence) && line.trim() === mark) fence = ""; }
     else if (mark) fence = mark;
     const title = code ? undefined : /^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line)?.[1]?.replace(/\*\*|__/g, "").replace(/[：:]$/, "").trim();
-    if (title === undefined) { current?.push({ text: line, code, at }); return; }
-    parts.set(title, [...parts.get(title) ?? [], current = []]);
+    return { title, line: { text: line, code, at } };
   });
+}
+/** The lines under each heading, up to the next one. A heading that stands there twice has two entries. */
+function partsOf(text: string): Map<string, Line[][]> {
+  const parts = new Map<string, Line[][]>();
+  let current: Line[] | null = null;
+  for (const { title, line } of linesOf(text)) if (title === undefined) current?.push(line); else parts.set(title, [...parts.get(title) ?? [], current = []]);
   return parts;
 }
+/** For a page that shows the text as it is written: `## 什么毛病` reads 【什么毛病】. Every other line stays word for word. */
+export const plainHeadings = (text: string): string => linesOf(text.replace(/\r\n?/g, "\n")).map(({ title, line }) => title ? `【${title}】` : line.text).join("\n");
 
 /** 待定 is not written yet. */
 const written = (text: string | undefined): string | null => { const value = text?.trim().replace(/[。；;]$/, "").trim(); return value && !/^(?:待定|tbd)$/i.test(value) ? value : null; };
 const twice = "写了两遍，留一个";
 type Read = { value: string | null; twice: boolean };
-/** The line `label：…` of a part, with or without a list mark or bold. */
+/** The line `label：…` of a part, with or without a list mark or bold: up to what it says, and what it says. */
+const lineFor = (label: string): RegExp => new RegExp(`^(\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?${label}(?:\\*\\*|__)?\\s*[:：](?:\\*\\*|__)?)(.*)$`);
 function labelled(lines: readonly Line[] | undefined, label: string): Read {
-  const line = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?${label}(?:\\*\\*|__)?\\s*[:：](?:\\*\\*|__)?(.*)$`);
-  const found = (lines ?? []).flatMap(item => { const text = item.code ? undefined : line.exec(item.text)?.[1]; return text === undefined ? [] : [text]; });
+  const line = lineFor(label);
+  const found = (lines ?? []).flatMap(item => { const text = item.code ? undefined : line.exec(item.text)?.[2]; return text === undefined ? [] : [text]; });
   return { value: found.length === 1 ? written(found[0]) : null, twice: found.length > 1 };
+}
+const FOR = lineFor("改到谁"), NAMED = new Map([["改哪一样", FOR], ["谁提的", lineFor("谁")]]);
+/**
+ * The text as a person reads it: where who it is for, or who raised it, is one name of the team file and nothing else, it has the name they know. Two names, or
+ * words beside one, stay as they are written: nothing is guessed at. A name it is for that is none of the `team` is said to be none, or nobody would see which
+ * one is wrong. Only for showing; what the Task keeps is not touched.
+ */
+export function withNames(content: string, names: ReadonlyMap<string, string>, team: readonly string[]): string {
+  let line: RegExp | undefined;
+  return linesOf(content.replace(/\r\n?/g, "\n")).map(({ title, line: { text, code } }) => {
+    if (title !== undefined) line = NAMED.get(title);
+    const found = title === undefined && !code ? line?.exec(text) : null, who = found && written(found[2]);
+    if (!who) return text;
+    const strange = line === FOR && !list(who).includes("所有人") ? list(who).filter(one => !team.includes(one)) : [], name = names.get(who);
+    if (!name && !strange.length) return text;
+    return `${found[1]}${/^\s*/.exec(found[2]!)![0]}${name ?? who.replace(/[^、，,；;]+/g, one => strange.includes(one.trim()) ? `${one.trimEnd()}（团队里没有）` : one)}`;
+  }).join("\n");
+}
+/** The line that says what it becomes, wherever it stands; two of them are not one. */
+const changeOf = (text: string): string | null => labelled(linesOf(text).map(({ line }) => line), "改成").value;
+/** What the user reads first: the first sentence of what is wrong, and what it becomes. Null: it is not written so that it can be read alone. */
+export function improvementInShort(content: string): { fault: string | null; change: string | null } {
+  const text = authored(content), parts = partsOf(text).get("什么毛病");
+  const first = parts?.length === 1 ? parts[0]!.find(line => !line.code && line.text.trim())?.text.replace(/^\s*(?:[-*+]|\d+[.、)])\s+/, "").replace(/\*\*|__/g, "").trim() : undefined;
+  return { fault: first?.match(/^.*?[。！？!?]/u)?.[0] ?? first ?? null, change: changeOf(text) };
 }
 const list = (value: string): string[] => value.split(/[、，,；;]/).map(item => item.trim()).filter(Boolean);
 
@@ -96,9 +128,34 @@ export function readImprovement(content: string): Improvement {
   return { kind, members, asks, installBy, raisedBy: who && where ? { who, where } : null, gaps };
 }
 
+/** What a change takes up while it is tried: groups by name, or null: everything, and why that is. */
+export interface Place { groups: string[] | null; why: string }
+/**
+ * Only what a group does is its own: every other seat works on what the rest hand it, so two changes there cannot be told apart. Whatever cannot be told takes
+ * up everything. It goes by what is written: that a change to what several share names only one of them, nothing here can see.
+ */
+export function placeOf(members: Improvement["members"], seats: readonly Seat[]): Place {
+  const all = (why: string): Place => ({ groups: null, why });
+  if (members === "all") return all("改到所有人");
+  if (!members?.length) return all("没写清改到谁");
+  for (const name of members) {
+    const seat = seats.find(item => item.name === name);
+    if (!seat) return all(`团队里没有「${name}」`);
+    if (seat.kind === "lead") return all("改到统筹");
+    if (seat.kind === "cognition") return all("改到复盘");
+    if (!seat.group) return all(`群名册里没有「${name}」`);
+  }
+  return { groups: [...new Set(members)], why: "" };
+}
+/** Whether they cannot be tried at the same time, for nobody could tell which of them did it. */
+export const meets = (one: Place, other: Place): boolean => !one.groups || !other.groups || one.groups.some(name => other.groups!.includes(name));
+
 /** The calendar day of a time, as a number of days. */
 const dayNumber = (iso: string, timeZone: string): number =>
   Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso))) / 86_400_000;
+
+/** Whether the day it goes in is there. */
+export const dayHasCome = (task: Pick<Improvement, "installBy">, now: string, timeZone: string): boolean => task.installBy !== null && Date.parse(task.installBy) / 86_400_000 <= dayNumber(now, timeZone);
 
 /** Everything that is missing before anybody may start on it, all at once. Who does it is the Task's owner, which every Task has. */
 export function improvementGaps(task: Improvement, plan: { dueAt: string } | null, timeZone = "Asia/Shanghai"): string[] {
@@ -107,11 +164,18 @@ export function improvementGaps(task: Improvement, plan: { dueAt: string } | nul
   return tooEarly ? [...task.gaps, "哪天看（liveUsePlan 的日子要在哪天装以后）"] : task.gaps;
 }
 
-/** What was agreed to: the whole text but the date it goes in, which may still move. Anything else that changes has to be agreed to again. */
+/**
+ * What was agreed to: the whole text, with the acceptance table in it, but the date it goes in, which may still move. Anything else that changes has to be
+ * agreed to again.
+ */
 export function agreedText(content: string): string {
-  const text = authored(content), moves = dateLine(partsOf(text))?.at;
+  const text = content.replace(/\r\n?/g, "\n").trimEnd(), moves = dateLine(partsOf(text))?.at;
   return text.split("\n").map((line, at) => at === moves ? "" : line).join("\n").trimEnd();
 }
+/** Whether what was tried is asked about once more word for word. Every word counts, but the day: what it becomes may stand under a heading of its own. */
+export const sameChange = (one: string, other: string): boolean => changeOf(authored(one)) !== null && agreedText(one) === agreedText(other);
+/** The same with what is accepted: written as a paragraph, it stands beside the text and not in it. */
+export const agreedTo = (task: { content: string; acceptance: string }): string => JSON.stringify([agreedText(task.content), task.acceptance.trim()]);
 
 export type SeatKind = "lead" | "cognition" | "other";
 /** Whose seat it is, by its Role. Null when the Role says neither: it may be the Leader's, so it is never taken for another. */
@@ -121,7 +185,7 @@ export function seatKind(role: { templateKey?: string | null | undefined; roleCl
   return role.templateKey || role.roleClass === "business" ? "other" : null;
 }
 /** One member of the team file. By name and not by Role: groups added from one template share a Role. */
-export interface Seat { name: string; kind: SeatKind | null }
+export interface Seat { name: string; kind: SeatKind | null; /** Its Session serves a chat group: it is on the roster, whatever state that group is in. */ group?: boolean }
 export interface AgreementFacts { seats: readonly Seat[]; /** Every name the Leader goes by: its identity and its names in the team file. Empty: not known. */ leaderNames: readonly string[] }
 
 /**

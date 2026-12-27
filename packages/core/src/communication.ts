@@ -11,6 +11,8 @@ export interface CommunicationRequest {
   taskId?: string | null | undefined;
   taskRevisionId?: string | undefined;
   action: "message" | "dispatch" | "manual";
+  /** The sender leads the squad this Task and this receiver belong to; looked up in the same transaction (requireSquadLead). */
+  squadLead?: boolean;
 }
 export type CommunicationCheck = (reader: Reader, request: CommunicationRequest) => Promise<void>;
 
@@ -27,8 +29,8 @@ export async function communicationRule(reader: Reader, request: CommunicationRe
   sessionSigner?(sessionId: string): Promise<string | null>;
   identityDiagnostic?: string | undefined;
   /**
-   * Present when the project's team.yml declares channels: whether this sender may message this receiver inside a Task
-   * both take part in. Absent, any two participants may (the rule before team channels).
+   * Present when the project's team.yml declares channels, or cannot be read (then no pair may): whether this sender may message this
+   * receiver inside a Task both take part in. Absent, any two participants may (the rule before team channels).
    */
   taskChannel?(sender: string, receiver: string): boolean;
 }) {
@@ -37,6 +39,7 @@ export async function communicationRule(reader: Reader, request: CommunicationRe
   if (request.action === "message" && facts.explicitMessageGrant) return "explicit";
   if (request.origin === "hub" || !facts.senderClass) return communicationDenied(request.taskId);
   if (facts.senderClass === "central" || facts.senderClass === "scheduler") return "central";
+  if (request.action === "dispatch" && request.squadLead) return "squad";
   if (request.action === "message" && facts.receiverClass === "central") return "central";
   if (request.action === "message" && request.taskId && request.receiver && facts.receiverClass) {
     const rows = await reader.openTaskCommunicationParticipants?.(request.taskId) ?? [];

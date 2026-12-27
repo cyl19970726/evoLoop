@@ -96,7 +96,7 @@ node $C said $D           # 人在墙上说的话
 | `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"`。项目现行 `team.yml` 写了 `channels` 时改由它给出，这里同项目的条目不生效（`directInputs.grants` 同理；`leaderResultNotices.targets` 由 `notices` 给出；`residentQueue.roleActors` 只替换成员表能定的职责：一个成员身份的，或共用职责里标了 `primary: true` 的那位） | 发送和派发时检查 | 每次重读；`team.yml` 改动 5 秒内生效 |
 | `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill。职责的 `role.yml` 写了 `skills` 时改由它给出（`runtime.grants` 的模型列表同理由 `runtime.models` 给出） | `role_skill` | 每次重读；`role.yml` 设定 5 秒内生效 |
 
-`role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/main.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
+`role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/parts/roles.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
 
 Leader、需求身份和项目所有者可以双向联系项目会话。系统调度、定时和结果通知身份可以向项目会话发消息。私有 integrations 的 `projectOwners` 按 `projectId` 指定一名已登记的本地人类 `actorId`。
 
@@ -124,7 +124,7 @@ npm run --silent cli -- context "$TASK_ID" --project "$PROJECT_ID"
 npm run --silent cli -- command schema task.create
 ```
 
-`list documents` 按当前修订时间倒序返回（`daily_report` 例外，见下）（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或三个不是类型的筛选：`daily_report`（写了是哪一天的日报，按那一天从新到旧）、`delivery_report`（被某项任务的交付当作产物，写了日期的日报除外）、`other_report`（类型为 report，两样都不是）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。写日报：`document.create` 的 `kind` 填 `report`，`reportDay` 填那一天，比如 `"2026-12-25"`；已有的用 `document.reportDay.set` 补。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
+`list documents` 按当前修订时间倒序返回（`daily_report` 例外，见下）（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或四个不是类型的筛选：`daily_report`（写了是哪一天的日报，按那一天从新到旧）、`delivery_report`（被某项任务的交付当作产物，写了日期的日报除外）、`other_report`（类型为 report，两样都不是）、`unkinded`（保存时没写种类，也不是哪项任务的交付）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。写日报：`document.create` 的 `kind` 填 `report`，`reportDay` 填那一天，比如 `"2026-12-25"`；已有的用 `document.reportDay.set` 补。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
 
 `task UUID --history` 展示已保存的真实修订及当时状态；`document UUID --revision UUID`、`original DOCUMENT_UUID --revision UUID [--out NEW_DIRECTORY]` 指向固定原件。`context` 应带回 Task 的封存依据及可读来源，并明确 `complete` 或逐项 `partial`；总读取预算为 16 MiB，超限时列出未读固定 ID，可按其修订逐项调用 `original`。来源失败时不可把最近版本猜作任务依据。HTML 与资源包导出只进入调用者指定的私有**新目录**，其父目录须已存在；可放在仓库外，或明确被 Git 忽略的本机目录，不公开原件。对于运行、负责人讨论、日程等，按 `list`/`read` 的实际帮助读取。普通 `get /api/...` 保留为同源只读兼容入口。
 
@@ -228,8 +228,8 @@ evoloop project plan "$DIR" --project "$PROJECT" [--create-operation "$CREATE_OP
 evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--create-operation "$CREATE_OP"]
 ```
 
-1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
-2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
+1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、组带来的线、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
+2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。团队文件写了 `squads` 时多一项 `squads`，用平常话写出谁带谁、组长能定什么、什么事到谁那里（`team plan` 也有）。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
 3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。Lead 是引导出来的，没有 `firstTaskId`，它的文字改了也照样 `role.revise`，不用补首 Task；单文件 `role plan` 时写当前版本和 `reason` 即可。这种不写 `firstTaskId` 的修订必须保持 `templateKey: lead`、`roleClass: system`，计划时就拒绝。
 4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
 5. 空项目要分几轮，中间几步故意不在 YAML 里：
@@ -393,6 +393,7 @@ npm run --silent cli -- work status "$SESSION_KEY" --project "$PROJECT_ID" --mes
 npm run --silent cli -- work history "$SESSION_KEY" --project "$PROJECT_ID" --limit 20
 npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --source both --limit 25
 npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --source both --cursor "$NATIVE_CURSOR" --messages-cursor "$MESSAGES_CURSOR"
+npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --turn-id "$NATIVE_TURN_ID"
 npm run --silent cli -- work item "$SESSION_KEY" "$NATIVE_ITEM_ID" --project "$PROJECT_ID" --turn-id "$NATIVE_TURN_ID"
 npm run --silent cli -- work updates "$SESSION_KEY" --project "$PROJECT_ID" --after "$LIVE_CURSOR"
 npm run --silent cli -- work updates "$SESSION_KEY" --project "$PROJECT_ID" --after "$LIVE_CURSOR" --wait-ms 10000
@@ -427,7 +428,7 @@ npm run --silent cli -- request work.review.set --project "$PROJECT_ID" --id "$T
 
 Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私有 UTF-8 文件或 stdin 读取，不把正文拼进 shell 参数，也不要用界面自动键入转交正文。CLI 按字节严格解码 UTF-8，按服务端同样规则去掉首尾空白，拒绝空正文、无效 UTF-8、替换字符、超过 16000 字符或没有字母／数字的疑似截断正文，再提交 `session.message.post`。提交后必须回读该消息；只有响应中的 `readbackVerified: true` 且 `message.content` 与发送正文逐字一致才算本命令成功。回读失败或内容不一致分别报 `MESSAGE_READBACK_FAILED`／`MESSAGE_CONTENT_MISMATCH`，保留原 `messageId`、`operationId` 和回执，不能按聊天末句推断已送达。保存仍不等于接收方处理或已读，后续按原消息 ID 核 processing、Turn 和本人 read。
 
-`work timeline` 读取与工作台同一条受权 Session 时间线；`--source` 可选 `both`（默认）、`native` 或 `messages`。响应的 `nextCursor` 与 `messagesCursor` 分别续读原生历史和已保存消息；仅传回实际返回的游标，不把两者合为一个位置。`partial`、`limitations`、`unsupportedKinds`、每条记录的时间与来源都原样保留。`work item` 用返回的 `nativeItemId` 和 `turnId` 选择单条原生记录；公开 Agent 正文和工具原始证据由服务分别按现行权限判断，CLI 不另开原生连接。`work updates` 的 `--after` 使用本服务返回的 `live.cursor`；默认带 `waitMs=0` 即时读取，可用 `--wait-ms 0..10000` 有界等待新更新，默认 CLI 请求期限 15 秒可覆盖最多 10 秒的服务等待与回包。`resetRequired` 表示应重新读时间线，更新流不是跨进程可重放的完整历史。服务拒绝或不可用时，CLI 将其错误正文放在 stderr 的 `error.data`，不改写为“空历史”。
+`work timeline` 读取与工作台同一条受权 Session 时间线；`--source` 可选 `both`（默认）、`native` 或 `messages`。响应的 `nextCursor` 与 `messagesCursor` 分别续读原生历史和已保存消息；仅传回实际返回的游标，不把两者合为一个位置。`partial`、`limitations`、`unsupportedKinds`、每条记录的时间与来源都原样保留。`--turn-id` 只读那一轮的原生记录，配 `--cursor` 往下翻时要一起带上；轮次号从 `group find`、`group ledger --by turn`、`group takeovers` 或时间线里来。`work item` 用返回的 `nativeItemId` 和 `turnId` 选择单条原生记录；公开 Agent 正文和工具原始证据由服务分别按现行权限判断，CLI 不另开原生连接。`work updates` 的 `--after` 使用本服务返回的 `live.cursor`；默认带 `waitMs=0` 即时读取，可用 `--wait-ms 0..10000` 有界等待新更新，默认 CLI 请求期限 15 秒可覆盖最多 10 秒的服务等待与回包。`resetRequired` 表示应重新读时间线，更新流不是跨进程可重放的完整历史。服务拒绝或不可用时，CLI 将其错误正文放在 stderr 的 `error.data`，不改写为“空历史”。
 
 `work leader` 是 Leader 的当前工作入口。它从 Task 四态、assignment、最近 Run、当前 TaskRevision 的 Delivery、声明消费者的使用观察、待复核依据、依赖和队列 hold 派生阶段与下一责任；返回值含当前 Task version/revision、创建／业务变化／实际开始／完成时间和可选的计划开始、截止、优先级。依赖只在其前置 Task 的当前修订有 Task closure 或同修订 accepted release 时视为满足，Run 结束不能替代。计划字段不决定实际排序，结果按风险阶段、截止、显式优先级和稳定对象次序读取。
 
@@ -698,7 +699,7 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 ## 调度板与调度事件流
 
-`work board --project P [--brief]` 读调度板：每个 Session 现在做的（Run，或由消息、即时输入开的这一轮，带开始时间和已用时长）、队伍里排着的项（Session 队伍 `session_line_entry` 与旧的批量队伍合在一起；顺序、状态 queued / held（挂起）/ claimed（轮到、正在启动）、来源、追加时间、已等待多久；“就绪但不在任何队伍里”同样排除 Session 队伍里的 Task）、排队中的普通消息数（就绪会话没有在运行的工作且最早的消息已等超过 30 分钟时，`overdueMessage` 给出该消息编号和入队时间，简版也显示）、恢复门阶段和模型服务暂停；还有就绪但不在任何队伍里的 Task，以及等 Leader 决定的事项（已送入或已看到、尚未处置的通知项，受阻的通知包，开放的决定请求，处于 `blocked`、超过 30 分钟且后面有排队消息的恢复门——`kind` 为 `recovery_gate`，排在这个列表最前、`--brief` 里也不会被截掉，`waitingOn` 写最近决定过这个门的身份，没有则任一复核身份可以 `runtime.session.recovery.resume`）。`--brief` 只留安排工作用的字段，不超过 6 KB，通常不到完整输出的一半；ID 保持完整，标题截短，没有内容的字段省略；超出时从各列表尾部丢项并写明省略了几项。Leader 每轮先读 `--brief`，要看某一项的全部字段再读不带 `--brief` 的完整输出。两种输出都带 `eventSeq`：这份快照读取时事件流的最新序号。
+`work board --project P [--brief]` 读调度板：每个 Session 现在做的（Run，或由消息、即时输入开的这一轮，带开始时间和已用时长）、队伍里排着的项（Session 队伍 `session_line_entry` 与旧的批量队伍合在一起；顺序、状态 queued / held（挂起）/ claimed（轮到、正在启动）、来源、追加时间、已等待多久；“就绪但不在任何队伍里”同样排除 Session 队伍里的 Task）、排队中的普通消息数（就绪会话没有在运行的工作且最早的消息已等超过 30 分钟时，`overdueMessage` 给出该消息编号和入队时间，简版也显示）、恢复门阶段和模型服务暂停；还有就绪但不在任何队伍里的 Task，有组长的组另列在 `squads`（等那个组长决定的通知），就绪的 Task 归组长派的写明 `squad`；以及等 Leader 决定的事项（已送入或已看到、尚未处置的通知项，受阻的通知包，开放的决定请求，处于 `blocked`、超过 30 分钟且后面有排队消息的恢复门——`kind` 为 `recovery_gate`，排在这个列表最前、`--brief` 里也不会被截掉，`waitingOn` 写最近决定过这个门的身份，没有则任一复核身份可以 `runtime.session.recovery.resume`）。`--brief` 只留安排工作用的字段，不超过 6 KB，通常不到完整输出的一半；ID 保持完整，标题截短，没有内容的字段省略；超出时从各列表尾部丢项并写明省略了几项。Leader 每轮先读 `--brief`，要看某一项的全部字段再读不带 `--brief` 的完整输出。两种输出都带 `eventSeq`：这份快照读取时事件流的最新序号。
 
 `work board`、`list sessions`、`session-work` 目录与快照里每个 Session 都带可用性：`work board` 与 `list sessions` 是 `usable`（`false` 时 `unusable` 列出原因），目录与快照是 `dispatch: {usable, reasons}`；`work acceptance` 的容量把同样的原因码写进 `missingCapabilities`。原因：`BUSINESS_IDENTITY_UNBOUND` 没有绑定业务身份、`BUSINESS_IDENTITY_NOT_WRITER` 绑定的身份不是项目写入者、`NATIVE_THREAD_UNAVAILABLE` 没有原生线程记录、`SESSION_NOT_READY` 状态不是 ready、`USABILITY_UNKNOWN` 判断本身出错或没有结果（按不可用处理）；`--brief` 同样带，`counts.unusableSessions` 是不可用的 Session 数。**不可用的 Session 不要派活，Session 自己存的 `state` 仍是 `ready`，不能当作可派**：向它预留 Run 会被 `SESSION_UNUSABLE`（判断不出时 `SESSION_USABILITY_UNKNOWN`）拒绝，对每个需要执行的 Task 都一样，拒绝发生在预留时，不产生失败的 Run。条件补上（绑定身份、身份成为写入者、线程恢复）后下次读取就恢复为可用，不留标记。判断依据是私有配置和数据库里的事实（与 Session 队伍解析收件人同一条规则），不看失败历史，所以偶发一次启动失败不会让正常 Session 变成不可用。同一 Session 连续三次以同一原因没能开工（预检失败或预留被拒）时，Leader 收到一条 `session_repeated_failure`，需求 Session 也收到一条消息。`work events --project P [--after SEQ] [--limit 1..500] [--wait 0..30] [--category notice|task|message|acceptance]` 按序号读调度事件，`--from ISO --to ISO` 按时间段读（回放；与 `--after` 合用时只在这段时间内续页）。事件含递增序号、时间、种类、从谁到谁、Session、Task、主体（种类、编号、Task 标题、可打开的接口路径）、变化前后的状态，**不含消息正文**。空闲 Session 上的即时输入开一轮记 `message.started`（不会同时记成排队）。种类：通知 `notice.created|packet_built|packed|sent|delivered|seen|handled|deferred|withdrawn|blocked|returned`（`notice.sent` 的 `next` 是 `new_turn` 或 `steer`），任务 `task.created|confirmed|returned|queued|resumed|turn|held|removed|released|reordered|run_requested|run_started|run_ended|delivered|started|done|cancelled|todo`（Session 队伍项的追加、恢复、轮到、挂起、撤下、移动、Run 结束放行都是 `subject.kind` 为 `line_entry` 的 `task.*` 事件；`task.released` 对批量队伍是放行、对 Session 队伍是 Run 结束放行，撤下是 `task.removed`），消息 `message.queued|processing|replied|failed|cancelled|inserted|started|stopped`，验收 `acceptance.arranged|delivered|blocked|observed|closed|reviewed|precondition_marked`。`--wait N` 是长轮询：暂时没有新事件时最多等 N 秒，等待期间不额外查库。返回 `resetRequired:true` 表示游标早于保留期（30 天）已清理的范围或超前于最新序号，先重读 `work board` 再从它的 `eventSeq` 续。浏览器订阅是 `GET /api/projects/P/work-board/stream`（SSE；首次用 `?after=` 打开快照的 `eventSeq`，断线后浏览器带着同一个 URL 和 `Last-Event-ID` 重连，`Last-Event-ID` 优先，缺口时发 `event: reset`）。保留期清理掉某个项目的全部事件后，最新序号取清理水位，重读快照后从它的 `eventSeq` 续读不会再被要求重置。
 
@@ -724,7 +725,9 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 
 ## Leader 通知包
 
-Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT/leader-notice-packets/PACKET` 读每一项的状态与版本，读当前 Task 和固定来源，再用 `command run` 提交 `leader.notice.handle`（`command schema leader.notice.handle` 取结构）：`noticeId`、`expectedVersion`、`disposition`（`handled` 或 `deferred`）、`reason`，延后要写 `notBefore`。重复提交同一操作安全；版本过期（`VERSION_CONFLICT`）要重新读。只读到这包不算处理，一轮正常结束只记“已看到”。
+Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT/leader-notice-packets/PACKET` 读每一项的状态与版本，读当前 Task 和固定来源，再用 `command run` 提交 `leader.notice.handle`（`command schema leader.notice.handle` 取结构）：`noticeId`、`expectedVersion`、`disposition`（`handled` 或 `deferred`）、`reason`，延后要写 `notBefore`；`packetId` 写是哪一包，可以不写，组长要写。团队文件里有组长的组，本组任务上的事送到组长；组长定不了的提交 `leader.notice.raise`（`noticeId`、`packetId`、`expectedVersion`、`reason` 写一句要统筹定什么），马上到统筹，自己那一条同时记成处理了。重复提交同一操作安全；版本过期（`VERSION_CONFLICT`）要重新读。只读到这包不算处理，一轮正常结束只记“已看到”。
+
+写日报时，用 `work squads --day 2026-12-26 --project UUID` 读每个组这一天：办成了什么、退回几次、现在还停着哪件、报上去什么、几条停在组长那里。
 
 被阻塞的包（读到后那一轮失败且恢复门关闭）不会自动重发，它出现在 `work` 的 Leader 索引（`blockedNoticePackets`，带包编号和提示）。先按 Session 恢复流程恢复恢复门，再用 `request leader.notice.recover --project UUID --id 包编号 --file BODY.json --receipt UUID`（body 只写 `{"reason":"..."}`，需要项目管理决定权）恢复这一包，其中的项进入下一包。`leader.notice.recover` 带 `expectedOperationId` 等四个 ID 的旧形式仍用于迁移前已有的、消息被拒绝的通知。包的步骤（打包、已送、观察）只由配置里的通知发送身份运行，不是 Agent 的命令。
 
@@ -732,7 +735,7 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 定时直派的三条写命令（`command schema` 取结构，都要项目管理权限和决定权）：`schedule.directList.set`（某个 Role 的直派名单）、`schedule.dispatch.set`（某个日程交 Leader 还是直接进队伍，含等待上限与每日预算）、`schedule.directEntry.withdraw`（撤下一个定时项，必须选 `cancel` 或 `to_leader`；普通 `line.remove` 拒绝定时项）。直派的 Task 不发待分诊，直派与跳过读 `get /api/projects/PROJECT/leader-records?kind=direct_dispatched`（或 `direct_dispatch_skipped`）。
 
-例行健康用一次只读请求读全部：`get /api/projects/PROJECT/routine-health`（项目成员读取）按“逾期、连续跳过两次及以上、上次任务还开着、其余按下次时间”的顺序返回每个日程和定时任务系列的上次触发（时间、创建或跳过及原因、任务及其状态）、连续跳过次数、下次时间和逾期标记；只读，不新增迁移，`complete:false` 表示定时任务读到上限被截断。
+例行健康用一次只读请求读全部：`get /api/projects/PROJECT/routine-health`（项目成员读取）按“逾期、连续跳过两次及以上、上次任务还开着、其余按下次时间”的顺序返回每个日程和定时任务系列的上次触发（时间、创建或跳过及原因、任务及其状态）、连续跳过次数、下次时间和逾期标记，日程另有最近 7 次触发 `recent`（旧的在前）；只读，不新增迁移，`complete:false` 表示定时任务读到上限被截断。
 
 直派事实的只读入口只要项目成员读取，不要项目管理权限：`read schedule SCHEDULE --project PROJECT --dispatch` 读当前策略（无策略时为 `null`）；`read role ROLE --project PROJECT --direct-list` 读该 Role 的名单；`read schedule SCHEDULE --project PROJECT --dispatches [--limit 1..100 --cursor CURSOR]` 从旧到新分页读每次触发，`plannedAtUtc` 与 `read schedule SCHEDULE --occurrences` 的同一时间对应。HTTP 路径分别是 `/api/projects/PROJECT/schedules/SCHEDULE/dispatch`、`/roles/ROLE/direct-list`、`/schedules/SCHEDULE/dispatches`；游标只属于原项目和日程，不能跨项目复用。
 
@@ -742,7 +745,9 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 
-**群里作答。** 被问的人在群里直接回了（“A”“可以”“确认”），群助手不要让对方去工作台：用 `evoloop group answer --project P --group G --cursor C` 报那条消息（游标照读群输出里的 `cursor`；Leader 自己经发送闸发进群的答复用 `--outbound OUTBOUND_UUID`）。读群只用单独一条 `wechat.py read`（`python3 -B …/wechat.py read --id … --after … --limit 50` 这样就行，可以加 `2>/dev/null`）：不接管道、不加 `;` 或 `&&`、不存文件、不写注释，`--id` 写这个群自己的会话号；否则读到的消息不能当答复。这时上报留在 `waiting`（`waitingFor: plain_read`）：在这一轮里从这条之前的游标起，用单独一条 `wechat.py read --id <本群会话号>` 再读一次群就行，这一轮结束后服务自己结算并给你发结果消息，不用再报。满 24 小时还没被单纯读到才拒绝为 `MESSAGE_NOT_VERIFIED`，那时按同样的办法重读后可以再报同一条，最多 5 次；重读也找不到这条，才请本人在工作台答复。可以加 `--request 短号` 说明你认为它答哪一条，服务只拿它核对，不拿它挑。服务自己从群记录读发言人、正文和发送时间：发言人要是这个群配置里绑了身份的发言人，按标识认，不按昵称。结果 `claim.state`：`answered` 已关闭（在群里回一句已记下）；`clarify` 对不上唯一一条（包括这个群没收到过那条请求的短号），返回的 `send.text` 是那句“是指哪一条”，命令会经发送闸替你发一次（`--no-send` 时自己用 `send.command` 发，操作号不变），等对方回短号后把那条回复也这样报上来；已经问过时不会再问；`waiting` 这一轮的读群记录还没存下，服务稍后结算并给你发结果消息（你再报同一条拿到结果，就不再另发）；`refused` 带 `refusal.code`，例如 `NOT_AN_ANSWER` / `ANSWER_NOT_AN_OPTION`（不是整句对得上的答复；返回的 `send.text` 是给群里的一句提示，命令替你经发送闸发一次；同一个人、同一条请求一天至多一句）、`QUESTION_NOT_ANSWER`（问话，不发提示）、`SPEAKER_NOT_REGISTERED`、`MESSAGE_TIME_UNKNOWN`（没有发送时间又没点名短号）、`PENDING_ANSWERS_DIFFER`（请对方回“短号 + 答案”）、`NOT_ANSWERABLE_IN_GROUP`（只有标了 `routine` 的请求能在群里答；`spend`、`outbound`、`irreversible`、没标类别的请求和加群批准，请本人在 evoLoop 答）、`ANSWER_NOT_AN_OPTION`、`LETTER_WITHOUT_OPTIONS`。只有请求带选项时，单个字母才算选项。整条消息要恰好是：至多一个短号（开头或结尾），加上没有选项时表里的一个词（可以、可以的、同意、确认、好、好的、行、没问题、就这样、照办，可以连着两个；不行、不可以、不同意、不用、不要、先别、算了，只能一个），或者有选项时的选项字母或原文；中间只能有空白和 ， , 。 . ！ ! ～ ~，句末只能有空白和至多一个 。 . ！ ! ～ ~（“可以……”“好～～～”不收）。称呼、括号、表情、语气字、重复都不认（“好的呢”“可以[OK]”“不用了”“Leader：可以”都不收）。同一条消息再报只读回原来的结果（例外：被拒为 `MESSAGE_NOT_VERIFIED` 的可以再报，见上）。`evoloop group answers --project P [--group G] [--state …]` 读上报记录。请求上会记 `answerRelay`（哪个群、哪条消息、谁代录），不会像本人在工作台答的。
+**按词找群里的话。** `evoloop group find --project P --has 词 [--group G] [--since T] [--until T] [--limit N] [--after NEXT]` 在看得到的所有群里一起找，群助手发的和群里来的都找，单号也是词。只有私有配置点了名的身份能用，每次找都留一行记录。密钥和密码先遮再找。引擎会截长输出，一次少要几条、分几次翻：还有没给完的，照回答里的 `next`、`since`、`until` 接着找。[找什么、谁能找](../architecture/group-assistant-harness.md#55-发送闸)
+
+**群里作答。** 被问的人在群里直接回了（“A”“可以”“确认”），群助手不要让对方去工作台：用 `evoloop group answer --project P --group G --cursor C` 报那条消息（游标照读群输出里的 `cursor`；Leader 自己经发送闸发进群的答复用 `--outbound OUTBOUND_UUID`）。读群只用单独一条 `wechat.py read`（`python3 -B …/wechat.py read --id … --after … --limit 50` 这样就行，可以加 `2>/dev/null`）：不接管道、不加 `;` 或 `&&`、不存文件、不写注释，`--id` 写这个群自己的会话号；否则读到的消息不能当答复。这时上报留在 `waiting`（`waitingFor: plain_read`）：在这一轮里从这条之前的游标起，用单独一条 `wechat.py read --id <本群会话号>` 再读一次群就行，这一轮结束后服务自己结算并给你发结果消息，不用再报。满 24 小时还没被单纯读到才拒绝为 `MESSAGE_NOT_VERIFIED`，那时按同样的办法重读后可以再报同一条，最多 5 次；重读也找不到这条，才请本人在工作台答复。可以加 `--request 短号` 说明你认为它答哪一条，服务只拿它核对，不拿它挑。服务自己从群记录读发言人、正文和发送时间：发言人要是这个群配置里绑了身份的发言人，按标识认，不按昵称。结果 `claim.state`：`answered` 已关闭（在群里回一句已记下）；`clarify` 对不上唯一一条（包括这个群没收到过那条请求的短号），返回的 `send.text` 是那句“是指哪一条”，命令会经发送闸替你发一次（`--no-send` 时自己用 `send.command` 发，操作号不变），等对方回短号后把那条回复也这样报上来；已经问过时不会再问；`waiting` 这一轮的读群记录还没存下，服务稍后结算并给你发结果消息（你再报同一条拿到结果，就不再另发）；`refused` 带 `refusal.code`，例如 `NOT_AN_ANSWER` / `ANSWER_NOT_AN_OPTION`（不是整句对得上的答复；返回的 `send.text` 是给群里的一句提示，命令替你经发送闸发一次；同一个人、同一条请求一天至多一句）、`QUESTION_NOT_ANSWER`（问话，不发提示）、`SPEAKER_NOT_REGISTERED`、`MESSAGE_TIME_UNKNOWN`（没有发送时间又没点名短号）、`PENDING_ANSWERS_DIFFER`（请对方回“短号 + 答案”）、`NOT_ANSWERABLE_IN_GROUP`（只有标了 `routine` 的请求能在群里答；`spend`、`outbound`、`irreversible`、没标类别的请求和加群批准，请本人在 evoLoop 答）、`ANSWER_NOT_AN_OPTION`、`LETTER_WITHOUT_OPTIONS`。只有请求带选项时，单个字母才算选项。整条消息要恰好是：至多一个短号（开头或结尾），加上没有选项时表里的一个词（可以、可以的、同意、确认、好、好的、行、没问题、就这样、照办，可以连着两个；不行、不可以、不同意、不用、不要、先别、算了，只能一个），或者有选项时的选项字母或原文；中间只能有空白和 ， , 。 . ！ ! ～ ~，句末只能有空白和至多一个 。 . ！ ! ～ ~（“可以……”“好～～～”不收）。称呼、括号、表情、语气字、重复都不认（“好的呢”“可以[OK]”“不用了”“Leader：可以”都不收）。同一条消息再报只读回原来的结果（例外：被拒为 `MESSAGE_NOT_VERIFIED` 的可以再报，见上）。`evoloop group answers --project P --group G [--state …]` 读这个群的上报记录；不写 `--group` 是读所有的群，只给管项目的人。请求上会记 `answerRelay`（哪个群、哪条消息、谁代录），不会像本人在工作台答的。
 
 写给日报读者的短文可在创建时用 `readerBrief` 提交。把要决定的事写成一句 `question`（单行，最多 96 字），把影响及可选做法写入最多三个单行 `facts`（每条最多 100 字）。用普通文字写，技术依据和全文留在原 `question`。开放请求缺短稿时，发起人或持有本项目 Task 决定权的人可以用 `decision.request.brief.set` 提交 `requestId`、`expectedVersion` 和 `readerBrief`。读回短稿、原全文及新版本。旧请求缺稿时，日报提示待补并保留全文入口。
 
@@ -761,6 +766,19 @@ evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=lead
 `coverage.matchedRequests` 给出截至截点、符合两端身份的全部存档件数。`coverage.countKind` 为 `exact` 时可报这个范围内的确数。有主体或时间证据缺口时，它为 `lower_bound`，应说“至少”几项，最久一项限于已核样本。逐条回查 `items` 的 `link`，并用 `nextAfter` 作为 `after` 继续同一截点和身份的证据分页，直到它为空。件数和最长样本覆盖全部匹配记录。
 
 入口沿用单条请求的读取权限，结果含事件时间与回执引用。沿原链接阅读正文仍需具备原有权限。
+
+## 改前改后的数
+
+装了一处改进，想知道有没有用，先问同一件坏事改前改后各出了几次：
+
+```sh
+evoloop numbers platform-rejections --code EXAMPLE_CODE --project PROJECT \
+  --installed 2026-12-09T08:00:00+08:00 --checked 2026-12-12T08:00:00+08:00
+```
+
+`--installed` 是装上的时间，`--checked` 是没参与的人核过“真装上了”的时间，都要带时区。能数的还有 `deliveries-sent-back`、`work-stalled`、`bad-use`、`group-first-reply`（群里对方开口以后，群助手第一句几分钟）；`pull-requests` 只答“库里没有，看账”。先看 `words`，那几句就是结论；`before`、`after` 里有出了几次（`hit`）、一共几回（`of`）和是哪几件（`items`）。`work-stalled` 另有 `unstarted`，是没能开工的几件，跟 `hit` 可能有同一件，别相加。`hit` 是空，就是数不出来，原因在 `state`，别当成 0；“还没碰上”是这段里一回也没有，没法比，不是坏事没再出。
+
+谁能问、每一种怎么数，见[合同](../architecture/contracts.md#改前改后的数)。没给你开的时候，回答跟问一个不存在的地址一样。
 
 ## 群名册
 

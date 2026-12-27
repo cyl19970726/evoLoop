@@ -2,10 +2,13 @@
  * 等你看: one place at a time. Each is marked seen or not right and kept on this computer; nothing goes to the service until the person
  * hands it in, once. The hand-in is there when every place was looked at; something not right may go back before that.
  */
-import { Check, ChevronRight, FileText, X } from "lucide-react";
+import { Check, ChevronRight, FileText, LoaderCircle, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import type { TaskCheck } from "../../data/hooks";
 import { useSettles } from "../agent/settle";
+import { Reading, Spoken } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
+import { Why } from "../../shell/Why";
 import { handInOf, type Said } from "./judge";
 import type { Place } from "./model";
 import { checking, readingBack } from "./send";
@@ -52,6 +55,8 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
   // Held over a reading: the marks pressed on are what goes, and they stay as they were meanwhile.
   const hold = useWhenCurrent<Said[]>(current, situation, onSubmit);
   const locked = !marks || busy || out || back || closed || !!waitingFor || hold.holding;
+  // Not to be handed in for want of what is read: the button stays, dimmed, and says why to who rests on it.
+  const why = !online ? "离线，点的先存在这台电脑上，接上以后再交" : current === "old" && !newer ? "没读到最新的任务，先不能交" : null;
 
   // A place that has been recorded shows what was recorded: words typed for it are not on screen.
   useOnScreen(closed ? [] : looked.filter(place => !place.recorded).map(place => placeKey(marksOf.taskId, marksOf.deliveryId, marksOf.revisionId, place.number)));
@@ -68,10 +73,9 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex min-h-full flex-col gap-3.5">
-      <h2 className="flex items-baseline gap-2.5 text-heading">{waitingFor ? "要看" : "请你看"} {places.length || 1} 处
-        {said.length > 0 && <span role="status" className="text-label font-normal text-text-secondary">看过 {done} / {looked.length}，还没交</span>}</h2>
+      <h2 className="flex items-baseline gap-2.5 text-body font-semibold">{waitingFor ? `等${waitingFor}后看` : "请你看"} {places.length || 1} 处
+        {said.length > 0 && <span role="status" className="text-label font-normal text-text-secondary">看完 {done} 处，没交</span>}</h2>
       {handed}
-      {waitingFor && <p role="status" className="text-warning">等{waitingFor}做完才能看</p>}
       {/* The whole of it settles: what has just appeared or moved under the pointer takes no press. */}
       <div ref={settles} className="flex flex-col gap-3.5">
         <ol className="flex flex-col gap-2.5">
@@ -88,7 +92,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <b className={`select-text whitespace-pre-wrap font-semibold ${place.state ? "text-text-secondary" : ""}`}>{place.how}</b>
                   {place.expect && <span className="select-text text-text-secondary">{place.expect}</span>}
-                  {place.said && <p className="select-text text-destructive">你说：{place.said}</p>}
+                  {place.said && <p className="select-text">你说：{place.said}</p>}
                   {writing ? (
                     <form onSubmit={(event: FormEvent) => { event.preventDefault(); if (!locked && words.trim()) { set(place.number, { seen: false, words, said: true }); setAsked(null); } }}
                       className="flex items-center gap-2 pt-1.5">
@@ -125,27 +129,25 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
         </ol>
         {said.length > 0 && !closed && !waitingFor && !back && (all || anyWrong) && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" disabled={locked || !online || !!newer || current === "old" || unsaid.length > 0} onClick={() => hold.press(said)} className={`${action} bg-brand text-on-brand`}>
+            <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || unsaid.length > 0)} onClick={() => why || hold.press(said)} className={`${action} bg-brand text-on-brand ${why ? "cursor-default opacity-50" : ""}`}>
+              {(busy || hold.holding) && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
               {!all ? "先退回这几处" : anyWrong ? "退回，让它改" : "看完了，没问题"}
-            </button>
-            <span className="text-label">{unsaid.length ? `第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`
-              : looked.map(place => `第 ${of(place.number)} 处${place.state === "passed" ? "看到了" : place.state === "failed" ? "不对" : "没看"}`).join("，")}</span>
+            </button></Why>
+            {unsaid.length > 0 && <span className="text-label">{`第 ${unsaid.map(of).join("、")} 处写了话，先点“这处不对”`}</span>}
           </div>
         )}
       </div>
-      {busy && <p role="status" className="text-label text-text-secondary">正在交</p>}
-      {!busy && out && <p role="status" className="text-label text-text-secondary">{checking}</p>}
-      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
-      {taken && back && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
-      {!closed && (newer || online && current === "old") && <p role="status" className="text-label text-warning">{newer ?? "没读到最新的任务，先不能交"}</p>}
-      {hold.note && !closed && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
-      {!online && !closed && <p role="status" className="text-label text-text-secondary">离线，点的先存在这台电脑上，接上以后再交</p>}
+      {(busy || hold.holding) && <Spoken what={hold.holding ? "正在核对最新的" : "正在交"} />}
+      {!busy && out && <Reading what={checking} />}
+      {trouble && <NotDone className="text-label">{trouble}</NotDone>}
+      {taken && back && <Reading what={readingBack} />}
+      {hold.note && !closed && <p role="status" className="text-label">{hold.note}</p>}
       {closed && !said.length && (looked.some(place => place.recorded && place.state === "failed")
-        ? <p role="status" className="font-semibold text-destructive">退回了，等返工</p>
+        ? <p role="status" className="flex items-center gap-1.5 font-semibold"><X size={15} aria-hidden="true" className="text-destructive" />退回了</p>
         : <p role="status" className="font-semibold">通过了</p>)}
       {others.length > 0 && (
         <section className="flex flex-col gap-2.5 border-t border-border pt-3.5">
-          <h2 className="text-heading">别人已经试过</h2>
+          <h2 className="text-body font-semibold">别人已经试过</h2>
           <ul className="flex flex-col gap-2">
             {others.map(other => (
               <li key={other.id} className="flex items-start gap-2 text-text-secondary">

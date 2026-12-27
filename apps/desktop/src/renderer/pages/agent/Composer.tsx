@@ -1,44 +1,96 @@
-/** Where the person speaks. Enter sends, Shift+Enter breaks the line, an Enter that picks a word in the input method does neither. */
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { ArrowUp, Check, ChevronDown, X } from "lucide-react";
-import type { ChatTarget } from "../../../shared/bridge";
+/**
+ * Where the person speaks. Enter sends, Shift+Enter breaks the line, an Enter that picks a word in the input method does neither. The box says who
+ * answers, and while it is busy which of two ways the words go: Enter takes the lit one, ⌘Enter the other, this once.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { ArrowUp, Image as PictureIcon, Paperclip, X } from "lucide-react";
+import type { ChatTarget, OutgoingMessage } from "../../../shared/bridge";
+import { mostAtOnce, pasteAttaches, turnedBack } from "../../../shared/attach";
 import { readPointed, shownName, writePointed, type Pointed } from "../../../shared/pointed";
 import { pointedIcons } from "./Said";
-import { ask, chatDraftKey, useDraft, useLink, useSpace } from "../../data/hooks";
-import { ReleaseAboveBox, type Hold } from "./Release";
+import { ask, chatDraftKey, editMessage, useDraft, useLink, useListIf, useResourceIf, useSpace } from "../../data/hooks";
+import { draftText, writeDraft } from "../../data/draft";
+import { takesNone, useHanging } from "../../data/tray";
+import { NotDone } from "../../shell/NotDone";
+import { takingBack } from "../task/send";
+import { Tray } from "./Tray";
+import type { Hold } from "./Release";
+import { GoButton, type Go } from "./StopCard";
 import { useTyping } from "./typing";
-import { useBackToBox } from "./backToBox";
 import type { Stop } from "./useStop";
-
-const modes = { interject: { name: "马上告诉它" }, queue: { name: "排在后面" } } as const;
-export type Mode = keyof typeof modes;
+import { Answering } from "./Answering";
+import { HowToSend, useWay } from "./HowToSend";
+import { sentFromBox } from "./sentWords";
+import { offered, whenBusy, type Busy } from "./ways";
+import { modelName, type Engine } from "./who";
 
 /** The most one message takes (shared/bridge.ts). */
 const most = 16_000;
+/** Turned back with what they carried, and already put back into their box. */
+const putBack = new Set<string>();
+/** Of a box that talks to a seat: what its words can carry. */
+export interface Carry {
+  /** The Session they go to now, and whether its engine looks at pictures. Neither known while the chat is being read. */
+  sessionId: string | null;
+  takesImages: boolean | null | undefined;
+  /** Words on their way: one turned back with what it carried goes back into the box. */
+  outgoing: readonly OutgoingMessage[];
+  /** Files are held over the chat. */
+  dragging: boolean;
+}
 export interface ComposerExtras {
   /** Said in the empty box instead of naming who is written to. */
   placeholder?: string;
-  /** The model that answers, named beside the send button. */
+  /** Whose engine answers. Absent: the service does not say, and nothing is written. */
+  engine?: Engine;
+  /** The model's name where the page has it: a session of one's own. Without it, the name of the model the recovery reading gives. */
   model?: string;
-  /** What words do while it is busy, until the person picks the other. */
-  whenBusy?: Mode;
   /** A place pointed at goes with the next words, and is shown above them until then; not while the small box by it can be seen, which takes what
    * is said about it. `leave`: the person pressed into this box. */
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
 }
 
-export function Composer({ target, name, busy, hold, onSent, stop, placeholder, model, attach, whenBusy = "interject" }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop } & ComposerExtras) {
+export function Composer({ target, name, busy, hold, go = null, onSent, stop, stopping = false, sessionId, placeholder, engine, model, attach, carry }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+  /** The button of the latest stop, when it stands in the box. */ go?: Go | null;
+  /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
-  const [mode, setMode] = useState<Mode>(whenBusy), [trouble, setTrouble] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState<string | null>(null);
   const sending = useRef(false), box = useRef<HTMLTextAreaElement>(null);
   const offline = link.state === "offline" || link.state === "stopped";
   // Enter with no connection: why nothing happened is said by the box, until it is back.
   const [unsent, setUnsent] = useState(false);
   if (unsent && !offline) setUnsent(false);
-  const held = !!hold && hold.state !== "released";
+  const held = !!hold && hold.holds && hold.state !== "released";
   useTyping(box);
-  const back = useBackToBox(box);
+
+  // ---- What goes with the words ------------------------------------------------------------------------------------------------------------
+  const seatId = carry && "seatId" in target ? target.seatId : null;
+  const [hung, hanging] = useHanging(spaceId, chatDraftKey(target), seatId);
+  const chooser = useRef<HTMLInputElement>(null);
+  const takeOff = useCallback((id: string) => hanging.remove(id), [hanging]);
+  const onBox = hung.tiles.filter(tile => !tile.bad?.passing);
+  // One that cannot go holds the words until it is taken off.
+  const stuck = onBox.some(tile => !!tile.bad);
+  const closed = offline ? "offline" as const : null;
+  const offer = (files: FileList | File[], pasted: boolean) => void hanging.offer([...files].map(file => ({ file, folder: false })), { closed, takesImages: carry?.takesImages }, pasted);
+  const outgoing = carry?.outgoing;
+  useEffect(() => {
+    if (!seatId) return;
+    for (const { other, state: at, operationId, error, attachments } of outgoing ?? []) {
+      if (other || at !== "refused" || !error || !attachments?.length || putBack.has(operationId) || !turnedBack(error, attachments)) continue;
+      putBack.add(operationId);
+      void takingBack(spaceId, operationId, () => editMessage(spaceId, target, operationId, error));
+    }
+  }, [outgoing, seatId, spaceId]);
+
+  // ---- Who answers, and where words go while it is busy ----------------------------------------------------------------------------------
+  const recovery = useResourceIf("recovery", sessionId).data, models = useListIf("ownOptions", !model).data?.models;
+  // A service that does not say how hard it thinks has nothing written for it.
+  const effort = recovery?.profile ? recovery.profile.effort : undefined;
+  // Asked only while it is busy.
+  const can = useResourceIf("interjectable", busy && !held ? sessionId : null).data?.can;
+  const state: Busy = { busy, held, stopping, can: can ?? null };
+  const [chosen, choose] = useWay(), ways = offered(state);
 
   // Words taken back from a message that pointed somewhere come whole: the place goes above the box again. What is typed stays as typed.
   // While the box already points somewhere, both are kept: the words taken back keep their own lines, as text.
@@ -57,65 +109,101 @@ export function Composer({ target, name, busy, hold, onSent, stop, placeholder, 
     element.style.height = `${Math.min(element.scrollHeight, 24 * 8)}px`;
   }, [text]);
 
+  const wrong = hung.over ? `${mostAtOnce}，拿掉几个` : trouble ?? hung.trouble;
   const carried = attach && !attach.small ? attach.pointed : null;
+  // Kept with the box, which outlives this: words that wait for an upload take the place shown above it when they go.
+  useEffect(() => { if (attach) hanging.above = { pointed: carried, point: attach.point }; });
 
-  const send = async (event?: FormEvent) => {
-    event?.preventDefault();
-    const words = text.trim(), pointed = carried;
-    if (!words || sending.current) return;
-    const content = pointed ? writePointed(pointed, words) : words;
-    if (content.length > most) { setTrouble("太长了，连选中的一起超过了一句话能带的。删短一点，或拿掉选中的。"); return; }
+  const send = async (other: boolean) => {
+    // Pressed again while it waits for what is going up: it is not sent after all.
+    if (hung.armed) { hanging.disarm(); return; }
+    const way = whenBusy(state, chosen, other), now = attach ? { pointed: carried, point: attach.point } : null;
+    /** `later`: it waited for an upload, and the person may have looked elsewhere meanwhile: what went wrong is kept with the box. */
+    const say = async (words: string, later = false) => {
+      const complain = (why: string | null) => { setTrouble(why); hanging.say(later ? why : null); };
+      const place = later ? hanging.above : now, pointed = place?.pointed ?? null;
+      // Looked at again as they really go: what was turned back while these waited may hang here marked, or make one too many.
+      if (!words || sending.current || seatId && (hanging.held() || !hanging.fits())) return;
+      const content = pointed ? writePointed(pointed, words) : words;
+      if (content.length > most) { complain("太长了，连选中的一起超过了一句话能带的。删短一点，或拿掉选中的。"); return; }
+      const attachments = seatId ? hanging.carried() : [];
+      sending.current = true;
+      const operationId = crypto.randomUUID();
+      sentFromBox(operationId, content);
+      const reply = await ask("chat.send", { spaceId, target, content, whenBusy: way, ...attachments.length ? { attachments } : {}, fromBox: true, operationId });
+      sending.current = false;
+      complain(reply.ok ? null : reply.error.message);
+      if (!reply.ok) return;
+      // Into whichever box shows this draft now.
+      writeDraft(spaceId, chatDraftKey(target), "");
+      if (attachments.length) hanging.take(new Set(attachments.map(item => item.mediaId)));
+      if (pointed) place!.point(null);
+      onSent();
+    };
+    if (!text.trim() || sending.current || stuck) return;
     if (offline) { setUnsent(true); return; }
-    sending.current = true;
-    const reply = await ask("chat.send", { spaceId, target, content, whenBusy: held ? "queue" : busy ? mode : "interject", fromBox: true });
-    sending.current = false;
-    setTrouble(reply.ok ? null : reply.error.message);
-    if (reply.ok) { setText(""); if (pointed) attach!.point(null); onSent(); }
+    if (seatId && !hanging.fits()) return;
+    if (seatId && (!hanging.ready(carry!.sessionId) || hanging.waiting())) {
+      // What is in the box when the last one is up is what goes. Marked and nothing to wait for: it all stays.
+      hanging.above = now;
+      if (hanging.waiting()) hanging.arm(() => void draftText(spaceId, chatDraftKey(target)).then(text => say(text.trim(), true)));
+      return;
+    }
+    await say(text.trim());
   };
   const onKeyDown = (event: KeyboardEvent) => {
     // 229 is the key the input method takes while a word is being chosen.
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    void send();
+    void send(event.metaKey);
   };
 
   return (
-    <form onSubmit={event => void send(event)} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
+    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(false); }} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
       {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
-      {trouble && <p role="alert" className="pb-1.5 text-label text-warning">{trouble}</p>}
+      {wrong && <NotDone className="pb-1.5 text-label">{wrong}</NotDone>}
       {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}
-      {hold && <ReleaseAboveBox hold={hold} name={name} />}
-      <div className="flex flex-col gap-2.5 rounded-[10px] border border-line-strong bg-raised p-2.5 transition-colors duration-150 focus-within:border-figure-rest">
+      {go?.trouble && <NotDone className="pb-1.5 text-label">{go.trouble}</NotDone>}
+      <div className={`@container flex flex-col gap-2.5 rounded-[10px] border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>
+        {carry?.dragging && !closed && !takesNone(spaceId) && <p className="flex h-14 items-center justify-center gap-2 rounded-lg border border-dashed border-running font-semibold">
+          <PictureIcon size={16} aria-hidden="true" className="text-running" />松手就带上</p>}
+        {seatId && <Tray tiles={hung.tiles} remove={takeOff} />}
         {carried && <PointedChip pointed={carried} remove={() => { attach!.point(null); box.current?.focus(); }} />}
-        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
+        <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={onBox.length ? "说一句要它做什么" : placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
+          onPaste={event => {
+            // Words and a picture of them often come together, and files come with their names: see `pasteAttaches`.
+            const files = event.clipboardData.files;
+            if (!seatId || !pasteAttaches(event.clipboardData.getData("text/plain"), [...files].map(file => file.name))) return;
+            event.preventDefault();
+            offer(files, true);
+          }}
           className="min-h-[26px] w-full resize-none overflow-y-auto bg-transparent px-1 py-0.5 leading-6 outline-none" />
-        <div className="flex items-center justify-end gap-2">
-          {/* Only while it is working is there a choice to make. */}
-          {busy && <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" aria-label={`忙的时候：${modes[mode].name}`} className="flex h-[30px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
-                {modes[mode].name}<ChevronDown size={12} aria-hidden="true" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" side="top" className="w-[200px]" onCloseAutoFocus={back.onCloseAutoFocus}>
-              {(Object.keys(modes) as Mode[]).map(key => (
-                <DropdownMenuItem key={key} onSelect={() => { back.chosen(); setMode(key); }}>
-                  <span className="min-w-0 flex-1">{modes[key].name}</span>
-                  {mode === key && <Check size={13} aria-label="已选" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>}
-          {stop?.phase === "slow" && <span role="status" className="text-label text-warning">还没停下来</span>}
-          {model && <span className="min-w-0 truncate px-2 text-label text-text-secondary">{model}</span>}
-          {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"}
-            className="flex h-[30px] flex-none items-center gap-2 rounded-md bg-destructive px-3 text-label font-semibold text-background transition-opacity duration-150 hover:opacity-90 disabled:cursor-default disabled:opacity-60">
-            <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" ? "正在停" : "停下"}
-          </button>}
-          <button type="submit" aria-label="发送" disabled={!text.trim() || offline} title={offline ? "离线，草稿会留着" : "发送"}
-            className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
-            <ArrowUp size={16} aria-hidden="true" />
-          </button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {seatId && !takesNone(spaceId) && <>
+            <input ref={chooser} type="file" multiple hidden aria-label="选图或文件" onChange={event => { offer([...event.target.files ?? []], false); event.target.value = ""; }} />
+            <button type="button" aria-label="带图或文件" title={offline ? "现在离线" : "带图或文件"} disabled={offline} onClick={() => chooser.current?.click()}
+              className="mr-auto flex size-[30px] flex-none items-center justify-center rounded-md text-text-secondary hover:bg-selected hover:text-foreground disabled:cursor-default disabled:opacity-40">
+              <Paperclip size={16} aria-hidden="true" />
+            </button>
+          </>}
+          <Answering engine={engine} model={model ?? modelName(recovery?.profile?.model, engine, models)} effort={effort} />
+          <div className="flex flex-none items-center gap-2">
+            {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">还没停下来</span>}
+            {/* Only while it is working is there a choice to make, and not while a stop holds it: then everything waits. */}
+            {ways.length > 0 && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
+            {/* Where "停下" stands: nothing is running to stop. */}
+            {!stop && go && <GoButton go={go} />}
+            {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"}
+              className="flex h-[30px] flex-none items-center gap-2 rounded-md bg-destructive px-3 text-label font-semibold text-background transition-opacity duration-150 hover:opacity-90 disabled:cursor-default disabled:opacity-60">
+              <i aria-hidden="true" className="size-[9px] rounded-[2px] bg-current" />{stop.phase === "stopping" ? "正在停" : "停下"}
+            </button>}
+            {hung.armed
+              ? <button type="submit" title="再按一次就不发了" className="flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand hover:bg-brand-hover">传完就发</button>
+              : <button type="submit" aria-label="发送" disabled={!text.trim() || offline || stuck} title={offline ? "离线，草稿会留着" : "发送"}
+                className="flex size-[30px] flex-none items-center justify-center rounded-md bg-brand text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:cursor-default disabled:opacity-40">
+                <ArrowUp size={16} aria-hidden="true" />
+              </button>}
+          </div>
         </div>
       </div>
     </form>

@@ -1,6 +1,6 @@
 # Structures and flows
 
-Read this first whenever a board shows who is connected to whom, what the layers are, or how one thing goes from start to end. These are the boards that most often come out as a page of small pale boxes. What saves them is a grid settled in advance and one job for colour.
+Read this first whenever a board shows who is connected to whom, what the layers are, or how one thing goes from start to end. What such boards should say in the first place is found with [mechanism.md](mechanism.md). These are the boards that most often come out as a page of small boxes. What saves them is a grid settled in advance, one job for colour, and a drawing of each thing beside its name.
 
 ## Pick the sample by the question
 
@@ -9,7 +9,7 @@ Read this first whenever a board shows who is connected to whom, what the layers
 | Who does what, what is handed over, at which step it sticks | [looks/map.dc.html](looks/map.dc.html): a row for each party, a column for each step | which party or kind it is | a small dot, always in one dark colour: filled = in use, ring = built but not used yet, dashed ring = not there |
 | What the layers are, what each has, what is missing | [looks/plan.dc.html](looks/plan.dc.html): a row for each layer | how far it has come | the colour itself, plus two or three words in the card: solid = to add, pale = half done, white = there, dashed = later |
 
-Read the source of the one you picked and keep its measures. Lay your own content out anew; do not press it into the sample's boxes.
+Read the source of the one you picked for how it is arranged: the rows, the columns, the way the lines run. Lay your own content out anew, in the colours and letter sizes of your own wall.
 
 **Colour has one job on a wall.** Kind and progress both in colour, and neither can be read: whichever of the two colour does not tell is told by shape, in one dark colour.
 
@@ -21,11 +21,11 @@ Several tints of equal strength read as one grey from afar. They are allowed for
 2. One row for each party or layer, one column for each step. What belongs to one step stands in one column, so that reading down tells who does it, which rule holds and where it is written. A step nobody does yet gets a row of its own named “nobody”, at the column where it is missing; laid across two rows it looks like the job of both. What leads from one layer up to the next is not a layer: leave it without a band and say what it does on its line, or people count one layer too many.
 3. Write down `left`, `top`, `width` and `height` of every card before the first line of markup. Whole pixels. One size for each kind of card. The middles of a row lie on one level line, the middles of a column on one upright line.
 4. Gaps: 32px or more between cards, 40px or more between rows. Where words sit in a gap, the width of the words plus 16.
-5. If it does not fit, make the board larger, never the letters smaller. Seven columns want 1600px. More than that is two boards: the whole, and one part of it enlarged.
+5. If it does not fit, use the height too, never smaller letters: what has too many steps for one row goes on in a second one that runs back, and is a loop one can follow. More than that is two boards: the whole, and one part of it enlarged.
 
 ## Cards
 
-- A bold name of two to six characters (two or three words in English), 17 to 19px. Under it at most one line of 15px saying what it is for. A third line means the card is two things, or belongs in a row of rules.
+- A small drawing of what happens there, then a bold name of two to six characters (two or three words in English), 26 to 30px, then at most one short line of 20 to 22px. More means the card is two things, or belongs in a row of rules. What is missing at a step sits on that step's own card, in the colour of what is wrong.
 - Boxes inside boxes: two levels at most. The outer one says what it is in its left column; its cards stand to the right of that.
 - What can be counted is drawn, one cell for each: 6 of 12 in use is twelve small cells, six filled. Where a number falls from step to step, write the difference between them and mark the largest one.
 - The key is one line at the right of the title and lists only marks that occur.

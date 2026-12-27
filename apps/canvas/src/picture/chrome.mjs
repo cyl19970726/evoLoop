@@ -92,12 +92,13 @@ export class Page {
     /** @type {string[]} */ this.trouble = [];
     /** @type {Set<string>} */ this.busy = new Set(); this.quiet = Date.now();
     line.ears.add(message => {
-      if (message.sessionId !== session) return;
+      if (message.sessionId !== this.session) return;
       const { method, params } = message;
       if (method === "Page.loadEventFired") this.loaded = true;
       else if (method === "Runtime.exceptionThrown") this.trouble.push((params.exceptionDetails.exception?.description ?? params.exceptionDetails.text ?? "").split("\n")[0]);
       else if (method === "Log.entryAdded" && params.entry.level === "error") this.trouble.push(`${params.entry.text}${params.entry.url ? `（${params.entry.url.replace(/^https?:\/\/[^/]+/, "")}）` : ""}`);
-      else if (method === "Network.requestWillBeSent") { this.busy.add(params.requestId); this.quiet = Date.now(); }
+      // A line kept open for news never comes to an end: it is not waited for.
+      else if (method === "Network.requestWillBeSent" && params.type !== "EventSource") { this.busy.add(params.requestId); this.quiet = Date.now(); }
       else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") { this.busy.delete(params.requestId); this.quiet = Date.now(); }
     });
   }

@@ -63,10 +63,16 @@ test("the tick and the words are of the same record", () => {
     [["对上了", "me", "passed"], ["清除键太小", "me", "failed"], ["还没换上", "other", "unseen"]]);
 });
 
-test("the latest column that has words speaks for the row", () => {
+test("the latest column that has words speaks for the row, never over a pass of now that said nothing", () => {
+  const before = tried("d1", 2, [{ result: "failed", reason: "第一次漏了" }, "passed", "passed"]);
   const table = resultsOf(facts({ deliveries: [delivery("d1", 1), delivery("d2", 3)], observations: [
-    tried("d1", 2, [{ result: "failed", reason: "第一次漏了" }, "passed", "passed"]), tried("d2", 4, ["passed", { result: "passed", seen: "这次对了" }, "passed"])] }), conditions);
-  assert.deepEqual(table.rows.map(row => row.seen && [row.seen.column, row.seen.words]), [[0, "第一次漏了"], [1, "这次对了"], null]);
+    before, tried("d2", 4, ["passed", { result: "passed", seen: "这次对了" }, "passed"])] }), conditions);
+  // The first has passed: what failed the time before is not said under it, as though it still failed. Its own mark still says it.
+  assert.deepEqual(table.rows.map(row => row.seen && [row.seen.column, row.seen.words]), [null, [1, "这次对了"], null]);
+  assert.equal(table.rows[0]!.said[0]!.words, "第一次漏了");
+  // Delivered again and not tried yet: what failed is still the latest there is to say.
+  const again = resultsOf(facts({ deliveries: [delivery("d1", 1), delivery("d2", 3)], observations: [before] }), conditions);
+  assert.equal(again.rows[0]!.seen!.words, "第一次漏了");
 });
 
 test("a closed Task still finds the delivery it was closed on", () => {

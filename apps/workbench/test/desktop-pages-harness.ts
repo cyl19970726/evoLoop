@@ -43,7 +43,9 @@ export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknow
   /** The Document handed in: its words, and the pictures attached to that revision. `html`: it is of web format, or these of them are. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }>; html?: boolean | string[] };
   /** What the Task was registered with as how it looks now and should; answered a moment after it is asked, as reading files is. */
   taskPictures?: Array<{ path: string; bytes: number[] }>;
-  /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown> }
+  /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown>;
+  /** The bytes of the chat's pictures, by mediaId; a picture not named here comes back empty. */ media?: Record<string, number[]>;
+  /** What this machine keeps of where pages stood, by the page's name (place.read). */ places?: Record<string, string> }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
 const bridge = `function (given) {
@@ -63,9 +65,10 @@ const bridge = `function (given) {
       const answer = { pictures, unread: false, unlisted: false, problem: null };
       return pictures.length ? new Promise(done => setTimeout(() => done(answer), 400)) : answer;
     },
+    "skill.words": input => ({ words: "# " + input.name + "\\n\\n先查有没有同一单，再登记。" }),
     "document.words": input => { const web = given.handed && given.handed.html; return { words: (given.handed && given.handed.words) || "这是交来的那一版。", html: Array.isArray(web) ? web.includes(input.documentId) : !!web, whole: true }; },
     "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
-    "place.read": () => ({ text: null }),
+    "place.read": input => ({ text: (given.places || {})[input.page] || null }),
     "place.write": nothingBack,
     // What these come back with is what a test puts in their place.
     "own.create": nothingBack,
@@ -87,7 +90,25 @@ const bridge = `function (given) {
     "chat.away": nothingBack,
     "chat.withdraw": nothingBack,
     "chat.retry": nothingBack,
-    "chat.edit": () => ({ text: "" }),
+    // Words put back into a box: a test says which, and what they carried. As the main process does, their drafts are written before it answers.
+    "chat.edit": () => {
+      const back = window.back;
+      if (!back) return { text: "" };
+      drafts.set("chat:seat:" + back.seatId, back.text);
+      const hung = back.attachments.map(item => Object.assign({ uploadedAt: new Date().toISOString() }, item));
+      // back.overwritten: an upload that finished just then wrote its own note of the box over this one.
+      if (!back.overwritten) drafts.set("media:chat:seat:" + back.seatId, JSON.stringify(hung));
+      return { text: back.text, attachments: hung };
+    },
+    // Numbered as they go up. Held until the test lets the next one through, where it says so.
+    "chat.attach": input => {
+      const number = window.uploads = (window.uploads || 0) + 1;
+      const made = { mediaId: "00000000-0000-4000-8000-" + String(700 + number).padStart(12, "0"), sessionId: window.seatNow || "00000000-0000-4000-8000-000000000200", kind: input.bytes[0] === 137 ? "image" : "file",
+        name: input.name, byteSize: input.bytes.length, width: 1, height: 1 };
+      return window.holdUploads ? new Promise(done => { (window.uploading ||= []).push(() => done(made)); }) : made;
+    },
+    // The seat's main Session as the service has it this moment: a test that changes it says which.
+    "chat.uploadsTo": () => ({ sessionId: window.seatNow || "00000000-0000-4000-8000-000000000200" }),
     "chat.send": () => {
       const ids = { operationId: crypto.randomUUID(), messageId: crypto.randomUUID() };
       // Held until the test says how the service answered.
@@ -118,7 +139,10 @@ const bridge = `function (given) {
     "scene.restore": () => { if (given.before) given.sceneReads.changes = given.before; return { restored: [], tree: "before" }; },
     "own.pullRequest": () => null,
     "account.logout": () => window.signOut,
-    "chat.media": () => ({ bytes: new Uint8Array(0), mediaType: "image/png" }),
+    "chat.media": input => ({ bytes: new Uint8Array((given.media || {})[input.mediaId] || []), mediaType: "image/png" }),
+    "picture.copy": nothingBack,
+    "picture.save": input => ({ id: "00000000-0000-4000-8000-000000000999", name: input.name }),
+    "picture.reveal": nothingBack,
     "command.run": () => window.slow ? new Promise(done => { window.answerCommand = done; }) : window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
   };
   window.sent = sent;
@@ -217,7 +241,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, taskPictures: scene.taskPictures })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, taskPictures: scene.taskPictures, media: scene.media, places: scene.places })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
@@ -228,7 +252,9 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
 
 let building: Promise<string> | null = null;
 
-after(async () => { if (building) await rm(await building, { recursive: true, force: true }); });
+// A build that failed is told by the tests that asked for it. Thrown again here it would skip the `after` hooks that
+// follow, a file's own browser would stay open, and the run would never end.
+after(async () => { await building?.then(dist => rm(dist, { recursive: true, force: true }), () => {}); });
 
 /** The pages, built once for every group of a file. */
 export function pages(): Promise<string> {

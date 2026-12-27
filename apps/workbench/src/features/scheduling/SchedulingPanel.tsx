@@ -176,7 +176,7 @@ export function SchedulingPanel({ context, refresh }: { context: MutationContext
       </div>
     </header>
     {error && <UiNotice tone="error">日程与授权本次未读完整：{error}。{value ? "旧定义仅供阅读，保存与创建已暂停。" : "请重试读取。"}</UiNotice>}
-    {status && ["disabled","unavailable","no-authority","error","stopped"].includes(status.state) && <UiNotice tone="error">{fresh ? "协调器状态" : "上次读回的协调器状态"}：{coordinatorLabel[status.state]}{status.lastError ? "，最近一次检查出错（原文在右栏的来源里）" : ""}。已登记的规则不会自行执行。</UiNotice>}
+    {status && ["disabled","unavailable","no-authority","error","stopped"].includes(status.state) && <UiNotice tone="error">{fresh ? "协调器状态" : "上次读回的协调器状态"}：{coordinatorLabel[status.state]}{status.lastError ? "，最近一次检查出错（原文在右栏的来源里）" : ""}。{status.state === "error" ? "出错的那部分没做成，别的规则不一定受影响。" : "已登记的规则不会自行执行。"}</UiNotice>}
     {schedules.length > 1 && <label className="flex flex-col gap-1 desktop:hidden"><span className={muted}>切换日程</span>
       <Select className="w-full" value={showCreate ? "" : selectedSchedule?.id ?? ""} onChange={event => event.target.value ? select(event.target.value) : toTable()}>
         {showCreate && <option value="">正在创建新日程</option>}

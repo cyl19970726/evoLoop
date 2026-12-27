@@ -548,12 +548,12 @@ test("a person who sent the message is never answered this way, not even through
 
 test("the stop sign waits only while the system may still open the gate; then a person can release it", async () => {
   const { s } = await interruptedByLoss("stdout_closed");
-  assert.equal((await readRecoveryHold(pool, p, s))?.canRelease, false);
+  const soon = await readRecoveryHold(pool, p, s); assert.deepEqual([soon?.canRelease, soon?.recovers], [false, true]);
   const later = await readRecoveryHold(pool, p, s, 0); // as it reads once the wait is over
-  assert.equal(later?.canRelease, true);
+  assert.equal(later?.canRelease, true); assert.equal("recovers" in later!, false);
   assert.doesNotMatch(later!.reason, /自动恢复/);
   // Where the service can only be read the wait is not over before another version is installed, and that one opens it.
-  const reading = await readRecoveryHold(pool, p, s, 0, true); assert.equal(reading?.canRelease, false); assert.match(reading!.reason, /要等装上新版才会恢复.*不会重做/);
+  const reading = await readRecoveryHold(pool, p, s, 0, true); assert.equal(reading?.canRelease, false); assert.equal("recovers" in reading!, false); assert.match(reading!.reason, /要等装上新版才会恢复.*不会重做/);
 });
 
 test("a message sent again after a service without room is a new attempt: a later interruption of it is not taken for the old loss", async () => {
@@ -678,7 +678,7 @@ async function told(options: { requirements?: boolean; onCallFirstMs?: number; r
   let about = "";
   const pump = new SessionAttentionPump({ store: { ...store, open: async days => (await store.open(days)).filter(item => item.sessionId === about) },
     canWrite: () => true, requirementsSessions: async () => options.requirements ? [to] : [],
-    standIn: async item => await explainSessionStall(pool, p, item.attentionId, new Date(), 10) ?? to,
+    standIn: async item => await explainSessionStall(pool, p, item.attentionId, new Date(), 10) ?? [to],
     post: async (_project, _to, content) => {
       if (options.refused?.test(content)) return { ok: false, reason: "no room", definitelyRejected: true };
       notices.push(content); return { ok: true };
@@ -729,6 +729,19 @@ test("the queue behind a Turn that is never read back, told since the loss, stan
   assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /会话卡住/);
   await onCallFor(s, 31); await heard.round(s); await heard.round(s);
   assert.equal(heard.notices.length, 1);
+});
+
+test("the queue behind it was told to the leader of its squad only: a loss is not for them, so the Turn that is still not read back is told after the half hour", async () => {
+  const { s } = await interruptedByLoss("protocol_error", undefined, { readBack: "none", nextWaited: 15 });
+  await alerts({ childLossMinAgeMs: 0 }).tick();
+  const heard = await told({ requirements: true });
+  const team = async (spec: object) => pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) SELECT $1,COALESCE(max(version),0)+1,$2,'lead','seed',now() FROM team_revision WHERE project_id=$1", [p, spec]);
+  const members = [["boss", s, "boss"], ["arch", heard.to, "arch"]].map(([name, sessionId, actorId]) => ({ name, roleId: randomUUID(), actorId, sessionId }));
+  await team({ members, routes: [], channels: [], notices: { to: "boss", sender: "notifier", level: "all" }, squads: [{ name: "dev", lead: "arch", members: ["arch"] }] });
+  try { await stallsAt(0); await heard.round(s); } finally { await team({ members, routes: [], channels: [] }); }
+  assert.equal(heard.notices.length, 1); assert.match(heard.notices[0]!, /会话卡住/);
+  await onCallFor(s, 31); await heard.round(s); await heard.round(s);
+  assert.equal(heard.notices.length, 2); assert.match(heard.notices[1]!, /执行连接中断/);
 });
 
 test("the queue behind it was to be told and never got through: the Turn that is still not read back is told after the half hour", async () => {

@@ -5,16 +5,14 @@ import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
-import { sinceStop, stateOfStop } from "../../shared/waiting";
-import { circling } from "../../shared/troubles";
+import { comingBack, sinceStop, stateOfStop } from "../../shared/waiting";
 import { shortDay } from "../../shared/day";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
-import { todayCount } from "../pages/today/order";
-import { useWaitingTasks } from "../pages/today/useWaitingTasks";
-import { maybeStuck, ownState, stateNow, waitingForYou } from "./state";
+import { useForYou } from "../pages/today/useForYou";
+import { comingOn, memberNow, ownState, sessionStates, waitingForYou } from "./state";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
@@ -28,17 +26,19 @@ function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary"
   );
 }
 
-function MemberRow({ member, waiting, own, offline, here, onOpen }: { member: TeamMember; waiting: Set<string>; /** Sessions the one here stopped. */ own: ReadonlySet<string>; offline: boolean; here: boolean; onOpen: () => void }) {
-  const asks = member.sessionIds.some(id => waiting.has(id));
-  // Two things at once: the dot says whether it is working, the words say whether it waits for you.
-  // What one stopped oneself is not stuck: it rests until something is said.
-  const now = member.state === "blocked" && member.sessionId && own.has(member.sessionId) ? "idle" : member.state;
-  const stuck = circling(member, offline) !== null, state = stuck ? maybeStuck : now ? stateNow(now, offline) : null;
-  // Working and stopped keep their own colour; a resting one that waits for you takes the waiting yellow.
-  const dot = asks && (offline || now !== "working") && now !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle";
-  const side = asks ? <>{state && <span className="sr-only">{state.word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : state?.word;
+function MemberRow({ member, waiting, own, returning, offline, here, onOpen }: { member: TeamMember; waiting: Set<string>; /** Sessions the one here stopped. */ own: ReadonlySet<string>; returning: ReadonlySet<string>; offline: boolean; here: boolean; onOpen: () => void }) {
+  const { asks, stuck, word, dot } = memberNow(member, waiting, own, offline, returning);
+  const side = asks ? <>{word && <span className="sr-only">{word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : word;
   return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
+}
+
+/** The service says it is coming back by itself, as the head of its page says it. Not read is not "will not". */
+const returns = (known: ReturnType<typeof sinceStop>): boolean => !!known && comingBack(known.gate?.phase, known.gate?.phase === "blocked", known.hold?.recovers);
+/** Of those the team says are stopped, the Sessions that are coming back. */
+function useReturning(members: readonly TeamMember[]): ReadonlySet<string> {
+  const held = members.flatMap(member => member.state === "blocked" && member.sessionId ? [member.sessionId] : []), reads = useResources("recovery", held);
+  return new Set(held.filter(id => returns(sinceStop(reads.get(id)))));
 }
 
 /** The new session, from anywhere: the button and ⌘N. */
@@ -76,11 +76,12 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
         {going.map(item => {
           // Only while it reads as stuck: an earlier reading of its stop says nothing once it goes on.
           const stopped = item.activity === "blocked" && stateOfStop(sinceStop(reads.get(item.sessionId)), true) === "words";
-          const state = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
+          const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
+          const state = item.activity === "blocked" && !offline && said.side === sessionStates.blocked.word && returns(sinceStop(reads.get(item.sessionId))) ? { dot: comingOn.dot, side: comingOn.word, sideClass: undefined } : said;
           return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={state.side} sideClass={state.sideClass}
             mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${state.dot}`} />} />;
         })}
-        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-warning">会话没读到</p>}
+        {!list.data && list.error && <p role="status" className="px-2.5 text-label text-foreground">会话没读到</p>}
       </nav>
     </div>
   );
@@ -99,14 +100,13 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
   const offline = link.state === "offline" || link.state === "stopped";
   const newSession = useCallback(() => onPlace({ kind: "new-session" }), [onPlace]);
   const decisions = useResource("decisions"), team = useResource("team");
-  const waiting = sessionsWaitingForYou(decisions.data), { stops, own: ownStops } = useStops();
+  const waiting = sessionsWaitingForYou(decisions.data), { own: ownStops } = useStops(), returning = useReturning(team.data?.members ?? []);
   // Not finished yet. No number when it could not be read, or was read long ago, or not whole.
   const map = useResource("goalMap"), mapOld = useTrust(map) === "old", mapped = !mapOld && map.data ? openCount(map.data) : null;
-  // A stop the person can end waits for them like a question does.
-  const forYou = todayCount(decisions.data, useWaitingTasks(decisions, map), map, { decisions: useTrust(decisions) === "old", map: mapOld }, stops.filter(stop => stop.state === "ready" && stop.member.chat).length);
+  const forYou = useForYou();
   // On a Task's page, the place it was opened from stays marked.
   const at = cameFrom(place);
-  const numbers = { today: forYou ?? 0, goals: mapped ?? 0 };
+  const numbers = { today: forYou ?? 0, goals: mapped ?? 0, docs: 0, team: 0, schedule: 0 };
   const [asked, setAsked] = useState<SignOut | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });
@@ -147,16 +147,16 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
 
       <div className="mt-2 flex min-h-0 flex-1 flex-col">
         {own && <OwnSessions at={at} waiting={waiting} offline={offline} onNew={newSession} onOpen={onOpenSession} />}
-        <h2 className="flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
+        <h2 className="mt-2 flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
         <nav aria-label="团队" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
           {team.data?.members.map(member => (
-            <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
+            <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} returning={returning} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />
           ))}
-          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-warning">团队没读到</p>}
+          {!team.data && team.error && <p role="status" className="px-2.5 text-label text-foreground">团队没读到</p>}
         </nav>
       </div>
 
-      <LinkLine link={link} />
+      <LinkLine link={link} headed={at.kind === "agent"} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className="flex h-9 flex-none items-center gap-2 rounded-md px-2.5 text-left text-label text-text-secondary hover:bg-selected-on-shell">

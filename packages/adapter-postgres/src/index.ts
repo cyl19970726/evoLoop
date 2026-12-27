@@ -20,6 +20,7 @@ import { PgUsage } from "./usage.js";
 import { PgTeam } from "./team.js";
 import { PgFlows } from "./flow.js";
 import { PgRoleSettings } from "./role-settings.js";
+import { PgGoalMeasures } from "./goal-measure.js";
 import { cancelAssignmentNotices, NOTICE_WITHDRAWN_TASK } from "./assignment-notices.js";
 import { PgSessionAssignments } from "./session-assignments.js";
 import { PgLeaderNoticePackets } from "./leader-notice-packets.js";
@@ -204,6 +205,7 @@ export class PgReader implements Reader {
   readonly team: PgTeam;
   readonly flows: PgFlows;
   readonly roleSettings: PgRoleSettings;
+  readonly goalMeasures: PgGoalMeasures;
   readonly sessionAssignments: PgSessionAssignments;
   readonly leaderNoticePackets: PgLeaderNoticePackets;
   readonly sessionLines: PgSessionLine;
@@ -236,6 +238,7 @@ export class PgReader implements Reader {
     this.team = new PgTeam(client, projectId);
     this.flows = new PgFlows(client, projectId);
     this.roleSettings = new PgRoleSettings(client, projectId);
+    this.goalMeasures = new PgGoalMeasures(client, projectId);
     this.sessionAssignments = new PgSessionAssignments(client, projectId);
     this.leaderNoticePackets = new PgLeaderNoticePackets(client, projectId);
     this.sessionLines = new PgSessionLine(client, projectId);
@@ -665,13 +668,14 @@ export class PgReader implements Reader {
    * Newest current revision first, ties by document id, paged by a (time, id) cursor: a page boundary never repeats or skips a
    * document. A document that gains a revision moves to the front on the next read. 交付报告 is a relation (a Delivery names the
    * document as its artifact, the same two spellings listDocumentTaskReferences reads), not a stored kind. 日报 are the reports that say
-   * which day they are of: by that day first, delivered or not, and in neither 交付报告 nor 其他报告.
+   * which day they are of: by that day first, delivered or not, and in neither 交付报告 nor 其他报告. 没写种类 are those saved without a
+   * kind, less what was handed in.
    */
   async listDocuments(limit: number, cursor?: string, kind?: DocumentListKind,
     status?: DocumentStatusFilter, search?: string): Promise<Page<Document>> {
     pageLimit(limit);
     const daily = kind === "daily_report", after = cursor === undefined ? null : decodeDocumentListCursor(cursor, daily);
-    const derived = daily || kind === "delivery_report" || kind === "other_report", stored = derived ? null : kind ?? null;
+    const derived = daily || kind === "delivery_report" || kind === "other_report" || kind === "unkinded", stored = derived ? null : kind ?? null;
     const needle = search?.trim() ? search.trim() : null;
     const r = await this.client.query(`SELECT x.*, to_char(x.document_updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS sort_key
       FROM (${documentProjection}
@@ -686,6 +690,7 @@ export class PgReader implements Reader {
           WHERE dl.project_id=d.project_id AND (starts_with(dl.artifact_ref, 'document:' || d.document_id::text || '@')
             OR starts_with(dl.artifact_ref, '#/p/' || d.project_id::text || '/documents/' || d.document_id::text || '?revision='))))
         AND ($8::text IS DISTINCT FROM 'other_report' OR d.kind='report')
+        AND ($8::text IS DISTINCT FROM 'unkinded' OR d.kind IS NULL)
       ORDER BY ${daily ? "d.report_day DESC, " : ""}current_revision.created_at DESC, d.document_id DESC LIMIT $3) x
       ORDER BY ${daily ? "x.report_day DESC, " : ""}x.document_updated_at DESC, x.document_id DESC`,
     [this.projectId, after?.t ?? null, limit + 1, stored, status ?? null, after?.id ?? null, needle,

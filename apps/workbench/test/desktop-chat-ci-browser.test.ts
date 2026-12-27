@@ -1,6 +1,7 @@
 // The desktop client's chat and question cards, clicked in a real browser: a stopped agent, words sent, what could not be read. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, type Scene, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
 
 // Today with one stopped agent, and a Task under way that is its.
@@ -11,6 +12,17 @@ const stoppedDay = (recovery: unknown, tasks = [{ id: taskId, title: "把导出�
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
   }, clock: "2026-01-01T09:00:00Z" });
 
+/** Yellow is for the sign before the words: the words of the line and the dashed frame above them are not. */
+const yellowSignOnly = (page: any, line: string, said: string) => page.waitForFunction(([line, said]: string[]) => {
+  const status = [...document.querySelectorAll("[role=status]")].find(item => item.textContent?.includes(line!));
+  const frame = [...document.querySelectorAll("div")].find(item => item.textContent === said && getComputedStyle(item).borderTopStyle === "dashed");
+  if (!status?.querySelector("svg") || !frame) return false;
+  const probe = document.body.appendChild(document.createElement("i"));
+  const [amber, grey, rule] = ["--warning", "--text-secondary", "--border-strong"].map(token => { probe.style.color = `var(${token})`; return getComputedStyle(probe).color; });
+  probe.remove();
+  return getComputedStyle(status.querySelector("svg")!).color === amber && getComputedStyle(status.querySelector("span")!).color === grey && getComputedStyle(frame).borderTopColor === rule;
+}, [line, said], { timeout: 3_000 });
+
 test("the desktop pages: a stopped agent is released, and go on is said once", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -19,9 +31,11 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
   await t.test("no release is offered without the service's word that it would do something", async t => {
     for (const recovery of [stopped(false), { gate: gate("blocked"), hold: null }]) {
       const { page } = await open(t, dist, { chat: failedChat(), recovery });
-      await page.getByRole("status").filter({ hasText: "现在发的话先排着" }).waitFor({ timeout: 5_000 });
-      assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
-      if (!recovery.hold) await page.getByRole("status").filter({ hasText: "连不上模型" }).first().waitFor({ timeout: 5_000 });
+      const card = page.getByRole("region", { name: "这一轮停了" });
+      await card.getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+      // The service says 会话; this page does not.
+      if (recovery.hold) await card.getByText("它停住了。").waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
     }
   });
 
@@ -63,7 +77,7 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
   await t.test("a release nobody confirmed still says go on, once the stop is seen to be gone", async t => {
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.evaluate("window.lost = true");
-    await page.getByRole("button", { name: "让它接着做" }).first().click();
+    await page.getByRole("button", { name: "接着做", exact: true }).click();
     await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     assert.equal((await sent("chat.send")).length, 0);
     await page.evaluate((snapshot: unknown) => (window as any).push("resource:recovery:00000000-0000-4000-8000-000000000200", snapshot), read({ gate: gate("open"), hold: null }));
@@ -72,7 +86,7 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
   });
 
   const recoveryKey = `resource:recovery:${sessionId}`;
-  const release = async (page: any) => { await page.getByRole("button", { name: "让它接着做" }).first().waitFor(); await stood(page); await page.getByRole("button", { name: "让它接着做" }).first().click(); };
+  const release = async (page: any) => { await page.getByRole("button", { name: "接着做", exact: true }).waitFor(); await stood(page); await page.getByRole("button", { name: "接着做", exact: true }).click(); };
 
   await t.test("a second press that goes through after an unanswered one says go on once", async t => {
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
@@ -161,7 +175,7 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
     await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
     await page.getByText("可以接着做了").waitFor({ timeout: 3_000 });
-    for (const name of ["让它接着做", "换一种办法"]) assert.equal(await page.getByRole("button", { name }).count(), 0, name);
+    for (const name of ["接着做", "换一种办法"]) assert.equal(await page.getByRole("button", { name, exact: true }).count(), 0, name);
     assert.equal((await sent("chat.send")).length, 1);
   });
 
@@ -184,7 +198,7 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
     await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await page.clock.fastForward("11:00");
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
-    await page.getByRole("button", { name: "让它接着做" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
     await page.clock.fastForward("00:05");
     assert.equal((await sent("chat.send")).length, 0);
   });
@@ -195,7 +209,7 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
       recovery: stopped(true) });
     const box = page.getByRole("textbox", { name: "给开发甲发消息" });
     await box.fill("打了一半的话");
-    await page.getByRole("button", { name: "让它接着做" }).first().click();
+    await page.getByRole("button", { name: "接着做", exact: true }).click();
     await page.getByText("可以接着做了").waitFor();
     const [command] = await sent("command.run"), [said] = await sent("chat.send");
     assert.deepEqual([command.command.type, command.command.expectedVersion, command.command.expectedCauseId], ["runtime.session.recovery.resume", 3, uuid(9)]);
@@ -336,14 +350,14 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.equal(await page.getByText("没有等你的事").count(), 0);
     assert.match(await page.getByRole("navigation", { name: "入口" }).innerText(), /今天\s*1/);
     // The name opens its chat.
-    await card.getByRole("button", { name: "让它接着做" }).waitFor({ timeout: 3_000 });
+    await card.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 3_000 });
     await stood(page);
     await card.getByRole("button", { name: "开发甲" }).click();
     await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor({ timeout: 3_000 });
     await toToday(page);
-    await card.getByRole("button", { name: "让它接着做" }).waitFor({ timeout: 3_000 });
+    await card.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 3_000 });
     await stood(page);
-    await card.getByRole("button", { name: "让它接着做" }).click();
+    await card.getByRole("button", { name: "接着做", exact: true }).click();
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 3_000 });
     assert.equal((await sent("command.run"))[0].command.type, "runtime.session.recovery.resume");
     assert.equal((await sent("chat.send"))[0].content, "接着刚才停下的地方做完。");
@@ -352,15 +366,18 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
   await t.test("today: a stop nobody here can end, or whose reason is not read, draws no tick and says how many are stopped", async t => {
     for (const [recovery, said] of [
       [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "模型服务一时没有容量，会话暂停着，会自动恢复。", canRelease: false } }, "模型服务一时没有容量，它暂停着，会自动恢复。"],
-      [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } }, "服务版本旧，这里没法让它接着做，请先升级服务"],
+      [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } }, "服务版本旧，这里没法接着做，请先升级服务"],
       [{ gate: gate("blocked"), hold: null, unread: true }, "没读到原因"],
     ] as const) {
       const { page } = await open(t, dist, stoppedDay(recovery));
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+      // Stopped is red on the bar at the top too, not the yellow of what may be going in circles.
+      assert.equal(await page.getByRole("status").filter({ hasText: "1 个停住了" }).locator("span[aria-hidden]").first().evaluate((element: Element) => getComputedStyle(element).color),
+        await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
       await page.getByText(said).waitFor({ timeout: 3_000 });
       assert.equal(await page.getByText("没有等你的事").count(), 0);
-      assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
+      assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
       assert.doesNotMatch(await page.getByRole("navigation", { name: "入口" }).innerText(), /[0-9]/);
     }
   });
@@ -373,19 +390,80 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
     assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
-    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件\s*开发甲停住了，其中 1 件停着/);
+    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件/);
     assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
+  });
+
+  await t.test("today: one that was sent back reads 返工 whether who does it goes on or has stopped, as its own page and 目标与任务 say it", async t => {
+    const day = stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } });
+    const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map } });
+    await toToday(page);
+    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await row.getByText("返工").waitFor({ timeout: 3_000 });
+    assert.match(await row.innerText(), /开发甲 · 返工/);
+    assert.doesNotMatch(await row.innerText(), /停住/);
+    // That they have stopped is said of them.
+    await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today and 目标与任务: one that was sent back reads 返工 while it is made again too, though the map has it under way", async t => {
+    const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "doing", working: true, since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    // Its row in the list of open work says it was sent back and not handed over again.
+    const row = { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress", at: { step: "做", waits: "work", since: at(7), by: sessionId, from: null, back: true } };
+    const day = stoppedDay({ gate: gate("open"), hold: null }, [row]);
+    // 正在做 says where it stands once the Task itself has been read.
+    const detail = read({ task: { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null,
+      deliveries: [], observations: [], closures: [], personalHandoff: null });
+    const { page } = await open(t, dist, { ...day, chat: chatOf([], []), resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail,
+      "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }] }) } });
+    await toToday(page);
+    const doing = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await doing.getByText("返工").waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await doing.innerText(), /在做/);
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+    const list = page.getByRole("button", { name: "列表", exact: true });
+    await list.or(page.locator("main li button").first()).first().waitFor({ timeout: 5_000 });
+    if (await list.count() && await list.getAttribute("aria-pressed") === "false") await list.click();
+    await page.locator("main li button").filter({ hasText: "把导出改对" }).first().getByText("返工").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today: a map read before what was handed over again does not call the Task 返工", async t => {
+    const day = stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } });
+    const map = read({ asOf: at(10), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    // Handed over again after the map was read.
+    const detail = read({ task: { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null,
+      deliveries: [{ id: uuid(700), createdAt: at(30), summary: "改好了", technicalResult: "passed" }], observations: [], closures: [], personalHandoff: null });
+    const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail } });
+    await toToday(page);
+    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await row.getByText("停住了").waitFor({ timeout: 3_000 });
+    await page.waitForFunction((key: string) => (window as any).subscribed.includes(key), `resource:task:${taskId}`, { timeout: 3_000 });
+    await page.waitForTimeout(200);
+    assert.doesNotMatch(await row.innerText(), /返工/);
   });
 
   await t.test("what a release takes up again is what the stopped Turn began with, not the last thing put into it", async t => {
     const chat = chatOf([words("q", "把导出跑过"), step(1), words("q2", "顺便看下日志"), step(2)],
       [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
     const { page } = await open(t, dist, { chat, recovery: stopped(true) });
-    // Said once, in the line above the box, which has the button; the card says only why it stopped.
-    const button = page.getByRole("button", { name: "让它接着做" });
-    await button.locator("..").getByRole("status").filter({ hasText: "点了以后让它接着做「把导出跑过」。" }).waitFor({ timeout: 3_000 });
-    assert.equal(await button.count(), 1);
+    // Said once, when the one button is pointed at; the card says only why it stopped.
+    await page.getByTitle("点了以后让它接着做「把导出跑过」。").waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 1);
     assert.doesNotMatch(await page.getByRole("region", { name: "这一轮停了" }).innerText(), /点了以后/);
+  });
+
+  await t.test("what stopped was a Task's run: the Task is what is taken up again, by its name once that is read", async t => {
+    const origin = { kind: "run", id: uuid(90), taskId: uuid(300), taskRevisionId: null, initiatingActorId: "owner" };
+    const chat = chatOf([{ ...words("q", "项目派发任务"), origin }, step(1)], [turn({ state: "failed", origin, failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+    const { page } = await open(t, dist, { chat, recovery: stopped(true) });
+    const button = page.getByRole("button", { name: "接着做", exact: true });
+    await button.and(page.getByTitle("点了以后让它接着做刚才停下的那件。")).waitFor({ timeout: 3_000 });
+    await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "登录页移动端修复" } }));
+    await button.and(page.getByTitle("点了以后让它接着做「登录页移动端修复」。")).waitFor({ timeout: 3_000 });
   });
 
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
@@ -394,7 +472,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const { page, sent } = await open(t, dist, { chat: held, resources: {
       "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { seatId: uuid(5) }, sessionId, state: "idle", sessionIds: [sessionId] }] }) } });
     // Nothing on this page sets it going, so none is asked for.
-    await page.getByText("排队中：它停着").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1：它停着").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).click();
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下")], [turn()])) });
     await page.getByText("已撤回").waitFor({ timeout: 3_000 });
@@ -423,11 +501,31 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.equal(await page.getByText("Internal Server Error").count(), 0);
   });
 
-  await t.test("a service that does not say whether it can be released: the chat says to upgrade it, not to press something", async t => {
+  await t.test("a service that does not say whether it can be released: the button takes no press and says to upgrade it", async t => {
     const { page } = await open(t, dist, { chat: failedChat(), recovery: { gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } } });
     const card = page.getByRole("region", { name: "这一轮停了" });
-    await card.getByText("服务版本旧，这里没法让它接着做，请先升级服务。").waitFor({ timeout: 3_000 });
+    const button = card.getByRole("button", { name: "接着做", exact: true });
+    await button.waitFor({ timeout: 3_000 });
+    assert.equal(await button.getAttribute("aria-disabled"), "true");
+    assert.equal(await button.getAttribute("title"), "服务版本旧，要先升级");
     assert.doesNotMatch(await page.locator("body").innerText(), /要你点|放行|会话/);
+  });
+
+  await t.test("the connection is back and the conversation not read again yet: what went on before the break is not said to go on, nor offered to be stopped", async t => {
+    const running = chatOf([words("q", "看一下"), { ...step(1), state: "running", durationMs: null }], [turn({ state: "running", completedAt: null })], { session: "working" });
+    const { page } = await open(t, dist, { chat: running });
+    const stop = page.getByRole("button", { name: "停下", exact: true });
+    await stop.waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "offline", since: at(1), heardAt: at(1), error: { code: "UNREACHABLE", message: "连不上服务。" } });
+    await stop.waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, "chat", { kind: "snapshot", snapshot: { ...read(running), freshness: "checking" } });
+    await push(page, "link", { state: "online", chat: true });
+    await page.waitForTimeout(150);
+    assert.equal(await stop.count(), 0);
+    assert.doesNotMatch(await page.getByRole("main").innerText(), /正在运行|运行中/);
+    // Read again, and it is still at it.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(running) });
+    await stop.waitFor({ timeout: 3_000 });
   });
 
   await t.test("offline, nothing is said to be going on, and Enter says why nothing was sent", async t => {
@@ -461,12 +559,57 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.ok(await top("看一下导出") < await top("step 2"), "above the Turn it began, where the record will have it");
     // The Turn is under way: nothing is said of these words any more, however long it takes.
     await pass(page, 2_500);
-    assert.equal(await page.getByText("排队中").count(), 0);
+    // What is read: the box holds a short name of the queueing way that shows only where it is narrow.
+    assert.equal(await page.getByText(/排第|排着/).locator("visible=true").count(), 0);
     assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
     // The service says why it waits: now it is queued.
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [{ ...going, queued: true, error: { code: "SESSION_BUSY", message: "x" } }] })) });
-    await page.getByText("排队中：对方正忙").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1：对方正忙").waitFor({ timeout: 3_000 });
+    await yellowSignOnly(page, "排第 1", going.content);
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("the words just sent come up out of the box once, and where less motion is asked for they are just there", async t => {
+    for (const reducedMotion of ["no-preference", "reduce"] as const) {
+      const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+      await page.emulateMedia({ reducedMotion });
+      // Every start of the motion, however short.
+      await page.evaluate(() => { (window as any).rose = 0; document.addEventListener("animationstart", event => { if (event.animationName === "composer-rise") (window as any).rose += 1; }, true); });
+      const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+      await box.fill("顺便看看登出");
+      await box.press("Enter");
+      const [{ operationId }] = await sent("chat.send");
+      const here = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId, messageId: uuid(88), content: "顺便看看登出", createdAt: at(30), state: "waiting", error: null }] });
+      await push(page, "chat", { kind: "snapshot", snapshot: read(here) });
+      await page.getByRole("main").getByText("顺便看看登出").waitFor({ timeout: 3_000 });
+      // Over, and nothing that cuts the bubble off is left behind.
+      await page.waitForFunction(() => !document.querySelector(".rise-clip, .rise-up"), undefined, { timeout: 3_000 });
+      assert.equal(await page.evaluate(() => (window as any).rose), 1, `${reducedMotion}: drawn rising once`);
+      // Read again, it stays where it is.
+      await push(page, "chat", { kind: "snapshot", snapshot: read(here) });
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => (window as any).rose), 1);
+    }
+  });
+
+  await t.test("the record taking the place of the words on their way while they still rise takes the motion up", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    // Slowed, so the record surely arrives half way; the time stands still, so the box's own account of it does not run out under it.
+    const animations = await page.context().newCDPSession(page);
+    await animations.send("Animation.enable");
+    await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
+    await page.clock.setFixedTime(new Date(at(30)));
+    await page.evaluate(() => { (window as any).rose = 0; document.addEventListener("animationstart", event => { if (event.animationName === "composer-rise") (window as any).rose += 1; }, true); });
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" });
+    await box.fill("顺便看看登出");
+    await box.press("Enter");
+    const [{ operationId }] = await sent("chat.send");
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId, messageId: uuid(88), content: "顺便看看登出", createdAt: at(30), state: "waiting", error: null }] })) });
+    await page.waitForFunction(() => (window as any).rose === 1, undefined, { timeout: 3_000 });
+    const recorded = chatOf([words("q", "看一下"), { ...words(`message:${uuid(88)}`, "顺便看看登出"), occurredAt: at(30) }], [turn()]);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(recorded) });
+    await page.waitForFunction(() => (window as any).rose === 2, undefined, { timeout: 3_000 });
+    await page.waitForFunction(() => !document.querySelector(".rise-clip, .rise-up"), undefined, { timeout: 10_000 });
   });
 
   await t.test("a withdrawal turned away at the door says what the service said, not that it may have been read", async t => {
@@ -487,10 +630,11 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const saved = { ...words("message:" + uuid(72), "等这一轮"), state: "pending", turnId: null, occurredAt: at(5) };
     const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下"), saved], [turn()]) });
     await page.getByText("正在发").waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText("排队中").count(), 0);
+    assert.equal(await page.getByText(/排第|排着/).count(), 0);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下"), step(1), saved], [turn({ state: "running", completedAt: null })], { session: "working" })) });
-    await page.getByText("排队中").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
+    await yellowSignOnly(page, "排第 1", "等这一轮");
   });
 
   await t.test("the team that could not be read is said as that, not in the service's words", async t => {
@@ -541,8 +685,9 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const chat = { ...failedChat(), outgoing: [going] };
     chat.segments[0]!.entries.push(saved);
     const { page } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } } });
-    await page.getByText("排队中：它停着").first().waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText("排队中：它停着").count(), 2);
+    // The one the record has was said first; the one on its way stands behind it.
+    await page.getByText("排第 2：它停着").waitFor({ timeout: 3_000 });
+    await page.getByText("排第 1：它停着").waitFor({ timeout: 3_000 });
     assert.doesNotMatch(await page.getByRole("main").innerText(), /要你点/);
   });
 
@@ -556,17 +701,19 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await page.getByRole("menuitem", { name: /另一个项目.*4 件等你/ }).waitFor({ timeout: 3_000 });
   });
 
-  await t.test("with what waits not read, the sidebar gives no number for it, and offline the chat says it cannot tell", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+  await t.test("with what waits not read, the sidebar gives no number for it; offline the head says so and the chat adds nothing", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])], clock: "2026-01-01T09:00:00Z" });
     const entries = page.getByRole("navigation", { name: "入口" });
     assert.match(await entries.innerText(), /今天\s*1/);
     await push(page, "resource:decisions", { ...decided([]), freshness: "failed" });
     await page.getByText("没读到它有没有在问你").waitFor({ timeout: 3_000 });
     await push(page, "resource:decisions", { ...decided([request(["页面顶部", "页头右侧"])]), freshness: "failed" });
     assert.doesNotMatch(await entries.innerText(), /[0-9]/);
-    await push(page, "link", { state: "offline", chat: false });
-    await page.getByText("离线，看不到它有没有新的事要你定").waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText("没读到它有没有在问你").count(), 0);
+    await push(page, "link", { state: "offline", chat: false, since: "2026-01-01T09:00:00Z", heardAt: at(58) });
+    await page.getByText("没读到它有没有在问你").waitFor({ state: "detached", timeout: 3_000 });
+    await pass(page, 10_500);
+    await page.locator("main header").getByRole("status").filter({ hasText: "离线" }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText(/看不到它有没有新的事|有没有在问你/).count(), 0);
   });
 
   await t.test("today: more than three answered today are folded, and do not push the work down", async t => {
@@ -662,7 +809,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
       assert.equal(await page.getByRole("button", { name: "撤回" }).count(), 0);
       await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 4_000 });
       assert.equal(await page.getByText("正在发").count(), 0);
-      await page.getByText("排队中").waitFor({ timeout: 1_000 });
+      await page.getByText("排第 1").waitFor({ timeout: 1_000 });
     }
   });
 
@@ -673,8 +820,8 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
       const day = stoppedDay(null);
       const { page } = await open(t, dist, { ...day, resources: { ...day.resources, [`resource:recovery:${sessionId}`]: recovery } });
       // In its chat: it is stopped, and nothing is offered on an old reading.
-      await page.getByText("开发甲停住了。现在发的话先排着。").waitFor({ timeout: 3_000 });
-      assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 0);
+      await page.getByRole("region", { name: "这一轮停了" }).getByRole("img", { name: "正在读" }).waitFor({ timeout: 3_000 });
+      assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
       await page.getByText("没读到原因").waitFor({ timeout: 3_000 });
@@ -791,15 +938,16 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     // Busy, so the choice between cutting in and waiting is offered.
     const chat = chatOf([told, answer], [turn()], { session: "working" });
     chat.segments[0] = { ...chat.segments[0]!, handover: { at: at(0), by: worker, reason: "换班" } as never };
-    const { page } = await open(t, dist, { chat });
+    const { page } = await open(t, dist, { chat, resources: { [`resource:interjectable:${sessionId}`]: read({ can: true }) } });
     await page.getByRole("region", { name: "一个智能体 发来" }).waitFor({ timeout: 5_000 });
     await page.getByRole("separator").getByText("一个智能体：换班").waitFor({ timeout: 5_000 });
     assert.equal((await page.locator("body").innerText()).includes("worker-"), false);
     assert.equal(await page.locator("ol").getAttribute("start"), "3");
     await page.getByRole("link", { name: "旧地址" }).click();
     await page.getByRole("alert").filter({ hasText: "打不开" }).waitFor({ timeout: 5_000 });
-    await page.getByRole("button", { name: /忙的时候/ }).click();
-    assert.equal((await page.getByRole("menu").innerText()).replace(/\s+/g, " ").trim(), "马上告诉它 排在后面");
+    const ways = page.getByRole("radiogroup", { name: "怎么发" });
+    await ways.getByRole("radio", { name: "插进这一轮", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await ways.getByRole("radio", { name: "这轮完了再说", exact: true }).isChecked(), false);
   });
 
   await t.test("a request without options is answered in words", async t => {
@@ -987,8 +1135,8 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
 
   await t.test("a stopped agent's page has one button to set it going, not two", async t => {
     const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
-    await page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });
-    assert.equal(await page.getByRole("button", { name: "让它接着做" }).count(), 1);
+    await page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 1);
   });
 });
 
@@ -1221,4 +1369,80 @@ test("an agent's page opens its right half: what it changed and what it serves",
     assert.equal(await page.getByRole("button", { name: "打开右边" }).count(), 0);
     assert.deepEqual(await sent("preview.go"), []);
   });
+});
+
+/** A white PNG with a dark band, made here. */
+function png(width: number, height: number): number[] {
+  const rows = Buffer.alloc((width * 3 + 1) * height, 235);
+  for (let y = 0; y < height; y += 1) { rows[y * (width * 3 + 1)] = 0; if (y > height / 2 && y < height / 2 + height / 8) rows.fill(30, y * (width * 3 + 1) + 1, (y + 1) * (width * 3 + 1)); }
+  const chunk = (type: string, data: Buffer) => { const body = Buffer.concat([Buffer.from(type), data]), head = Buffer.alloc(4), tail = Buffer.alloc(4); head.writeUInt32BE(data.length); tail.writeUInt32BE(crc32(body)); return Buffer.concat([head, body, tail]); };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  return [...Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))])];
+}
+
+test("the desktop chat: a picture it sent opens large, to be zoomed, gone through, copied and kept; a press beside it closes", { skip, timeout: 60_000 }, async t => {
+  const dist = await pages();
+  const picture = (name: string, n: number, width: number, height: number) => ({ mediaId: uuid(80 + n), kind: "image", state: "stored", name, width, height, byteSize: 2048, reason: null });
+  const said = { ...words("a", "两张：\n\n![窄屏](login-390.png) ![宽屏](login-1280.png)"), role: "assistant", author: { kind: "agent", id: "a", label: "开发甲" },
+    media: [picture("login-390.png", 1, 390, 1600), picture("login-1280.png", 2, 1280, 720)] };
+  const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "发图"), said], [turn()]), media: { [uuid(81)]: png(390, 1600), [uuid(82)]: png(1280, 720) } });
+  const main = page.getByRole("main"), thumb = main.getByRole("button", { name: "放大 窄屏" });
+  await thumb.click();
+  const over = page.getByRole("dialog", { name: "窄屏" });
+  await over.locator("[data-picture-stage] img").waitFor({ timeout: 5_000 });
+  await over.getByText("390 × 1600").waitFor();
+  await over.getByText("2 KB").waitFor();
+  assert.doesNotMatch(await over.innerText(), /\.png/, "called what the author wrote, not by its file name");
+  const percent = async () => Number.parseInt(await over.getByLabel("现在的大小").innerText(), 10);
+  const fit = await percent();
+  assert.ok(fit < 100);
+  await over.getByRole("button", { name: "放大" }).click();
+  assert.ok(await percent() > fit);
+  // Dragged off the picture and let go on the dark beside it: not a press that closes. Nor is one begun on the line of tools.
+  const image = await over.locator("[data-picture-stage] img").boundingBox(), stage = await over.locator("[data-picture-stage]").boundingBox();
+  await page.mouse.move(image!.x + image!.width / 2, Math.max(image!.y, stage!.y) + 40); await page.mouse.down();
+  await page.mouse.move(30, 400, { steps: 8 }); await page.mouse.up();
+  const named = await over.getByText("390 × 1600").boundingBox();
+  await page.mouse.move(named!.x + 2, named!.y + named!.height / 2); await page.mouse.down();
+  await page.mouse.move(30, 400, { steps: 4 }); await page.mouse.up();
+  assert.equal(await over.count(), 1);
+  // Tab goes round inside; the arrows go through the pictures; each opens fitted.
+  for (let n = 0; n < 12; n += 1) { await page.keyboard.press("Tab"); assert.ok(await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"))); }
+  await page.keyboard.press("ArrowRight");
+  const next = page.getByRole("dialog", { name: "宽屏" });
+  await next.getByText("1280 × 720").waitFor();
+  await next.getByText("2 / 2").waitFor();
+  await next.locator("[data-picture-stage] img").waitFor();
+  await next.getByRole("button", { name: "复制" }).click();
+  await next.getByRole("status").filter({ hasText: "已复制" }).waitFor();
+  const [copied] = await sent("picture.copy");
+  assert.ok(Object.keys(copied.png).length > 100);
+  await next.getByRole("button", { name: "存一份" }).click();
+  await next.getByText("存到下载了").waitFor();
+  const [kept] = await sent("picture.save");
+  assert.deepEqual([kept.name, Object.keys(kept.bytes).length], ["login-1280.png", png(1280, 720).length]);
+  await next.getByRole("button", { name: "在访达里看" }).click();
+  assert.equal((await sent("picture.reveal")).length, 1);
+  await page.keyboard.press("ArrowLeft");
+  await over.waitFor();
+  // Esc closes and focus goes back to the picture it was opened from.
+  await page.keyboard.press("Escape");
+  await over.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "放大 窄屏");
+  // The box takes the focus back a moment after a press. Where Esc gets in first, as on a busy machine, the picture keeps it.
+  await thumb.click();
+  await over.locator("[data-picture-stage] img").waitFor();
+  assert.equal(await over.getByRole("button", { name: "放大" }).evaluate(async (button: HTMLElement) => {
+    button.focus();
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await new Promise(done => setTimeout(done));
+    return document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName;
+  }), "放大 窄屏");
+  // A press beside the picture closes too.
+  await thumb.click();
+  await over.locator("[data-picture-stage] img").waitFor();
+  await page.mouse.click(30, 400);
+  await over.waitFor({ state: "detached" });
 });

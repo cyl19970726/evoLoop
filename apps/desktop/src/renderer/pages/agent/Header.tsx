@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { Check, ChevronDown, CircleHelp, X } from "lucide-react";
-import { useResource } from "../../data/hooks";
+import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { readTime } from "../../../shared/day";
 import { PageHead } from "../../shell/PageHead";
 import { useFloating } from "../scene/cover";
 import { maybeStuck, sessionStates, waitingForYou } from "../../shell/state";
@@ -16,24 +17,56 @@ function useNow(every: number): number {
   return now;
 }
 
+/** A break shorter than this is mended before anybody need hear of it (shell/LinkLine.tsx). */
+const blipMs = 10_000;
+
+/** Null while the service is reached, or has been gone only a moment. Else when it was last heard, as the head says it. */
+function useGone(): { heard: string } | null {
+  const link = useLink(), zone = useZone(), since = link.state === "offline" ? Date.parse(link.since) : null;
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (since === null) return;
+    const left = since + blipMs - Date.now();
+    if (left <= 0) return;
+    const timer = setTimeout(() => redraw(count => count + 1), left);
+    return () => clearTimeout(timer);
+  }, [since]);
+  return link.state === "offline" && Date.now() - since! >= blipMs ? { heard: link.heardAt && zone ? readTime(link.heardAt, zone) : "" } : null;
+}
+
+/** The service is gone: since when what is on screen stands. What it had got to still opens from here; "再试" comes to the pointer and the keyboard. */
+function Gone({ heard, steps }: { heard: string; steps: Row[] }) {
+  const { id: spaceId } = useSpace();
+  return (
+    <div className="group flex min-w-0 items-center gap-2">
+      <Status dot="bg-idle" words={heard ? `离线 ${heard}` : "离线"} steps={steps} />
+      <button type="button" onClick={() => void ask("link.retry", { spaceId })}
+        className="window-still flex-none rounded-sm px-1 text-foreground opacity-0 transition-opacity duration-150 hover:underline focus-visible:opacity-100 group-hover:opacity-100">再试</button>
+    </div>
+  );
+}
+
 interface Stretch { turn: WorkspaceTurn | null; entries: WorkspaceEntry[] }
 const stretchOf = (entries: readonly WorkspaceEntry[], turns: readonly WorkspaceTurn[]): Stretch => {
   const id = entries.findLast(entry => entry.turnId)?.turnId;
   return { turn: turns.find(turn => turn.id === id) ?? null, entries: id ? entries.filter(entry => entry.turnId === id) : [] };
 };
 
-export function Header({ name, state, offline, stuck, asks, asked, stopped, entries, turns, actions }: { /** What can be done on the page, at the right of its head. */ actions?: ReactNode; name: string; state: ProjectSessionState | null; offline: boolean; /** It compacts in circles. */ stuck: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
+export function Header({ name, state, offline, resuming = false, stuck, asks, asked, stopped, entries, turns, actions }: { /** What can be done on the page, at the right of its head. */ actions?: ReactNode; name: string; state: ProjectSessionState | null; offline: boolean; /** A stop it comes back from by itself. */ resuming?: boolean; /** It compacts in circles. */ stuck: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
   const { turn, entries: own } = stretchOf(entries, turns);
+  const gone = useGone();
   const running = !offline && !stopped && state === "working" && turn?.state === "running";
   const taskId = turn?.origin?.taskId;
   const rows = own.filter((entry): entry is Step | Extract<WorkspaceEntry, { kind: "message" }> => entry.kind === "tool" || entry.kind === "message" && entry.role === "assistant" && entry.body !== "");
   return (
     <PageHead title={name} actions={actions}>
       {/* What it is doing comes first; only when it is doing nothing is the head about what it waits for. */}
-      {stuck && !stopped ? <Status dot={maybeStuck.dot} words={maybeStuck.word} tone="text-warning" steps={rows} />
+      {gone ? <Gone heard={gone.heard} steps={rows} />
+        : resuming ? <Status dot="bg-idle" words="正在接上" steps={rows} />
+        : stuck && !stopped ? <Status dot={maybeStuck.dot} words={maybeStuck.word} tone="text-warning" steps={rows} />
         : running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
-        : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停下了：${stoppedWords(turn).title}`} steps={rows} />
+        : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停住了：${stoppedWords(turn).title}`} steps={rows} />
         : asks ? <Status dot={waitingForYou.dot} words={asked ? `等你定“${asked}”` : "等你选一个"} steps={rows} />
         : offline && (state === "working" || state === "starting") ? <Status dot="bg-idle" words="离线" steps={rows} />
         : state ? <Status dot={sessionStates[state].dot} words={sessionStates[state].word} steps={rows} /> : null}

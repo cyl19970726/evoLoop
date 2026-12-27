@@ -5,14 +5,15 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, Frame } from "lucide-react";
-import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
+import { pullRequestNumberOf, type PullRequestStatus } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ask, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { Markdown, PlaceImage } from "../agent/Markdown";
+import { Reading } from "../../shell/Reading";
 import { Drawing } from "./Drawing";
 import { DocumentImages } from "./Pictures";
-import { headingOf, referenceOf, type Piece } from "./pieces";
-import { button, CopyButton, PieceIcon, PiecesHanded, shutWords } from "./PieceList";
+import { headingOf, readOf, referenceOf, type Piece } from "./pieces";
+import { button, CopyButton, PieceIcon, PiecesHanded, shutWords, states } from "./PieceList";
 
 type Delivery = NonNullable<TaskDetail["deliveries"]>[number];
 
@@ -21,14 +22,15 @@ function Outside({ url, called }: { url: string; called: string }) {
   return <>
     <button type="button" className={button} onClick={() => void ask("external.open", { url }).then(reply => setShut(!reply.ok))}>
       <ExternalLink size={14} aria-hidden="true" />{called}</button>
-    {shut && <><span role="alert" className="text-warning">{shutWords}</span><CopyButton text={url} /></>}
+    {shut && <><span role="alert">{shutWords}</span><CopyButton text={url} /></>}
   </>;
 }
 
-function Named({ name, how, children }: { name?: string | undefined; how?: string; children?: ReactNode }) {
+function Named({ name, line, how, children }: { name?: ReactNode; /** What it is, in its own words. */ line?: string | undefined; how?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card px-3.5 py-3">
       {name && <b className="select-text font-semibold [overflow-wrap:anywhere]">{name}</b>}
+      {line && <p className="select-text [overflow-wrap:anywhere]">{line}</p>}
       {how && <p className="text-text-secondary">{how}</p>}
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </div>
@@ -68,24 +70,34 @@ function DocumentWords({ documentId, revisionId, under, given, onLook }: { docum
   const title = useResource("document", documentId).data?.document.title ?? "交来的文档";
   const mine = useWords(given === undefined ? documentId : null, given === undefined ? revisionId : null), read = given === undefined ? mine : given;
   const own = under === undefined ? title : undefined;
-  if (!read) return <Named name={own} how="正在读" />;
-  if (read.problem) return <Named name={own} how={read.problem}>{online && <button type="button" className={button} onClick={read.retry}>再试</button>}</Named>;
+  if (!read) return <Named name={own}><Reading /></Named>;
+  // Why it was not read is on the words, for who rests on them.
+  if (read.problem) return <Named name={own} how={<span title={read.problem}>没读到</span>}>{online && <button type="button" className={button} onClick={read.retry}>重读</button>}</Named>;
   if (read.html) return <Named name={title === under ? undefined : title}><button type="button" className={button} onClick={onLook}><Frame size={14} aria-hidden="true" />看画稿</button></Named>;
   return (
     <article aria-label={under ?? title} className={`flex flex-col gap-3 ${under === undefined ? "" : "rounded-lg border border-border bg-card px-3.5 py-3"}`}>
-      {own && <h3 className="select-text text-heading">{own}</h3>}
+      {own && <h3 className="select-text text-body font-semibold">{own}</h3>}
       <div className="text-body"><DocumentImages documentId={documentId} revisionId={revisionId} words={read.words}><Markdown source={read.words} /></DocumentImages></div>
-      {!read.whole && <p role="status" className="text-text-secondary">后面还有。整份在网页工作台的“文档”里看。</p>}
+      {!read.whole && <p role="status">后面还有。整份在网页工作台的“文档”里看。</p>}
     </article>
   );
 }
 
 type Pull = { number: number; url: string | null };
 
-function PullRequest({ pull, called = `PR ${pull.number}` }: { pull: Pull; called?: string }) {
-  return <Named name={called} how={pull.url ? undefined : "它的地址没有读到，到代码仓库里按号找。"}>
+function PullRequest({ pull, stands, line, called = `PR ${pull.number}` }: { pull: Pull; /** How it stands, where that was read. */ stands: keyof typeof states | null | undefined;
+  /** Its title, where the name does not already say it. */ line?: string | null | undefined; called?: string }) {
+  const state = stands && states[stands];
+  return <Named name={state ? <>{called}<span className={`ml-2 text-label ${state[1]}`}>{state[0]}</span></> : called}
+    {...line && { line }} {...!pull.url && { how: "没读到地址" }}>
     {pull.url && <><Outside url={pull.url} called={`打开 PR ${pull.number}`} /><CopyButton text={pull.url} /></>}
   </Named>;
+}
+
+/** The same, with its title and how it stands as last read. */
+function Read({ pull, pulls }: { pull: Pull; pulls: readonly PullRequestStatus[] }) {
+  const read = readOf(pulls, pull);
+  return <PullRequest pull={pull} stands={read?.state} line={read?.title} />;
 }
 
 function Thing({ delivery, pull, under, given, onLook }: { delivery: Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">; pull: Pull | null; under?: string; given?: Read | null | undefined; onLook?: () => void }) {
@@ -94,8 +106,8 @@ function Thing({ delivery, pull, under, given, onLook }: { delivery: Pick<Delive
   // The pull request is below, with its own button: the same address is not offered twice.
   if (pull && number === pull.number) return null;
   if (ref?.kind === "web") return <Named name={ref.artifactRef} {...under !== undefined && { how: `版本 ${delivery.artifactRevision}` }}><Outside url={ref.artifactRef} called="在浏览器打开" /><CopyButton text={ref.artifactRef} /></Named>;
-  if (ref?.kind === "project") return <Named name={ref.artifactRef} how="这一项在网页工作台里看：打开这件任务，从交付点进去。"><CopyButton text={ref.artifactRef} /></Named>;
-  return <Named name={delivery.artifactRef} how={`在代码仓库里找它，版本 ${delivery.artifactRevision}。`}><CopyButton text={delivery.artifactRef} /></Named>;
+  if (ref?.kind === "project") return <Named name={ref.artifactRef} how="在网页工作台看"><CopyButton text={ref.artifactRef} /></Named>;
+  return <Named name={delivery.artifactRef} how={`版本 ${delivery.artifactRevision}`}><CopyButton text={delivery.artifactRef} /></Named>;
 }
 
 /** A piece of several, under its own name. */
@@ -103,7 +115,7 @@ function One({ piece, given, onLook }: { piece: Piece; given: Read | null | unde
   const heading = headingOf(piece);
   return (
     <section aria-label={heading} data-piece={piece.key} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-2 rounded-lg outline-none focus-visible:shadow-[var(--focus-ring)]">
-      {piece.pull ? <PullRequest pull={piece.pull} called={heading} /> : <>
+      {piece.pull ? <PullRequest pull={piece.pull} stands={piece.pull.state} called={heading} /> : <>
         <h4 className="flex items-center gap-2 font-semibold"><PieceIcon kind={piece.kind} /><span className="min-w-0 select-text [overflow-wrap:anywhere]">{heading}</span></h4>
         <Thing delivery={piece.held} pull={null} under={piece.name ?? piece.label} given={given} onLook={onLook} />
       </>}
@@ -135,8 +147,8 @@ function useArrive(to: { key: string; times: number } | null, drawn: boolean) {
 
 const documentOf = (held: Pick<Delivery, "artifactRef" | "artifactRevision" | "projectId">) => { const ref = referenceOf(held); return ref?.kind === "document" ? ref : null; };
 
-export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, onShow }: { delivery: Delivery; /** The pull request the delivery names; no address when it was not read. */ pull: Pull | null;
-  /** The Task's linked pull requests, when the delivery names none. */ linked: readonly Pull[]; who: string; when: string;
+export function Handed({ delivery, pull, linked, read: pullsRead, who, when, pieces, to, listed, onShow }: { delivery: Delivery; /** The pull request the delivery names; no address when it was not read. */ pull: Pull | null;
+  /** The Task's linked pull requests, when the delivery names none. */ linked: readonly Pull[]; /** How each stands, as last read. */ read: readonly PullRequestStatus[]; who: string; when: string;
   /** Of a hand-in of several, each of them; and the one the person asked to see. */ pieces: readonly Piece[] | null; to: { key: string; times: number } | null;
   /** Whether the list of them stands beside this side; and to see one of them here. */ listed: boolean; onShow: (key: string) => void }) {
   const { id: spaceId } = useSpace();
@@ -153,14 +165,13 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
   const arrive = useArrive(to, !!drawing);
 
   const pulls = linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
-    <h3 className="font-semibold">这件任务关联的 PR</h3>
-    <p className="text-text-secondary">这次交付没写明是哪个 PR。</p>
-    {linked.map(item => <PullRequest key={item.number} pull={item} />)}
+    <h3 className="text-body font-semibold">这件任务关联的 PR</h3>
+    {linked.map(item => <Read key={item.number} pull={item} pulls={pullsRead} />)}
   </section>;
   // One not among the pieces, as one whose address was not read: said here as in the list.
-  const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <PullRequest pull={pull} /> : null;
+  const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <Read pull={pull} pulls={pullsRead} /> : null;
   const said = delivery.technicalEvidence && <section className="flex flex-col gap-1.5 border-t border-border pt-3.5">
-    <h3 className="font-semibold">交的人说</h3>
+    <h3 className="text-body font-semibold">交的人说</h3>
     {/* No attachments of its own, and the Task's are not the hand-in's: a picture it names is only named. */}
     <div className="text-text-secondary"><PlaceImage.Provider value={null}><Markdown source={delivery.technicalEvidence} /></PlaceImage.Provider></div>
   </section>;
@@ -186,7 +197,7 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
         <p className="text-label text-muted-foreground">{who} · {when}</p>
         {pieces ? (
           <div ref={arrive} className="flex flex-col gap-4">
-            <h3 className="font-semibold">这次交了 {pieces.length} 样</h3>
+            <h3 className="text-body font-semibold">这次交了 {pieces.length} 样</h3>
             {pieces.map(piece => <One key={`${piece.key} ${piece.held.artifactRef}`} piece={piece} given={piece.key === first?.key && ref ? read : undefined} onLook={() => onShow(piece.key)} />)}
             {unlisted}
           </div>
