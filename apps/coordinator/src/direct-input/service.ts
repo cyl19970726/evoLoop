@@ -67,6 +67,8 @@ export interface DirectInputServiceDeps {
   senderClass?(principal:Principal,projectId:string,sessionId?:string):Promise<SenderClass>;
   /** Records the requested effort beside the one the Thread reported for the started Turn. Best effort. */
   observeEffort?(projectId:string,sessionId:string,inputId:string,turn:RuntimeTurn,requested:string|null):Promise<void>;
+  /** What the team answered the owner, put before their next words in an own Session; empty everywhere else. */
+  answers?(projectId:string,sessionId:string,actorId:string,inputId:string):Promise<string>;
   /** Attachment handling; without it an input that carries attachment IDs is refused. */
   attachments?:DirectInputAttachments;
 }
@@ -212,7 +214,8 @@ export class DirectInputService {
       return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
         "This runtime cannot start an idle Turn directly"));
     try{
-      let input = record.context ? `Fixed Task context: ${record.context.taskId}@${record.context.taskRevisionId}\n${record.content}` : record.content;
+      let input = await this.deps.answers?.(projectId,record.sessionId,record.actorId,record.inputId)??"";
+      input += record.context ? `Fixed Task context: ${record.context.taskId}@${record.context.taskRevisionId}\n${record.content}` : record.content;
       if(record.mode==="start"){
         // Name the sender before making the final authorization check.
         const sender=await this.deps.senderClass?.(principal,projectId,record.sessionId)??{kind:"unknown" as const,actorId:principal.actorId};

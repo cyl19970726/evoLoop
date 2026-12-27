@@ -74,6 +74,8 @@ export interface OwnSessionServiceDeps {
   work?: Pick<PullRequestWork, "look" | "view">;
   /** What a pull request says, asked in place of its state alone for such a project; `gh` unless a test gives one. */
   pullRequestDetails?(repository: string, pullRequest: OwnSessionPullRequest, signal: AbortSignal): Promise<repo.PullRequestDetails>;
+  /** Looks whether an answer has come to something asked of the team (./questions.ts). */
+  answers?(): Promise<void>;
   /** The clock the pull requests are followed by; `Date.now` unless a test gives one. */
   pullRequestClock?(): number;
 }
@@ -242,7 +244,7 @@ export class OwnSessionService {
     const problem = waits ?? (changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
-    const work = record.pullRequest && await this.tried(record.projectId) ? await this.deps.work!.view(record) : null;
+    const work = await this.work(record);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
@@ -251,6 +253,10 @@ export class OwnSessionService {
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
       createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
+  }
+  /** The Task its pull request was registered as, for a project that has them tried. */
+  async work(record: OwnSessionRecord): Promise<OwnSession["work"] | null> {
+    return record.pullRequest && await this.tried(record.projectId) ? await this.deps.work!.view(record) : null;
   }
   /** The project's entry when it names who tries its pull requests. */
   private async tried(projectId: string): Promise<OwnSessionsProject | null> {
@@ -265,7 +271,7 @@ export class OwnSessionService {
     return views.sort((a, b) => b.lastAt.localeCompare(a.lastAt));
   }
   /** Somebody else's session answers as one that does not exist; only its owner is told why it cannot be had. */
-  private async own(principal: Principal, projectId: string, id: string): Promise<OwnSessionRecord> {
+  async own(principal: Principal, projectId: string, id: string): Promise<OwnSessionRecord> {
     const record = await this.record(projectId, id);
     if (record.owner !== principal.actorId) fail("NOT_FOUND", "找不到这个会话。");
     await this.allowed(principal, projectId);
@@ -678,6 +684,7 @@ export class OwnSessionService {
     if (this.stopped || !this.deps.canWrite()) return;
     // Not waited for: a `gh` that hangs for one repository holds up nothing else.
     void this.followPullRequests();
+    await this.deps.answers?.().catch(error => { console.error(`What was asked of the team could not be looked at: ${said(error)}`); });
     try {
       const records = await this.deps.records();
       for (const record of records) if (record.state === "preparing" || record.state === "open" || record.state === "ending" || record.pullRequestMessageId)

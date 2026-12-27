@@ -1,7 +1,10 @@
 /** What 目标与任务 is drawn from (`GET …/goal-map`, docs/architecture/goal-map.md): the types are the service's; the names and the counting are the client's. */
-import type { GoalMap, GoalMapGoal, TaskPlace } from "@evoloop/contracts/goal-map";
+import type { GoalMap as Served, GoalMapGoal, GoalMapTask as ServedTask, TaskPlace } from "@evoloop/contracts/goal-map";
 
-export type { GoalMap, GoalMapGoal, GoalMapStage, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
+export type { GoalMapGoal, GoalMapStage, TaskPlace } from "@evoloop/contracts/goal-map";
+/** `stopped`: of what nobody is making (`again`), what is said of the one who stands still in it. Put there by `withStands` (steps.ts), which names the lead in `waitingOn` too. */
+export type GoalMapTask = ServedTask & { stopped?: string };
+export type GoalMap = Omit<Served, "tasks"> & { tasks: GoalMapTask[] };
 
 /** The places a Task is still on its way in, in the order they are listed; then those where the work is over. */
 export const openPlaces = ["waiting_you", "waiting_other", "rework", "doing", "not_started"] as const satisfies readonly TaskPlace[];

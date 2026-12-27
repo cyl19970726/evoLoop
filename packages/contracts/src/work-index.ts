@@ -94,6 +94,8 @@ export interface LeaderWorkAssignment {
 export interface LeaderWorkRunFact {
   runId: string;
   state: "requested" | "dispatching" | "running" | "unknown" | "completed" | "failed" | "interrupted";
+  /** The Session that ran it: the Task may have been given to another since. Absent from a service of before. */
+  sessionId?: string;
   /** The Run was stopped on request (runtime.run.stop); its failed/interrupted end is not work to redo. */
   stopped?: { at: string; reason: string | null };
 }
@@ -184,6 +186,18 @@ export interface LeaderWorkTask {
   waitingTask?: { taskId: string; state: string } | null;
   /** For `rework` that comes from the declared consumer's latest answer for the current Delivery: that answer (`notUsed` or `failed`); null in every other case (defect a29100df). */
   consumerAnswer?: "notUsed" | "failed" | null;
+  /**
+   * Somebody sent its newest Delivery back, of whichever revision: by a `bad` use, in trying it, or by a step its Flow requires. Every Run begins a new
+   * revision, so this stays true while it is made again, and ends with the next Delivery. `phase` `rework` is wider: a Run that broke off, a failed check.
+   * False unless the Task is `in_progress`; null: the database is from before migration 200; absent: the service is older. Ask `wasSentBack` (came-to-nothing.ts).
+   */
+  sentBack?: boolean | null;
+  /**
+   * A Session of a person's own had it, and it is for the lead now: `merged`, its pull request was merged with nothing handed in that can be closed;
+   * `stuck`, the Session cannot go on. `at`: since when; null: not known. Merged is a fact and stays, whatever is written on the Task afterwards; stuck is
+   * what the service last wrote on this revision. Null: neither, or somebody else has it since; absent: the service is older.
+   */
+  ownSessionLeft?: { why: "merged" | "stuck"; at: string | null } | null;
   /** The Task's declared acceptance convention (DEC-042); null when it declared nothing. `readiness` is null until a delivery exists. */
   acceptanceConvention?: {
     acceptanceTarget: "human" | "leader" | "business_session" | "named_agent" | null;

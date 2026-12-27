@@ -4,9 +4,10 @@ import type { ConsumerObservation, Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { NumbersTooSlow, type JudgedStep, type NumbersReads, type NumbersWindow, type PgNumbers } from "@evoloop/adapter-postgres/numbers";
 import type { StoppedBy } from "./access.js";
+import { firstReplies, SLOW_MINUTES, stretchesOf, type OwnPeople, type Waits } from "./first-reply.js";
 import { stalledWork } from "./work.js";
 
-export const MEASURES = ["platform-rejections", "deliveries-sent-back", "work-stalled", "bad-use", "pull-requests"] as const;
+export const MEASURES = ["platform-rejections", "deliveries-sent-back", "work-stalled", "bad-use", "group-first-reply", "pull-requests"] as const;
 export type Measure = typeof MEASURES[number];
 export interface NumbersQuery { measure: Measure; code?: string | undefined; installed: string; checked: string }
 
@@ -19,6 +20,8 @@ export interface NumberItem {
   reasons?: string[];
   /** Why it stood still, or did not start; `causes` beside the list says each in words. */
   causes?: string[]; stillStalled?: boolean;
+  /** Minutes until the first word, null when none came; `atLeast`: it may have been more, nobody wrote down just when; `busy`: the assistant was in a Turn when they wrote; `ours`: one of our own people did. */
+  waited?: number | null; atLeast?: true; busy?: boolean; ours?: true;
 }
 /** What is listed of the things counted. */
 interface Listed {
@@ -40,8 +43,11 @@ export interface NumberSide extends NumbersWindow, Listed {
   causes?: Causes;
   /** Out of the same `of`, the work that failed to start. A number of its own: a Task can be in both, so it is not to be added to `hit`. */
   unstarted?: Listed & { hit: number; causes: Causes };
+  /** The first word in a group: of the `of`, how many had none, how many may have been slow and are not in `hit`, and in how many minutes half of them had one (null: fewer than half did); the same for when the assistant was in a Turn, when not, and for what our own people began. */
+  replies?: Replies;
   words: string;
 }
+interface Replies { unanswered: number; unsure: number; half: number | null; busy: Waits; idle: Waits; ours: Waits }
 export interface NumbersAnswer {
   measure: Measure; code?: string; counts: string;
   state: "answered" | "tooSlow" | "notInDatabase";
@@ -54,6 +60,8 @@ export interface NumbersDeps {
   mayOpenTask(principal: Principal, projectId: string, taskId: string): Promise<boolean>;
   mayOpenSession(principal: Principal, projectId: string, sessionId: string): Promise<boolean>;
   whoStopped(projectId: string, actorId: string): Promise<StoppedBy>;
+  /** Our own people in the groups; null: the configuration that says so cannot be read. */
+  ownPeople(projectId: string): Promise<OwnPeople | null>;
   now(): string;
 }
 
@@ -71,6 +79,7 @@ const COUNTS: Record<Measure, string> = {
   "deliveries-sent-back": "交的几份里，有几份被打回。一份被几个人各判一次只算一份。按交付的时间分。",
   "work-stalled": "派给会话的几件活里，有几件在手上时停下来满 10 分钟，有几件开工失败、10 分钟里没开起来。一轮没跑起来的也算派出去，人按停的不算停住。按派出去的时间分。",
   "bad-use": "真用过记了几次，有几次记了不好。按那一次真用的时间分。",
+  "group-first-reply": `对方开口以后，群助手多久说第一句：该回的几段里，有几段超过 ${SLOW_MINUTES} 分钟或者没回。一段从群助手上次说话以后对方的第一句算起。按那一句的时间分。`,
   "pull-requests": "从开到合、合到装上、改几回、红几版。",
 };
 
@@ -84,9 +93,9 @@ export function windowsOf({ installed, checked }: Pick<NumbersQuery, "installed"
 }
 
 /** What one side counted, before anybody asks who may see which. */
-interface Counted { of: number; hits: NumberItem[]; causes?: Causes; unstarted?: { hits: NumberItem[]; causes: Causes }; state?: "unjudged" | "unread"; said: string; beside: Array<[number, string]> }
+interface Counted { of: number; hits: NumberItem[]; causes?: Causes; unstarted?: { hits: NumberItem[]; causes: Causes }; replies?: Replies; state?: "unjudged" | "unread"; said: string; beside: Array<[number, string]> }
 
-async function count(reads: NumbersReads, query: NumbersQuery, windows: { before: NumbersWindow; after: NumbersWindow }, now: string, who: (actorId: string) => Promise<StoppedBy>): Promise<{ since: string | null; before: Counted; after: Counted }> {
+async function count(reads: NumbersReads, query: NumbersQuery, windows: { before: NumbersWindow; after: NumbersWindow }, now: string, { who, ours }: { who(actorId: string): Promise<StoppedBy>; ours: OwnPeople | null }): Promise<{ since: string | null; before: Counted; after: Counted }> {
   const both = async (one: (window: NumbersWindow) => Promise<Counted>) => ({ before: await one(windows.before), after: await one(windows.after) });
   if (query.measure === "platform-rejections") return { since: await reads.platformSince(), ...await both(async window => {
     const { of, hits, unreadable, unseen } = await reads.platformTurns(window, query.code!);
@@ -124,6 +133,19 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
     };
     return { since: await reads.stallsSince(), before: one(windows.before), after: one(windows.after) };
   }
+  if (query.measure === "group-first-reply") {
+    // From a day before: a stretch may have begun earlier.
+    const talk = await reads.groupTalk({ from: new Date(Date.parse(windows.before.from) - DAY).toISOString(), to: now }), all = await stretchesOf(talk, ours ?? new Map());
+    const part = ({ of, hit }: Waits) => of ? `${of} 段慢了 ${hit} 段` : "没有";
+    return { since: await reads.talkSince(), ...await both(async window => {
+      const { of, unanswered, unsure, half, busy, idle, ours: own, slow, quiet, early, undated, earlier, silent, wordless } = firstReplies(talk, all, window, now), { unreadable, unseen } = await reads.groupTurnsMissed(window);
+      const unheard = wordless.size ? (await reads.groupsNeverPastGate(window)).filter(id => wordless.has(id)).length : 0;
+      return { of, replies: { unanswered, unsure, half: tenth(half), busy: { ...busy, half: tenth(busy.half) }, idle: { ...idle, half: tenth(idle.half) }, ours: { ...own, half: tenth(own.half) } }, ...(!of && unreadable + unseen ? { state: "unread" as const } : {}),
+        hits: slow.map(({ at, sessionId, turnId, waited, busy, ours }) => ({ at, sessionId, ...(turnId ? { turnId } : {}), waited: tenth(waited && waited[0]), ...(waited && waited[0] < waited[1] ? { atLeast: true as const } : {}), busy, ...(ours ? { ours } : {}) })),
+        said: `该回 ${of} 段，慢了 ${slow.length} 段，其中 ${unanswered} 段没回；${half === null ? "回了的不到一半" : `一半在 ${tenth(half)} 分钟以内`}；来话时正忙的，${part(busy)}，闲着的，${part(idle)}` + (own.of ? `；其中 ${own.of} 段是我方的人起的，慢了 ${own.hit} 段` : "") + (unsure ? `；${unsure} 段说不准慢没慢，没存下准的发出时间，没算进慢的` : ""),
+        beside: [[early, "段刚问，还不到 10 分钟"], [quiet, "段没回，也不像在问，没算"], [undated, "句来话没带时间，没算"], [earlier, "句来话是群助手接手以前说的，没算"], [silent, "个群这段里没存下来话"], [unheard, "个群这段里一句发话都没记到，先核发送命令认不认得"], [unreadable, "轮读不出来"], [unseen, "轮没看过"]] };
+    }) };
+  }
   return { since: await reads.usesSince(), ...await both(async window => {
     const { uses, waiting } = await reads.uses(window), bad = uses.filter(use => use.result === "bad");
     return { of: uses.length, ...(!uses.length && waiting ? { state: "unjudged" as const } : {}), hits: bad.map(({ at, taskId, title, deliveryId }) => ({ at, taskId, title, deliveryId })),
@@ -133,6 +155,7 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
 const judgedOf = (said: Pick<JudgedStep, "result" | "reviewVerdict" | "conditionReview">): Parameters<typeof sendsBack>[0] =>
   ({ result: said.result, ...(said.reviewVerdict ? { reviewVerdict: said.reviewVerdict } : {}), ...(said.conditionReview ? { conditionReview: said.conditionReview as ConditionReview } : {}) });
 
+const tenth = (minutes: number | null) => minutes === null ? null : Math.round(minutes * 10) / 10;
 const NOT_COUNTED = { notMet: "还没碰上，这段里一回也没有，没法比", unjudged: "没人看过", unread: "读不到" } as const;
 
 export async function numbers(deps: NumbersDeps, principal: Principal, projectId: string, query: NumbersQuery): Promise<NumbersAnswer> {
@@ -141,8 +164,9 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
   if ((measure === "platform-rejections") !== (query.code !== undefined))
     throw new DomainError("INVALID_INPUT", measure === "platform-rejections" ? "数平台退回要写是哪个码（code）。" : "只有数平台退回才写码（code）。");
   const now = deps.now(), windows = windowsOf(query, now);
+  const ours = measure === "group-first-reply" ? await deps.ownPeople(projectId) : null;
   let counted: Awaited<ReturnType<typeof count>>;
-  try { counted = await deps.store(projectId).at(reads => count(reads, query, windows, now, actorId => deps.whoStopped(projectId, actorId))); }
+  try { counted = await deps.store(projectId).at(reads => count(reads, query, windows, now, { who: actorId => deps.whoStopped(projectId, actorId), ours })); }
   catch (error) { if (error instanceof NumbersTooSlow) return { ...head, state: "tooSlow", before: null, after: null, words: ["太慢，没数完。"] }; throw error; }
 
   const tasks = new Map<string, Promise<boolean>>(), sessions = new Map<string, Promise<boolean>>();
@@ -160,7 +184,7 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
     }
     return { items, hidden: shown.length - items.length, more: hits.length - shown.length };
   };
-  const side = async (window: NumbersWindow, { of, hits, causes, unstarted, said, beside, state: found }: Counted): Promise<NumberSide> => {
+  const side = async (window: NumbersWindow, { of, hits, causes, unstarted, replies, said, beside, state: found }: Counted): Promise<NumberSide> => {
     // Before it was written down, none is no answer.
     const state = recorded && (since === null || window.to <= since) ? "unread" : found ?? (of ? "counted" : "notMet");
     const counted = state === "counted", list = await listed(counted ? hits : []), other = counted && unstarted ? await listed(unstarted.hits) : null;
@@ -168,7 +192,7 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
     if (list.hidden) also.push(`有 ${list.hidden} 件你看不了`);
     if (other?.hidden) also.push(`没能开工的有 ${other.hidden} 件你看不了`);
     if (list.more || other?.more) also.push(`只列最近 ${SHOWN} 件`);
-    return { ...window, state, of: state === "unread" ? null : of, ...(causes && counted ? { causes } : {}), hit: counted ? hits.length : null, ...list,
+    return { ...window, state, of: state === "unread" ? null : of, ...(causes && counted ? { causes } : {}), ...(replies && counted ? { replies } : {}), hit: counted ? hits.length : null, ...list,
       ...(other ? { unstarted: { hit: unstarted!.hits.length, causes: unstarted!.causes, ...other } } : {}), words: [state === "counted" ? said : NOT_COUNTED[state], ...also].join("；") };
   };
   const before = await side(windows.before, counted.before), after = await side(windows.after, counted.after);
@@ -176,6 +200,7 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
   return { ...head, state: "answered", before, after, words: [
     `改前，${span(before)}：${before.words}。`, `改后，${span(after)}：${after.words}。`,
     ...(Date.parse(after.to) - Date.parse(after.from) < FEW_DAYS * DAY ? ["才几天：后一段不满 7 天。"] : []),
-    ...(recorded && since !== null && since > before.from ? [`${beijing(since)}才开始记，以前有没有不知道。`] : []),
+    ...(recorded && since !== null && since > before.from ? [measure === "group-first-reply" ? `群里来话只留一段时间，${beijing(since)}以前的不全。` : `${beijing(since)}才开始记，以前有没有不知道。`] : []),
+    ...(measure === "group-first-reply" && !ours ? ["配置里的负责人读不出来，我方的人问的也算进去了。"] : []),
   ] };
 }

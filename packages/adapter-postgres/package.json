@@ -48,7 +48,8 @@
     "./group-notice": "./dist/group-notice.js",
     "./task-origin": "./dist/task-origin.js",
     "./numbers": "./dist/numbers.js",
-    "./own-sessions": "./dist/own-sessions.js"
+    "./own-sessions": "./dist/own-sessions.js",
+    "./own-session-questions": "./dist/own-session-questions.js"
   },
   "dependencies": {
     "@evoloop/contracts": "0.1.0",

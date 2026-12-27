@@ -157,6 +157,8 @@ export interface SessionMessagePumpDeps {
   roleContext?(message:SessionMessageRecord):Promise<string|null>;
   /** Who sent the message and its class, for the platform's opening line. Absent: the sender is named with an unrecorded class (never the user). */
   senderClass?(message:SessionMessageRecord):Promise<SenderClass>;
+  /** What the team answered the owner, put before their next words in an own Session. `fresh` false: the same text as the first time these words went. */
+  answers?(message:SessionMessageRecord,fresh:boolean):Promise<string>;
   /** Source is a persisted Connector message link, independent of Session scope. */
   connectorSource?(message:SessionMessageRecord):Promise<boolean>;
   /** Drain mode: true while no new message Turn may begin. Queued messages wait untouched; Turns already begun finish. */
@@ -374,6 +376,7 @@ export class SessionMessagePump {
         }
         if(!continuation&&!localBusyRetry&&waitCodeOf(message.blockedReason)==='SESSION_INPUT_BUSY'){await this.note(message,null);message={...message,blockedReason:null};}
         const roleContext=continuation||localBusyRetry ? record!.roleContext??null : await this.deps.roleContext?.(message)??null;
+        const answers=await this.deps.answers?.(message,!continuation&&!localBusyRetry)??'';
         try{
           record=continuation||localBusyRetry?record:
             await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext);
@@ -393,7 +396,7 @@ export class SessionMessagePump {
           :await this.deps.senderClass?.(message)??{kind:'unknown',actorId:message.senderActorId};
         const compose=(opening:string,withContext:boolean)=>{
           const base=`${marker(record!.operationId)}\n${opening} A reply does not by itself record Task delivery or acceptance.\n${message.retryAt?RETRIED_TEXT:''}${message.context?`Fixed Task context: ${message.context.taskId}@${message.context.taskRevisionId}\n`:''}`;
-          const words=message.content+(prepared?.note??'');
+          const words=answers+message.content+(prepared?.note??'');
           return {withRole:`${base}${withContext&&roleContext?`${roleContext}\n`:''}${words}`,legacy:`${base}${words}`};
         };
         const current=compose(connector?connectorText:senderPreamble(sender),true);
