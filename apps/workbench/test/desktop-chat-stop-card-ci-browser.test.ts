@@ -87,10 +87,12 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await page.evaluate("window.fails = null; window.hold = true");
     await push(page, "link", { state: "online", chat: true });
     await lost.waitFor({ state: "detached", timeout: 3_000 });
+    // The card is shorter without the sentence, and takes no press for a moment after that.
+    await stood(page);
     await button.click();
-    await page.waitForFunction(() => (window as any).sent.filter(([name]: [string]) => name === "chat.send").length === 2, undefined, { timeout: 3_000 }).catch(() => {});
-    assert.deepEqual(await said(), [content, content], `reached again, the press is heard: ${await button.evaluate((element: Element) => element.outerHTML)} ${await card(page).innerText()}`);
+    await page.waitForFunction(() => (window as any).sent.filter(([name]: [string]) => name === "chat.send").length === 2, undefined, { timeout: 3_000 });
     assert.equal(await off(), true, "dim while the answer is on its way");
+    await stood(page);
     await button.click({ force: true });
     await page.evaluate("window.answer({})");
     await stood(page);
