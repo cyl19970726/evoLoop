@@ -49,7 +49,8 @@ test("what is said from one squad to another, each way by itself, and what is to
 
 test("what lies between two squads: handed on by one, for the other to take up", () => {
   const at = squadsAt(members, file()), long = [item("over", { from: "s-a1", by: "role-b1" }), item("within", { from: "s-a1", by: "s-a2" }), item("up", { from: "s-a1", by: LEAD }), item("yours", { from: "s-a1", by: "s-b1", yours: true }),
-    item("stopped", { from: "s-a1", by: "s-b1", stop: { id: "x", memberId: "b1", since: null } }), item("signed", { from: "as-b1", by: "s-a3" }), item("unknown", { from: "somebody", by: "s-b1" }), item("waits for another", { from: "s-a1", by: "s-b1", waits: "task", over: true })];
+    item("stopped", { from: "s-a1", by: "s-b1", stop: { id: "x", memberId: "b1", since: null } }), item("signed", { from: "as-b1", by: "s-a3" }), item("unknown", { from: "somebody", by: "s-b1" }), item("waits for another", { from: "s-a1", by: "s-b1", waits: "task", over: true }),
+    item("taken up, and not handed on yet", { from: "s-b1", by: "s-a1", waits: "hand", back: true })];
   assert.deepEqual(halfway(long, at).map(({ item, from, to }) => [item.key, from, to]), [["over", "a", "b"], ["signed", "b", "a"]]);
   // Two seats of one role, both in the squad: which of them is not told, and need not be.
   const two = [member("x", { roleId: "r" }), member("y", { roleId: "r" }), member("b1")], line = (name: string, roleId: string) => ({ name, roleId, actorId: name, sessionId: `s-${name}` });
@@ -57,8 +58,9 @@ test("what lies between two squads: handed on by one, for the other to take up",
   assert.equal(squadsAt(two, written)("r"), "a"); assert.equal(squadsAt(two, { ...written, squads: [{ name: "a", title: "甲组", lead: null, members: ["x"] }] })("r"), null, "one of them is in none");
 });
 
-test("how much each squad is at, and how much waits for it to be taken up", () => {
+test("how much each squad is at, how much waits for it to be taken up, and what is with it and not being done", () => {
   const at = squadsAt(members, file()), all = [item("1", { by: "s-a1", going: true, waits: "work" }), item("2", { by: "role-a2", going: true, waits: "try", step: "试" }), item("3", { by: "s-a3" }), item("4", { by: "s-b1", yours: true }),
-    item("5", { by: "s-b1", waits: "work", going: true, stop: { id: "x", memberId: "b1", since: null } }), item("6", { by: null, waits: "assign" }), item("7", { by: "s-b1", waits: "task" }), item("8", { by: LEAD, waits: "close" })];
-  assert.deepEqual([...loadOf(all, at)], [["a", { going: 2, waiting: 1 }]]);
+    item("5", { by: "s-b1", waits: "work", going: true, stop: { id: "x", memberId: "b1", since: null } }), item("6", { by: null, waits: "assign" }), item("7", { by: "s-b1", waits: "task" }), item("8", { by: LEAD, waits: "close" }),
+    ...(["turn", "unsure", "held", "hand"] as const).map(waits => item(waits, { by: "s-a2", waits })), item("asked somebody", { from: "s-b1", waits: "answer" }), item("its day is to come", { by: "s-a2", waits: "use" })];
+  assert.deepEqual([...loadOf(all, at)], [["a", { going: 2, waiting: 1, held: 4 }], ["b", { going: 0, waiting: 0, held: 2 }]]);
 });

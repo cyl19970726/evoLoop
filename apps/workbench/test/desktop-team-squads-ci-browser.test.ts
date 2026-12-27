@@ -1,7 +1,7 @@
 // 团队 · 成员 · 组织 (canvas board 42) looked at in a real browser: who belongs together, how much each squad is at, and what goes on between them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, read, chatOf, open, pages, push } from "./desktop-pages-harness";
+import { modulePath, skip, read, uuid, chatOf, open, pages, push } from "./desktop-pages-harness";
 import { at, itsSquads } from "./desktop-team-day";
 
 const squad = (page: any, name: string) => page.getByRole("region", { name, exact: true });
@@ -49,6 +49,22 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     await page.keyboard.press("Escape"); await beside.waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await face.evaluate((one: Element) => one === document.activeElement), true);
     await squad(page, "卡在两个组中间").getByRole("button", { name: "看这一件" }).click(); await page.getByRole("region", { name: "团队交接报错修复这件活", exact: true }).waitFor({ timeout: 5_000 });
     await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "成员" }).click(); await squad(page, "接待组").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("what is told is what 协作 and the sidebar tell: of one whose Session was another before, what is with them and not being done, and who may be stuck", async t => {
+    const day = itsSquads(), list = day.resources["resource:openWork"] as { data: { tasks: Array<{ id: string; at: object }> } }, team = day.resources["resource:team"] as { data: { members: Array<{ name: string }> } };
+    const tasks = (more: Record<string, object>) => ({ ...list, data: { ...list.data, tasks: list.data.tasks.flatMap(one => !(one.id in more) ? [one] : Object.keys(more[one.id]!).length ? [{ ...one, at: { ...one.at, ...more[one.id] } }] : []) } });
+    const with_ = (more: Record<string, object>) => ({ ...team, data: { ...team.data, members: team.data.members.map(one => ({ ...one, ...more[one.name] })) } });
+    // Given to the Session 独立体验 had in the morning.
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": tasks({ [uuid(410)]: { by: uuid(290) } }) } }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquads(page);
+    await squad(page, "卡在两个组中间").waitFor({ timeout: 5_000 }); assert.match(await words(squad(page, "体验组")), /1 件在办，1 件等着接/);
+    // Taken up, and not handed on yet; and one that stands in the line of a Session at rest.
+    await push(page, "resource:team", with_({ 独立体验: { state: "idle" }, "A 群助手": { troubles: [{ kind: "compacting_in_circles", since: at("14:00"), times: 6, percent: 91, words: "在原地打转" }] } }));
+    await push(page, "resource:openWork", tasks({ [uuid(410)]: { waits: "turn" }, [uuid(403)]: {}, [uuid(411)]: { waits: "hand", since: at("13:00") } }));
+    await squad(page, "卡在两个组中间").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在手上 接待组 3 条");
+    assert.equal(await words(squad(page, "开发组")), "开发组 今天报统筹 4 条 开发甲 组长 1 件在办，另有 1 件在手上，开发乙停住了"); assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 A 群助手可能卡住，B 群助手在等你");
+    // The list was not read to its end: nobody is said to have nothing.
+    await push(page, "resource:openWork", { ...list, data: { tasks: [], more: true } }); await squad(page, "体验组").getByText("在手上").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await page.getByText("空着").count(), 0);
   });
 
   await t.test("no squads written: that, with everybody, and the box to say how", async t => {

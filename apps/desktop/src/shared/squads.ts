@@ -45,20 +45,23 @@ export function squadsAt(members: readonly TeamMember[], file: TeamFile): (id: s
   };
 }
 
+/** With nobody at it, and to be taken up by whose turn it is. Not what was taken up and only is not handed on, nor what waits for an answer. */
+const untaken = (item: Item): boolean => toTakeUp(item) && item.waits !== "hand" && item.waits !== "answer";
 /** Of what waits too long, what one squad handed on and another is to take up. */
 export const halfway = (long: readonly Item[], at: (id: string | null) => string | null): Array<{ item: Item; from: string; to: string }> => long.flatMap(item => {
   const from = at(item.from), to = at(item.by);
-  return !item.yours && toTakeUp(item) && from && to && from !== to ? [{ item, from, to }] : [];
+  return !item.yours && untaken(item) && from && to && from !== to ? [{ item, from, to }] : [];
 });
 
-/** `going`: Tasks one of them is at; `waiting`: those one of them is to take up. */
-export interface Load { going: number; waiting: number }
+/** `going`: Tasks one of them is at; `waiting`: those one of them is to take up; `held`: with one of them, and not being done: in its line, not handed on yet, or waiting for something. */
+export interface Load { going: number; waiting: number; held: number }
 export function loadOf(items: readonly Item[], at: (id: string | null) => string | null): Map<string, Load> {
   const loads = new Map<string, Load>();
   for (const item of items) {
-    const squad = item.stop || item.yours ? null : at(item.by), counts = item.going ? "going" : toTakeUp(item) ? "waiting" : null;
-    if (!squad || !counts) continue;
-    const load = loads.get(squad) ?? { going: 0, waiting: 0 }; load[counts] += 1; loads.set(squad, load);
+    // What is to be used waits for its day; who asked somebody still has what it asked for.
+    const squad = item.stop || item.yours || !item.going && item.waits === "use" ? null : at(item.waits === "answer" ? item.from : item.by);
+    if (!squad) continue;
+    const load = loads.get(squad) ?? { going: 0, waiting: 0, held: 0 }; load[item.going ? "going" : untaken(item) ? "waiting" : "held"] += 1; loads.set(squad, load);
   }
   return loads;
 }

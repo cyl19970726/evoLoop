@@ -65,7 +65,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped", [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
   const fileRead = useResource("teamFile"), { read: dayRead, day: today } = useOfToday("teamDay", clock), meRead = useResource("me"), me = meRead.data, decisions = useResource("decisions").data, own = useResource("team"), forYou = useForYou();
-  const { workRead, work, team, stops, settled, missing, flow, now, byOf } = useFlow(clock), workOld = useTrust(workRead) === "old", { own: held } = useStops();
+  const { workRead, work, team, stops, settled, missing, flow, now, byOf, members: ever } = useFlow(clock), workOld = useTrust(workRead) === "old", { own: held } = useStops();
   const members = team?.members, one = members?.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   const [box, width] = useTrack();
   // From before the messages were kept, it is being read again as well as one of another day.
@@ -77,7 +77,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   const file = fileRead.data;
   if (!members || !file) return <>{head}<div className="flex flex-none px-7 pt-4"><Parts at="squads" onGo={onPart} /></div><NothingYet read={members ? fileRead : own} thing="团队" /></>;
 
-  const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), at = squadsAt(members, file), waiting = sessionsWaitingForYou(decisions);
+  const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), /* Also by a Session one had before, which a Task goes on naming. */ at = squadsAt(ever, file), waiting = sessionsWaitingForYou(decisions);
   // Counted only when the day was read to its end: a part of it would look like all.
   const heard = squads.length && day?.whole && zone && me ? heardToday({ day, members, file, decisions: null, me: me.actorId ?? "", since: midnightOf(clock, zone).toISOString() }) : null;
   const leftOut = heard && leftOutWords(heard), { pairs, up } = betweenSquads(heard?.all ?? [], of, lead?.id ?? null), known = !!work && settled && !missing, seated = (items: readonly Item[]) => items.map(item => ({ ...item, by: byOf(item.taskId, item) }));
@@ -93,27 +93,29 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   /** What there is to say of some of them now: how much they are at, who stands still, who waits for the person. */
   const stands = (ids: readonly string[], load: Load | null) => {
     const still = stops.filter(stop => ids.includes(stop.member.id)), names = (some: readonly TeamMember[]) => [...new Set(some.map(each => each.name))].join("、");
-    const all = members.filter(member => ids.includes(member.id)), asking = all.filter(member => nowOf(member).asks && !still.some(stop => stop.member.id === member.id)), works = all.filter(member => nowOf(member).now === "working" && !nowOf(member).asks && !offline), parts: Array<[key: string, words: ReactNode]> = [];
+    const all = members.filter(member => ids.includes(member.id)), asking = all.filter(member => nowOf(member).asks && !still.some(stop => stop.member.id === member.id)), works = all.filter(member => nowOf(member).now === "working" && !nowOf(member).asks && !nowOf(member).stuck && !offline), stuck = all.filter(member => nowOf(member).stuck), parts: Array<[key: string, words: ReactNode]> = [];
     if (load?.going) parts.push(["going", `${counted(load.going, work!.more)}在办`]);
     // At something that is no Task, as answering somebody is. Of a list of everybody the dots say it.
     else if (load && works.length) parts.push(["works", `${names(works)}在忙`]);
     if (load?.waiting) parts.push(["waiting", `${counted(load.waiting, work!.more)}等着接`]);
+    if (load?.held) parts.push(["held", `${load.going || load.waiting ? "另有 " : ""}${counted(load.held, work!.more)}在手上`]);
     if (still.length) parts.push(["still", <span className="text-destructive">{names(still.map(stop => stop.member))}停住了</span>]);
+    if (stuck.length) parts.push(["stuck", <span className="text-warning">{names(stuck)}可能卡住</span>]);
     if (asking.length) parts.push(["asks", <span className="text-warning">{names(asking)}在等你</span>]);
-    if (!parts.length && load && all.length && all.every(member => nowOf(member).now === "idle")) parts.push(["idle", all.length > 1 ? "都空着" : "空着"]);
+    if (!parts.length && load && !work!.more && all.length && all.every(member => nowOf(member).now === "idle")) parts.push(["idle", all.length > 1 ? "都空着" : "空着"]);
     return parts.map(([key, words], n) => <span key={key}>{n > 0 && "，"}{words}</span>);
   };
   const card = ({ name, title: called, lead: head, people }: SquadShown, besides: readonly string[]) => {
     const told = up.get(name), far = pairs.filter(pair => pair.from === name && !besides.includes(pair.to));
     return (
       <section key={name} aria-label={called} className="flex min-w-0 flex-1 flex-col gap-2.5 rounded-lg border border-line-strong bg-card px-4 py-3.5">
-        <div className="flex items-baseline gap-3"><h2 className="min-w-0 truncate text-[15px] font-semibold">{called}</h2>{!!told && <span className="ml-auto flex flex-none items-center gap-1 text-label text-text-secondary"><ArrowUp size={13} aria-hidden="true" />今天报{lead ? lead.name : "统筹"} <span className="tabular-nums">{told} 条</span></span>}</div>
+        <div className="flex items-baseline gap-3"><h2 title={called} className="min-w-0 truncate text-[15px] font-semibold">{called}</h2>{!!told && <span className="ml-auto flex flex-none items-center gap-1 text-label text-text-secondary"><ArrowUp size={13} aria-hidden="true" />今天报{lead ? lead.name : "统筹"} <span className="tabular-nums">{told} 条</span></span>}</div>
         <div className="flex min-h-[30px] flex-wrap items-center gap-x-3 gap-y-2">
           {head && <><span className="flex min-w-0 items-center gap-2">{mate(head, true)}<span className="flex-none text-label text-text-secondary">组长</span></span>{people.length > 0 && <span aria-hidden="true" className="h-[26px] w-px flex-none bg-line-strong" />}</>}
           {people.map(each => mate(each, !head && people.length < 3))}
           {!head && <span className="ml-auto flex-none text-label text-text-secondary">{lead ? lead.name : "统筹"}直接管</span>}
         </div>
-        <p className="min-h-[1.5em]">{stands([head, ...people].flatMap(each => each?.id ? [each.id] : []), loads && (loads.get(name) ?? { going: 0, waiting: 0 }))}</p>
+        <p className="min-h-[1.5em]">{stands([head, ...people].flatMap(each => each?.id ? [each.id] : []), loads && (loads.get(name) ?? { going: 0, waiting: 0, held: 0 }))}</p>
         {far.length > 0 && <ul className="flex flex-wrap gap-x-4 gap-y-1 text-label text-text-secondary">{far.map(({ to, count }) => <li key={to} className="flex items-center gap-1"><ArrowRight size={13} role="img" aria-label="发给" />{title(to)} <span className="tabular-nums">{count} 条</span></li>)}</ul>}
       </section>
     );
@@ -158,7 +160,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
               </div>
               {longest && <section aria-label="卡在两个组中间" className="flex min-h-[50px] flex-wrap items-center gap-x-3.5 gap-y-1 rounded-lg border border-line-strong bg-card px-4 py-2">
                 <b className="flex-none font-semibold">{counted(stuck.length, work!.more)}卡在两个组中间</b>
-                <span className="min-w-0 flex-1 basis-60 truncate" title={longest.item.title ?? undefined}><span className="text-text-secondary">{title(longest.from)}交的，{title(longest.to)}{since === null ? "还没接" : ` ${waitedFor(since)}没接`}：</span>{longest.item.title}</span>
+                <span className="min-w-0 flex-1 basis-60 truncate" title={longest.item.title ?? undefined}><span className="text-text-secondary">{title(longest.from)}{longest.item.back ? "退回" : "交"}的，{title(longest.to)}{since === null ? "还没接" : ` ${waitedFor(since)}没接`}：</span>{longest.item.title}</span>
                 <button type="button" onClick={() => onWork(longest.item.taskId!)} className="flex flex-none items-center gap-1 rounded-sm text-text-secondary hover:text-foreground hover:underline">看这一件<ChevronRight size={14} aria-hidden="true" /></button>
               </section>}
               {squads.length > 0 && <>

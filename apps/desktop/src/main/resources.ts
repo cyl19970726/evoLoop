@@ -216,7 +216,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     // A trial is asked for, begins and ends without a version of the role's own.
     case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "roleTrials", id }, { name: "roleStanding", id }, { name: "roleSkills" }, { name: "roleSettings" }, { name: "team" }, { name: "decisions" }, { name: "goalMap" })];
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
-    case "seat": return stale({ name: "seat", id }, { name: "team" });
+    case "seat": return stale({ name: "seat", id }, { name: "team" }, { name: "teamFile" });
     case "session": return [...session(id), ...stale({ name: "team" })];
     // When a Turn begins and when it ends: nothing else is heard of it.
     case "message": case "direct_input": case "run": return [...session(event.sessionId), ...stale({ name: "teamDay" })];
