@@ -11,6 +11,7 @@ import { isSeatOf, type Item } from "../../../shared/steps";
 import type { TeamMember } from "../../../shared/team";
 import { stretchesOf, turnsOfEach, type DayTurn, type Stretch, type TeamDay } from "../../../shared/team-day";
 import { deliveryOf, returns, toldByService, wordsOf } from "../task/model";
+import { nobodyTries } from "./handed";
 
 /** `now`: goes on. `yours`: for the person. `bad`: it went wrong, or back. `late`: that is where it lies, and too long. */
 export type Look = "done" | "now" | "quiet" | "yours" | "bad" | "late";
@@ -204,7 +205,7 @@ function standing({ item, late, words, day }: Known, going: boolean): Mark | nul
   // That somebody is at it a Run or the goal map tells; what only the Turns of the day tell, and those not read again, is not said.
   if (item.going) return going || item.byTurns && day && !day.whole ? null : as(words, "now");
   // Whom that waits for, and how long, stands over the lines; but not that it is for nobody.
-  if (nothingSaid[item.waits] && !item.over && !(item.waits === "try" && !item.by)) return null;
+  if (nothingSaid[item.waits] && !item.over && words !== nobodyTries) return null;
   return item.waits === "turn" && item.place === 1 ? as("下一件就是这件", "now") : as(words, late ? "late" : "quiet");
 }
 

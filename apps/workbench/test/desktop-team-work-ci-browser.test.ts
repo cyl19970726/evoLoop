@@ -111,6 +111,9 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
       "resource:openWork": { ...read({ tasks: [work(410, "团队交接报错修复", "试", "try", "11:54", { by: "owner", from: uuid(205) })], more: false }), readAt: at("14:41") } } });
     await toWork(page); const line = lines(page, "等太久了").filter({ hasText: "团队交接报错修复" }); await line.waitFor({ timeout: 5_000 });
     assert.match(await words(line), /开发甲.*还没人试/); assert.doesNotMatch(await words(line), /等开发甲试/);
+    // Whoever else it is that cannot; but where the map has somebody who did not make it, that is whom it waits for.
+    const asks = async (by: string, waitingOn: string) => { await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [{ ...one, waitingOn }] } }); await push(page, "resource:openWork", { ...read({ tasks: [work(410, "团队交接报错修复", "试", "try", "11:54", { by, from: uuid(205) })], more: false }), readAt: at("14:41") }); };
+    await asks("owner", "小林"); await line.getByText("等小林试").waitFor({ timeout: 5_000 }); await asks("person-else", "开发甲"); await line.getByText("还没人试").waitFor({ timeout: 5_000 });
   });
 
   await t.test("not read again since: what was used today is not said to be none, and no wait grows past what is known", async t => {

@@ -157,10 +157,12 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
   /** What there is to say of one, in its line and beside the list. */
   const told = (item: Item) => {
     const place = item.taskId ? places.get(item.taskId) : undefined, stop = stopOf(item), done = ["try", "release", "close", "use"].includes(item.waits), long = late.has(item.key);
-    // Asked for by name, and the service has it that they cannot do it: it is not theirs. Then, or where nobody was asked to try it, the map has the one that made it there.
-    const refused = item.by === actorId && place?.place === "waiting_other", to = stop ? agent(stop.member) : item.yours ? you : item.waits === "try" && (!item.by || refused) ? null : who(refused ? null : item.by, heardOf(place));
+    // Asked for by name, and the service has it that they cannot do it: it is not theirs.
+    const asked = stop ? agent(stop.member) : item.yours ? you : item.waits === "try" && !item.by ? null : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place));
     // What the person is asked on the way is asked by who has the work.
     const from = stop ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
+    // Where whoever was asked to try it cannot, the map has the one that made it there, who is not to try their own: then it is for nobody.
+    const to = item.waits === "try" && !stop && !item.yours && asked?.id === from?.id ? null : asked;
     const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
     return { item, title, from: from?.id === to?.id ? null : from, to, long, words: waitWords(item, to, titleOf, long), stop };
   };

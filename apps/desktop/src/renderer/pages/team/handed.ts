@@ -37,6 +37,7 @@ export const followWords = (seen: NonNullable<ReturnType<typeof seenTo>>, by: st
   `${by ? `${by}：` : ""}${seen.what}${seen.again && zone ? `，${againWords(seen.again, zone, now, fresh)}` : ""}`;
 
 const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
+export const nobodyTries = "还没人试";
 /** `to`: whom it waits for, and how they are called in a sentence; null: nobody is named. `titleOf`: the Task it waits for, where the service gives no title. `late`: it waits too long. */
 export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, titleOf: (id: string) => string | undefined, late: boolean): string {
   const { waits, task } = item, it = to?.it ?? "对方";
@@ -54,7 +55,7 @@ export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, title
     case "unsure": return "说不准做没做完";
     case "hand": return "跑完没交";
     case "again": return item.back ? "退回重改" : undone(item.why);
-    case "try": return item.going ? "正在试" : to ? `等${to.name ?? it}试` : "还没人试";
+    case "try": return item.going ? "正在试" : to ? `等${to.name ?? it}试` : nobodyTries;
     case "release": return "试过了，等上线";
     case "close": return "试过了，等关掉";
     case "use": return !item.since ? "还没约谁用" : late ? "过了说好的那天" : "还没到说好的那天";
