@@ -6,7 +6,10 @@ import { at, itsTalk } from "./desktop-team-day";
 
 const levels = (page: any) => page.getByRole("region", { name: "今天的消息停在哪一层" }), recent = (page: any) => page.getByRole("region", { name: "最近的" });
 const lines = (page: any) => levels(page).getByRole("row").evaluateAll((all: Element[]) => all.map(row => [...row.querySelectorAll("th, td")].map(one => (one as HTMLElement).innerText.trim()).join("|")));
-const said = (page: any) => recent(page).getByRole("listitem").evaluateAll((all: Element[]) => all.map(one => (one as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
+const said = (page: any) => recent(page).getByRole("listitem").evaluateAll((all: Element[]) => all.map(one => {
+  // Without the letter that stands for a face, which is not read out.
+  const hidden = [...one.querySelectorAll<HTMLElement>("[aria-hidden=true]")]; for (const each of hidden) each.hidden = true; const words = (one as HTMLElement).innerText.replace(/\s+/g, " ").trim(); for (const each of hidden) each.hidden = false; return words;
+}));
 const toHeard = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
   await page.getByRole("button", { name: "协作", exact: true }).click();
@@ -25,9 +28,11 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
     assert.deepEqual(await said(page), ["14:12 A 群助手 统筹 客人要便宜 15%，价目表没有这一档", "13:50 B 群助手 你 退款几天到账 在今天等你", "13:40 B 群助手 A 群助手 客人要便宜一点，价目表里没有这一档", "13:30 统筹 开发甲 先清旧的测试库，再接着做",
       "13:22 独立体验 开发甲 付完款找不到订单在哪，键盘弹出来的时候按钮被挡住了，往下滚也滚不到，要先收起键盘才看得见", "12:50 开发甲 统筹 测试库起不来，磁盘满了", "12:10 开发甲 你 导出要不要带备注 你答过了", "09:21 A 群助手 B 群助手 早上说的一句"]);
     const wide = (row: number, cell: number) => levels(page).getByRole("row").nth(row).locator("td").nth(cell).locator("[aria-hidden=true]").evaluate((one: Element) => one.getBoundingClientRect().width);
-    assert.ok(Math.abs(await wide(2, 0) / await wide(1, 0) - 18 / 31) < 0.03, "a bar is as long as its number, against the others of its column");
+    assert.ok(Math.abs(await wide(2, 0) / await wide(1, 0) - 18 / 31) < 0.03, "a bar is as long as its number, against the others of its colour");
+    assert.ok(await wide(2, 1) < await wide(1, 0) / 10, "the one that went to another squad does not look like the 31 beside it"); assert.ok(await wide(1, 3) < 20);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    for (const width of [1000, 700]) { await page.setViewportSize({ width, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false); assert.equal(await recent(page).evaluate((one: Element) => one.scrollWidth > one.clientWidth + 1), false, `${width}`); }
+    for (const width of [1000, 700]) { await page.setViewportSize({ width, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false); for (const part of [levels(page), recent(page)]) assert.equal(await part.evaluate((one: Element) => one.scrollWidth > one.clientWidth + 1), false, `${width}`); }
+    const you = await levels(page).getByRole("columnheader", { name: "到你的" }).boundingBox(); assert.ok(you.x + you.width <= 700, "what came to the person is in sight in a narrow window too");
   });
 
   await t.test("a name opens that agent beside it; what waits for the person leads to 今天, and the page is still there when one comes back", async t => {

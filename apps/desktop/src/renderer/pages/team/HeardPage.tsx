@@ -22,13 +22,13 @@ const latest = 8;
 type Count = "own" | "others" | "lead" | "you";
 const inks = { own: "bg-muted-foreground/60", others: "bg-muted-foreground/60", lead: "bg-(--running)", you: "bg-warning" } as const;
 
-/** Against the most there are in its column. */
-function Bar({ row, of, most }: { row: HeardRow; of: Count; most: number }) {
-  const count = row[of], ink = of === "you" && !row.waits ? "bg-muted-foreground/60" : inks[of];
+/** As long as its number is, against the most there are of its colour: one of a few must not look like one of many beside it. What came to the person is a mark. */
+function Bar({ row, of, rows }: { row: HeardRow; of: Count; rows: readonly HeardRow[] }) {
+  const count = row[of], ink = of === "you" && !row.waits ? "bg-muted-foreground/60" : inks[of], most = Math.max(...rows.flatMap(each => of === "lead" ? [each.lead] : [each.own, each.others]));
   return (
     <span className="flex items-center gap-2.5 tabular-nums">
-      {count > 0 && <span aria-hidden="true" style={{ width: `calc((100% - 52px) * ${count / most})` }} className={`h-3.5 min-w-1 flex-none rounded-[3px] ${ink}`} />}
-      <span className={count ? "" : "text-muted-foreground"}>{count}</span>
+      {count > 0 && <span aria-hidden="true" style={of === "you" ? undefined : { width: `calc((100% - 52px) * ${count / most})` }} className={`hidden h-3.5 min-w-1 flex-none rounded-[3px] @[560px]:block ${of === "you" ? "w-3.5" : ""} ${ink}`} />}
+      <span className={!count ? "text-muted-foreground" : of === "you" && row.waits ? "text-warning @[560px]:text-foreground" : ""}>{count}</span>
     </span>
   );
 }
@@ -37,17 +37,17 @@ function Levels({ rows, squads, untold, asked, nameOf }: { rows: HeardRow[]; squ
   const columns = ([["own", "组里自己说的"], ["others", squads ? "发给组外的" : "跟别人说的"], ["lead", "报给统筹的"], ["you", "到你的"]] as const)
     .filter(([of]) => of === "own" ? squads : of === "others" ? !squads || rows.some(row => row.others) : of === "you" ? asked : true);
   return (
-    <section aria-label="今天的消息停在哪一层" className="overflow-x-auto rounded-lg border border-line-strong bg-card">
-      <table className="w-full min-w-[520px] table-fixed border-collapse">
-        <thead><tr className="h-9 text-label text-text-secondary"><td className="w-[150px]" />{columns.map(([of, name]) => <th key={of} scope="col" className={`px-3 text-left font-normal ${of === "you" ? "w-[104px]" : ""}`}>{name}</th>)}</tr></thead>
+    <section aria-label="今天的消息停在哪一层" className="@container rounded-lg border border-line-strong bg-card">
+      <table className="w-full table-fixed border-collapse">
+        <thead><tr className="h-9 text-label text-text-secondary"><td className="w-[92px] @[560px]:w-[150px]" />{columns.map(([of, name]) => <th key={of} scope="col" className={`px-1.5 text-left font-normal leading-[1.3] @[560px]:px-3 ${of === "you" ? "@[560px]:w-[104px]" : ""}`}>{name}</th>)}</tr></thead>
         <tbody>
           {rows.map(row => (
             <tr key={row.id} className="h-[43px] border-t border-border">
               <th scope="row" className="truncate pl-4 pr-2 text-left font-semibold">{nameOf(row)}</th>
-              {columns.map(([of]) => <td key={of} className="px-3">{of === "own" && row.squad === null ? null : <Bar row={row} of={of} most={Math.max(...rows.map(each => each[of]))} />}</td>)}
+              {columns.map(([of]) => <td key={of} className="px-1.5 @[560px]:px-3">{of === "own" && row.squad === null ? null : <Bar row={row} of={of} rows={rows} />}</td>)}
             </tr>
           ))}
-          {untold > 0 && <tr className="h-[43px] border-t border-line-strong bg-background text-text-secondary"><th scope="row" className="pl-4 pr-2 text-left font-normal">认不出是谁的</th><td colSpan={columns.length} className="px-3 tabular-nums">{untold} 条，没算在上面</td></tr>}
+          {untold > 0 && <tr className="h-[43px] border-t border-line-strong bg-background text-text-secondary"><th scope="row" className="py-1.5 pl-4 pr-2 text-left font-normal">认不出是谁的</th><td colSpan={columns.length} className="px-1.5 tabular-nums @[560px]:px-3">{untold} 条，没算在上面</td></tr>}
         </tbody>
       </table>
     </section>
