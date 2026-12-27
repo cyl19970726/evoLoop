@@ -92,7 +92,7 @@ export class Page {
     /** @type {string[]} */ this.trouble = [];
     /** @type {Set<string>} */ this.busy = new Set(); this.quiet = Date.now();
     line.ears.add(message => {
-      if (message.sessionId !== session) return;
+      if (message.sessionId !== this.session) return;
       const { method, params } = message;
       if (method === "Page.loadEventFired") this.loaded = true;
       else if (method === "Runtime.exceptionThrown") this.trouble.push((params.exceptionDetails.exception?.description ?? params.exceptionDetails.text ?? "").split("\n")[0]);

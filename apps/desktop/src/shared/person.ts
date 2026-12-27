@@ -7,17 +7,20 @@ import { vendorOf, type TeamMember } from "./team";
 import { dayOf } from "./day";
 import type { GoalMap, GoalMapTask } from "./goal-map";
 
+/** The same engine and model, or the same house where a model is not said: one engine runs the models of several (`vendorOf`). */
+export const sameRuntime = (a: NonNullable<TeamMember["runtime"]>, b: NonNullable<TeamMember["runtime"]>): boolean =>
+  a.provider === b.provider && (a.model && b.model ? a.model === b.model : vendorOf(a) === vendorOf(b));
+
 export interface Tried { capability: Capability; name: string; can: boolean; at: string; /** Why, in the service's words. */ reason: string }
 
 /**
  * What came out of the last trial that settled it, for each thing that was ever tried. One that could not be tried says nothing, and neither does
- * one with another engine or model than it runs on now: that was somebody else. One engine runs the models of several houses (`vendorOf`): where a
- * model is not said, the house has to be the same. Nor does any when it is not known what it runs on.
+ * one with another engine or model than it runs on now: that was somebody else. Nor does any when it is not known what it runs on.
  */
 export function triedOf(trials: ReadonlyArray<Pick<CapabilityTrial, "provider" | "model" | "results">>, runtime: TeamMember["runtime"]): Tried[] {
   const settled = new Map<Capability, Tried>();
   for (const { provider, model, results } of trials) {
-    if (!runtime || runtime.provider !== provider || (model && runtime.model ? model !== runtime.model : vendorOf({ provider, model }) !== vendorOf(runtime))) continue;
+    if (!runtime || !sameRuntime({ provider, model }, runtime)) continue;
     for (const { capability, outcome, at, reason } of results) {
       if (outcome === "unsure" || !(capability in capabilityName) || (settled.get(capability)?.at ?? "") >= at) continue;
       settled.set(capability, { capability, name: capabilityName[capability], can: outcome === "has", at, reason });

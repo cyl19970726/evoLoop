@@ -80,6 +80,8 @@ import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerNumbersRoute, type NumbersRouteDeps } from "./numbers/routes.js";
+import { registerSquadDayRoute } from "./squad-day/routes.js";
+import type { SquadDayDeps } from "./squad-day/service.js";
 import { NOBODY_FINDS, registerGroupHarnessRoutes, type FindAccess, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
@@ -223,6 +225,8 @@ export async function buildServer(options: {
   runtimeGrants?: (projectId: string, actorId: string) => RuntimeGrant[];
   /** Live runtime binding and skills of a Role; absent when this coordinator cannot read them. */
   roleRuntimeView?: (principal: Principal, projectId: string, roleId: string) => Promise<import("@evoloop/contracts/role-skills").RoleRuntimeView>;
+  /** The skills given to each Role, from the files. */
+  teamSkills?: (principal: Principal, projectId: string) => Promise<import("@evoloop/contracts/role-skills").TeamSkillsView>;
   mergeReviewFacts?: (projectId: string, repository: string, pr: number) => ReturnType<typeof import("./merge-review.js").mergeReviewFacts>;
   roleStanding?: (principal: Principal, projectId: string, roleId: string, days: number) => Promise<import("@evoloop/contracts/role-skills").RoleStanding>;
   /** Model choices of one driven runtime; absent provider means the default runtime. */
@@ -303,6 +307,8 @@ export async function buildServer(options: {
   groupHarnessPool?: Pool;
   /** How often something happened before a change and after it (numbers/). */
   numbers?: NumbersRouteDeps;
+  /** What one day was in each squad (squad-day/). */
+  squadDay?: Omit<SquadDayDeps, "timeZone">;
   /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
   groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
@@ -812,6 +818,11 @@ export async function buildServer(options: {
     if(!options.roleRuntimeView)throw new DomainError("CAPABILITY_UNAVAILABLE","Role runtime view is unavailable");
     return options.roleRuntimeView(who(request.principal),p.projectId,p.roleId.toLowerCase());
   });
+  app.get("/api/projects/:projectId/role-skills", async request => {
+    const { projectId } = z.strictObject({ projectId: z.uuid() }).parse(request.params);
+    if (!options.teamSkills) throw new DomainError("CAPABILITY_UNAVAILABLE", "Role skills are unavailable");
+    return options.teamSkills(who(request.principal), projectId);
+  });
   app.get("/api/projects/:projectId/merge-review", async request => {
     const { projectId } = z.strictObject({ projectId:z.uuid() }).parse(request.params);
     const { repository, pr } = z.strictObject({ repository:z.string().regex(/^[\w.-]+\/[\w.-]+$/), pr:z.coerce.number().int().positive() }).parse(request.query);
@@ -1279,6 +1290,7 @@ export async function buildServer(options: {
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   const ownSessionsOfOthers = async (projectId: string, ids: string[], actorId: string) => await ownSessions?.hidden(projectId, ids, actorId) ?? [];
+  if (options.squadDay) registerSquadDayRoute(app, options.service, { ...options.squadDay, timeZone: async projectId => await options.projectTimeZone?.(projectId) ?? null });
   if (options.numbers) registerNumbersRoute(app, options.service, options.numbers, ownSessionsOfOthers);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
     { ...options.groupHarnessFind ?? NOBODY_FINDS, ownSessionsOfOthers });

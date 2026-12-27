@@ -50,6 +50,7 @@
     "./group-notice": "./dist/group-notice.js",
     "./task-origin": "./dist/task-origin.js",
     "./numbers": "./dist/numbers.js",
+    "./squad-day": "./dist/squad-day.js",
     "./own-sessions": "./dist/own-sessions.js",
     "./own-session-questions": "./dist/own-session-questions.js"
   },

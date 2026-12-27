@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { escalateFlowChecks } from "@evoloop/adapter-postgres/acceptance-queue";
+import { squadDayFacts } from "@evoloop/adapter-postgres/squad-day";
+import { standsStillKinds } from "@evoloop/core/squads";
 import { flowProject } from "./flow-fixture.js";
 
 test("a checker's turn that ended without a conclusion is one immediate Leader notice; a recorded one, or one still in hand, is none", async t => {
@@ -81,4 +83,28 @@ test("a verdict step already answered by the gate line in the reviewer's own Del
   const silent = await reviewed();
   await escalateFlowChecks(p.pool, new Date(Date.now() + 6 * 60_000));
   assert.deepEqual((await p.notices("check_not_recorded")).map(n => n.ref), [`flow-check:${silent.deliveryId}:review`]);
+});
+
+test("what a squad's day calls standing still is the check the notice named: another one's word does not end it, that checker's turn or word does", async t => {
+  const p = await flowProject(t, {
+    seats: [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" }, { name: "architecture", actorId: "architect" }],
+    leader: "leader", flowFile: new URL("../../examples/flows/dev-team.flow.yml", import.meta.url), patchFlow: text => text.replace("to: [check, check-2]", "to: [check]") });
+  const taskId = await p.createTask(), { deliveryId } = await p.firstDelivery(taskId, "impl");
+  await p.tickChecks();
+  const now = new Date().toISOString();
+  const stands = async () => (await squadDayFacts(p.pool, p.projectId, { from: now, to: now, stands: standsStillKinds, owner: null })).stuck.map(row => row.kind);
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+  const message = (await p.pool.query("SELECT message_id FROM delivery_acceptance_queue WHERE project_id=$1 AND delivery_id=$2 AND check_id='check'", [p.projectId, deliveryId])).rows[0].message_id as string;
+
+  assert.equal(await escalateFlowChecks(p.pool, at(24 * 60)), 2, "neither checker has started");
+  await p.observe("architecture", taskId, deliveryId, "used");
+  assert.deepEqual(await stands(), ["check_not_started"], "the other checker's word is not this one's");
+  await p.pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,read_only_policy_fingerprint,state,version,started_at,updated_at,native_turn_id)
+    VALUES($1,$2,$3,$4,$5,'dev-check',$6,'running',1,now(),now(),'turn-check')`, [p.projectId, randomUUID(), message, p.sessions["check"], randomUUID(), "a".repeat(64)]);
+  assert.deepEqual(await stands(), [], "started, and still at it");
+  await p.pool.query("UPDATE session_message_processing SET state='completed',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [p.projectId, message]);
+  assert.equal(await escalateFlowChecks(p.pool, at(6)), 1);
+  assert.deepEqual(await stands(), ["check_not_recorded"]);
+  await p.observe("check", taskId, deliveryId, "used");
+  assert.deepEqual(await stands(), []);
 });

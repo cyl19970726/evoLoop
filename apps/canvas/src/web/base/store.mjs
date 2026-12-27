@@ -5,6 +5,7 @@ import { merge, refind } from "../../board/merge.mjs";
 import { net } from "./net.mjs";
 import { differences } from "../../board/differ.mjs";
 import { words } from "../../board/parse.mjs";
+import { drop, keep, look, names, openShelf } from "./shelf.mjs";
 import { clearToast, toast } from "./ui.mjs";
 
 /** @typedef {import("../../board/format.mjs").Index} Index */
@@ -58,21 +59,17 @@ let undone = [];
 export const lastDone = () => done.at(-1);
 const copy = (/** @type {any} */ value) => value === undefined ? undefined : structuredClone(value);
 const same = (/** @type {any} */ a, /** @type {any} */ b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const got = (/** @type {string} */ key) => {
-  const cut = key.indexOf(":"), kind = cut < 0 ? key : key.slice(0, cut), id = key.slice(cut + 1);
-  return kind === "file" ? S.files.get(id)?.text : kind === "boards" ? S.index.boards[id] : kind === "notes" ? S.index.notes[id] : S.index[key];
-};
+/** Where in an index this is, and by what name. @param {any} index @param {string} key @returns {[Record<string, any>, string]} */
+const spotIn = (index, key) => { const cut = key.indexOf(":"), kind = key.slice(0, Math.max(cut, 0)); return kind === "boards" || kind === "notes" ? [index[kind], key.slice(cut + 1)] : [index, key]; };
+const pick = (/** @type {any} */ index, /** @type {string} */ key) => { const [from, name] = spotIn(index, key); return from[name]; };
+const lay = (/** @type {any} */ index, /** @type {string} */ key, /** @type {any} */ value) => { const [into, name] = spotIn(index, key); if (value === undefined) delete into[name]; else into[name] = copy(value); };
+const got = (/** @type {string} */ key) => key.startsWith("file:") ? S.files.get(key.slice(5))?.text : pick(S.index, key);
 function set(/** @type {string} */ key, /** @type {any} */ value) {
-  const cut = key.indexOf(":"), kind = cut < 0 ? key : key.slice(0, cut), id = key.slice(cut + 1);
-  if (kind === "file") {
-    const file = S.files.get(id);
+  if (key.startsWith("file:")) {
+    const id = key.slice(5), file = S.files.get(id);
     if (value === undefined) { S.files.delete(id); gone.set(id, { hash: file?.hash ?? null, base: file?.base ?? "" }); } else if (file) file.text = value; else { const { hash = null, base = "" } = gone.get(id) ?? {}; S.files.set(id, { text: value, hash, base }); gone.delete(id); }
     dirtyFiles.add(id);
-  } else {
-    const into = kind === "boards" ? S.index.boards : kind === "notes" ? S.index.notes : S.index, name = kind === "boards" || kind === "notes" ? id : key;
-    if (value === undefined) delete (/** @type {any} */ (into))[name]; else /** @type {any} */ (into)[name] = copy(value);
-    dirtyIndex.add(key);
-  }
+  } else { lay(S.index, key, value); dirtyIndex.add(key); }
 }
 /** Files taken away here, as the folder had them; `unseen`: written by somebody else in that moment, and never shown here. @type {Map<string, { hash: string | null, base: string, unseen?: boolean }>} */
 const gone = new Map();
@@ -204,7 +201,7 @@ function sayList() {
 /** The write that is under way; true when it went well. @type {Promise<boolean> | null} */ let running = null;
 /** On its way to the folder: as good as not written, until the answer is there. @type {Map<string, string | null>} */ const sendingFiles = new Map();
 /** @type {Set<string>} */ const sendingIndex = new Set();
-const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => void write(), 220); if (!S.saving) { S.saving = true; emit("saving"); } };
+const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => void write(), 220); keeping ||= window.setTimeout(keepHere, 100); if (!S.saving) { S.saving = true; emit("saving"); } };
 // While the index cannot be read, the boards are written and the places wait.
 const waiting = () => [...dirtyFiles].some(path => !heldBack(path)) || !S.broken && !dirtyFiles.size && dirtyIndex.size > 0;
 /** A text is still on its way to the folder: what runs there runs the old one. For one board: what is held back of others is not waited for. @param {string} [path] */
@@ -221,7 +218,7 @@ async function write() {
   if (running) return running;
   running = once();
   const went = await running;
-  running = null;
+  running = null; keepHere();
   if (went && waiting()) return write();
   if (went && !dirtyIndex.size && !dirtyFiles.size && S.saving) { S.saving = false; emit("saving"); }
   sayList();
@@ -392,6 +389,8 @@ export function take(news) {
   const lost = follow(was);
   let turned = false, moved = false;
   if (news.index && !news.broken) {
+    // The list can be read again: only now it can be told what became of what had waited for it.
+    if (stale.size) { const waits = [...stale].map(([key, base]) => ({ key, base, mine: pick(S.index, key) })); stale.clear(); moved = true; for (const { key } of waits) lay(S.indexBase, key, pick(news.index, key)); settle(waits, news.index); }
     const base = S.indexBase, next = copy(news.index);
     for (const key of new Set([...dirtyIndex, ...sendingIndex])) {
       const [kind, id] = /^(boards|notes):/.test(key) ? [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)] : [key, ""];
@@ -429,4 +428,96 @@ export async function load() {
   S.files = new Map(Object.entries(now.files).map(([path, file]) => [path, { text: /** @type {any} */ (file).text, base: /** @type {any} */ (file).text, hash: /** @type {any} */ (file).hash }]));
   S.page = now.index.pages.some((/** @type {any} */ page) => page.id === (now.index.launch?.page ?? now.page)) ? now.index.launch?.page ?? now.page : undefined;
   return now;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What waits, kept by the browser too: the page may be closed by force, or be gone at once
+
+/** Where this page keeps its own. The name is held for as long as the page is there, so that no other takes it for one that was left. */ let shelf = "", keeping = 0, turn = 0, lies = false;
+const nowhere = () => undefined;
+/** What was taken up while the list could not be read, as it was before the person changed it: what stands in for the list then is made up, and tells nothing. @type {Map<string, any>} */ const stale = new Map();
+/** Just as it waits, or not at all: what was taken back since is not to come again. */
+export function keepHere() {
+  clearTimeout(keeping); keeping = 0;
+  if (!shelf) return;
+  const files = [...new Set([...dirtyFiles, ...sendingFiles.keys()])].map(path => ({ path, ...S.files.get(path) ?? { ...gone.get(path), text: null } }));
+  // The place of a board goes along: the board may have been taken away by the time.
+  const index = [...new Set([...dirtyIndex, ...sendingIndex, ...files.map(({ path }) => `boards:${path}`)])].map(key => ({ key, mine: pick(S.index, key), base: stale.has(key) ? stale.get(key) : pick(S.indexBase, key) }));
+  const now = ++turn;
+  if (files.length || index.length) { lies = true; keep(shelf, { files, index }).catch(() => { if (now === turn) return drop(shelf); }).catch(nowhere); }
+  else if (lies) { lies = false; drop(shelf).catch(nowhere); }
+}
+/** Goes on with what the last page of this canvas could not save. It waits here as it waited there, and is saved in the same way. */
+export async function waited() {
+  try {
+    await openShelf();
+    const mine = `${S.root}\0`, own = mine + crypto.randomUUID();
+    void navigator.locks.request(own, () => new Promise(() => undefined)).catch(() => { shelf = ""; }); shelf = own;
+    // What came while it was opening is kept as well.
+    if (S.saving) keepHere();
+    for (const name of await names(mine)) {
+      if (name === own) continue;
+      // A page that is still open has its own; one that is just going has a moment for it.
+      if (!await navigator.locks.request(name, { signal: AbortSignal.timeout(300) }, () => true).catch(() => false)) continue;
+      // One after the other: they may be of the same board.
+      if (S.saving && !await flush()) return;
+      const left = await look(name);
+      if (Array.isArray(left?.files) && Array.isArray(left.index)) goOn(left);
+      keepHere(); await drop(name);
+    }
+  } catch { /* shown where nothing may be kept */ }
+}
+/** Puts the page where the other one was, and then takes in what the folder has by now, as if that were news.
+ * @param {{ files: Array<{ path: string, text: string | null, base: string, hash: string | null, unseen?: boolean }>, index: Waits }} left */
+function goOn({ files, index }) {
+  const there = copy(S.index), news = /** @type {Record<string, { text: string, hash: string } | null>} */ ({}), was = new Map();
+  for (const { path, text, base, hash, unseen } of files) {
+    const now = S.files.get(path);
+    if (text !== null) { if (now) was.set(path, now.text); news[path] = now ? { text: now.text, hash: /** @type {string} */ (now.hash) } : null; S.files.set(path, { text, base, hash }); dirtyFiles.add(path); held.set(path, { hash: "", ready: true }); }
+    // Taking away is another thing by now, when somebody has written on it since: then it stays, and its place with it.
+    else if (now?.hash === hash) { S.files.delete(path); gone.set(path, { hash, base, unseen }); dirtyFiles.add(path); }
+  }
+  if (!S.broken) settle(index, there);
+  else {
+    for (const { key, base, mine } of index) {
+      if (key.startsWith("boards:") && S.files.has(key.slice(7)) === (mine === undefined)) continue;
+      stale.set(key, base); lay(S.index, key, mine); if (!same(mine, base)) dirtyIndex.add(key);
+    }
+    setRight();
+  }
+  take({ files: news, index: there, indexHash: S.indexHash, broken: S.broken });
+  emit("index"); emit("texts", { files: files.map(({ path }) => path), drawn: false, was });
+}
+/** What was changed in the index and not saved, with what it was before. @typedef {Array<{ key: string, base?: any, mine?: any }>} Waits */
+/** Puts what waited together with what is there by now. Of what both have changed the later stands, and that is not what waited. @param {Waits} waits @param {Index} there */
+function settle(waits, there) {
+  const lost = /** @type {Waits} */ ([]);
+  for (const { key, base, mine } of waits) {
+    const now = pick(there, key), board = key.startsWith("boards:"), has = board && S.files.has(key.slice(7)); let stands;
+    if (mine === undefined) stands = (board ? has : !same(now, base)) ? now : undefined;
+    else if (now === undefined) stands = (board ? has : !same(mine, base)) ? mine : undefined;
+    // A new board whose place never got there has been given one meanwhile, by nobody.
+    else if (same(now, base) || board && base === undefined) stands = mine;
+    // Changed and changed back: that gives way without a word.
+    else if (same(mine, base)) stands = now;
+    else {
+      const both = rejoin(key, base, mine, now); stands = both ?? joinEntry(base, now, mine);
+      if (both === null && !same(joinEntry(base, mine, now), stands)) lost.push({ key, base, mine });
+    }
+    lay(S.index, key, stands);
+    // The list may name a board still that is gone: here it has only those there are.
+    if (same(stands, pick(S.indexBase, key)) && !(board && !has && mine === undefined)) dirtyIndex.delete(key); else dirtyIndex.add(key);
+  }
+  offerLeft(lost);
+}
+/** What gave way and is on offer. */ let left = /** @type {Waits} */ ([]);
+/** @type {HTMLElement | null} */ let leftLine = null;
+function offerLeft(/** @type {Waits} */ more) {
+  if (!more.length) return;
+  const lost = left = [...leftLine?.isConnected ? left : [], ...more];
+  const wrote = (/** @type {any} */ one) => typeof one === "string" ? one : one?.text ?? "", [said] = lost.filter(({ base, mine }) => wrote(mine) !== wrote(base)).map(({ mine }) => wrote(mine).replace(/\s+/g, " ").trim());
+  leftLine = toast(`上次没存上的，有 ${lost.length} 处后来又有人改过，留下的是后来的${said ? `。你写的是“${[...said].slice(0, 30).join("")}”` : ""}`, { label: "用我的", run: () => {
+    // A board that is gone does not come back by its place.
+    commit("用我的", { index: draft => { for (const { key, base, mine } of lost) { const now = pick(draft, key); if (now !== undefined || !key.startsWith("boards:")) lay(draft, key, now === undefined ? mine : joinEntry(base, mine, now)); } } });
+  } }, 600_000, "left");
 }

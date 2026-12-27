@@ -17,7 +17,7 @@ import { Tell } from "../team/Tell";
 import type { Who } from "./Table";
 
 const shownRecords = 6;
-const Part = ({ name, note, children }: { name: string; note?: ReactNode; children: ReactNode }) => <section aria-label={name} className="flex flex-col gap-2"><h3 className="flex items-baseline justify-between gap-2 font-semibold text-text-secondary">{name}{note}</h3>{children}</section>;
+export const Part = ({ name, note, children }: { name: string; note?: ReactNode; children: ReactNode }) => <section aria-label={name} className="flex flex-col gap-2"><h3 className="flex items-baseline justify-between gap-2 font-semibold text-text-secondary">{name}{note}</h3>{children}</section>;
 
 /** The last records of a registered schedule, the latest first. `trigger`: the latest one the list knows of; nothing else says there is a new record. */
 function Records({ id, trigger, zone, now, onOpenTask }: { id: string; trigger: string; zone: Zone; now: number; onOpenTask: (id: string) => void }) {

@@ -28,10 +28,12 @@ export function briefWorkBoard(board: WorkBoardSnapshot): Record<string, unknown
       unusable: s.usable === false ? (s.unusable ?? []).map(r => ({ code: r.code, reason: cut(r.reason, 90) })) : undefined,
     })),
     sessionsOmitted: board.sessions.length > sessionItems ? board.sessions.length - sessionItems : undefined,
-    ready: board.readyNotQueued.slice(0, readyItems).map(t => ({ task: short(t.taskId), title: cut(t.title, 40) })),
+    ready: board.readyNotQueued.slice(0, readyItems).map(t => ({ task: short(t.taskId), title: cut(t.title, 40), squad: t.squad })),
     readyMore: board.readyNotQueued.length > readyItems ? board.readyNotQueued.length - readyItems : undefined,
-    leader: leaderFirst.slice(0, Math.max(leaderItems, gateCount)).map(i => ({ kind: i.kind, id: short(i.id), task: i.taskId ? short(i.taskId) : undefined, title: cut(i.title, 40), state: i.state, waitingOn: i.waitingOn ? (i.waitingOn.id ?? "任一复核身份") : undefined })),
+    leader: leaderFirst.slice(0, Math.max(leaderItems, gateCount)).map(i => ({ kind: i.kind, id: short(i.id), task: i.taskId ? short(i.taskId) : undefined, title: cut(i.title, 40), state: i.state, squad: i.squad, waitingOn: i.waitingOn ? (i.waitingOn.id ?? "任一复核身份") : undefined })),
     leaderMore: leaderFirst.length > Math.max(leaderItems, gateCount) ? leaderFirst.length - Math.max(leaderItems, gateCount) : undefined,
+    // Theirs to decide: only how much lies there and since when.
+    squads: board.squads?.map(s => ({ name: s.name, lead: s.lead, waiting: s.count, since: s.waiting[0]?.since })),
     full: "work board (without --brief) has every field and the full IDs",
   });
   for (const [q, r, l, s] of [[5, 20, 20, 100], [3, 10, 10, 60], [2, 5, 5, 40], [1, 3, 3, 25], [0, 0, 3, 15]] as const) {

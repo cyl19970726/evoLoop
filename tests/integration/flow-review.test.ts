@@ -8,6 +8,8 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { readLeaderWorkTask } from "@evoloop/adapter-postgres/work-index";
 import { communicationRule } from "@evoloop/core";
+import { squadDayFacts } from "@evoloop/adapter-postgres/squad-day";
+import { standsStillKinds } from "@evoloop/core/squads";
 import { flowProject } from "./flow-fixture.js";
 
 const seats = [{ name: "leader", actorId: "owner" }, { name: "impl", actorId: "dev-impl" }, { name: "check", actorId: "dev-check" },
@@ -32,7 +34,9 @@ async function reviewProject(t: Parameters<typeof flowProject>[0], patchFlow = r
       evidence: "Read the change at its commit", reason: value }, p.actors[as]);
   const checks = async (deliveryId: string) => (await p.queue(deliveryId)).map(i => i.check_id);
   const close = async (taskId: string, deliveryId: string) => p.run(await p.closeCommand(taskId, deliveryId), p.owner);
-  return { ...p, nominate, verdict, checks, close };
+  /** What a squad's day says stands still now. */
+  const stands = async (now = new Date().toISOString()) => (await squadDayFacts(p.pool, p.projectId, { from: now, to: now, stands: standsStillKinds, owner: null })).stuck;
+  return { ...p, nominate, verdict, checks, close, stands };
 }
 
 test("an unnominated Delivery closes on its check alone; a nomination after it queues the review of that Delivery", async t => {
@@ -134,8 +138,16 @@ test("要使用者定 tells the Leader at once, sends nothing back to the author
   const lines = await p.pool.query("SELECT count(*)::int n FROM session_line_entry WHERE project_id=$1 AND task_id=$2 AND source='rework'", [p.projectId, taskId]);
   assert.equal(lines.rows[0].n, 0);
   assert.match(((await p.close(taskId, first.deliveryId)) as { message: string }).message, /review \(要使用者定/);
+  // In a squad's day it stands still until there is another verdict: somebody trying the work decides nothing for the owner.
+  const stands = async () => (await p.stands()).map(row => [row.kind, row.since]);
+  const [asked] = await stands();
+  assert.equal(asked![0], "review_needs_owner");
+  await p.observe("check", taskId, first.deliveryId, "used");
+  await p.verdict(taskId, first.deliveryId, "owner");
+  assert.deepEqual(await stands(), [asked], "asked once more, it waits since the first time");
   // Once decided, the same commit can still be passed.
   await p.verdict(taskId, first.deliveryId, "pass");
+  assert.deepEqual(await stands(), []);
   await p.apply(await p.closeCommand(taskId, first.deliveryId));
 });
 
@@ -248,6 +260,9 @@ test("the same commit delivered again while it waits for 要使用者定 tells t
   const again = await p.reworkDelivery(taskId, "impl", { artifactRevision: commit });
   assert.deepEqual(await p.checks(again.deliveryId), ["check"]);
   assert.equal((await p.notices("review_needs_owner")).length, 2);
+  assert.deepEqual((await p.stands()).map(row => row.kind), ["review_needs_owner"]);
+  await p.verdict(taskId, again.deliveryId, "pass");
+  assert.deepEqual(await p.stands(), []);
 });
 
 test("the author cannot give the verdict on their own Delivery, even as a member of the review step", async t => {
