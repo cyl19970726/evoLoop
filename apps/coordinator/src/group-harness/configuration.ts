@@ -113,6 +113,8 @@ export const groupHarnessEntrySchema = z.strictObject({
     answerSimilarity: z.number().min(0.05).max(1).default(GATE_DEFAULTS.answerSimilarity),
   }).default({ ...GATE_DEFAULTS }),
   groups: z.array(group).max(100).default([]),
+  /** 按词找 (§5.5): the identities that may look for a word in what was said in the groups; the seat that reviews the group assistants. Nobody else has it. */
+  findReaderActorIds: z.array(z.string().trim().min(1).max(100)).max(20).default([]),
 });
 /** Whether the harness acts for this entry (enabled and mode act); otherwise it only records, or is off. */
 export const acts = (entry: Pick<GroupHarnessEntry, "enabled" | "mode">): boolean => entry.enabled && entry.mode === "act";
