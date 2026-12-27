@@ -65,6 +65,48 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await form(page).getByRole("alert").filter({ hasText: "没能让它接着做：现在连不上服务，没有发送。" }).waitFor({ timeout: 5_000 });
   });
 
+  // Both buttons of a stopped Turn's card say something for the person, and neither is kept by a machine that cannot reach the service.
+  for (const [name, scene, content] of [
+    ["接着做", { chat: chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" }), recovery: { gate: gate("blocked"), hold: null, onWords: true } }, goOn],
+    ["换一种办法", { chat: failedChat(), recovery: { gate: gate("open"), hold: null } }, "换一种办法做，先用一句话说打算怎么做。"],
+  ] as const) await t.test(`${name} with the service out of reach: the press says the words did not go, and can be made again`, async t => {
+    const { page, sent } = await open(t, dist, scene);
+    const button = card(page).getByRole("button", { name, exact: true });
+    const lost = card(page).getByRole("alert").filter({ hasText: "连不上服务，没发出去。" });
+    const off = () => button.evaluate((element: Element) => element.getAttribute("aria-disabled") === "true" || (element as HTMLButtonElement).disabled);
+    const said = async () => (await sent("chat.send")).map(one => one.content);
+    await button.waitFor({ timeout: 5_000 });
+    await push(page, "link", { state: "offline", since: at(1), heardAt: at(1) });
+    await page.evaluate("window.fails = { 'chat.send': { code: 'OFFLINE', message: '现在连不上服务，没有发送，草稿还在。' } }");
+    await stood(page);
+    await button.click();
+    await lost.waitFor({ timeout: 5_000 });
+    assert.equal(await off(), false, "can be pressed again");
+    assert.equal(await form(page).getByRole("alert").count(), 0, "said where the button is, once");
+    // Reached again: the sentence goes by itself. Pressed twice before the answer comes, the words are said once.
+    await page.evaluate("window.fails = null; window.hold = true");
+    await push(page, "link", { state: "online", chat: true });
+    await lost.waitFor({ state: "detached", timeout: 3_000 });
+    await button.click();
+    await page.waitForFunction(() => (window as any).sent.filter(([name]: [string]) => name === "chat.send").length === 2, undefined, { timeout: 3_000 });
+    assert.equal(await off(), true, "dim while the answer is on its way");
+    await button.click({ force: true });
+    await page.evaluate("window.answer({})");
+    await stood(page);
+    assert.deepEqual(await said(), [content, content]);
+    assert.equal(await off(), true, "kept: not to be said again");
+  });
+
+  await t.test("another reason a press does not go through is the service's own sentence", async t => {
+    const chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" });
+    const { page } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
+    await inCard(page);
+    await page.evaluate("window.fails = { 'chat.send': { code: 'INVALID_REQUEST', message: '这里不能发消息。' } }");
+    await stood(page);
+    await card(page).getByRole("button", { name: "接着做", exact: true }).click();
+    await card(page).getByRole("alert").filter({ hasText: "这里不能发消息。" }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("one's own stop: where it stopped, and the button says go on", async t => {
     const chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" });
     const { page, sent } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
@@ -108,6 +150,16 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await pass(page, 10_000);
     await card(page).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 3_000 });
     assert.equal(await goButtons(page).count(), 0);
+  });
+
+  await t.test("while it works the head says what it is doing; on its way is said only when it is not working", async t => {
+    const running = chatOf([words("q", "把导出跑过"), { ...step(1), state: "running", exitCode: null, durationMs: null }], [turn({ state: "running", completedAt: null })], { session: "working" });
+    const { page } = await open(t, dist, { chat: running, recovery: { gate: gate("message_pending"), hold: null }, clock: at(3) });
+    const head = page.locator("main header");
+    await head.getByRole("button", { name: /step 1，已 3 分钟/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await head.getByText("正在接上").count(), 0);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" })) });
+    await head.getByText("正在接上").waitFor({ timeout: 5_000 });
   });
 
   await t.test("held with no stopped Turn: a card of its own, above the words that wait, with the button when something can be pressed", async t => {
