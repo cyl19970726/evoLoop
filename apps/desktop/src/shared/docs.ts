@@ -4,6 +4,7 @@
  */
 import type { Document, DocumentKind, DocumentStatus } from "@evoloop/contracts";
 import { clockTime, dayOf, midnightOf, type Zone } from "./day";
+import { fitted, type Pointed } from "./pointed";
 
 export const docTabs = [["daily", "日报"], ["spec", "方案"], ["review", "复盘"], ["report", "报告"], ["talk", "讨论"], ["other", "其他"]] as const;
 export type DocTab = (typeof docTabs)[number][0];
@@ -37,6 +38,22 @@ export const markOf = (of: Pick<DocRow, "status" | "revisionId" | "adoptedRevisi
 /** Which tab a document is read under, by name: for a list that holds several kinds. */
 export const tabNameOf = (row: Pick<DocRow, "kind" | "reportDay">): string => docTabs.find(([tab]) => tab === (row.reportDay ? "daily"
   : row.kind === "spec" ? "spec" : row.kind === "organization_review" ? "review" : row.kind === "report" ? "report" : row.kind === "discussion" || row.kind === "issue" ? "talk" : "other"))![1];
+
+/** What stands beside an opened document: the ones under the same tab. Null: it is under none (found by search, or among 看全部). */
+export function sameKind(shelf: DocShelf, id: string): { tab: DocTab; name: string; rows: DocRow[]; /** Not read to the end. */ more: boolean } | null {
+  const found = docTabs.find(([tab]) => shelf.tabs[tab].some(row => row.id === id));
+  return found ? { tab: found[0], name: found[1], rows: shelf.tabs[found[0]], more: shelf.more.includes(found[0]) } : null;
+}
+
+/** What goes at the head of words said about a document (shared/pointed): which one, which revision, and the words that were marked. */
+export const aboutDocument = (document: { id: string; title: string }, revisionId: string, marked: string): Pointed =>
+  fitted({ kind: "doc", label: document.title, where: [`文档 ${document.id}，版本 ${revisionId}`], quote: marked.trim() });
+
+/** A sentence put into the box by a press: after what is written there, and not a second time. */
+export function takenWith(written: string, sentence: string): string {
+  const words = written.trimEnd();
+  return words.includes(sentence) ? written : words ? `${words}\n${sentence}` : sentence;
+}
 
 /** A tab with nothing in it is not drawn. */
 export const tabsShown = (shelf: DocShelf): DocTab[] => docTabs.map(([tab]) => tab).filter(tab => shelf.tabs[tab].length > 0 || tab === "report" && shelf.anyReport);
