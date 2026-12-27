@@ -424,7 +424,8 @@ test("in a squad the leader hears of a stall first; the coordinator is told once
   const [first, ...more] = await f.told(f.lead);
   assert.equal(more.length, 0); assert.match(first!, /^【会话卡住】/); assert.ok(first!.includes(message));
   assert.deepEqual(await f.told(f.recipient), []); await f.reads();
-  await f.round("2026-12-13T04:42:01Z", 31); await f.round("2026-12-13T05:42:01Z", 90);
+  await f.round("2026-12-13T04:42:01Z", 31); assert.equal((await f.told(f.recipient)).length, 1, "after the file's 30 minutes, not the usual hour");
+  await f.round("2026-12-13T05:42:01Z", 90);
   assert.equal((await f.told(f.lead)).length, 1);
   const [second, ...again] = await f.told(f.recipient);
   assert.equal(again.length, 0); assert.match(second!, /^「开发组」的组长先收到了这一条，到现在还没好。【会话卡住】/);
@@ -477,6 +478,14 @@ test("a message that is there is not one that did not get through, whatever its 
     await f.pool.query("UPDATE session_attention_delivery SET state=$3 WHERE project_id=$1 AND recipient_session_id=$2", [f.projectId, f.lead, state]);
     await f.round("2026-12-13T04:02:06Z");
   }
+  assert.equal((await f.told(f.lead)).length, 1); assert.deepEqual(await f.told(f.recipient), []);
+});
+
+test("a notice this service was stopped before sending is not one that did not get through: the leader gets it, the coordinator hears nothing", async t => {
+  const f = await withoutRequirementsSession(t, {});
+  await f.queue("2026-12-13T03:52:00Z"); f.refused.add(f.lead); await f.round("2026-12-13T04:02:01Z");
+  await f.pool.query("UPDATE session_attention_delivery SET state='pending',reason=NULL WHERE project_id=$1 AND recipient_session_id=$2", [f.projectId, f.lead]);
+  f.refused.clear(); await f.round("2026-12-13T04:02:06Z");
   assert.equal((await f.told(f.lead)).length, 1); assert.deepEqual(await f.told(f.recipient), []);
 });
 
