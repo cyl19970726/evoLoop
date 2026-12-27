@@ -31,6 +31,14 @@ function ledBy(team: Team | null, principal: Principal): SquadLead | null {
   }
   return null;
 }
+/** The leader of the squad this Session is in; null: in none, in one without a leader, or it is the leader's own. */
+export function leaderOverSession(team: Team | null, sessionId: string): SquadLead | null {
+  const member = team?.members.find(m => m.sessionId === sessionId), squad = member && team!.squads?.find(s => s.lead !== undefined && squadPeople(s).includes(member.name));
+  const lead = squad && team!.members.find(m => m.name === squad.lead);
+  return squad && lead?.sessionId && lead !== member ? { squad, lead } : null;
+}
+/** How long what stands still is the leader's before the coordinator is told too. */
+export const stuckMinutes = (squad: Squad): number => flowDurationMinutes(squadUp(squad)!.stuck);
 function squadOfAll(team: Team, members: readonly Member[]): Squad | null {
   const found = new Set(members.map(m => team.squads?.find(s => squadPeople(s).includes(m.name)) ?? null));
   return found.size === 1 ? [...found][0]! : null;
