@@ -12,8 +12,8 @@ export type GoalMap = Omit<Served, "tasks"> & { tasks: GoalMapTask[] };
 /** What is said of a Task in place of 返工: nobody knows how its last Run ended, so it may be at it yet; or it first waits for something. */
 const first: ReadonlySet<Waits> = new Set(["unsure", "held", "check", "task"]);
 /** Of the open work, those sent back that are still to be made again. Given to a person by hand, it is said whom it waits for. */
-export const toRedo = (rows: ReadonlyArray<{ id: string; at: Pick<StandsAt, "back" | "waits" | "person"> }>): string[] =>
-  rows.flatMap(({ id, at }) => at.back && !first.has(at.waits) && !(at.person && (at.waits === "take" || at.waits === "turn")) ? [id] : []);
+export const toRedo = (rows: ReadonlyArray<{ id: string; at?: Pick<StandsAt, "back" | "waits" | "person"> }>): string[] =>
+  rows.flatMap(({ id, at }) => at?.back && !first.has(at.waits) && !(at.person && (at.waits === "take" || at.waits === "turn")) ? [id] : []);
 /** The map has a Task that was sent back under way while somebody makes it again: which these are (`ids`), the list of open work says (`toRedo`). */
 export function withBack(map: GoalMap, ids: readonly string[]): GoalMap {
   const sent = new Set(ids);
