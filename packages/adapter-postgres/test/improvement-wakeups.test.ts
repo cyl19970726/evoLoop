@@ -49,7 +49,7 @@ before(async () => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    for (const [role, proposal] of [[leadRole, { templateKey: "lead" }], [retroRole, { templateKey: "cognition" }], [deskRole, { roleClass: "business" }]] as const) {
+    for (const [role, proposal] of [[leadRole, { templateKey: "lead", title: "Lead" }], [retroRole, { templateKey: "cognition", title: "复盘" }], [deskRole, { roleClass: "business", title: "值班助理" }]] as const) {
       const revision = randomUUID();
       await client.query(`INSERT INTO role_definition(project_id,role_id,version,current_revision_id,state,proposed_by,created_at_utc,review_at_utc,trial_started_at_utc)
         VALUES($1,$2,1,$3,'trial','lead',now(),now()+interval '1 day',now())`, [projectId, role, revision]);
@@ -240,7 +240,10 @@ test("not in place: whoever has it, a day later the Leader, a day later the user
   const [asked] = await told();
   assert.equal(asked!.to, "user"); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
   const stored = await request(asked!.id);
-  assert.match(stored.reader_brief.question, /^没装上：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /^说好 (?:\d+年)?\d+月\d+日 装上，到现在还没人说装好了。,叫过night，也告诉过统筹，都没动。,你选了，统筹去办。不选，它就一直停着，哪个群的下一件改进都开始不了。$/);
+  assert.match(stored.reader_brief.question, /^没装上：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /^说好 (?:\d+年)?\d+月\d+日 装上，到现在还没人说装好了。,叫过值班助理，也告诉过统筹，都没动。,你选了，统筹去办。不选，它就一直停着，哪个群的下一件改进都开始不了。$/);
+  // The Leader gets nothing but this with the answer: what the card says first, then the text, with the names the user knows.
+  assert.ok(stored.question.startsWith(`${stored.reader_brief.facts.join("\n")}\n下面是这件任务的正文。\n\n【出自哪件真事】`)); assert.match(stored.question, /改到谁：值班助理\n[^]*谁：值班助理\n/); assert.doesNotMatch(stored.question, /night/);
+  assert.match((await task(taskId)).content, /改到谁：night\n/, "what the Task keeps is not touched");
   assert.equal(stored.session_id, seats.lead, "the answer goes to the Leader"); assert.equal(stored.task_id, taskId); assert.equal(stored.expires_at, null); assert.equal(stored.default_answer, null);
   pass(20 * DAY); assert.deepEqual(await told(), [], "nobody is told a second time");
   await cancel(taskId); await round();
@@ -328,7 +331,7 @@ test("the Leader has it: told once, then the user, who is not told that nothing 
   assert.equal(first!.to, "lead"); assert.match(first!.text, /过了装上的日子/);
   pass(DAY);
   const [asked, ...more] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /叫过leader，没动。/); assert.doesNotMatch(asked!.text, /叫不到|告诉过统筹/); assert.deepEqual(more, []);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /叫过统筹，没动。/); assert.doesNotMatch(asked!.text, /叫不到|告诉过统筹/); assert.deepEqual(more, []);
   await cancel(taskId); await round();
 });
 
@@ -523,10 +526,10 @@ test("found bad and reopened: what the user said before is over; they are asked 
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /上次试过判了不好，那以前答的“可以改”不算了。系统几分钟内会去问使用者/);
   const [again, ...more] = await told();
   assert.equal(again!.to, "user"); assert.notEqual(again!.id, first!.id); assert.deepEqual(more, []); assert.deepEqual(again!.options, ["可以改", "先不改"]);
-  assert.match(again!.text, new RegExp(`上次 (?:\\d+年)?${installed.getUTCMonth() + 1}月${installed.getUTCDate()}日 说装上了，retro说不好：这一周重复问了 2 次。`));
+  assert.match(again!.text, new RegExp(`上次 (?:\\d+年)?${installed.getUTCMonth() + 1}月${installed.getUTCDate()}日 说装上了，复盘说不好：这一周重复问了 2 次。`));
   for (const words of ["换回去没有：换回去了，交接页还是原来那样。", "以前答过“可以改”的，也不算了", "改成：交接先写已经问过什么。"]) assert.ok(again!.text.includes(words), words);
   const { facts } = (await request(again!.id)).reader_brief;
-  assert.match(facts[0], /^上次 .*retro说不好：/); assert.match(facts[1], /^换回去没有：换回去了/); assert.match(facts[2], /^这回改成：交接先写已经问过什么。跟上次一样。$/);
+  assert.match(facts[0], /^上次 .*复盘说不好：/); assert.match(facts[1], /^换回去没有：换回去了/); assert.match(facts[2], /^这回改成：交接先写已经问过什么。跟上次一样。$/);
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /不算了。已经在使用者的“等你处理”里问了/);
   await answer(again!.id, "可以改"); assert.deepEqual(await told(), [], "and once they said so it is theirs no more");
 
@@ -540,7 +543,7 @@ test("found bad and reopened: what the user said before is over; they are asked 
   await apply(await start(taskId)); await reopen(taskId, "卡住了\n换回去没有：还没换回去"); await update(taskId, text({ kind: "规矩", change: "只写问过什么。" }));
   const [fourth] = await told();
   assert.match((await request(fourth!.id)).reader_brief.facts[2], /^这回改成：只写问过什么。$/);
-  assert.match(fourth!.text, /retro说不好（后来又开过工，没有结论）：/); assert.match(fourth!.text, /换回去没有：还没换回去/); assert.doesNotMatch(fourth!.text, /先放回来/);
+  assert.match(fourth!.text, /复盘说不好（后来又开过工，没有结论）：/); assert.match(fourth!.text, /换回去没有：还没换回去/); assert.doesNotMatch(fourth!.text, /先放回来/);
   await answer(fourth!.id, "先不改"); assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /答了“先不改”/);
 });
 
@@ -551,8 +554,10 @@ test("found bad and they said yes once more: it is another try, and nobody is to
   assert.deepEqual(await told(), [], "it was found bad more than a day ago, and that is over");
   pass(3 * DAY); const [late, ...more] = await told();
   assert.equal(late!.to, "night"); assert.match(late!.text, /过了装上的日子/); assert.doesNotMatch(late!.text, /换回原样/); assert.deepEqual(more, []);
-  pass(DAY); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [asked] = await told();
-  assert.match(asked!.text, /^没装上：/); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
+  const look = "以前说装上过，取消以前先看一眼装的地方，还在就先换回去。";
+  pass(DAY); const [leader, ...none] = await told(); assert.deepEqual([leader!.to, none], ["lead", []]); assert.ok(leader!.text.includes(look), "cancelled as it is, the bad one may be left there");
+  pass(DAY); const [asked] = await told();
+  assert.match(asked!.text, /^没装上：[^\n]*\n上次没试好，这回说好 /); assert.ok(asked!.text.includes(look)); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
   await cancel(taskId); await round();
 });
 
@@ -1029,4 +1034,14 @@ test("nothing of this touches a Task of another method, or a request somebody el
   await told();
   assert.equal((await request(requestId)).state, "open");
   await cancel(other);
+});
+
+test("the user reads who it is as the list of the team has them: what the Session is called, and the seat before that", async () => {
+  const taskId = await create(); await apply(await start(taskId));
+  const first = async () => (await workflow.improvementWatch(projectId))!.chase.find(one => one.taskId === taskId)!.first;
+  await apply({ type: "session.profile.set", target: { kind: "owned", sessionId: seats.night }, expectedVersion: 0, displayName: "夜班二号", purpose: "值夜", membership: "current", tenure: "resident", reason: "起个名字" });
+  assert.deepEqual(await first(), { id: "night-actor", name: "night", shown: "夜班二号" });
+  await pool.query(`INSERT INTO agent_seat(project_id,seat_id,role_id,name,current_seq,current_session_id,operation_id,create_reason,created_by,created_at)
+    VALUES($1,$2,$3,'夜班',1,$4,$5,'seed','owner',now())`, [projectId, randomUUID(), deskRole, seats.night, randomUUID()]);
+  assert.deepEqual(await first(), { id: "night-actor", name: "night", shown: "夜班" });
 });

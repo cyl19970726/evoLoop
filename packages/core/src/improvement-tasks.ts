@@ -55,11 +55,25 @@ export const plainHeadings = (text: string): string => linesOf(text.replace(/\r\
 const written = (text: string | undefined): string | null => { const value = text?.trim().replace(/[。；;]$/, "").trim(); return value && !/^(?:待定|tbd)$/i.test(value) ? value : null; };
 const twice = "写了两遍，留一个";
 type Read = { value: string | null; twice: boolean };
-/** The line `label：…` of a part, with or without a list mark or bold. */
+/** The line `label：…` of a part, with or without a list mark or bold: up to what it says, and what it says. */
+const lineFor = (label: string): RegExp => new RegExp(`^(\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?${label}(?:\\*\\*|__)?\\s*[:：](?:\\*\\*|__)?)(.*)$`);
 function labelled(lines: readonly Line[] | undefined, label: string): Read {
-  const line = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?${label}(?:\\*\\*|__)?\\s*[:：](?:\\*\\*|__)?(.*)$`);
-  const found = (lines ?? []).flatMap(item => { const text = item.code ? undefined : line.exec(item.text)?.[1]; return text === undefined ? [] : [text]; });
+  const line = lineFor(label);
+  const found = (lines ?? []).flatMap(item => { const text = item.code ? undefined : line.exec(item.text)?.[2]; return text === undefined ? [] : [text]; });
   return { value: found.length === 1 ? written(found[0]) : null, twice: found.length > 1 };
+}
+const NAMED = new Map([["改哪一样", lineFor("改到谁")], ["谁提的", lineFor("谁")]]);
+/**
+ * The text as a person reads it: where who it is for, or who raised it, is one name of the team file and nothing else, it has the name they know. Two names, or
+ * words beside one, stay as they are written: nothing is guessed at. Only for showing; what the Task keeps is not touched.
+ */
+export function withNames(content: string, names: ReadonlyMap<string, string>): string {
+  let line: RegExp | undefined;
+  return linesOf(content.replace(/\r\n?/g, "\n")).map(({ title, line: { text, code } }) => {
+    if (title !== undefined) line = NAMED.get(title);
+    const found = title === undefined && !code ? line?.exec(text) : null, name = found && names.get(written(found[2]) ?? "");
+    return name ? `${found[1]}${/^\s*/.exec(found[2]!)![0]}${name}` : text;
+  }).join("\n");
 }
 /** The line that says what it becomes, wherever it stands; two of them are not one. */
 const changeOf = (text: string): string | null => labelled(linesOf(text).map(({ line }) => line), "改成").value;

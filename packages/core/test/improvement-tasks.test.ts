@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contentWithAcceptance } from "../src/live-use.js";
 import { assertAfterCloseLine } from "../src/required-lines.js";
-import { agreedText, agreedTo, improvementGaps, improvementInShort, meets, placeOf, plainHeadings, readImprovement, sameChange, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
+import { agreedText, agreedTo, improvementGaps, improvementInShort, meets, placeOf, plainHeadings, readImprovement, sameChange, seatKind, whoAgrees, withNames, type Seat } from "../src/improvement-tasks.js";
 
 const body = (more: Record<string, string | null> = {}) => Object.entries({
   出自哪件真事: "上周三夜班的一次交接。", 什么毛病: "同一个问题被问了两遍。",
@@ -84,6 +84,14 @@ test("the same change is the same words about what changes and for whom: for mor
 
 test("headings are shown without their marks, and an example in a code block stays as it is", () =>
   assert.equal(plainHeadings("## 什么毛病：\r\n字\n### **一** ##\n```\n# 留着\n```\n#不是"), "【什么毛病】\n字\n【一】\n```\n# 留着\n```\n#不是"));
+
+test("who it is for and who raised it are shown by the name a person knows, where that name is all the line says", () => {
+  const names = new Map([["night", "夜班助理"], ["day-2", "日班助理"]]);
+  const text = (who: string, by: string) => `## 什么毛病\n\nnight 没写\n\n谁：night\n\n## 改哪一样\n\n- **改到谁**：${who}\n改成：night 先写\n\n\`\`\`\n改到谁：night\n\`\`\`\n\n## 谁提的\n\n谁：${by}\n原话在哪：night`;
+  assert.equal(withNames(text("night", "day-2 "), names), text("夜班助理", "日班助理"), "those two lines and no other");
+  assert.equal(withNames(text("night。", "night"), names), text("夜班助理", "夜班助理"));
+  for (const [who, by] of [["night、day-2", "night（值夜的）"], ["nights", "所有人"], ["夜班", "统筹"]] as const) assert.equal(withNames(text(who, by), names), text(who, by), "nothing is guessed at");
+});
 
 test("money needs the line that says how it was worked out; 说不准 about money counts as money", () => {
   const missing = ["改哪一样（花钱，要写怎么推出来的）"];
