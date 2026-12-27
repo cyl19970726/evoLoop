@@ -195,14 +195,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   await t.test("a session held by a stop is let go from its page, only where that would do something", async t => {
     const held = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: own });
     await enter(held.page, "核对口径");
-    await held.page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });
+    await held.page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
     await stood(held.page);
-    await held.page.getByRole("button", { name: "让它接着做" }).first().click();
+    await held.page.getByRole("button", { name: "接着做", exact: true }).click();
     await held.page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "command.run" && JSON.stringify(input).includes("runtime.session.recovery.resume")), undefined, { timeout: 5_000 });
     const stuck = await open(t, dist, { chat: failedChat(), recovery: stopped(false), resources: own });
     await enter(stuck.page, "核对口径");
-    await stuck.page.getByRole("status").filter({ hasText: "现在发的话先排着" }).waitFor({ timeout: 5_000 });
-    assert.equal(await stuck.page.getByRole("button", { name: "让它接着做" }).count(), 0);
+    await stuck.page.getByRole("region", { name: "这一轮停了" }).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+    assert.equal(await stuck.page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
   });
 
   await t.test("one still being made, or never made, says so and has no box", async t => {
