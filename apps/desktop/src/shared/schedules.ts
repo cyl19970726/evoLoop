@@ -3,7 +3,7 @@
  * Times are said in the project's zone, whatever zone a routine was registered in. Nothing is said that the service has not: a time with
  * no record is never drawn as one that happened, and a Task that was opened is not a thing done.
  */
-import { routineOverdueGraceMinutes, type RoutineHealthItem } from "@evoloop/contracts/routine-health";
+import { routineOverdueGraceMinutes, routineRecentCount, type RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { dailyRuleInstant, scheduleWallClock, scheduleZoneFormat, type MisfirePolicy, type Occurrence } from "@evoloop/contracts/scheduling";
 import { clockTime, dayOf, midnightOf, readTime, type Zone } from "./day";
 
@@ -101,7 +101,7 @@ export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { ba
     .map(record => runOf(record, zone)).filter(run => run.at >= from && run.at < to && run.at <= now);
   const drawn = (run: Run, at: number): Tick => ({ at, look: lookOf[run.ran], said: run.said });
   // Fewer records than the service lists at most are all there are: nothing is known to have been due before the first of them.
-  const first = listed && listed.length < recentListed ? Math.min(...listed.map(record => Date.parse(record.plannedAtUtc))) : -Infinity;
+  const first = listed && listed.length < routineRecentCount ? Math.min(...listed.map(record => Date.parse(record.plannedAtUtc))) : -Infinity;
   const overdue = item.overdue ? Date.parse(item.overdue.expectedAtUtc) : Infinity, checked = item.watermarkUtc ? Date.parse(item.watermarkUtc) : -Infinity;
   // A schedule with nothing left of its rule (its authorization is over) is not run again: nothing is coming, and nothing waits.
   const ended = item.kind === "schedule" && item.nextAtUtc === null;
@@ -237,9 +237,8 @@ export type Ran = "done" | "late" | "open" | "cancelled" | "skipped" | "queued" 
 /** `said`: what became of it; `words`: the same after its day and time. */
 export interface Run { at: number; ran: Ran; said: string; words: string }
 
-/** So many of the last records the service lists at most. */
-const recentListed = 7;
-const listedOf = (item: RoutineHealthItem): Recent[] | undefined => (item as RoutineHealthItem & { recent?: Recent[] }).recent;
+/** Not there: an older service, or a timed series. */
+const listedOf = (item: RoutineHealthItem): Recent[] | undefined => item.recent;
 
 /** One record as it is drawn and said, on the day's line and among the last times alike. `observedAtUtc` null: nothing says whether it was late. */
 function runOf({ plannedAtUtc, observedAtUtc, state, task }: Omit<Recent, "observedAtUtc"> & { observedAtUtc: string | null }, zone: string): Run {
@@ -252,7 +251,7 @@ function runOf({ plannedAtUtc, observedAtUtc, state, task }: Omit<Recent, "obser
 /** The last seven of them, oldest first. */
 export function recentRuns(item: RoutineHealthItem, zone: Zone): Run[] {
   const listed = listedOf(item);
-  return zone && listed ? listed.slice(-recentListed).map(record => runOf(record, zone)) : [];
+  return zone && listed ? listed.slice(-routineRecentCount).map(record => runOf(record, zone)) : [];
 }
 
 /**
