@@ -1922,3 +1922,29 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     await page.locator("header").getByText("订单页让对账的人一次办完").waitFor({ timeout: 5_000 });
   });
 });
+
+test("the Task page's pull request: a merge tells no event, so it is asked again while looked at; one that was not read is said to be unread", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
+  const address = "https://code.example/a/b/pull/12", reading = `resource:taskPullRequests:${taskId}`;
+  const snapshot = { number: 12, title: "改导出", url: address, state: "open", headBranch: "fix", baseBranch: "main", headSha: "a".repeat(40), commitCount: 1, checks: [] };
+  const item = (more: object) => read({ items: [{ number: 12, snapshot, fetchedAt: at(9), stale: false, error: null, ...more }] });
+  const made = scene(detail({ task: { ...detail().task, state: "in_progress" }, deliveries: [{ ...delivery, artifactRef: address, artifactRevision: "a".repeat(40) }] }));
+  // Read at 8:59 by the page's clock, which stands later than that.
+  const { page } = await open(t, dist, { ...made, clock: at(70), resources: { ...made.resources, [reading]: item({}) } });
+  await toTask(page);
+  await page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "resource.refresh" && input.ref.name === "taskPullRequests"), undefined, { timeout: 8_000 });
+  const main = page.locator("main");
+  await main.getByRole("tab", { name: "交来的" }).click();
+  const card = main.getByRole("tabpanel", { name: "交来的" });
+  await card.getByText("开着", { exact: true }).waitFor({ timeout: 5_000 });
+  // The service did not get to read it.
+  await push(page, reading, item({ snapshot: null, stale: true, error: "读取 PR #12 失败" }));
+  await card.getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await card.getByText("开着", { exact: true }).count(), 0);
+  // Nothing of it was had at all.
+  await push(page, reading, item({ snapshot: { ...snapshot, state: "merged" } }));
+  await card.getByText("已合并", { exact: true }).waitFor({ timeout: 5_000 });
+  await push(page, reading, { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
+  await card.getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+});

@@ -16,16 +16,19 @@ export function referenceOf(held: Held): ArtifactReference | null {
   catch { return null; }
 }
 
-type PullState = "open" | "merged" | "closed";
+/** `unread`: it was asked after and how it stands now was not had. */
+type PullState = "open" | "merged" | "closed" | "unread";
 
 /**
- * What was read of a pull request, or null. The service reads by number in this Project's repository, and the hand-in may name another's. Of a
- * read that failed only what cannot change since is still said of how it stands: merged.
+ * What was read of a pull request. Null: nothing of it yet. The service reads by number in this Project's repository, and the hand-in may name
+ * another's. Of a read that failed only what cannot change since is still said of how it stands: merged.
  */
 export function readOf(pulls: readonly PullRequestStatus[], pull: { number: number; url: string | null }): { title: string | null; state: PullState | null } | null {
   const found = pulls.find(item => item.number === pull.number), snapshot = found?.snapshot;
-  if (!snapshot || (pull.url && repository(pull.url) !== repository(snapshot.url))) return null;
-  return { title: snapshot.title?.trim() || null, state: found.stale && snapshot.state !== "merged" ? null : snapshot.state ?? null };
+  if (!found) return null;
+  if (!snapshot) return { title: null, state: "unread" };
+  if (pull.url && repository(pull.url) !== repository(snapshot.url)) return null;
+  return { title: snapshot.title?.trim() || null, state: found.stale && snapshot.state !== "merged" ? "unread" : snapshot.state ?? null };
 }
 
 export interface Piece {

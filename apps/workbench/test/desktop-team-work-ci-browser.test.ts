@@ -271,6 +271,12 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.equal(await column(page, title).getByRole("region", { name: "走到哪一步" }).count(), 0);
     await push(page, one, day.resources[one]); await column(page, title).getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 });
     assert.deepEqual((await said(page, title, "交了什么")).slice(1), ["交以前自己检查过，通过", "PR 的检查没读到"]);
+    // What was read before and could not be had again is not said as though it stood so now.
+    const pulls = `resource:taskPullRequests:${uuid(410)}`, held = day.resources[pulls] as object;
+    await push(page, pulls, { ...held, freshness: "failed", error: unread.error });
+    await column(page, title).getByRole("region", { name: "交了什么" }).getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await column(page, title).getByRole("region", { name: "交了什么" }).getByText("开着", { exact: true }).count(), 0);
+    await push(page, pulls, held);
     // Not heard of again since, whether they are still at the other one is not known.
     assert.equal((await said(page, title, "走到哪一步")).at(-1), "13:57 独立体验正在忙“登录页移动端修复”");
     await push(page, "resource:teamDay", { ...day.resources["resource:teamDay"] as object, freshness: "failed", error: unread.error }); await column(page, title).getByText("独立体验在忙“登录页移动端修复”").waitFor({ timeout: 5_000 });
