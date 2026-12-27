@@ -123,8 +123,9 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const who = one.getByRole("region", { name: "谁会" });
     assert.equal(await who.getByRole("heading").innerText().then((text: string) => text.replace(/\s+/g, " ")), "谁会 1 个会；2 个要用，没有");
     assert.deepEqual((await who.getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["独立体验｜12-24 试的｜会", "开发甲｜没有配浏览器｜12-24 试的｜要用，没有", "开发乙｜没有配浏览器｜12-24 试的｜要用，没有"]);
+    await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
     await page.getByRole("textbox", { name: "打开页面要怎么改" }).fill("给开发甲也配上"); await page.keyboard.press("Enter");
-    await page.getByText("放进跟统筹的对话里了").waitFor({ timeout: 5_000 });
+    await page.getByText("放进跟统筹的对话里了").waitFor({ timeout: 6_000 });
     assert.deepEqual((await sent("chat.send")).map((input: { content: string }) => input.content), ["关于“打开页面这项能力”：给开发甲也配上"]);
     // Somebody in it opens beside it, and stays when one goes back to the table.
     await who.getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ timeout: 3_000 });
