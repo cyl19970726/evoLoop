@@ -149,6 +149,7 @@ import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { nominatorClass, senderClassesFrom, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientConfig, resolveLineRecipient } from "./session-line/recipient.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
+import { besideConfiguration, OutsideSchedules } from "./outside-schedules/service.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -1371,6 +1372,7 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   terminals,
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
+  outsideSchedules: new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), log: line => console.warn(line) }),
   capabilityTrials,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool, personsOf),

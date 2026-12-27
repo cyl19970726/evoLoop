@@ -18,7 +18,9 @@ export const leaderNoticePacketCommands = [
     outcome: z.enum(["delivered", "seen", "failed", "unknown", "withdrawn"]), turnId: z.string().trim().min(1).max(256).optional(),
     turnStarted: z.boolean().optional(), gateBlocked: z.boolean().optional(), evidence: note.optional() }),
   // The Leader's decision about one item. The version makes a repeat harmless: a stale version is refused, the same operation replays.
-  z.strictObject({ ...base, type: z.literal("leader.notice.handle"), noticeId: id, expectedVersion: z.number().int().positive(),
+  // Versions count from 1 in every packet, so an item that was in several is only told apart by `packetId`; left out, it is the latest one. A squad's
+  // leader has to name it.
+  z.strictObject({ ...base, type: z.literal("leader.notice.handle"), noticeId: id, packetId: id.optional(), expectedVersion: z.number().int().positive(),
     disposition: z.enum(["handled", "deferred"]), reason: note, notBefore: z.iso.datetime({ offset: true }).optional() }),
   z.strictObject({ ...base, type: z.literal("leader.noticePacket.recover"), packetId: id, reason: note }),
 ] as const;
@@ -68,7 +70,7 @@ export interface LeaderNoticePacketTransaction extends LeaderNoticePacketReader 
   markLeaderNoticePacketSent(packetId: string, at: string): Promise<LeaderNoticePacket>;
   observeLeaderNoticePacket(input: { packetId: string; outcome: "delivered" | "seen" | "failed" | "unknown" | "withdrawn"; turnId: string | null;
     turnStarted: boolean; gateBlocked: boolean; evidence: string | null; at: string }): Promise<LeaderNoticePacket>;
-  handleLeaderNoticeItem(input: { noticeId: string; expectedVersion: number; disposition: "handled" | "deferred"; reason: string; notBefore: string | null;
+  handleLeaderNoticeItem(input: { noticeId: string; packetId: string | null; expectedVersion: number; disposition: "handled" | "deferred"; reason: string; notBefore: string | null;
     actorId: string; operationId: string; at: string }): Promise<LeaderNoticePacketItem>;
   recoverLeaderNoticePacket(input: { packetId: string; reason: string; actorId: string; at: string }): Promise<LeaderNoticePacket>;
 }
