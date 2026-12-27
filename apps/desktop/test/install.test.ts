@@ -396,6 +396,20 @@ test("who is in the team is decided here: a list the version before saved is rea
   await see<TeamView>(again, spaceId, { name: "team" }).until(item => !!item.data?.members.length, "the list is read again");
 });
 
+test("so is a list that was saved before it was told who gives the others their work", async t => {
+  const { dir, from, app, spaceId, path } = await open(t, 5);
+  await until(() => !!app.opened(spaceId)!.store.resource("team", ""), "the team is on this computer");
+  app.stop();
+  // By the rule there was then: it lists the same ones, and says less of them.
+  const file = new DatabaseSync(path);
+  assert.equal(file.prepare("UPDATE resource SET version = 2, stale = 0 WHERE name = 'team'").run().changes, 1);
+  file.close();
+  from.routes = (method, path) => method === "GET" && path.startsWith("/roles") ? { status: 200, body: { nextCursor: null, items: [{ projectId, id: uuid(100), version: 1, state: "active", proposal: { title: "统筹", templateKey: "lead" } }] } } : null;
+  const again = client(t, dir);
+  await again.start();
+  await see<TeamView>(again, spaceId, { name: "team" }).until(item => !!item.data?.members.some(member => member.lead), "the list is read again");
+});
+
 test("signing out counts what may not have arrived", async t => {
   const { from, app, spaceId, chat, request } = await open(t, 5);
   from.loseRequest = true;
