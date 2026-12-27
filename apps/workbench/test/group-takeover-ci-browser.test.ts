@@ -178,8 +178,9 @@ test("a group with no record of where it was taken from is handed back on trial"
   const held = fake.roster[2]!;
   const { page, errors } = await open(`sessions?session=${encodeURIComponent(`owned:${held.sessionId}`)}`, 1440, 900, fake.serve);
   await page.locator("[data-group-session]").getByRole("button", { name: "交还给群助手", exact: true }).click();
-  // The held group already showed a "none" notice before the click; these words come only after the change is applied and the roster read again.
-  await page.locator('[data-group-notice="none"]').getByText("查不到交还的通知记录，它可能还不回群里。").waitFor({ timeout: 30000 });
+  // The held group already showed a "none" notice before the click, and none shows after it: this assistant was never told to keep quiet.
+  // The box that holds the button goes only once the change is applied and the roster read again.
+  await page.locator("[data-group-held]").waitFor({ state: "detached", timeout: 30000 });
   assert.equal(fake.updates.length, 1);
   assert.equal(fake.updates[0]!.state, "trial");
   assert.deepEqual(errors, []);
