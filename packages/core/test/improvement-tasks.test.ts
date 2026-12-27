@@ -91,7 +91,7 @@ test("who it is for and who raised it are shown by the name a person knows, wher
   const team = ["night", "day-2", "retro"], shows = (who: string, by: string) => withNames(text(who, by), names, team);
   assert.equal(shows("night", "day-2 "), text("夜班助理", "日班助理"), "those two lines and no other");
   assert.equal(shows("night。", "night"), text("夜班助理", "夜班助理"));
-  for (const [who, by] of [["night、day-2", "night（值夜的）"], ["所有人", "nights"], ["retro", "统筹"], ["", "所有人"], ["待定", "retro"]] as const) assert.equal(shows(who, by), text(who, by), "nothing is guessed at");
+  for (const [who, by] of [["night、day-2", "night（值夜的）"], ["所有人", "nights"], ["所有人、nights", "retro"], ["retro", "统筹"], ["", "所有人"], ["待定", "retro"]] as const) assert.equal(shows(who, by), text(who, by), "nothing is guessed at");
   // Who agrees to it has to see which name is wrong, by the same reading that keeps it from being given out.
   for (const [who, reads] of [["nights", "nights（团队里没有）"], ["night、nights， day-3。", "night、nights（团队里没有）， day-3（团队里没有）"], ["夜班的 night", "夜班的 night（团队里没有）"]] as const) assert.equal(shows(who, "nights"), text(reads, "nights"));
 });

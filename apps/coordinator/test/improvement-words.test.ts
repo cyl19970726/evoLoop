@@ -58,6 +58,7 @@ test("who could not be reached is not said to have been told", () => {
 test("the user reads the names of the list beside it, an agent the names of the team file; one without such a name is called by what they do", () => {
   const second = (more: Partial<ImprovementChase>) => userQuestion(chase(more), told, ready, now).readerBrief.facts[1];
   assert.equal(second({}), "叫过夜班，也告诉过统筹，都没动。"); assert.match(leaderText("p", chase({}), true, false), /已经叫过 night。/); assert.match(leaderText("p", chase({}), false, false), /该动手的是 night，但是叫不到/);
+  assert.match(second({ first: { ...night, shown: "夜班".repeat(120) } })!, /^叫过(?:夜班)+夜?…，也告诉过统筹，都没动。$/, "a name that goes on leaves room for the rest");
   const unknown = { ...night, shown: null };
   assert.equal(second({ first: unknown }), "叫过动手的人，也告诉过统筹，都没动。"); assert.equal(second({ ...handedIn, first: unknown }), "叫过核对的人，也告诉过统筹，都没动。"); assert.equal(second({ ...look(), first: unknown }), "叫过约好的人，也告诉过统筹，都没动。");
   assert.match(agree(text(), last({ reopened: { by: null, reason: "没试好" } })).readerBrief.facts[1]!, /^换回去没有：没单独写。退回时写的是“没试好”。$/);

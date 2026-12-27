@@ -63,24 +63,29 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
   const told: Place[] = [], ahead: Place[] = [];
   const members = (await reader.team?.current())?.spec?.members ?? [];
   const watch: ImprovementWatch = { sender, owner: settings.owner!, everyMs, ask: [], standing: [], chase: [], turns: [] };
-  const memberOf = (id: string) => members.find(member => member.actorId === id || member.sessionId === id), seated = await reader.seats?.list() ?? [];
+  // One identity may stand there more than once: a Session is one of them, and what is sent to the identity goes to the primary one (`teamMemberSession`).
+  const memberOf = (id: string) => members.find(member => member.sessionId === id) ?? members.find(member => member.actorId === id && member.primary) ?? members.find(member => member.actorId === id), seated = await reader.seats?.list() ?? [];
   /**
-   * What the user sees them under in the list of the team: the seat; without one what their Session is called, for a Role may have several; then the Role. Null:
-   * there is none of these. A name of the team file or an id is for commands, and says nothing to them.
+   * What the user knows them by: the seat, as in the list of the team; else what their Session is called, for a Role may have several; then the Role. Null:
+   * there is none of these. A name of the team file or an id is for commands, and says nothing to them: a seat that took its name from there is passed over.
    */
-  const shownAs = async (id: string, sessionId: string | null = memberOf(id)?.sessionId ?? null): Promise<string | null> => {
-    const member = memberOf(id);
+  const shownAs = async (id: string, member = memberOf(id), sessionId: string | null = member?.sessionId ?? null): Promise<string | null> => {
+    const isShort = (name: string) => members.some(one => one.name === name);
     if (leaders.includes(member?.actorId ?? id)) return "统筹";
     const seat = sessionId && seated.find(one => one.kind !== "own" && one.currentSessionId === sessionId)?.name;
-    const called = seat || sessionId && (await reader.sessionAssignments?.getSessionProfile({ kind: "owned", sessionId }))?.displayName?.trim();
-    if (called) return called;
+    if (seat && !isShort(seat)) return seat;
+    const called = sessionId && (await reader.sessionAssignments?.getSessionProfile({ kind: "owned", sessionId }))?.displayName?.trim();
+    if (called && !isShort(called)) return called;
     const roleId = member?.roleId ?? (sessionId ? (await reader.getRuntimeSession(sessionId))?.roleId : undefined), role = roleId ? await reader.getRole(roleId) : null;
     return (await standingOf(role, reader) ?? role)?.proposal.title?.trim() || null;
   };
-  const named = async (id: string, sessionId?: string) => ({ id, name: memberOf(id)?.name ?? id, shown: await shownAs(id, sessionId) });
+  const named = async (id: string, sessionId?: string) => ({ id, name: memberOf(id)?.name ?? id, shown: await shownAs(id, memberOf(id), sessionId) });
   /** Those of the team that a text names, as the user knows them. */
-  const namesIn = async (content: string) => new Map((await Promise.all(members.filter(member => content.includes(member.name)).map(async member => [member.name, await shownAs(member.actorId, member.sessionId)] as const)))
-    .filter((one): one is readonly [string, string] => !!one[1]));
+  const namesIn = async (content: string) => {
+    const names = new Map<string, string>();
+    for (const member of members) { const known = content.includes(member.name) && await shownAs(member.actorId, member); if (known) names.set(member.name, known); }
+    return names;
+  };
   /**
    * Who was given it: by name, by Session, or the only one of the team in the Role that owns it. `at` and `mark` are of the last time that changed, so
    * whoever gets it back after somebody else had it has it anew. `given`: it was given out as it stands now; what was reopened keeps its old assignment.
@@ -116,8 +121,8 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const bad = !said ? null : said.id === item.delivery!.id ? item.delivery!.bad : uses.find(use => use.deliveryId === said.id && use.result === "bad") ?? null;
     // Put back after it was found bad, it is another try, and nobody has to take it out. Taking it out writes a version as well: only one that is todo says so.
     const delivery = item.delivery && { ...item.delivery, bad: putBack ? null : bad };
-    // It stays so for whoever gets it next, until it is said to be in place again. That it was not looked at yet says nothing.
-    const checked = item.delivery && judgingObservation((await reader.listObservations(task.id)).filter(seen => seen.deliveryId === (said ?? item.delivery!).id), (await reader.getTaskProposal(task.id))?.flowName), turnedDown = !!checked && checked.result !== "used";
+    // It stays so for whoever gets it next, until it is said to be in place again. That it was not looked at yet says nothing, nor does the last try about this one.
+    const checked = item.delivery && judgingObservation((await reader.listObservations(task.id)).filter(seen => seen.deliveryId === (said ?? item.delivery!).id), (await reader.getTaskProposal(task.id))?.flowName), turnedDown = !!checked && checked.result !== "used" && !(putBack && bad);
     const installedOnce = said && delivery!.now === "none" && !bad ? { at: said.createdAt, since: said.id !== item.delivery!.id ? "not_done" as const : putBack ? "put_back" as const : "changed" as const } : null;
     const add = async (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
