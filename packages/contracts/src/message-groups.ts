@@ -71,6 +71,8 @@ export interface MessageGroup {
   ownerActorId: string; sessionId: string; wake: MessageGroupWake; reporterActorId: string | null;
   replyLimitMinutes: number; connectionLabel: string | null;
   state: MessageGroupState; trialUntil: string | null;
+  /** What a taken-over or paused group was before (交还 returns it there); null while it is not held, and for one held before this was recorded. */
+  heldFrom: "trial" | "active" | null;
   /** The note of the last change and who made it (接管、暂停、交还 say why here). */
   stateNote: string | null; changedBy: string;
   health: MessageGroupHealth | null; healthReportedAt: string | null; healthReportedBy: string | null;
