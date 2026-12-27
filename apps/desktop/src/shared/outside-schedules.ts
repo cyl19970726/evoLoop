@@ -80,7 +80,8 @@ const failedAt = (item: OutsideRoutine): string | null => item.missedSinceUtc ??
 
 /** A daily one is looked at seven days back at most: a silence that reaches that edge may be older than what is said of it. */
 const fromTheEdge = (item: OutsideRoutine, since: string): boolean =>
-  item.when.kind === "daily" && item.slots[0]?.expectedAtUtc === since && (item.atUtc === null || Date.parse(since) - Date.parse(item.atUtc) > 2 * DAY);
+  // Had the time before been kept, it was seen at most a day back (25 hours when the clocks change).
+  item.when.kind === "daily" && item.slots[0]?.expectedAtUtc === since && (item.atUtc === null || Date.parse(since) - Date.parse(item.atUtc) > DAY + 3_600_000);
 
 /** Since a time before today, or with later times gone by too: said as a stretch, not as one time missed. */
 const longer = (item: OutsideRoutine, since: string, zone: string, now: number): boolean => item.when.kind === "always" || dayOf(Date.parse(since), zone) !== dayOf(now, zone)

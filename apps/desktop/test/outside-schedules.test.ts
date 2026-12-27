@@ -99,6 +99,8 @@ test("seven days back is as far as the service looks: a silence that reaches the
   const silent = (atUtc: string | null) => outsideTroubles([outside({ state: "missed", atUtc: atUtc && iso(atUtc), missedSinceUtc: iso("2026-12-21T05:30:00"), slots })], zone, now)[0]!.words;
   assert.equal(silent("2026-11-27T05:31:00"), "“每天备份”至少从 12月21日 05:30 起该跑没跑。");
   assert.equal(silent(null), "“每天备份”至少从 12月21日 05:30 起该跑没跑。");
+  // It ran the day before yesterday's edge: the time between was missed too, though the two are not quite two days apart.
+  assert.equal(silent("2026-12-19T05:31:00"), "“每天备份”至少从 12月21日 05:30 起该跑没跑。");
   assert.equal(silent("2026-12-20T05:31:00"), "“每天备份”从 12月21日 05:30 起该跑没跑。", "the time before it was kept: the silence began there");
 });
 
