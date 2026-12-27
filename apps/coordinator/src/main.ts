@@ -29,6 +29,8 @@ import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-r
 import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, personsWhereReadable, readIdentities } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
+import { groupsSignedBy, numbersAccess, whoStopped } from "./numbers/access.js";
+import { PgNumbers } from "@evoloop/adapter-postgres/numbers";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
@@ -160,6 +162,8 @@ import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNoti
 import { notifyRequirementsOfAmbiguity } from "./ops-alerts/requirements.js";
 import type { SessionAttentionDeps } from "./session-attention/pump.js";
 import { OpsAlertPump } from "./ops-alerts/pump.js";
+import { WorkWatch } from "./work-health.js";
+import { readWorkingSessions } from "@evoloop/adapter-postgres/work-health";
 import type { AlertOutletConfig } from "./ops-alerts/outlet.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { AllocationRelationsService } from "@evoloop/core/allocation-relations";
@@ -1054,7 +1058,7 @@ const leaderNoticeSession = {
   target: async (projectId: string) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId),
   ready: (projectId: string, sessionId: string) => PgGroupNotices.sessionReady(pool, projectId, sessionId),
 };
-const liveUseReminder = new LiveUseReminder({ waiting: projectId => service.liveUseReminders(projectId),
+const liveUseReminder = new LiveUseReminder({ waiting: (projectId, unread) => service.liveUseReminders(projectId, unread), log: line => console.error(line),
   session: (projectId, actorId) => managedSessionOf(reminderSession, projectId, actorId), post: postReminder });
 const handoverPump = new HandoverPump({
   projects: async () => (await pool.query<{ project_id: string }>("SELECT project_id FROM project ORDER BY project_id")).rows.map(row => row.project_id),
@@ -1139,7 +1143,11 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
   },
   post: attentionPostCheckedBy(requireRequirementsAttentionRecipient),
 };
-const opsAlertPump = new OpsAlertPump({ pool, engineTroubles,
+const serviceStartedAt = new Date();
+const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince, runsNotStarted: runner?.runsNotStarted() ?? [] }),
+  able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available,
+  onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
+const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,
   notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
   settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },
   projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
@@ -1732,6 +1740,7 @@ loops.watch("taskAttention", taskAttentionPump, "tick"); loops.watch("sessionAtt
 loops.watch("decisionDelivery", decisionDeliveryPump, "tick"); loops.watch("groupHarness", groupHarnessPump, "tick"); loops.watch("groupNotices", groupNoticePump, "tick");
 loops.watch("trialReview", trialReviewPump, "tick"); loops.watch("capabilityTrials", capabilityTrials, "tick"); loops.watch("providerRecovery", providerRecoveryPump, "tick");
 loops.watch("collaboration", feishu?.enabled ? collaboration : null, "pump");
+const numbersReads = { configuration: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities: currentIdentity };
 const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, newerMigrations, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
     leader:async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId)?.receiverActorId},
@@ -1743,6 +1752,9 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
+  numbers: { store: projectId => new PgNumbers(pool, projectId), now: clock.now, whoStopped: whoStopped(numbersReads),
+    mayAsk: numbersAccess({ ...numbersReads, groupsServedBy: async (projectId, actorId) =>
+      groupsSignedBy(await new PgNumbers(pool, projectId).groupSessions(), sessionId => sessionLineBusinessActor(projectId, sessionId), actorId) }) },
   groupAnswers: groupAnswerDeps,
   terminals,
   groupNotices: { store: projectId => new PgGroupNotices(pool, projectId),
@@ -1858,7 +1870,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   pagesOrigin: pagesOriginOf(process.env.EVOLOOP_PAGES_BASE_URL),
   allocationRelations: new AllocationRelationsService({ uow }),
   sessionMessages: messageService, senderClassResolver, nativeInputs, nativeObservation, ...(runner ? { engineTroubles } : {}),
-  moreHealth: moreHealth({ loops, gateway: gatewayHealth, backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
+  moreHealth: moreHealth({ loops, gateway: gatewayHealth, work: () => work.health(), backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
   usage, usageBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.dailyBudget ?? null,
   contextBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.contextBudget ?? null,
   ...(runner ? {manualStop: {

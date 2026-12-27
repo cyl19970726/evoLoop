@@ -762,6 +762,19 @@ evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=lead
 
 入口沿用单条请求的读取权限，结果含事件时间与回执引用。沿原链接阅读正文仍需具备原有权限。
 
+## 改前改后的数
+
+装了一处改进，想知道有没有用，先问同一件坏事改前改后各出了几次：
+
+```sh
+evoloop numbers platform-rejections --code EXAMPLE_CODE --project PROJECT \
+  --installed 2026-12-09T08:00:00+08:00 --checked 2026-12-12T08:00:00+08:00
+```
+
+`--installed` 是装上的时间，`--checked` 是没参与的人核过“真装上了”的时间，都要带时区。能数的还有 `deliveries-sent-back`、`work-stalled`、`bad-use`；`pull-requests` 只答“库里没有，看账”。先看 `words`，那几句就是结论；`before`、`after` 里有出了几次（`hit`）、一共几回（`of`）和是哪几件（`items`）。`work-stalled` 另有 `unstarted`，是没能开工的几件，跟 `hit` 可能有同一件，别相加。`hit` 是空，就是数不出来，原因在 `state`，别当成 0；“还没碰上”是这段里一回也没有，没法比，不是坏事没再出。
+
+谁能问、每一种怎么数，见[合同](../architecture/contracts.md#改前改后的数)。没给你开的时候，回答跟问一个不存在的地址一样。
+
 ## 群名册
 
 外部聊天群由哪个会话服务、谁是本群负责人，记在群名册里（合同见[群名册](../architecture/contracts.md#群名册message-group)）。登记和改动是决定：`command run` 提交 `message.group.register`（`command schema message.group.register`：`groupId`、`provider`、`connectionId`、`conversationId`、`label`、`audience`、`ownerActorId`、`sessionId`、`wake`，可选 `reporterActorId`、`replyLimitMinutes`、`connectionLabel`、`conversationKind`、`state`、`trialUntil`）或 `message.group.update`（带 `expectedVersion` 和 `note`，接管写 `state: "human"`，暂停写 `paused`，交还写 `active`），都要项目管理的决定权。门铃或连接器用 `message.group.health.report` 报当天的计数（`groupId`、`health`），只有登记为上报者的身份能报，至少每 5 分钟一次，超过 15 分钟没报，工作台就把这个群写成“停住了”。读全部：`get /api/projects/PROJECT/message-groups`（项目成员读取）。状态是 `human` 或 `paused` 的群，群助手不在群里回话。
