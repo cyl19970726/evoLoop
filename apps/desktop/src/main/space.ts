@@ -26,6 +26,8 @@ import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
 import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
+import { findDocuments } from "./docs";
+import type { DocFound } from "../shared/docs";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
@@ -654,6 +656,11 @@ export class Space {
       }
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** 文档's search and 看全部: asked of the service each time (main/docs.ts). */
+  findDocuments(asked: { search?: string; kind?: "report"; cursor?: string }): Promise<Reply<DocFound>> {
+    if (!this.mayRead()) return Promise.resolve({ ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } });
+    return findDocuments(this.deps.api, this.deps.info.projectId, asked).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error: failureOf(error) }));
   }
   /** A web-format Document, read for a view of its own (main/webdoc.ts). */
   webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {

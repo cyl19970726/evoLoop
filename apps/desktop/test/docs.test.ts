@@ -1,0 +1,154 @@
+/** 文档 (canvas board 44): which documents stand under which tab, how they are read from the service, and what a card shows of one. */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import type { Document, Page } from "@evoloop/contracts";
+import type { Api } from "../src/main/api";
+import { findDocuments, readShelf, shelfPages } from "../src/main/docs";
+import { affectedBy, sources } from "../src/main/resources";
+import { resourceFits } from "../src/main/shapes";
+import { ago, coverOf, firstWords, markOf, tabsShown, withoutTitle, type DocShelf } from "../src/shared/docs";
+
+const projectId = randomUUID(), zone = "Asia/Shanghai";
+let count = 0;
+const doc = (more: Partial<Document> = {}): Document => {
+  count += 1;
+  return { projectId, id: `00000000-0000-4000-8000-${String(count).padStart(12, "0")}`, title: `第 ${count} 篇`, version: 1, currentRevisionId: randomUUID(), adoptedRevisionId: null,
+    kind: "spec", status: "published", updatedAt: new Date(Date.UTC(2026, 11, 20, 0, count)).toISOString(), ...more };
+};
+
+/** A service that answers the list as the coordinator does: by kind, status and title, `size` at a time. */
+function listing(documents: Document[], size = 100) {
+  const asked: string[] = [];
+  const api = { async read(path: string) {
+    asked.push(path.replace(`/api/projects/${projectId}`, ""));
+    const query = new URL(path, "http://x").searchParams;
+    const kind = query.get("kind"), status = query.get("status"), search = query.get("search"), from = Number(query.get("cursor") ?? 0);
+    const found = documents.filter(item => (kind === null || (kind === "daily_report" ? !!item.reportDay : kind === "other_report" ? item.kind === "report" && !item.reportDay : item.kind === kind))
+      && (status === null || (status === "active" ? item.status !== "archived" : item.status === status)) && (search === null || item.title.includes(search)));
+    const end = from + size;
+    return { items: found.slice(from, end), nextCursor: end < found.length ? String(end) : null } satisfies Page<Document>;
+  } } as unknown as Api;
+  return { api, asked };
+}
+
+test("the shelf: each kind under its tab, a Task's own text on none, what was put away left out", async () => {
+  const daily = doc({ kind: "report", reportDay: "2026-12-22", status: "draft", title: "日报" });
+  const all = [daily, doc({ kind: "spec", title: "方案", status: "draft" }), doc({ kind: "organization_review", title: "复盘" }),
+    doc({ kind: "report", title: "正式的报告" }), doc({ kind: "report", title: "草稿报告", status: "draft" }),
+    doc({ kind: "discussion", title: "讨论" }), doc({ kind: "issue", title: "问题" }), doc({ kind: "brief", title: "简报" }), doc({ kind: "task", title: "任务正文" }), doc({ kind: "spec", title: "收起的", status: "archived" })];
+  const shelf = await readShelf(listing(all).api, projectId);
+  const titles = Object.fromEntries(Object.entries(shelf.tabs).map(([tab, rows]) => [tab, rows.map(row => row.title)]));
+  assert.deepEqual(titles, { daily: ["日报"], spec: ["方案"], review: ["复盘"], report: ["正式的报告"], talk: ["问题", "讨论"], other: ["简报"] });
+  assert.equal(shelf.anyReport, true);
+  assert.deepEqual(shelf.more, []);
+  assert.equal(shelf.tabs.daily[0]!.reportDay, "2026-12-22");
+  assert.deepEqual(tabsShown(shelf), ["daily", "spec", "review", "report", "talk", "other"]);
+});
+
+test("a tab with nothing is not drawn; 报告 is drawn while there is any report, also one not put out", async () => {
+  const shelf = await readShelf(listing([doc({ kind: "report", status: "draft" })]).api, projectId);
+  assert.equal(shelf.tabs.report.length, 0);
+  assert.deepEqual(tabsShown(shelf), ["report"]);
+  assert.deepEqual(tabsShown(await readShelf(listing([]).api, projectId)), []);
+});
+
+test("a kind is read page by page to its end, or to a cap after which its number is no total", async () => {
+  const many = Array.from({ length: 25 }, () => doc({ kind: "spec" }));
+  const { api, asked } = listing(many, 10);
+  const whole = await readShelf(api, projectId);
+  assert.equal(whole.tabs.spec.length, 25);
+  assert.deepEqual(whole.more, []);
+  assert.equal(asked.filter(path => path.includes("kind=spec")).length, 3);
+  const lots = Array.from({ length: shelfPages * 10 + 1 }, () => doc({ kind: "spec" }));
+  const cut = await readShelf(listing(lots, 10).api, projectId);
+  assert.deepEqual(cut.more, ["spec"]);
+  assert.equal(cut.tabs.spec.length, shelfPages * 10);
+});
+
+test("looking for one goes by title over every document, without Task texts; 看全部 of the reports keeps the drafts and leaves the daily ones", async () => {
+  const all = [doc({ kind: "report", title: "退款 报告" }), doc({ kind: "task", title: "退款 任务" }), doc({ kind: "spec", title: "退款 方案", status: "draft" }),
+    doc({ kind: "report", title: "退款 草稿", status: "draft" }), doc({ kind: "report", title: "退款 日报", reportDay: "2026-12-22" })];
+  const { api, asked } = listing(all);
+  assert.deepEqual((await findDocuments(api, projectId, { search: "退款" })).items.map(row => row.title), ["退款 报告", "退款 方案", "退款 草稿", "退款 日报"]);
+  assert.match(asked.at(-1)!, /^\/documents\?limit=100&status=active&search=%E9%80%80%E6%AC%BE$/);
+  assert.deepEqual((await findDocuments(api, projectId, { kind: "report" })).items.map(row => row.title), ["退款 报告", "退款 草稿"]);
+  const paged = await findDocuments(listing(all, 2).api, projectId, {});
+  assert.equal(paged.nextCursor, "2");
+});
+
+test("a page that holds only Task texts is read past, so that 更多 never stands alone over nothing; the reading on is bounded", async () => {
+  const tasks = (many: number) => Array.from({ length: many }, () => doc({ kind: "task", title: "退款 任务" }));
+  const found = await findDocuments(listing([...tasks(4), doc({ kind: "spec", title: "退款 方案" })], 2).api, projectId, { search: "退款" });
+  assert.deepEqual(found.items.map(row => row.title), ["退款 方案"]);
+  assert.equal(found.nextCursor, null);
+  const { api, asked } = listing(tasks(shelfPages * 2 + 1), 2);
+  const none = await findDocuments(api, projectId, { search: "退款" });
+  assert.deepEqual(none.items, []);
+  assert.equal(none.nextCursor, String(shelfPages * 2), "more is left: asked for by 更多, from where this stopped");
+  assert.equal(asked.length, shelfPages);
+});
+
+test("the shelf is a resource: read from the list, stale when a document changes, checked before it is drawn", () => {
+  assert.ok(sources.docShelf);
+  assert.ok(affectedBy({ kind: "object.changed", seq: 1, at: "", objectType: "document", objectId: randomUUID(), revision: 1, sessionId: null, seatId: null })
+    .some(item => item.ref.name === "docShelf"));
+  const shelf: DocShelf = { tabs: { daily: [], spec: [], review: [], report: [], talk: [], other: [] }, more: [], anyReport: false };
+  assert.equal(resourceFits("docShelf", shelf), true);
+  assert.equal(resourceFits("docShelf", { tabs: { daily: {} } }), false);
+});
+
+test("a card shows the first picture or table of the words, else their first three lines, as words", () => {
+  assert.deepEqual(coverOf("# 标题\n\n看图：\n\n![现在的样子](current/a.png)\n\n| a |\n| - |\n| 1 |"), { kind: "figure", markdown: "![现在的样子](current/a.png)" });
+  assert.deepEqual(coverOf("前言\n\n| 办法 | 多久 |\n| --- | --- |\n| 甲 | 1 天 |\n| 乙 | 4 天 |\n| 丙 | 5 天 |\n| 丁 | 6 天 |\n\n后面"),
+    { kind: "table", markdown: "| 办法 | 多久 |\n| --- | --- |\n| 甲 | 1 天 |\n| 乙 | 4 天 |" });
+  assert.deepEqual(coverOf("# 订单卡片放哪些内容\n\n订单卡片只放三样：\n- **谁的单**、走到哪\n- 别的[点开](https://a.b)再看\n\n第四行"),
+    { kind: "lines", lines: ["订单卡片只放三样：", "谁的单、走到哪", "别的点开再看"] });
+  // A table in a fenced block is code, not a table of the document; the heading that only repeats the title is not one of the lines.
+  assert.deepEqual(coverOf("```\n| a |\n| - |\n```\n\n正文一句"), { kind: "lines", lines: ["正文一句"] });
+  assert.deepEqual(coverOf("# 只有标题"), { kind: "lines", lines: ["只有标题"] });
+  assert.deepEqual(coverOf("   "), { kind: "none" });
+  assert.equal(firstWords("# 12 月 23 日日报\n\n办完 26 件，退回 2 件。\n更多"), "办完 26 件，退回 2 件。");
+});
+
+test("the first words of a document are never a table's markup", () => {
+  assert.equal(firstWords("| 群 | 来了 |\n| --- | --- |\n| A 群 | 15 条 |\n\n办完 18 件，退回 1 件。"), "办完 18 件，退回 1 件。");
+  assert.equal(firstWords("群 | 来了\n--- | ---\nA 群 | 15 条\n\n办完 3 件"), "办完 3 件", "a table written without the outer bars");
+  assert.equal(firstWords("## 本周\n\n| 目标 | 要到 |\n| --- | --- |\n| 回得快 | 10 分钟 |"), "本周", "a heading says more than the names of columns");
+  assert.equal(firstWords("| 目标 | **要到** |\n| :-- | --: |\n| 回得快 | 10 分钟 |"), "目标，要到", "nothing but a table: what its columns are called");
+  assert.equal(firstWords("甲 | 乙，中间没有横线"), "甲 | 乙，中间没有横线", "a bar in a sentence is not a table");
+});
+
+test("a first heading that says the title again is not said twice", () => {
+  assert.equal(withoutTitle("# 12 月 23 日日报\n\n正文", "12 月 23 日日报"), "\n正文");
+  assert.equal(withoutTitle("## 别的标题\n正文", "12 月 23 日日报"), "## 别的标题\n正文");
+  assert.equal(withoutTitle("正文", "正文"), "正文", "only a heading is taken for the title");
+});
+
+test("when it last changed: minutes, hours of the day, yesterday with the clock, then the day", () => {
+  const now = Date.parse("2026-12-27T12:00:00+08:00");
+  const at = (text: string) => ago(text, zone, now);
+  assert.equal(at("2026-12-27T11:59:40+08:00"), "刚刚");
+  assert.equal(at("2026-12-27T11:20:00+08:00"), "40 分钟前");
+  assert.equal(at("2026-12-27T09:00:00+08:00"), "3 小时前");
+  assert.equal(at("2026-12-26T21:36:00+08:00"), "昨天 21:36");
+  assert.equal(at("2026-12-21T08:00:00+08:00"), "12月21日");
+  assert.equal(at("2025-12-21T08:00:00+08:00"), "2025年12月21日");
+  assert.equal(ago("2026-12-21T08:00:00+08:00", null, now), "", "no zone heard of yet: no time is written");
+});
+
+test("words that were not put out are said to be so: a draft, and a put-out document that was changed since", async () => {
+  const out = randomUUID(), rows = (await readShelf(listing([
+    doc({ kind: "report", title: "发出后改过", adoptedRevisionId: out }),
+    doc({ kind: "report", title: "发出的就是这版", adoptedRevisionId: out, currentRevisionId: out }),
+  ]).api, projectId)).tabs.report;
+  assert.deepEqual(rows.map(row => [row.title, markOf(row)]).sort(), [["发出后改过", "改稿未发"], ["发出的就是这版", null]].sort());
+  assert.equal(markOf({ status: "draft", revisionId: "b", adoptedRevisionId: null }), "草稿");
+  assert.equal(markOf({ status: "published", revisionId: "b", adoptedRevisionId: null }), null);
+});
+
+test("with nothing under any tab, the whole list still has what has no kind", async () => {
+  const none = listing([doc({ kind: null, title: "没写种类" }), doc({ kind: "task", title: "任务正文" })]).api;
+  assert.deepEqual(tabsShown(await readShelf(none, projectId)), []);
+  assert.deepEqual((await findDocuments(none, projectId, {})).items.map(row => row.title), ["没写种类"]);
+});

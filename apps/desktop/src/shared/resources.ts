@@ -22,6 +22,7 @@ import type { GoalMap } from "./goal-map";
 import type { TeamView } from "./team";
 import type { HostHealth } from "./health";
 import type { StandsAt } from "./steps";
+import type { DocShelf } from "./docs";
 import type { TeamDay } from "./team-day";
 
 export interface OpenWork {
@@ -69,6 +70,8 @@ export interface ResourceTypes {
   taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> & Partial<Pick<TaskAttentionFollowUp, "reason">> | null };
   documents: Page<Document>;
   document: DocumentDetail;
+  /** The documents under the tabs of 文档, read by kind (main/docs.ts). */
+  docShelf: DocShelf;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
   goals: Page<Goal>;
   goal: Goal;
@@ -119,7 +122,7 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
 export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "roleTrials", "discussion", "session", "recovery", "inputs", "seat", "interjectable"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
