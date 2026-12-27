@@ -453,7 +453,7 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await timeline.getByRole("button", { name: "加载更早的消息与活动" }).waitFor({ timeout: 5000 });
   const staleLiveAnswer = timeline.locator('[data-workspace-entry="live-answer"]');
   await staleLiveAnswer.getByText("最终回复已完成", { exact: true }).waitFor();
-  await staleLiveAnswer.getByText("上次观察", { exact: true }).waitFor();
+  await staleLiveAnswer.getByText("上次读到的", { exact: true }).waitFor();
   await timeline.getByRole("button", { name: "加载更早的消息与活动" }).click();
   await timeline.getByText("重置后补齐的原生历史", { exact: true }).waitFor();
   await timeline.getByText("重置后补齐的已保存消息", { exact: true }).waitFor();
@@ -1073,7 +1073,8 @@ test("revocation invalidates a held homepage, inspector and cache until an expli
   assert.equal(latestReads, revokedReads, "remount and visibility cannot refill a revoked cache");
   assert.equal(await page.locator("[data-workspace-entry]").count(), 0);
   denied = false; holdHomepage = false;
-  await page.getByRole("button", { name: "重新读取", exact: true }).click();
+  // The explicit reread is the button on the timeline's own notice.
+  await page.getByRole("button", { name: "现在重试", exact: true }).click();
   await page.getByText("CURRENT_AUTHORIZED_BODY", { exact: true }).waitFor();
   assert.equal(await page.getByText("STALE_AUTHORIZED_A", { exact: true }).count(), 0);
   assert.ok(latestReads > revokedReads, "explicit top-level reread reauthorizes a new request");
