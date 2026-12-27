@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useLink, useSpace } from "../../data/hooks";
-import { Failed } from "../../shell/Failed";
+import { noAnswer, NotDone } from "../../shell/NotDone";
 import { operationFor } from "./operation";
 
 export function Act({ session, what, label }: { session: OwnSession; what: "own.retry" | "own.resume"; label: string }) {
@@ -14,11 +14,11 @@ export function Act({ session, what, label }: { session: OwnSession; what: "own.
     setBusy(true); setTrouble(null);
     const reply = await ask(what, { spaceId, id: session.id, operationId });
     setBusy(false);
-    if (!reply.ok) setTrouble(reply.error.code === "UNREACHABLE" ? "没收到回话，再按一次，不会做两遍。" : reply.error.message);
+    if (!reply.ok) setTrouble(reply.error.code === "UNREACHABLE" ? noAnswer : reply.error.message);
   };
   return (
     <>
-      {trouble && <Failed className="text-label">{trouble}</Failed>}
+      {trouble && <NotDone unknown={trouble === noAnswer} className="text-label">{trouble}</NotDone>}
       <Button variant="secondary" size="compact" disabled={busy || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{label}</Button>
     </>
   );

@@ -2,6 +2,8 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type Ref } from "react";
 import { Button } from "@evoloop/ui";
 import type { SceneProps } from "../session/slot";
+import { NotDone } from "../../shell/NotDone";
+import { dimmed, Why } from "../../shell/Why";
 import { useIO } from "./io";
 
 /** A tab says that a small box stands on it: while one does, the chat's box carries nothing of the pick. Said by the tab and not by the box, which a
@@ -40,11 +42,13 @@ export function SayBox({ props, focus, inline = false, style, takeBack }: { prop
     if (event.key === "Escape") { event.preventDefault(); cancel(); }
     else if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
   };
-  const why = props.sayBlocked ?? trouble;
   const field = <textarea ref={box} rows={inline ? 1 : 2} value={words} onChange={event => setWords(event.target.value)} onKeyDown={onKeyDown}
     aria-label="对选中的说一句" placeholder="对这一处说一句" className={`${inline ? "min-w-0 flex-1" : "block w-full"} resize-none bg-transparent leading-6 outline-none`} />;
   const buttons = <>
-    <Button variant="primary" size="compact" onClick={() => void send()} disabled={!words.trim() || busy || !!props.sayBlocked}>发送</Button>
+    {/* Why nothing can be sent is on the button, which the keyboard still reaches. */}
+    <Why words={props.sayBlocked}>
+      <Button variant="primary" size="compact" onClick={() => void send()} disabled={!props.sayBlocked && (!words.trim() || busy)} aria-disabled={!!props.sayBlocked || undefined} className={dimmed}>发送</Button>
+    </Why>
     <Button variant="ghost" size="compact" onClick={cancel}>取消</Button>
   </>;
   return (
@@ -52,8 +56,8 @@ export function SayBox({ props, focus, inline = false, style, takeBack }: { prop
       // A press in the box is not a pick of lines under it.
       onPointerDown={event => event.stopPropagation()} onPointerUp={event => event.stopPropagation()}
       className={`box-border rounded-lg border border-line-strong bg-raised font-sans text-small ${inline ? "mx-4 my-1.5" : "w-[292px] p-3 shadow-lg"}`}>
-      {inline ? <div className="flex h-11 items-center gap-2 pl-3 pr-2">{field}{why && <span role="alert" title={why} className="max-w-[40%] truncate text-label text-warning">{why}</span>}{buttons}</div>
-        : <>{field}{why && <p role="alert" className="pb-1.5 text-label text-warning">{why}</p>}<div className="flex items-center gap-2 pt-1.5">{buttons}</div></>}
+      {inline ? <div className="flex h-11 items-center gap-2 pl-3 pr-2">{field}{trouble && <NotDone title={trouble} className="max-w-[40%] text-label">{trouble}</NotDone>}{buttons}</div>
+        : <>{field}{trouble && <NotDone className="pb-1.5 text-label">{trouble}</NotDone>}<div className="flex items-center gap-2 pt-1.5">{buttons}</div></>}
     </div>
   );
 }

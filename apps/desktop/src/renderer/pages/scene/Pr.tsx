@@ -3,16 +3,16 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import { ExternalLink } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
-import { Failed } from "../../shell/Failed";
+import { NotDone } from "../../shell/NotDone";
 import { offersPr, prButton, useAskedForPr } from "./asked";
-import { refused, useIO } from "./io";
+import { refused, useIO, type Refused } from "./io";
 import { useSteadyRead } from "./steady";
 
 const states = { open: ["开着", "text-done"], merged: ["已合并", "text-running"], closed: ["已关闭", "text-destructive"] } as const;
 
 export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
   const io = useIO();
-  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [trouble, setTrouble] = useState<Refused | null>(null);
   const [sent, asked, pressed] = useAskedForPr(sessionId, own.activity === "working");
   const read = useSteadyRead("scene.changes", { range: "branch" }), branch = read.data;
   // Not read is said as such: it is not "no files".
@@ -23,12 +23,12 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
     setBusy(true); setTrouble(null);
     const result = await io.pullRequest();
     setBusy(false);
-    if (refused(result)) setTrouble(result.message); else asked(own.version);
+    if (refused(result)) setTrouble(result); else asked(own.version);
   };
   const press = (
     <>
       <div className="pt-3"><Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.words}</Button></div>
-      {trouble && <Failed className="pt-2 text-small">{trouble}</Failed>}
+      {trouble && <NotDone unknown={trouble.unanswered} className="pt-2 text-small">{trouble.message}</NotDone>}
     </>
   );
   return (

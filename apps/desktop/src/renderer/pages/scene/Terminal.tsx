@@ -7,7 +7,7 @@ import { Button, IconButton } from "@evoloop/ui";
 import { LoaderCircle, Plus, RotateCw, X } from "lucide-react";
 import type { SceneCommand } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
-import { Failed } from "../../shell/Failed";
+import { NotDone } from "../../shell/NotDone";
 import { Why } from "../../shell/Why";
 import type { Placed } from "./diff";
 import { refused, useIO, type TerminalInfo, type Terminals } from "./io";
@@ -84,7 +84,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
       </div>
       {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
         : got?.of !== command.entryId ? <p className="px-4 py-3 text-small text-text-secondary">正在读输出…</p>
-        : got.trouble ? <Failed className="px-4 py-3 text-small">{got.trouble}</Failed>
+        : got.trouble ? <NotDone className="px-4 py-3 text-small">{got.trouble}</NotDone>
         : <div className="flex min-h-0 flex-1 flex-col" {...handlers}>
             {got.cut && <p className="flex-none px-4 pt-1.5 text-label text-text-secondary">只有末尾的部分</p>}
             <Rows key={command.entryId} label="输出内容" items={lines} keyOf={key} heightOf={height} placeOf={place} render={render} width={width} under={say ? { key: String(pick!.range.to), node: say } : null} />
@@ -212,7 +212,7 @@ function Screen({ terminals, terminal, picked, typed, open, held }: { terminals:
         : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
       {lost && <p role="alert" className="flex-none px-4 py-1 text-small">{lost.maybe ? "刚才打的可能没送到" : "刚才打的没送到"}{shut && "，停一秒再打"}</p>}
       {half && <p role="alert" className="flex-none px-4 py-1 text-small">这一行可能不完整</p>}
-      {failed && <Failed className="px-4 py-2 text-small">终端画面打不开。</Failed>}
+      {failed && <NotDone className="px-4 py-2 text-small">终端画面打不开。</NotDone>}
       {/* Its keys are its own: Esc and the digits too. */}
       <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />
     </>
@@ -316,7 +316,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
         </>}
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {(trouble ?? unlisted) && <Failed className="flex-none px-4 py-2 text-small">{trouble ?? unlisted}</Failed>}
+        {(trouble ?? unlisted) && <NotDone className="flex-none px-4 py-2 text-small">{trouble ?? unlisted}</NotDone>}
         {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>

@@ -113,6 +113,26 @@ async function drag(page: any, from: any, to: any) {
 }
 const number = (page: any, path: string, words: string) => page.locator(`[data-group="${path}"]`, { hasText: words }).locator("[data-gutter]");
 
+test("the small box: what did not go through has a red cross; where nothing can be said, send is dimmed with the reason on it", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css]) }));
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await box(page).waitFor();
+  const words = box(page).getByRole("textbox"), send = box(page).getByRole("button", { name: "发送" });
+  await page.evaluate(() => { (window as any).h.refuse = "太长了，删短一点"; });
+  await words.fill("半句");
+  await send.click();
+  const said = box(page).getByRole("alert").filter({ hasText: "太长了" });
+  await said.waitFor();
+  assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await until(async () => await send.getAttribute("aria-disabled") === "true", "not dimmed");
+  await reasonOf(page, send, "离线，发不出去");
+  await page.keyboard.press("Enter");
+  assert.equal((await calls(page, "say")).length, 1);
+  assert.equal(await box(page).getByText("离线，发不出去").count(), 0, "written on the page");
+  assert.equal(await words.inputValue(), "半句");
+});
+
 test("changes: files of every kind, a pick of lines said in one sentence, and words that do not get through stay", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
   for (const name of ["src/login/login.css", "src/login/LoginPage.tsx", "文档/说明 一.md", "img/logo.png", "old/name.ts", "big.json"]) await page.getByRole("button", { name: new RegExp(name.replace(/[.]/g, "\\.")) }).waitFor();
@@ -540,6 +560,12 @@ test("提交并创建 PR that was not done: a red cross and the service's words,
   const said = tab.getByRole("alert").filter({ hasText: "推送被拒绝了。" });
   await said.waitFor();
   assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
+  // No answer: it may have been done, so no cross says it was not.
+  await page.evaluate(() => { (window as any).h.refusePr = { message: "服务没有回话。", unanswered: true }; });
+  await tab.getByRole("button", { name: "提交并创建 PR" }).click();
+  const unsure = tab.getByRole("alert").filter({ hasText: "服务没有回话。" });
+  await unsure.waitFor();
+  assert.deepEqual([await unsure.locator("svg.lucide-x").count(), await unsure.locator('svg[class*="triangle"]').count()], [0, 1]);
 });
 
 test("files: the changed ones and the whole tree, a file in colour with its changed lines marked, lines to point at, and its changes", { skip, timeout: 60_000 }, async t => {

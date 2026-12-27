@@ -39,7 +39,7 @@ const io: SceneIO = {
     return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 };
   },
   restore: async input => { note("restore", input); return null; },
-  pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return refusal ? { message: refusal } : null; },
+  pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
   openExternal: url => note("openExternal", url),
   useKept: key => [useSyncExternalStore(subscribe, () => kept.get(key) ?? ""), text => { kept.set(key, text); tell(); }],
   terminals: given.noTerminals ? null : {

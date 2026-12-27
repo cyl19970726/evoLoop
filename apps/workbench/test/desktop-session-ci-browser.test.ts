@@ -621,6 +621,40 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
   });
 
+  await t.test("while it is read something turns; no answer to what was pressed is a warning, not a cross", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
+    await ends(page, standing);
+    await page.evaluate(() => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => {
+        const reply = await request(name, input);
+        if (name === "own.ending") await new Promise<void>(answer => { (window as any).answer = answer; });
+        return name === "own.end" || name === "own.pullRequest" ? { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } } : reply;
+      };
+    });
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("status", { name: "正在看还有什么没处理" }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => !!(window as any).answer);
+    await page.evaluate(() => (window as any).answer());
+    await dialog.getByRole("button", { name: /提交并创建 PR/ }).click();
+    const warned = async (where: any, words: string) => {
+      const said = where.getByRole("alert").filter({ hasText: words });
+      await said.waitFor({ timeout: 5_000 });
+      assert.deepEqual([await said.locator("svg.lucide-x").count(), await said.locator('svg[class*="triangle"]').count()], [0, 1]);
+    };
+    await warned(dialog, "没收到回话");
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    // The same from the right side's own button, by way of the reads and writes the application gives it.
+    const open_ = page.getByRole("button", { name: "打开右边" });
+    if (await open_.count()) await open_.click();
+    await page.getByRole("tab", { name: "PR" }).click();
+    const tab = page.getByRole("region", { name: "PR" });
+    await tab.getByRole("button", { name: "提交并创建 PR" }).click();
+    await warned(tab, "连不上服务。");
+  });
+
   await t.test("where what stands cannot be read, it is read again when asked, or put aside without", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
     await ends(page, standing);
@@ -678,7 +712,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await dialog.getByText("看完以后又有改动，没有结束。").count(), 0, "said twice");
     const shown = (await dialog.getByRole("list", { name: "还在的" }).innerText()).replace(/\s+/g, " ");
     for (const words of ["2 个提交不在任何分支上", "还排着 2 句话没发出去", "检查 没读到", "里面另有的仓库，删之前整个存一份，留 7 天 tools/inner 另有 2 个", "子模块里没推的提交，删之前存一份，留 7 天 vendor/lib",
-      "结束会删掉，不留底 .env dist/ node_modules/ 这个目录里还有别的改动，没一一列出 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+      "结束会删掉，不留底 .env dist/ node_modules/ 里面还有别的 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
     assert.ok(!shown.includes("还没推"), "with no branch there is nothing to push");
     await dialog.getByRole("button", { name: "结束会话" }).click();
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
@@ -695,7 +729,12 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" }), list = dialog.getByRole("list", { name: "还在的" });
     await list.waitFor({ timeout: 5_000 });
     const shown = (await list.innerText()).replace(/\s+/g, " ");
-    for (const words of ["检查 没过", "开发服务 没读到", "终端 没读到", "build/ 这个目录里还有别的改动，没一一列出"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+    for (const words of ["检查 没过", "开发服务 没读到", "终端 没读到", "build/ 里面还有别的"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+    // The whole sentence is on the line itself, for the keyboard and the screen reader.
+    const part = list.getByRole("listitem").filter({ hasText: "build/" });
+    await part.focus();
+    await page.getByRole("tooltip").filter({ hasText: "没一一列出" }).waitFor({ timeout: 5_000 });
+    assert.equal(await part.getAttribute("aria-description"), "build/ 这个目录里还有别的改动，没一一列出");
     assert.equal(await list.getByRole("listitem").filter({ hasText: "检查" }).locator("svg.lucide-check").count(), 0);
     for (const name of [/打断，提交并创建 PR fix\/x/, /打断，先留着/, /打断并丢掉这些改动/]) await dialog.getByRole("button", { name }).waitFor({ timeout: 5_000 });
     assert.equal(await dialog.getByText("它正在干活").count(), 0, "a sentence beside the buttons");

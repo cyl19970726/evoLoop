@@ -7,7 +7,7 @@ import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMe
 import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
 import { readAddress } from "./address";
 import type { SceneProps } from "../session/slot";
-import { Failed } from "../../shell/Failed";
+import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
 import { drawn, isCovered, registerView, useFloating, useUnderDialogs } from "./cover";
 import { refused, useIO, type Preview, type PreviewState } from "./io";
@@ -285,7 +285,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           </div>
         )}
       </div>
-      {unopened && <Failed className="flex-none border-b border-border px-4 py-1.5 text-label">{unopened.why}</Failed>}
+      {unopened && <NotDone className="flex-none border-b border-border px-4 py-1.5 text-label">{unopened.why}</NotDone>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
         <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label">
@@ -381,7 +381,7 @@ function NoService({ props }: { props: SceneProps }) {
       {!props.sayBlocked && <Button variant="primary" size="compact" className={dimmed} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
         {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
       </Button>}
-      {trouble && <Failed className="text-small">{trouble}</Failed>}
+      {trouble && <NotDone className="text-small">{trouble}</NotDone>}
     </div>
   );
 }

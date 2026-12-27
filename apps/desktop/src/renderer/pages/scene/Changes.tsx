@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronRight, CircleHelp, Redo2, Undo2, X } from "l
 import { TURN_DIFF_LIMITS, type TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
-import { Failed } from "../../shell/Failed";
+import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
 import { columns, diffLines, type DiffLine, type Placed } from "./diff";
 import { refused, useIO, type Read } from "./io";
@@ -183,7 +183,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         <span className="ml-auto min-w-0 truncate font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
       </div>
-      {fresh.error && <Failed className="flex-none px-4 py-2 text-small">{fresh.error}</Failed>}
+      {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
       {!data ? <p className="px-4 py-3 text-small text-text-secondary">{fresh.error ? null : "正在读改动…"}</p>
         : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
@@ -218,7 +218,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // The files unticked, by name, and whether the service turned out not to know how to leave one out.
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
   const [alone, setAlone] = useState(false);
-  const [trouble, setTrouble] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState<string | null>(null), [unheard, setUnheard] = useState(false);
   const [busy, setBusy] = useState(false);
   // Refused because the files moved on: the list is exchanged for the one read now.
   const [stale, setStale] = useState(false);
@@ -242,7 +242,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
     return () => { clearTimeout(soon); clearInterval(timer); };
   }, [passes, again]);
 
-  const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); const result = await work(); setBusy(false); if (refused(result)) setTrouble(result.message); return result; };
+  const run = async <T,>(work: () => Promise<T>) => { setBusy(true); setTrouble(null); setUnheard(false); const result = await work(); setBusy(false); if (refused(result)) { setTrouble(result.message); setUnheard(!!result.unanswered); } return result; };
   const press = () => { if (undo && data?.tree) { setTrouble(null); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...undo, tree: data.tree }); } };
   const doUndo = async () => {
     if (!asked) return;
@@ -270,12 +270,12 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   if (!check && !undo && !canCommit && !restorable && !reason && !trouble) return null;
   return (
     <div className="flex-none border-t border-border">
-      {trouble && <Failed className="px-4 pt-2 text-small">{trouble}</Failed>}
+      {trouble && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
       {asked && undo && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
           <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部。" : "会退回这些文件。"}这一轮期间变过的，包括你自己在这段时间改的。</p>
           {/* Why new and changed files stay, in the service's words: without it the names below read as all there was. */}
-          {asked.unlisted && <Failed className="pb-1.5 text-small">{asked.unlisted}</Failed>}
+          {asked.unlisted && <NotDone className="pb-1.5 text-small">{asked.unlisted}</NotDone>}
           <div className="max-h-48 overflow-y-auto">
             <ul aria-label="会退回的文件">{lines.map(line => (
               <li key={line.label} className="py-0.5 text-small" title={line.label}>

@@ -41,11 +41,11 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
   /** The same press again, after an answer that did not come, is the same operation: the service does it once. */
   const operations = useRef(new Map<string, string>());
   return useMemo(() => {
-    const write = async <T,>(of: unknown, send: (operationId: string) => Promise<{ ok: true; value: T } | { ok: false; error: { message: string } }>): Promise<{ ok: true; value: T } | { ok: false; refused: Refused }> => {
+    const write = async <T,>(of: unknown, send: (operationId: string) => Promise<{ ok: true; value: T } | { ok: false; error: { code: string; message: string } }>): Promise<{ ok: true; value: T } | { ok: false; refused: Refused }> => {
       const key = JSON.stringify(of), operationId = operations.current.get(key) ?? crypto.randomUUID();
       operations.current.set(key, operationId);
       const reply = await send(operationId);
-      if (!reply.ok) return { ok: false, refused: { message: reply.error.message } };
+      if (!reply.ok) return { ok: false, refused: { message: reply.error.message, ...reply.error.code === "UNREACHABLE" ? { unanswered: true } : {} } };
       operations.current.delete(key);
       return reply;
     };

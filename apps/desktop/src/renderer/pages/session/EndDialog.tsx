@@ -1,10 +1,11 @@
 /** Before one's own session is ended (canvas board DevEnd): what is still standing, and what becomes of the changes. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
+import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from "@evoloop/ui";
 import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
+import { noAnswer, NotDone } from "../../shell/NotDone";
 import { Why } from "../../shell/Why";
 import { committedToEnd } from "../scene/asked";
 import { operationFor } from "./operation";
@@ -52,7 +53,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
     if (how === "pull_request" && (reply.ok || reply.error.code === "UNREACHABLE")) committedToEnd.add(session.sessionId);
     else if (reply.ok) committedToEnd.delete(session.sessionId);
     if (reply.ok) return here.current ? onClose() : undefined;
-    if (reply.error.code === "UNREACHABLE") return setTrouble("没收到回话，再按一次，不会做两遍。");
+    if (reply.error.code === "UNREACHABLE") return setTrouble(noAnswer);
     setTrouble(reply.error.message);
     // Something moved meanwhile: show it as it is now.
     if (["CHANGES_MOVED", "VERSION_CONFLICT", "UNCOMMITTED_CHANGES", "WORDS_UNSENT"].includes(reply.error.code)) setAgain(value => value + 1);
@@ -82,9 +83,9 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
       <DialogContent className="max-h-[calc(100vh-32px)] w-[min(520px,calc(100vw-32px))] overflow-y-auto [&>*]:flex-none">
         <DialogTitle>{changes ? "结束前，这些改动怎么办" : "结束这个会话"}</DialogTitle>
         <DialogDescription className="sr-only">结束前要处理的事</DialogDescription>
-        {!stands && !unreadable && <p role="status" className="text-text-secondary">正在看还有什么没处理</p>}
+        {!stands && !unreadable && <p role="status" aria-label="正在看还有什么没处理" className="flex justify-center py-3"><LoaderCircle size={16} aria-hidden="true" className="animate-spin text-text-secondary" /></p>}
         {!stands && unreadable && <>
-          <NotDone>{trouble}{unreadable}</NotDone>
+          <NotDone unknown={trouble === noAnswer}>{trouble}{unreadable}</NotDone>
           <div className="flex flex-col gap-2">
             {reread}
             {keep("开着的终端会关掉")}
@@ -116,13 +117,13 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
                 <p>结束会删掉，不留底</p>
                 <ul aria-label="会删掉的文件" className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
                   {gone!.names.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
-                  {partial.map(name => <li key={`partial:${name}`} className="truncate" title={`${name} ${partly}`}>{name} <span className="font-sans">{partly}</span></li>)}
+                  {partial.map(name => <Why key={`partial:${name}`} words={`${name} ${partly}`}><li tabIndex={0} className="truncate">{name} <span className="font-sans">里面还有别的</span></li></Why>)}
                 </ul>
                 {!!gone!.more && <p className="text-label text-text-secondary">另有 {gone!.more} 个</p>}
               </div>
             </li>}
           </ul>
-          {(trouble || unreadable) && <NotDone>{trouble}{unreadable}</NotDone>}
+          {(trouble || unreadable) && <NotDone unknown={trouble === noAnswer}>{trouble}{unreadable}</NotDone>}
           <div className="flex flex-col gap-2">
             {/* What is listed is from before: it could not be read since. */}
             {unreadable && reread}
@@ -160,16 +161,6 @@ function Listed({ title, label, names, more }: { title: string; label: string; n
         {!!more && <p className="text-label text-text-secondary">另有 {more} 个</p>}
       </div>
     </li>
-  );
-}
-
-/** What was not done, or could not be read. */
-function NotDone({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="flex items-start gap-2.5">
-      <AlertTriangle size={14} aria-hidden="true" className="h-[1lh] flex-none text-warning" />
-      <span className="min-w-0 flex-1 text-pretty break-keep [overflow-wrap:anywhere]">{children}</span>
-    </p>
   );
 }
 

@@ -26,7 +26,8 @@ export interface Reads {
   "scene.processes": { input: Record<string, never>; data: SceneProcesses };
 }
 /** A sentence to show in place of what was asked for. */
-export interface Refused { message: string }
+/** `unanswered`: no answer came, so it is not known whether it was done. */
+export interface Refused { message: string; unanswered?: boolean }
 export const refused = (value: unknown): value is Refused => !!value && typeof value === "object" && "message" in value;
 
 export interface TerminalInfo { id: string; title: string; state: "open" | "exited" }
