@@ -122,5 +122,5 @@ export function outsidePlace(item: OutsideRoutine, zone: Zone): number[] {
 
 export const outsideRow = (item: OutsideRoutine, zone: Zone, now: number): Row => ({
   id: `outside:${item.id}`, outside: true, title: item.title, how: [outsideWhen(item, zone).often, outsideWhen(item, zone).main].filter(Boolean).join(" "),
-  band: false, ticks: outsideTicks(item, zone, now), runs: outsideRuns(item, zone), next: outsideNext(item, zone, now), resting: false, place: outsidePlace(item, zone),
+  band: false, ticks: outsideTicks(item, zone, now), often: item.when.kind === "interval" && item.when.everyMinutes < 24 * 60, runs: outsideRuns(item, zone), next: outsideNext(item, zone, now), resting: false, place: outsidePlace(item, zone),
 });

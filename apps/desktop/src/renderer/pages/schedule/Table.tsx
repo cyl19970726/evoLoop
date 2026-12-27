@@ -8,7 +8,7 @@ export interface Who { id: string; name: string }
 
 const day = 86_400_000;
 const saidOf: Record<Look, string> = {
-  done: "办完了", doing: "开了任务，还没办完", past: "过了", ahead: "还没到", skipped: "跳过了", missed: "该跑，没有记录", failed: "没跑成",
+  done: "办完了", late: "晚了才开，办完了", doing: "开了任务，还没办完", past: "过了", ahead: "还没到", skipped: "跳过了", missed: "该跑，没有记录", failed: "没跑成",
   seen: "有动静", unsure: "不知道", waiting: "到点了",
 };
 /** One outside the service runs no Task: what its dots say is said of the program. */
@@ -41,7 +41,7 @@ function Times({ row, zone, now }: { row: Row; zone: Zone; now: number }) {
         return (
           <span key={`${tick.at}:${tick.look}`} title={words} className={`absolute top-1/2 flex -translate-y-1/2 items-center gap-1.5 whitespace-nowrap ${late ? "translate-x-1 flex-row-reverse" : "-translate-x-1"}`}
             style={late ? { right: `calc(100% - ${along(tick.at, from)})` } : { left: along(tick.at, from) }}>
-            <span className={`size-2 flex-none rounded-full ${dotLook(tick.look, named)}`} />
+            <span className={`size-2 flex-none rounded-full ${dotLook(tick.look, row.often)}`} />
             {(wrong || named) && <span className={`text-caption ${wrong ? "text-destructive" : "text-text-secondary"}`}>{wrong ? said[tick.look] : clockTime(tick.at, zone)}</span>}
           </span>
         );

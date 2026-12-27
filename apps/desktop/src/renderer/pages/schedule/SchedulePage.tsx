@@ -73,12 +73,12 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
       <div ref={body} className="flex min-h-0 flex-1">
         {(beside || !open) && <div ref={list} className="min-w-0 flex-1 overflow-y-auto">
           <div className="flex flex-col gap-4 px-7 py-5">
-            {found.length > 0 && <div role="alert" className="rounded-lg border border-warning">
+            {found.length > 0 && <div className="rounded-lg border border-warning">
               <ul className="divide-y divide-border">
                 {found.map(trouble => (
                   <li key={trouble.id} className="flex items-center gap-3 px-4 py-2.5">
                     <span aria-hidden="true" className="size-2 flex-none rounded-full bg-warning" />
-                    <p className="min-w-0 flex-1">{trouble.words}</p>
+                    <p role="alert" className="min-w-0 flex-1">{trouble.words}</p>
                     <button type="button" onClick={() => onGo({ one: trouble.id })} className="flex-none rounded-md border border-line-strong px-3 py-1 text-label hover:bg-selected">看这件</button>
                   </li>
                 ))}

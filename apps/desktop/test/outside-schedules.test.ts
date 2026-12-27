@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { OutsideRoutine, OutsideRoutines, OutsideSlot } from "@evoloop/contracts/routine-health";
-import { listNotes, outsideLast, outsideNext, outsideNow, outsideRuns, outsideTicks, outsideTroubles, outsideWhen, outsidePlace, saysNothing } from "../src/shared/outside-schedules";
+import { listNotes, outsideLast, outsideNext, outsideNow, outsideRuns, outsideTicks, outsideTroubles, outsideWhen, outsidePlace, saysNothing, outsideRow } from "../src/shared/outside-schedules";
+import { dotLook } from "../src/renderer/pages/schedule/look";
 import { runsSaid } from "../src/shared/schedules";
 
 const zone = "Asia/Shanghai";
@@ -134,4 +135,12 @@ test("among the rows: one that is always there first, then by the interval, then
   assert.deepEqual(outsidePlace(always(), zone), [0, -1, 0]);
   assert.deepEqual(outsidePlace(every(), zone), [0, 0, 180]);
   assert.deepEqual(outsidePlace(outside(), zone), [0, 1, 5.5 * 3_600_000]);
+});
+
+test("one that comes round many times a day is never green on the day's line, before its time is up or after", () => {
+  const five = (nextAtUtc: string | null) => outsideRow(every({ when: { kind: "interval", everyMinutes: 5 }, state: "ran", atUtc: iso("2026-12-27T14:40:00"), lastGoodAtUtc: iso("2026-12-27T14:40:00"), nextAtUtc }), zone, now);
+  for (const row of [five(iso("2026-12-27T14:45:00")), five(null)])
+    assert.doesNotMatch(dotLook(row.ticks.find(tick => tick.look === "done")!.look, row.often), /role-green/);
+  const daily = outsideRow(outside({ state: "ran", slots: [slot("2026-12-27T05:30:00", "ran", "2026-12-27T05:31:00")] }), zone, now);
+  assert.match(dotLook(daily.ticks[0]!.look, daily.often), /role-green/);
 });
