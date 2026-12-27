@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
-import { dayTicks, everyWords, inDayOrder, misfireWords, nextWords, outcomeWords, repeats, troubles, weekOf, whenWords } from "../src/shared/schedules";
+import { dayTicks, everyWords, inDayOrder, misfireWords, nextAt, nextWords, outcomeWords, repeats, troubles, weekOf, whenParts, whenWords } from "../src/shared/schedules";
 
 const zone = "Asia/Shanghai";
 const at = (text: string) => Date.parse(`${text}+08:00`);
@@ -38,7 +38,7 @@ test("today's times of a routine: what the last record says of one, the passed o
 });
 
 test("a timed Task that repeats daily is a row, at the time of day of its last one; a one-off is a dated thing", () => {
-  const series = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: trigger("2026-12-26T09:00:00", "created", "done") });
+  const series = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: trigger("2026-12-26T09:00:00", "created", "done"), nextAtUtc: iso("2026-12-27T09:00:00") });
   assert.equal(repeats(series), true);
   assert.equal(whenWords(series, zone, now), "每天 09:00");
   assert.equal(dayTicks(series, zone, now).ticks[0]!.at, at("2026-12-27T09:00:00"));
@@ -122,4 +122,42 @@ test("the seven days also hold the days set on a Task: when it is to begin, when
   ]);
   assert.deepEqual(week.days[2]!.items, [{ id: "要交的:due", title: "要交的", kind: "due", time: "18:00", taskId: "要交的" }]);
   assert.equal(week.count, 3);
+});
+
+const every = (everyMinutes: number, more: Partial<RoutineHealthItem> = {}) => item({ rule: { kind: "interval", anchorUtc: iso("2026-12-01T00:00:00"), everyMinutes }, ...more });
+
+test("what is shown large is the time of a daily one, and the whole of how often for the rest", () => {
+  assert.deepEqual(whenParts(item(), zone, now), { often: "每天", main: "02:00" });
+  assert.deepEqual([5, 180, 4320].map(minutes => whenParts(every(minutes), zone, now)), [{ often: null, main: "每 5 分钟" }, { often: null, main: "每 3 小时" }, { often: null, main: "每 3 天" }]);
+  assert.deepEqual(whenParts(item(), null, now), { often: null, main: "每天" });
+});
+
+test("a Task a routine made is not listed a second time in the seven days as one to begin", () => {
+  const made = (taskId: string, planned: string, state = "todo") => ({ plannedAtUtc: iso(planned), observedAtUtc: null, outcome: "created" as const, reason: "", task: { taskId, title: taskId, state } });
+  const series = item({ kind: "timed_series", rule: null, repeat: "daily", rootTaskId: "first", lastTrigger: made("today", "2026-12-27T09:00:00", "in_progress"), nextAtUtc: iso("2026-12-28T09:00:00") });
+  const once = item({ id: "o", kind: "timed_series", rule: null, repeat: "none", title: "试一次", rootTaskId: "once", lastTrigger: made("once", "2026-12-29T15:00:00"), nextAtUtc: iso("2026-12-29T15:00:00") });
+  const row = (id: string, planned: { startAt?: string; dueAt?: string }) => ({ id, title: id, at: { waits: null }, planned });
+  const ids = (items: RoutineHealthItem[], tasks: ReturnType<typeof row>[]) => weekOf(items, [], zone, now, tasks).days.flatMap(day => day.items.map(each => each.id));
+  assert.deepEqual(ids([series, once], [row("today", { startAt: iso("2026-12-27T09:00:00") }), row("once", { startAt: iso("2026-12-29T15:00:00"), dueAt: iso("2026-12-30T15:00:00") })]), ["o", "once:due"]);
+  // Its time gone by and not begun, the service names no next one: the day set for beginning is all there is left to say.
+  const gone = { ...once, nextAtUtc: null, lastTrigger: made("once", "2026-12-27T10:00:00") };
+  assert.deepEqual(ids([gone], [row("once", { startAt: iso("2026-12-27T10:00:00") })]), ["once:start"]);
+});
+
+test("a repeating timed Task whose time was changed is told the new one, and what already ran today stays where it ran", () => {
+  const moved = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: trigger("2026-12-27T09:00:00", "created", "done"), nextAtUtc: iso("2026-12-27T15:00:00") });
+  assert.equal(whenWords(moved, zone, now), "每天 15:00");
+  assert.deepEqual(dayTicks(moved, zone, now).ticks, [{ at: at("2026-12-27T09:00:00"), look: "done" }, { at: at("2026-12-27T15:00:00"), look: "ahead" }]);
+});
+
+test("the next of one that comes by the minute is counted on from what was read; a daily one is left as it was read", () => {
+  assert.equal(nextAt(every(5, { nextAtUtc: iso("2026-12-27T14:30:00") }), now), iso("2026-12-27T14:45:00"));
+  assert.equal(nextAt(every(5, { nextAtUtc: iso("2026-12-27T14:45:00") }), now), iso("2026-12-27T14:45:00"));
+  assert.equal(nextAt(item({ nextAtUtc: iso("2026-12-27T14:00:00") }), now), iso("2026-12-27T14:00:00"));
+});
+
+test("the day ends at the next midnight, also on the days the clocks change", () => {
+  const la = "America/Los_Angeles", daily = (localTime: string) => item({ rule: { kind: "daily", localTime }, timezone: la });
+  assert.equal(whenWords(daily("23:30"), la, Date.parse("2026-11-01T12:00:00-08:00")), "每天 23:30");
+  assert.equal(dayTicks(daily("00:30"), la, Date.parse("2026-03-08T12:00:00-07:00")).ticks.length, 1);
 });

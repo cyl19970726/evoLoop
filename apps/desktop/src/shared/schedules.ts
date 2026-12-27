@@ -24,7 +24,8 @@ export function everyWords(minutes: number): string {
 /** The hour and minute a daily routine goes by, in its own zone; null: it has none to go by. */
 function wallTime(item: RoutineHealthItem): { hour: number; minute: number } | null {
   if (item.rule?.kind === "daily") { const [hour, minute] = item.rule.localTime.split(":").map(Number); return { hour: hour!, minute: minute! }; }
-  const planned = item.kind === "timed_series" ? item.lastTrigger?.plannedAtUtc ?? item.nextAtUtc : null;
+  // The next one first: a series given another time keeps the old one on the Task it made last.
+  const planned = item.kind !== "timed_series" ? null : (item.state === "active" ? item.nextAtUtc : null) ?? item.lastTrigger?.plannedAtUtc;
   if (!planned) return null;
   const clock = scheduleWallClock(scheduleZoneFormat(item.timezone), Date.parse(planned));
   return { hour: clock.hour, minute: clock.minute };
@@ -53,13 +54,27 @@ function slots(item: RoutineHealthItem, from: number, to: number): number[] {
   return found;
 }
 
+/** The day `now` falls on in the zone, from its midnight to the next: not always 24 hours. */
+function todayIn(zone: string, now: number): [number, number] {
+  const from = midnightOf(now, zone).getTime();
+  return [from, midnightOf(from + DAY * 1.5, zone).getTime()];
+}
+
+/** How often in words, and the time of day where there is one. `main` is the part that is shown large on its own (board 47). */
+export function whenParts(item: RoutineHealthItem, zone: Zone, now: number): { often: string | null; main: string } {
+  if (item.rule?.kind === "interval") return { often: null, main: everyWords(item.rule.everyMinutes) };
+  if (item.rule?.kind === "once") {
+    const at = Date.parse(item.rule.atUtc);
+    return zone ? { often: dateWords(dayOf(at, zone)), main: clockTime(at, zone) } : { often: null, main: "一次" };
+  }
+  const at = zone ? slots(item, ...todayIn(zone, now))[0] : undefined;
+  return at === undefined ? { often: null, main: "每天" } : { often: "每天", main: clockTime(at, zone) };
+}
+
 /** 每天 02:00, 每 5 分钟. */
 export function whenWords(item: RoutineHealthItem, zone: Zone, now: number): string {
-  if (item.rule?.kind === "interval") return everyWords(item.rule.everyMinutes);
-  if (item.rule?.kind === "once") return zone ? `${dateWords(dayOf(Date.parse(item.rule.atUtc), zone))} ${clockTime(Date.parse(item.rule.atUtc), zone)}` : "一次";
-  if (!zone) return "每天";
-  const today = midnightOf(now, zone).getTime(), at = slots(item, today, today + DAY)[0];
-  return at === undefined ? "每天" : `每天 ${clockTime(at, zone)}`;
+  const { often, main } = whenParts(item, zone, now);
+  return often ? `${often} ${main}` : main;
 }
 
 /** `done`, `doing`, `skipped`: what the last record says of that time. `missed`: due and no record. `past` / `ahead`: nothing more is known. */
@@ -69,24 +84,32 @@ export interface Tick { at: number; look: Look }
 export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { band: boolean; ticks: Tick[] } {
   if (!zone) return { band: false, ticks: [] };
   if (item.rule?.kind === "interval" && item.rule.everyMinutes < bandBelow) return { band: item.state === "active", ticks: [] };
-  const from = midnightOf(now, zone).getTime(), last = item.lastTrigger, ticks: Tick[] = [];
+  const [from, to] = todayIn(zone, now), last = item.lastTrigger, ticks: Tick[] = [];
   const near = (a: number, b: number) => Math.abs(a - b) < MINUTE;
-  for (const at of slots(item, from, from + DAY)) {
-    if (last && near(Date.parse(last.plannedAtUtc), at) && at <= now) {
-      const state = last.outcome === "created" ? last.task?.state : undefined;
-      ticks.push({ at, look: last.outcome === "skipped" ? "skipped" : state === "done" ? "done" : state && state !== "cancelled" ? "doing" : "past" });
-    } else if (item.state === "active") {
-      ticks.push({ at, look: item.overdue && near(Date.parse(item.overdue.expectedAtUtc), at) ? "missed" : at <= now ? "past" : "ahead" });
-    }
+  const recorded = last ? Date.parse(last.plannedAtUtc) : NaN, ran = recorded >= from && recorded < to && recorded <= now;
+  const state = last?.outcome === "created" ? last.task?.state : undefined;
+  const came: Look = last?.outcome === "skipped" ? "skipped" : state === "done" ? "done" : state && state !== "cancelled" ? "doing" : "past";
+  for (const at of slots(item, from, to)) {
+    if (ran && near(recorded, at)) ticks.push({ at, look: came });
+    else if (item.state === "active") ticks.push({ at, look: item.overdue && near(Date.parse(item.overdue.expectedAtUtc), at) ? "missed" : at <= now ? "past" : "ahead" });
   }
-  return { band: false, ticks };
+  // It ran today at a time it no longer has: it stays where it ran.
+  if (ran && !ticks.some(tick => near(tick.at, recorded))) ticks.push({ at: recorded, look: came });
+  return { band: false, ticks: ticks.sort((a, b) => a.at - b.at) };
 }
 
 const dateWords = (day: string): string => `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
 
-export function nextWords(nextAt: string | null, zone: Zone, now: number): string {
-  if (!nextAt || !zone) return "";
-  const at = Date.parse(nextAt), left = at - now;
+/** The next planned time. One that comes by the minute has gone past what was read before it is read again: counted on by its rule. */
+export function nextAt(item: RoutineHealthItem, now: number): string | null {
+  if (!item.nextAtUtc || item.rule?.kind !== "interval") return item.nextAtUtc;
+  const period = item.rule.everyMinutes * MINUTE, behind = now - Date.parse(item.nextAtUtc);
+  return behind < 0 ? item.nextAtUtc : new Date(Date.parse(item.nextAtUtc) + (Math.floor(behind / period) + 1) * period).toISOString();
+}
+
+export function nextWords(next: string | null, zone: Zone, now: number): string {
+  if (!next || !zone) return "";
+  const at = Date.parse(next), left = at - now;
   if (left <= 0) return "到点了";
   if (left < 60 * MINUTE) return `${Math.ceil(left / MINUTE)} 分钟后`;
   const clock = clockTime(at, zone), day = dayOf(at, zone);
@@ -97,11 +120,11 @@ export function nextWords(nextAt: string | null, zone: Zone, now: number): strin
 
 /** The rows as a day goes (board 46): the ones that come oftenest first, then by the time of day; those that are not running, last. */
 export function inDayOrder(items: readonly RoutineHealthItem[], zone: Zone, now: number): RoutineHealthItem[] {
-  const from = zone ? midnightOf(now, zone).getTime() : 0;
+  const [from, to] = zone ? todayIn(zone, now) : [0, 0];
   const place = (item: RoutineHealthItem): number[] => {
     const resting = item.state === "active" ? 0 : 1;
     if (item.rule?.kind === "interval") return [resting, 0, item.rule.everyMinutes];
-    const at = zone ? slots(item, from, from + DAY)[0] : undefined;
+    const at = zone ? slots(item, from, to)[0] : undefined;
     return [resting, 1, at === undefined ? DAY : at - from];
   };
   return [...items].sort((a, b) => {
@@ -139,15 +162,20 @@ export function weekOf(items: readonly RoutineHealthItem[], stages: ReadonlyArra
   const days = Array.from({ length: 7 }, (_, n) => ({ day: dayOf(start + n * DAY + DAY / 2, zone), items: [] as Dated[] }));
   const put = (day: string, dated: Dated) => days.find(each => each.day === day)?.items.push(dated);
   for (const stage of stages) if (stage.dueOn && unfinished.has(stage.status)) put(stage.dueOn, { id: stage.id, title: stage.name, kind: "stage", time: null, taskId: null });
+  // The Task a timed routine makes has its planned time written down as the day to begin it: not listed again where the routine is.
+  const said = new Set<string>();
   for (const item of items) {
-    if (repeats(item) || item.state !== "active" || !item.nextAtUtc) continue;
-    const at = Date.parse(item.nextAtUtc);
-    put(dayOf(at, zone), { id: item.id, title: item.title, kind: "task", time: clockTime(at, zone), taskId: item.lastTrigger?.task?.taskId ?? null });
+    const made = [item.lastTrigger?.task?.taskId, item.rootTaskId].filter(id => !!id) as string[];
+    if (repeats(item)) { for (const id of made) said.add(id); continue; }
+    if (item.state !== "active" || !item.nextAtUtc) continue;
+    const at = Date.parse(item.nextAtUtc), day = dayOf(at, zone);
+    if (days.some(each => each.day === day)) for (const id of made) said.add(id);
+    put(day, { id: item.id, title: item.title, kind: "task", time: clockTime(at, zone), taskId: item.lastTrigger?.task?.taskId ?? null });
   }
   for (const task of tasks) {
     const set = [["start", task.planned?.startAt], ["due", task.planned?.dueAt], ["use", task.at.waits === "use" ? task.at.dueAt : undefined]] as const;
     for (const [kind, moment] of set) {
-      if (!moment) continue;
+      if (!moment || (kind === "start" && said.has(task.id))) continue;
       const at = Date.parse(moment);
       put(dayOf(at, zone), { id: `${task.id}:${kind}`, title: task.title, kind, time: clockTime(at, zone), taskId: task.id });
     }

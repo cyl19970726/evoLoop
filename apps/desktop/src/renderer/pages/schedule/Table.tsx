@@ -1,7 +1,7 @@
 /** The routines as rows (canvas board 46): who does each and how often, its times of today along the day, and the next one. */
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { midnightOf, clockTime, type Zone } from "../../../shared/day";
-import { dayTicks, nextWords, whenWords, type Look } from "../../../shared/schedules";
+import { dayTicks, nextAt, nextWords, whenWords, type Look } from "../../../shared/schedules";
 import { Face } from "../team/Face";
 
 export interface Who { id: string; name: string }
@@ -46,7 +46,7 @@ function Times({ item, zone, now }: { item: RoutineHealthItem; zone: Zone; now: 
 
 /** What stands at the right of a row: when it is next, or why it will not be. */
 const nextOf = (item: RoutineHealthItem, zone: Zone, now: number): string =>
-  item.state === "stopped" ? "停了" : item.state === "paused" ? "停着" : nextWords(item.nextAtUtc, zone, now);
+  item.state === "stopped" ? "停了" : item.state === "paused" ? "停着" : nextWords(nextAt(item, now), zone, now);
 
 export function Table({ items, zone, now, who, chosen, hoursShown, step, onOpen }: { items: readonly RoutineHealthItem[]; zone: Zone; now: number;
   who: (item: RoutineHealthItem) => Who | null; chosen: string | null; /** There is room for the day to be drawn along the rows. */ hoursShown: boolean;

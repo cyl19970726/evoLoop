@@ -56,7 +56,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
 
   const found = troubles(items, zone, now), week = weekOf(items, stages ?? [], zone, now, work?.tasks ?? []);
   // That there is nothing is only said once everything it is drawn from has been read, and all of it.
-  const whole = !!stages && !!work && !work.more;
+  const whole = !!stages && !!work && !work.more && read.data.complete;
   return (
     <>
       {head}
@@ -71,7 +71,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
               </div>
             ))}
             {rows.length > 0 ? <Table items={rows} zone={zone} now={now} who={who} chosen={opened?.id ?? null} hoursShown={!width || width >= hoursFrom} step={width && width < everyThirdHourFrom ? 6 : 3} onOpen={id => onGo({ one: id })} />
-              : <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
+              : read.data.complete && <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
             {!read.data.complete && <p role="status" className="text-label text-warning">定时的任务太多，这里没列全。</p>}
             {zone && (whole || week.count > 0) && <Week week={week} across={!width || width >= hoursFrom} onOpenTask={onOpenTask} />}
             {work?.more && <p role="status" className="text-label text-warning">任务太多，七天里排的这里没列全。</p>}

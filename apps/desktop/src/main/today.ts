@@ -14,10 +14,10 @@ export const maxWorkPages = 10;
 /** 500 to a page: 20000 events of Tasks in one day. */
 export const maxEventPages = 40;
 
-/** Open Tasks, the most urgent first, in the service's own order. */
 const planned = (plan: LeaderWorkTask["plan"] | undefined): Pick<OpenWork["tasks"][number], "planned"> =>
   plan?.plannedStartAt || plan?.dueAt ? { planned: { ...plan.plannedStartAt && { startAt: plan.plannedStartAt }, ...plan.dueAt && { dueAt: plan.dueAt } } } : {};
 
+/** Open Tasks, the most urgent first, in the service's own order. */
 export async function readOpenWork(api: Api, projectId: string): Promise<OpenWork> {
   for (let attempt = 1; ; attempt += 1) {
     const tasks: OpenWork["tasks"] = [];
