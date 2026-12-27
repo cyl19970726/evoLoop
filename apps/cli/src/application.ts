@@ -12,7 +12,7 @@ import { squadWords } from "./squad-words.js";
 import { projectHash, projectPlan, projectProblems, readProjectDirectory, type AppliedState } from "./project-manifest.js";
 import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
-import { squadsTooEarly, type Team } from "@evoloop/contracts/team-spec";
+import { ledSquads, type Team } from "@evoloop/contracts/team-spec";
 import { inboxView, readLeg } from "./inbox.js";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
@@ -340,12 +340,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     const createOperation = option(args, "create-operation");
     const plan = projectPlan(dir.files, applied, createOperation ? { createOperationId: uuid(createOperation, "Operation") } : {});
     const hash = projectHash(dir.files, applied);
-    const team = (dir.files.find(f => f.kind === "team")?.manifest.intent as { spec: Team } | undefined)?.spec, squads = squadWords(team);
+    const team = (dir.files.find(f => f.kind === "team")?.manifest.intent as { spec: Team } | undefined)?.spec;
+    const packets = ledSquads(team).length ? record(await client.get(`/api/projects/${project()}/work-management/notices?limit=1`))?.packets === true : undefined;
+    const squads = squadWords(team, packets);
     if (!applying) return { status: "preview", hash, changes: plan.changes, ...(squads.length ? { squads } : {}), steps: plan.steps.map(s => `${s.label} ${s.path}`) };
     if (option(args, "hash") !== hash) throw new UsageError("The directory or the project changed since the plan. Run project plan again.");
-    // The service refuses this team too, but only after the Roles before it were applied: said before the first step instead.
-    const early = squadsTooEarly(team ?? null);
-    if (early) throw new UsageError(early);
     const applied_: Array<{ step: string; result: unknown }> = [];
     for (const step of plan.steps) {
       try { applied_.push({ step: `${step.label} ${step.path}`, result: await issue(step.command(randomUUID())) }); }

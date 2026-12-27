@@ -1,7 +1,7 @@
 // Squads in team.yml: what a file may say, what each mistake is told, and the lines a squad with a leader brings.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readTeam, squadChannels, squadDecides, squadPeople, squadsTooEarly, squadUp, teamChannels, teamSchema, type Squad, type Team } from "../src/team-spec.ts";
+import { ledSquads, readTeam, squadChannels, squadDecides, squadPeople, squadUp, teamChannels, teamSchema, type Squad, type Team } from "../src/team-spec.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const member = (name: string, n: number, more: object = {}) => ({ name, roleId: uuid(n), actorId: `${name}-id`, sessionId: uuid(100 + n), ...more });
@@ -60,7 +60,7 @@ test("a squad without a leader asks for neither notices nor channels, and brings
   const team = teamSchema.parse({ ...plain, squads: [{ name: "helpers", members: ["ops", "dev", "dev-2"] }] });
   assert.deepEqual(squadChannels(team), []);
   assert.deepEqual(teamChannels(team), team.channels);
-  assert.equal(squadsTooEarly(team), null);
+  assert.deepEqual(ledSquads(team), []);
 });
 
 test("a squad with a leader brings its lines: messages only, and nothing between two squads' members", () => {
@@ -72,14 +72,13 @@ test("a squad with a leader brings its lines: messages only, and nothing between
     { between: ["leader", "architecture", "product"], within: "project" },
   ]);
   assert.deepEqual(teamChannels(team).slice(0, 1), team.channels, "added to what channels says, never in place of it");
-  assert.match(squadsTooEarly(team)!, /还写不进去[\s\S]*dev、need/);
-  assert.equal(squadsTooEarly(null), null);
+  assert.deepEqual([ledSquads(team).map(s => s.name), ledSquads(null)], [["dev", "need"], []]);
 });
 
 test("a team without squads reads as it always did", () => {
   const team = teamSchema.parse(plain);
   assert.equal("squads" in team, false);
-  assert.deepEqual([squadChannels(team), teamChannels(team), squadsTooEarly(team)], [[], team.channels, null]);
+  assert.deepEqual([squadChannels(team), teamChannels(team), ledSquads(team)], [[], team.channels, []]);
   assert.deepEqual(teamChannels({ } as Team), []);
 });
 

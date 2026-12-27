@@ -1444,7 +1444,7 @@ test("a team revision written by a newer version: words still go out, and nothin
   assert.deepEqual(plan.seats.map(seat => [seat.name, seat.tenures.map(tenure => tenure.sessionId)]), [["reading", [a, b]]]);
 });
 
-test("squads are stored as written and read back whole; one with a leader is refused until its notices exist, and leaves no revision", async () => {
+test("squads are stored as written and read back whole, and one with a leader says when that leader would get nothing", async () => {
   const lead = await session("squad-lead"), one = await session("squad-one");
   const team = { members: [{ name: "coordinator", roleId, actorId: "coordinator" }, { name: "first", roleId, actorId: "squad-lead", sessionId: lead },
     { name: "second", roleId, actorId: "squad-one", sessionId: one }], routes: [] };
@@ -1454,9 +1454,10 @@ test("squads are stored as written and read back whole; one with a leader is ref
   assert.equal((await configure({ ...team, squads })).status, "applied");
   assert.deepEqual((await workflow.getTeam(owner, projectId))!.spec!.squads, squads);
 
-  const before = await version(), channels = [{ between: ["first", "second"], within: "task" }];
-  const refused = await configure({ members: team.members.map(m => m.name === "coordinator" ? { ...m, sessionId: undefined } : m), routes: [], channels,
-    notices: { to: "second", sender: "notice-bot", level: "all" }, squads: [{ name: "helpers", lead: "first", members: ["coordinator"] }] });
-  assert.ok(refused.status === "rejected" && refused.code === "SQUAD_LEAD_TOO_EARLY" && refused.message.includes("helpers"), JSON.stringify(refused));
-  assert.equal(await version(), before);
+  const channels = [{ between: ["first", "second"], within: "task" }];
+  const led = [{ name: "helpers", lead: "first", members: ["coordinator"] }];
+  const written = await configure({ members: team.members, routes: [], channels, notices: { to: "second", sender: "notice-bot", level: "all" }, squads: led });
+  assert.equal(written.status, "applied");
+  assert.match(JSON.stringify(written), /没开通知包.*组长收不到：通知照旧都到 second/);
+  assert.deepEqual((await workflow.getTeam(owner, projectId))!.spec!.squads, led);
 });
