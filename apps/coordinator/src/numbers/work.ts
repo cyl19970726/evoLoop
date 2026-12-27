@@ -143,9 +143,9 @@ export function stood(sessionId: string, given: Had, now: string): Stood[] {
     const { last } = gap, over = had.stalls.filter(stall => meets(stall, gap)), shut = (stall: SessionStall) => stall.cause === "recovery_blocked" || stall.cause === "message_unknown";
     const closed = over.filter(shut).map(stall => {
       // By the beginning of the Turn: its end is written a little later than the gate, and can be lost, found and lost again. One that was found while the gate
-      // stayed closed, and then failed, ended a second time without a second record: here it stands at that end.
-      const mine = turnsOf.get(stall.sourceId) ?? [], again = last !== null && last.id === stall.sourceId && last.state !== "completed";
-      return { ...both(gap, stall), turn: again ? last : mine.findLast(turn => turn.from <= stall.from) ?? mine[0] };
+      // stayed closed, and then did not get done, ended a second time without a second record: here it stands at that end. What did get done stood for what was before.
+      const mine = turnsOf.get(stall.sourceId) ?? [], atLast = last !== null && last.id === stall.sourceId && last.state !== "completed";
+      return { ...both(gap, stall), turn: atLast ? last : mine.findLast(turn => turn.from <= stall.from) ?? mine[0] };
     });
     // Only one stall of a Session is written down at a time, so while what waits is, a gate that closes at a Turn is not. It stays open after a Run that somebody
     // asked to stop, unless nobody knows whether that ended.
