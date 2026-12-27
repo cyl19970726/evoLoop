@@ -123,7 +123,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 **群助手必须回应。** 记下补位后，harness 立即给群助手发一条消息：原话、类别，以及回应命令 `evoloop group takeover answer <ID> --cause <根因> (--practice <做法> | --no-practice <理由>)`。根因要落到能改的东西上：只写“加强”“注意”“及时”“持续关注”这类词的回应会被拒绝。未回应的补位每轮都出现在群助手的上下文里，直到回应为止。
 
-**谁读。** 复盘每轮必读 `GET .../group-harness/takeovers?since=`；每轮账记被补位次数。
+**谁读。** 复盘每轮必读 `GET .../group-harness/takeovers?since=`（不写是哪个群，要有 `task` 和 `management` 权限）；每轮账记被补位次数。
 
 ### 5.3 做法本
 
@@ -181,7 +181,7 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 服务端读不出闸门的配置（integrations 文件不合法，或者 `groupHarness` 这一段校验不过）时，什么都不判，`/outbound` 返回 503 `SEND_GATE_UNAVAILABLE` 并记一条警告。它不会按 observe 判：那样 enforce 项目的消息会全部放行。CLI 把它当作闸门不可用：本机 24 小时内记的是 observe 才发，记的是 enforce 或没有记录就不发。没有 integrations 文件、或者没有 `groupHarness` 段，是正常情况，按 observe 判。闸门自己给出的拒绝，比如拦下、没有权限、群不存在，是应答，不是故障，任何设置下都不发。只有真正发出的消息（发送结果为成功）才算“最近发过的”和“问过的”历史，发送失败或还没回写结果的不算，所以重发不会被判成重复。没配置发送命令时不提交判定，免得留下一条永远等发送的记录。直接用 skill 发的消息会被观察器记为“绕过闸门”，进每轮账（第 5 块）。
 
-**先观察，再拦。** 闸门按项目有两种模式，私有配置 `groupHarness[].sendGate`：`observe`（默认，没有配置项目时也是它）照样判定、照样记账，命中规则的记为 `would_block` 并列出规则，但仍然发出；`enforce` 才真的拦下（`blocked`，不发）。先用 `observe` 跑几天，用 `evoloop group outbound --verdict would_block` 逐条看哪些是真废话、哪些是误拦，再把项目改成 `enforce`。
+**先观察，再拦。** 闸门按项目有两种模式，私有配置 `groupHarness[].sendGate`：`observe`（默认，没有配置项目时也是它）照样判定、照样记账，命中规则的记为 `would_block` 并列出规则，但仍然发出；`enforce` 才真的拦下（`blocked`，不发）。先用 `observe` 跑几天，用 `evoloop group outbound --verdict would_block`（要有 `task` 和 `management` 权限）逐条看哪些是真废话、哪些是误拦，再把项目改成 `enforce`。
 
 **拦什么。**
 
@@ -368,7 +368,8 @@ harness 是协调服务里的一个模块 `apps/coordinator/src/group-harness/`�
 
 | 动作 | 谁能做 |
 | --- | --- |
-| 读卡、补位、做法本、单子、账 | 项目成员 |
+| 读卡、做法本、单子、账 | 项目成员 |
+| 读群里发出去的话（`outbound`）、补位（里头有群里的原话） | 跟能在那个群里写的一样：有 `task` 权限的项目成员，且是该群群助手 Session 的执行者或有管理决定权；不写是哪个群，就要有管理决定权。按身份认人：几个群助手共用一个身份时，它们互相读得到，挡住的是群助手以外的人 |
 | 回应补位、写做法、设单子提醒、过发送闸 | 有 `task` 权限的项目成员，且是该群群助手 Session 的执行者或有管理决定权 |
 | 退役做法 | 有管理决定权的项目成员 |
 | 建缺陷任务并派出 | 只由 harness 身份，在阈值到达时自动做 |
