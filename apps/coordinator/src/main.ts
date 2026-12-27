@@ -1192,7 +1192,8 @@ const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
 const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ pool, service, now: clock.now,
   engineVersion: provider => runner.engineVersionFor(provider),
   instanceVersion: async () => (await readBuildInfo(fileURLToPath(new URL("../../..", import.meta.url)))).commit ?? "unversioned",
-  setup: async (projectId, roleId, provider, cwd) => capabilitySetup(await capabilityRoots(projectId, roleId, cwd), await roleSkillSelection(projectId, roleId), provider,
+  // By the settings as they are now: what was tried counts for these, and nothing says it again when those held are renewed.
+  setup: async (projectId, roleId, provider, cwd) => capabilitySetup(await refreshTeams().then(() => capabilityRoots(projectId, roleId, cwd)), await roleSkillSelection(projectId, roleId), provider,
     provider === "codex" && runtimeConfig.nativeUserInput && runtimeConfig.nativeUserInputRoles.some(item => item.projectId === projectId && item.roleId === roleId)),
   place: async (projectId, target, cwd) => {
     const made = await prepareTrialPlace(join(tmpdir(), `evoloop-capability-trial-${port}`), await capabilityRoots(projectId, target.roleId, cwd),
@@ -1432,7 +1433,7 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
   configurationState,
-  ...roleRoutes({ pool, service, runner, runtimeConfig, currentProjectWriter, skillSourceRoot, methodSource, roleBusinessSkillPaths }),
+  ...roleRoutes({ pool, service, runner, runtimeConfig, currentProjectWriter, refreshTeams, skillSourceRoot, methodSource, roleBusinessSkillPaths }),
   references: {uow, gitForPrincipal, knowledgeForPrincipal: (principal, projectId) => repositoryForPrincipal(principal, projectId), runSessionAvailable},
   scheduling,
   collaboration: { runner: collaboration, store: deliveryStore, consumerId: "feishu", hasGrant: hasFeishuGrant },

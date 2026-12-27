@@ -170,14 +170,10 @@ export function squadChannels(team: Pick<Team, "squads" | "notices">): Channel[]
 /** Every line of the team: the ones written in `channels` and the ones its squads bring. */
 export const teamChannels = (team: Pick<Team, "channels" | "squads" | "notices">): Channel[] => [...team.channels ?? [], ...squadChannels(team)];
 
-/**
- * Why this team cannot be applied yet, or null. A leader without the notices that reach it first would be told nothing while the file says
- * otherwise, so a squad with a leader is checked and planned but not stored until those notices are there.
- */
-export function squadsTooEarly(team: Pick<Team, "squads"> | null): string | null {
-  const led = (team?.squads ?? []).filter(s => s.lead !== undefined);
-  return led.length ? `有组长的组现在只能检查、看计划，还写不进去：通知还不会先到组长（${led.map(s => s.name).join("、")}）。没有组长的组可以写` : null;
-}
+/** The squads that have a leader: the ones whose work changes whom it is told to. */
+export const ledSquads = (team: Pick<Team, "squads"> | null | undefined): Squad[] => (team?.squads ?? []).filter(s => s.lead !== undefined);
+/** Said wherever such a squad is planned or written while notices travel one by one. */
+export const leadersGetNothing = (top: string): string => `没开通知包（私有配置 leaderResultNotices.packets），组长收不到：通知照旧都到 ${top}。`;
 
 /** Where a stored text departs from what this version knows: the first three places, never what stands there. */
 export const unreadableParts = (error: z.ZodError): string => [...new Set(error.issues.flatMap(i =>

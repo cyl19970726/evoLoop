@@ -142,6 +142,14 @@ export interface RoleStanding {
     deliveries: { count: number; tasks: number; reworkedTasks: number; used: number };
   };
 }
+/** What was given by name to each usable Role of a project and is there now: `GET /role-skills`. From the files alone, for all of them at once: no engine is asked. */
+export interface TeamSkillsView {
+  /** The version of the evoLoop skills, with which the whole of one is read (`GET /roles/:id/skills/:name`). Null: cannot be told. */
+  commit: string | null;
+  items: Array<{ roleId: string; skills: Array<Pick<RoleRuntimeSkill, "name" | "source" | "description" | "contentHash">>;
+    /** Names given to it that are not there. One that may come with the engine is not among them. */
+    missing: string[] }>;
+}
 export interface RoleRuntimeView {
   roleDescriptions?: RoleDescriptionDelivery[];
   projectId: string;

@@ -97,6 +97,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "chat.entry": async input => { const space = client.opened(input.spaceId); return space ? space.engine.entry(input.sessionKey, input.turnId, input.nativeItemId) : { ok: false, error: gone }; },
     "chat.media": async input => { const space = client.opened(input.spaceId); return space ? space.engine.media(input.sessionKey, input.mediaId, input.variant) : { ok: false, error: gone }; },
     "task.pictures": async input => { const space = client.opened(input.spaceId); return space ? space.engine.pictures(input.taskId) : { ok: false, error: gone }; },
+    "skill.words": input => flat(input.spaceId, space => space.engine.skillWords(input)),
     "document.words": async input => { const space = client.opened(input.spaceId); return space ? space.engine.documentWords(input.documentId, input.revisionId) : { ok: false, error: gone }; },
     "document.pictures": input => flat(input.spaceId, space => space.engine.documentPictures(input.documentId, input.revisionId)),
     "documents.find": async ({ spaceId, ...asked }) => { const space = client.opened(spaceId); return space ? space.engine.findDocuments(asked) : { ok: false, error: gone }; },

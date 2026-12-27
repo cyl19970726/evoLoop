@@ -76,6 +76,8 @@ export interface Shared {
   roleBusinessSkillPaths: (projectId: string, roleId: string) => Promise<string[]>;
   /** Says a line that would come back every round once a minute. */
   reconciliationLog: (line: string) => void;
+  /** Reads the teams' and the Roles' settings again now, not at the next 5 seconds. */
+  refreshTeams: () => Promise<void>;
   /** The projects with a team or a Role whose settings this version cannot read, as they were read last. */
   unreadableSettings: () => string[];
   /** The project's owner; null when the settings name none that can be. */

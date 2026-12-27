@@ -5,8 +5,9 @@
  */
 import { useEffect, useRef, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
+import { asksStanding, judgedOf } from "../../../shared/abilities";
 import { dayOf, shortDay, type Zone } from "../../../shared/day";
-import { checkedLast, joinedAt, joinedWords, triedOf } from "../../../shared/person";
+import { checkedLast, joinedAt, joinedWords } from "../../../shared/person";
 import { vendorOf, type TeamMember } from "../../../shared/team";
 import { useResource, useResourceIf, useZone } from "../../data/hooks";
 import { Age } from "../ReadState";
@@ -23,20 +24,21 @@ const Missed = ({ words }: { words: string }) => <p role="status">{words}</p>;
 
 function Can({ member, zone, now }: { member: TeamMember; zone: Zone; now: number }) {
   const read = useResourceIf("roleTrials", member.roleId), missed = useTrust(read) === "old";
+  const standing = useResourceIf("roleStanding", asksStanding(member, read.data?.items ?? null) ? member.roleId : null).data;
   // A service that runs no engine, or is from before the trials, has none to tell of.
   const none = notThere(read) || read.error?.code === "CAPABILITY_UNAVAILABLE";
   if (!read.data) return missed && !none ? <Part name="会什么"><Missed words="没读到" /></Part> : null;
-  const tried = triedOf(read.data.items, member.runtime);
-  if (!tried.length) return null;
+  const tried = judgedOf(member, read.data.items, standing, now);
+  if (!tried?.length) return null;
   const day = (at: string) => !zone ? "" : dayOf(at, zone) === dayOf(now, zone) ? "今天" : shortDay(at, zone, now).replace(/\d$/, "$& ");
   return (
     <Part name="会什么">
       <ul className="rounded-lg border border-line-strong bg-card px-3.5">
-        {tried.map(({ capability, name, can, at, reason }) => (
+        {tried.map(({ capability, name, can, at, reason, still }) => (
           <li key={capability} className="flex h-[37px] items-center gap-3 border-t border-border first:border-t-0">
-            {can ? <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" /> : <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
+            {can ? <Check size={14} aria-hidden="true" className="flex-none text-(--role-green)" /> : still === false ? <span aria-hidden="true" className="mx-px size-3 flex-none rounded-full border-[1.5px] border-(--running)" /> : <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
             <span className="min-w-0 flex-1 truncate">{name}</span>
-            <span title={can ? undefined : reason} className={`flex-none whitespace-nowrap text-label ${can ? "text-text-secondary" : "text-destructive"}`}>{can ? `${day(at)}试过` : `${day(at)}试过，不行`}</span>
+            <span title={can || still === false ? undefined : reason} className={`flex-none whitespace-nowrap text-label ${can || still === false ? "text-text-secondary" : "text-destructive"}`}>{can ? `${day(at)}试过` : still === false ? "还没试，以前的不算数了" : `${day(at)}试过，不行`}</span>
           </li>
         ))}
       </ul>

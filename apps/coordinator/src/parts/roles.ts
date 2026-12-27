@@ -1,20 +1,23 @@
+import { homedir } from "node:os";
 import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "../session-preparation/skills.js";
 import { roleDescriptionDeliveries } from "../session-preparation/role-notices.js";
 import { roleRuntimeView } from "../session-preparation/role-runtime-view.js";
+import { teamSkills } from "../session-preparation/team-skills.js";
 import { roleStanding } from "../session-preparation/role-standing.js";
 import { supportsFixedHandoff } from "../runtime/material-cli-capability.js";
 import { loadIntegrations, prepareMaterialCli } from "../configuration.js";
 import type { ServerOptions, Shared } from "./shared.js";
 
-/** What the web server is given about Roles: how one stands, what it runs with, whether a Session could be prepared for it, and its skills. */
-export const roleRoutes = ({ pool, service, runner, runtimeConfig, currentProjectWriter, skillSourceRoot, methodSource, roleBusinessSkillPaths }:
-  Pick<Shared, "pool" | "service" | "runner" | "runtimeConfig" | "currentProjectWriter" | "skillSourceRoot" | "methodSource" | "roleBusinessSkillPaths">) => ({
+/** What the web server is given about Roles: how one stands, what it runs with, whether a Session could be prepared for it, and its skills; and the skills of the whole team. */
+export const roleRoutes = ({ pool, service, runner, runtimeConfig, currentProjectWriter, refreshTeams, skillSourceRoot, methodSource, roleBusinessSkillPaths }:
+  Pick<Shared, "pool" | "service" | "runner" | "runtimeConfig" | "currentProjectWriter" | "refreshTeams" | "skillSourceRoot" | "methodSource" | "roleBusinessSkillPaths">) => ({
   roleStanding: (principal, projectId, roleId, days) => roleStanding({ pool, service }, principal, projectId, roleId, days),
   roleRuntimeView: (principal, projectId, roleId) => roleRuntimeView({ service, deliveries: (project, role) => roleDescriptionDeliveries(pool, project, role), runtime: runner ?? undefined,
     roleGrants: (project, role) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === project && g.roleId === role)
       .map(g => ({ actorId: g.actorId, cwd: g.cwd })) : [],
     skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }),
     claudeContextMode: runtimeConfig?.claude?.contextMode ?? null }, principal, projectId, roleId),
+  teamSkills: (principal, projectId) => teamSkills({ service, fresh: refreshTeams, home: homedir(), skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }) }, principal, projectId),
   sessionPreparation: async input => {
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     const cli=current.runtime?.enabled ? await prepareMaterialCli(current.runtime.materialCli,input,

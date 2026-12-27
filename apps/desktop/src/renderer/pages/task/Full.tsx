@@ -9,8 +9,8 @@ import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { ask, useResource, useSpace } from "../../data/hooks";
 import { colourOf, ink, mark, placeOf } from "../goals/look";
-import { repository, type Neighbours, type Turn } from "./side";
-import { referenceOf, type Piece } from "./pieces";
+import type { Neighbours, Turn } from "./side";
+import { readOf, referenceOf, type Piece } from "./pieces";
 import { PieceList, states } from "./PieceList";
 import type { Step } from "./model";
 import { OtherPictures } from "./Pictures";
@@ -172,8 +172,7 @@ const Named = ({ task, title, strong = false }: { task: GoalMapTask | null; titl
  * hand-in may name another's. An address that cannot be opened goes to what was handed in, which says so.
  */
 function PullRow({ pull, pulls, onNoAddress }: { pull: Pull; pulls: PullRequestsView | null | undefined; onNoAddress?: () => void }) {
-  const read = pulls?.items.find(item => item.number === pull.number)?.snapshot, url = pull.url?.startsWith("https://") ? pull.url : null;
-  const state = read && (!pull.url || repository(pull.url) === repository(read.url)) ? read.state : null;
+  const url = pull.url?.startsWith("https://") ? pull.url : null, state = readOf(pulls?.items ?? [], pull)?.state;
   const open = url ? () => void ask("external.open", { url }) : onNoAddress;
   const words = <>
     <GitBranch size={14} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium">PR {pull.number}</span>

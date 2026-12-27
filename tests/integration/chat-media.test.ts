@@ -285,7 +285,7 @@ test("per-Turn diffs are stored per file with their own line counts and read bac
   diffs.close();
 });
 
-const snapshot = (n: number, state: PullRequestSnapshot["state"] = "open"): PullRequestSnapshot => ({ number: n, title: `PR ${n}`, url: `https://github.com/o/r/pull/${n}`, state,
+const snapshot = (n: number, state: PullRequestSnapshot["state"] = "open"): PullRequestSnapshot => ({ number: n, title: `PR ${n}`, url: `https://github.com/o/r/pull/${n}`, state, mergedAt: state === "merged" ? "2026-12-01T04:00:00Z" : null,
   headBranch: "feat/x", baseBranch: "main", headSha: "a".repeat(40), commitCount: 3,
   checks: [{ name: "unit", status: "failure", detailsUrl: "https://github.com/o/r/actions/runs/7", logTail: ["boom"] }, { name: "lint", status: "success", detailsUrl: null }] });
 
@@ -340,6 +340,11 @@ test("PR status: fresh reads come from the cache, old ones are read again once, 
   assert.match(forSession.note!, /没有写明 PR 号/);
   const forTask = await prs.forTask(f.principal, f.projectId, randomUUID());
   assert.deepEqual(forTask.items, []);
+  const merged = (await prs.status(f.projectId, 12, true)).snapshot!;
+  assert.deepEqual([merged.state, merged.mergedAt, (await prs.status(f.projectId, 12)).snapshot!.mergedAt], ["merged", "2026-12-01T04:00:00Z", "2026-12-01T04:00:00Z"]);
+  // One that was kept before the time of the merge was read is said not to have it.
+  await f.pool.query("UPDATE pull_request_status SET snapshot=snapshot-'mergedAt'");
+  assert.equal((await prs.status(f.projectId, 12)).snapshot!.mergedAt, null);
 });
 
 test("published pages: stored, served only by token with the restrictive policy, woven into the timeline", async t => {
