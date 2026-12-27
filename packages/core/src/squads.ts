@@ -56,14 +56,17 @@ export interface TaskPlace {
  * own work, which the coordinator decides about, not the leader. A member who was given another Session since still does it: the assignment keeps the
  * Session it was made for, so the identity that took it is asked next.
  */
-export function squadOfPlace(team: Team, { owner, handoff, assignment }: TaskPlace): { squad: Squad; own: boolean } | null {
+export function squadOfPlace(team: Team, place: TaskPlace): { squad: Squad; own: boolean } | null {
+  const members = membersAt(team, place), squad = squadOfAll(team, members);
+  return squad && { squad, own: members.some(m => m.name === squad.lead) };
+}
+/** Who does it now, by that same rule: one member, or everybody of its Role while nobody has it. */
+export function membersAt(team: Team, { owner, handoff, assignment }: TaskPlace): Member[] {
   const at = assignment && assignment.state !== "released" ? assignment.target : null;
-  const members = team.members.filter(handoff?.state === "assigned" || handoff?.state === "accepted" ? m => !m.sessionId && m.actorId === handoff.recipientActorId
+  return team.members.filter(handoff?.state === "assigned" || handoff?.state === "accepted" ? m => !m.sessionId && m.actorId === handoff.recipientActorId
     : !at ? m => m.roleId === owner
     : at.kind !== "owned" ? () => false
     : team.members.some(m => m.sessionId === at.sessionId) ? m => m.sessionId === at.sessionId : m => m.actorId === assignment!.recipientActorId);
-  const squad = squadOfAll(team, members);
-  return squad && { squad, own: members.some(m => m.name === squad.lead) };
 }
 export async function squadOfTask(reader: Reader, team: Team, task: Pick<Task, "id" | "owner">): Promise<{ squad: Squad; own: boolean } | null> {
   return squadOfPlace(team, { owner: task.owner, handoff: await reader.team?.handoff(task.id) ?? null, assignment: await reader.sessionAssignments?.getTaskSessionAssignment(task.id) ?? null });
@@ -123,6 +126,9 @@ const noticeClass: Record<LeaderNoticeKind, "coordinator" | "work" | "stuck" | "
   session_repeated_failure: "coordinator", acceptance_blocked: "coordinator", review_needs_owner: "coordinator", squad_raised: "coordinator",
 };
 export const leaderHearsFirst = (kind: LeaderNoticeKind): boolean => noticeClass[kind] !== "coordinator";
+/** The kinds that say a Task stands still, whoever hears of it first. */
+export const standsStillKinds: readonly LeaderNoticeKind[] = [...(Object.keys(noticeClass) as LeaderNoticeKind[]).filter(kind => noticeClass[kind] === "stuck"),
+  "line_entry_suspended", "direct_dispatch_blocked", "session_repeated_failure", "acceptance_blocked", "review_needs_owner"];
 export const squadNoticeKinds = (Object.keys(noticeClass) as LeaderNoticeKind[]).filter(leaderHearsFirst);
 const WORK_HOURS = 4, UNREACHABLE_SECONDS = 10 * 60;
 /**

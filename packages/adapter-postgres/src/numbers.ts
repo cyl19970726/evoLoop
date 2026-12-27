@@ -65,7 +65,7 @@ export interface GroupTalk {
 
 const iso = (value: Date | string): string => new Date(value).toISOString();
 /** A Task's agreements stand on the last revision that wrote them: starting, a Run and a Delivery each write one without. */
-const flowNameOf = (task: string) => `(SELECT a.flow_name FROM task_proposal a JOIN task_revision ar ON ar.project_id=a.project_id AND ar.task_id=a.task_id AND ar.revision_id=a.task_revision_id
+export const flowNameOf = (task: string) => `(SELECT a.flow_name FROM task_proposal a JOIN task_revision ar ON ar.project_id=a.project_id AND ar.task_id=a.task_id AND ar.revision_id=a.task_revision_id
   WHERE a.project_id=$1 AND a.task_id=${task} ORDER BY ar.version DESC LIMIT 1)`;
 
 /** Written down as standing still after $2, and not one the owner opened for themself. */

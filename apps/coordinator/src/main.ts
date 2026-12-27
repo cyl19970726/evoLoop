@@ -32,6 +32,8 @@ import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isPr
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
 import { boardWithSquads } from "./work-board/squads.js";
+import { squadDayFacts } from "@evoloop/adapter-postgres/squad-day";
+import { taskPlaces } from "@evoloop/adapter-postgres/squad-notices";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
@@ -1376,6 +1378,8 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool, personsOf),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
+  squadDay: { read: (projectId, work) => uow.read(projectId, work), facts: (projectId, input) => squadDayFacts(pool, projectId, input), places: (projectId, taskIds) => taskPlaces(pool, projectId, taskIds),
+    owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null },
   projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity, writer: lease,
     openerOf: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) },
   scene,

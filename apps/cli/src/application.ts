@@ -34,7 +34,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "actor", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions, ...numbersValueOptions]);
+const values = new Set(["hub", "actor", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", "day", ...groupValueOptions, ...numbersValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "finish", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", "until-done", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
@@ -114,6 +114,7 @@ const help = {
     "work acceptance mine --project UUID (the caller's pending acceptance: human relays in items; deliveries it is the declared consumer of and has not signed, with precondition readiness, in direct)",
     "work acceptance read RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (named human records reading an arrangement)",
     "work acceptance observe RELAY_UUID --project UUID --task TASK_UUID --file BODY.json (recipient links their existing observation)",
+    "work squads --day YYYY-MM-DD --project UUID (one day in each squad, by the project's own time zone: what got done, what failed and how often, what stands still now and with whom, what was raised to the Leader and why, how many notices stayed with the squad's leader; read only)",
     "work live-use --project UUID [--due] (used Tasks handed over and waiting for a good record of real use, earliest agreed date first; --due: only those whose date has come)",
     "work retirement SESSION_UUID --project UUID (temporary Session blockers, decision and archive readback)",
     "request acceptance.queue.change --project UUID --id DELIVERY_UUID --file BODY.json (move a waiting acceptance to the front or withdraw it)",
@@ -776,6 +777,12 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       const limit=option(args,"limit")??"50",cursor=option(args,"cursor");
       const overview=await client.get(`${prefix}/acceptance-relay/overview?limit=${encodeURIComponent(limit)}${cursor?`&cursor=${encodeURIComponent(cursor)}`:""}`);
       return brief?briefAcceptanceOverview(overview as Record<string,any>):overview;
+    }
+    if (args.words[1] === "squads") {
+      check(args, 2, ["project", "day"]);
+      const day = option(args, "day");
+      if (!day) throw new UsageError("Give the day: work squads --day 2026-12-26.");
+      return client.get(`${prefix}/squads/day?${new URLSearchParams({ day })}`);
     }
     if (args.words[1] === "retirement") {
       check(args,3,["project"]);
