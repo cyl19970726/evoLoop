@@ -89,7 +89,7 @@ const team = useResource("team");             // 团队里的智能体
 | --- | --- | --- | --- |
 | `current` | 和服务一致 | 有 | 不写 |
 | `checking` | 正在核对或重取 | 有；第一次读时是 `null` | 不写；`null` 时画空位 |
-| `saved` | 没连上，是 `readAt` 时读的 | 有；从没读过时是 `null` | 侧栏已写“离线，内容截至几点”，页面不重复；`null` 时写“离线，这一页还没读过” |
+| `saved` | 没连上，是 `readAt` 时读的 | 有；从没读过时是 `null` | 左下角已写“离线 几点”，页面不重复；`null` 时写“离线，这一页还没读过” |
 | `failed` | 这次没读成 | 之前读到的，或 `null` | `error.message` |
 
 要加一种能读的东西：`src/shared/resources.ts` 加名字和类型，`src/main/resources.ts` 加路径、版本和哪些事件让它过期，`test/parts.test.ts` 的对照表加一行。页面不能自己给路径。
