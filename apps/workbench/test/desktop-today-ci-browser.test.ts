@@ -1229,3 +1229,21 @@ test("today: one only closed has the dot too once its record is read and is neve
   assert.equal(await mark(titles[bad]!), "没有真用记录");
   assert.doesNotMatch(await row(titles[bad]!).innerText(), /金额换行了/);
 });
+
+test("today: that whoever made it stands still is not said of a Task that waits for somebody else", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { tasks, resources } = underWay(), served = (resources["resource:goalMap"] as ReturnType<typeof read>).data as { tasks: object[] };
+  const places: Array<[string, string | null]> = [["waiting_other", "开发乙"], ["doing", null], ["waiting_other", null]];
+  const goalMap = read({ ...served, tasks: served.tasks.map((task, n) => ({ ...task, place: places[n]![0], waitingOn: places[n]![1], forYou: false })) });
+  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { ...resources, "resource:goalMap": goalMap,
+    "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
+  await toToday(page);
+  await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
+  const doing = page.getByRole("region", { name: "正在做" });
+  await doing.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
+  const rows = (await doing.getByRole("listitem").allInnerTexts()).map(text => text.replace(/\s+/g, " "));
+  const row = (n: number) => rows.find(text => text.startsWith(tasks[n]!.title))!;
+  assert.match(row(0), /开发甲 · 等开发乙/, "handed over to be tried: it waits for the one who tries, as 目标与任务 says");
+  assert.match(row(1), /开发甲 · 停住了/);
+  assert.match(row(2), /开发甲 · 等别人/);
+});
