@@ -60,7 +60,7 @@ test("document list passes kind and lifecycle filters to the service", async () 
     const response = await app.inject({ url: `/api/projects/${projectId}/documents?limit=50&kind=report&status=active`, headers });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(calls[0]?.slice(1), [projectId, 50, undefined, "report", "active", undefined]);
-    for (const kind of ["delivery_report", "other_report", "brief"]) {
+    for (const kind of ["daily_report", "delivery_report", "other_report", "brief"]) {
       assert.equal((await app.inject({ url: `/api/projects/${projectId}/documents?kind=${kind}&search=%E7%AE%80%E6%8A%A5`, headers })).statusCode, 200, kind);
       assert.deepEqual(calls.at(-1)?.slice(3), [undefined, kind, undefined, "简报"]);
     }

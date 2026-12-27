@@ -3,7 +3,7 @@
 // them keep the file. The private switches (`enabled`, poll intervals, packets) stay in the file: they are the
 // instance's, not a team's.
 import type { Pool } from "pg";
-import { teamSchema, type Team } from "@evoloop/contracts/team-spec";
+import { readTeam, teamChannels, type Team } from "@evoloop/contracts/team-spec";
 
 export interface TeamComposition {
   projectId: string;
@@ -25,7 +25,7 @@ interface ComposableConfig {
   residentQueue?: { roleActors: Array<{ projectId: string; roleId: string; actorId: string }> } | undefined;
   flowCheckSenders: Array<{ projectId: string; sender: string }>;
 }
-/** Per project with team channels: the actor pairs ("sender\nreceiver") that may message inside a shared Task. */
+/** Per project with team channels: the actor pairs ("sender\nreceiver") that may message inside a shared Task. None for a project whose team cannot be read. */
 export type TaskChannels = ReadonlyMap<string, ReadonlySet<string>>;
 
 const composes = (team: Team) => !!team.channels || !!team.notices;
@@ -54,8 +54,13 @@ export function compositionReport(teams: readonly TeamComposition[]): Compositio
       [roleId, teamRoleActors(t.team).has(roleId) ? "team" as const : "private" as const])) }));
 }
 
-export function composeTeams<C extends ComposableConfig>(config: C, teams: readonly TeamComposition[]): C & { teamTaskChannels: TaskChannels } {
-  const taskChannels = new Map<string, Set<string>>();
+/**
+ * @param unreadable the projects whose team this version cannot read. Their private entries stand, as in a project without a team; what the
+ * team narrowed is not known, so inside a shared Task no pair of members is let through, instead of every one.
+ */
+export function composeTeams<C extends ComposableConfig>(config: C, teams: readonly TeamComposition[],
+  unreadable: ReadonlySet<string> = new Set()): C & { teamTaskChannels: TaskChannels; teamGrants: ReadonlySet<string> } {
+  const taskChannels = new Map([...unreadable].map(projectId => [projectId, new Set<string>()])), teamGrants = new Set<string>();
   let messages = config.sessionMessages?.grants, inputs = config.directInputs?.grants;
   let targets = config.leaderResultNotices?.targets, roleActors = config.residentQueue?.roleActors;
   for (const { projectId, team, sessions } of teams.filter(t => composes(t.team))) {
@@ -76,7 +81,7 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
       };
       const pairs = new Set<string>();
       const steering: NonNullable<ComposableConfig["directInputs"]>["grants"] = [];
-      for (const c of team.channels) {
+      for (const c of teamChannels(team)) {
         if ("between" in c) {
           for (const a of c.between) for (const b of c.between) if (a !== b) {
             pairs.add(actorOf(a) + "\n" + actorOf(b));
@@ -94,7 +99,7 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
       // The Flow check sender reaches every member's Session: it is how a check item arrives.
       const flowSender = config.flowCheckSenders.find(s => s.projectId === projectId)?.sender;
       if (flowSender) for (const m of team.members) grant(flowSender, m.name);
-      taskChannels.set(projectId, pairs);
+      taskChannels.set(projectId, pairs); teamGrants.add(projectId);
       if (messages) messages = [...messages.filter(g => g.projectId !== projectId), ...grants.values()];
       if (inputs) inputs = [...inputs.filter(g => g.projectId !== projectId), ...steering];
     }
@@ -117,21 +122,27 @@ export function composeTeams<C extends ComposableConfig>(config: C, teams: reado
     ...(config.leaderResultNotices && targets ? { leaderResultNotices: { ...config.leaderResultNotices, targets } } : {}),
     ...(config.residentQueue && roleActors ? { residentQueue: { ...config.residentQueue, roleActors } } : {}),
     teamTaskChannels: taskChannels,
+    /** The projects whose message grants stand in the team, not in the private file. */
+    teamGrants,
   };
 }
 
+/** A project whose latest team revision this version cannot read: it falls back to the private file, which must be said, not done quietly. */
+export interface UnreadableTeam { projectId: string; version: number; part: string }
+
 /** The latest team revision of every project and its members' Sessions, read in one go for the coordinator's snapshot. */
-export async function readTeamCompositions(pool: Pool): Promise<TeamComposition[]> {
-  const teams = await pool.query<{ project_id: string; spec: unknown }>(`SELECT DISTINCT ON (project_id) project_id, spec FROM team_revision
+export async function readTeamCompositions(pool: Pool, unreadable?: UnreadableTeam[]): Promise<TeamComposition[]> {
+  const teams = await pool.query<{ project_id: string; version: number; spec: unknown }>(`SELECT DISTINCT ON (project_id) project_id, version, spec FROM team_revision
     ORDER BY project_id, version DESC`);
   const out: TeamComposition[] = [];
   for (const row of teams.rows) {
-    const parsed = row.spec === null ? null : teamSchema.safeParse(row.spec);
-    if (!parsed?.success || !composes(parsed.data)) continue;
-    const ids = parsed.data.members.flatMap(m => m.sessionId ? [m.sessionId] : []);
+    const read = readTeam(row.spec), team = read.spec;
+    if (read.unreadable) unreadable?.push({ projectId: row.project_id, version: row.version, part: read.unreadable });
+    if (!team || !composes(team)) continue;
+    const ids = team.members.flatMap(m => m.sessionId ? [m.sessionId] : []);
     const sessions = await pool.query<{ session_id: string; cwd: string; role_id: string }>(`SELECT session_id, cwd, role_id FROM runtime_session
       WHERE project_id=$1 AND session_id=ANY($2::uuid[]) AND state NOT IN ('closed','closing')`, [row.project_id, ids]);
-    out.push({ projectId: row.project_id, team: parsed.data,
+    out.push({ projectId: row.project_id, team,
       sessions: new Map(sessions.rows.map(s => [s.session_id, { cwd: s.cwd, roleId: s.role_id }])) });
   }
   return out;

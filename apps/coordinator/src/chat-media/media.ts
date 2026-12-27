@@ -35,6 +35,13 @@ const safeName = (name: string) => {
   return cleaned || "file";
 };
 
+/** Names the one that is missing: nothing is sent, and the sender has to know which to add again. */
+const missing = (name: string, reason?: string | null) =>
+  new DomainError("MEDIA_NOT_STORED", `带的「${name}」${reason ? `没有留下：${reason}` : "已经不在了"}。这句没有送，重新贴一次再发。`);
+/** `cause` is for the log: what the file system said is not for whoever sent it. */
+const unreadable = (name: string, cause: unknown) =>
+  Object.assign(new DomainError("MEDIA_NOT_STORED", `带的「${name}」现在读不出来。这句没有送，重新贴一次再发。`), { cause });
+
 export interface MediaServiceDeps {
   store: PgSessionMedia; files: MediaFiles; uow: UnitOfWork; canWrite: () => boolean;
   /** Where a Session given `cwd` is at work now (`SceneService.directory`): a file is read where the right pane lists it. Absent (some tests): `cwd`. */
@@ -213,8 +220,16 @@ export class SessionMediaService {
     return { bytes, mediaType: row.mediaType ?? "application/octet-stream", name: row.name, kind: row.kind, fallback: variant === "thumb" && !useThumb && big };
   }
 
-  /** Adds `media` to the entries that produced stored files. Callers pass only entries the reader may see in full. */
-  async decorate(projectId: string, sessionId: string, entries: WorkspaceEntry[]): Promise<WorkspaceEntry[]> {
+  /**
+   * Adds `media` to the entries that produced stored files, and to the words that carry some: `said` names, per entry, the ID its words
+   * were saved with. Callers pass only entries the reader may see in full.
+   */
+  async decorate(projectId: string, sessionId: string, entries: WorkspaceEntry[], said?: ReadonlyMap<string, string>): Promise<WorkspaceEntry[]> {
+    const carried = await this.deps.store.attached(projectId, sessionId, [...new Set(entries.flatMap(e => said?.get(e.id) ?? []))]);
+    if (carried.size) entries = entries.map(e => {
+      const rows = carried.get(said?.get(e.id) ?? "");
+      return rows ? { ...e, media: rows.map(toMediaRef) } : e;
+    });
     const turns = [...new Set(entries.flatMap(e => e.turnId ? [e.turnId] : []))];
     if (!turns.length) return entries;
     const rows = await this.deps.store.forTurns(projectId, sessionId, turns);
@@ -266,9 +281,9 @@ export class SessionMediaService {
     const rows = await this.deps.store.getMany(projectId, sessionId, unique);
     if (rows.length !== unique.length) throw new DomainError("NOT_FOUND", "有附件不存在，或不属于这个 Session");
     const gone = rows.find(r => r.state !== "stored" || !r.storageKey);
-    if (gone) throw new DomainError("MEDIA_NOT_STORED", `附件「${gone.name}」没有保存：${gone.reason ?? "已清理"}`);
+    if (gone) throw missing(gone.name, gone.reason);
     if (!supportsImages && rows.some(r => r.kind === "image"))
-      throw new DomainError("IMAGE_INPUT_UNSUPPORTED", `这个 Session 的运行时（${runtimeLabel}）不接受图片输入，带图片的输入没有发送。去掉图片，或换用支持图片的 Session。`);
+      throw new DomainError("IMAGE_INPUT_UNSUPPORTED", `这个会话的引擎（${runtimeLabel}）看不了图，这句没有送。去掉图再发，或换一个看得了图的会话。`);
     return { ids: unique };
   }
   /**
@@ -279,19 +294,25 @@ export class SessionMediaService {
   async placeInputs(projectId: string, sessionId: string, ids: string[]): Promise<PreparedAttachments> {
     if (!ids.length) return { imagePaths: [], note: "", ids: [] };
     const rows = await this.deps.store.getMany(projectId, sessionId, ids);
-    if (rows.length !== ids.length || rows.some(r => r.state !== "stored" || !r.storageKey))
-      throw new DomainError("MEDIA_NOT_STORED", "有附件在预备发送时已被清理，输入没有发送");
+    const gone = rows.find(r => r.state !== "stored" || !r.storageKey);
+    if (gone) throw missing(gone.name, gone.reason);
+    if (rows.length !== ids.length) throw new DomainError("MEDIA_NOT_STORED", "带的图或文件有一项已经不在了，没有送。");
     const imagePaths: string[] = [], lines: string[] = [];
     for (const r of rows) {
-      if (r.kind === "image") { imagePaths.push(this.deps.files.pathOf(r.storageKey!)); continue; }
-      const bytes = await this.deps.files.read(r.storageKey!, MEDIA_LIMITS.fileBytes);
-      const target = await this.deps.files.placeAttachment(projectId, sessionId, r.id, safeName(r.name), bytes);
+      const lost = (error: NodeJS.ErrnoException): never => { throw error.code === "ENOENT" ? missing(r.name) : unreadable(r.name, error); };
+      // The engine opens a picture by its path: one it cannot open would be its error, or a picture nobody misses.
+      if (r.kind === "image") {
+        await this.deps.files.check(r.storageKey!).catch(lost);
+        imagePaths.push(this.deps.files.pathOf(r.storageKey!)); continue;
+      }
+      const bytes = await this.deps.files.read(r.storageKey!, MEDIA_LIMITS.fileBytes).catch(lost);
+      const target = await this.deps.files.placeAttachment(projectId, sessionId, r.id, safeName(r.name), bytes)
+        .catch((error: unknown) => { throw unreadable(r.name, error); });
       lines.push(`[附件 ${r.name} 已放在 ${target}]`);
     }
     return { imagePaths, note: lines.length ? `\n\n${lines.join("\n")}` : "", ids };
   }
-  /** The attachments an input named (kept when it was reserved), to refuse a retry that names others. */
-  async recordInput(projectId: string, inputId: string, ids: string[]): Promise<void> { await this.deps.store.recordInputAttachments(projectId, inputId, ids); }
+  /** The attachments an input named (saved with it), to refuse a retry that names others; for a queued message, what goes with it. */
   async inputAttachmentIds(projectId: string, inputId: string): Promise<string[]> { return this.deps.store.inputAttachments(projectId, inputId); }
   async consumed(projectId: string, ids: string[], inputId: string): Promise<void> { await this.deps.store.markConsumed(projectId, ids, inputId); }
 

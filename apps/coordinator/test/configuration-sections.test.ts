@@ -5,11 +5,12 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { loadIntegrations, templatesAtStart } from "../src/configuration.js";
+import { improvementSenderProblems, improvementSettings, loadIntegrations, templatesAtStart } from "../src/configuration.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
 import { buildServer } from "../src/server.js";
 import { nominatorClass, senderClassesFrom } from "../src/session-messages/sender.js";
 import type { WorkflowService } from "@evoloop/core";
+import type { Principal } from "@evoloop/contracts";
 import { closes, keepsRuntime, readSection, refused } from "./configuration-sections-fixture.js";
 
 const directory = await realpath(await mkdtemp(join(tmpdir(), "evoloop-sections-")));
@@ -35,6 +36,7 @@ const right = () => ({
   alerts: { enabled: true, stallMinutes: 45, outlet: { kind: "command", argv: ["/usr/local/bin/notify"] } },
   staffing: { enabled: true, projectIds: [projectId] },
   methodResultReviewers: [{ projectId, actorId: "owner" }],
+  improvementTasks: [{ projectId }],
   automaticAcceptance: [{ projectId, sessionId, recipient: "worker", sender: "acceptance" }],
   flowCheckSenders: [{ projectId, sender: "flow" }],
   leaderResultNotices: { enabled: true, targets: [{ projectId, sessionId, receiverRoleId: roleId, receiverActorId: "lead", senderActorId: "notifier" }] },
@@ -54,7 +56,7 @@ const changed = (path: string, value: unknown): File => {
   return whole;
 };
 const load = async (content: unknown, options: { allowedRoots?: readonly string[] | null } = { allowedRoots: null }) => { const path = file(); await put(path, content); return loadIntegrations(path, options); };
-const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "automaticAcceptance",
+const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "improvementTasks", "automaticAcceptance",
   "flowCheckSenders", "leaderResultNotices", "runtime.browserRead", "runtime.delegationTemplates", "runtime.grants"];
 const READ = [...CLOSED, "sessionStallMinutes", "alerts", "staffing", "projectOwners", "orchestration", "runtime.materialCli", "runtime.dailyBudget", "runtime.contextBudget", "runtime.nativeUserInputRoles"];
 
@@ -244,4 +246,30 @@ test("a request that needs a closed section is told which one, and /health names
     const health = await app.inject({ url: "/health" });
     assert.equal(health.statusCode, 200); assert.deepEqual(health.json().configuration, { state: "partly", sections: [{ section: "sessionMessages", state: "closed" }] });
   } finally { await app.close(); }
+});
+
+test("improvementTasks: a project that is not listed has nothing settled; a listed one says who its Leader and its user are, and in which zone its days are", async () => {
+  const people = [{ actorId: "herald", projectIds: [projectId], permissions: ["task", "session"] }, { actorId: "mute", projectIds: [projectId], permissions: ["task"] },
+    { actorId: "elsewhere", projectIds: [randomUUID()], permissions: ["task", "session"] }] as Principal[];
+  assert.equal(improvementSettings(await load({}), projectId, people), null);
+  assert.equal(improvementSettings(await load(right()), randomUUID(), people), null);
+  assert.deepEqual(improvementSettings(await load(right()), projectId, people), { sender: null, everyMs: 86_400_000, leaderRoleId: roleId, owner: "owner", timeZone: "Asia/Shanghai" });
+  assert.deepEqual(improvementSettings(await load({ improvementTasks: [{ projectId }], projectTimeZones: [{ projectId, timeZone: "Europe/Paris" }] }), projectId, people),
+    { sender: null, everyMs: 86_400_000, leaderRoleId: null, owner: null, timeZone: "Europe/Paris" });
+  const woken = improvementSettings(await load({ improvementTasks: [{ projectId, senderActorId: "herald", remindEveryMinutes: 5 }] }), projectId, people);
+  assert.equal(woken?.sender, "herald"); assert.equal(woken?.everyMs, 300_000);
+  assert.deepEqual(improvementSenderProblems(await load({ improvementTasks: [{ projectId, senderActorId: "herald" }] }), people), []);
+  // Nobody of that name, or somebody who may not write: as if none were written, so the reminder every live use has goes on; and /health says so, without the name.
+  for (const senderActorId of ["herold", "mute", "elsewhere"]) {
+    const loaded = await load({ improvementTasks: [{ projectId, senderActorId }] });
+    assert.equal(improvementSettings(loaded, projectId, people)?.sender, null, senderActorId);
+    const problems = improvementSenderProblems(loaded, people), health = await configurationReport([], async () => ({ problems }), () => {})();
+    assert.deepEqual(health, { state: "partly", sections: [{ section: "improvementTasks", state: "partly" }] }); assert.doesNotMatch(JSON.stringify(problems), new RegExp(senderActorId));
+  }
+  for (const remindEveryMinutes of [4, 7.5]) {
+    const closed = await load(changed("improvementTasks", [{ projectId, remindEveryMinutes }]));
+    assert.throws(() => improvementSettings(closed, projectId, people), /improvementTasks/, "shorter than a round, or no whole number");
+  }
+  const wrong = await load(changed("improvementTasks", [{ projectId }, { projectId }]));
+  assert.throws(() => improvementSettings(wrong, projectId, people), /improvementTasks/, "wrong is not off: it is not known");
 });

@@ -1,4 +1,4 @@
-import { sessionDispatchHead } from "./session-dispatch-order.js";
+import { interjectionUnsettled, sessionDispatchHead } from "./session-dispatch-order.js";
 import type { PoolClient, QueryResultRow } from "pg";
 import type { SessionTarget } from "@evoloop/contracts/session-work";
 import type { RateLimitedAttempt, ResumeRefusalReceipt, SessionMessageDispatchGrant, SessionMessageManualStopEvidence, SessionMessageManualStopPreflight, SessionMessageProcessing, SessionMessageRecord, SessionMessageTransaction } from "@evoloop/contracts/session-messages";
@@ -202,8 +202,7 @@ export class PgSessionMessages implements SessionMessageTransaction {
       -- Its own confirmation request is exempt.
       AND (m.state<>'queued' OR ${hasSessionLinePriority("m")})
       -- A message whose interjection is being sent or not yet known must not also be delivered as a new Turn; a refused interjection lets it go on.
-      AND (m.state<>'queued' OR NOT EXISTS(SELECT 1 FROM session_direct_input di WHERE di.project_id=m.project_id
-        AND di.from_message_id=m.message_id AND di.state IN ('attempted','unknown')))
+      AND (m.state<>'queued' OR NOT ${interjectionUnsettled("m")})
       AND (m.state<>'queued' OR (NOT EXISTS(SELECT 1 FROM session_message_processing busy
           WHERE busy.project_id=m.project_id AND busy.session_id=m.session_id AND busy.state IN ('dispatching','running','unknown'))
         AND NOT EXISTS(SELECT 1 FROM session_message older WHERE older.project_id=m.project_id
@@ -211,8 +210,10 @@ export class PgSessionMessages implements SessionMessageTransaction {
           -- A message that cannot be delivered yet however long it waits does not hold the line behind it: it stays queued (and visible, with its
           -- reason) and is looked at again each pass. Three reasons: its sender's grant is missing; its acceptance arrangement waits for the publication
           -- it names (PUBLICATION_PENDING:); its acceptance arrangement is blocked (ACCEPTANCE_RELAY_BLOCKED:, defect 0fd4a99b).
+          -- Likewise words whose picture or file is gone, or whose picture the engine does not take: they wait for their sender to withdraw them.
           AND (older.blocked_reason IS NULL OR (older.blocked_reason NOT LIKE 'MESSAGE_GRANT_MISSING:%'
             AND older.blocked_reason NOT LIKE 'PUBLICATION_PENDING:%' AND older.blocked_reason NOT LIKE 'ACCEPTANCE_RELAY_BLOCKED:%'
+            AND older.blocked_reason NOT LIKE 'MEDIA_NOT_STORED:%' AND older.blocked_reason NOT LIKE 'IMAGE_INPUT_UNSUPPORTED:%'
             -- An assignment notice is sent by the system for the assigner: when the assigner's execution grant or message budget
             -- stops it, it must not hold back what the customer says after it.
             AND NOT ((older.blocked_reason LIKE 'EXECUTION_PROFILE_NOT_ALLOWED:%' OR older.blocked_reason LIKE 'MESSAGE_BUDGET_EXHAUSTED:%')
