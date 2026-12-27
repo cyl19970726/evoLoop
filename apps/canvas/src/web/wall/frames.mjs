@@ -120,7 +120,7 @@ function run(/** @type {Item} */ item) {
   item.run = frame;
   // What the folder has is what runs: a change just made here is on its way there.
   const go = () => { if (item.run === frame) frame.src = `${net.run(item.file, "still")}&at=${Date.now()}`; };
-  const wait = () => { if (onItsWay()) setTimeout(wait, 60); else go(); }; wait();
+  const wait = () => { if (onItsWay(item.file)) setTimeout(wait, 60); else go(); }; wait();
   document.body.append(frame);
 }
 function heard(/** @type {Item} */ item, /** @type {any} */ said) {

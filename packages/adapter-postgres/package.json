@@ -46,6 +46,7 @@
     "./group-harness": "./dist/group-harness.js",
     "./group-notice": "./dist/group-notice.js",
     "./task-origin": "./dist/task-origin.js",
+    "./numbers": "./dist/numbers.js",
     "./own-sessions": "./dist/own-sessions.js"
   },
   "dependencies": {
