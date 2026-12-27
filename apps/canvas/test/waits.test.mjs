@@ -102,15 +102,26 @@ test("two were closed while the list was wrong: each waits with the browser till
   await mends(); const last = await opens(); await till(() => !last.S.saving, "saved"); const { notes } = await index(); assert.deepEqual([notes.n1?.text, notes.n2?.text], ["我是 n1", "我是 n2"]);
 });
 test("opened anew while the list is wrong still: nothing is told of it, or thrown away, till it can be read; then what an agent did meanwhile stands, and all else is as the person left it", async t => {
+  const all = /** @type {any[]} */ ([]); t.after(async () => { for (const one of all) await one.close(); });
   const note = (text, x = 5) => ({ kind: "sticky", x, y: 6, w: 200, h: 120, text });
   for (const theirs of [null, had => { had.notes.n1.text = "钥匙在三号柜"; had.notes.n1.x = 900; had.boards[B].x = 5000; }]) for (const twice of [false, true]) {
     kept.clear(); const one = await canvas(), service = await serve(one.folder), good = { ...await one.index(), notes: { n1: note("先问仓库"), n2: note("不要了", 300) } }; await writeFile(one.at(LIST), JSON.stringify(good)); await writeFile(one.at("C.dc.html"), put);
-    const first = await leaf(service.url); await writeFile(one.at(LIST), "{"); await till(() => first.S.broken, "it hears that the list is wrong");
+    const first = await leaf(service.url); all.unshift(first); all.push(service); await writeFile(one.at(LIST), "{"); await till(() => first.S.broken, "it hears that the list is wrong");
     first.commit("改", { files: { "C.dc.html": null }, index: draft => { draft.notes.n1.text = "先问前台"; delete draft.notes.n2; draft.boards[B].x = 800; draft.title = "我起的名字"; delete draft.boards["C.dc.html"]; } }); await pause(400); first.close();
-    let page = await leaf(service.url); if (twice) { await pause(300); page.close(); page = await leaf(service.url); }
+    let page = await leaf(service.url); all.unshift(page); if (twice) { await pause(300); page.close(); page = await leaf(service.url); all.unshift(page); }
     assert.deepEqual([page.S.index.notes.n1.text, page.S.index.boards[B].x, page.S.index.title, page.S.saving, page.says()], ["先问前台", 800, "我起的名字", true, []]);
     good.boards["C.dc.html"] = { x: 0, y: 900, w: 600, h: 300, title: "丙" }; good.order.push("C.dc.html"); theirs?.(good); await writeFile(one.at(LIST), JSON.stringify(good)); await till(() => !page.S.broken && !page.S.saving, "it saves itself"); const now = await one.index();
     assert.deepEqual([now.notes.n1.text, now.notes.n1.x, now.notes.n2, now.boards[B].x, now.boards[B].title, now.boards["C.dc.html"], now.title], [theirs ? "钥匙在三号柜" : "先问前台", theirs ? 900 : 5, undefined, theirs ? 5000 : 800, "乙", undefined, "我起的名字"]);
-    assert.equal(page.says().some(say => /上次没存上的，有 2 处.*先问前台/.test(say)), !!theirs); assert.equal(page.says().some(say => /上次没存上/.test(say)), !!theirs); await pause(300); assert.equal(kept.size, 0); page.close(); await service.close();
+    assert.equal(page.says().some(say => /上次没存上的，有 2 处.*先问前台/.test(say)), !!theirs); assert.equal(page.says().some(say => /上次没存上/.test(say)), !!theirs); await pause(300); assert.equal(kept.size, 0); page.close();
   }
+});
+test("on a canvas with pages what waited is seen while the list is wrong, and is on its own page after", async t => {
+  kept.clear(); const one = await canvas(), service = await serve(one.folder), had = await one.index(), note = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "旧的", page: "p2" };
+  const good = { ...had, pages: [{ id: "p1", name: "一" }, { id: "p2", name: "二" }], boards: { [A]: { ...had.boards[A], page: "p1" }, [B]: { ...had.boards[B], page: "p2" } }, notes: { n1: note } }; await writeFile(one.at(LIST), JSON.stringify(good));
+  const first = await leaf(service.url), all = /** @type {any[]} */ ([first, service]); t.after(async () => { for (const one of all) await one.close(); }); assert.deepEqual(first.shownBoards(), [A]); await writeFile(one.at(LIST), "{"); await till(() => first.S.broken, "it hears that the list is wrong");
+  first.commit("改", { index: draft => { draft.boards[A].x = 40; draft.boards[B].x = 900; draft.notes.n1.text = "我改的"; draft.title = "一时起的"; } }); first.commit("改回来", { index: draft => { draft.title = had.title; } }); await pause(400); first.close();
+  const page = await leaf(service.url); all.unshift(page); assert.deepEqual([page.shownBoards().sort(), page.shownNotes(), page.S.index.boards[B].x], [[A, B], ["n1"], 900]);
+  await writeFile(one.at(LIST), JSON.stringify({ ...good, title: "智能体起的" })); await till(() => !page.S.broken && !page.S.saving, "it saves itself"); const now = await one.index();
+  assert.deepEqual([page.shownBoards(), page.shownNotes(), now.boards[A].page, now.boards[A].x, now.boards[B].page, now.boards[B].x, now.notes.n1.page, now.notes.n1.text, now.title], [[A], [], "p1", 40, "p2", 900, "p2", "我改的", "智能体起的"]);
+  assert.ok(!page.says().some(say => /上次没存上/.test(say)));
 });

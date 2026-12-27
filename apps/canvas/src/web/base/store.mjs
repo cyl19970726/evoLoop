@@ -498,6 +498,8 @@ function settle(waits, there) {
     else if (now === undefined) stands = (board ? has : !same(mine, base)) ? mine : undefined;
     // A new board whose place never got there has been given one meanwhile, by nobody.
     else if (same(now, base) || board && base === undefined) stands = mine;
+    // Changed and changed back: that gives way without a word.
+    else if (same(mine, base)) stands = now;
     else {
       const both = rejoin(key, base, mine, now); stands = both ?? joinEntry(base, now, mine);
       if (both === null && !same(joinEntry(base, mine, now), stands)) lost.push({ key, base, mine });
