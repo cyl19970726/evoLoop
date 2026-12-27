@@ -98,12 +98,17 @@ async function taskOfCause(api: Api, projectId: string, { causeKind, causeId }: 
       : (await api.read<{ message: Pick<SessionMessageRecord, "context"> }>(projectPath(projectId, `/session-messages/${causeId}`))).message.context?.taskId ?? null;
   } catch { return undefined; }
 }
+/** What a newer service says beside the reason: that it comes back by itself, and which pause of the model it is. An older one says neither. */
+const said = (able: DirectInputCapability & { recovers?: unknown; pausedFor?: unknown }) => {
+  const pausedFor = able.pausedFor === "quota" ? "quota" as const : able.pausedFor === "login" ? "login" as const : undefined;
+  return { ...able.recovers === true && { recovers: true as const }, ...pausedFor && { pausedFor } };
+};
 /** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
 async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {
   for (let tries = 1; ; tries += 1) {
     const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
     // `canRelease` comes with any reason that is about a stopped Session, whatever its code.
-    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease ?? null };
+    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease ?? null, ...said(able) };
     // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
     // Not up yet, the runtime cannot say: asked again, like an answer that did not come.
     if (able?.reasonCode !== "SESSION_INPUT_BUSY") return able && able.reasonCode !== "NATIVE_UNAVAILABLE" ? null : undefined;

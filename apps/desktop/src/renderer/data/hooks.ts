@@ -11,6 +11,8 @@ import { marksElsewhere, marksIn, onlyOf, taskCheckKey, withMark, withoutMarks, 
 import { DraftBox } from "./draft";
 import { partOf, type SceneRead, type SceneReads } from "../../shared/scene";
 import { ask, topicValue, watchTopic } from "./store";
+import { turnedBack } from "../../shared/attach";
+import { HangingBox, markOld } from "./tray";
 
 export { ask } from "./store";
 export { chatDraftKey };
@@ -168,10 +170,18 @@ export function useOperations(): PendingOperation[] {
 }
 
 /** Takes a message that was not sent back into the box, before what is written there. False: it was not taken back. */
-export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<boolean> {
+export async function editMessage(spaceId: string, target: ChatTarget, operationId: string, /** Why the service turned them back. */ error?: { code: string; message: string }): Promise<boolean> {
   const reply = await ask("chat.edit", { spaceId, operationId, into: target });
-  if (reply.ok) DraftBox.shown(spaceId, chatDraftKey(target))?.show(reply.value.text);
-  return reply.ok;
+  if (!reply.ok) return false;
+  DraftBox.shown(spaceId, chatDraftKey(target))?.show(reply.value.text);
+  // What the words carried hangs on the box again, the bad ones marked.
+  const carried = reply.value.attachments;
+  if (carried && "seatId" in target) {
+    const why = error ? turnedBack(error, carried) : null;
+    if (why?.said === "这个服务收不了图") markOld(spaceId);
+    void HangingBox.of(spaceId, chatDraftKey(target), target.seatId).back(carried, why && { said: why.said, why: error!.message, ids: why.bad });
+  }
+  return true;
 }
 
 /** Words not sent yet. The main process has every keystroke, so nothing is lost when the application is quit; still there after a restart, offline too. */
