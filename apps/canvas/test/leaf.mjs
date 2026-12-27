@@ -4,7 +4,7 @@
 const real = globalThis.fetch;
 /** @type {any} */ let now = null;
 const made = () => {
-  const el = /** @type {any} */ ({ dataset: {}, style: {}, className: "", textContent: "", children: [], isConnected: false, setAttribute() {}, addEventListener() {} });
+  const el = /** @type {any} */ ({ dataset: {}, style: {}, className: "", textContent: "", children: [], isConnected: false, setAttribute() {}, addEventListener(kind, work) { this[`on${kind}`] = work; } });
   el.append = (...all) => { for (const one of all) if (typeof one === "string") el.textContent += one; else { one.remove(); one.parent = el; one.isConnected = true; el.children.push(one); } };
   el.remove = () => { el.parent?.children.splice(el.parent.children.indexOf(el), 1); el.parent = null; el.isConnected = false; };
   Object.defineProperty(el, "firstElementChild", { get: () => el.children[0] ?? null });
@@ -16,8 +16,17 @@ globalThis.fetch = async (path, given) => { const page = now; if (path === "/api
 const later = globalThis.setTimeout; let longest = 0;
 globalThis.setTimeout = /** @type {any} */ ((work, ms, ...more) => { longest = Math.max(longest, ms ?? 0); const timer = later(work, ms, ...more); if (ms > 5000) timer.unref(); return timer; });
 // What the browser keeps for all pages of one canvas, and which of them is still open: a name is held till the page that has it is gone.
-/** @type {Map<string, string>} */ export const kept = new Map(); /** @type {Map<string, any>} */ const names = new Map();
-Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { get length() { return kept.size; }, key: at => [...kept.keys()][at] ?? null, getItem: key => kept.get(key) ?? null, setItem: (key, text) => { /* A page that is gone writes no more. */ if (key.startsWith("canvas-waits:") && !names.has(key)) return; if (now.full) throw new Error("QuotaExceededError"); kept.set(key, String(text)); }, removeItem: key => void kept.delete(key) } });
+/** @type {Map<string, any>} */ export const kept = new Map(); /** @type {Map<string, any>} */ const names = new Map();
+/** What is asked of it is done in that order, a moment later, all of it or nothing. */
+const left = () => {
+  const one = /** @type {any} */ ({}), ask = work => { one.work = work; return one.made = /** @type {any} */ ({}); };
+  one.objectStore = () => ({ get: key => ask(() => structuredClone(kept.get(key))), getAllKeys: () => ask(() => [...kept.keys()]), delete: key => ask(() => void kept.delete(key)),
+    // A page that is gone writes no more.
+    put: (what, key) => { const own = structuredClone(what); return ask(() => { if (!names.has(key)) return; if (now.full) throw new Error("QuotaExceededError"); kept.set(key, own); }); } });
+  one.commit = () => queueMicrotask(() => { try { one.made.result = one.work(); } catch (error) { one.error = error; return one.onabort(); } one.oncomplete(); });
+  return one;
+};
+Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: { open: () => { const ask = /** @type {any} */ ({ result: { transaction: left } }); queueMicrotask(() => ask.onsuccess()); return ask; } } });
 Object.defineProperty(navigator, "locks", { configurable: true, value: { request: async (name, how, work = how) => { if (names.has(name)) throw new Error("TimeoutError"); names.set(name, now); try { return await work({ name }); } finally { names.delete(name); } } } });
 let n = 0;
 /** One page of this service. @param {string} url @param {{ deaf?: boolean, own?: boolean }} [how] deaf: it hears nothing till `hears` is called; own: the store that the other parts of the page use, once in a program */
