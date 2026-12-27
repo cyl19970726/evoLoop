@@ -12,7 +12,7 @@ import type { ChatTarget, ChatView, OutgoingMessage, Snapshot } from "../../../s
 import { sessionsWaitingForYou, stillWaiting } from "../../../shared/team";
 import { circling, troublesNow } from "../../../shared/troubles";
 import { takingBack } from "../task/send";
-import { ask, chatDraftKey, editMessage, useChat, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
+import { ask, chatDraftKey, editMessage, useChat, useLink, useOffline, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { LongList } from "../../list/LongList";
 import "./agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
@@ -125,7 +125,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // ---- The rows ------------------------------------------------------------------------------------------------------------------------------
   const builder = useRef(rowBuilder());
   // With no connection nothing is known to be going on.
-  const offline = link.state === "offline" || link.state === "stopped";
+  const offline = useOffline(chat);
   // Only a reading that says no takes the box away: one saved before this was read says nothing.
   const maySpeak = useResource("me").data?.mayMessage !== false;
   const busy = view?.session === "working";
