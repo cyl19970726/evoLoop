@@ -5,7 +5,7 @@ import { couldBe, nearSpans, SPEAKS, type Reach } from "./nearby.js";
 import { ADDRESS, saidWords, type Span } from "./passwords.js";
 
 /** More names for a password, too short or too common elsewhere to go by. */
-const ALSO = "(?<![A-Za-z\\d]|\\d[ \\t])mm(?=[ \\t]*(?:[:：=是发给呢多]|[\\x21-\\x7e]|$))|(?<![A-Za-z\\d])(?:pwd|2fa)(?![A-Za-z])|密[马匙]|秘码|蜜码|登[录陆]码|暗号|密保|🔑|🔐|(?<=[账帐号][^\\n]{1,30})(?<![保加解秘私机严])密(?![集切封度])";
+const ALSO = "(?<![A-Za-z\\d]|\\d[ \\t])mm(?![A-Za-z]|[ \\t]*(?:[你您]好|们|在[吗么]|早|晚))|(?<![A-Za-z\\d])(?:pwd|2fa)(?![A-Za-z])|密[马匙]|秘码|蜜码|登[录陆]码|暗号|密保|🔑|🔐|(?<=[账帐号][^\\n]{1,30})(?<![保加解秘私机严])密(?![集切封度])";
 const SAYS = new RegExp(ALSO, "i"), ACCOUNT = /账号|帐号|账户|用户名|(?<![A-Za-z])accounts?(?![A-Za-z])|user[ _-]?name/i;
 /** One of these is in a message, in Chinese or English, from which a password is learned: for a database to pick by, whatever case it is in. */
 export const TELLS = "@|密|码|碼|口令|暗号|🔑|🔐|pass|pwd|pw|mm|pin|2fa|cred|login|auth|token|secret";
@@ -22,12 +22,22 @@ export const reachIn = (texts: readonly string[]): Reach => [texts.some(text => 
 /** Whatever could be a value, wherever it stands, without the characters it is written on to: 我用的Abc12345!. */
 export const valueSpans = (text: string): Span[] => nearSpans(text, [Infinity, 0]).map(([from, to]) => [from + /^\p{Script=Han}*/u.exec(text.slice(from, to))![0].length, to]);
 
-const FIRST = "(?![a-z]+:\\/\\/)(?<a>[^\\s/|,\\u007f-\\uffff]{2,64})", BETWEEN = "(?:[ \\t/|,，、]+|-{2,})", SECOND = "(?<v>[\\x21-\\x7e]{4,64})";
-const HANDED = new RegExp(`(?:账号|帐号|账户|用户名)(?:\\d{1,2}(?=[:： \\t])|是|为)?[:： \\t]*${FIRST}${BETWEEN}${SECOND}`, "dgi"), PAIR = new RegExp(`^[ \\t>*•·-]*${FIRST}${BETWEEN}${SECOND}[ \\t]*$`, "dgim");
-/** The second of two words, where an account is spoken of: 账号 abc X, or the two alone on a line when it was spoken of before. A number of less than six digits is likelier an amount. */
-export const handedOver = (text: string, spoken: boolean): Span[] => [HANDED, ...spoken ? [PAIR] : []].flatMap(way => [...text.matchAll(way)].filter(({ groups }) => {
-  const { a, v } = groups as { a: string; v: string }; return (/[A-Za-z]/.test(v) || /^\d{6,}$/.test(v)) && couldBe(v) && !called(v) && !called(a);
-}).map(hit => hit.indices!.groups!.v as Span));
+const NAMED = /(?:账号|帐号|账户|用户名)(?:\d{1,2}(?=[:： \t])|是|为)?[:： \t]*/g, LINE = /^[ \t>*•·-]*(?:\d{1,2}[.、)][ \t]*)?/gm;
+/** One word, up to a blank, a stroke, a comma or two dashes, and what stands between two. Read one after the other from a place on: a pattern for both together would try every way to part a long row of dashes. */
+const WORD = /(?:[^\s/|,\u007f-\uffff-]|(?<!-)-(?!-))+/y, BETWEEN = /[ \t/|,，、—-]+/y;
+const readAt = (way: RegExp, text: string, at: number): Span | null => { way.lastIndex = at; const hit = way.exec(text); return hit && [at, at + hit[0].length]; };
+/** The second of two words, where an account is spoken of: 账号 abc X, or the two alone on a line when it was spoken of before. A number of less than six digits is likelier an amount, and so is any after the name of a plan. */
+export function handedOver(text: string, spoken: boolean): Span[] {
+  const spans: Span[] = [];
+  for (const [way, alone] of [[NAMED, false], ...spoken ? [[LINE, true] as const] : []] as const) for (const hit of text.matchAll(way)) {
+    const first = readAt(WORD, text, hit.index + hit[0].length), between = first && readAt(BETWEEN, text, first[1]), second = between && readAt(WORD, text, between[1]);
+    if (!second) continue;
+    const a = text.slice(...first), v = text.slice(...second), end = text.indexOf("\n", second[1]);
+    if (a.length < 2 || v.length < 4 || /^[a-z]+:$/i.test(a) || (alone && !/^[ \t。.]{0,9}$/.test(text.slice(second[1], end < 0 ? undefined : end)))) continue;
+    if (couldBe(v) && !called(v) && (/[A-Za-z]/.test(v) || (/\d{6}/.test(v) && !called(a)))) spans.push(second);
+  }
+  return spans;
+}
 
 /** What is called a password in this message, however that is put. */
 export const calledPassword = (text: string): string[] => TELLING.test(text) ? saidWords(text, ALSO) : [];

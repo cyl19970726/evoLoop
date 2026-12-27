@@ -322,11 +322,15 @@ test("a message among others is covered by what is said around it, wherever in i
   assert.deepEqual([among("7730021 到了吗", ["someone@example.com"]), among("7730021 到了吗", ["密码发我"]), among("7730021 到了吗", ["密码发我"], [], ["7730021"]), among("7730021", ["someone@example.com"], [], ["7730021"])],
     ["7730021 到了吗", `${COVER} 到了吗`, "7730021 到了吗", "7730021"], "in a sentence after an address it is likelier something else");
   // The same in one message.
-  for (const text of ["账号密码在最下面\n1. 先退出旧号\n2. 换美国节点\n3. 再登录\nX", "X\nother@example.com", "other@example.com\n刚开好的\nX", "mm：X", "mm是X", "账号abc密X", "密马：X", "秘码 X", "登录码：X", "登陆码 X", "暗号：X", "密保答案：X", "🔑X", "🔐X", "2FA：X", "密匙：X", "蜜码：X", "账号是 abc X", "账号1 abc X", "用户名是 abc X", "账号 abc----X", "账号 abc X", "账号 abc / X", "账号 abc，X"])
+  for (const text of ["账号密码在最下面\n1. 先退出旧号\n2. 换美国节点\n3. 再登录\nX", "X\nother@example.com", "other@example.com\n刚开好的\nX", "mm：X", "mm是X", "账号abc密X", "密马：X", "秘码 X", "登录码：X", "登陆码 X", "暗号：X", "密保答案：X", "🔑X", "🔐X", "2FA：X", "密匙：X", "蜜码：X", "账号是 abc X", "账号1 abc X", "用户名是 abc X", "账号 abc----X", "账号 abc ---- X", "账号 abc —— X", "账号 abc----X----备用", "账号 vip888 X", "账号 abc|X|备用", "新mm\nX 这个", "账号 abc X", "账号 abc / X", "账号 abc，X"])
     assert.equal(among(text.replace("X", weak)), text.replace("X", COVER), text);
   assert.deepEqual([among("hello123 www61526", ["账号发一下"]), among("hello123 www61526"), among("好的 www61526", ["账号发一下"])], [`hello123 ${COVER}`, "hello123 www61526", "好的 www61526"], "two alone on a line, where an account was spoken of");
   assert.deepEqual([among("账号 hello123 61526378"), among("账号 13800001111 88776655"), among("hello123 61526377", ["账号发一下"]), among("账号 hello123 7730021", [], [], ["7730021"])], [`账号 hello123 ${COVER}`, `账号 13800001111 ${COVER}`, `hello123 ${COVER}`, "账号 hello123 7730021"]);
-  for (const text of ["账号要保密，单号 A-7730021", "这个账号加密了，单号 A-7730021", "MM 你好，单号 A-7730021", "厚 12 mm，型号 A-7730021", "账号 GPT5 61526378 个", "账号 Plus 1200 一个月", "账号 GPT5 Pro20x 开好了", "账号 https://example.com/order12 看这里", "厚 12mm 的 hjk70526"]) assert.equal(among(text), text, text);
+  for (const said of ["mm，X", "mm改成X了", "mm就是X", "mm换成 X", "mm忘了，X"]) assert.equal(among(said.replace("X", weak)).includes(weak), false, said);
+  for (const end of [", 登不上", ".", ";", "!", ")", "----备用", "|备用"]) assert.equal(among(`账号 hello123 61526378${end}`).includes("61526378"), false, end);
+  for (const line of [`1. hello123 ${weak}`, `hello123 ${weak}。`, `- hello123 / ${weak}`]) assert.equal(among(line, ["账号发一下"]), line.replace(weak, COVER));
+  for (const told of ["mm在下面", "mm改了", "mm下一条发", "mm我发你", "mm？"]) assert.equal(among(`${weak} 这个`, [told]), `${COVER} 这个`, told);
+  for (const text of ["MM 在吗，单号 A-7730021", "账号要保密，单号 A-7730021", "这个账号加密了，单号 A-7730021", "MM 你好，单号 A-7730021", "厚 12 mm，型号 A-7730021", "账号 GPT5 61526378 个", "账号 Plus 1200 一个月", "账号 GPT5 Pro20x 开好了", "账号 https://example.com/order12 看这里", "厚 12mm 的 hjk70526"]) assert.equal(among(text), text, text);
 });
 
 test("what looks like a password by itself is covered in a group whoever says it and with nothing around it; the names of models and plans are not", () => {
@@ -347,12 +351,16 @@ test("a word told as a password in one place is known again in another, however 
   for (const word of ["someone@example.com", "wechat"]) assert.equal(again(word, `密码：${word}`), `登不上 ${word} 啊`, word);
   // The name of a plan with numbers may be somebody's password too, where it is written as one; and what comes after a comma is not.
   for (const word of ["Gpt2026!", "Claude2026!", "Vip8888!", "Pro2024", "Openai123"]) assert.deepEqual([again(word, `密码：${word}`), again(word, `密码改好了，套餐：${word}`), again(word, `密码改好了，套餐 ${word} 的`)], [`登不上 ${COVER} 啊`, `登不上 ${word} 啊`, `登不上 ${word} 啊`], word);
-  for (const told of ["密码改好了，单号：A-7730021", "密码改好了，单号 A-7730021 退了", "密码改好了；单号：A-7730021"]) assert.equal(again("A-7730021", told), "登不上 A-7730021 啊", told);
+  for (const told of ["密码改好了，单号：A-7730021", "密码改好了，单号 A-7730021 退了", "密码改好了；单号：A-7730021", "密码改好了！单号：A-7730021", "密码改好了、单号：A-7730021", "密码改好了 单号：A-7730021"]) assert.equal(again("A-7730021", told), "登不上 A-7730021 啊", told);
   assert.deepEqual([askAfter("登不上 (hjk70526) 和 x-kbz48213-y，单号 7730021 见 https://example.com/order，Abc12345!，hjk70526"), askAfter("都是平常话 hello world 2026-12-01 Pro20x"), askAfter("用 a!b#cd 登")], [["hjk70526", "kbz48213"], ["Pro20x"], ["a!b#cd"]]);
 });
 
 test("a message made to be slow is read as fast as any other in a group", () => {
-  // Tried in every way there is, the first alone would take hours.
-  const words = [`账号 ${"1k".repeat(31)}a hjk70526`, "1k".repeat(19) + "a", "1k2v".repeat(9) + "a", "pro1x".repeat(7) + "é", "-".repeat(39) + "a", "1".repeat(39) + "a", `账号${"a-".repeat(30)}`, "mm ".repeat(13), "密保".repeat(18)];
-  for (const word of words) { const text = Array.from({ length: 24 }, () => word).join(" "), from = performance.now(); askAfter(text); toldIn([`密码 ${text}`]); maskAmong(text, { before: [text], after: [text] }); const took = performance.now() - from; assert.ok(took < 1500, `${word}: ${took}`); }
+  // Every sign that has a meaning somewhere, in long rows, after what makes it be looked at and with something else at the end. Tried in every way there is, a single one of them would take minutes.
+  const rows = ["1k", "1k2v", "pro1x", "x", "7", "-", "- ", "a-", "—", "/", "|", ",", "，", " ", "!", "*", ".", "1.", ":", "：", "@", "a@", "é", "账号", "账号 a", "账号是", "密码", "密码：", "mm", "mm ", "密", "🔑", "_", "a1!", "(", "\"", "=", "\n", "\n-"];
+  for (const row of rows) for (const ahead of ["", "账号\n", "账号 ", "密码：", "mm"]) for (const end of ["", "。", "a", "\n", " hjk70526"]) for (const long of [39, 60, 900]) {
+    const text = ahead + row.repeat(Math.ceil(long / row.length)) + end, from = performance.now();
+    askAfter(text); toldIn([text]); maskAmong(text, { before: ["账号"], after: [text] });
+    const took = performance.now() - from; assert.ok(took < 1500, `${JSON.stringify([ahead, row, end])} × ${long}: ${took}`);
+  }
 });
