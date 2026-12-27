@@ -87,3 +87,17 @@ test("health comes only from the group's reporter (or a person), and a report ne
   assert.equal(code(await send(doorbell, { type: "message.group.health.report", groupId, health })), "GROUP_RETIRED");
   assert.equal((await register(randomUUID(), "customer-04@chatroom", sessions[1]!, { audience: "customer", label: "客户群 04" })).status, "applied");
 });
+
+test("the roster gives where a held group was taken from, and nothing once it is handed back", async () => {
+  const groupId = randomUUID();
+  assert.equal((await register(groupId, "held@chatroom", sessions[2]!, { label: "被接管的群" })).status, "applied");
+  const heldFrom = async () => (await readMessageGroupRoster(pool, p)).items.find(item => item.id === groupId)!.heldFrom;
+  const set = async (version: number, state: string) => assert.equal((await send(owner, { type: "message.group.update", groupId, expectedVersion: version, state, note: state })).status, "applied");
+  assert.equal(await heldFrom(), null);
+  await set(1, "human");
+  assert.equal(await heldFrom(), "trial");
+  await set(2, "paused");
+  assert.equal(await heldFrom(), "trial");
+  await set(3, "trial");
+  assert.equal(await heldFrom(), null);
+});
