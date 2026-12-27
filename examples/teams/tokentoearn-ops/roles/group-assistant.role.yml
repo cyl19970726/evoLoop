@@ -1,4 +1,4 @@
-# Synthetic IDs. One seat per WeChat group (group-jun, group-hhh); each talks only inside its own Tasks.
+# Synthetic IDs. One seat per WeChat group (group-1, group-2); each talks only inside its own Tasks.
 apiVersion: evoloop/v1
 kind: Role
 projectId: 10000000-0000-4000-8000-000000000401

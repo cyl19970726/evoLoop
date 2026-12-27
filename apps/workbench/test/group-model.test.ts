@@ -37,7 +37,7 @@ test("the word follows what a person set first, then the health the reporter sen
 
 test("flagged groups come first and the roster sentence names them", () => {
   const readings = [
-    group({ label: "JUN 群", audience: "agency" }),
+    group({ label: "1 号群", audience: "agency" }),
     group({ label: "客户群 04", health: health({ unanswered: 1, unansweredSince: ago(26) }) }),
     group({ label: "代理机构群 11", audience: "agency", state: "human", changedBy: reader }),
     group({ label: "代理机构群 17", audience: "agency", health: health({ problem: "微信发送端暂停了" }) }),
