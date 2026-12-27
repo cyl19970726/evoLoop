@@ -1136,7 +1136,7 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
   post: attentionPostCheckedBy(requireRequirementsAttentionRecipient),
 };
 const serviceStartedAt = new Date();
-const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince }),
+const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince, runsNotStarted: runner?.runsNotStarted() ?? [] }),
   able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available,
   onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
 const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,

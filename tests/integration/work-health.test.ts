@@ -27,9 +27,9 @@ async function harness(t: { after: (fn: () => Promise<void>) => void }) {
   await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Work health',now())", [projectId]);
   await seedFixtureRole(pool, projectId, role); await seedFixtureRole(pool, projectId, own);
   await pool.query("INSERT INTO own_session_role(project_id,runtime_provider,role_id,created_at) VALUES($1,'codex',$2,now())", [projectId, own]);
-  const says = async (minutes = 0, startedAt = new Date(0), engineGoneSince: Date | null = null) => { const now = new Date(Date.now() + minutes * MINUTE);
-    const { state, why, since, lastFinishedAt } = judgeWork(await readWorkingSessions(pool, { now, startedAt, engineGoneSince }), now); return { state, why: why.join(), since, lastFinishedAt }; };
-  const brief = async (minutes = 0, startedAt?: Date, engineGoneSince?: Date) => { const { state, why } = await says(minutes, startedAt, engineGoneSince); return why ? `${state} ${why}` : state; };
+  const says = async (minutes = 0, startedAt = new Date(0), engineGoneSince: Date | null = null, runsNotStarted: string[] = []) => { const now = new Date(Date.now() + minutes * MINUTE);
+    const { state, why, since, lastFinishedAt } = judgeWork(await readWorkingSessions(pool, { now, startedAt, engineGoneSince, runsNotStarted }), now); return { state, why: why.join(), since, lastFinishedAt }; };
+  const brief = async (minutes = 0, startedAt?: Date, engineGoneSince?: Date | null, runsNotStarted?: string[]) => { const { state, why } = await says(minutes, startedAt, engineGoneSince, runsNotStarted); return why ? `${state} ${why}` : state; };
   /** Rows of a kind whose own fixtures are long: only the row that is read, without what it refers to. */
   const alone = async (sql: string, values: unknown[]) => { const c = await pool.connect();
     try { await c.query("BEGIN"); await c.query("SET LOCAL session_replication_role=replica"); await c.query(sql, values); await c.query("COMMIT"); }
@@ -151,10 +151,13 @@ test("no engine: the twenty-first minute says it, also of a Session that is not 
   assert.equal(await h.brief(60, new Date(Date.now() + 45 * MINUTE), gone), "yes", "the service was started again meanwhile"); await working.end("completed");
   assert.equal(await h.brief(60, undefined, gone), "yes", "nobody has anything to do");
   // A Run that is asked for: with an engine it may wait for its place, or for a person to look at what it is based on.
+  const run = randomUUID();
   await h.alone(`INSERT INTO runtime_run(project_id,run_id,task_id,task_revision_id,basis_set_id,session_id,operation_id,input,input_hash,execution_profile_snapshot,state,version,actor_id,created_at,updated_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,'x',$8,'{}'::jsonb,'requested',1,'worker',now(),now())`, [h.projectId, randomUUID(), randomUUID(), randomUUID(), randomUUID(), s, randomUUID(), "b".repeat(64)]);
+    VALUES($1,$2,$3,$4,$5,$6,$7,'x',$8,'{}'::jsonb,'requested',1,'worker',now(),now())`, [h.projectId, run, randomUUID(), randomUUID(), randomUUID(), s, randomUUID(), "b".repeat(64)]);
   assert.equal(await h.brief(600), "yes"); assert.deepEqual([await h.brief(49, undefined, gone), await h.brief(51, undefined, gone)], ["yes", "no queue_stuck"]);
   assert.deepEqual([await h.brief(19, undefined, new Date(0)), await h.brief(21, undefined, new Date(0))], ["yes", "no queue_stuck"], "it was gone before the Run was asked for");
+  // The engine is there, and too old to start anything on.
+  assert.deepEqual([await h.brief(19, undefined, null, [run]), await h.brief(21, undefined, null, [run]), await h.brief(600, undefined, null, [randomUUID()])], ["yes", "no queue_stuck", "yes"]);
 });
 
 test("the engine is there and does not take the words: a queue nobody takes; what waits in good order, or for a person, is none", async t => {
@@ -186,12 +189,12 @@ test("no room at the model service: counted from the first try, however often it
 test("no room, with more behind it, or in a Session that was just let go on: the time is that of the try, not of what waits", async t => {
   const h = await harness(t);
   // Taking the try back took its Turn out of the tables: without it, the one behind would have waited since it was sent.
-  const s = await h.session(); await h.old(s); const id = await h.message(s, "RATE_LIMITED: x"), behind = await h.message(s);
+  const s = await h.session(); await h.old(s); const later = { retryAt: new Date(Date.now() + 60 * MINUTE) }, id = await h.message(s, "RATE_LIMITED: x", later), behind = await h.message(s);
   await h.alone("UPDATE session_message SET created_at=now()-interval '1 hour' WHERE message_id=$1", [behind]);
   await h.turnedAway(s, id, [[-15, -15]]); assert.deepEqual([await h.brief(4), await h.brief(6)], ["yes", "no queue_stuck"]);
   await h.letGoOn(s, id, 60); assert.deepEqual([await h.brief(4), await h.brief(6)], ["yes", "no queue_stuck"]);
   // One that was at work for long in between had its place: it counts from when it lost it.
-  await h.cancelAll(); const long = await h.message(s, "RATE_LIMITED: x"); await h.letGoOn(s, long, 60);
+  await h.cancelAll(); const long = await h.message(s, "RATE_LIMITED: x", later); await h.letGoOn(s, long, 60);
   await h.turnedAway(s, long, [[-60, -60], [-55, -10], [-1, -1]]); assert.deepEqual([await h.brief(9), await h.brief(11)], ["yes", "no queue_stuck"]);
 });
 
@@ -207,7 +210,7 @@ test("the instance winds down on purpose: nothing counts, until a while after it
 test("the loop of the alerts looks, also where no alert is configured or its settings cannot be read, and a database that is away is said as not known", async t => {
   const h = await harness(t); await h.worked(await h.session()); await h.hold("codex");
   let now = Date.now(), broken = false; const errors: unknown[] = [];
-  const work = new WorkWatch({ read: async at => { if (broken) throw new Error("no database"); return readWorkingSessions(h.pool, { now: at, startedAt: new Date(0), engineGoneSince: null }); }, able: () => true, engine: () => true, now: () => new Date(now), onError: error => { errors.push(error); } });
+  const work = new WorkWatch({ read: async at => { if (broken) throw new Error("no database"); return readWorkingSessions(h.pool, { now: at, startedAt: new Date(0), engineGoneSince: null, runsNotStarted: [] }); }, able: () => true, engine: () => true, now: () => new Date(now), onError: error => { errors.push(error); } });
   const loop = (settings: () => Promise<null>) => new OpsAlertPump({ pool: h.pool, work, projects: async () => [], canWrite: () => true, settings, onError: () => {} }).tick();
   await loop(async () => null); assert.deepEqual([work.health().state, work.health().why], ["no", ["provider_held"]]);
   now += MINUTE; await loop(async () => { throw new Error("the configuration is wrong"); }); assert.equal(work.health().checkedAt, new Date(now).toISOString());

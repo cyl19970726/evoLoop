@@ -41,15 +41,17 @@ const notTaken = (m: string) => `(${codeIn(m, NOT_TAKEN)} OR ${ENGINE_SAYS.map(w
  * take, a Session that was let go on and does not, and a message that the model service had no room for, counted from its first try and not the last.
  *
  * `engineGoneSince`: since then the engine is not there, and nothing is started or seen to its end, of whichever model service: a Turn or Run that
- * the tables still call running does not run on. With an engine, a Run that is asked for may wait for its place or for a person: it is not counted.
+ * the tables still call running does not run on. With an engine, a Run that is asked for may wait for its place or for a person: it is not counted,
+ * but for `runsNotStarted`, those the service does not start because their engine will not do.
  */
-export async function readWorkingSessions(db: Pick<Pool | PoolClient, "query">, at: { now: Date; startedAt: Date; engineGoneSince: Date | null }): Promise<WorkingSession[]> {
+export async function readWorkingSessions(db: Pick<Pool | PoolClient, "query">, at: { now: Date; startedAt: Date; engineGoneSince: Date | null; runsNotStarted: string[] }): Promise<WorkingSession[]> {
   const rows = (await db.query(`WITH turn AS (
       SELECT project_id,session_id,max(started_at) FILTER(WHERE native_turn_id IS NOT NULL) AS begun,max(updated_at) FILTER(WHERE state='completed') AS finished,
         max(updated_at) AS changed,bool_or(state IN ('dispatching','running')) AS running FROM session_message_processing GROUP BY 1,2
     ), run AS (
       SELECT project_id,session_id,max(created_at) FILTER(WHERE native_turn_id IS NOT NULL) AS begun,max(updated_at) FILTER(WHERE state='completed') AS finished,
-        max(updated_at) AS changed,bool_or(state IN ('dispatching','running')) AS running,min(created_at) FILTER(WHERE state='requested') AS requested FROM runtime_run GROUP BY 1,2
+        max(updated_at) AS changed,bool_or(state IN ('dispatching','running')) AS running,min(created_at) FILTER(WHERE state='requested') AS requested,
+        min(created_at) FILTER(WHERE state='requested' AND run_id=ANY($4::uuid[])) AS unfit FROM runtime_run GROUP BY 1,2
     ), message AS (
       SELECT m.project_id,m.session_id,min(m.created_at) FILTER(WHERE ${notTaken("m")}) AS not_taken,
         -- From the first try, or from the last one that was at work for long before it was turned away.
@@ -76,6 +78,7 @@ export async function readWorkingSessions(db: Pick<Pool | PoolClient, "query">, 
     CROSS JOIN LATERAL (SELECT CASE
       WHEN $3::timestamptz IS NOT NULL AND w.running THEN $3
       WHEN $3 IS NOT NULL AND run.requested IS NOT NULL THEN GREATEST($3,run.requested)
+      WHEN run.unfit IS NOT NULL AND NOT w.running THEN run.unfit
       -- What waits for an acceptance waits for a person, as it should; of a closed gate the line above tells.
       WHEN w.running OR COALESCE(g.phase,'open') NOT IN ('open','message_pending') THEN NULL
       -- Its own time only: taking that try back took its Turn out of the tables, and with it the time what waits behind it would count from.
@@ -84,7 +87,7 @@ export async function readWorkingSessions(db: Pick<Pool | PoolClient, "query">, 
       ELSE LEAST(idle.started_at,CASE WHEN message.not_taken IS NOT NULL THEN GREATEST(message.not_taken,s.created_at,g.updated_at,turn.changed,run.changed) END,
         CASE WHEN g.phase='message_pending' AND w.waits THEN g.updated_at END) END AS since) q
     WHERE s.state NOT IN ('closing','closed') AND ${teamSessionSql("s.project_id", "s.session_id")}
-      AND (w.waits OR w.running OR GREATEST(turn.begun,run.begun) > $1::timestamptz - ${RECENT})`, [at.now, at.startedAt, at.engineGoneSince])).rows;
+      AND (w.waits OR w.running OR GREATEST(turn.begun,run.begun) > $1::timestamptz - ${RECENT})`, [at.now, at.startedAt, at.engineGoneSince, at.runsNotStarted])).rows;
   const iso = (value: Date | null): string | null => value ? value.toISOString() : null;
   return rows.map(row => ({ onPurpose: row.on_purpose, heldAt: iso(row.held_at), gateClosedAt: iso(row.gate_closed_at), queuedAt: iso(row.queued_at), lastFinishedAt: iso(row.finished_at) }));
 }
