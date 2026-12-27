@@ -1,28 +1,20 @@
 /**
  * Who of the team can do what (canvas board 64), put together from what the service has: what each role was really tried at (`roleTrials`), which
- * skills were given to it and are there (`roleSkills`), and what it says it needs (`roleSettings`). An agent's own word for it is in none of them.
+ * skills were given to it and whether they are there (`roleSkills`), and what it says it needs (`roleSettings`). An agent's own word is in none of them.
  * A skill is had or not; nobody tries one yet, so it is never said that an agent can do it.
  */
 import type { Capability, CapabilityTrial } from "@evoloop/contracts/capabilities";
 import { capabilityName } from "@evoloop/contracts/capability-names";
-import type { RoleRuntimeView } from "@evoloop/contracts/role-skills";
+import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
 import { triedOf } from "./person";
 import type { TeamMember } from "./team";
-
-export interface RoleSkills { skills: Array<{ name: string; description: string | null }>; /** Named for this role, and not found. */ missing: string[] }
-const sources = /^(?:evoloop|project|personal|builtin):/;
-/** Of all a role's Sessions load, what was given to this one: not what lies in the repository or comes with the engine, for that everybody has. */
-export const skillsOf = ({ skills, missing }: Pick<RoleRuntimeView, "skills" | "missing">): RoleSkills => ({
-  skills: skills.filter(skill => skill.selected && (skill.reason === "business" || skill.reason === "added")).map(({ name, description }) => ({ name, description: description || null })),
-  missing: missing.map(name => name.replace(sources, "")),
-});
 
 /** Null: could not be read. */
 export interface RoleFacts {
   trials: ReadonlyArray<Pick<CapabilityTrial, "provider" | "model" | "results">> | null;
-  skills: RoleSkills | null;
-  /** What it needs, and the skills it is to have, as its settings say; none where none are written. */
-  needs: readonly Capability[] | null; wants: readonly string[] | null;
+  skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }> } | null;
+  /** What it needs, as its settings say; none where none is written. */
+  needs: readonly Capability[] | null;
 }
 
 /** `missing`: needed and not there. `cannot`: tried, and it did not come out; nobody said it is needed. `untried`: it has the skill, or needs to be able to, and nobody has seen it do it. */
@@ -34,7 +26,7 @@ export interface AbilityRow { id: string; /** One for each column. */ cells: Arr
 
 export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "runtime">>, factsOf: (roleId: string) => RoleFacts): { columns: Column[]; rows: AbilityRow[] } {
   const each = members.map(member => {
-    const facts = factsOf(member.roleId), { needs, wants, skills } = facts, cells = new Map<string, Cell>();
+    const facts = factsOf(member.roleId), { needs, skills } = facts, cells = new Map<string, Cell>();
     if (facts.trials) {
       for (const { capability, can, at, reason } of triedOf(facts.trials, member.runtime))
         cells.set(`general:${capability}`, can ? { mark: "can", at } : { mark: needs?.includes(capability) ? "missing" : "cannot", at, ...reason && { why: reason } });
@@ -42,7 +34,7 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
     }
     if (skills) {
       for (const { name } of skills.skills) cells.set(`skill:${name}`, { mark: "untried" });
-      for (const name of [...skills.missing, ...wants ?? []]) if (!cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "missing" });
+      for (const name of skills.missing) if (!cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "missing" });
     }
     return { id: member.id, facts, cells };
   });

@@ -50,21 +50,22 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
   });
 
   await t.test("what was not read is said to be so, in its own line; a service without the trials has none that were missed", async t => {
-    const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, skills = (n: number) => `resource:roleSkills:${uuid(100 + n)}`;
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [trials(5)]: failed, [skills(3)]: failed } });
+    const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, skills = "resource:roleSkills";
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [trials(5)]: failed } });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     assert.match(await row(page, "开发甲").innerText(), /没读到/); assert.equal((await said(page, "开发甲")).length, 4, "its skills are still told");
-    assert.match(await row(page, "B 群助手").innerText(), /没读到/);
     assert.equal(await table(page).getByText("几个人真会").count(), 0, "one of them is not known: the number would be too small");
     const gone = { ...failed, error: { code: "CAPABILITY_UNAVAILABLE", message: "没有启用" } };
     for (let n = 0; n < 8; n++) await push(page, trials(n), gone);
-    await push(page, skills(3), scene.resources[skills(3)]);
     await table(page).getByText("没读到").first().waitFor({ state: "detached", timeout: 3_000 });
+    await push(page, skills, failed); await page.getByText("谁带着哪些 Skill 没读到").waitFor({ timeout: 3_000 });
+    assert.equal(await table(page).getByRole("columnheader", { name: "业务" }).count(), 0);
+    await push(page, skills, gone); await page.getByText("谁带着哪些 Skill 没读到").waitFor({ state: "detached", timeout: 3_000 });
   });
 
   await t.test("more columns than there is room for: the table is moved sideways, the names stay, and the page does not", async t => {
     const scene = itsAbilities(), many = Array.from({ length: 12 }, (_, n) => ({ name: `a-longer-skill-name-${n}`, description: null }));
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [`resource:roleSkills:${uuid(100)}`]: read({ skills: many, missing: [] }) } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:roleSkills": read({ commit: null, items: [{ roleId: uuid(100), skills: many, missing: [] }] }) } });
     await page.setViewportSize({ width: 1000, height: 700 });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     const left = () => row(page, "统筹").getByRole("rowheader").evaluate((one: Element) => one.getBoundingClientRect().left), before = await left();
@@ -74,8 +75,8 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
   });
 
   await t.test("nobody tried and no skill given: that, and no empty table", async t => {
-    const scene = itsAbilities(), empty = Object.fromEntries(Array.from({ length: 8 }, (_, n) => [[`resource:roleTrials:${uuid(100 + n)}`, read({ items: [] })], [`resource:roleSkills:${uuid(100 + n)}`, read({ skills: [], missing: [] })]]).flat());
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, ...empty, "resource:roleSettings": read({ items: [] }) } });
+    const scene = itsAbilities(), empty = Object.fromEntries(Array.from({ length: 8 }, (_, n) => [`resource:roleTrials:${uuid(100 + n)}`, read({ items: [] })]));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, ...empty, "resource:roleSkills": read({ commit: null, items: [] }), "resource:roleSettings": read({ items: [] }) } });
     await toAbilities(page);
     await page.getByText("还没有一个人试过，也没有给谁配 Skill。").waitFor({ timeout: 5_000 });
     assert.equal(await table(page).count(), 0); assert.equal(await page.getByRole("list", { name: "记号" }).getByRole("listitem").count(), 0);

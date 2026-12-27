@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CapabilityTrial } from "@evoloop/contracts/capabilities";
-import { abilitiesOf, skillsOf, type RoleFacts } from "../src/shared/abilities";
+import { abilitiesOf, type RoleFacts } from "../src/shared/abilities";
 
 const came = (capability: string, outcome: string, day: string, reason = "") => ({ capability, outcome, code: "", reason, at: `2026-01-${day}T00:00:00.000Z` }) as CapabilityTrial["results"][number];
 const opus = { provider: "claude", model: "opus" } as const;
 const trial = (...results: CapabilityTrial["results"]) => ({ ...opus, results });
 const skill = (name: string, description: string | null = null) => ({ name, description });
-const facts = (more: Partial<RoleFacts> = {}): RoleFacts => ({ trials: [], skills: { skills: [], missing: [] }, needs: [], wants: [], ...more });
+const facts = (more: Partial<RoleFacts> = {}): RoleFacts => ({ trials: [], skills: { skills: [], missing: [] }, needs: [], ...more });
 const table = (roles: Record<string, RoleFacts>, runtime: object | undefined = opus) =>
   abilitiesOf(Object.keys(roles).map(id => ({ id, roleId: id, ...runtime && { runtime: runtime as typeof opus } })), id => roles[id]!);
 /** What stands in each column for one of them, by the name of the column. */
@@ -39,7 +39,7 @@ test("one that has all it needs lacks nothing; tried with another model it is no
 test("a skill is a column of its own: with one that has it nobody has tried it, and one that names it without its being there lacks it", () => {
   const of = table({
     a: facts({ skills: { skills: [skill("shop-lookup", "查演示商店"), skill("reply")], missing: ["gone"] } }),
-    b: facts({ skills: { skills: [skill("shop-lookup")], missing: [] }, wants: ["shop-lookup", "refund"] }),
+    b: facts({ skills: { skills: [skill("shop-lookup")], missing: ["refund"] } }),
     c: facts(),
   });
   // Those that more of them have come first; then by name.
@@ -51,8 +51,8 @@ test("a skill is a column of its own: with one that has it nobody has tried it, 
 
 test("what could not be read is not said to be missing, and nothing is counted as if it were known", () => {
   const of = table({
-    a: facts({ trials: null, needs: ["see-images"] }), b: facts({ trials: [trial(came("see-images", "has", "02"))], skills: null, wants: ["refund"] }),
-    c: facts({ skills: { skills: [skill("refund")], missing: [] } }), d: facts({ needs: null, wants: null, trials: [trial(came("see-images", "lacks", "02"))] }),
+    a: facts({ trials: null, needs: ["see-images"] }), b: facts({ trials: [trial(came("see-images", "has", "02"))], skills: null }),
+    c: facts({ skills: { skills: [skill("refund")], missing: [] } }), d: facts({ needs: null, trials: [trial(came("see-images", "lacks", "02"))] }),
   });
   assert.deepEqual(of.rows.map(row => row.unread), [["general"], ["skill"], [], []]);
   assert.deepEqual(marks(of, "a"), { 看图: null, refund: null }); assert.deepEqual(marks(of, "b"), { 看图: "can", refund: null });
@@ -62,14 +62,3 @@ test("what could not be read is not said to be missing, and nothing is counted a
 });
 
 test("with nothing tried, nothing needed and no skill there is no column", () => assert.deepEqual(table({ a: facts() }).columns, []));
-
-test("of a role's skills those given to it are kept, not what all the others have too, and never where they lie on the computer", () => {
-  const all = [
-    { name: "shop-lookup", source: "evoloop", selected: true, reason: "business", description: "查演示商店", location: ".agents/skills/shop-lookup", contentHash: "a", delivery: "role_context" },
-    { name: "own-notes", source: "personal", selected: true, reason: "added", description: null, location: "~/x", contentHash: "b", delivery: "native" },
-    { name: "frontend-design", source: "project", selected: true, reason: "switch", description: "", location: "x", contentHash: "c", delivery: "native" },
-    { name: "update-config", source: "builtin", selected: false, reason: "self_modifying", description: "", location: null, contentHash: null, delivery: "none" },
-  ];
-  assert.deepEqual(skillsOf({ skills: all, missing: ["gone", "personal:gone-too"], workDirectory: { cwd: "/somewhere" } } as never),
-    { skills: [{ name: "shop-lookup", description: "查演示商店" }, { name: "own-notes", description: null }], missing: ["gone", "gone-too"] });
-});

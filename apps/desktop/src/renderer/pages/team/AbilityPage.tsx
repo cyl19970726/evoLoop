@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
+import type { Snapshot } from "../../../shared/bridge";
 import { abilitiesOf, type Cell, type Column, type Kind, type Mark } from "../../../shared/abilities";
 import { everyMinute, shortDay, type Zone } from "../../../shared/day";
 import { vendorOf } from "../../../shared/team";
@@ -22,6 +23,10 @@ const kinds: Record<Kind, string> = { general: "通用", skill: "业务" };
 const marks: ReadonlyArray<readonly [Mark, string]> = [["can", "试过，会"], ["untried", "还没试"], ["cannot", "试过，不会"], ["missing", "要用，没有"]];
 const words = Object.fromEntries(marks) as Record<Mark, string>;
 
+const answered = (read: Snapshot<unknown>) => !!read.data || read.freshness === "failed" || read.freshness === "saved";
+/** The service has nothing of the kind to tell: that is not one that was not read. */
+const without = (read: Snapshot<unknown>) => notThere(read) || read.error?.code === "CAPABILITY_UNAVAILABLE";
+
 function Sign({ mark }: { mark: Mark }) {
   if (mark === "can") return <Check size={16} aria-hidden="true" className="text-(--role-green)" />;
   if (mark === "untried") return <span aria-hidden="true" className="size-[11px] rounded-full border-[1.5px] border-(--running)" />;
@@ -37,23 +42,22 @@ function At({ cell, column, zone, now }: { cell: Cell | null; column: Column; zo
 
 export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
   onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void }) {
-  const zone = useZone(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useResource("roleSettings"), settings = settingsRead.data?.items;
+  const zone = useZone(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useResource("roleSettings"), settings = settingsRead.data?.items, skillsRead = useResource("roleSkills"), skills = skillsRead.data?.items;
   const [now, setNow] = useState(Date.now);
   useEffect(() => everyMinute(setNow), []);
-  const roles = [...new Set(team?.members.map(member => member.roleId))], trials = useResources("roleTrials", roles), skills = useResources("roleSkills", roles);
+  const roles = [...new Set(team?.members.map(member => member.roleId))], trials = useResources("roleTrials", roles);
   const one = team?.members.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   // The columns are made of what all of them have: none is drawn before the last of them has answered.
-  const [opened, setOpened] = useState(false), here = (settings || settingsRead.freshness === "failed" || settingsRead.freshness === "saved") && roles.every(id => trials.has(id) && skills.has(id));
+  const [opened, setOpened] = useState(false), here = [settingsRead, skillsRead].every(answered) && roles.every(id => trials.has(id));
   if (team && here && !opened) setOpened(true);
 
   const head = <PageHead title="团队"><Tabs at="members" onGo={onSide} /><Age read={teamRead} /></PageHead>;
   if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" /></>;
 
   const { columns, rows } = abilitiesOf(team.members, id => {
-    const tried = trials.get(id), has = skills.get(id), set = settings?.find(item => item.roleId === id)?.spec;
-    // A service that runs no engine, or is from before the trials, has none to tell of; that is not one that was not read.
-    const none = !!tried && (notThere(tried) || tried.error?.code === "CAPABILITY_UNAVAILABLE"), bare = !!has && (notThere(has) || has.error?.code === "CAPABILITY_UNAVAILABLE");
-    return { trials: tried?.data?.items ?? (none ? [] : null), skills: has?.data ?? (bare ? { skills: [], missing: [] } : null), needs: settings ? set?.needs ?? [] : null, wants: settings ? set?.skills ?? [] : null };
+    const tried = trials.get(id), set = settings?.find(item => item.roleId === id)?.spec;
+    const none = { skills: [], missing: [] };
+    return { trials: tried?.data?.items ?? (tried && without(tried) ? [] : null), skills: skills ? skills.find(item => item.roleId === id) ?? none : without(skillsRead) ? none : null, needs: settings ? set?.needs ?? [] : null };
   });
   const seen = marks.filter(([mark]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)));
   const groups = (["general", "skill"] as const).map(kind => ({ kind, columns: columns.filter(column => column.kind === kind) })).filter(group => group.columns.length > 0);
@@ -123,7 +127,7 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
                 </ul>
               </div>
               {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? "谁试过什么没读到" : "谁带着哪些 Skill 没读到"}</p>)}
-              {settingsRead.data === null && !notThere(settingsRead) && <p role="status">谁要用什么没读到</p>}
+              {!settings && !without(settingsRead) && <p role="status">谁要用什么没读到</p>}
               {columns.length > 0 ? table : !unread && <p>还没有一个人试过，也没有给谁配 Skill。</p>}
             </div>
           </div>

@@ -85,10 +85,10 @@ export function itsAbilities(): ReturnType<typeof aDay> {
   const carries: Record<number, string[]> = { 0: ["evoloop-workflow"], 1: ["evoloop-workflow"], 2: ["evoloop-workflow", "shop-lookup"], 3: ["evoloop-workflow", "shop-lookup", "shop-refund"], 4: ["evoloop-workflow", "shop-lookup"], 5: ["evoloop-workflow"], 6: ["evoloop-workflow"], 7: ["evoloop-workflow", "seat-browser"] };
   const said: Record<string, string> = { "evoloop-workflow": "领任务、交东西、写下一步", "shop-lookup": "给一个单号，说出这一单现在的状态", "shop-refund": "登记一笔退款", "seat-browser": "打开自己在做的页面，亲眼看" };
   const settings = [{ roleId: role(5), spec: { needs: ["edit-code", "run-commands", "open-pages"] } }, { roleId: role(6), spec: { needs: ["edit-code", "run-commands", "open-pages"] } }, { roleId: role(7), spec: { needs: ["see-images", "open-pages"] } },
-    { roleId: role(3), spec: { skills: ["evoloop-workflow", "shop-lookup", "shop-refund"] } }, { roleId: role(4), spec: { skills: ["evoloop-workflow", "shop-lookup", "shop-refund"], needs: ["ask-in-turn"] } }, { roleId: role(1), spec: null }];
+    { roleId: role(4), spec: { skills: ["evoloop-workflow", "shop-lookup", "shop-refund"], needs: ["ask-in-turn"] } }, { roleId: role(1), spec: null }];
+  const skills = eight.map((_, n) => ({ roleId: role(n), skills: (carries[n] ?? []).map(name => ({ name, source: "evoloop", description: said[name], contentHash: "b".repeat(64) })), missing: n === 4 ? ["shop-refund"] : [] }));
   const each = Object.fromEntries(eight.flatMap(({ runtime }, n) => [
     [`resource:roleTrials:${role(n)}`, read({ items: [{ ...runtime, results: [...(has[n] ?? []).map(name => tried(name, "has", -7)), ...(lacks[n] ?? []).map(name => tried(name, "lacks", -7, "没有配浏览器"))] }] })],
-    [`resource:roleSkills:${role(n)}`, read({ skills: (carries[n] ?? []).map(name => ({ name, description: said[name] })), missing: [] })],
   ]));
-  return { ...day, resources: { ...day.resources, "resource:team": read({ members: eight }), "resource:roleSettings": read({ items: settings }), ...each } };
+  return { ...day, resources: { ...day.resources, "resource:team": read({ members: eight }), "resource:roleSettings": read({ items: settings }), "resource:roleSkills": read({ commit: "a".repeat(40), items: skills }), ...each } };
 }
