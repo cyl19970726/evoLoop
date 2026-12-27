@@ -48,6 +48,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
+      # Two only because `new-tests` in app.yml has two: a test keeps the steps of both the same. Nothing here looks back.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
