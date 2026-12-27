@@ -118,13 +118,17 @@ test("real PostgreSQL/API: adopted requirement → two independent basis reviews
   await t.test("coordinator lock prevents two owners and becomes unavailable when its connection is lost", async () => {
     const first = await acquireCoordinatorLease(pool);
     await assert.rejects(() => acquireCoordinatorLease(pool), /Another coordinator/);
-    const locks = await pool.query<{ pid: number }>("SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objid = 731209842 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())");
-    assert.equal(locks.rows.length, 1);
-    await pool.query("SELECT pg_terminate_backend($1)", [locks.rows[0]!.pid]);
+    const locks = () => pool.query<{ pid: number }>("SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objid = 731209842 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").then(found => found.rows);
+    const held = await locks();
+    assert.equal(held.length, 1);
+    await pool.query("SELECT pg_terminate_backend($1)", [held[0]!.pid]);
     const deadline = Date.now() + 4000;
     while (first.canWrite() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(first.canWrite(), false);
     await first.release();
+    // PostgreSQL tells the connection that it ends before it gives back its locks: the lease may know of the loss while the lock is still there.
+    while ((await locks()).length > 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(await locks(), []);
     const secondLease = await acquireCoordinatorLease(pool);
     assert.equal(secondLease.canWrite(), true);
     await secondLease.release();

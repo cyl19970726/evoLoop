@@ -16,7 +16,7 @@ import { nobodyTries } from "./handed";
 /** `now`: goes on. `yours`: for the person. `bad`: it went wrong, or back. `late`: that is where it lies, and too long. */
 export type Look = "done" | "now" | "quiet" | "yours" | "bad" | "late";
 export interface Mark { key: string; /** Null: as it is now. */ at: string | null; text: string; look: Look }
-export interface Said { key: string; by: string; at: string; words: string }
+export interface Said { key: string; by: string | null; at: string; words: string }
 
 export interface Known {
   detail: TaskDetail;
@@ -123,8 +123,10 @@ export function toldHandoffs(handoffs: readonly Handoff[], detail: { closures?: 
 const time = (at: string): number => Date.parse(at);
 const inOrder = (a: { at: string | null }, b: { at: string | null }): number => (a.at === null ? Infinity : time(a.at)) - (b.at === null ? Infinity : time(b.at)) || 0;
 const last = <T>(items: readonly T[], count: number): T[] => count > 0 ? items.slice(-count) : [];
-/** Whoever signed for it; what an agent hands in may be written down by another. */
-const authorOf = (delivery: { submittedByActorId?: string | null; actorId: string }): string => delivery.submittedByActorId ?? delivery.actorId;
+/** What the service did by itself for the Session of a person's own (`own-sessions/work.ts`), by what it wrote of why: it signs as one of the team, who did nothing of it. */
+const byItself = /^(?:检查过了，服务替自己开的会话交付|PR (?:没合就关了|又打开了)，服务代办(?:取消|重开))。$/;
+/** Whoever signed for it; what an agent hands in may be written down by another. Null: the service did, for somebody else. */
+const authorOf = (delivery: { submittedByActorId?: string | null; actorId: string; reason?: string }): string | null => byItself.test(delivery.reason ?? "") ? null : delivery.submittedByActorId ?? delivery.actorId;
 
 /** When it was handed on last: what is there of it handed over, else when who has it got it, else as it is written now. */
 export function beganAt(detail: TaskDetail, handoffs: readonly Handoff[], assignment: TaskSessionAssignment | null): string {
@@ -143,7 +145,7 @@ function verdict(item: ConsumerObservation, flowName: string | null | undefined)
 
 /** What the records say, whenever it was. */
 function recorded({ detail, handoffs, assignment, revisions, followUp, item: now, who: known }: Known): Array<Mark & { at: string }> {
-  const who = (id: string): string => known(id)?.name ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
+  const who = (id: string | null): string => (id === null ? null : known(id)?.name) ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
   const own = new Set((detail.deliveries ?? []).map(item => item.taskRevisionId));
   const given = givenSaid(assignment, who);
   return [
@@ -156,9 +158,9 @@ function recorded({ detail, handoffs, assignment, revisions, followUp, item: now
     ...(use?.records ?? []).map(item => ({ key: item.id, at: item.createdAt, ...item.result === "good" ? { text: `${who(item.actorId)}用过，好用`, look: "done" as const } : { text: `${who(item.actorId)}用过，不好用`, look: "bad" as const } })),
     ...(detail.closures ?? []).map(item => ({ key: item.id, at: item.createdAt, text: "办完了", look: "done" as const })),
     ...(revisions ?? []).flatMap((item, index) => {
-      const before = revisions![index - 1], text = item.state === "cancelled" ? `${who(item.actorId)}取消了` : !before ? `${who(item.actorId)}写下的` : before.state === "todo" && item.state === "in_progress" ? "开工了"
+      const before = revisions![index - 1], by = byItself.test(item.reason) ? null : item.actorId, text = item.state === "cancelled" ? `${who(by)}取消了` : !before ? `${who(item.actorId)}写下的` : before.state === "todo" && item.state === "in_progress" ? "开工了"
         // The service writes it anew for its own ends, too, and each time something is handed over.
-        : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}${putBack(item.state, before.state) ?? "改了任务"}`;
+        : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(by)}${putBack(item.state, before.state) ?? "改了任务"}`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
     // Left to the lead, the service's own note of it is what is said last of all; not where the person is asked.
