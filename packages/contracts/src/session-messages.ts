@@ -286,9 +286,7 @@ interface RecoveryGate { phase: string | null | undefined; causeState?: string |
   /** The gate belongs to a claimed Task: once it goes on, it comes to the acceptance, and a person decides that. */
   claimed?: boolean;
   /** Why the message that goes first when the gate opens waits (its saved reason); one that needs somebody holds up all behind it. */
-  pinnedWait?: string | null;
-  /** The service should have opened it a while ago and has not. */
-  overdue?: boolean }
+  pinnedWait?: string | null }
 /** What a paused model service is paused for, where the reason has a name here (RecoveryHold.pausedFor). */
 export const pausedForOf = (category: string | null | undefined): Pick<RecoveryHold, "pausedFor"> =>
   category === "quota_exhausted" ? { pausedFor: "quota" } : category === "authentication_failed" ? { pausedFor: "login" } : {};
@@ -297,7 +295,7 @@ function holdOf(value: RecoveryGate): RecoveryHold | null {
   const after = "恢复后，话会按先后顺序自动送过去。";
   const wait = (code: RecoveryHold["code"], reason: string, action = after): RecoveryHold => ({ code, reason, action, canRelease: false });
   // Only what it takes to the end: a person's decision that comes next, or first, is still a person's.
-  const alone = !value.claimed && !value.overdue && clearsByItself(value.pinnedWait);
+  const alone = !value.claimed && clearsByItself(value.pinnedWait);
   const itself = (code: RecoveryHold["code"], reason: string): RecoveryHold => ({ ...wait(code, reason), ...(alone ? { recovers: true } : {}) });
   if (value.providerHold) return { ...wait("PROVIDER_HELD", value.providerHold === "authentication_failed"
     ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。"), providerWide: true, ...pausedForOf(value.providerHold) };

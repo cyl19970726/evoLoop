@@ -1441,6 +1441,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **定时项的撤下。** 普通的 `line.remove` 对定时项一律拒绝（`SCHEDULE_CHOICE_REQUIRED`）。
 - **清理过期占位。** 已取消或已关闭的定时 Task 的队伍项（挂起或已开始的队首会让该 Session 永远不能再直派）由 `schedule.directEntry.withdraw` 清理（Task 已关闭时只清条目，不再取消 Task），派发主体每轮也自动清理，并且选 Session 时不把这类条目算作队伍长度或挂起的队首。已开始且 Run 已结束的队伍项是做完的工作：不算队伍长度，也不会被当作过期占位去清理（按现行约束它本来就不能被移除）。清理按（追加时间、条目编号）分页读完所有过期占位，不会被固定的第一页挡住真正的挂起队首；清理被拒绝时不静默：带条目、原因、操作报错，并在队伍事件里记一条 `entry.cleanupFailed`（同一失败只记一次，每轮重试不重复刷屏）。清理不会让已发生的直派不再计入每日预算。
 - **现有边界。** `line.append` 仍按 `management` 类别与决定权的服务端检查，不限定只有派发主体能追加；分发策略只支持日程。执行授权按 Session 自己的授权范围检查，日程的授权范围由日程泵既有的 grant 检查负责，两者没有合成一次检查。
+- **一条出错不耽误别的。** 一条日程出错（例如它的职责正在退场，生成不了 Task），同一轮里别的日程、已经生成的 Task 的直派、每日任务和后面的授权都照旧做完，这一轮最后仍报出错（[状态怎么写](../development/local-run.md)）。
 
 **代码位置。** `packages/contracts/src/schedule-dispatch.ts`、`packages/contracts/src/routine-health.ts`；`apps/coordinator/src/scheduling/direct-dispatch.ts`；迁移 108。
 
