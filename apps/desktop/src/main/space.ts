@@ -35,6 +35,7 @@ import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
 import { teamRule, withSessionState } from "./team";
+import { openWorkRule } from "./today";
 
 /** A resource at least one page is looking at. */
 interface Open {
@@ -357,8 +358,8 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    // Who is listed in the team is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
-    const old = item.ref.name === "team" && row?.version !== teamRule;
+    // Who is listed in the team, and where the open work stands, is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
+    const old = item.ref.name === "team" && row?.version !== teamRule || item.ref.name === "openWork" && row?.version !== openWorkRule;
     item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || old || lacks(item.ref, row.body) } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }

@@ -59,9 +59,10 @@ export function loadOf(items: readonly Item[], at: (id: string | null) => string
   const loads = new Map<string, Load>();
   for (const item of items) {
     if (item.stop) continue;
-    const counts = item.going ? "going" : !item.yours && untaken(item) ? "waiting" : "held", making = item.step === "写清" || item.step === "做";
+    // Spoken of when the map was read, it says that somebody is at it; what waits for another Task, or is held, is not being made, and whose turn it is there is not who has it.
+    const stays = item.waits === "task" || item.waits === "held", counts = item.going && !stays ? "going" : !item.yours && untaken(item) ? "waiting" : "held", making = item.step === "写清" || item.step === "做";
     // Who asked somebody, or the person, still has what it asked for. Handed over, it is with nobody of them: it waits for the person, or for its day to be used.
-    const whose = counts !== "held" ? item.by : making ? item.waits === "answer" ? item.from : item.has ?? item.by : item.yours || item.waits === "use" ? null : item.by, squad = at(whose);
+    const whose = counts !== "held" ? item.by : making ? item.waits === "answer" ? item.from : stays && item.has || item.by : item.yours || item.waits === "use" ? null : item.by, squad = at(whose);
     if (!squad) continue;
     const load = loads.get(squad) ?? { going: 0, waiting: 0, held: 0 }; load[counts] += 1; loads.set(squad, load);
   }

@@ -15,7 +15,7 @@ import { readTeam, teamRule } from "./team";
 import { teamFileOf } from "./team-file";
 import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
-import { readClosings, readOpenWork, readZone } from "./today";
+import { openWorkRule, readClosings, readOpenWork, readZone } from "./today";
 import { readHealth } from "./health";
 import { readShelf } from "./docs";
 import { readTeamDay } from "./team-day";
@@ -158,7 +158,7 @@ export const sources: Record<ResourceName, Source> = {
   milestones: { read: inZone("/stages/milestones") },
   // A service from before it has no such path: `HTTP_404`.
   goalMap: { read: inZone("/goal-map") },
-  openWork: { read: readOpenWork },
+  openWork: { read: readOpenWork, version: () => openWorkRule },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
   teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole || !Array.isArray(body.said) },
   teamFile: { read: async (api, projectId) => teamFileOf(await api.read<TeamRevision | null>(projectPath(projectId, "/team"))) },
