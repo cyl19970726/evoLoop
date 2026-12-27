@@ -260,8 +260,16 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       // Where one line of the conversation stands on the screen is what the reader sees move.
       const line = list.locator("[data-workspace-entry]:visible").last(), at = async () => (await line.boundingBox())!.y;
       // Gone to the top the card is open, and stays open: the text being put back where it was once counted as reading down and folded it again.
+      // On a phone the card opening takes the place under a resting pointer, and a wheel over the card scrolls the page, not the conversation.
+      const overTheList = async () => {
+        if (viewport.width >= 760) return;
+        const box = (await list.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      };
       const fromTheTop = async () => {
+        await overTheList();
         await page.mouse.wheel(0, -99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
+        await overTheList();
         assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "open", `${viewport.width}: at the top the card stays open`);
       };
       const reached = async (before: number, distance: number, what: string) => {
