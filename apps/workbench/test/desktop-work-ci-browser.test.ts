@@ -111,7 +111,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await panel.getByRole("status").filter({ hasText: "还没登记成任务" }).waitFor();
     assert.equal(await panel.getByRole("list", { name: "逐条" }).count(), 0);
     await push(page, "resource:ownSessions", read([session({ work: work("trying"), version: 2 })]));
-    await panel.getByText("任务还没读到").waitFor({ timeout: 5_000 });
+    await panel.locator("[aria-busy=true]").waitFor({ timeout: 5_000 });
     assert.equal(await panel.getByRole("list", { name: "逐条" }).count(), 0);
   });
 
@@ -120,7 +120,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const panel = await toTab(page, "任务");
     await panel.getByRole("status").filter({ hasText: "独立体验在试" }).waitFor({ timeout: 5_000 });
     await push(page, "link", { state: "offline", since: at(0), heardAt: at(0), error: { code: "UNREACHABLE", message: "连不上服务。" } });
-    await panel.getByRole("status").filter({ hasText: "离线，没读到最新的" }).waitFor({ timeout: 5_000 });
+    await panel.getByRole("status").filter({ hasText: /^离线$/ }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("merged and not installed: one column whatever was written since, and no count of files that the merge has emptied", async t => {

@@ -3,7 +3,7 @@
  * Nothing is pressed here to move it along. The step is the service's to say; what was seen is read from the Task.
  */
 import { Check, ExternalLink, X } from "lucide-react";
-import { Button } from "@evoloop/ui";
+import { Button, LoadingState } from "@evoloop/ui";
 import type { OwnSession, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { ConsumerObservation } from "@evoloop/contracts";
 import { shortDay } from "../../../shared/day";
@@ -91,7 +91,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
               <button type="button" className="flex-none font-mono text-label text-text-secondary hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}</button>
             </div>
             {view && <p role="status" className={`ml-auto flex min-w-0 items-center gap-1.5 text-small ${online ? tones[view.tone].text : "text-text-secondary"}`}>
-              <i aria-hidden="true" className={`size-[7px] flex-none rounded-full ${online ? tones[view.tone].dot : "bg-idle"}`} />{online ? view.words : "离线，没读到最新的"}
+              <i aria-hidden="true" className={`size-[7px] flex-none rounded-full ${online ? tones[view.tone].dot : "bg-idle"}`} />{online ? view.words : "离线"}
             </p>}
           </div>
           {view && work.step !== "not_registered" && <ol aria-label="走到哪" className="grid grid-cols-4 pt-4 @max-[280px]:grid-cols-1 @max-[280px]:gap-2">
@@ -110,9 +110,9 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
           {work.step === "asks_owner" && asks.shown && <div className="pb-3">
             <Asks asks={asks} memberOf={sessionId => members.find(each => each.sessionIds.includes(sessionId))} onOpenAgent={memberId => onOpenAgent?.(memberId)} />
           </div>}
-          {work.taskId && !detail && <p role="status" className="text-small text-text-secondary">{read.error ? "任务没读到" : "任务还没读到"}</p>}
+          {work.taskId && !detail && (read.error ? <p role="status" className="text-small">任务没读到</p> : <LoadingState lines={2} label="正在读任务" />)}
           {!!rows.length && <>
-            {before && <p className="border-t border-border py-2 text-small text-text-secondary">最近一次试出来的</p>}
+            {before && <p className="border-t border-border py-2 text-small">最近一次试出来的</p>}
             {twice && <div aria-hidden="true" className="flex justify-end gap-4 pb-1 text-label text-muted-foreground @max-[280px]:hidden"><span className="w-11 text-center">合并前</span><span className="w-11 text-center">上线后</span></div>}
             <ul aria-label="逐条">
               {rows.map(row => (
