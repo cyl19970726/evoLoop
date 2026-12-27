@@ -110,6 +110,10 @@ before(async () => {
   writeFileSync(join(repository, "README.md"), "一\n");
   git(repository, "add", "-A"); git(repository, "commit", "-m", "start"); git(repository, "push", "origin", "main");
   mkdirSync(join(directory, "trees"), { recursive: true });
+  // After each Turn the branch is asked for a pull request opened by hand. The computer's own `gh` cannot say for this remote, and is asked again
+  // and again: those of the tests before then take all the places of a look. This one says that there is none, which is asked once for each Turn.
+  mkdirSync(join(directory, "bin")); writeFileSync(join(directory, "bin", "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  process.env.PATH = `${join(directory, "bin")}:${process.env.PATH}`;
 });
 after(async () => {
   for (const one of services) await one.stop();
@@ -206,6 +210,22 @@ test("it is registered with the page 改软件 of this repository, which has to 
   const one = await opened(), at = await look(one), { task: made, proposal, revisions } = await task(one.taskId);
   assert.ok(made, at.why!);
   assert.deepEqual([revisions[0]!.method, proposal!.parts], ["method-change-software", [{ kind: "pull_request", name: "PR", fromMethod: true }]]);
+});
+
+test("one that was there before the Session is somebody else's: shown, and nothing is done with it until the owner asks for it here", async () => {
+  const one = await opened({ createdAt: "2020-01-01T00:00:00Z", body: "什么都没写", checks: [check("unit", "failure")], mergeable: false });
+  const { step, why } = await look(one, {}, 3);
+  assert.equal(step, "not_registered"); assert.match(why!, /会话开始以前就开着/);
+  assert.equal((await task(one.taskId)).task, null);
+  assert.deepEqual([ran, told, said, await queued(one)], [[], [], [], []]);
+  assert.equal(await recordedState(one), "open");
+  await pool.query("INSERT INTO own_session_operation(project_id,operation_id,own_session_id,action,request_hash,created_at) VALUES($1,$2,$3,'pull_request',$4,$5)",
+    [projectId, randomUUID(), one.id, "a".repeat(64), now()]);
+  await look(one, { body: body(), checks: green, mergeable: true });
+  assert.ok((await task(one.taskId)).task, "asked for here: theirs to have tried");
+  const own = await opened({ createdAt: new Date(Date.now() + 60 * MINUTE).toISOString() });
+  await look(own);
+  assert.ok((await task(own.taskId)).task, "opened after the Session was, in the conversation");
 });
 
 test("registered, handed in when its checks passed, tried, merged: one step after another, each once", async () => {

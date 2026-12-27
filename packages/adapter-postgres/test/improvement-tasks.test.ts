@@ -140,10 +140,12 @@ const confirm = async (taskId: string) => { const assignment = (await workflow.g
   const now = await task(taskId);
   await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: now.version, evidence: "读过这一版正文", verdict: "confirm", plan: "照正文改",
     expectedRevisionId: now.currentRevisionId }, night); };
-async function installed(taskId: string) {
+/** `run`: the paper is written in that run, which has to be over before it is handed in. */
+async function installed(taskId: string, run?: { runId: string; end(): Promise<unknown> }) {
   const documentId = randomUUID(), body = "装在夜班的交接页，昨天装的。", saved = await apply({ type: "document.create", documentId, title: "装在哪", body, kind: "discussion" }, night);
+  await run?.end();
   await apply({ type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, technicalResult: "passed", technicalEvidence: "看过", reason: "装上了",
-    artifactRef: `document:${documentId}@${saved.revisionId}`, artifactRevision: saved.revisionId, contentHash: hash(body) }, night);
+    artifactRef: `document:${documentId}@${saved.revisionId}`, artifactRevision: saved.revisionId, contentHash: hash(body), ...(run && { runId: run.runId }) }, night);
   const deliveryId = (await workflow.getTask(lead, projectId, taskId)).deliveries!.at(-1)!.id;
   await apply({ type: "observation.record", taskId, deliveryId, observer: "checker", observerKind: "agent", result: "used", evidence: "去交接页看过", reason: "和正文一样",
     conditionResults: [{ number: 1, result: "passed", seen: "交接页第一行就是已经问过什么" }] }, checker);
@@ -215,6 +217,28 @@ test("the Leader gives it out and that is the agreement; nobody else's giving ou
   const own = await create();
   await apply(await start(own), user);
   await cancel(own);
+});
+
+test("who is the Leader goes by what was accepted of a Role last: a revision still waiting to be accepted makes nobody the Leader, and takes nobody's place", async () => {
+  const taskId = await create();
+  const propose = async (roleId: string, proposal: object) => {
+    const revision = randomUUID(), client = await pool.connect();
+    const before = (await client.query<{ revision: string }>("SELECT current_revision_id AS revision FROM role_definition WHERE project_id=$1 AND role_id=$2", [projectId, roleId])).rows[0]!.revision;
+    try {
+      await client.query("BEGIN");
+      await client.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc)
+        VALUES($1,$2,$3,2,'candidate',$4,'retro-actor','proposed',now(),now()+interval '1 day')`, [projectId, roleId, revision, proposal]);
+      await client.query("UPDATE role_definition SET version=2,state='candidate',current_revision_id=$3 WHERE project_id=$1 AND role_id=$2", [projectId, roleId, revision]);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    return () => pool.query("UPDATE role_definition SET version=1,state='trial',current_revision_id=$3 WHERE project_id=$1 AND role_id=$2", [projectId, roleId, before]);
+  };
+  const back = [await propose(retroRole, { templateKey: "lead" }), await propose(leadRole, { roleClass: "business" })];
+  try {
+    assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId), retro), /统筹/);
+    await apply(await start(taskId));
+  } finally { for (const undo of back) await undo(); }
+  await cancel(taskId);
 });
 
 test("a step the service takes by itself is nobody's agreement, though it signs as the Leader or the user", async () => {
@@ -357,6 +381,31 @@ test("through a line: the entry keeps who gave it out, and the Task starts on th
   await cancel(taskId);
 });
 
+test("found bad: where it is turned on it is to be taken out; where it is not, it goes back with the words every Task has", async () => {
+  for (const [state, words] of [[{ ...on, sender: "herald" }, /【撤掉】/], [null, /【返工】/]] as const) {
+    settings = async () => state;
+    const taskId = await create();
+    await apply(await queue(taskId)); await pump.tick(); await pump.tick(); await confirm(taskId);
+    for (let i = 0; i < 3; i++) await pump.tick();
+    const runId = (await entryOf(taskId)).run_id;
+    await runtime.beginDispatch(projectId, runId);
+    const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+    await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
+    const deliveryId = await installed(taskId, { runId, end: () => runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() }) });
+    await used(taskId, deliveryId, "bad");
+    // Which wait it is, by which nobody is told the same twice: the line gives it out again and they say that they have it, and it is still that one.
+    const wait = async () => (await workflow.improvementWatch(projectId))?.chase.find(chase => chase.taskId === taskId), before = await wait(), given = (await workflow.getTaskAssignment(lead, projectId, taskId))!.version;
+    assert.equal(before?.stage, state ? "undo" : undefined);
+    for (let i = 0; i < 3; i++) await pump.tick();
+    const { content } = (await pool.query("SELECT content FROM session_message WHERE project_id=$1 AND content LIKE '%'||$2||'%' ORDER BY created_at DESC LIMIT 1", [projectId, taskId])).rows[0];
+    assert.match(content, words);
+    await confirm(taskId);
+    assert.ok((await workflow.getTaskAssignment(lead, projectId, taskId))!.version > given); assert.deepEqual(await wait(), before);
+    await clear(taskId);
+  }
+  settings = async () => on;
+});
+
 test("changed while it waited in the line, it stops there and says so; another day to put it in is no change", async () => {
   const changed = await create();
   await apply(await queue(changed));
@@ -366,6 +415,13 @@ test("changed while it waited in the line, it stops there and says so; another d
   assert.equal(stopped.state, "suspended"); assert.match(stopped.suspend_reason, /^IMPROVEMENT_NOT_AGREED: .*改过/);
   assert.equal((await task(changed)).state, "todo");
   await clear(changed);
+
+  const easier = await create();
+  await apply(await queue(easier));
+  await apply(await update(easier, { acceptance: "随便写一行就行" }), night);
+  await pump.tick(); await pump.tick();
+  assert.match((await entryOf(easier)).suspend_reason, /^IMPROVEMENT_NOT_AGREED: .*验收又改过/);
+  await clear(easier);
 
   const later = await create();
   await apply(await queue(later));

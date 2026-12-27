@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadIntegrations, useRoleCompositions } from "../../apps/coordinator/src/configuration.js";
-import { readRoleCompositions } from "../../apps/coordinator/src/role-composition.js";
+import { readRoleCompositions, type UnreadableRole } from "../../apps/coordinator/src/role-composition.js";
 import { flowProject } from "./flow-fixture.js";
 
 test("role.settings.configure keeps its own versions, binds the runtime and replaces the Role's skills and models", async t => {
@@ -55,4 +55,14 @@ test("role.settings.configure keeps its own versions, binds the runtime and repl
   await p.apply(settings(null, 3));
   assert.deepEqual((await readRoleCompositions(p.pool)).filter(r => r.projectId === p.projectId), []);
   assert.equal((await p.refuse(settings(null, 4))).code, "NOT_FOUND");
+
+  // A newer version may write a section this one does not know. Only the latest revision counts, and nothing of an older one stands in for it.
+  const future = async (version: number, spec: object) => {
+    await p.pool.query("INSERT INTO role_settings_revision(project_id,role_id,version,spec,actor_id,reason,at) VALUES($1,$2,$3,$4,'owner','newer',now())", [p.projectId, p.roleId, version, spec]);
+    const unreadable: UnreadableRole[] = [], read = await readRoleCompositions(p.pool, unreadable), mine = <T extends { projectId: string }>(list: T[]) => list.filter(r => r.projectId === p.projectId);
+    return [mine(read).map(r => r.settings), mine(unreadable).map(r => [r.roleId, r.version, r.part])];
+  };
+  assert.deepEqual(await future(5, { skills: ["evoloop-workflow"], can: ["pr.create"], future: 1 }), [[{ can: [] }], [[p.roleId, 5, "future"]]]);
+  assert.deepEqual(await future(6, { skills: ["evoloop-workflow"], future: 1 }), [[], [[p.roleId, 6, "future"]]]);
+  assert.deepEqual(await future(7, { can: ["pr.create"] }), [[{ can: ["pr.create"] }], []]);
 });
