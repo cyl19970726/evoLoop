@@ -2,7 +2,10 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { isValidTimeZone } from "@evoloop/contracts/stage-projection";
-import { rules } from "../configuration-sections.js";
+import { rules as saidOf } from "../configuration-sections.js";
+
+/** A name that is not known is a value too: somebody may have put a path in its place. */
+const rules = (issues: z.core.$ZodIssue[]) => saidOf(issues.map(issue => issue.code === "unrecognized_keys" ? { ...issue, message: "a field that is not known" } : issue));
 
 const line = (max: number) => z.string().trim().min(1).max(max).refine(text => !/[\r\n]/.test(text), "one line only");
 const file = z.string().max(4096).refine(path => isAbsolute(path) && !path.includes("\0"), "not a full path");

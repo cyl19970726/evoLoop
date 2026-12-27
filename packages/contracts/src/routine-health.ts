@@ -76,15 +76,20 @@ export interface OutsideRoutine {
   lateMinutes: number;
   state: OutsideState;
   /**
-   * Only with `unknown`. `unreadable`: what it is read from is not there or makes no sense; `list_changed`: the list changed after it was due;
-   * `list_behind`: another time was called that the list does not have, so the time was probably moved; `just_gone`: its program is gone, and not for long.
+   * Only with `unknown`. `unreadable`: what it is read from is not there, makes no sense or did not answer in time; `nothing_yet`: nothing is written of it
+   * yet; `muted`: its bell is told to keep quiet and sent nothing; `not_said`: its bell is done with it and does not say that it was sent; `list_changed`:
+   * the list changed after it was due; `list_behind`: another time was called that the list does not have, so the time was probably moved; `gone`: its
+   * program is not there, and nobody has watched long enough to say for how long.
    */
-  why: "unreadable" | "list_changed" | "list_behind" | "just_gone" | null;
+  why: "unreadable" | "nothing_yet" | "muted" | "not_said" | "list_changed" | "list_behind" | "gone" | null;
   /** The last time it was seen to run; null when nothing says so. */
   atUtc: string | null;
   /** The last time it went well, where it writes that itself. */
   lastGoodAtUtc: string | null;
-  /** Since when it is missed: the first time that was due after it was last seen. */
+  /**
+   * Since when nothing came of it: the first time that was due after it was last seen, seven days back at most. With `failed` only where its program ended
+   * badly after it wrote that it went well: it broke down before it wrote anything, or did not run at all, and the timers do not say which.
+   */
   missedSinceUtc: string | null;
   /** What the system's timers say of its program; null when nobody asked them or they did not answer. */
   program: { running: boolean; lastExit: "good" | "bad" | null } | null;

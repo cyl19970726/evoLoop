@@ -28,17 +28,20 @@ export interface Reading { seen: Seen | null; program: Program | null; bell: { b
 
 export function judge(entry: Entry, reading: Reading, clock: { now: number; /** When the list was last written. */ listedAt: number }): OutsideRoutine {
   const { now, listedAt } = clock, { when } = entry, late = entry.lateMinutes * MINUTE, { program, seen } = reading;
-  const badExit = program !== null && program.lastExit !== null && program.lastExit !== 0;
+  const badExit = program?.lastExit === "bad";
+  // It wrote that it went well and then ended badly. The timers do not say when: it broke down later before it wrote anything, or has not run since. Where it
+  // wrote itself that it went wrong, or where its file moves with every run, the exit is that of the run already seen.
+  const crashed = badExit && seen?.ok === true;
   const answer: OutsideRoutine = { id: entry.id, title: entry.title, keeper: entry.keeper, lateMinutes: entry.lateMinutes,
     when: when === "always" ? { kind: "always" } : "daily" in when ? { kind: "daily", localTime: when.daily, timezone: when.timeZone } : { kind: "interval", everyMinutes: when.everyMinutes },
     state: "unknown", why: "unreadable", atUtc: isoOrNull(seen?.at ?? null), lastGoodAtUtc: isoOrNull(seen?.lastGoodAt ?? null), missedSinceUtc: null,
-    program: program && { running: program.running, lastExit: program.lastExit === null ? null : badExit ? "bad" : "good" }, nextAtUtc: null, slots: [] };
+    program, nextAtUtc: null, slots: [] };
   const say = (state: OutsideRoutine["state"], why: OutsideRoutine["why"] = null, more: Partial<OutsideRoutine> = {}): OutsideRoutine => ({ ...answer, state, why, ...more });
 
   if (when === "always") {
     if (!program) return answer;
     if (program.running) return say("running");
-    return reading.goneSince !== null && now - reading.goneSince >= late ? say("missed", null, { missedSinceUtc: iso(reading.goneSince) }) : say("unknown", "just_gone");
+    return reading.goneSince !== null && now - reading.goneSince >= late ? say("missed", null, { missedSinceUtc: iso(reading.goneSince) }) : say("unknown", "gone");
   }
   /** What is seen of one that ran and is not running now. An exit that went wrong says so where nothing else speaks of the outcome. */
   const outcome = (run: Seen): "ran" | "failed" | "seen" => run.ok === null ? badExit ? "failed" : "seen" : run.ok ? "ran" : "failed";
@@ -50,7 +53,7 @@ export function judge(entry: Entry, reading: Reading, clock: { now: number; /** 
     if (now <= due + late) return say(outcome(seen), null, { nextAtUtc: due > now ? iso(due) : null });
     // A list that has just changed: a whole round has to pass before silence counts.
     if (now <= listedAt + when.everyMinutes * MINUTE + late) return say("unknown", "list_changed");
-    return say(badExit ? "failed" : "missed", null, { missedSinceUtc: iso(due) });
+    return say(crashed ? "failed" : "missed", null, { missedSinceUtc: iso(due) });
   }
 
   const dues = dailyInstants(when, now - OUTSIDE_DAYS * DAY, now), next = dailyInstants(when, now + 1, now + 2 * DAY)[0];
@@ -65,33 +68,40 @@ export function judge(entry: Entry, reading: Reading, clock: { now: number; /** 
     let calledBefore = false;
     for (const due of dues) {
       const day = dayOf(format, due), called = book.days.get(day), mine = called?.get(key);
-      if (mine) { put(due, mine.ok ? "ran" : "failed", mine.at); why = null; calledBefore ||= mine.ok; continue; }
+      if (mine) {
+        put(due, mine.how === "sent" ? "ran" : mine.how === "given_up" ? "failed" : "unknown", mine.at);
+        why = mine.how === "muted" ? "muted" : mine.how === "done" ? "not_said" : null; calledBefore = true; continue;
+      }
       if (now < due + late) { put(due, "waiting"); continue; }
       if (day === book.today ? !book.todayKnown : book.knownFrom === null || due < book.knownFrom) { if (day === book.today) { put(due, "unknown"); why = "unreadable"; } continue; }
       // Before the list was last written nobody can say that this time was already on it, unless it was called before.
       if (due < listedAt && !calledBefore) { why = "list_changed"; continue; }
-      if ([...called?.keys() ?? []].some(name => !keys.has(name) && kind(name) === kind(key))) { put(due, "unknown"); why = "list_behind"; continue; }
+      const other = ([name]: [string, unknown]) => !keys.has(name) && kind(name) === kind(key), before = book.days.get(new Date(Date.parse(day) - DAY).toISOString().slice(0, 10));
+      // Moved by hours, it is called later than this; then the day before tells.
+      if ([...called ?? []].some(other) || [...before ?? []].some(call => other(call) && call[1].at !== null && call[1].at >= listedAt)) { put(due, "unknown"); why = "list_behind"; continue; }
       put(due, "missed"); why = null;
     }
-    const good = [...book.days].flatMap(([, called]) => { const mine = called.get(key); return mine?.ok && mine.at !== null ? [mine.at] : []; });
+    const good = [...book.days].flatMap(([, called]) => { const mine = called.get(key); return mine?.how === "sent" && mine.at !== null ? [mine.at] : []; });
     answer.atUtc = answer.lastGoodAtUtc = good.length ? iso(Math.max(...good)) : null;
   } else {
     if (!seen) return program?.running ? say("running") : answer;
     // Only its last run is known: which of the times that was, and that none after it was kept.
     const covered = dues.filter(due => due <= seen.at).at(-1);
-    if (covered !== undefined) put(covered, outcome(seen), seen.at);
+    // Of a file that only moves nothing can be said while it runs.
+    if (covered !== undefined) put(covered, program?.running && seen.ok === null && covered === dues.at(-1) ? "running" : outcome(seen), seen.at);
     for (const due of dues.filter(due => due > seen.at)) {
       const last = due === dues.at(-1);
       if (last && program?.running) put(due, "running");
       else if (now < due + late) put(due, "waiting");
-      else if (last && badExit) { put(due, "failed"); why = null; }
+      else if (last && crashed) { put(due, "failed"); why = null; }
       else if (due < listedAt) { put(due, "unknown"); why = "list_changed"; }
       else { put(due, "missed"); why = null; }
     }
   }
   const over = slots.filter(slot => slot.state !== "waiting"), last = over.at(-1);
   const state = program?.running ? "running" : last && last.state !== "waiting" ? last.state : "unknown";
-  // The misses since the last time that was anything else.
-  const missed = over.slice(over.findLastIndex(slot => slot.state !== "missed") + 1);
-  return say(state, state === "unknown" ? why ?? "unreadable" : null, { slots, missedSinceUtc: state === "missed" ? missed[0]!.expectedAtUtc : null });
+  // Since the last time that was anything else nothing came of it.
+  const nothing = (slot: OutsideSlot) => slot.state === "missed" || crashed && slot === last && slot.atUtc === null;
+  const silent = over.slice(over.findLastIndex(slot => !nothing(slot)) + 1);
+  return say(state, state === "unknown" ? why ?? "nothing_yet" : null, { slots, missedSinceUtc: state === "missed" || state === "failed" ? silent[0]?.expectedAtUtc ?? null : null });
 }

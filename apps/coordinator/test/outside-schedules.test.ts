@@ -1,6 +1,7 @@
 // What runs on a timer of the computer, read from what it leaves behind (docs/architecture/outside-schedules.md): made-up files, a made-up clock, a made-up launchctl.
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, utimes, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -43,6 +44,8 @@ test("without a list there is nothing outside; one that makes no sense is said t
   assert.deepEqual(await at.read(), { list: "read", wrong: 0, notListed: [], items: [] });
   await rm(at.file); await mkdir(at.file);
   assert.equal((await at.read()).list, "unreadable");
+  await rm(at.file, { recursive: true }); await symlink(at.file, at.file);
+  assert.equal((await at.read()).list, "unreadable", "it is there, and leads nowhere");
   assert.equal(besideConfiguration("/etc/somewhere/integrations.json"), "/etc/somewhere/outside-schedules.json");
   assert.equal(besideConfiguration(undefined), null);
 });
@@ -55,6 +58,7 @@ test("a mistake stops only the entry it is in, is counted, and is logged once by
     { ...good, id: "nothing-says-when", read: { launchd: "com.example.job" } }, { ...good, id: "two-ways", read: { result: "/a", touched: "/b" } },
     { ...good, id: "always-by-file", when: "always", read: { touched: "/a" } }, { ...good, id: "no-bell", read: { bell: "hunter-two", key: "patrol:09" } },
     { ...good, id: "label", read: { result: "/a", launchd: "com.example/../hunter-two" } },
+    { ...good, id: "a-path-for-a-name", read: { result: "/a", "/Users/hunter-two": 1 } }, { ...good, id: "and-here", "/Users/hunter-two": 1 },
     { ...good, id: "twice" }, { ...good, id: "twice" },
   ];
   await at.list([good, ...wrong]);
@@ -147,13 +151,13 @@ test("one that is always there: running is all that can be said, and it is misse
   assert.deepEqual([item.state, item.atUtc, item.nextAtUtc, item.program, item.when], ["running", null, null, { running: true, lastExit: null }, { kind: "always" }]);
   assert.deepEqual(asked, ["com.example.door"]);
   at.tell(async () => printed("not running", "1"));
-  at.clock("2026-12-27T13:00:00"); assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "just_gone"]);
+  at.clock("2026-12-27T13:00:00"); assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "gone"]);
   at.clock("2026-12-27T13:04:00"); assert.equal((await at.one()).state, "unknown");
   at.clock("2026-12-27T13:05:00"); assert.deepEqual([(await at.one()).state, (await at.one()).missedSinceUtc], ["missed", utc("2026-12-27T13:00:00")]);
   at.tell(async () => printed("running")); assert.equal((await at.one()).state, "running");
   // Gone again, and nobody looked for two hours: it is not said to have been gone all that time.
   at.tell(async () => printed("not running")); assert.equal((await at.one()).state, "unknown");
-  at.clock("2026-12-27T15:05:00"); assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "just_gone"]);
+  at.clock("2026-12-27T15:05:00"); assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "gone"]);
   at.tell(async () => "something Apple has written another way"); assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "unreadable"]);
 });
 
@@ -260,4 +264,88 @@ test("many who look at once make one reading, and the next one waits for the tim
   const outside = new OutsideSchedules({ file: dir.file, now: () => now, launchctl: async () => { asked++; return printed("running"); } });
   await Promise.all(Array.from({ length: 5 }, () => outside.read(project))); await outside.read(other);
   assert.equal(asked, 1); now += 14_000; await outside.read(project); assert.equal(asked, 1); now += 2_000; await outside.read(project); assert.equal(asked, 2);
+});
+
+test("a pipe, or a timer that never answers, holds nobody up: what is not read in time is not known, and the rest is given", async t => {
+  const at = await place(t), pipe = join(at.dir, "pipe"), log = await at.put("x.log", "", Date.parse("2026-12-27T03:59:00Z"));
+  execFileSync("mkfifo", [pipe]);
+  const disk = (id: string, touched: string, launchd?: string) => ({ id, title: id, keeper: "统筹", project, when: { everyMinutes: 180 }, lateMinutes: 30, read: { touched, launchd } });
+  await at.list([disk("pipe", pipe), { ...disk("result", pipe), read: { result: pipe } }, ...["a", "b", "c", "d", "e"].map(id => disk(id, log, `com.example.${id}`)), disk("fine", log)]);
+  let asked = 0;
+  const outside = new OutsideSchedules({ file: at.file, now: () => Date.parse("2026-12-27T04:00:00Z"), launchctl: () => { asked++; return new Promise(() => undefined); }, keepMs: 0, mostMs: 200 });
+  for (let look = 0; look < 6; look++) {
+    const began = Date.now(), { list, items } = await outside.read(project);
+    assert.ok(Date.now() - began < 2000);
+    assert.deepEqual([list, items.map(item => [item.id, item.state, item.why])], ["read", [["pipe", "unknown", "unreadable"], ["result", "unknown", "unreadable"],
+      ...["a", "b", "c", "d", "e", "fine"].map(id => [id, "seen", null])]]);
+  }
+  assert.equal(asked, 5, "one that does not come back is not asked again");
+  assert.equal(await readFile(log, "utf8"), "", "files are still read");
+  await rm(at.file); execFileSync("mkfifo", [at.file]);
+  assert.equal((await outside.read(project)).list, "unreadable");
+});
+
+test("one the bell kept quiet about was not called, today or tomorrow; one it is only done with is not said to have been", async t => {
+  const at = await place(t), muted = JSON.stringify({ at: "2026-12-27T01:00:20Z", event: "muted", key: "wake:2026-12-27:patrol:09" }), before = wake("2026-12-26", "patrol:09", "09:00:20");
+  await at.list([patrol("09")], await bell(at, ["patrol:09"], [before, muted]));
+  const told = async () => { const item = await at.one(); return [item.state, item.why, states(item).map(slot => slot[1]), item.lastGoodAtUtc]; };
+  const quiet = ["unknown", "muted", ["ran", "unknown"], utc("2026-12-26T09:00:20")];
+  assert.deepEqual(await told(), quiet);
+  await bell(at, [], [before, muted], {}, "2026-12-28"); at.clock("2026-12-28T08:00:00"); assert.deepEqual(await told(), quiet);
+  at.clock("2026-12-27T12:00:00"); await bell(at, ["patrol:09"], [before]);
+  assert.deepEqual(await told(), ["unknown", "not_said", ["ran", "unknown"], utc("2026-12-26T09:00:20")]);
+  await bell(at, ["patrol:09"], [before, wake("2026-12-27", "patrol:09", "09:00:20"), muted]); assert.equal((await told())[0], "ran");
+  // Its log begins this morning and the next time is still to come.
+  await bell(at, [], [wake("2026-12-27", "patrol:00", "00:00:20")]); at.clock("2026-12-27T08:00:00"); assert.deepEqual(await told(), ["unknown", "nothing_yet", [], null]);
+});
+
+test("a time moved by hours: until it is called at its new time that looks like a miss; from then on the list is behind, also the next morning", async t => {
+  const at = await place(t), log = [wake("2026-12-25", "patrol:09", "09:00:20"), wake("2026-12-26", "patrol:16", "16:00:20")];
+  await at.list([patrol("09")], await bell(at, [], log));
+  at.clock("2026-12-27T11:00:00");
+  const next = await at.read();
+  assert.deepEqual([next.notListed, next.items[0]!.state, next.items[0]!.why, states(next.items[0]!).map(slot => slot[1])], [["patrol:16"], "unknown", "list_behind", ["ran", "unknown", "unknown"]]);
+  // It is called no more: two days later a miss is a miss again.
+  await bell(at, [], [...log, wake("2026-12-27", "other:16", "16:00:20")], {}, "2026-12-28"); at.clock("2026-12-28T11:00:00");
+  assert.deepEqual([(await at.one()).state, (await at.one()).missedSinceUtc], ["missed", utc("2026-12-28T09:00:00")]);
+  assert.deepEqual((await at.read(other)).notListed, []);
+  await at.list([{ ...patrol("09"), everywhere: true }], await bell(at, [], log)); at.clock("2026-12-27T11:00:00");
+  assert.deepEqual([(await at.read()).notListed, (await at.read(other)).items.length, (await at.read(other)).notListed], [["patrol:16"], 1, []]);
+});
+
+test("killed is a bad end; one that never ended has none", async t => {
+  const at = await place(t), path = await at.put("status.json", result("2026-12-27T05:30:07"));
+  await at.list([backup(path, { read: { result: path, launchd: "com.example.job" } })]);
+  const exit = async (line: string) => { at.tell(async () => printed("not running").replace("\tlast exit code = 0", line)); return (await at.one()).program?.lastExit; };
+  assert.deepEqual([await exit("\tlast terminating signal = Killed: 9"), await exit("\tlast exit code = (abandoned)"), await exit("\tlast exit code = 1"), await exit("\tlast exit code = 78: EX_CONFIG"),
+    await exit("\tlast exit code = 0"), await exit("\tlast exit code = (never exited)"), await exit("\tother = 1")], ["bad", "bad", "bad", "bad", "good", null, null]);
+});
+
+test("a bad end belongs to the run that left it, not to one that never was", async t => {
+  const at = await place(t), status = await at.put("status.json", result("2026-12-26T05:30:07", false, "2026-12-25T05:30:07")), day = (n: number) => utc(`2026-12-${n}T05:30:00`);
+  await at.list([backup(status, { read: { result: status, launchd: "com.example.job" } })]);
+  at.tell(async () => printed("not running", "1"));
+  assert.deepEqual([states(await at.one()), (await at.one()).missedSinceUtc], [[[day(26), "failed"], [day(27), "missed"]], day(27)]);
+  // Put right by hand, and silent for three days: it broke down before it wrote anything or did not run, and since when is said.
+  await at.put("status.json", result("2026-12-26T09:00:00")); at.clock("2026-12-29T12:00:00");
+  assert.deepEqual([(await at.one()).state, states(await at.one()).map(slot => slot[1]), (await at.one()).missedSinceUtc], ["failed", ["ran", "missed", "missed", "failed"], day(27)]);
+  // One whose file moves with every run: the bad end is of the run that was seen.
+  const log = await at.put("x.log", "", Date.parse("2026-12-26T21:30:20Z")); at.clock("2026-12-27T12:00:00");
+  await at.list([backup(log, { read: { touched: log, launchd: "com.example.job" } })]);
+  assert.deepEqual(states(await at.one()), [[day(27), "failed"]]);
+  at.clock("2026-12-28T12:00:00"); assert.deepEqual([(await at.one()).state, (await at.one()).missedSinceUtc], ["missed", day(28)]);
+  await at.list([{ id: "disk", title: "清磁盘", keeper: "统筹", project, when: { everyMinutes: 180 }, lateMinutes: 30, read: { touched: log, launchd: "com.example.job" } }]);
+  assert.equal((await at.one()).state, "missed");
+  // Yesterday it ended badly; today's run is still going, and what will come of it nobody knows.
+  await utimes(log, new Date(), new Date(Date.parse("2026-12-27T21:35:00Z"))); await at.list([backup(log, { read: { touched: log, launchd: "com.example.job" } })]);
+  at.tell(async () => printed("running", "1")); at.clock("2026-12-28T05:40:00");
+  assert.deepEqual([(await at.one()).state, states(await at.one())], ["running", [[day(28), "running"]]]);
+});
+
+test("two that are read from the same program: each has its own time until it is missed", async t => {
+  const at = await place(t), door = (id: string, lateMinutes: number) => ({ id, title: id, keeper: "值守", project, when: "always", lateMinutes, read: { launchd: "com.example.door" } });
+  await at.list([door("strict", 5), door("easy", 60)]);
+  at.tell(async () => printed("not running"));
+  for (let minute = 0; minute <= 6; minute += 2) { at.clock(`2026-12-27T13:0${minute}:00`); await at.read(); }
+  assert.deepEqual((await at.read()).items.map(item => [item.id, item.state]), [["strict", "missed"], ["easy", "unknown"]]);
 });
