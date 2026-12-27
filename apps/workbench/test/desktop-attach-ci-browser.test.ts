@@ -23,7 +23,9 @@ const paste = (page: any, text: string, name = "image.png") => page.evaluate(([b
   const data = new DataTransfer();
   data.items.add(new File([new Uint8Array(bytes)], name, { type: "image/png" }));
   if (text) data.setData("text/plain", text);
-  document.querySelector("textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+  document.querySelector("textarea")!.dispatchEvent(event);
+  return event.defaultPrevented;
 }, [png, text, name]);
 /** A drag of one file over, or let go on, the first element the selector finds. Says whether the page took it. */
 const drag = (page: any, type: "dragover" | "drop" | "dragleave", selector: string, name = "记录.log") => page.evaluate(([type, selector, name]: string[]) => {
@@ -38,6 +40,16 @@ const chatRegion = '[role=region][aria-label="对话"]';
 test("the desktop pages: pictures and files go with words to a seat", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
+
+  await t.test("a file copied as a file hangs on the box and its name is not pasted; words that came with a picture are pasted", async t => {
+    const { page } = await open(t, dist, scene());
+    // Left to the box: nothing hangs, and the words go in as any paste.
+    assert.equal(await paste(page, "从表里复制的字"), false);
+    assert.equal(await tray(page).count(), 0);
+    assert.equal(await paste(page, "登录页.png", "登录页.png"), true);
+    await tray(page).getByRole("img", { name: "登录页.png" }).waitFor({ timeout: 5_000 });
+    assert.equal(await composer(page).inputValue(), "");
+  });
 
   await t.test("chosen and pasted, they hang on the box, and the words name them in that order", async t => {
     const { page, sent } = await open(t, dist, scene());

@@ -161,9 +161,9 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
         {carried && <PointedChip pointed={carried} remove={() => { attach!.point(null); box.current?.focus(); }} />}
         <textarea ref={box} data-composer="" aria-label={`给${name}发消息`} rows={1} value={text} placeholder={onBox.length ? "说一句要它做什么" : placeholder ?? `给${name}发消息`} onChange={event => { typed.current = event.target.value; setText(event.target.value); }} onKeyDown={onKeyDown} onPointerDown={attach?.leave}
           onPaste={event => {
-            // Words and a picture of them often come together: then it is the words that were meant.
+            // Words and a picture of them often come together, and files come with their names: see `pasteAttaches`.
             const files = event.clipboardData.files;
-            if (!seatId || !pasteAttaches(event.clipboardData.getData("text/plain"), files.length)) return;
+            if (!seatId || !pasteAttaches(event.clipboardData.getData("text/plain"), [...files].map(file => file.name))) return;
             event.preventDefault();
             offer(files, true);
           }}

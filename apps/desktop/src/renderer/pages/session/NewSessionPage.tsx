@@ -128,7 +128,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
         <textarea ref={box} aria-label="第一句话" rows={3} value={text} readOnly={sending} placeholder="要做什么" onChange={event => setText(event.target.value)} onKeyDown={onKeyDown}
           onPaste={event => {
             const files = event.clipboardData.files;
-            if (!pasteAttaches(event.clipboardData.getData("text/plain"), files.length)) return;
+            if (!pasteAttaches(event.clipboardData.getData("text/plain"), [...files].map(file => file.name))) return;
             event.preventDefault();
             void refusals.offer([...files].map(file => ({ file, folder: false })), notYet, true);
           }}

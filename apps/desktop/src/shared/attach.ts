@@ -44,8 +44,14 @@ export function refused(offered: readonly Offered[], box: BoxNow): (string | nul
   });
 }
 
-/** Copied out of a sheet or a web page, the clipboard often holds words and a picture of them: the words are what was meant. */
-export const pasteAttaches = (text: string, files: number): boolean => files > 0 && text === "";
+/**
+ * Copied out of a sheet or a web page, the clipboard often holds words and a picture of them: the words are what was meant. Copied as files
+ * in a file manager, it holds the files and their names as words: the files were meant.
+ */
+export function pasteAttaches(text: string, names: readonly string[]): boolean {
+  const known = new Set(names.map(name => name.normalize("NFC")));
+  return known.size > 0 && text.split(/[\r\n]+/).every(line => !line || known.has(line.normalize("NFC")));
+}
 
 const ending: Record<ImageType, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" };
 const two = (value: number): string => String(value).padStart(2, "0");

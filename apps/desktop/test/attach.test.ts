@@ -36,9 +36,15 @@ test("what does not go on the box says why in a few words, and the rest goes on"
 });
 
 test("a paste with words in it is the words; a pasted screenshot is named by the minute", () => {
-  assert.equal(pasteAttaches("", 1), true);
-  assert.equal(pasteAttaches("表里的一格", 1), false);
-  assert.equal(pasteAttaches("", 0), false);
+  assert.equal(pasteAttaches("", ["image.png"]), true);
+  assert.equal(pasteAttaches("表里的一格", ["image.png"]), false);
+  assert.equal(pasteAttaches("", []), false);
+  assert.equal(pasteAttaches("表里的一格", []), false);
+  // Files copied as files bring their names as words: the files were meant. Names may come composed or decomposed, one to a line.
+  assert.equal(pasteAttaches("订单.csv", ["订单.csv"]), true);
+  assert.equal(pasteAttaches("订单.csv\r登录.png\n", ["订单.csv", "登录.png"]), true);
+  assert.equal(pasteAttaches("e\u0301.txt", ["\u00e9.txt"]), true);
+  assert.equal(pasteAttaches("订单.csv 是这份", ["订单.csv"]), false);
   const when = new Date(2026, 0, 1, 14, 2);
   assert.equal(pastedName("image.png", "image/png", when, []), "截图 14-02.png");
   assert.equal(pastedName("", "image/jpeg", when, []), "截图 14-02.jpg");
