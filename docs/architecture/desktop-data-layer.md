@@ -58,7 +58,7 @@ const team = useResource("team");             // 团队里的智能体
 
 `taskTold` 是服务给谁发过这件任务的通知（`GET …/work-management/notices?taskId=`，最近 10 条）：只留已经进了对话的，随通知包走的再读那一包，看是进了谁的会话。团队页的“看它怎么处理”通到统筹的对话，停住以后统筹收到过这件的通知（停下和关闸前后脚记，早 5 秒以内的也算），或者自己在任务上写过话，才摆这个钮（`shared/told.ts`）。通知到了没有事件说，打开时、窗口回到眼前、断线连上以后重读，开着每 5 分钟再读一次。
 
-`recovery` 里的 `halted` 是有没有人叫停过那一轮：闸上不写，读停住的那个 Run（`interruptRequested`、`stopRequestedAt`）或那句话（`processing.interruptOperationId`）时一起取。叫停过不等于停成了：团队页只在有人叫停过、那一轮又确实是 `failed` 或 `interrupted`、没有别的失败类别时，才写“这一轮被停掉了”；结果不明的、其实做完了的、从没跑起来的，和引擎自己断了的（也记成 `interrupted`），只写“停住了”。旧存本里没有这一格的，关着闸就当没读全，会再读。
+`recovery` 里的 `halted` 是有没有人叫停过那一轮：闸上不写，读停住的那个 Run（`interruptRequested`、`stopRequestedAt`）或那句话（`processing.interruptOperationId`）时一起取。叫停过不等于停成了：团队页只在有人叫停过、那一轮又确实是 `failed` 或 `interrupted`、没有别的失败类别时，才写“这一轮被停掉了”；结果不明的、其实做完了的，和引擎自己断了的（也记成 `interrupted`），只写“停住了”；有别的失败类别的，写那一类的话，没有话的也只写“停住了”。旧存本里没有这一格的，关着闸就当没读全，会再读。
 
 **协作**（`shared/steps.ts`，`pages/team/WorkPage.tsx`）说没完的活停在哪一步、等谁、等了多久。步子由 `standsAt` 从任务列表那一行算：任务页的 `stepsOf` 要一件任务的全文，几百件读不起；同一件任务两边必须是同一步，`steps.test.ts` 对着算。验收过了等关掉的，任务页要是没有要合的 PR，就没有哪一步是“现在”，这里算在“上线”。
 

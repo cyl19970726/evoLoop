@@ -42,7 +42,7 @@ export const followWords = (seen: NonNullable<ReturnType<typeof seenTo>>, by: st
 
 const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
 /**
- * Of what was sent back, what is said before that: somebody's answer or check, what holds it, a person who was given it by hand; and that nobody can tell
+ * Of what was sent back and nobody is at, what is said before that: somebody's answer or check, what holds it, a person who was given it by hand; and that nobody can tell
  * whether it is being made just now, for then it is not left lying.
  */
 const besides = ({ waits, person, stop }: Item): boolean => waits === "unsure" || !stop && (["held", "answer", "check"].includes(waits) || !!person && (waits === "take" || waits === "turn"));
@@ -60,7 +60,7 @@ export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, title
     return task.over === "cancelled" ? `${name}取消了` : task.over === "done" ? `${name}关了，没办成` : `等${name}`;
   }
   // Till it is handed over anew, whoever has it by now, or nobody. What else it waits for is said first, as on the goal map.
-  if (item.back && !besides(item)) return sentBack;
+  if (item.back && (item.going || !besides(item))) return sentBack;
   if (item.going && waits !== "try") return waits === "take" ? "正在看" : "正在做";
   switch (waits) {
     case "assign": return item.step === "写清" ? "还没派人" : "等派人";
