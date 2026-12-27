@@ -5,7 +5,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { MEASURES, numbers, type NumbersDeps } from "./service.js";
 
-export interface NumbersRouteDeps extends Pick<NumbersDeps, "store" | "now" | "whoStopped"> { mayAsk(principal: Principal, projectId: string): Promise<boolean> }
+export interface NumbersRouteDeps extends Pick<NumbersDeps, "store" | "now" | "whoStopped" | "ownPeople"> { mayAsk(principal: Principal, projectId: string): Promise<boolean> }
 const when = z.iso.datetime({ offset: true, message: "写成带时区的时间，例如 2026-12-26T20:00:00+08:00" });
 const query = z.strictObject({ installed: when, checked: when, code: z.string().trim().min(1).max(100).optional() });
 
@@ -19,7 +19,7 @@ export function registerNumbersRoute(app: FastifyInstance, service: Pick<Workflo
     if (!principal || !isProjectMember(principal, projectId) || !await deps.mayAsk(principal, projectId)) { reply.callNotFound(); return reply; }
     await service.getProject(principal, projectId);
     const measure = z.enum(MEASURES, { message: `能数的是：${MEASURES.join("、")}` }).parse(request.params["*"]);
-    return numbers({ store: deps.store, now: deps.now, whoStopped: deps.whoStopped,
+    return numbers({ store: deps.store, now: deps.now, whoStopped: deps.whoStopped, ownPeople: deps.ownPeople,
       // The door of every read of a Task: a lighter one than `getTask`, which also looks at the repository.
       mayOpenTask: (who, project, taskId) => service.getTaskOrigin(who, project, taskId).then(() => true, error => { if (error instanceof DomainError) return false; throw error; }),
       mayOpenSession: async (who, project, sessionId) => mayAccessSession(who, project, sessionId) && !(await ownSessionsOfOthers(project, [sessionId], who.actorId)).length,
