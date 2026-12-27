@@ -96,6 +96,33 @@ export function freeSpot(index, page, w, h) {
 /** @param {{ x: number, y: number, w: number, h: number }} a @param {{ x: number, y: number, w: number, h: number }} b */
 export const overlap = (a, b, gap = 0) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 
+/** @typedef {{ x: number, y: number, w: number, h: number }} Box */
+/** What lay in a ring that was drawn to say something about it: where it stood then, and what it was. @typedef {{ el?: string, tag?: string, quote?: string, nth?: number, file?: string, note?: string, x: number, y: number }} Ringed */
+/**
+ * Where a ring is now. It goes along with the first thing in it that is still there; one that stands at the same place and says something else is asked last.
+ * Null when none is there any more. @param {Box} ring @param {Ringed[] | undefined} things @param {(thing: Ringed, sure: boolean) => { x: number, y: number } | null | undefined} now @returns {Box | null}
+ */
+export function ringNow(ring, things, now) {
+  if (!things?.length) return ring;
+  for (const sure of [true, false]) for (const thing of things) { const at = now(thing, sure); if (at) return { ...ring, x: ring.x + at.x - thing.x, y: ring.y + at.y - thing.y }; }
+  return null;
+}
+/**
+ * What was pointed at, on the board as it is now. Ids are places: where something was put in above, another thing has that id. So what it says is asked first,
+ * which of them where several say the same, and only when nobody says it, whether something of its kind stands in its place. It is also run inside a page by itself: it uses nothing from here.
+ * @param {Document} doc @param {{ el?: string, tag?: string, quote?: string, nth?: number }} thing @param {boolean} [sure] only what says the same @returns {HTMLElement | null}
+ */
+export function foundIn(doc, { el, tag, quote, nth }, sure = false) {
+  const said = (/** @type {Element} */ one) => (/** @type {HTMLElement} */ (one).innerText ?? one.textContent ?? "").replace(/\s+/g, " ").trim() || one.getAttribute("aria-label") || one.getAttribute("alt") || "", same = (/** @type {Element} */ one) => !!quote && said(one).slice(0, 400) === quote;
+  const there = /** @type {HTMLElement | null} */ (el ? doc.querySelector(`[data-cv="${CSS.escape(el)}"]`) : null);
+  if (quote && nth !== undefined) { const one = [...doc.querySelectorAll(`${tag ?? "*"}[data-cv]`)].filter(same)[nth]; if (one) return /** @type {HTMLElement} */ (one); }
+  if (there && (quote ? same(there) : !tag || there.localName === tag)) return there;
+  if (quote) for (const one of doc.querySelectorAll(`${tag ?? "*"}[data-cv]`)) if (same(one)) return /** @type {HTMLElement} */ (one);
+  return !sure && there && there.localName === tag ? there : null;
+}
+/** Where a board or a note stands, for one thing of a ring. @param {any} index @param {Ringed} thing */
+export function stands(index, thing) { const one = thing.file ? index.boards[thing.file] : thing.note ? index.notes[thing.note] : null; return one ? { x: one.x ?? 0, y: one.y ?? 0 } : null; }
+
 /** In rows as they stand, evenly apart. @param {Array<{ id: string, x: number, y: number, w: number, h: number }>} items */
 export function tidy(items) {
   const rows = /** @type {Array<typeof items>} */ ([]);
@@ -159,6 +186,13 @@ export function joinEntry(base, mine, theirs) {
 /** A stable text of the index: the same content is the same bytes. @param {Index} index */
 export const writeIndex = index => `${JSON.stringify(index, null, 2)}\n`;
 
+const cell = "border: 1px solid #d6d9df; padding: 0.6em 0.8em; height: 1.5em; text-align: left", row = (/** @type {string} */ tag, /** @type {string[]} */ words) => `<tr>${words.map(word => `<${tag} style="${cell}${tag === "th" ? "; font-weight: 600; background: #f3f4f6" : ""}">${word}</${tag}>`).join("")}</tr>`;
+/** The table that the page lays out for one to fill in. */
+export const blankTable = `<table style="border-collapse: collapse; width: 100%; font-size: 15px; background: #ffffff; color: #1a1d24">\n<tbody>\n${row("th", ["一列", "二列", "三列"])}\n${row("td", ["", "", ""])}\n${row("td", ["", "", ""])}\n</tbody>\n</table>`;
+/** The script of a board that works nothing out. */
+export const IDLE = `class Component extends DCLogic {
+renderVals() { return {}; }
+}`;
 /** A new board's file. @param {string} title @param {number} w @param {number} h @param {string} [inside] */
 export const blankBoard = (title, w, h, inside = "") => `<!doctype html>
 <html lang="zh-CN">
@@ -177,9 +211,7 @@ body{margin:0}
 <div style="width: ${w}px; height: ${h}px; box-sizing: border-box; position: relative; background: #ffffff; color: #1a1d24; font-family: 'PingFang SC', system-ui, sans-serif">${inside}</div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":${w},"height":${h}}}'>
-class Component extends DCLogic {
-renderVals() { return {}; }
-}
+${IDLE}
 </script>
 </body>
 </html>

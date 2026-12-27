@@ -522,6 +522,10 @@ export function dayStartsAt(timeZone: string, now: number): string | null {
 export interface DutyChange { at: string; kind: "added" | "changed" | "joined" | "closed"; duty: string; text: string; roleId: string }
 export const changeWindowMs = 7 * day;
 
+/** The duties whose revisions and bindings 这周分工改了什么 reads: not one turned down, nor one put off before it ever started. A duty whose new
+ * text was put off is still at work under the old one, and what changed in it is read like any other. */
+export const historyDuties = (roles: readonly RoleRecord[]) => roles.filter(role => role.state !== "rejected" && (role.state !== "deferred" || takesWork(role)));
+
 /**
  * The changes to the duties and who carries them in the last seven days, newest first: a duty added (its first trial), a duty revised (its reason, as
  * written), an agent bound to a duty, a duty closed. `nameOfSession` names a bound agent; null when it is not in the directory read.

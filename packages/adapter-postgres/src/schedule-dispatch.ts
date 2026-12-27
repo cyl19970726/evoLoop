@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { DomainError } from "@evoloop/contracts/ports";
+import { standingRevisionSql } from "./roles.js";
 import type { DirectDispatchList, ScheduleDispatchLog, ScheduleDispatchLogPage, ScheduleDispatchPolicy, ScheduleDispatchTransaction } from "@evoloop/contracts/schedule-dispatch";
 
 const iso = (value: unknown): string => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
@@ -40,11 +41,13 @@ export class PgScheduleDispatch implements ScheduleDispatchTransaction {
     const current = await this.client.query(`SELECT d.current_revision_id, (r.task_template->>'owner') AS owner FROM schedule_definition d
       JOIN schedule_revision r ON r.project_id=d.project_id AND r.schedule_id=d.schedule_id AND r.revision_id=d.current_revision_id WHERE d.project_id=$1 AND d.schedule_id=$2`, [this.projectId, value.scheduleId]);
     if (!current.rows[0]) throw new DomainError("NOT_FOUND", "schedule was not found");
-    const role = await this.client.query("SELECT current_revision_id FROM role_definition WHERE project_id=$1 AND role_id=$2::uuid", [this.projectId, current.rows[0].owner]);
+    // Approved for what the Role goes by: not a revision that still waits to be accepted (schedule_direct_intent reads it the same way).
+    const role = await this.client.query(`SELECT COALESCE(standing.revision_id,role.current_revision_id) AS revision_id FROM role_definition role
+      LEFT ${standingRevisionSql("role", "standing")} WHERE role.project_id=$1 AND role.role_id=$2::uuid`, [this.projectId, current.rows[0].owner]);
     if (expectedVersion === 0) {
       await this.client.query(`INSERT INTO schedule_dispatch_policy(project_id,schedule_id,version,mode,state,wait_limit_minutes,daily_run_budget,set_revision_id,role_revision_id,actor_id,reason,updated_at)
         VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [this.projectId, value.scheduleId, value.mode, value.state, value.waitLimitMinutes, value.dailyRunBudget,
-        current.rows[0].current_revision_id, role.rows[0]?.current_revision_id ?? null, value.actorId, value.reason, value.updatedAt]);
+        current.rows[0].current_revision_id, role.rows[0]?.revision_id ?? null, value.actorId, value.reason, value.updatedAt]);
     } else {
       // Approving direct dispatch (re)records the template and Role revision it is approved for, and clears the breaker and the skip count.
       const r = await this.client.query(`UPDATE schedule_dispatch_policy SET version=version+1,mode=$4,state=$5,wait_limit_minutes=$6,daily_run_budget=$7,actor_id=$8,reason=$9,updated_at=$10,
@@ -52,7 +55,7 @@ export class PgScheduleDispatch implements ScheduleDispatchTransaction {
         consecutive_failures=CASE WHEN $11 THEN 0 ELSE consecutive_failures END, consecutive_skips=CASE WHEN $11 THEN 0 ELSE consecutive_skips END,
         revert_reason=CASE WHEN $11 THEN NULL ELSE revert_reason END
         WHERE project_id=$1 AND schedule_id=$2 AND version=$3`, [this.projectId, value.scheduleId, expectedVersion, value.mode, value.state, value.waitLimitMinutes,
-        value.dailyRunBudget, value.actorId, value.reason, value.updatedAt, approve, current.rows[0].current_revision_id, role.rows[0]?.current_revision_id ?? null]);
+        value.dailyRunBudget, value.actorId, value.reason, value.updatedAt, approve, current.rows[0].current_revision_id, role.rows[0]?.revision_id ?? null]);
       if (r.rowCount !== 1) throw new DomainError("VERSION_CONFLICT", "The dispatch policy changed");
     }
     return (await this.getDispatchPolicy(value.scheduleId))!;

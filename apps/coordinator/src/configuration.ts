@@ -202,8 +202,14 @@ const integrationSchema = z.strictObject({
   improvementTasks: z.array(z.strictObject({ projectId: z.uuid(),
     /** Whose name the service writes in when one stands still past its day, and asks the user in. Not the Leader's. Absent: it does neither. */
     senderActorId: z.string().trim().min(1).max(100).optional(),
-    /** How long each one who was told has before the next one is. No shorter than a round of the check (main.ts, `improvementPump`). */
+    /** How long each one who was told has before the next one is. No shorter than a round of the check (parts/notices.ts, `improvementPump`). */
     remindEveryMinutes: z.number().int().min(5).max(43_200).default(1440) })).max(200)
+    .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
+  /**
+   * The projects that `evoloop numbers` answers for, and who besides the owner and the Leader may ask (docs/architecture/contracts.md, 改前改后的数). Not listed: as if
+   * there were no such command. An identity that several groups share is not let in by its name here.
+   */
+  numbers: z.array(z.strictObject({ projectId: z.uuid(), readerActorIds: z.array(z.string().trim().min(1).max(100)).max(20).default([]) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),
@@ -390,6 +396,22 @@ export function improvementSenderProblems(loaded: Pick<Awaited<ReturnType<typeof
   const wrong = orWithout(() => loaded.improvementTasks, []).flatMap(({ projectId, senderActorId }, at) => senderActorId && !mayWrite(people, projectId, senderActorId) ? [at] : []);
   return wrong.length ? [{ section: "improvementTasks", state: "partly", detail: wrong.map(at => `${at}.senderActorId: not in the identity file for this project with task and session`).join("; ") }] : [];
 }
+/**
+ * Somebody named for 按词找 whom nobody can be, who may not open a Session, or who may speak for several groups, as a Session whose signer cannot be told may be
+ * anybody's: to whoever comes as that name nothing is there, and the answer does not say why. `signers`: who signs in the Session of each group (`GroupSigners`).
+ */
+export function findReaderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "groupHarness">, people: readonly Principal[], signers: (projectId: string) => ReadonlyArray<string | null>): SectionProblem[] {
+  const wrong: string[] = [];
+  for (const [at, { projectId, enabled, findReaderActorIds }] of (loaded.groupHarness ?? []).entries()) {
+    const signs = enabled ? signers(projectId) : [], untold = signs.filter(actorId => actorId === null).length;
+    for (const [n, actorId] of findReaderActorIds.entries()) {
+      const own = signs.filter(one => one === actorId).length;
+      if (!people.some(person => person.actorId === actorId && hasPermission(person, projectId, "session"))) wrong.push(`${at}.findReaderActorIds.${n}: not in the identity file for this project with session`);
+      else if (own + untold > 1) wrong.push(`${at}.findReaderActorIds.${n}: shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs`);
+    }
+  }
+  return wrong.length ? [{ section: "groupHarness", state: "partly", detail: wrong.join("; ") }] : [];
+}
 /** What the gate before an 改进任务 asks; null: the project has not turned it on. */
 export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">, projectId: string, people: readonly Principal[]): ImprovementSettings | null {
   const entry = loaded.improvementTasks.find(item => item.projectId === projectId);
@@ -544,7 +566,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
     team: { runtime: configuration.runtime && { ...configuration.runtime }, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
     automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
-    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks,
+    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks, numbers: configuration.numbers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
     scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, teamGrants: configuration.teamGrants, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,

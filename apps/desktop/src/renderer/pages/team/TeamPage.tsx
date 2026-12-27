@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
+import { stopWords } from "../../../shared/waiting";
 import { axisOf, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf } from "../../../shared/day";
 import { useLink, useResource, useZone } from "../../data/hooks";
@@ -17,6 +18,7 @@ import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
 import { Face } from "./Face";
 import { Person } from "./Person";
+import { Handing } from "./Handing";
 import { RunsOn } from "./RunsOn";
 import { StopWords } from "./StopWords";
 import { Tabs, type Side } from "./Tabs";
@@ -33,7 +35,7 @@ interface Row { member: TeamMember; turns: DayTurn[]; stop: Stop | null; asked: 
 /** What it is at now, in the colour of how that goes. Pressed, it opens what is meant. */
 function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAgent, onOpenTask, onToday }: { row: Row; waiting: ReadonlySet<string>; own: ReadonlySet<string>; offline: boolean; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void; onToday: () => void }) {
   const { asks, stuck, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline;
-  const words = stop ? `停住了${stop.cause ? `：${stop.cause}` : ""}` : asks ? asked ? `等你定：${waitingTitle(asked)}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
+  const words = stop ? stopWords(stop.cause) : asks ? asked ? `等你定：${waitingTitle(asked)}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
   const task = !stop && !asks && !stuck && works ? at?.taskId : null;
   if (!words) return <span />;
   return (
@@ -132,7 +134,7 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
             <div className="flex flex-col gap-3.5 px-7 py-4">
               {standing(stops)}
               {all}
-              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <RunsOn now={now} zone={zone} />}
+              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <><Handing clock={clock} onWork={() => onSide("work")} /><RunsOn now={now} zone={zone} /></>}
             </div>
           </div>
         )}

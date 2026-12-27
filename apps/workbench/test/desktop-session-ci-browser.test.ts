@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass, gate } from "./desktop-pages-harness";
 import { rowsAt } from "./helpers/text-rows";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
@@ -195,14 +195,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   await t.test("a session held by a stop is let go from its page, only where that would do something", async t => {
     const held = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: own });
     await enter(held.page, "核对口径");
-    await held.page.getByRole("button", { name: "让它接着做" }).first().waitFor({ timeout: 5_000 });
+    await held.page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
     await stood(held.page);
-    await held.page.getByRole("button", { name: "让它接着做" }).first().click();
+    await held.page.getByRole("button", { name: "接着做", exact: true }).click();
     await held.page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "command.run" && JSON.stringify(input).includes("runtime.session.recovery.resume")), undefined, { timeout: 5_000 });
     const stuck = await open(t, dist, { chat: failedChat(), recovery: stopped(false), resources: own });
     await enter(stuck.page, "核对口径");
-    await stuck.page.getByRole("status").filter({ hasText: "现在发的话先排着" }).waitFor({ timeout: 5_000 });
-    assert.equal(await stuck.page.getByRole("button", { name: "让它接着做" }).count(), 0);
+    await stuck.page.getByRole("region", { name: "这一轮停了" }).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+    assert.equal(await stuck.page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
   });
 
   await t.test("one still being made, or never made, says so and has no box", async t => {
@@ -314,14 +314,86 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       const inner = (await form.locator('[class~="@container"]').boundingBox())!;
       assert.ok(send.x + send.width <= inner.x + inner.width && pair.x >= inner.x, `at ${wanted} a button is out of the box`);
       assert.equal(await page.getByRole("button", { name: "停下" }).count(), 1);
-      for (const name of ["插进这一轮", "这轮完了再说"]) {
-        const shown = await way(page, name).locator("span").evaluate((element: HTMLElement) => element.getBoundingClientRect().width > 20);
-        assert.equal(shown, wanted >= 470, `at ${wanted} the name ${name} is ${shown ? "out" : "hidden"}`);
+      const halt = (await page.getByRole("button", { name: "停下" }).boundingBox())!;
+      assert.ok(Math.abs(send.y + send.height / 2 - (halt.y + halt.height / 2)) < 4, `at ${wanted} stop and send are not on one line`);
+      for (const [name, short, key] of [["插进这一轮", "插进去", "⏎"], ["这轮完了再说", "排着", "⌘⏎"]] as const) {
+        const radio = way(page, name);
+        // With room, the whole name and its key; without, a word of its own and nothing else. Pointed at, both are said either way.
+        assert.equal((await radio.innerText()).replace(/\s+/g, ""), wanted >= 470 ? `${name}${key}` : short, `at ${wanted}`);
+        assert.equal(await radio.locator("svg").isVisible(), wanted >= 470, `at ${wanted} the sign of ${name}`);
+        assert.equal(await radio.getAttribute("title"), `${name} ${key}`);
+        assert.equal((await radio.boundingBox())!.height, 28, `at ${wanted} ${name} folded`);
       }
       const who = page.getByRole("group", { name: "谁在答" });
       assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
       for (const part of await who.locator(":scope > *").all()) assert.ok((await part.boundingBox())!.width > 0, `at ${wanted} one of the three is not shown`);
     }
+  });
+
+  await t.test("in the windows it was tried in, beside an open right side, each way is a word one can read", async t => {
+    for (const [window, height, enlarged] of [[1440, 900, true], [900, 700, false], [760, 480, false]] as const) {
+      const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
+      await enter(page, "核对口径");
+      // The right side of a session of one's own is open until it is closed.
+      await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
+      if (enlarged) await page.getByRole("button", { name: "放大右半边" }).click();
+      await page.setViewportSize({ width: window, height });
+      await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
+      await stood(page);
+      const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
+      assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${window} something is wider than the box`);
+      for (const [name, short] of [["插进这一轮", "插进去"], ["这轮完了再说", "排着"]] as const) assert.equal((await way(page, name).innerText()).trim(), short, `at ${window}`);
+      const send = (await page.getByRole("button", { name: "发送" }).boundingBox())!, halt = (await page.getByRole("button", { name: "停下" }).boundingBox())!;
+      assert.ok(Math.abs(send.y + send.height / 2 - (halt.y + halt.height / 2)) < 4, `at ${window} stop and send are not on one line`);
+      assert.ok(send.x >= 0 && send.x + send.width <= window, `at ${window} send is out of the window`);
+    }
+  });
+
+  // Their own stop: it is said on one card, with one button.
+  const waiting = (n: number) => ({ operationId: uuid(800 + n), messageId: uuid(820 + n), content: `排着的第 ${n} 句`, state: "waiting", queued: true, createdAt: at(3) });
+  const ended = (more: Record<string, unknown> = {}) => chatOf([words("q", "看一下")], [turn({ state: "interrupted" })], more);
+  const held = read({ gate: { ...gate("blocked"), causeState: "interrupted" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true }, onWords: true });
+  /** How many places on the page tell the reader to say something or to carry on. */
+  const times = async (page: any) => ((await page.locator("body").innerText()).match(/说一句|接着做/g) ?? []).length;
+  const card = (page: any) => page.getByRole("region", { name: "这一轮停了" });
+  const goOn = (page: any) => page.getByRole("button", { name: "接着做", exact: true });
+  /** The card of their own stop as it stands: its title and its one button, no mark turning, and nothing said a second time above the box. */
+  const asItStands = async (page: any, when: string) => {
+    assert.equal(await card(page).getByRole("heading", { name: "停下了" }).count(), 1, when);
+    assert.equal(await card(page).getByRole("button", { name: "接着做", exact: true }).count(), 1, when);
+    assert.equal(await goOn(page).count(), 1, when);
+    assert.equal(await page.getByRole("img", { name: "正在读" }).count(), 0, when);
+    assert.equal(await page.locator("form").getByText("停住了").count(), 0, when);
+    assert.equal(await times(page), 1, when);
+  };
+  /** The Turn was stopped from this computer, which is remembered before any reading says why the Session is held. */
+  const byMe = { [`stopped:${sessionId}`]: "t1" };
+
+  await t.test("after their own stop one card has the one button, and it stays as it is while why it is held is read", async t => {
+    const { page } = await open(t, dist, { chat: ended(), drafts: byMe, resources: own });
+    await enter(page, "核对口径");
+    await goOn(page).waitFor({ timeout: 5_000 });
+    await asItStands(page, "before anything holds");
+
+    // The stop is heard of before why the Session is held is read: nothing moves until it is.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(ended({ session: "blocked", outgoing: [waiting(1), waiting(2), waiting(3)] })) });
+    await page.getByText("排着的第 3 句").waitFor({ timeout: 5_000 });
+    await asItStands(page, "held, and why not read yet");
+    await push(page, `resource:recovery:${sessionId}`, held);
+    await page.waitForTimeout(200);
+    await asItStands(page, "why is read");
+    // No line says that what waits goes first: the button does, when pointed at.
+    assert.equal(await goOn(page).getAttribute("title"), "先送排着的 3 句，再说“接着刚才停下的地方做完。”");
+  });
+
+  await t.test("on a page with no box the card goes on having it", async t => {
+    const { page } = await open(t, dist, { chat: ended({ session: "blocked" }), resources: { ...own, [`resource:recovery:${sessionId}`]: held } });
+    await enter(page, "核对口径");
+    await goOn(page).waitFor({ timeout: 5_000 });
+    // No longer allowed to speak: the box goes.
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: false }));
+    await page.getByRole("textbox", { name: "给它发消息" }).waitFor({ state: "detached", timeout: 5_000 });
+    await asItStands(page, "without the box");
   });
 
   await t.test("the first words stay until the conversation shows them, and it never asks for first words", async t => {
@@ -400,12 +472,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal((await sent("own.branches")).at(-1).q, "fix");
     // What is picked is who does the work: the models stand under their engine, and the box says whose the chosen one is.
     const model = page.getByRole("button", { name: "模型：示例模型" });
-    assert.match(await model.innerText(), /Claude Code\s*示例模型/);
+    // How hard it thinks is said here too, though nothing can be picked: a new session begins with it never set.
+    assert.match(await model.innerText(), /Claude Code\s*示例模型\s*默认/);
     await model.click();
     assert.deepEqual(await page.getByRole("group").evaluateAll((groups: HTMLElement[]) => groups.map(group => group.innerText.replace(/\s+/g, " ").trim()).filter(text => text.startsWith("Codex") || text.startsWith("Claude"))),
       ["Codex 另一个模型", "Claude Code 示例模型"]);
     await page.getByRole("menuitem", { name: "另一个模型" }).click();
-    assert.match(await page.getByRole("button", { name: "模型：另一个模型" }).innerText(), /Codex\s*另一个模型/);
+    assert.match(await page.getByRole("button", { name: "模型：另一个模型" }).innerText(), /Codex\s*另一个模型\s*默认/);
     await box.press("Enter");
     await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
     await page.getByText("金额换行了，修一下").waitFor({ timeout: 5_000 });
@@ -672,9 +745,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await enter(page, "核对口径");
     await page.getByRole("button", { name: "结束会话" }).click();
     const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" });
-    for (const [way, how] of [["丢掉这些改动", "discard"], ["先留着，下次接着改", "keep"]] as const) {
+    for (const [way, how] of [["打断并丢掉这些改动", "discard"], ["打断，先留着", "keep"]] as const) {
       await dialog.getByRole("button", { name: new RegExp(way) }).click();
-      if (how === "discard") await page.getByRole("alertdialog").getByRole("button", { name: "丢掉并结束" }).click();
+      if (how === "discard") await page.getByRole("alertdialog").getByRole("button", { name: "打断并丢掉" }).click();
       await dialog.getByRole("button", { name: `${way} 正在停它` }).waitFor({ timeout: 5_000 });
       assert.equal(await dialog.getByRole("button", { name: /正在停它/ }).count(), 1, "only the one that was pressed");
       await page.waitForFunction(() => !!(window as any).answer);
@@ -694,6 +767,40 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.ok(await dialog.getByRole("button", { name: /丢掉这些改动/ }).isDisabled());
     await now({ version: 3, state: "kept" });
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("while it is read something turns; no answer to what was pressed is a warning, not a cross", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) } });
+    await ends(page, standing);
+    await page.evaluate(() => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => {
+        const reply = await request(name, input);
+        if (name === "own.ending") await new Promise<void>(answer => { (window as any).answer = answer; });
+        return name === "own.end" || name === "own.pullRequest" ? { ok: false, error: { code: "UNREACHABLE", message: "连不上服务。" } } : reply;
+      };
+    });
+    await enter(page, "核对口径");
+    await page.getByRole("button", { name: "结束会话" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("status", { name: "正在看还有什么没处理" }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => !!(window as any).answer);
+    await page.evaluate(() => (window as any).answer());
+    await dialog.getByRole("button", { name: /提交并创建 PR/ }).click();
+    const warned = async (where: any, words: string) => {
+      const said = where.getByRole("alert").filter({ hasText: words });
+      await said.waitFor({ timeout: 5_000 });
+      assert.deepEqual([await said.locator("svg.lucide-x").count(), await said.locator('svg[class*="triangle"]').count()], [0, 1]);
+    };
+    await warned(dialog, "没收到回话");
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    // The same from the right side's own button, by way of the reads and writes the application gives it.
+    const open_ = page.getByRole("button", { name: "打开右边" });
+    if (await open_.count()) await open_.click();
+    await page.getByRole("tab", { name: "PR" }).click();
+    const tab = page.getByRole("region", { name: "PR" });
+    await tab.getByRole("button", { name: "提交并创建 PR" }).click();
+    await warned(tab, "连不上服务。");
   });
 
   await t.test("where what stands cannot be read, it is read again when asked, or put aside without", async t => {
@@ -750,33 +857,45 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "去结束" }).click();
     const dialog = page.getByRole("dialog", { name: "结束这个会话" });
     await dialog.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
-    await dialog.getByText("看完以后又有改动，没有结束。").waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByText("看完以后又有改动，没有结束。").count(), 0, "said twice");
     const shown = (await dialog.getByRole("list", { name: "还在的" }).innerText()).replace(/\s+/g, " ");
     for (const words of ["2 个提交不在任何分支上", "还排着 2 句话没发出去", "检查 没读到", "里面另有的仓库，删之前整个存一份，留 7 天 tools/inner 另有 2 个", "子模块里没推的提交，删之前存一份，留 7 天 vendor/lib",
-      "结束会删掉，不留底 .env dist/ node_modules/ 这个目录里还有别的改动，没一一列出 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+      "结束会删掉，不留底 .env dist/ node_modules/ 里面还有别的 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
     assert.ok(!shown.includes("还没推"), "with no branch there is nothing to push");
     await dialog.getByRole("button", { name: "结束会话" }).click();
     await dialog.waitFor({ state: "detached", timeout: 5_000 });
     assert.deepEqual((await sent("own.end"))[0].end.dropUnsent, [uuid(11), uuid(12)]);
   });
 
-  await t.test("what was not read is said so; a failed check has no tick; working, offline and the branch are written out", async t => {
+  await t.test("what was not read is said so; a failed check has no tick; working and offline are on the buttons", async t => {
     const stands = { changes: { files: 1, added: 1, removed: 0 }, unpushed: 0, unbranched: 0, unsent: [], ignored: { names: [], more: 0, partial: ["build/"] },
       checks: { command: "npm test", passed: false, staleSinceChange: false }, services: [], terminals: [], unread: ["services", "terminals"], tree: "abc" };
-    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { activity: "working" })]) } });
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { activity: "working" })]) } });
     await ends(page, stands);
     await enter(page, "核对口径");
     await page.getByRole("button", { name: "结束会话" }).click();
     const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" }), list = dialog.getByRole("list", { name: "还在的" });
     await list.waitFor({ timeout: 5_000 });
     const shown = (await list.innerText()).replace(/\s+/g, " ");
-    for (const words of ["检查 没过", "开发服务 没读到", "终端 没读到", "build/ 这个目录里还有别的改动，没一一列出"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+    for (const words of ["检查 没过", "开发服务 没读到", "终端 没读到", "build/ 里面还有别的"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
+    // The whole sentence is on the line itself, for the keyboard and the screen reader.
+    const part = list.getByRole("list", { name: "会删掉的文件" }).getByRole("listitem").filter({ hasText: "build/" });
+    await part.focus();
+    await page.getByRole("tooltip").filter({ hasText: "没一一列出" }).waitFor({ timeout: 5_000 });
+    assert.equal(await part.getAttribute("aria-description"), "build/ 这个目录里还有别的改动，没一一列出");
     assert.equal(await list.getByRole("listitem").filter({ hasText: "检查" }).locator("svg.lucide-check").count(), 0);
-    await dialog.getByRole("status").filter({ hasText: "结束会打断它" }).waitFor({ timeout: 5_000 });
-    await dialog.getByRole("button", { name: /提交并创建 PR fix\/x/ }).waitFor({ timeout: 5_000 });
+    for (const name of [/打断，提交并创建 PR fix\/x/, /打断，先留着/, /打断并丢掉这些改动/]) await dialog.getByRole("button", { name }).waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByText("它正在干活").count(), 0, "a sentence beside the buttons");
     await push(page, "link", { state: "offline", since: at(0), heardAt: at(0), error: { code: "UNREACHABLE", message: "连不上服务。" } });
-    await dialog.getByRole("status").filter({ hasText: "结束不了" }).waitFor({ timeout: 5_000 });
-    assert.ok(await dialog.getByRole("button", { name: /提交并创建 PR/ }).isDisabled());
+    const commit = dialog.getByRole("button", { name: /提交并创建 PR/ });
+    await dialog.locator('button[aria-disabled="true"]').filter({ hasText: "提交并创建 PR" }).waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByText("结束不了").count(), 0, "written out");
+    // Grey, the keyboard still reaches it and reads why; pressing sends nothing.
+    await commit.focus();
+    await page.getByRole("tooltip").filter({ hasText: "现在连不上服务，结束不了。" }).waitFor({ timeout: 5_000 });
+    assert.equal(await commit.getAttribute("aria-description"), "现在连不上服务，结束不了。");
+    await page.keyboard.press("Enter");
+    assert.equal((await sent("own.end")).length, 0);
     // A service that says nothing of a thing has not said there is none.
     await push(page, "link", { state: "online", since: at(0) });
     await dialog.getByRole("button", { name: "关闭" }).click();
@@ -786,6 +905,19 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await old.waitFor({ timeout: 5_000 });
     assert.deepEqual((await old.getByRole("listitem").allInnerTexts()).map((item: string) => item.replace(/\s+/g, " ").trim()),
       ["不在任何分支上的提交 没读到", "排着没发出去的话 没读到", "会删掉的忽略文件 没读到"]);
+  });
+
+  await t.test("让它开起来 says its one sentence to the session, and takes nothing else with it", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) },
+      sceneReads: { processes: { commands: [], services: [], unavailable: null, asOf: at(0), check: null } } });
+    await enter(page, "核对口径");
+    const open_ = page.getByRole("button", { name: "打开右边" });
+    if (await open_.count()) await open_.click();
+    await page.getByRole("tab", { name: "预览" }).click();
+    await page.getByRole("button", { name: "让它开起来" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    const [said] = await sent("chat.send");
+    assert.deepEqual([said.target, said.content, said.whenBusy, !!said.fromBox], [{ seatId: uuid(705) }, "把能在预览里看的服务开起来，开好告诉我地址。", "queue", false]);
   });
 
   await t.test("with nothing left it is simply ended, or put aside", async t => {

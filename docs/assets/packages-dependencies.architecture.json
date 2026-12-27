@@ -101,13 +101,13 @@
       "id": "core",
       "type": "backend",
       "label": "packages/core",
-      "sublabel": "业务规则 · 不导入平台包",
+      "sublabel": "不导入平台包",
       "pos": [
         730,
         220
       ],
       "size": [
-        200,
+        154,
         68
       ]
     },
@@ -117,11 +117,11 @@
       "label": "adapter-postgres",
       "sublabel": "另依赖 core · pg",
       "pos": [
-        960,
+        914,
         220
       ],
       "size": [
-        200,
+        154,
         68
       ]
     },
@@ -129,13 +129,13 @@
       "id": "others",
       "type": "backend",
       "label": "其他六个边界包",
-      "sublabel": "contracts + 各自平台 SDK",
+      "sublabel": "各自平台 SDK",
       "pos": [
-        1190,
+        1098,
         220
       ],
       "size": [
-        200,
+        154,
         68
       ]
     },
@@ -145,11 +145,25 @@
       "label": "connector-wechat",
       "sublabel": "只依赖 zod",
       "pos": [
-        1420,
+        1282,
         220
       ],
       "size": [
-        200,
+        154,
+        68
+      ]
+    },
+    {
+      "id": "trace",
+      "type": "backend",
+      "label": "trace-files",
+      "sublabel": "只用遮密钥那一半",
+      "pos": [
+        1466,
+        220
+      ],
+      "size": [
+        154,
         68
       ]
     },
@@ -163,7 +177,7 @@
         400
       ],
       "size": [
-        1120,
+        982,
         68
       ]
     }
@@ -213,6 +227,10 @@
       "to": "wx"
     },
     {
+      "from": "coord",
+      "to": "trace"
+    },
+    {
       "from": "pgad",
       "to": "core"
     },
@@ -240,10 +258,11 @@
     },
     {
       "dot": "cyan",
-      "title": "两个不碰 contracts 的包",
+      "title": "三个不碰 contracts 的包",
       "items": [
         "ui 只认调用方传来的文字，不认识业务对象。",
-        "connector-wechat 由 coordinator 接到消息合同上。"
+        "connector-wechat 由 coordinator 接到消息合同上。",
+        "trace-files 收这台机器上的桌面记录；coordinator 只用它遮密钥的那一半，读文件的那一半进不了服务。"
       ]
     },
     {

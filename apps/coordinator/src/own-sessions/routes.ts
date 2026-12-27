@@ -1,8 +1,10 @@
 import type { Principal } from "@evoloop/contracts";
+import { ownSessionAskRequest } from "@evoloop/contracts/own-session-questions";
 import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import type { OwnSessionQuestionService } from "./questions.js";
 import type { OwnSessionService } from "./service.js";
 
 const project = z.object({ projectId: z.uuid() });
@@ -19,7 +21,7 @@ const who = (request: FastifyRequest): Principal => {
   return request.principal;
 };
 
-export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessionService) {
+export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessionService, questions?: OwnSessionQuestionService) {
   const base = "/api/projects/:projectId/own-sessions";
   const scope = (request: FastifyRequest) => ({ principal: who(request), ...parse(project, request.params) });
   const target = (request: FastifyRequest) => ({ principal: who(request), ...parse(one, request.params) });
@@ -45,6 +47,13 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
       const t = target(request);
       return service[method](t.principal, t.projectId, t.id, parse(ownSessionActionRequest, request.body).operationId);
     });
+  if (questions) {
+    app.get(`${base}/:id/questions`, async request => { const t = target(request); return questions.list(t.principal, t.projectId, t.id); });
+    app.post(`${base}/:id/questions`, async request => {
+      const t = target(request);
+      return questions.ask(t.principal, t.projectId, t.id, parse(ownSessionAskRequest, request.body));
+    });
+  }
   app.post(`${base}/:id/rename`, async request => {
     const t = target(request);
     return service.rename(t.principal, t.projectId, t.id, parse(ownSessionRenameRequest, request.body));

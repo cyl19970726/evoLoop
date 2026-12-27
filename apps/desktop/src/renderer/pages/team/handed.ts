@@ -1,8 +1,10 @@
 /** What one line of 协作 says: what is waited for, how long, and what was written on how it is seen to. */
 import { readTime } from "../../../shared/day";
-import type { Item } from "../../../shared/steps";
+import { undoneWords, type Item } from "../../../shared/steps";
 import type { seenTo } from "../../../shared/team-day";
+import { stopWords } from "../../../shared/waiting";
 import { duration } from "../agent/rows";
+import type { Who } from "./Face";
 
 const minute = 60_000;
 /** To the minute; from a day on, in days. */
@@ -25,18 +27,21 @@ export function longWords(item: Item, words: string, ms: number | null, day: { w
   return /^\d/.test(long) ? `${what} ${long}` : `${what}${item.going ? "，" : ""}${long}`;
 }
 
-/** `by`: the name of who wrote it. `fresh`: it was read just now, so past its time nothing newer was written. */
-export function followWords(seen: NonNullable<ReturnType<typeof seenTo>>, by: string | null, zone: string | null, now: number, fresh: boolean): string {
-  const later = !!seen.again && Date.parse(seen.again) > now;
-  const again = seen.again && zone ? `，${later ? "" : "说好 "}${readTime(seen.again, zone, now)} 再看${later || !fresh ? "" : "，还没有新的"}` : "";
-  return `${by ? `${by}：` : ""}${seen.what}${again}`;
+/** When it is looked at again. `fresh`: what was written was read just now, so past its time nothing newer was. */
+export function againWords(at: string, zone: string, now: number, fresh: boolean): string {
+  const later = Date.parse(at) > now;
+  return `${later ? "" : "说好 "}${readTime(at, zone, now)} 再看${later || !fresh ? "" : "，还没有新的"}`;
 }
+/** `by`: the name of who wrote it. */
+export const followWords = (seen: NonNullable<ReturnType<typeof seenTo>>, by: string | null, zone: string | null, now: number, fresh: boolean): string =>
+  `${by ? `${by}：` : ""}${seen.what}${seen.again && zone ? `，${againWords(seen.again, zone, now, fresh)}` : ""}`;
 
 const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
-/** `it`: how the one it waits for is called there. `titleOf`: the Task it waits for, where the service gives no title. `late`: it waits too long. */
-export function waitWords(item: Item, it: string, titleOf: (id: string) => string | undefined, late: boolean): string {
-  const { waits, task } = item;
-  if (item.stop) return "停住了";
+export const nobodyTries = "还没人试";
+/** `to`: whom it waits for, and how they are called in a sentence; null: nobody is named. `titleOf`: the Task it waits for, where the service gives no title. `late`: it waits too long. */
+export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, titleOf: (id: string) => string | undefined, late: boolean): string {
+  const { waits, task } = item, it = to?.it ?? "对方";
+  if (item.stop) return stopWords(item.stop.cause);
   if (item.yours) return item.asked ? "等你定" : item.step === "试" ? "等你试" : waits === "use" ? "等你去用" : "等你定";
   if (task) {
     const title = task.title ?? titleOf(task.id), name = title ? `“${title}”` : "另一件任务";
@@ -49,13 +54,14 @@ export function waitWords(item: Item, it: string, titleOf: (id: string) => strin
     case "turn": return item.place ? `排在第 ${item.place} 个` : item.step === "写清" ? `等${it}开工` : `在${it}手上`;
     case "unsure": return "说不准做没做完";
     case "hand": return "跑完没交";
-    case "again": return item.back ? "退回重改" : item.why === "unsound" ? "检查没过，等重交" : "没做成，等重做";
-    case "try": return item.going ? "正在试" : `等${it}试`;
+    case "again": return item.back ? "退回重改" : undoneWords(item.why === "unsound" ? "check" : item.why === "redo" ? "redo" : "broke");
+    case "lead": return undoneWords(item.why === "stuck" ? "stuck" : "merged", to?.name);
+    case "try": return item.going ? "正在试" : to ? `等${to.name ?? it}试` : nobodyTries;
     case "release": return "试过了，等上线";
     case "close": return "试过了，等关掉";
     case "use": return !item.since ? "还没约谁用" : late ? "过了说好的那天" : "还没到说好的那天";
     case "check": return `等${it}核对`;
     case "answer": return `等${it}回答`;
-    default: return item.why && item.why !== "unsound" ? held[item.why] : "停在队里";
+    default: return item.why && item.why !== "unsound" && item.why !== "redo" && item.why !== "merged" && item.why !== "stuck" ? held[item.why] : "停在队里";
   }
 }

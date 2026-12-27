@@ -3,10 +3,14 @@ import { Check } from "lucide-react";
 import { since } from "../today/order";
 import type { Step } from "./model";
 
-const bar = (step: Step) => step.state === "done" ? "bg-(--role-green)" : step.state === "ahead" ? "bg-selected" : step.tone === "yours" ? "bg-warning" : "bg-(--accent)";
-const word = (step: Step) => step.state !== "now" ? "text-muted-foreground" : step.tone === "yours" ? "text-warning" : "text-(--accent)";
+/** The step it is at. Grey: nobody is at it. */
+const going = { fill: "bg-(--accent)", text: "text-(--accent)" }, now: Record<Step["tone"], typeof going> = {
+  yours: { fill: "bg-warning", text: "text-warning" }, working: going, idle: going, still: { fill: "bg-muted-foreground", text: "text-text-secondary" },
+};
+const bar = (step: Step) => step.state === "done" ? "bg-(--role-green)" : step.state === "ahead" ? "bg-selected" : now[step.tone].fill;
+const word = (step: Step) => step.state !== "now" ? "text-muted-foreground" : now[step.tone].text;
 
-const dot = (step: Step) => step.state === "now" ? step.tone === "yours" ? "bg-warning" : "bg-(--accent)" : "border border-line-strong";
+const dot = (step: Step) => step.state === "now" ? now[step.tone].fill : "border border-line-strong";
 const stands = (step: Step) => step.state === "done" ? "做完了" : step.state === "now" ? "正在这一步" : "还没到";
 
 export function Track({ steps, now, day, down = false }: { steps: Step[]; now: number; day: (at: string) => string; down?: boolean }) {

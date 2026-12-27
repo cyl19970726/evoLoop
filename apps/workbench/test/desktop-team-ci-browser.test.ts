@@ -49,11 +49,11 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await toTeam(page);
     const said = page.getByRole("list", { name: "停住的" }).getByRole("listitem");
     await said.waitFor({ timeout: 5_000 });
-    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙 停了 2 小时，.*测试库起不来。统筹：已让它先清旧的测试库，15:00 再看。 看它怎么处理$/);
+    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙停住了：连不上模型，2 小时了。统筹：已让它先看布局那条测试，15:00 再看。 看它怎么处理$/, "what stopped it, and no word of a button that is not here");
     // Written before it stopped, it is about something else: only what happened is said.
     await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先别管。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("12:30") } }));
     await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 });
-    assert.match((await said.innerText()).replace(/\s+/g, " "), /测试库起不来。 看它怎么处理$/);
+    assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙停住了：连不上模型，2 小时了。 看它怎么处理$/);
     // Not known who sees to it, because the Task it stopped in, or what was written on it, is not read: that is not nobody. In no Task, there is nothing to read.
     const stopped = aDay().resources[`resource:recovery:${uuid(206)}`] as any, inTask = (causeTaskId?: string | null) => push(page, `resource:recovery:${uuid(206)}`, { ...stopped, data: { ...stopped.data, causeTaskId } });
     await inTask(undefined); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
@@ -65,21 +65,25 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await follow({ freshness: "failed" }); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });
     await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 1);
     // An old copy that has what was written since it stopped is still what is known; whether there is something newer than that is not.
-    const since = { followUp: { actionTaken: "已让它先清旧的测试库。", nextCheckAt: at("14:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } };
-    await follow({ data: since, freshness: "failed" }); await said.getByText("统筹：已让它先清旧的测试库，说好 14:00 再看。").waitFor({ timeout: 3_000 });
+    const since = { followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("14:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } };
+    await follow({ data: since, freshness: "failed" }); await said.getByText("统筹：已让它先看布局那条测试，说好 14:00 再看。").waitFor({ timeout: 3_000 });
     await follow({ data: since, freshness: "current", error: null }); await said.getByText("说好 14:00 再看，还没有新的。").waitFor({ timeout: 3_000 });
     await follow({ freshness: "current", error: null }); await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await said.getByText("谁在管还没读到。").count(), 0);
     await follow({ freshness: "checking", error: null }); await page.waitForTimeout(100); assert.equal(await said.getByText("谁在管还没读到。").count(), 0);
     assert.ok((await box(said)).bottom < (await box(page.getByRole("region", { name: "谁在做什么" }))).top);
     const still = bars(page, "开发乙").last();
     assert.equal((await still.innerText()).trim(), "停住 2 小时"); assert.equal(await colour(still), await token(page, "--danger"));
-    assert.match(await row(page, "开发乙").innerText(), /停住了/);
+    // The same reason as in the line above the list.
+    assert.match(await row(page, "开发乙").innerText(), /停住了：连不上模型(\s|$)/);
     assert.equal(await page.getByRole("main").getByRole("button", { name: /接着做|放行/ }).count(), 0, "nothing is decided here");
     // Since last night: the line above and the bar say the same, though the bar can only begin with the day.
     const recovery = aDay().resources[`resource:recovery:${uuid(206)}`] as any;
     await push(page, `resource:recovery:${uuid(206)}`, { ...recovery, data: { ...recovery.data, gate: { ...recovery.data.gate, blockedSince: at("22:42", 0) } } });
-    await said.getByText("停了 16 小时").waitFor({ timeout: 3_000 });
+    await said.getByText("，16 小时了。").waitFor({ timeout: 3_000 });
     assert.equal((await still.innerText()).trim(), "停住 16 小时"); assert.equal(await still.getAttribute("aria-label"), "停住 16 小时，12月31日 22:42 到 现在");
+    // Just now, it is not "了"; and with nothing that says what stopped it, only that it stands.
+    await push(page, `resource:recovery:${uuid(206)}`, { ...recovery, data: { ...recovery.data, causeTaskId: null, gate: { ...recovery.data.gate, blockedSince: now, failureCategory: null } } });
+    await said.getByText("，不到 1 分钟。").waitFor({ timeout: 3_000 }); assert.equal((await said.innerText()).replace(/\s+/g, " "), "开发乙停住了，不到 1 分钟。 看它怎么处理"); assert.match(await row(page, "开发乙").innerText(), /停住了(\s|$)/);
     await said.getByRole("button").click();
     await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
   });
@@ -287,12 +291,12 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     const seat = read({ detail: { seat: { createdAt: at("9:00", -20), current: { seq: 2, startedAt: at("13:20") } }, segments: [{ seq: 2, sessionKey: `owned:${uuid(207)}`, from: at("13:20"), to: null }, { seq: 1, sessionKey: `owned:${uuid(290)}`, from: at("9:00", -20), to: at("13:20") }], olderSeq: null }, held: [], unconfirmed: [] });
     const one = (n: number, place: string, since: string, more: object = {}) => ({ ...map.data.tasks[0], id: uuid(n), title: `活 ${n}`, place, since, workSessionId: uuid(290), checkedBy: null, ...more });
     const tasks = [one(451, "used", at("10:00", -5)), one(452, "used", at("11:00", -5)), one(453, "handed_over", at("12:00", -5)), one(454, "used", at("9:30"), { workSessionId: uuid(207), checkedBy: { id: "person", name: "负责人", at: at("9:20") } }), one(455, "used", at("10:00", -6)),
-      one(456, "rework", at("10:00", -9), { checkedBy: { id: uuid(101), name: "复盘", at: at("9:40") } }), one(457, "used", at("10:00"), { workSessionId: uuid(205) })];
+      one(456, "rework", at("10:00", -9), { checkedBy: { id: uuid(101), name: "复盘", at: at("9:40") } }), one(457, "used", at("10:00"), { workSessionId: uuid(205) }), one(458, "doing", at("9:40"), { again: "broke" })];
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, decisions: scene.decisions, resources: { ...scene.resources, [`resource:seat:${id}`]: seat, "resource:goalMap": { ...map, data: { ...map.data, tasks } } } });
     await toTeam(page); await row(page, "独立体验").getByRole("button", { name: /独立体验/ }).click();
     const who = page.getByRole("region", { name: "独立体验这个人" }), week = page.getByRole("region", { name: "这周" });
     await week.waitFor({ timeout: 5_000 });
-    assert.match((await week.innerText()).replace(/\s+/g, " "), /^这周真用过 3 件 交了 1 件，1 件在返工 真用过 交了 3 五 六 日 一 二 三 1 四$/);
+    assert.match((await week.innerText()).replace(/\s+/g, " "), /^这周真用过 3 件 交了 1 件，1 件在返工 真用过 交了 3 五 六 日 一 二 三 1 四$/, "a Run that broke off was sent back by nobody");
     assert.deepEqual(await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => each.getAttribute("aria-label"))), ["五 2 1", "六 0 0", "日 0 0", "一 0 0", "二 0 0", "三 0 0", "四 1 0"].map(text => { const [name, used, handed] = text.split(" "); return `周${name}，真用过 ${used} 件，交了 ${handed} 件`; }));
     // As high as there are many, and what was only handed over is not full green.
     const bars = await week.getByRole("listitem").evaluateAll((all: Element[]) => all.map(each => [...each.querySelectorAll("[aria-hidden] > span")].map(bar => [bar.className, bar.getBoundingClientRect().height])));
@@ -340,7 +344,13 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.opens), uuid(105));
     // Who stands still is said on its own page too.
     await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click();
-    await page.getByRole("region", { name: "开发乙这个人" }).getByRole("list", { name: "停住的" }).getByText("开发乙 停了 2 小时").waitFor({ timeout: 3_000 });
+    await page.getByRole("region", { name: "开发乙这个人" }).getByRole("list", { name: "停住的" }).getByText("开发乙停住了：连不上模型").waitFor({ timeout: 3_000 });
+    // Of the Task it stands still in, too: nobody sent that one back.
+    assert.match(await page.getByRole("region", { name: "开发乙今天的活" }).innerText(), /导出改版\s+停住了：连不上模型/);
+    // Once it goes on: 返工 is what somebody sent back.
+    const map = scene.resources["resource:goalMap"] as any, stands = (more: object) => push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [...map.data.tasks, { ...map.data.tasks[0], id: uuid(408), title: "导出改版", ...more }] } });
+    await push(page, `resource:recovery:${uuid(206)}`, read({ gate: { phase: "open" }, hold: null })); await stands({ place: "doing", again: "broke" });
+    const redo = page.getByRole("region", { name: "开发乙今天的活" }); await redo.getByText("没做成，等重做").waitFor({ timeout: 3_000 }); await stands({ place: "rework" }); await redo.getByText("返工", { exact: true }).waitFor({ timeout: 3_000 });
     // Wide again: both are there.
     await page.setViewportSize({ width: 1440, height: 900 }); await page.getByRole("region", { name: "谁在做什么" }).waitFor({ timeout: 3_000 });
     assert.equal(await page.getByRole("region", { name: "开发乙这个人" }).count(), 1);

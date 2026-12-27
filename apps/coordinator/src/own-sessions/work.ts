@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { hasPermission, type AcceptanceItem, type CommandResult, type ConsumerObservation, type Principal, type TaskState } from "@evoloop/contracts";
-import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
+import { pullRequestTaskId } from "@evoloop/adapter-postgres/own-sessions";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionNoted, ownSessionSaid, ownSessionWasMerged, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { SessionMessageRecord, SessionMessageState } from "@evoloop/contracts/session-messages";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -59,8 +60,6 @@ const fixedId = (...parts: string[]) => {
 export type ContinueSession = (record: OwnSessionRecord, id: string, title: string) => Promise<string | null>;
 /** Why, as part of what the Leader is told of: the same thing for another reason is told him as well. */
 const inShort = (why: string) => createHash("sha256").update(why).digest("hex").slice(0, 12);
-/** The same pull request is the same Task, whichever Session it was opened from. */
-export const pullRequestTaskId = (projectId: string, url: string) => fixedId("own-pr-task", projectId, pullRequestUrl(url) ?? url);
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 /** An answer to what was asked for is not waited for any longer than this. */
@@ -528,12 +527,12 @@ export class PullRequestWork {
     const done = `${task.revisionId}:${words}`, leaders = words !== ownSessionIsDoingIt;
     if (!hasPermission(leader, projectId, "management") || this.doing.get(task.id) === done) return true;
     const now = await this.deps.uow.transaction(projectId, async tx => tx.attention?.getFollowUp(task.id)), version = now?.version ?? 0;
-    const stands = now?.taskRevisionId === task.revisionId ? now.actionTaken : null;
+    const stands = now?.taskRevisionId === task.revisionId ? ownSessionSaid(now.actionTaken) : null;
     const stays = stands === null ? words === ownSessionWasMerged : stands === words || ![ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged].includes(stands);
     const result = stays ? null : await this.deps.execute(leader, { type: "task.attention.followUp.set", projectId,
       operationId: fixedId("own-pr-doing", this.start, task.id, done, String(version)), taskId: task.id, expectedTaskVersion: task.version, expectedTaskRevisionId: task.revisionId,
       expectedVersion: version, waitingOn: { kind: leaders ? "leader" : "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null,
-      nextCheckAt: new Date(this.clock() + (leaders ? 1 : 3) * DAY).toISOString(), releaseHandoff: null, reason: "服务照 PR 登记的任务，服务记的。" })
+      nextCheckAt: new Date(this.clock() + (leaders ? 1 : 3) * DAY).toISOString(), releaseHandoff: null, reason: ownSessionNoted })
       // Only words on the work list: no step waits for them, and the next look says them again.
       .catch((error: unknown) => { if (error instanceof DomainError) return { status: "rejected" as const, code: error.code }; throw error; });
     if (result?.status === "rejected") return !PASSING.has(result.code);
