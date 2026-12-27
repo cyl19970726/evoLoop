@@ -4,9 +4,10 @@ import { ChevronRight, ExternalLink, FileText, Frame, GitBranch, Link2 } from "l
 import { ask } from "../../data/hooks";
 import { CopiedIcon, useCopied } from "../agent/Bar";
 import type { Piece } from "./pieces";
+import { states } from "./pr-states";
 
 const icons = { pull_request: GitBranch, prototype: Frame, document: FileText, link: Link2 } as const;
-export const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"] } as const;
+export { states };
 
 export const button = "flex h-8 flex-none items-center gap-1.5 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected";
 /** Said with 复制地址 beside it. */

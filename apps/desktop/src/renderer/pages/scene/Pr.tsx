@@ -4,7 +4,7 @@ import { Button } from "@evoloop/ui";
 import { ExternalLink } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { NotDone } from "../../shell/NotDone";
-import { states } from "../task/PieceList";
+import { states } from "../task/pr-states";
 import { offersPr, prButton, useAskedForPr } from "./asked";
 import { refused, useIO, type Refused } from "./io";
 import { useSteadyRead } from "./steady";
