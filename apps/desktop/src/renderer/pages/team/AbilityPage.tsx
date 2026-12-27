@@ -78,20 +78,22 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   // With no column of that kind there is no cell to say it in.
   const nowhere = (kind: Kind) => !groups.some(group => group.kind === kind) && rows.some(row => row.unread.includes(kind));
 
+  // What each lacks stays in sight as well, but where it would leave no room for the columns.
+  const lacks = "bg-card @[560px]:sticky @[560px]:right-0 @[560px]:z-10";
   const pinned = "sticky left-0 z-10 w-[200px] min-w-[200px] pl-4 pr-2 text-left";
   const table = (
-    <section aria-label="谁会什么" className="overflow-x-auto rounded-lg border border-line-strong bg-card">
+    <section aria-label="谁会什么" className="@container overflow-x-auto rounded-lg border border-line-strong bg-card">
       <table className="w-full border-collapse">
         <thead>
           <tr className="h-7 align-bottom text-label text-muted-foreground">
             <td className={`${pinned} bg-card`} />
             {groups.map(({ kind, columns }, n) => <th key={kind} scope="colgroup" colSpan={columns.length} className={`px-2 font-normal ${n ? "border-l border-border" : ""}`}>{kinds[kind]}</th>)}
-            {lacking && <td className="w-full" />}
+            {lacking && <td className={`${lacks} w-full`} />}
           </tr>
           <tr className="h-9">
             <td className={`${pinned} bg-card`} />
             {columns.map(column => <th key={column.key} scope="col" title={column.about ?? undefined} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]`}><button type="button" data-ability={column.key} onClick={() => onAbility(column.key)} className="rounded-sm hover:underline">{column.name}</button></th>)}
-            {lacking ? <th scope="col" className="whitespace-nowrap px-6 text-left text-label font-normal text-muted-foreground">干活缺什么</th> : null}
+            {lacking ? <th scope="col" className={`${lacks} whitespace-nowrap px-6 text-left text-label font-normal text-muted-foreground`}>干活缺什么</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -110,7 +112,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                 </th>
                 {groups.flatMap(({ kind, columns: own }) => row.unread.includes(kind) ? [<td key={kind} colSpan={own.length} className="text-center text-label text-text-secondary">{kind === "general" && !trials.has(member.roleId) ? "正在读" : "没读到"}</td>]
                   : own.map(column => <td key={column.key} className="text-center"><At cell={row.cells[columns.indexOf(column)]!} column={column} zone={zone} now={now} /></td>))}
-                {lacking && <td className={`px-6 ${row.lacks?.length ? "text-destructive" : "text-muted-foreground"}`}>{row.lacks && (row.lacks.join("、") || "不缺")}</td>}
+                {lacking && <td className={`${lacks} px-6 ${row.lacks?.length ? "text-destructive" : "text-muted-foreground"}`}>{row.lacks && (row.lacks.join("、") || "不缺")}</td>}
               </tr>
             );
           })}
@@ -118,7 +120,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
             <tr className="h-[42px] border-t border-line-strong [&>*]:bg-background">
               <th scope="row" className={`${pinned} font-normal text-text-secondary`}>几个人真会</th>
               {columns.map(({ key, can }) => <td key={key} className={`text-center font-semibold tabular-nums ${can !== null && can < 2 ? "text-destructive" : ""}`}>{can}</td>)}
-              {lacking && <td />}
+              {lacking && <td className={lacks} />}
             </tr>
           )}
         </tbody>

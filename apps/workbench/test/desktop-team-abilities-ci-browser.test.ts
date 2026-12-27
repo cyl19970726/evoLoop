@@ -18,7 +18,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
   const dist = await pages(), now = at("14:42");
 
   await t.test("what each was seen to do, what it has that nobody tried, and in red what it needs and has not", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }); await page.setViewportSize({ width: 1440, height: 900 });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     assert.deepEqual(await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["今天", "能力page"]);
     assert.deepEqual(await table(page).getByRole("columnheader").allInnerTexts(), ["通用", "业务", "读写代码", "跑命令", "看图", "打开页面", "当场提问", "evoloop-workflow", "shop-lookup", "seat-browser", "shop-refund", "干活缺什么"]);
@@ -31,6 +31,12 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.deepEqual(await page.getByRole("list", { name: "记号" }).getByRole("listitem").allInnerTexts(), ["试过，会", "还没试", "试过，不会", "要用，没有"]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.equal(await table(page).evaluate((one: Element) => one.scrollWidth > one.clientWidth), false, "nine columns fit beside the sidebar");
+    // In less room the columns go under what each lacks: that is what one came for, and it stays in sight as the names do.
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const inSight = () => table(page).evaluate((one: Element) => { const box = one.getBoundingClientRect(), last = one.querySelector("tr[aria-label=开发甲] > td:last-child")!.getBoundingClientRect(); return one.scrollWidth > one.clientWidth && last.right <= box.right + 1 && last.left > box.left + 200; });
+    assert.equal(await inSight(), true); await table(page).evaluate((one: Element) => { one.scrollLeft = 120; }); assert.equal(await inSight(), true);
+    // With hardly any room left it would cover them all.
+    await page.setViewportSize({ width: 780, height: 800 }); await table(page).evaluate((one: Element) => { one.scrollLeft = 0; }); assert.equal(await inSight(), false);
     // The words of a mark are there without the pointer, and what a skill is for on its name.
     assert.equal(await table(page).getByRole("columnheader", { name: "shop-lookup" }).getAttribute("title"), "给一个单号，说出这一单现在的状态");
   });
@@ -40,8 +46,8 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await toAbilities(page);
     const name = row(page, "开发甲").getByRole("button", { name: /开发甲/ });
     await name.click();
-    await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ timeout: 5_000 });
-    await page.keyboard.press("Escape"); await page.getByRole("complementary").waitFor({ state: "detached", timeout: 3_000 });
+    const beside = page.getByRole("complementary").getByRole("heading", { name: "开发甲" }); await beside.waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape"); await beside.waitFor({ state: "detached", timeout: 3_000 });
     assert.equal(await name.evaluate((one: Element) => one === document.activeElement), true);
     await page.getByRole("button", { name: "协作", exact: true }).click(); await page.getByRole("button", { name: "成员", exact: true }).click();
     await table(page).waitFor({ timeout: 3_000 });
@@ -120,7 +126,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.deepEqual((await sent("chat.send")).map((input: { content: string }) => input.content), ["关于“打开页面这项能力”：给开发甲也配上"]);
     // Somebody in it opens beside it, and stays when one goes back to the table.
     await who.getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ timeout: 3_000 });
-    await page.keyboard.press("Escape"); await page.getByRole("complementary").waitFor({ state: "detached", timeout: 3_000 });
+    await page.keyboard.press("Escape"); await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ state: "detached", timeout: 3_000 });
     await one.getByRole("button", { name: "能力", exact: true }).click(); await table(page).waitFor({ timeout: 3_000 });
     assert.equal(await table(page).getByRole("button", { name: "打开页面", exact: true }).evaluate((button: Element) => button === document.activeElement), true);
   });
