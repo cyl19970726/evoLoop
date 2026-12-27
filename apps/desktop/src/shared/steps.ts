@@ -244,7 +244,7 @@ const byAge = (a: { since: string | null }, b: { since: string | null }): number
 /** To be taken up by somebody: with nobody at it, it waits. The rest was taken up, or nobody can take it up yet. */
 const takenUp: ReadonlySet<Item["waits"]> = new Set(["assign", "take", "hand", "again", "lead", "try", "release", "close", "check", "answer"]);
 /** The half hour counts for it. */
-export const toTakeUp = (item: Item): boolean => !item.stop && !item.going && (item.yours || takenUp.has(item.waits));
+export const toTakeUp = (item: Item): boolean => !item.going && (item.yours || !item.stop && takenUp.has(item.waits));
 
 /** Begun by nobody and given to nobody: it is no handing on yet, and never waits too long. */
 export const unasked = (item: Item): boolean => item.waits === "assign" && item.step === "写清" && !item.begun && !item.yours && !item.going;
@@ -266,12 +266,12 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     // Given to nobody, and at work: a Session of a person's own took it.
     const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, over: !!at.task?.over || at.why === "ended" };
     const asked = known.carded.has(id), theirs = asked || !!place && forThePerson(place);
-    // Sent back, and asked of the person: that who has it stands still is said beside their name, and nobody but the person can move it on.
-    if (stop) return { ...item, stop, since: stop.since, going: false, ...item.back && theirs && { yours: true, ...asked && { asked: true } } };
+    // Sent back, and asked of the person: nobody else can move it on, and it is theirs as the rest is. That who has it stands still is said beside their name.
+    if (stop && !(item.back && theirs)) return { ...item, stop, since: stop.since, going: false };
     if (theirs) {
       // The map counts from when it was handed over: what is to be used is the person's from the day agreed, what is to be tried from when it could be.
       const since = place && forThePerson(place) ? place.since : null;
-      return { ...item, yours: true, ...asked && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
+      return { ...item, ...stop && { stop }, yours: true, ...asked && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
     }
     // Something was asked of somebody else on the way: the phase does not say so, the map does.
     if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) return { ...item, waits: "answer", by: null, from: at.by, going: false, since: place.since };
@@ -284,7 +284,7 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     return { key: stop.id, taskId: stop.taskId ?? null, title: same?.title ?? null, step: same?.step ?? null, waits: "held", since: stop.since, by: null, from: null, back: false, yours: false, going: false, over: false, stop };
   });
   const past = (item: Item): boolean => !!item.since && now - Date.parse(item.since) > longWait;
-  const overdue = (item: Item): boolean => item.stop ? !item.stop.reading && (!item.since || now - Date.parse(item.since) >= longStop)
+  const overdue = (item: Item): boolean => item.stop && !item.yours ? !item.stop.reading && (!item.since || now - Date.parse(item.since) >= longStop)
     : item.over || (item.waits === "use" && !item.yours ? !!item.since && known.dayOf(item.since) < known.today : past(item) && toTakeUp(item) && !unasked(item));
   // Somebody sees to it, and said until when it is left alone. Before it is read what was written, it is not put where it may be taken away from again.
   const late = new Set<Item>(), put = (item: Item): Item => {

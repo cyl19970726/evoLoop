@@ -75,7 +75,7 @@ const Cell = ({ first, children }: { first: boolean; children: ReactNode }) => <
 
 /** How long, against the half hour in which it is to be taken up. */
 function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
-  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, late = long && !item.stop, ink = item.yours && (long || item.stop) ? "bg-warning" : long || item.stop && !item.again ? "bg-destructive" : "bg-running";
+  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, still = item.stop && !item.yours, late = long && !still, ink = still && !item.again ? "bg-destructive" : !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
   return (
     // The pointer goes through it to the line, which it would lie on top of; the mark keeps its words.
     <span aria-hidden="true" className="pointer-events-none relative block h-[22px]">

@@ -4,7 +4,7 @@ import test from "node:test";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember } from "../src/shared/team";
-import { atNow, flowOf, rowOf, tasksIn, LEAD, longWait, standsAt, type Item, type Known, type Stopped } from "../src/shared/steps";
+import { atNow, flowOf, rowOf, tasksIn, toTakeUp, LEAD, longWait, standsAt, type Item, type Known, type Stopped } from "../src/shared/steps";
 import { withPast } from "../src/shared/team-day";
 import { stopWords } from "../src/shared/waiting";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
@@ -230,9 +230,12 @@ test("found good though its check had failed: to be handed over anew by who made
 
 test("sent back, standing still, and asked of the person: it is theirs, for nobody else can move it on; answered, it is to be made again", () => {
   const stop: Stopped = { id: "x", memberId: "seat-dev", since: ago(30), cause: "failed", taskId: "a" }, back = row("rework", { since: ago(60), sentBack: true, delivery: sentBack });
-  const seen = (more: Partial<Known>, at = back) => { const { long, back } = flowOf([task("a", at)], [stop], { ...known, ...more }, now), item = long[0]!; return [item.yours, item.asked, item.since, !!item.stop, back, waitWords(item, it, () => undefined, true)]; };
-  const carded = new Set(["a"]), yours = new Map([place("a", { place: "waiting_you", since: ago(20) })]);
-  assert.deepEqual([seen({ carded }), seen({ map: yours })], [[true, true, ago(30), true, 1, "等你定"], [true, undefined, ago(30), true, 1, "等你定"]], "since it stopped, as every stop is counted");
+  const seen = (more: Partial<Known>, at = back) => { const { long, fine, back } = flowOf([task("a", at)], [stop], { ...known, ...more }, now), item = [...long, ...fine][0]!; return [item.yours, item.asked, item.since, !!item.stop, back, waitWords(item, it, () => undefined, true)]; };
+  const carded = new Set(["a"]), yours = (minutes: number) => new Map([place("a", { place: "waiting_you", since: ago(minutes) })]);
+  assert.deepEqual([seen({ carded, map: yours(20) }), seen({ map: yours(20) }), seen({ carded })], [[true, true, ago(20), true, 1, "等你定"], [true, undefined, ago(20), true, 1, "等你定"], [true, true, null, true, 1, "等你定"]],
+    "since they were asked, as with all that is theirs; where that is not told, not since it stopped");
+  // By the same half hour as the rest of theirs, however long it stands still.
+  assert.deepEqual([20, 40].map(minutes => { const { long, fine } = flowOf([task("a", back)], [{ ...stop, since: ago(120) }], { ...known, map: yours(minutes) }, now); return [long.length, fine.length, [...long, ...fine].map(toTakeUp)]; }), [[0, 1, [true]], [1, 0, [true]]]);
   assert.deepEqual(seen({}), [false, undefined, ago(30), true, 1, "返工"]);
   assert.deepEqual(seen({ carded }, row("running", { since: ago(60) })), [false, undefined, ago(30), true, 0, stopWords("failed")], "not sent back: that it stands still is what is said of it");
 });

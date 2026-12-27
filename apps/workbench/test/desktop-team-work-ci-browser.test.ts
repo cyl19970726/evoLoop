@@ -188,9 +188,12 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     // Asked of the person besides, it is for them alone: theirs in its words, its colour and its way, whatever the lead was told of it. Answered, it is to be made again.
     const asked = (more: object) => push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [...map.data.tasks, { ...map.data.tasks[0], id: uuid(411), title: "导出文件名乱码", ...more }] } }), way = line.getByRole("button", { name: "在“今天”等你" }), yellow = await token(page, "--warning");
     await push(page, `resource:taskTold:${uuid(411)}`, read({ told: [{ sessionId: uuid(200), at: at("12:36") }] })); await line.getByRole("button", { name: "看它怎么处理" }).waitFor({ timeout: 5_000 });
-    await asked({ place: "waiting_you", since: at("14:35"), forYou: true }); await way.waitFor({ timeout: 5_000 });
-    assert.match(await words(line), /^导出文件名乱码 开 开发乙 停住了：对话太长，超过了模型的上限 做 等你定 2 小时 6 分 在“今天”等你$/); assert.deepEqual([await ink(why), await ink(way), await ink(line.getByText("2 小时 6 分"))], [red, yellow, yellow]);
-    assert.equal(await line.locator("span.bg-border > span").first().evaluate((one: Element) => getComputedStyle(one).backgroundColor), yellow);
+    await asked({ place: "waiting_you", since: at("14:00"), forYou: true }); await way.waitFor({ timeout: 5_000 });
+    assert.match(await words(line), /^导出文件名乱码 开 开发乙 停住了：对话太长，超过了模型的上限 做 等你定 42 分钟 在“今天”等你$/, "since they were asked, not since it stopped"); assert.deepEqual([await ink(why), await ink(way), await ink(line.getByText("42 分钟"))], [red, yellow, yellow]); assert.deepEqual(await titles(page, "等太久了"), ["导出文件名乱码"]);
+    assert.equal(await line.locator("span.bg-border > span").last().evaluate((one: Element) => getComputedStyle(one).backgroundColor), yellow);
+    // Asked less than half an hour ago, it is in time, however long it stands still; and not told when they were asked, no time is written.
+    await asked({ place: "waiting_you", since: at("14:27"), forYou: true }); await line.getByText("15 分钟", { exact: true }).waitFor({ timeout: 5_000 }); assert.deepEqual(await titles(page, "正常等着"), ["导出文件名乱码"]);
+    await asked({ place: "waiting_you", since: null, forYou: true }); await line.getByText("15 分钟", { exact: true }).waitFor({ state: "detached", timeout: 5_000 }); assert.match(await words(line), /做 等你定 在“今天”等你$/); await asked({ place: "waiting_you", since: at("14:00"), forYou: true }); await line.getByText("42 分钟").waitFor({ timeout: 5_000 });
     await line.getByRole("button", { name: "导出文件名乱码" }).click(); const mine = column(page, "导出文件名乱码"); await mine.getByRole("button", { name: "在“今天”等你" }).waitFor({ timeout: 5_000 });
     const steps_ = await said(page, "导出文件名乱码", "走到哪一步"); assert.match(steps_.at(-2)!, /停住了：对话太长/); assert.equal(steps_.at(-1), "现在 在“今天”等你");
     await page.keyboard.press("Escape"); await mine.waitFor({ state: "detached", timeout: 3_000 }); await asked({ place: "rework" }); await again.waitFor({ timeout: 5_000 }); assert.equal(await way.count(), 0);
