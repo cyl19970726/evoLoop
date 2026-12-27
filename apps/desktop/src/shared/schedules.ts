@@ -195,7 +195,8 @@ export function outcomeWords(outcome: Occurrence["state"], taskState: string | u
 /** One of the last times a routine came round, as the service lists them (`recent`). An older service and a timed series list none. */
 export interface Recent { plannedAtUtc: string; observedAtUtc: string; state: "created" | "queued" | "skipped"; task: { taskId: string; state: string } | null }
 export type Ran = "done" | "late" | "open" | "cancelled" | "skipped" | "queued" | "unknown";
-export interface Run { at: number; ran: Ran; words: string }
+/** `said`: what became of it; `words`: the same after its day and time. */
+export interface Run { at: number; ran: Ran; said: string; words: string }
 
 /** The last seven of them, oldest first. Late: opened longer after its time than the service waits before it calls one overdue. */
 export function recentRuns(item: RoutineHealthItem, zone: Zone): Run[] {
@@ -204,17 +205,17 @@ export function recentRuns(item: RoutineHealthItem, zone: Zone): Run[] {
   return listed.slice(-7).map(({ plannedAtUtc, observedAtUtc, state, task }) => {
     const at = Date.parse(plannedAtUtc), late = state === "created" && Date.parse(observedAtUtc) - at > routineOverdueGraceMinutes * MINUTE;
     const ran: Ran = state !== "created" ? state : !task ? "unknown" : task.state === "done" ? (late ? "late" : "done") : task.state === "cancelled" ? "cancelled" : "open";
-    const said = ran === "late" ? "晚了才开，办完了" : ran === "open" && late ? "晚了才开，还没办完" : outcomeWords(state, task?.state);
-    return { at, ran, words: `${dateWords(dayOf(at, zone))} ${clockTime(at, zone)} ${said}` };
+    const said = ran === "late" ? "晚了才开，办完了" : ran === "open" && late ? "晚了才开，还没办完" : ran === "unknown" ? "开了任务，结果没读到" : outcomeWords(state, task?.state);
+    return { at, ran, said, words: `${dateWords(dayOf(at, zone))} ${clockTime(at, zone)} ${said}` };
   });
 }
 
-const counted: ReadonlyArray<[string, readonly Ran[]]> = [["办完", ["done", "late"]], ["还没办完", ["open"]], ["任务取消", ["cancelled"]], ["跳过", ["skipped"]], ["排着", ["queued"]], ["开了任务", ["unknown"]]];
-/** The squares of a row, said for who cannot see them. */
-export const runsSaid = (runs: readonly Run[]): string => runs.length === 0 ? "" : `最近 ${runs.length} 次：${counted.flatMap(([word, of]) => {
-  const many = runs.filter(run => of.includes(run.ran)).length;
-  return many ? [`${word} ${many} 次`] : [];
-}).join("，")}`;
+/** The squares of a row, said for who cannot see them: everything a square or its words tell apart is told apart here. */
+export function runsSaid(runs: readonly Run[]): string {
+  const many = new Map<string, number>();
+  for (const run of runs) many.set(run.said, (many.get(run.said) ?? 0) + 1);
+  return runs.length ? `最近 ${runs.length} 次：${[...many].map(([said, times]) => `${said} ${times} 次`).join("；")}` : "";
+}
 
 export const misfireWords = (policy: MisfirePolicy): string =>
   policy.kind === "skip" ? "错过的不补" : policy.kind === "latest" ? "补跑最近一次" : `错过的最多补 ${policy.maxCatchUp} 次`;

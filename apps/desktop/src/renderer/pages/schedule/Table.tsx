@@ -13,13 +13,14 @@ const dots: Record<Look, string> = {
 };
 const saidOf: Record<Look, string> = { done: "办完了", doing: "开了任务，还没办完", past: "过了", ahead: "还没到", skipped: "跳过了", missed: "该跑，没有记录" };
 
+/** Done is neutral grey, never green (the palette's rule, and the dots along the day). Cancelled and waiting are hollow, so that they are not taken for done. */
 const squares: Record<Ran, string> = {
-  done: "bg-done", late: "bg-warning", open: "bg-running", cancelled: "bg-idle", skipped: "bg-destructive", queued: "border border-figure-rest", unknown: "bg-idle",
+  done: "bg-done", late: "bg-warning", open: "bg-running", cancelled: "border border-line-strong", skipped: "bg-destructive", queued: "border border-dashed border-figure-rest", unknown: "bg-idle",
 };
 /** The columns of the table: with the day drawn along the rows, the last times, both or neither. */
 const columnsOf = (hours: boolean, recent: boolean): string => hours
   ? recent ? "grid-cols-[minmax(170px,230px)_minmax(0,1fr)_108px_minmax(84px,110px)]" : "grid-cols-[minmax(170px,230px)_minmax(0,1fr)_minmax(84px,110px)]"
-  : recent ? "grid-cols-[minmax(0,1fr)_108px_84px]" : "grid-cols-[minmax(0,1fr)_auto]";
+  : recent ? "grid-cols-[minmax(0,1fr)_108px_112px]" : "grid-cols-[minmax(0,1fr)_auto]";
 
 /** Where a moment falls along the day, in percent. */
 const along = (at: number, from: number): string => `${Math.max(0, Math.min(100, (at - from) / day * 100))}%`;

@@ -185,6 +185,9 @@ test("the last times a routine came round: what became of each, a late one told 
   assert.deepEqual(recentRuns(withRecent([]), zone), []);
   assert.deepEqual(recentRuns(listed, null), [], "no zone heard of yet: no days are written");
   assert.equal(recentRuns(withRecent([...listed.recent, run("2026-12-28T02:00:00", "created", "done")]), zone).length, 7);
-  assert.equal(runsSaid(runs), "最近 7 次：办完 2 次，还没办完 1 次，任务取消 1 次，跳过 1 次，排着 1 次，开了任务 1 次");
+  // A square cannot be heard: what a sighted reader tells apart is said apart, the late ones too.
+  assert.equal(runsSaid(runs), "最近 7 次：办完了 1 次；晚了才开，办完了 1 次；开了任务，还没办完 1 次；开的任务取消了 1 次；跳过了 1 次；排着，还没开任务 1 次；开了任务，结果没读到 1 次");
+  const twice = recentRuns(withRecent([run("2026-12-26T02:00:00", "created", "done"), run("2026-12-27T02:00:00", "created", "done")]), zone);
+  assert.equal(runsSaid(twice), "最近 2 次：办完了 2 次");
   assert.equal(runsSaid([]), "");
 });
