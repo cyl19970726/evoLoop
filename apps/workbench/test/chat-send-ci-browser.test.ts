@@ -121,11 +121,13 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     };
     const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `chat-${name}-${viewport.width}.png`) }); };
     // On a phone the conversation moves up the page as the card folds and down as it opens, so a resting pointer ends up off it, and a wheel there
-    // scrolls the page: the pointer is put over the conversation before each wheel.
-    const wheel = async (down: number) => {
+    // scrolls the page: the pointer is put over the conversation before each wheel. On a slow machine much of that move can fall between the two, so it is
+    // put where the conversation will still be: a quarter down it when the list is on its way up, three quarters when it is on its way down. Mostly a wheel
+    // going down folds the card (the list goes up) and one going up opens it; where the card is already on its way the other way, the call says so.
+    const wheel = async (down: number, goesUp = down > 0) => {
       if (viewport.width < 760) {
         const box = (await page.locator(".workspace-timeline-scroll").boundingBox())!;
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height * (goesUp ? .25 : .75));
       }
       await page.mouse.wheel(0, down);
     };
@@ -315,7 +317,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         if (opening) { await toTheTop(); await page.locator("[data-now-fold=open]").first().waitFor(); }
         else { await wheel(150); await page.locator("[data-now-fold=collapsed]").first().waitFor(); }
         before = await at();
-        for (let step = 0; step < 3; step++) { await wheel(150); await frames(); }
+        for (let step = 0; step < 3; step++) { await wheel(150, !(opening && step === 0)); await frames(); }
         assert.ok(await folding(), `${viewport.width}: the steps landed ${what}`);
         await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
         await reached(before, 450, what);
@@ -366,7 +368,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       await fromTheTop();
       await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
       await wheel(150); await page.locator("[data-now-fold=collapsed]").first().waitFor();
-      await wheel(-99999);
+      await wheel(-99999, true);
       await page.locator("[data-now-fold=open]").first().waitFor();
       await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
       await atRest();
