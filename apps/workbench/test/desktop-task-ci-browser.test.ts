@@ -1988,8 +1988,8 @@ test("the Task page's 记录 says all a Session was given and lost, names no one
     state, ack: null, actorId: uuid(101), reason, updatedAt: at(minute) });
   const step = (n: number, state: string, minute: number, more: Record<string, unknown> = {}) => ({ projectId: uuid(1), taskId, taskRevisionId: "rev", version: n, teamVersion: 1, recipientActorId: uuid(100),
     assignedBy: uuid(101), actorId: uuid(101), at: at(minute), note: "", state, ...more });
-  const made = scene(detail({ deliveries: [handed] }));
-  const seat = (id: string, name: string, role: string, session: string) => ({ id, name, roleId: role, chat: { sessionKey: `owned:${id}` }, sessionId: session, state: "idle", sessionIds: [session] });
+  const task = detail({ deliveries: [handed] }), made = scene({ ...task, revision: { ...task.revision, actorId: uuid(101), reason: "" } });
+  const seat =(id: string, name: string, role: string, session: string) => ({ id, name, roleId: role, chat: { sessionKey: `owned:${id}` }, sessionId: session, state: "idle", sessionIds: [session] });
   made.resources!["resource:team"] = read({ members: [seat("m1", "开发甲", uuid(100), sessionId), seat("m3", "开发乙", uuid(100), uuid(202)), seat("m2", "统筹", uuid(101), uuid(201))] });
   made.resources![`resource:taskAssignmentHistory:${taskId}`] = read({ items: [version(4, "released", 7, "先做别的"), version(3, "assigned", 5, "Session line: assigned on the started revision (entry e1)"),
     version(2, "accepted", 4, "接了"), version(1, "assigned", 3, "派给它")], nextCursor: null });
