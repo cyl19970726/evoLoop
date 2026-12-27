@@ -24,7 +24,8 @@ export function useSetGoing(stop: Pick<Stop, "sessionId" | "cause">, target: Cha
   const failed = lastStop(rows);
   const hold = useHold(target, stop.sessionId, true, stoppedWork(rows, failed, view?.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
   // What the card of the stopped Turn is headed with in its chat.
-  const cause = failed ? stoppedWords(failed.turn).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
+  const asked = !!useResourceIf("recovery", stop.sessionId).data?.halted;
+  const cause = failed ? stoppedWords(failed.turn, false, asked).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
   // Pressed before the chat is read, nothing would be said to go on with.
   const unread = !view && chat.freshness !== "failed";
   return { cause, hold: hold && unread ? { ...hold, releasing: true } : hold };

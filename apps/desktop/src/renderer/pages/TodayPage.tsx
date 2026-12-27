@@ -185,9 +185,16 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     const page = scroll.current;
     if (restored.current || !left || !page) return;
     if (left.doing) {
-      // Listed from what is in progress and the map: once they are here, the row is.
+      // What stands above these rows comes with the decisions and the map and pushes them down: waited for, as the rows themselves are.
+      if ([decisions, mapRead, workRead].some(read => !read.data && read.freshness === "checking")) return;
+      // Behind 还有 by now: the list is opened.
+      if (!allDoing && underWay.findIndex(task => task.id === left.taskId) >= doingShown) { setAllDoing(true); return; }
       const row = page.querySelector<HTMLElement>(`[data-doing="${left.taskId}"]`);
-      if (!row) return;
+      if (!row) {
+        // Found not to be there once what lists it has been read again, nothing is moved.
+        if (workRead.freshness !== "checking" && mapRead.freshness !== "checking") restored.current = true;
+        return;
+      }
       restored.current = true;
       page.scrollTop = left.top;
       row.scrollIntoView({ block: "nearest" });

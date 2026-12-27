@@ -65,7 +65,7 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
         // Where it stands is the goal map's word; nobody is doing it while its agent is stopped.
         // One that goes in circles gets nowhere only with what is still its own to do.
-        const stuck = !!member && !standing?.back && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
+        const stuck = !!member && !standing?.back && !standing?.stopped && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
         // Out of its maker's hands for certain, it is not held up by them: that they stand still is not said of it, and who it waits for is, as 目标与任务 has it.
         const still = stoppedRole(task.owner);
         const elsewhere = still && standing && outOfHands(standing, member?.name, roles.get(task.owner!)?.data?.proposal.title) ? standing : null;

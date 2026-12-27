@@ -120,12 +120,12 @@ export function stopCause(known: { gate: Pick<SessionRecoveryGate, "causeState" 
   if (gate?.failureCategory) return stopTitle(gate.failureCategory);
   return known?.halted && (gate?.causeState === "failed" || gate?.causeState === "interrupted") ? halted : null;
 }
-/** `byYou`: the person pressed "停下" on this Turn. */
-export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">, byYou = false): Stopped {
+/** `byYou`: the person pressed "停下" on this Turn. `asked`: what holds the Session says somebody asked for the stop. */
+export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">, byYou = false, asked = false): Stopped {
   const failure = turn.failure;
   if (byYou && !failure && turn.state === "interrupted") return { title: "你让它停下了", next: "说一句，它就接着做。", retry: true };
-  // Broken off with nothing said of why: an engine that died is written down so too, so who stopped it is not claimed.
-  if (!failure) return turn.state === "interrupted" ? { title: brokeOff, next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
+  // Broken off with nothing said of why: an engine that died is written down so too, so it was stopped only where somebody is known to have asked.
+  if (!failure) return turn.state === "interrupted" ? { title: asked ? halted : brokeOff, next: "做到一半停下，不会自己接着做。", retry: true } : stops.unreported!;
   if ((failure.category === "connection_lost" || failure.category === "native_failure") && /tim(ed? ?|e)out|ETIMEDOUT/i.test(failure.message ?? "")) return timedOut;
   return stops[failure.category] ?? stops.native_failure!;
 }

@@ -69,12 +69,17 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
 function Picture({ tile, faded }: { tile: Tile; faded: boolean }) {
   if (tile.kind !== "image") return null;
   const look = `size-full object-cover ${faded ? "opacity-40" : ""}`;
-  if (tile.url) return <img src={tile.url} alt={tile.name} className={look} />;
+  if (tile.url) return <Drawn key={tile.url} url={tile.url} name={tile.name} className={look} />;
   return tile.sent ? <FromService sessionId={tile.sent.sessionId} mediaId={tile.sent.mediaId} name={tile.name} className={look} /> : <Named name={tile.name} />;
 }
 function FromService({ sessionId, mediaId, name, className }: { sessionId: string; mediaId: string; name: string; className: string }) {
   const picture = useMediaUrl(`owned:${sessionId}`, mediaId, "thumb");
-  return picture.url ? <img src={picture.url} alt={name} className={className} /> : <Named name={name} />;
+  // Nothing while it is being read: the name is for one that will not be drawn.
+  return picture.url ? <Drawn key={picture.url} url={picture.url} name={name} className={className} /> : picture.failed ? <Named name={name} /> : null;
+}
+function Drawn({ url, name, className }: { url: string; name: string; className: string }) {
+  const [broken, setBroken] = useState(false);
+  return broken ? <Named name={name} /> : <img src={url} alt={name} className={className} onError={() => setBroken(true)} />;
 }
 function Named({ name }: { name: string }) {
   return <span className="flex size-full items-center p-1"><span className="line-clamp-3 w-full text-center text-caption leading-[14px] text-text-secondary [overflow-wrap:anywhere]">{name}</span></span>;
