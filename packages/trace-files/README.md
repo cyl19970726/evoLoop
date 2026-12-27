@@ -114,7 +114,7 @@ npm run --silent traces -- --config /ABS/private/traces.json read claude:aaaaaaa
 
 所以打开的内容照样当私密材料看，别往外贴。
 
-只要遮、不要收记录的，从 `@evoloop/trace-files/mask` 导入，它不读文件。协调服务按词找群助手发的话（`evoloop group find`）用的就是它，只许用它。`maskKeeping(话, 登记过的单号)` 跟 `mask` 一样，只多留一样：单号跟邮箱、密码写在一起，本来会被当成密码遮掉，登记过的留着；写成“密码：单号”、紧跟在邮箱后面、或者长得像密钥的，照样遮。
+只要遮、不要收记录的，从 `@evoloop/trace-files/mask` 导入，它不读文件。协调服务按词找群里的话（`evoloop group find`）用的就是它，只许用它。群里的话用 `maskAmong(话, { before, after }, 登记过的单号, 说过是密码的)`，比 `mask` 多三样：前后几条说到密码的，这条里像密码的也遮；`toldIn(几条话)` 记下哪些词被说成过密码，别处再出现也遮；登记过的单号跟邮箱、密码写在一起也留着，但写成“密码：单号”、同一行紧跟在邮箱后面、或者长得像密钥的，照样遮。`strongIn(话)` 列出一条话里自己就像密码的词，好去查别处有没有说它是密码。
 
 ## 接下来
 

@@ -81,10 +81,14 @@ export function nearSpans(text: string, before: Reach = [0, 0], after = 0): Span
     return spans.map(([from, to]): Span => [line.from + from, line.from + to]);
   });
 }
-/** How far into the next message reaches what this one speaks of at its end. */
-export function reachOn(text: string): Reach {
+/**
+ * How far into the next message reaches what this one speaks of at its end. `chat`: messages of a group, where many talk of many things and an address is in
+ * every other one: after it only what stands alone on its line is likely its password.
+ */
+export function reachOn(text: string, chat = false): Reach {
   const lines = linesOf(text.slice(-2 * EDGE * LONG)).slice(-EDGE);
-  return [lines.some(line => line.tells) ? NEAR : lines.at(-1)?.address ? 1 : 0, lines.some(line => line.names) ? NEAR : 0];
+  const address = !!lines.at(-1)?.address;
+  return [lines.some(line => line.tells) ? NEAR : address && !chat ? 1 : 0, lines.some(line => line.names) || address && chat ? NEAR : 0];
 }
 /** What a command speaks of anywhere in it, for what it gave back: which of its lines gave the first one is not known. */
 export const reachOver = (text: string): Reach => [SPOKEN.test(unescaped(text)) ? NEAR : 0, 0];

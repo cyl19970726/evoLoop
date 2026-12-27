@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
-import { COVER, IMAGE, mask } from "../src/index.ts";
-import { UNSHOWN, coverTogether, knownIn, maskAfter, maskKeeping, maskPart, maskValue, type Masked } from "../src/mask.ts";
+import { COVER, IMAGE, mask as alone } from "../src/index.ts";
+import { UNSHOWN, coverTogether, knownIn, maskAfter, maskAmong, maskPart, maskValue, strongIn, toldIn, type Known, type Masked } from "../src/mask.ts";
 import { partsOf } from "../src/rows.ts";
 import { alphabets, leaked, random } from "./records.ts";
 
+/** Every example here is asked of both: of a message among others, with nobody around it, no more is shown than of one by itself. */
+const mask = (text: string, known?: Known, command = false): Masked => {
+  const shown = alone(text, known, command); let from = 0;
+  if (!command) for (const piece of maskAmong(text, {}, undefined, known).split(COVER)) { const at = shown.indexOf(piece, from); assert.ok(at >= 0, `${piece} of ${shown}`); from = at + piece.length; }
+  return shown;
+};
 const issued = (): Record<string, string> => ({
   anthropic: `sk-ant-api03-${random("base64url", 60)}`, openai: `sk-proj-${random("base62", 40)}`, github: `ghp_${random("base62", 36)}`, fineGrained: `github_pat_${random("base62", 22)}_${random("base62", 50)}`,
   gitlab: `glpat-${random("base64url", 20)}`, slack: `xoxb-1234567890-${random("base62", 24)}`, aws: `AKIA${random("base32", 16)}`, google: `AIza${random("base64url", 35)}`,
@@ -296,13 +302,21 @@ test("the number of an order on record stays beside an address or a password, an
   const kept = new Set(["7730021", "A-7730021"]), none = new Set<string>(), address = "someone@example.com";
   for (const text of [`${address} 单号 7730021 退了吗`, `${address}\n单号7730021，退了吗`, `${address} 看下 #7730021`, `${address} 单号 A-7730021 到了`, "单号 7730021\n密码另发"]) {
     assert.ok(mask(text).includes(COVER), text);
-    assert.equal(maskKeeping(text, kept), text);
-    assert.equal(maskKeeping(text, none), mask(text), "as mask when nothing is on record");
+    assert.equal(maskAmong(text, {}, kept), text);
+    assert.equal(maskAmong(text, {}, none), mask(text), "as mask when nothing is on record");
   }
-  assert.equal(maskKeeping(`${address} 单号 7730021 和 7730022`, kept), `${address} 单号 7730021 和 ${COVER}`);
-  assert.equal(maskKeeping(`${address} 单号 7730021 密码 Abc12345!`, kept), `${address} 单号 7730021 密码 ${COVER}`);
+  assert.equal(maskAmong(`${address} 单号 7730021 和 7730022`, {}, kept), `${address} 单号 7730021 和 ${COVER}`);
+  assert.equal(maskAmong(`${address} 单号 7730021 密码 Abc12345!`, {}, kept), `${address} 单号 7730021 密码 ${COVER}`);
   // Written as the password itself, right after the address as an account is handed over, or of the shape of a key: covered whatever is on record.
-  for (const [text, word] of [["密码：7730021", "7730021"], [`${address} A-7730021`, "A-7730021"], ["密码是 7730021 吧", "7730021"], [`token ${issued().github}`, issued().github!]] as const) assert.equal(leaked(word, maskKeeping(text, new Set([word]))), false, text);
+  for (const [text, word] of [["密码：7730021", "7730021"], [`${address} A-7730021`, "A-7730021"], ["密码是 7730021 吧", "7730021"], [`token ${issued().github}`, issued().github!]] as const) assert.equal(leaked(word, maskAmong(text, {}, new Set([word]))), false, text);
   const plain = "单号 7730021 已出，A-7730021 还在等";
-  assert.equal(maskKeeping(plain, none), plain);
+  assert.equal(maskAmong(plain, {}, none), plain);
+});
+
+test("a message is covered by what was said right before and right after it, and by where a word of it is told as a password", () => {
+  const among = (text: string, before: string[] = [], after: string[] = [], told: string[] = [], kept: string[] = []) => maskAmong(text, { before, after }, new Set(kept), toldIn(told));
+  assert.deepEqual([among("Abc12345!"), among("Abc12345!", ["密码发我"]), among("Abc12345!", ["密码发我", "好", "稍等"]), among("Abc12345!", ["密码发我", "一", "二", "三", "四", "五"]), among("Abc12345!", [], ["这是密码"]), among("Abc12345!", ["someone@example.com"])], ["Abc12345!", COVER, COVER, "Abc12345!", COVER, COVER]);
+  assert.deepEqual([among("7730021 到了吗", ["someone@example.com"]), among("7730021 到了吗", ["密码发我"]), among("7730021 到了吗", ["密码发我"], [], [], ["7730021"]), among("7730021", ["someone@example.com"], [], [], ["7730021"])], ["7730021 到了吗", `${COVER} 到了吗`, "7730021 到了吗", "7730021"]);
+  assert.deepEqual([among("登不上 Abc12345! 啊", [], [], ["密码：Abc12345!"]), among("登不上 Abc12345! 啊", [], [], ["单号 Abc12345! 退了"])], [`登不上 ${COVER} 啊`, "登不上 Abc12345! 啊"]);
+  assert.deepEqual([strongIn("登不上 (Abc12345!) 和 x-Kbz48213-y，单号 7730021 见 https://example.com/order，Abc12345!"), strongIn("都是平常话 hello world 2026-12-01"), strongIn("用 a!B2c#4d 登")], [["Abc12345", "Kbz48213"], [], ["a!B2c#4d"]]);
 });

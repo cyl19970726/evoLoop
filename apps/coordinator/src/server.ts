@@ -305,6 +305,8 @@ export async function buildServer(options: {
   groupHarnessSendGate?: SendGateModeOf;
   /** The send gate's thresholds and each group's owners, from the enabled groupHarness entry. */
   groupHarnessGateSettings?: GateSettingsOf;
+  /** 按词找: who may look for a word in the groups of a project. Absent: nobody. */
+  groupHarnessFind?: (projectId: string) => Promise<import("./group-harness/find.js").FindSettings | null>;
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
   goalMapPool?: Pool;
@@ -1262,7 +1264,7 @@ export async function buildServer(options: {
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
-    async (projectId, ids, actorId) => await ownSessions?.hidden(projectId, ids, actorId) ?? []);
+    { settings: options.groupHarnessFind ?? (async () => null), ownSessionsOfOthers: async (projectId, ids, actorId) => await ownSessions?.hidden(projectId, ids, actorId) ?? [] });
   if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool, options.personsOf, options.projectTimeZone);

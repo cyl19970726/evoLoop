@@ -5,7 +5,7 @@
 // When in doubt it covers: a covered commit hash costs a second look, a printed key costs the key.
 
 import { farthest, nearSpans, reachBack, reachOn, reachOver, tellingLines, type Reach } from "./nearby.js";
-import { Known, ORDINARY, lateSpans, passwordSpans, unescaped, type Span } from "./passwords.js";
+import { Known, ORDINARY, lateSpans, passwordSpans, strong, unescaped, type Span } from "./passwords.js";
 
 declare const masked: unique symbol;
 export type Masked = string & { readonly [masked]: true };
@@ -306,18 +306,28 @@ const COLOUR = /\u001b\[[0-9;?]*[A-Za-z]/g;
 export const UNSHOWN = "这条命令提到了密码，没给看";
 
 export function mask(text: string, known?: Known, command = false): Masked { return atLast(maskPart(text, known, command)); }
+const NONE: ReadonlySet<string> = new Set();
+const besides = (text: string, spans: readonly Span[], kept: ReadonlySet<string>): readonly Span[] => kept.size ? spans.filter(([from, to]) => !text.slice(from, to).split(/[,/;|+&]/).every(one => kept.has(one.replace(/^#/, "")))) : spans;
 /**
- * As `mask`, but what is exactly one of `kept` is not covered for standing near an address or a password: the number of an order that is on record as one.
- * What has a reason of its own to be covered (it is written as somebody's password, it looks like a key) is covered all the same.
+ * One message of a group of people, covered also by what was said right before and right after it: an address in one and the password alone in the next.
+ * What is exactly one of `kept`, or several of them in a row, is not covered for standing near an address or a password: the number of an order that is on record as one. What has a reason
+ * of its own to be covered (it is written as somebody's password, it looks like a key) is covered all the same.
  */
-export function maskKeeping(text: string, kept: ReadonlySet<string>): Masked {
-  const covered = byThemselves(text);
-  return atLast(replaced(covered, nearSpans(covered).filter(([from, to]) => !kept.has(covered.slice(from, to).replace(/^#/, ""))), () => COVER) as Masked);
+export function maskAmong(text: string, around: { before?: readonly string[]; after?: readonly string[] }, kept: ReadonlySet<string> = NONE, known?: Known): Masked {
+  const part = (said: string): Part => ({ text: maskPart(said, known, false, kept), words: true, chat: true }), side = (all: readonly string[] = []) => all.length ? [part(all.join("\n"))] : [];
+  return coverTogether([part(text)], side(around.before), side(around.after), kept)[0]!;
 }
+/** Of each word here that looks like a password by itself, its longest run of letters and digits, or all of it where that is too short to look for: where else that is said, the word may be told as one. */
+export const strongIn = (text: string): string[] => [...new Set([...text.matchAll(/[\w!@#$%^&*?+.~-]{6,40}/g)].filter(hit => strong(hit[0])).map(([word]) => {
+  const run = word.split(/[^A-Za-z0-9]+/).reduce((best, one) => one.length > best.length ? one : best);
+  return run.length < 4 ? word : run;
+}))];
+/** The passwords that are written as such in any of these, to be covered where one stands without the word. Not what merely stands near one. */
+export function toldIn(texts: Iterable<string>): Known { const known = new Known(); for (const text of texts) known.learn(text, tellingName); return known; }
 /** As `mask`, for what goes on to `coverTogether`, which looks at what stands around it before the last is added. */
-export function maskPart(text: string, known?: Known, command = false): Masked {
+export function maskPart(text: string, known?: Known, command = false, kept: ReadonlySet<string> = NONE): Masked {
   const covered = byThemselves(text, known, command);
-  return replaced(covered, nearSpans(covered), () => COVER) as Masked;
+  return replaced(covered, besides(covered, nearSpans(covered), kept), () => COVER) as Masked;
 }
 /** What is added when all else is covered. The other rules tell what a value is by the words beside it, and these cover some of those words: any earlier, and less would be covered in the end. */
 function atLast(text: Masked): Masked { return replaced(text, [...handedSpans(text), ...lateSpans(text)], () => COVER) as Masked; }
@@ -328,12 +338,12 @@ function byThemselves(text: string, known?: Known, command = false): string {
   return coverWrapped(plain, covered);
 }
 
-/** One message of a stretch. `words`: said by someone, not a tool's. `call` and `answers` tie what a tool gave back to what it was asked. `of`: the same for all pieces of one message, said and pasted, in the order written. */
-export interface Part { text: Masked; words?: true; call?: string; answers?: string; of?: unknown }
+/** One message of a stretch. `words`: said by someone, not a tool's. `call` and `answers` tie what a tool gave back to what it was asked. `of`: the same for all pieces of one message, said and pasted, in the order written. `chat`: of a group of people. */
+export interface Part { text: Masked; words?: true; chat?: true; call?: string; answers?: string; of?: unknown }
 interface Whole { on: Reach; back: number; saidOn: Reach; saidBack: number }
 /** The messages of one stretch, each covered once more by what stands around it: the message before and the one after, for words the last words said before, for what a tool gave back its call and the words that led to it. A message in pieces tells those around it as a whole, and what is said in it tells of all that is pasted in it. `ahead`, `next`: the messages on either side of the stretch, only looked at. */
-export function coverTogether(parts: readonly Part[], ahead: readonly Part[] = [], next: readonly Part[] = []): Masked[] {
-  const all = [...ahead, ...parts, ...next], reach = all.map(part => reachOn(part.text)), back = all.map(part => reachBack(part.text)), asked = new Map<string, Reach>(), told = new Known(); let said: Reach | undefined, led: Reach | undefined, spoke: Whole | undefined;
+export function coverTogether(parts: readonly Part[], ahead: readonly Part[] = [], next: readonly Part[] = [], kept: ReadonlySet<string> = NONE): Masked[] {
+  const all = [...ahead, ...parts, ...next], reach = all.map(part => reachOn(part.text, part.chat)), back = all.map(part => reachBack(part.text)), asked = new Map<string, Reach>(), told = new Known(); let said: Reach | undefined, led: Reach | undefined, spoke: Whole | undefined;
   const wholes: Whole[] = [], later: number[] = [];
   all.forEach((part, i) => {
     const whole = wholes[i] = i && part.of !== undefined && all[i - 1]!.of === part.of ? wholes[i - 1]! : { on: [0, 0], back: 0, saidOn: [0, 0], saidBack: 0 };
@@ -346,7 +356,7 @@ export function coverTogether(parts: readonly Part[], ahead: readonly Part[] = [
     const after = Math.max(wholes[i + 1] === whole ? back[i + 1]! : wholes[i + 1]?.back ?? 0, part.words || part.of === undefined ? later[i]! : whole.saidBack);
     if (part.words) { said = led = spoke === whole ? farthest(said, reach[i]) : reach[i]; spoke = whole; } else if (part.answers && part.of === undefined) led = undefined;
     if (part.call) asked.set(part.call, farthest(reach[i], reachOver(part.text), led));
-    return i < ahead.length || i >= ahead.length + parts.length ? [] : nearSpans(part.text, before, after);
+    return i < ahead.length || i >= ahead.length + parts.length ? [] : besides(part.text, nearSpans(part.text, before, after), kept);
   }).slice(ahead.length, ahead.length + parts.length);
   parts.forEach((part, i) => { for (const [from, to] of near[i]!) told.add(part.text.slice(from, to)); });
   return parts.map((part, i) => atLast(replaced(part.text, [...near[i]!, ...told.spans(part.text)], () => COVER) as Masked));

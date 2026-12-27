@@ -30,7 +30,7 @@
 | `packages/connector-feishu` | `CollaborationConnector` 的一个实现，配置打开才启用（DEC-066） | 持有 Task 或日程主数据；绕过 core 写库 | `contracts` |
 | `packages/adapter-wiki-openviking` | 外置知识后端的适配包，配置了知识后端才启用；功能不在文档里描述（DEC-065） | — | `contracts` |
 | `packages/trace-files` | 轨迹库里收桌面记录的那一半：按一件活、一个人或一段时间，答出 Claude 桌面的原始记录在哪个文件、哪一段；打开时先遮密钥。只记位置，不另存正文；默认关着，只读私有配置点了名的文件夹。收记录的这一半只有本机命令 `scripts/traces.mjs` 用，用法见 `packages/trace-files/README.md`；遮密钥的那一半（`./mask`）协调服务也用 | 读 evoLoop 席位自己的记录（走会话时间线的权限）；连数据库、协调服务或网络；用模型；判断谁对谁错 | 没有依赖 |
-| `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`fastify`、`@fastify/static`、`pg` |
+| `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`trace-files` 的 `./mask`、`fastify`、`@fastify/static`、`pg` |
 | `apps/workbench` | 工作台前端：任务、过程文档、职责、运行、日程、协作与复核等页面，按权限调用共同 API；构建产物由协调服务或 Hub 提供（见[前端架构](../frontend/architecture.md)） | 导入 core 或平台 SDK；持有服务凭据；直接写库；嵌入或假定控制桌面客户端里的会话 | `contracts`（浏览器安全的子路径）、`ui`、React、TanStack Router 与 Query、Tailwind、Vite |
 | `apps/desktop` | Mac 客户端（第一批在做，见[数据层](desktop-data-layer.md)）：主进程管登录、推送连接和本机一份，页面只经一个受校验的口子取数和发命令 | 导入 core 或平台 SDK；在页面里拿到令牌或联网；在本机改业务状态 | `contracts`、`ui`、Electron、React、Vite |
 | `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`、`yaml`（本地清单）；不导入 `apps/coordinator` |
@@ -87,7 +87,7 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 
 [打开交互图](../assets/packages-dependencies.html) · [Archify 图源](../assets/packages-dependencies.architecture.json)
 
-`trace-files` 有两半。读这台机器上记录文件的那一半，只有本机命令 `scripts/traces.mjs` 用。遮密钥和密码的那一半单开一个入口 `@evoloop/trace-files/mask`，它不碰文件，协调服务按词找群助手发的话时用它。
+`trace-files` 有两半。读这台机器上记录文件的那一半，只有本机命令 `scripts/traces.mjs` 用。遮密钥和密码的那一半单开一个入口 `@evoloop/trace-files/mask`，它不碰文件，协调服务按词找群里的话时用它。
 
 | 规则 | 说明 |
 | --- | --- |

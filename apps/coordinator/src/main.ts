@@ -1755,7 +1755,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
     retry: (projectId, noticeId, groupId, again) => retryNoticeCopy({ store: new PgGroupNotices(pool, projectId), now: clock.now, author: harnessPrincipal,
       cancel: cancelAsAuthor(service, harnessPrincipal) }, projectId, noticeId, groupId, again) },
   groupHarnessSendGate: groupHarnessWiring.sendGate,
-  groupHarnessGateSettings: groupHarnessWiring.gateSettings,
+  groupHarnessGateSettings: groupHarnessWiring.gateSettings, groupHarnessFind: groupHarnessWiring.find,
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
   capabilityTrials,
