@@ -885,12 +885,37 @@ test("today: what waits for the person is listed once, under 等你, and is not 
   // Neither of the two that wait, and no row of its own for the agent they are with: it has its Task here already.
   assert.equal(await doing.getByRole("listitem").count(), 1);
   assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 件/);
+  // An agent at work on no Task is one more line, and no 件: the heading's number would not be that of the lines, so none is written.
+  const team = resources["resource:team"] as any;
+  const extra = { id: "m2", name: "整理", roleId: uuid(101), chat: { sessionKey: `owned:${uuid(202)}` }, sessionId: uuid(202), state: "working", sessionIds: [uuid(202)] };
+  const idle = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:team": { ...team, data: { ...team.data, members: [...team.data.members, extra] } } } });
+  await toToday(idle.page);
+  const more = idle.page.getByRole("region", { name: "正在做" });
+  await more.getByText("整理", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await more.getByRole("listitem").count(), 2);
+  assert.doesNotMatch(await more.getByRole("heading").innerText(), /件/);
   // The goal map not read: nothing is known to wait, and all of them stand here as before.
   const unread = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:goalMap": { data: null, readAt: null, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } } } });
   await toToday(unread.page);
   const all = unread.page.getByRole("region", { name: "正在做" });
   await all.getByText(tasks[0]!.title).waitFor({ timeout: 5_000 });
   assert.equal(await all.getByRole("listitem").count(), 3);
+  // Not read is not known: how many somebody is on cannot be told, so no number is given. A service that has no goal map counts them all.
+  assert.doesNotMatch(await all.getByRole("heading").innerText(), /件/);
+  const none = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:goalMap": { data: null, readAt: null, freshness: "failed", error: { code: "NOT_FOUND", message: "没有" } } } });
+  await toToday(none.page);
+  const every = none.page.getByRole("region", { name: "正在做" });
+  await every.getByText(tasks[0]!.title).waitFor({ timeout: 5_000 });
+  assert.match(await every.getByRole("heading").innerText(), /正在做\s*3 件/);
+  // Read but not whole, or from before: no number either.
+  const map = resources["resource:goalMap"] as any;
+  for (const partly of [{ ...map, data: { ...map.data, truncated: true } }, { ...map, freshness: "saved" }]) {
+    const part = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:goalMap": partly } });
+    await toToday(part.page);
+    const still = part.page.getByRole("region", { name: "正在做" });
+    await still.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
+    assert.doesNotMatch(await still.getByRole("heading").innerText(), /件/);
+  }
   // A decision taken off by this computer's clock and not yet confirmed: 等你 lists no Task, so none may leave 正在做.
   const unsure = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:decisions": { ...decided([]), data: { ...decided([]).data, unconfirmed: true } } } });
   await toToday(unsure.page);
@@ -898,6 +923,37 @@ test("today: what waits for the person is listed once, under 等你, and is not 
   await listed.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
   assert.equal(await unsure.page.getByRole("region", { name: "等你" }).getByText(tasks[0]!.title, { exact: true }).count(), 0);
   assert.equal(await listed.getByRole("listitem").count(), 3);
+});
+
+test("today: 件 are the Tasks somebody is on: not those that stand stopped, wait for others or are in use, nor an agent on none", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), dev = uuid(100), its = uuid(203), halted = uuid(103);
+  const given = [["在做的那件", "doing", dev], ["返工的那件", "doing", dev], ["退回了还没人接的那件", "rework", dev], ["等别人的那件", "waiting_other", dev], ["停住的那件", "doing", halted], ["早就用上没关的那件", "used", dev], ["退回过又等别人的那件", "waiting_other", dev]]
+    .map(([title, place, owner], n) => ({ id: uuid(600 + n), title: title!, place: place!, owner: owner! }));
+  const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
+  const goal = { id: uuid(6000), outcome: "## 订单页让对账的人一次办完\n\n做到一半也能接着做", measure: null };
+  const { page } = await open(t, dist, { chat: chatOf([], []), resources: {
+    "resource:openWork": read({ tasks: given.map(({ id, title, owner }) => ({ id, title, owner, state: "in_progress" })), more: false }),
+    "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:goals": read({ items: [goal], nextCursor: null }),
+    "resource:team": read({ members: [seat("m1", "开发甲", dev, "working", sessionId), seat("m2", "整理", uuid(101), "working", uuid(202)), seat("m3", "独立体验", halted, "blocked", its)] }),
+    [`resource:recovery:${its}`]: read(stopped(false)),
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+      tasks: given.map(({ id, title, place, owner }, n) => ({ id, title, goalId: null, stageId: null, place, since: "2025-12-30T02:00:00.000Z", waitingOn: null, waitingTaskId: null, owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, ...title.startsWith("退回") || title.startsWith("返工") ? { back: true } : {} })) }),
+  } });
+  await toToday(page);
+  const doing = page.getByRole("region", { name: "正在做" });
+  await doing.getByText("停住的那件").waitFor({ timeout: 5_000 });
+  await page.getByText("1 个停住了").waitFor({ timeout: 5_000 });
+  // Two are being made: the top says so. The others still under way are listed with what holds them and not counted, so the heading over
+  // more lines than that carries no number.
+  assert.doesNotMatch(await doing.getByRole("heading").innerText(), /件/);
+  assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2\b/);
+  for (const words of ["在做的那件", "返工的那件", "退回了还没人接的那件", "等别人的那件", "停住的那件", "退回过又等别人的那件", "整理"]) assert.equal(await doing.getByRole("listitem").getByText(words, { exact: true }).count(), 1, words);
+  // In use already: it is not being done, so it does not stand here.
+  assert.equal(await doing.getByText("早就用上没关的那件").count(), 0);
+  // A goal is written without the marks its heading was typed with.
+  assert.equal(await page.getByRole("region", { name: "目标" }).getByRole("listitem").innerText(), "订单页让对账的人一次办完");
 });
 
 test("today: back from a Task that no longer waits, its row says so in grey and is not in the number", { skip, timeout: 120_000 }, async t => {
