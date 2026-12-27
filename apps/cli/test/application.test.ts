@@ -952,6 +952,29 @@ test("work events and updates keep their requested long-poll wait open", async (
   } finally { fetch.mock.restore(); }
 });
 
+test("numbers asks one question over two stretches of time and prints the answer as it came", async () => {
+  const project = "00000000-0000-4000-8000-000000000001", answer = { state: "answered", words: ["还没碰上"] };
+  const urls: URL[] = [];
+  const fetch = mock.method(globalThis, "fetch", async (url: string | URL | Request) => { urls.push(new URL(String(url))); return new Response(JSON.stringify(answer), { status: 200 }); });
+  const timers = mock.method(globalThis, "setTimeout"), waited = () => timers.mock.calls.map(call => Number(call.arguments[1])).filter(ms => ms >= 2000);
+  const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: project }, times = ["--installed", "2026-12-09T08:00:00+08:00", "--checked", "2026-12-12T08:00:00+08:00"];
+  try {
+    const read = await run(["numbers", "platform-rejections", "--code", "EXAMPLE_CODE", ...times], env);
+    assert.equal(read.code, 0, read.stderr);
+    assert.deepEqual(JSON.parse(read.stdout), answer);
+    assert.equal(urls[0]!.pathname, `/api/projects/${project}/numbers/platform-rejections`);
+    assert.deepEqual(Object.fromEntries(urls[0]!.searchParams), { installed: "2026-12-09T08:00:00+08:00", checked: "2026-12-12T08:00:00+08:00", code: "EXAMPLE_CODE" });
+    assert.equal((await run(["numbers", "bad-use", ...times], env)).code, 0);
+    assert.equal(urls[1]!.searchParams.has("code"), false);
+    assert.deepEqual(waited(), [60_000, 60_000], "longer than for other commands");
+    assert.equal((await run(["numbers", "bad-use", ...times], { ...env, EVOLOOP_TIMEOUT_MS: "2000" })).code, 0);
+    assert.equal(waited().at(-1), 2000, "unless it is said how long");
+    for (const wrong of [["numbers", ...times], ["numbers", "bad-use"], ["numbers", "bad-use", ...times.slice(0, 2)], ["numbers", "bad-use", ...times, "--limit", "5"]])
+      assert.equal((await run(wrong, env)).code, 2, wrong.join(" "));
+    assert.equal(urls.length, 3);
+  } finally { fetch.mock.restore(); timers.mock.restore(); }
+});
+
 test("staffing check reads the project's staffing check and takes no other option", async () => {
   const project = "00000000-0000-4000-8000-000000000001";
   const urls: string[] = [];
