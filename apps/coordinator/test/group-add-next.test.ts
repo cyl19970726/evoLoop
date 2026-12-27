@@ -36,7 +36,7 @@ export const table: Array<[string, Partial<Situation>, string, string | null, Re
   ["signs as someone else", { team: "none", signs: false }, "person", null, /^先做“群助手身份和签名”/],
   ["ready to add the member", { team: "none" }, "evoLoop", "team", /^evoloop group apply P$/],
   ["the member refused last time", { team: "none", refused: { team: "TEAM_BINDING_CHANGED: x" } }, "evoLoop", "team", /（上次被拒：TEAM_BINDING_CHANGED: x）/],
-  ["the member without its channels", { team: "partial" }, "leader", null, /路线或通道没有都在/],
+  ["the member without its channels", { team: "partial" }, "leader", null, /路线、通道或组没有都在/],
   ["an existing Session: no writer named", { existingSession: true, group: "none", team: "not-needed" }, "evoLoop", "group", /^evoloop group apply P$/],
   ["harness config not done", { harness: false, doorbell: false }, "person", null, /^先做“群助手配置”/],
   ["no harness entry, then one recording, before registering: not void", { ...notStarted, modeChanged: { told: "none", now: "record" } }, "evoLoop", "session", /^lead 来 evoloop group apply P$/],
