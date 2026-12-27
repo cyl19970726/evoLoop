@@ -252,16 +252,22 @@ test("several projects: each keeps its connection, those not open only count wha
 });
 
 test("a request whose time has passed no longer waits, without the service saying so", async t => {
-  const from = await service(t), app = client(t, tempDir(t));
-  from.decisions = [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() + 250).toISOString() }, from.decisions[1]!];
-  const spaceId = await signedIn(app, from), seen = seeApp(app);
+  const from = await service(t), app = client(t, tempDir(t)), spaceId = await signedIn(app, from), seen = seeApp(app);
   await seen.until(item => item.waiting[spaceId] === 2);
   await seeLink(app, spaceId).until(item => item.state === "online");
-  from.broken.set("/decisions-for-me", { status: 503, code: "RESULT_UNCONFIRMED" });
+  // Both are there. Only now one gets a time, which runs from when the service tells it: a sign-in that took long has not used it up. After that the
+  // service says nothing more of them.
+  from.routes = (_method, path) => {
+    if (path !== "/decisions-for-me") return null;
+    from.broken.set(path, { status: 503, code: "RESULT_UNCONFIRMED" });
+    return { status: 200, body: { observedAt: new Date().toISOString(), items: [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() + 250).toISOString() }, from.decisions[1]!] } };
+  };
+  from.emit({ kind: "decision.changed", decisionType: "decision_request", objectId: uuid(301), revision: 2, state: "open", sessionId: null, seatId: null });
   const decisions = see<DecisionsForMe>(app, spaceId, { name: "decisions" });
   await decisions.until(item => item.data?.items.length === 1);
   // It is off the list, and how many are left is not said until the service says it.
   await seen.until(item => !(spaceId in item.waiting));
+  from.routes = null;
   from.decisions = [from.decisions[1]!];
   from.broken.delete("/decisions-for-me");
   await seen.until(item => item.waiting[spaceId] === 1);
