@@ -8,10 +8,11 @@ import { exportOriginal, readOriginal, readTaskContext, MaterialError } from "./
 import { ReceiptError, ReceiptStore, dispatchMutation, reconcileReceipt, retryReceipt, record, type VerifiedActor } from "./receipts.js";
 import { prepareRequest, requestTypes, requestSchema, RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
+import { squadWords } from "./squad-words.js";
 import { projectHash, projectPlan, projectProblems, readProjectDirectory, type AppliedState } from "./project-manifest.js";
 import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
-import type { Team } from "@evoloop/contracts/team";
+import { squadsTooEarly, type Team } from "@evoloop/contracts/team-spec";
 import { inboxView, readLeg } from "./inbox.js";
 import { sessionWorkPath } from "./session-work.js";
 import { briefAcceptanceOverview, briefIndex, briefRelays, briefTaskWithRelays } from "./brief.js";
@@ -24,6 +25,7 @@ import { prepareSession } from "./session-preparation.js";
 import { MachineCommandError, machineCommand } from "./machine.js";
 import { MessageBodyError, parseSessionTarget, readMessageBody } from "./message-send.js";
 import { directInputOutcome, missingForInsert, queuedMessageOutcome } from "./session-input.js";
+import { numbersHelp, numbersPath, numbersValueOptions } from "./numbers.js";
 import { GroupSendError, GroupUsageError, groupCommand, groupHelp, groupSwitches, groupValueOptions } from "./group-harness.js";
 import { FileGroupSendJournal, runGroupSendCommand } from "./group-send.js";
 import { seatCommand, seatHelp } from "./seats.js";
@@ -32,7 +34,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "actor", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions]);
+const values = new Set(["hub", "actor", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions, ...numbersValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "finish", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", "until-done", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
@@ -100,7 +102,7 @@ const help = {
     "work snapshot|history|messages OWNED_OR_EXTERNAL_KEY --project UUID [--limit 1..50 --cursor CURSOR for history/messages]",
     "work status OWNED_OR_EXTERNAL_KEY --project UUID [--message UUID] (read only; separate PG, runtime connection, native Turn and message facts)",
     "work manual-stop-preview MESSAGE_UUID --project UUID (reviewer read of exact original native Turn and Items; no state change)",
-    "work timeline KEY --project UUID [--source both|native|messages --limit 1..50 --cursor NATIVE_CURSOR --messages-cursor MESSAGES_CURSOR]",
+    "work timeline KEY --project UUID [--source both|native|messages --limit 1..50 --cursor NATIVE_CURSOR --messages-cursor MESSAGES_CURSOR] [--turn-id TURN_ID (only that Turn, from its native record; give it again with --cursor)]",
     "work item KEY ITEM_ID --project UUID --turn-id TURN_ID (selected public message or authorized tool detail)",
     "work updates KEY --project UUID [--after LIVE_CURSOR] [--wait-ms 0..10000] (default 0; follow resetRequired)",
     "work changes [OWNED_OR_EXTERNAL_KEY] --project UUID --cursor CURSOR [--limit 1..100]",
@@ -123,6 +125,7 @@ const help = {
     "work attention item ITEM_UUID --project UUID (one attention item and its events)",
     "work attention thresholds --project UUID [--stage STAGE_UUID --phase PHASE]",
     ...groupHelp,
+    ...numbersHelp,
     "staffing check --project UUID (分工检查: the team in two layers, trial Roles past their review date, whether the last added business Session has an accepted delivery, ready Sessions idle for days, and why a new business Session would be refused now)",
     "work board --project UUID [--brief] (every Session's current work, line, health; ready Tasks in no line; what waits for the Leader; --brief: arranging fields only, at most 6 KB, what the Leader reads each round)",
     "work events --project UUID [--after SEQ --limit 1..500 --wait 0..30 | --from ISO --to ISO] [--category notice|task|message|acceptance] (scheduling events by sequence; --wait long-polls for the next one; resetRequired:true means read work board again; the browser stream is GET /api/projects/UUID/work-board/stream)",
@@ -246,7 +249,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
   if ((action === "team" || action === "role") && args.words[1] === "plan") {
     check(args, 3);
     const { hash, intent, settingsIntent } = await readManifest(args.words[2]!, action);
-    return { status: "preview", hash, intent, ...(settingsIntent ? { settingsIntent } : {}) };
+    const squads = action === "team" ? squadWords((intent as { spec: Team }).spec) : [];
+    return { status: "preview", hash, intent, ...(squads.length ? { squads } : {}), ...(settingsIntent ? { settingsIntent } : {}) };
   }
   if (action === "flow" && args.words[1] === "plan" && !option(args, "project")) {
     check(args, 3, ["project"]);
@@ -336,8 +340,12 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     const createOperation = option(args, "create-operation");
     const plan = projectPlan(dir.files, applied, createOperation ? { createOperationId: uuid(createOperation, "Operation") } : {});
     const hash = projectHash(dir.files, applied);
-    if (!applying) return { status: "preview", hash, changes: plan.changes, steps: plan.steps.map(s => `${s.label} ${s.path}`) };
+    const team = (dir.files.find(f => f.kind === "team")?.manifest.intent as { spec: Team } | undefined)?.spec, squads = squadWords(team);
+    if (!applying) return { status: "preview", hash, changes: plan.changes, ...(squads.length ? { squads } : {}), steps: plan.steps.map(s => `${s.label} ${s.path}`) };
     if (option(args, "hash") !== hash) throw new UsageError("The directory or the project changed since the plan. Run project plan again.");
+    // The service refuses this team too, but only after the Roles before it were applied: said before the first step instead.
+    const early = squadsTooEarly(team ?? null);
+    if (early) throw new UsageError(early);
     const applied_: Array<{ step: string; result: unknown }> = [];
     for (const step of plan.steps) {
       try { applied_.push({ step: `${step.label} ${step.path}`, result: await issue(step.command(randomUUID())) }); }
@@ -555,7 +563,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       await dispatchMutation(client,store,origin,token,{id:operationId,operationId,projectId,kind:command.type,path:"/api/commands",
         body:command,confirmation:"command",recovery:{kind:"core",path:`${base}/operations/${operationId}`}},
         value=>io.stderr(JSON.stringify(value)+"\n"),await verifiedActor());
-      const detail=await client.get(`${base}/session-messages/${inputId}`);
+      // Saved by now, whatever the reading says. The service's own words for one that failed are to try again, and this command run again without its IDs
+      // would send the text twice.
+      const detail=await client.get(`${base}/session-messages/${inputId}`).catch(()=>{
+        throw new ReceiptError("RESULT_UNCONFIRMED",`The message was saved and could not be read back. Run: session input show ${sessionId} ${inputId} --project ${projectId}; do not send the text again.`,identity);
+      });
       return {mode:"queue",...identity,via:"message",...queuedMessageOutcome(detail),detail};
     }
     // Insert: the service reads this sender's authorization and the Session's Turn; a missing grant is named, not guessed.
@@ -850,6 +862,13 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       if (error instanceof GroupSendError) throw new MachineCommandError(error.code, error.message, error.data);
       throw error;
     }
+  }
+  if (action === "numbers") {
+    check(args, 2, ["project", "installed", "checked", "code"]);
+    const measure = args.words[1], installed = option(args, "installed"), checked = option(args, "checked");
+    if (!measure || !installed || !checked) throw new UsageError(`Use: ${numbersHelp[0]}`);
+    // It may run several queries of five seconds, and says so itself when one takes longer.
+    return client.get(numbersPath(projectId, measure, { installed, checked, code: option(args, "code") }), env.EVOLOOP_TIMEOUT_MS === undefined ? 60_000 : timeoutMs);
   }
   if (action === "staffing") {
     if (args.words[1] !== "check") throw new UsageError("Use: staffing check --project UUID");

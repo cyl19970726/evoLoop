@@ -14,7 +14,8 @@ import type { PreparedAttachments, SessionMediaService } from '../chat-media/med
 
 type MessageRuntime={isReady():boolean;nativeInputConnectionId?():string|null;registerBinding(binding:RuntimeBinding):Promise<void>;
   inspect?(binding:RuntimeBinding):Promise<unknown>;
-  qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
+  /** `busy`: refused because a Turn is running on it; words wait for its end, as behind any other work of the Session. */
+  qualifyConversationThread?(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null;busy?:boolean}>;
   qualifyConnectorReceiver?(binding:RuntimeBinding,connectorBindingId:string):Promise<{available:boolean;reason:string;fingerprint:string|null}>;
   capabilities?():RuntimeCapabilities;capabilitiesFor?(binding:RuntimeBinding):RuntimeCapabilities;
   startConversationTurn?(binding:RuntimeBinding,input:string,operationId:string,extra?:{images?:string[]}):Promise<RuntimeTurn>;
@@ -156,6 +157,8 @@ export interface SessionMessagePumpDeps {
   roleContext?(message:SessionMessageRecord):Promise<string|null>;
   /** Who sent the message and its class, for the platform's opening line. Absent: the sender is named with an unrecorded class (never the user). */
   senderClass?(message:SessionMessageRecord):Promise<SenderClass>;
+  /** What the team answered the owner, put before their next words in an own Session. `fresh` false: the same text as the first time these words went. */
+  answers?(message:SessionMessageRecord,fresh:boolean):Promise<string>;
   /** Source is a persisted Connector message link, independent of Session scope. */
   connectorSource?(message:SessionMessageRecord):Promise<boolean>;
   /** Drain mode: true while no new message Turn may begin. Queued messages wait untouched; Turns already begun finish. */
@@ -254,7 +257,7 @@ export class SessionMessagePump {
     for(const projectId of await this.deps.projects())
       for(const message of await this.deps.service.pending(projectId,30,0))
         if(message.state==='queued'&&message.target.kind==='owned'&&message.blockedReason!==reason&&
-          (message.blockedReason===null||isRuntimeWait(message.blockedReason)))
+          (message.blockedReason===null||isRuntimeWait(message.blockedReason)||waitCodeOf(message.blockedReason)==='SESSION_BUSY'))
           await this.note(message,reason);
   }
   /** Save a waiting reason only when it differs from the one the message already shows. */
@@ -334,7 +337,7 @@ export class SessionMessagePump {
         // The start for a Connector receiver has no place for pictures.
         await media.checkInputs(message.projectId,session.id,carried,!connectorBindingId&&declared?.delivery.imageInput===true,declared?.provider??'');
       }catch(error){await withhold(error);return;}
-      let qualification:{available:boolean;reason:string;fingerprint:string|null};
+      let qualification:{available:boolean;reason:string;fingerprint:string|null;busy?:boolean};
       try{qualification=connectorBindingId
         ? await runtime.qualifyConnectorReceiver!(binding,connectorBindingId)
         : await runtime.qualifyConversationThread!(binding);}
@@ -346,7 +349,8 @@ export class SessionMessagePump {
       }
       if(!qualification.available||!qualification.fingerprint){
         // A file that cannot be read is found out only below: "busy, it will read them" must not take the place of that in the meantime.
-        if(waitCodeOf(message.blockedReason)!=='MEDIA_NOT_STORED')await this.deps.service.noteBlocked(message.projectId,message.id,qualification.reason);
+        if(waitCodeOf(message.blockedReason)!=='MEDIA_NOT_STORED')await this.deps.service.noteBlocked(message.projectId,message.id,
+          qualification.busy?`SESSION_BUSY: ${WAIT_TEXT.SESSION_BUSY}`:qualification.reason);
         return;
       }
       // Persist before any native resume or Turn start. A lost response is never a retry signal.
@@ -372,6 +376,7 @@ export class SessionMessagePump {
         }
         if(!continuation&&!localBusyRetry&&waitCodeOf(message.blockedReason)==='SESSION_INPUT_BUSY'){await this.note(message,null);message={...message,blockedReason:null};}
         const roleContext=continuation||localBusyRetry ? record!.roleContext??null : await this.deps.roleContext?.(message)??null;
+        const answers=await this.deps.answers?.(message,!continuation&&!localBusyRetry)??'';
         try{
           record=continuation||localBusyRetry?record:
             await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext);
@@ -391,7 +396,7 @@ export class SessionMessagePump {
           :await this.deps.senderClass?.(message)??{kind:'unknown',actorId:message.senderActorId};
         const compose=(opening:string,withContext:boolean)=>{
           const base=`${marker(record!.operationId)}\n${opening} A reply does not by itself record Task delivery or acceptance.\n${message.retryAt?RETRIED_TEXT:''}${message.context?`Fixed Task context: ${message.context.taskId}@${message.context.taskRevisionId}\n`:''}`;
-          const words=message.content+(prepared?.note??'');
+          const words=answers+message.content+(prepared?.note??'');
           return {withRole:`${base}${withContext&&roleContext?`${roleContext}\n`:''}${words}`,legacy:`${base}${words}`};
         };
         const current=compose(connector?connectorText:senderPreamble(sender),true);

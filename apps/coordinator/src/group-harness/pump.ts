@@ -270,7 +270,7 @@ export class GroupHarnessPump {
       this.readFailures.delete(key);
       const facts = recognizeTurn(items, entry.platform.recognizers, entry.wechat, turn.conversationId ?? null);
       const saved = await store.recordObservation({ turn, readState: "read", itemCount: facts.itemCount, platformResults: facts.platform.length,
-        platformWrites: facts.platform.filter(result => result.write).length, bypassSends: facts.directSends,
+        platformWrites: facts.platform.filter(result => result.write).length, bypassSends: facts.directSends, bypassSentAt: facts.directSentAt,
         rejections: rejectionsOf(facts), observedAt: this.deps.now() }, entry.defect.threshold, { quiet });
       if (saved && this.deps.takeovers && !beforeStart && !beforeActing) {
         const detected = detectTakeovers(entry, turn, facts, this.deps.now());

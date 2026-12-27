@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { commandSchema, type CommandResult, type Operation } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
+import { hangingKey, readHanging, writeHanging, type Attached, type Hanging } from "../shared/attach";
 import { outboxPrefix } from "../shared/draft-keys";
 import { chatDraftKey, type ChatTarget, type CommandOutcome, type Failure, type OperationStanding, type OutgoingMessage, type PendingOperation, type Reply } from "../shared/bridge";
 import { failureOf, projectPath, ServiceError, type Api } from "./api";
@@ -14,6 +15,8 @@ import type { Store, StoredOutgoing } from "./store";
 /** `seat`: said to a seat, and the service picks the Session. `as`: the ID the words have in that Session, when it is another one. */
 /** `taken`: a seat's Session took the words into its running Turn while its chat was closed; they go into it when it is opened. */
 interface ChatRequest {
+  /** What goes with the words. Only words for a seat carry any. */
+  attachments?: Attached[];
   /** In the Session's queue with a reason to wait. */
   queued?: boolean; content: string; way: "direct" | "queue" | "seat" | null; interject: boolean; expectedTurnId: string | null; as?: string; taken?: { sessionKey: string; at: string } }
 export interface OutboxDeps {
@@ -57,6 +60,12 @@ const busy = new Set(["SESSION_BUSY", "SOURCE_AMBIGUOUS", "TURN_CHANGED", "DIREC
   "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS", "TURN_UNSETTLED"]);
 /** No answer, or an answer that does not say whether it was done. */
 const unclear = (error: unknown): boolean => !(error instanceof ServiceError) || error.status >= 500 || error.status === 408 || error.status === 429;
+/**
+ * The service turned it away before anything was written down. Of a closed section of its configuration that is so for a chat message only: a
+ * command may have got further before it met it.
+ */
+const shutOut = (error: unknown, kind: "chat" | "command"): boolean => error instanceof ServiceError && error.status === 503
+  && (error.code === "UNAVAILABLE" || kind === "chat" && error.code === "CONFIGURATION_SECTION_CLOSED");
 
 /**
  * What the person sends: chat messages and commands. Each is written down with its IDs before it goes out, so an answer that is lost can be asked for
@@ -128,7 +137,8 @@ export class Outbox {
 
   chat(target: string): OutgoingMessage[] {
     return this.rows.filter(row => row.kind === "chat" && row.target === target && !(row.request as ChatRequest).taken).map(row => ({ operationId: row.operationId, messageId: (row.request as ChatRequest).as ?? row.messageId!,
-      content: (row.request as ChatRequest).content, createdAt: row.createdAt, state: row.state, error: row.error, ...(row.request as ChatRequest).queued ? { queued: true as const } : {} }));
+      content: (row.request as ChatRequest).content, createdAt: row.createdAt, state: row.state, error: row.error, ...(row.request as ChatRequest).queued ? { queued: true as const } : {},
+      ...carried((row.request as ChatRequest).attachments) }));
   }
   operations(): PendingOperation[] {
     return this.rows.filter(row => row.kind === "command")
@@ -203,19 +213,25 @@ export class Outbox {
     const target = JSON.stringify({ sessionKey } satisfies ChatTarget);
     if (!this.deps.isOpen(target)) return;
     for (const row of this.rows.filter(item => item.kind === "chat" && (item.request as ChatRequest).taken?.sessionKey === sessionKey)) {
-      const { content, as, taken } = row.request as ChatRequest;
-      this.inChat(target, as ?? row.messageId!, content, { steer: true, turnId: null, at: taken!.at, seenAt: taken!.at });
+      const { content, as, taken, attachments } = row.request as ChatRequest;
+      this.inChat(target, as ?? row.messageId!, content, { steer: true, turnId: null, at: taken!.at, seenAt: taken!.at }, attachments);
       this.remove(row);
       this.deps.onArrived(row.target!);
     }
   }
   /** `draftKey`: the draft these words come from, when they were typed in the box. It goes in the same moment as they are written down here. */
-  send(target: string, content: string, interject: boolean, draftKey: string | null, operationId: string = randomUUID()): { operationId: string; messageId: string; done: Promise<void> } {
+  send(target: string, content: string, interject: boolean, draftKey: string | null, operationId: string = randomUUID(), attachments?: Attached[]): { operationId: string; messageId: string; done: Promise<void> } {
     const earlier = this.find(operationId), messageId = earlier?.messageId ?? randomUUID();
     if (earlier) return { operationId, messageId, done: Promise.resolve() };
-    const request: ChatRequest = { content, way: null, interject, expectedTurnId: null };
+    const request: ChatRequest = { content, way: null, interject, expectedTurnId: null, ...carried(attachments) };
     const row: StoredOutgoing = { operationId, kind: "chat", target, messageId, request, state: "sending", error: null, createdAt: new Date().toISOString() };
-    this.deps.store.together(() => { this.put(row); if (draftKey) this.deps.store.setDraft(draftKey, ""); });
+    this.deps.store.together(() => {
+      this.put(row);
+      if (!draftKey) return;
+      this.deps.store.setDraft(draftKey, "");
+      // What hung on the box went with them. Words that carry none leave it hanging.
+      if (request.attachments) this.deps.store.setDraft(hangingKey(draftKey), "");
+    });
     return { operationId, messageId, done: this.deliver(row) };
   }
   /** How a message stands; null: the service has it and nothing is left of it here. */
@@ -230,22 +246,29 @@ export class Outbox {
     if (!this.deps.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送。" } };
     if (row.state === "unconfirmed" && row.error?.code !== doubtful) void this.deliver(this.put({ ...row, state: "sending", error: null }), true);
     else {
-      const target = row.target!, { content, interject } = row.request as ChatRequest;
+      const target = row.target!, { content, interject, attachments } = row.request as ChatRequest;
       const next = this.deps.store.together(() => {
         this.remove(row, true);
-        return this.put({ ...row, operationId: randomUUID(), messageId: randomUUID(), request: { content, way: null, interject, expectedTurnId: null } satisfies ChatRequest, target, state: "sending", error: null });
+        return this.put({ ...row, operationId: randomUUID(), messageId: randomUUID(), request: { content, way: null, interject, expectedTurnId: null, ...carried(attachments) } satisfies ChatRequest, target, state: "sending", error: null });
       });
       void this.deliver(next);
     }
     return { ok: true, value: null };
   }
-  /** `into`: the chat whose draft takes the words, when that is not the one they were sent to. */
-  edit(operationId: string, draftKey: string, into?: string): Reply<{ text: string }> {
+  /** `into`: the chat whose draft takes the words, when that is not the one they were sent to. What they carried hangs on that box again. */
+  edit(operationId: string, draftKey: string, into?: string): Reply<{ text: string; attachments?: Hanging[] }> {
     const row = this.find(operationId);
     if (!row || row.kind !== "chat" || row.state !== "refused" && row.error?.code !== doubtful) return { ok: false, error: { code: "INVALID_REQUEST", message: "这条已经不能改了。" } };
-    const { store } = this.deps, draft = store.draft(draftKey), { content } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
-    store.together(() => { store.setDraft(draftKey, text); this.remove(row, true, into ?? row.target); });
-    return { ok: true, value: { text } };
+    const { store } = this.deps, draft = store.draft(draftKey), { content, attachments } = row.request as ChatRequest, text = draft ? `${content}\n\n${draft}` : content;
+    // They went up before the words were written down.
+    const hung = (attachments ?? []).map(item => ({ ...item, uploadedAt: row.createdAt }));
+    store.together(() => {
+      store.setDraft(draftKey, text);
+      // Ahead of what hangs there already, as their words are.
+      if (hung.length) store.setDraft(hangingKey(draftKey), writeHanging([...hung, ...readHanging(store.draft(hangingKey(draftKey)))]));
+      this.remove(row, true, into ?? row.target);
+    });
+    return { ok: true, value: { text, ...hung.length ? { attachments: hung } : {} } };
   }
 
   /** `before`: these words may be there already, from an earlier try. */
@@ -256,10 +279,11 @@ export class Outbox {
     catch (error) {
       if (this.closed) return;
       const now = this.find(row.operationId) ?? row, never = (now.request as ChatRequest).way === null, failure = error instanceof NotKept ? notKept(this.deps.store.trouble) : failureOf(error);
-      if (never) this.put({ ...now, state: "refused", error: unclear(error) && !(error instanceof NotKept) ? notSent : failure });
-      // Not allowed now says nothing about the time before.
+      const shut = shutOut(error, "chat");
+      if (never) this.put({ ...now, state: "refused", error: unclear(error) && !shut && !(error instanceof NotKept) ? notSent : failure });
+      // Not allowed now says nothing about the time before, and no more does being turned away now.
       else if (error instanceof ServiceError && (error.status === 401 || before && error.status === 403)) this.put({ ...now, state: "unconfirmed", error: failure });
-      else if (unclear(error)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookAnew(); }
+      else if (unclear(error) && (before || !shut)) { this.put({ ...now, state: "unconfirmed", error: failure }); this.lookAnew(); }
       else this.put({ ...now, state: "refused", error: failure });
       if (error instanceof ServiceError && error.status === 401) this.deps.onUnauthenticated(error.code);
     } finally { this.busyRows.delete(row.operationId); }
@@ -268,7 +292,8 @@ export class Outbox {
     const { api, projectId } = this.deps, request = row.request as ChatRequest, seatId = seatIdOf(row.target!);
     if (seatId) {
       const said = this.leaving({ ...row, request: { ...request, way: "seat" } });
-      this.heardFromSeat(said, await this.going(sayToSeat(api, projectId, seatId, { operationId: row.operationId, messageId: row.messageId!, content: request.content, whenBusy: request.interject ? "interject" : "queue" })));
+      this.heardFromSeat(said, await this.going(sayToSeat(api, projectId, seatId, { operationId: row.operationId, messageId: row.messageId!, content: request.content, whenBusy: request.interject ? "interject" : "queue",
+        ...request.attachments ? { attachmentIds: request.attachments.map(item => item.mediaId) } : {} })));
       return;
     }
     const sessionId = sessionIdOf(row.target!);
@@ -329,9 +354,11 @@ export class Outbox {
       this.deps.onArrived(row.target!);
     } else this.arrived(row);
   }
-  /** Words the runtime took, put into their Session's chat before its record says whose they are. */
-  private inChat(target: string, inputId: string, content: string, said: { steer: boolean; turnId: string | null; at: string; seenAt: string }): void {
-    this.deps.showInput(target, { id: `message:${inputId}`, kind: "message", role: "input", phase: "unknown", body: content, clientId: said.steer ? inputId : null, state: "completed",
+  /** Words the runtime took, put into their Session's chat before its record says whose they are, with what they carried. */
+  private inChat(target: string, inputId: string, content: string, said: { steer: boolean; turnId: string | null; at: string; seenAt: string }, carried: readonly Attached[] = []): void {
+    const media = carried.map(item => ({ mediaId: item.mediaId, kind: item.kind, state: "stored" as const, name: item.name, width: item.width, height: item.height, byteSize: item.byteSize,
+      reason: null, sessionKey: `owned:${item.sessionId}` }));
+    this.deps.showInput(target, { ...media.length ? { media } : {}, id: `message:${inputId}`, kind: "message", role: "input", phase: "unknown", body: content, clientId: said.steer ? inputId : null, state: "completed",
       turnId: said.turnId, nativeItemId: null, nativeKind: null, author: { kind: "actor", id: this.deps.actorId, label: this.deps.actorId },
       origin: { kind: "message", id: inputId, taskId: null, taskRevisionId: null, initiatingActorId: this.deps.actorId },
       occurredAt: said.at, observedAt: said.seenAt, freshness: "live", truncated: false });
@@ -377,7 +404,8 @@ export class Outbox {
       this.remove(row);
       return { ok: true, value: outcome(result) };
     } catch (error) {
-      if (!this.closed && !unclear(error)) {
+      // Turned away at the door it was not done, unless the very same went out before and may still arrive.
+      if (!this.closed && (!unclear(error) || shutOut(error, "command") && !earlier)) {
         this.answered(earlier);
         this.remove(row);
         if ((error as ServiceError).status === 401) this.deps.onUnauthenticated((error as ServiceError).code);
@@ -459,5 +487,7 @@ export class Outbox {
     else this.remove(row);
   }
 }
+/** Nothing is written where there is nothing. */
+const carried = (attachments: Attached[] | undefined): { attachments?: Attached[] } => attachments?.length ? { attachments } : {};
 const outcome = (result: CommandResult): CommandOutcome => result.status === "applied" ? { status: "applied", operationId: result.operationId, entityId: result.entityId }
   : { status: "rejected", operationId: result.operationId, error: { code: result.code, message: result.message }, currentVersion: result.currentVersion ?? null };

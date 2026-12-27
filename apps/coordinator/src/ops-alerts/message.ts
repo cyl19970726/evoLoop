@@ -33,7 +33,7 @@ export interface AlertDetails {
   troubleEnded?: "well" | "replaced" | "closed" | "forgotten";
 }
 
-const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
+export const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
 const categoryText = (category: string | undefined) => category === "quota_exhausted" ? "额度用完" : category === "authentication_failed" ? "认证失败" : category ?? "原因未记录";
 const total = (pending: PendingWork | undefined) => pending ? pending.ready + pending.queued + pending.awaitingAcceptance : 0;
 const pendingText = (pending: PendingWork | undefined) => pending
@@ -45,10 +45,11 @@ const sessionsText = (details: AlertDetails) => {
   const extra = (details.sessionTotal ?? list.length) - Math.min(list.length, 6);
   return `${details.sessionTotal ?? list.length} 个 Session 受影响：${shown}${extra > 0 ? ` 等另外 ${extra} 个` : ""}`;
 };
-const duration = (from: string, to: string) => {
-  const minutes = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60000));
+export const lengthText = (ms: number) => {
+  const minutes = Math.max(0, Math.round(ms / 60000));
   return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
 };
+const duration = (from: string, to: string) => lengthText(Date.parse(to) - Date.parse(from));
 
 const lossText = (reason: string | null | undefined) => reason === "line_limit" ? "一行输出超过上限，被本侧切断" : reason === "process_exited" ? "子进程退出"
   : reason === "stdout_closed" ? "子进程输出关闭" : reason === "stdin_error" ? "子进程不再读输入" : reason === "protocol_error" ? "协议错误" : reason ?? "原因未记录";
@@ -110,7 +111,7 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
       : `【evoLoop 恢复】会话 ${who} 又跑了一轮，引擎没再说不认识型号${model}，共 ${lasted}（${since} 至 ${resolvedAt}）。`;
   } else if (kind === "scheduling_stall" && event === "opened") {
     const error = details.lastError ? redact(details.lastError).replace(/\s+/g, " ").slice(0, 120) : "";
-    text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，日程在此期间不会开 Run；恢复后会再发一条恢复消息。`;
+    text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，${details.schedulingState === "error" ? "出错的那部分没做成，别的日程不一定受影响" : "日程在此期间不会开 Run"}；恢复后会再发一条恢复消息。`;
   } else if (kind === "scheduling_stall") {
     text = `【evoLoop 恢复】排程已恢复，停摆共持续 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。`;
   } else if (event === "opened") {

@@ -1,14 +1,19 @@
 import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
+import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
+import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
-import type { SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { SessionExecutionProfile, SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
 import { projectPath, ServiceError, type Api } from "./api";
-import { readTeam } from "./team";
+import { readTeam, teamRule } from "./team";
 import type { TeamView } from "../shared/team";
+import type { TeamDay } from "../shared/team-day";
 import { readClosings, readOpenWork, readZone } from "./today";
+import { readHealth } from "./health";
+import { readTeamDay } from "./team-day";
 import { computerZone } from "../shared/day";
 
 interface Source {
@@ -49,15 +54,61 @@ const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRES
 const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
-  return { gate: view.gate, hold: hold ?? null, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
-    ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {} };
+  const profile = profileOf(view.executionProfile);
+  const causeTaskId = view.gate?.phase === "blocked" ? await taskOfCause(api, projectId, view.gate) : undefined;
+  return { gate: view.gate, hold: hold ?? null, ...causeTaskId !== undefined && { causeTaskId }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
+    ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {}, ...profile ? { profile } : {} };
+};
+/**
+ * The model and how hard it thinks, both of one revision: the one the engine last confirmed, where the service says which that is, else the one
+ * the Session is set to. A null effort was never set. Undefined: the service does not say.
+ */
+export function profileOf(profile: SessionExecutionProfile | null | undefined): ResourceTypes["recovery"]["profile"] {
+  if (!profile?.revision) return undefined;
+  const on = !!profile.activeRevisionId && profile.activeModel !== undefined;
+  return { model: (on ? profile.activeModel : profile.revision.model) ?? null, effort: (on ? profile.activeReasoningEffort : profile.revision.reasoningEffort) ?? null };
+}
+/** The answers that say words cannot go into the running Turn, whatever engine it is. */
+const cannotJoin = new Set(["NATIVE_STEER_UNAVAILABLE", "DIRECT_STEER_DISABLED", "DIRECT_GRANT_MISSING", "TURN_STOPPING"]);
+/** Null: this answer says neither, as when the input is busy for a moment. */
+export const canInterject = (able: DirectInputCapability): boolean | null =>
+  able.available && able.mode === "steer" ? true : cannotJoin.has(able.reasonCode) ? false : null;
+/**
+ * When to ask again, after an answer that says neither. A Turn just beginning is answered as busy until the service has its ID, and nothing is
+ * announced when it has it (a message's Turn going from dispatching to running), so the last try comes some seconds later.
+ */
+const askAgain = [300, 300, 1000, 2000, 4000];
+/** Asked while it is busy. An answer that says neither leaves what was known, after a few more tries and no more until something happens. */
+const readInterjectable: Source["read"] = async (api, projectId, id, before) => {
+  const path = projectPath(projectId, `/sessions/${id}/direct-input-capability`);
+  for (let tries = 1; ; tries += 1) {
+    const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
+    const can = able ? canInterject(able) : null;
+    if (can !== null) return { can };
+    const wait = askAgain[tries - 1];
+    if (wait === undefined) return before as ResourceTypes["interjectable"] | undefined ?? { can: null };
+    await new Promise(done => setTimeout(done, wait));
+  }
+};
+/** Whose Run it stopped in, or what the words were about. It only leads to what was written on that Task: undefined, not read, is no failure, and is asked for again. */
+async function taskOfCause(api: Api, projectId: string, { causeKind, causeId }: SessionRecoveryGate): Promise<string | null | undefined> {
+  if (!causeId || causeKind !== "run" && causeKind !== "message") return null;
+  try {
+    return causeKind === "run" ? (await api.read<Pick<RuntimeRunRecord, "taskId">>(projectPath(projectId, `/runtime/runs/${causeId}`))).taskId
+      : (await api.read<{ message: Pick<SessionMessageRecord, "context"> }>(projectPath(projectId, `/session-messages/${causeId}`))).message.context?.taskId ?? null;
+  } catch { return undefined; }
+}
+/** What a newer service says beside the reason: that it comes back by itself, and which pause of the model it is. An older one says neither. */
+const said = (able: DirectInputCapability & { recovers?: unknown; pausedFor?: unknown }) => {
+  const pausedFor = able.pausedFor === "quota" ? "quota" as const : able.pausedFor === "login" ? "login" as const : undefined;
+  return { ...able.recovers === true && { recovers: true as const }, ...pausedFor && { pausedFor } };
 };
 /** Without it the stop is still shown, but with no words and no button. Undefined: it could not be read now. */
 async function readHold(api: Api, path: string): Promise<NonNullable<ResourceTypes["recovery"]["hold"]> | null | undefined> {
   for (let tries = 1; ; tries += 1) {
     const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
     // `canRelease` comes with any reason that is about a stopped Session, whatever its code.
-    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease ?? null };
+    if (able && (able.canRelease !== undefined || holds.has(able.reasonCode))) return { code: able.reasonCode, reason: able.detail ?? null, canRelease: able.canRelease ?? null, ...said(able) };
     // For the moment the service tries to deliver what waits, it answers that the input is busy instead of why it is held.
     // Not up yet, the runtime cannot say: asked again, like an answer that did not come.
     if (able?.reasonCode !== "SESSION_INPUT_BUSY") return able && able.reasonCode !== "NATIVE_UNAVAILABLE" ? null : undefined;
@@ -78,7 +129,7 @@ const readMe: Source["read"] = async (api, projectId) => {
 /** Where each name is read from. The only list of read paths. */
 export const sources: Record<ResourceName, Source> = {
   decisions: { read: from(() => "/decisions-for-me") },
-  team: { read: (api, projectId, _id, before) => readTeam(api, projectId, before as TeamView | null | undefined ?? null) },
+  team: { read: (api, projectId, _id, before) => readTeam(api, projectId, before as TeamView | null | undefined ?? null), version: () => teamRule },
   tasks: { read: from(() => "/tasks?limit=100") },
   // Deliveries, reviews and assignments of a Task are reported as `task` without raising its version: always read again.
   task: { read: from(id => `/tasks/${id}`) },
@@ -90,6 +141,7 @@ export const sources: Record<ResourceName, Source> = {
   taskHandoffs: { read: from(id => `/tasks/${id}/handoffs?limit=100`) },
   documents: { read: from(() => "/documents?limit=100") },
   taskWork: { read: from(id => `/work-management/tasks/${id}`) },
+  taskFollowUp: { read: from(id => `/tasks/${id}/attention`) },
   document: { read: from(id => `/documents/${id}`), version: (body: { document: { version: number } }) => body.document.version },
   goals: { read: readGoals },
   goal: { read: from(id => `/goals/${id}`), version: (body: { version: number }) => body.version },
@@ -99,15 +151,19 @@ export const sources: Record<ResourceName, Source> = {
   goalMap: { read: inZone("/goal-map") },
   openWork: { read: readOpenWork },
   closings: { read: async (api, projectId) => readClosings(api, projectId, await readZone(api, projectId)) },
+  teamDay: { read: async (api, projectId, _id, before) => readTeamDay(api, projectId, await readZone(api, projectId), before as TeamDay | null | undefined ?? null), partial: (body: TeamDay) => !body.whole },
+  health: { read: api => readHealth(api) },
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
   ownOptions: { read: from(() => "/own-sessions/options") },
   // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
   ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
-  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true },
+  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true || body.gate?.phase === "blocked" && body.causeTaskId === undefined },
+  interjectable: { read: readInterjectable },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
+  roleTrials: { read: from(id => `/capability-trials?roleId=${id}&limit=100`) },
   discussion: { read: from(id => `/discussions/${id}`) },
   session: { read: from(id => `/session-work/${encodeURIComponent(`owned:${id}`)}`) },
 };
@@ -119,29 +175,34 @@ export function affectedBy(event: StoredProjectEvent): Affected[] {
   // What becomes of words said to a seat is reported as something of its Session's, naming the seat.
   const seat = event.kind === "object.changed" && event.seatId && event.objectType !== "seat" ? [{ ref: { name: "seat" as const, id: event.seatId }, version: null }] : [];
   // One's own sessions are seats: whether one of them runs, or waits for an answer, is in their list.
-  const own = event.seatId || event.kind === "object.changed" && event.objectType === "seat" ? [{ ref: { name: "ownSessions" as const }, version: null }] : [];
+  // A Task's change is in there too (below, with the rest of what it makes stale).
+  const task = event.kind === "object.changed" && event.objectType === "task";
+  const own = !task && (event.seatId || event.kind === "object.changed" && event.objectType === "seat") ? [{ ref: { name: "ownSessions" as const }, version: null }] : [];
   return [...seat, ...own, ...affectedByObject(event)];
 }
 function affectedByObject(event: StoredProjectEvent): Affected[] {
   const stale = (...refs: ResourceRef[]): Affected[] => refs.map(ref => ({ ref, version: null }));
   // A stop, a release and an answer are each reported only as something of the Session's.
-  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }) : [];
+  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }, { name: "interjectable", id }) : [];
   if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
-  if (event.kind === "session.state") return session(event.sessionId);
+  if (event.kind === "session.state") return [...session(event.sessionId), ...stale({ name: "teamDay" })];
   const { objectId: id, revision: version } = event;
   switch (event.objectType) {
     // A Task's state, phase or place in a stage: each of the three readings of 今天 is made of these. Nothing else makes all three stale.
     // Giving it to a Session, taking it over and delivering it are reported as the Task's too.
     // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
-    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" });
+    // And where the pull request of one's own session has got to goes by its Task: the service works it out as that list is read.
+    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "taskFollowUp", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" }, { name: "ownSessions" });
     case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" })];
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
-    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "team" }, { name: "decisions" }, { name: "goalMap" })];
+    // A trial is asked for, begins and ends without a version of the role's own.
+    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "roleTrials", id }, { name: "team" }, { name: "decisions" }, { name: "goalMap" })];
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
     case "seat": return stale({ name: "seat", id }, { name: "team" });
     case "session": return [...session(id), ...stale({ name: "team" })];
-    case "message": case "direct_input": case "run": return session(event.sessionId);
+    // When a Turn begins and when it ends: nothing else is heard of it.
+    case "message": case "direct_input": case "run": return [...session(event.sessionId), ...stale({ name: "teamDay" })];
     default: return [];
   }
 }

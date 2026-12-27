@@ -8,14 +8,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import type { OwnSessionWork } from "@evoloop/contracts/own-sessions";
-import { as, at, leader, ok, origin, projectId, restart, rows, serviceLog, tokens, until, wait } from "./own-session-harness.js";
+import { as, at, leader, ok, origin, over, projectId, restart, rows, serviceLog, tokens, until, wait } from "./own-session-harness.js";
 
 const tester = "只管任务和文档的席位", sender = "requirements", address = (number: number) => `https://github.com/example/app/pull/${number}`;
 const configuration = () => JSON.parse(readFileSync(at("integrations.json"), "utf8"));
 const body = "导出的文件名带上日期。\n\n怎么试：打开导出页，点导出；应该看到：下来一份带日期的文件\n在哪用：导出页\n改页面：不改\n碰钱：没有\n退得回去：能\n";
 /** What `gh pr view` answers of it from now on. */
 const says = (number: number, check: string) => writeFileSync(at(`gh/${number}.json`), JSON.stringify({ state: "OPEN", headRefOid: String(number % 10).repeat(40), mergedAt: null, isDraft: false,
-  title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable: "MERGEABLE", files: [{ path: "src/money.js" }], changedFiles: 1,
+  title: `导出的文件名带日期 ${number}`, body, baseRefName: "main", mergeable: "MERGEABLE", files: [{ path: "src/money.js" }], changedFiles: 1, additions: 7, deletions: 2,
   statusCheckRollup: [{ __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: check }] }));
 const calls = () => existsSync(at("gh/calls")) ? readFileSync(at("gh/calls"), "utf8").trim().split("\n") : [];
 const tasks = async () => Number((await rows("SELECT count(*) AS n FROM task WHERE project_id=$1", [projectId]))[0]!.n);
@@ -26,7 +26,7 @@ async function opened(number: number, check: string) {
   says(number, check);
   const id = randomUUID();
   await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "改一下导出", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const view = await until("open and idle", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "idle");
+  const view = await over(id);
   await rows("UPDATE own_session SET pull_request_number=$3,pull_request_url=$4,pull_request_state='open',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, id, number, address(number)]);
   return { id, sessionId: view.sessionId as string, number };
 }
@@ -81,6 +81,7 @@ test("somebody is: it becomes a Task, and once the checks passed twice the teste
   await until("its Session was told of the check", () => heard(red.sessionId), value => value.some(words => /检查没过.*unit/.test(words)));
   const registered = await until("the other is registered", () => work(green.id), value => !!value?.taskId);
   assert.equal(registered!.step, "checks_running");
+  assert.deepEqual(registered!.size, { files: 1, added: 7, removed: 2 });
   const [task] = await rows("SELECT state FROM task WHERE project_id=$1 AND task_id=$2", [projectId, registered!.taskId]);
   assert.equal(task!.state, "in_progress");
   // The one from before is looked at as soon as the service is up, when the tester's Session is not there yet to be given anything: registered a minute later.

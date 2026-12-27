@@ -6,8 +6,9 @@ import { useMemo, useRef } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { isLocal } from "../../../shared/local";
 import type { SceneRead } from "../../../shared/scene";
-import { useDraft, useSceneRead, useSpace } from "../../data/hooks";
+import { useDraft, useResource, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
+import { keepHere } from "../view/keepHere";
 import type { Preview, Read, Reads, Refused, SceneIO, Terminals } from "./io";
 
 const missing = "这一版还读不到";
@@ -16,7 +17,7 @@ const missing = "这一版还读不到";
 function useReading<N extends keyof Reads>(sessionId: string, name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]> {
   const read = input && { name: name.slice("scene.".length), ...input } as SceneRead;
   const got = useSceneRead(sessionId, read);
-  return { data: got.data as Reads[N]["data"] | null, error: got.error?.message ?? null, reading: got.reading, again: got.again };
+  return { data: got.data as Reads[N]["data"] | null, error: got.error?.message ?? null, code: got.error?.code ?? null, reading: got.reading, again: got.again };
 }
 
 /** The one view of this session: the page says where it stands, the main process draws it. */
@@ -37,15 +38,15 @@ function previewOf(spaceId: string, sessionId: string, here: boolean): Preview {
 }
 
 export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO {
-  const { id: spaceId, origin } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id;
+  const { id: spaceId, origin } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id, seatId = own?.seatId;
   /** The same press again, after an answer that did not come, is the same operation: the service does it once. */
   const operations = useRef(new Map<string, string>());
   return useMemo(() => {
-    const write = async <T,>(of: unknown, send: (operationId: string) => Promise<{ ok: true; value: T } | { ok: false; error: { message: string } }>): Promise<{ ok: true; value: T } | { ok: false; refused: Refused }> => {
+    const write = async <T,>(of: unknown, send: (operationId: string) => Promise<{ ok: true; value: T } | { ok: false; error: { code: string; message: string } }>): Promise<{ ok: true; value: T } | { ok: false; refused: Refused }> => {
       const key = JSON.stringify(of), operationId = operations.current.get(key) ?? crypto.randomUUID();
       operations.current.set(key, operationId);
       const reply = await send(operationId);
-      if (!reply.ok) return { ok: false, refused: { message: reply.error.message } };
+      if (!reply.ok) return { ok: false, refused: { message: reply.error.message, ...reply.error.code === "UNREACHABLE" ? { unanswered: true } : {} } };
       operations.current.delete(key);
       return reply;
     };
@@ -97,9 +98,29 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         return done.ok ? null : done.refused;
       },
       openExternal: url => { void ask("external.open", { url }); },
+      // The Session's own key, whether or not it is one's own: a team member's is looked at too.
+      media: async (mediaId, variant) => {
+        const reply = await ask("chat.media", { spaceId, sessionKey: `owned:${sessionId}`, mediaId, variant });
+        return reply.ok ? { bytes: reply.value.bytes, mediaType: reply.value.mediaType } : { code: reply.error.code, message: reply.error.message };
+      },
+      keep: keepHere,
       useKept: useDraft,
+      useWorking: () => {
+        const sessions = useResource("ownSessions").data, team = useResource("team").data;
+        return ownId ? sessions?.find(item => item.id === ownId)?.activity === "working" : !!team?.members.some(member => member.sessionId === sessionId && member.state === "working");
+      },
+      useTell: () => {
+        const team = useResource("team").data;
+        return async words => {
+          const target = seatId ? { seatId } : team?.members.find(member => member.sessionId === sessionId)?.chat;
+          if (!target) return "现在还聊不了";
+          // Queued: a request of its own, it does not cut into what is being done.
+          const reply = await ask("chat.send", { spaceId, target, content: words, whenBusy: "queue" });
+          return reply.ok ? null : reply.error.message;
+        };
+      },
       terminals,
       preview: previewOf(spaceId, sessionId, isLocal(origin)),
     } satisfies SceneIO;
-  }, [spaceId, origin, sessionId, sessionKey, ownId]);
+  }, [spaceId, origin, sessionId, sessionKey, ownId, seatId]);
 }

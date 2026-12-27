@@ -57,10 +57,10 @@ export function legacyTeamAddress(path: string): string | null {
   const single = (parts.length === 4 || parts.length === 5 && parts[4] === "") && parts[1] === "p" && !!parts[2];
   const params = new URLSearchParams(query);
   // 团队 is one page since the team-page drawing (2026-12-11): 统筹安排 (`/arrangement`, and `/sessions` with no agent), the list of 职责 (`/roles` with no
-  // duty chosen) open it; `/roles?role=` stays, the duty's own page, and so does `/roles?propose=1`, where a new duty is proposed
-  // (the duty page's strip links there). 复盘 lives in 文档 as its kind filter.
+  // duty chosen) open it; `/roles?role=` stays, the duty's own page, and so do `/roles?propose=1`, where a new duty is proposed, and
+  // `/roles?all=1`, every duty (the duty page's strip links to both). 复盘 lives in 文档 as its kind filter.
   if (single && (parts[3] === "arrangement" || parts[3] === "sessions" && !params.get("session")
-    || parts[3] === "roles" && !params.get("role") && params.get("propose") !== "1"))
+    || parts[3] === "roles" && !params.get("role") && params.get("propose") !== "1" && params.get("all") !== "1"))
     return `/p/${parts[2]}/team`;
   if (single && parts[3] === "reviews") return `/p/${parts[2]}/documents?kind=organization_review`;
   // `/p/{project}/runtime`, or the same with a trailing slash.

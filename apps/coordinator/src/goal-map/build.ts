@@ -1,10 +1,11 @@
 // Where each Task stands (docs/architecture/goal-map.md). Pure over what was read: the phase and the responsible party are the task list's.
 import type { GoalMapTaskFacts, GoalMapFacts } from "@evoloop/adapter-postgres/goal-map";
 import { canSignAcceptance, judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
+import { cameToNothing, wasSentBack } from "@evoloop/contracts/came-to-nothing";
 import type { GoalMap, GoalMapTask, GoalMeasure, TaskPlace } from "@evoloop/contracts/goal-map";
 import { nobodyCanSign } from "../work-management/unsignable.js";
 import { pullRequestUrl } from "@evoloop/contracts";
-import { dayIn, deriveStageProjection, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
+import { dayIn, deriveStageProjection, stageAwaitsReview, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
 
 /** `canAccept` and `human` are what `work acceptance mine` asks of a reader before it lists a delivery for them. */
 export interface GoalMapReader { actorId: string; canReview: boolean; canAccept: boolean; human: boolean }
@@ -54,11 +55,17 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   }
   if (facts.ask?.mine) mine = true;
 
+  const cancelled = phase === "cancelled" || task.taskState === "cancelled";
+  // A Run nothing was heard from may still be going: under way here as on the work board. Its turn in a line having come is not a Run yet.
+  const atWork = !cancelled && !closed && (phase === "running" || phase === "unknown" || facts.hasTurn || facts.ownSessionHasIt);
+  // `rework` to the service is also a Run that broke off and a check that failed, which nobody sent back. And what was sent back is so until it is handed
+  // over anew, whatever its phase became since: given out again, reworded, stopped. Only while somebody is making it again it is under way.
+  const back = wasSentBack(task) && !atWork && (phase === "rework" || !personPhase && !facts.ask && !stuckPhases.has(phase));
   let place: TaskPlace;
-  if (phase === "cancelled" || task.taskState === "cancelled") place = "cancelled";
+  if (cancelled) place = "cancelled";
   else if (facts.usedForReal) place = "used";
   else if (closed || phase === "awaiting_live_use") place = "handed_over";
-  else if (phase === "rework") place = "rework";
+  else if (back) place = "rework";
   else if (personPhase || facts.ask) place = mine ? "waiting_you" : "waiting_other";
   else if (stuckPhases.has(phase)) place = "waiting_other";
   else place = task.taskState === "todo" ? "not_started" : "doing";
@@ -70,12 +77,17 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const prerequisite = task.waitingTask?.taskId ?? unmet ?? (responsible.kind === "task" ? responsible.id : null);
   const waitingTaskId = place === "waiting_other" && !byAsk ? prerequisite : null;
 
-  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "Leader" : null;
+  // Under way, and nobody is at it.
+  const nothing = place === "doing" && !atWork ? cameToNothing(task) : null, toLead = nothing === "merged" || nothing === "stuck";
+  // The pages call the lead 统筹 and nothing else (docs/frontend/principles.md).
+  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "统筹" : null;
   let waitingOn: string | null = null;
   if (place === "used" || place === "cancelled") waitingOn = null;
   else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
   else if (byAsk) waitingOn = lookup.name(facts.ask!.from);
   else if (waitingTaskId) waitingOn = lookup.title(waitingTaskId);
+  // The list still names the role the Task belongs to.
+  else if (toLead) waitingOn = person(null, "leader");
   // Nothing says who will mark the precondition or put the delivery right: the Task's owner, not the consumer the list names.
   else if (held) waitingOn = task.owner ? lookup.role(task.owner) : null;
   else if (responsible.kind === "role") waitingOn = responsible.id ? lookup.role(responsible.id) : null;
@@ -86,11 +98,15 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     : place === "used" ? facts.usedAt ?? task.dates.completedAt
     : place === "handed_over" ? facts.handedAt ?? task.dates.completedAt
     : byAsk && !personPhase ? facts.ask!.at
+    : toLead ? task.ownSessionLeft!.at
     : task.timing.current.startedAt;
 
   const open = place !== "cancelled" && !closed;
   const toUse = place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf);
   const toAccept = place === "waiting_you" && phase === "awaiting_acceptance" && !byAsk && task.reader?.kind !== "opinion";
+  // Nothing here sees what somebody outside does once they have taken it: not said, rather than that nobody is at it.
+  const outside = open && task.assignment?.targetKind === "external" && task.assignment.state === "accepted";
+  const checkedBy = task.delivery?.observationActorId, checker = checkedBy ? lookup.name(checkedBy) : null;
   return {
     id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,
     place, since, waitingOn, waitingTaskId, owner: task.owner ?? null,
@@ -99,6 +115,10 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
     useDueAt: place === "handed_over" && !closed ? facts.useDueAt : null,
     sessionId: !open ? null : task.sessionLine?.sessionId ??
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
+    workSessionId: facts.ranBy ?? (task.assignment?.targetKind === "owned" && task.assignment.state !== "released" ? task.assignment.targetId : null),
+    ...atWork || !outside ? { working: atWork } : {},
+    ...nothing ? { again: nothing } : {},
+    checkedBy: checkedBy && facts.checkedAt ? { id: checkedBy, name: checker === checkedBy ? null : checker, at: facts.checkedAt } : null,
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
     dependsOn: task.dependencies.map(dependency => dependency.taskId),
   };
@@ -144,7 +164,7 @@ export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: s
       name: stage.shortName?.trim() || deliverables.get(stage.id)?.split("\n").map(line => line.trim()).find(Boolean) || "未命名阶段",
       dueOn: stage.dueOn, status: stage.status, statusLabel: stage.statusLabel,
       current: current.has(stage.id),
-      reviewForYou: reader.canReview && stage.status === "overdue_awaiting_review",
+      reviewForYou: reader.canReview && stageAwaitsReview(stage),
     })),
     tasks: facts.tasks.map(item => goalMapTask(item, reader, lookup, asOf)),
     truncated: facts.truncated,

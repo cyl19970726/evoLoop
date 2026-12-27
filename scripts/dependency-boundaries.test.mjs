@@ -30,10 +30,11 @@ export const ALLOWED_WORKSPACE_DEPENDENCIES = {
   "@evoloop/adapter-wiki-openviking": ["@evoloop/contracts"],
   "@evoloop/connector-feishu": ["@evoloop/contracts"],
   "@evoloop/connector-wechat": [],
+  "@evoloop/trace-files": [],
   "@evoloop/coordinator": [
     "@evoloop/contracts", "@evoloop/core", "@evoloop/adapter-postgres", "@evoloop/adapter-codex-app-server",
     "@evoloop/adapter-claude-agent-sdk", "@evoloop/adapter-git-documents", "@evoloop/adapter-local-blobs",
-    "@evoloop/adapter-wiki-openviking", "@evoloop/connector-feishu", "@evoloop/connector-wechat",
+    "@evoloop/adapter-wiki-openviking", "@evoloop/connector-feishu", "@evoloop/connector-wechat", "@evoloop/trace-files",
   ],
   "@evoloop/workbench": ["@evoloop/contracts", "@evoloop/ui"],
   "@evoloop/desktop": ["@evoloop/contracts", "@evoloop/ui"],
@@ -42,6 +43,10 @@ export const ALLOWED_WORKSPACE_DEPENDENCIES = {
   // Knows nothing of evoLoop and is taken in through its command line only (docs/architecture/packages.md).
   "agent-canvas": [],
 };
+
+// Of a package on the right, the workspace on the left takes these entries and no other. trace-files reads the desktop's records from the files of this
+// machine; the service takes only what covers keys and passwords, and must never come to read those files.
+export const ALLOWED_ENTRIES = { "@evoloop/coordinator": { "@evoloop/trace-files": ["@evoloop/trace-files/mask"] } };
 
 // Coordinator modules that run INSERT/UPDATE/DELETE themselves instead of going through adapter-postgres.
 // Only lease.ts does: the single-writer lease lives on its own dedicated connection, by design. Everything else writes
@@ -148,6 +153,18 @@ test("a workspace declares only the workspace packages its layer may depend on",
 test("production sources import only declared packages and never reach into another workspace by path", () => {
   const problems = workspaces().flatMap(workspace => sourceViolations(workspace));
   assert.deepEqual(problems, [], "declare the dependency in the workspace's own package.json, or import the other workspace by its package name");
+});
+
+test("the coordinator takes of trace-files only what covers keys and passwords, and that part reads no files", () => {
+  const taken = {};
+  for (const { dir, manifest } of workspaces()) for (const [name, entries] of Object.entries(ALLOWED_ENTRIES[manifest.name] ?? {}))
+    taken[name] = [...new Set(["src", "test"].flatMap(part => walk(join(root, dir, part))).flatMap(file => importsOf(readFileSync(file, "utf8"))).filter(from => packageName(from) === name && !entries.includes(from)))];
+  assert.deepEqual(taken, { "@evoloop/trace-files": [] });
+  const from = join(root, "packages/trace-files"), entry = JSON.parse(readFileSync(join(from, "package.json"), "utf8")).exports["./mask"];
+  const seen = new Set(), look = file => { if (seen.has(file)) return; seen.add(file);
+    for (const next of importsOf(readFileSync(file, "utf8"))) { assert.ok(next.startsWith("./"), `${relative(root, file)} imports ${next}`); look(join(dirname(file), next.replace(/\.js$/, ".ts"))); } };
+  look(join(from, entry.replace("./dist/", "src/").replace(/\.js$/, ".ts")));
+  assert.deepEqual([...seen].map(file => relative(from, file)).sort(), ["src/chat.ts", "src/mask.ts", "src/nearby.ts", "src/passwords.ts"]);
 });
 
 test("tests import undeclared packages or other directories only where TEST_EXCEPTIONS records it", () => {

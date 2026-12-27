@@ -3,7 +3,8 @@ import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
 import { PREREQUISITE_CHANGE_KINDS_SQL, relatedTaskChangeScope } from "./task-change-scope.js";
 import { ASSIGNED_TO_SELF, readAssignmentNotices } from "./assignment-notices.js";
-import { ownSessionIsDoingIt, ownSessionIsStuck } from "@evoloop/contracts/own-session-store";
+import { mergedPullRequestTasks } from "./own-sessions.js";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionMergedWords, ownSessionSaid } from "@evoloop/contracts/own-session-store";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
@@ -139,16 +140,34 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
 }
 
 /** What this schema has: a schema migrated only part of the way is read without Flows (migration 188) or live use (migration 200). */
-export interface Schema { flows: boolean; liveUse: boolean }
+export interface Schema { flows: boolean; liveUse: boolean; ownSessions: boolean }
 export async function readSchema(db: Database): Promise<Schema> {
   const row = (await db.query(`SELECT to_regprocedure('flow_delivery_steps(uuid,uuid)') IS NOT NULL AS flows,
-    to_regprocedure('task_handed_over_delivery(uuid,uuid)') IS NOT NULL AS live_use`)).rows[0];
-  return { flows: row?.flows === true, liveUse: row?.live_use === true };
+    to_regprocedure('task_handed_over_delivery(uuid,uuid)') IS NOT NULL AS live_use,to_regclass('own_session') IS NOT NULL AS own_sessions`)).rows[0];
+  return { flows: row?.flows === true, liveUse: row?.live_use === true, ownSessions: row?.own_sessions === true };
 }
 
 /** A dependent is no longer held back by a prerequisite that is handed over and waits for its use (DEC-073). */
 const handedOverPrerequisite = (schema: Schema): string =>
   schema.liveUse ? "task_prerequisite_handed_over(d.project_id,d.task_id,d.depends_on_task_id)" : "false";
+
+/**
+ * Whether the Task's newest Delivery was sent back: `task_delivery_sent_back` (migration 200), a step its Flow requires, or, with no Flow, the last word of
+ * its declared consumer, which nobody else's settles (`consumer_conclusion`). Newest is the order of `task_handed_over_delivery`, of any revision: every
+ * Run begins a new one, and what was handed over before it is no `effective_delivery` any more.
+ */
+const sentBackSql = (schema: Schema): string => !schema.liveUse ? "NULL::boolean" : `CASE WHEN t.state='in_progress' THEN (
+        SELECT task_delivery_sent_back(t.project_id,newest.delivery_id) OR COALESCE(CASE WHEN effective_delivery.delivery_id IS NOT NULL THEN flow_gate.returned
+            ELSE ${schema.flows ? "(SELECT bool_or(s.required AND s.state IN ('failed','changes','reject')) FROM flow_delivery_steps(t.project_id,newest.delivery_id) s)" : "NULL"} END,
+          (SELECT o.result IN ('notUsed','failed') AND o.review_verdict IS DISTINCT FROM 'owner' AND (${uncheckedOnlySql("o")}) IS NOT TRUE FROM consumer_observation o
+            WHERE o.project_id=t.project_id AND o.delivery_id=newest.delivery_id
+              AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
+                AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
+            ORDER BY o.sequence DESC LIMIT 1),false)
+        FROM (SELECT COALESCE(effective_delivery.delivery_id,(SELECT d.delivery_id FROM delivery d
+            JOIN task_revision r ON r.project_id=d.project_id AND r.task_id=d.task_id AND r.revision_id=d.task_revision_id
+            WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY r.version DESC,d.created_at DESC,d.delivery_id DESC LIMIT 1)) AS delivery_id) newest
+        WHERE newest.delivery_id IS NOT NULL) IS TRUE ELSE false END`;
 
 function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4): string {
   return `WITH facts AS (
@@ -196,6 +215,7 @@ function taskFactsSql(includeClosed: boolean, schema: Schema, taskParam?: 2 | 4)
       review_latest.reviewed_change_sequence AS review_change_sequence,
       closure.closure_id IS NOT NULL AS has_closure,
       consumer_conclusion.result AS consumer_conclusion_result,flow_gate.steps AS flow_steps,
+      ${sentBackSql(schema)} AS sent_back,
       waiting_task.state AS waiting_task_state,waiting_task.open AS waiting_task_open,waiting_task.handed_over AS waiting_task_handed_over,
       waiting_task.task_id AS waiting_task_id,waiting_task.title AS waiting_task_title,waiting_task.owner AS waiting_task_owner,
       declared.completion_boundary,declared.without_pull_request,
@@ -427,11 +447,47 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
   if (phase !== "awaiting_assignment" || !notice?.reason || notice.reason === ASSIGNED_TO_SELF) return otherwise;
   return notice.state === "delivered" ? `已通知到，${notice.reason}` : `还没通知到：${notice.reason}`;
 }
-/** The service wrote on the Task that an own Session has it: it is not given to anybody else meanwhile. Or that the Session is stuck. */
+/** What the service wrote on the Task about the own Session that has it. It counts for the revision it was written on: handing in makes another. */
+const ownSessionSays = (row: QueryResultRow, phase: LeaderWorkPhase): string | null =>
+  row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework" || !row.follow_up_action ? null : ownSessionSaid(row.follow_up_action);
+/** Its pull request was merged, and it is still to be made or made again: with nothing handed in that holds, nobody is at it any more. */
+const wasMerged = (row: QueryResultRow, phase: LeaderWorkPhase): { at: string | null } | null => (phase === "ready" || phase === "rework") && row.own_merged || null;
+/** For the rows of one reading, `own_merged` of each: asked only of what is under way. */
+export async function readMerged(db: Database, projectId: string, rows: readonly QueryResultRow[], schema: Schema): Promise<Map<string, { at: string | null }>> {
+  return schema.ownSessions ? mergedPullRequestTasks(db, projectId, rows.filter(row => row.state === "in_progress").map(row => row.task_id as string)) : new Map();
+}
+export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => !wasMerged(row, phase) && ownSessionSays(row, phase) === ownSessionIsDoingIt;
+/** Somebody else has it since, or it is in the line of a Session, or what a person answered is to be looked at: it is not for the lead. */
+const givenSince = (row: QueryResultRow): boolean => [row.assignment_state, row.personal_state].some(state => state === "assigned" || state === "accepted") || !!row.personal_review || !!row.line_session_id;
+/**
+ * With nobody at it, when the Task last came back to the lead: from whoever was given it or ran it, or begun again after it was closed or put back.
+ * Null: it never was anybody's, and was begun once. Not the current stage of `taskTiming`, which begins anew when a Task that was given back is reworded.
+ */
+function cameBackAt(row: QueryResultRow): string | null {
+  const events = ((row.timing_events ?? []) as TimingEvent[]).flatMap(event => { const at = validTime(event.at); return at ? [{ ...event, at }] : []; })
+    .sort((a, b) => a.at.localeCompare(b.at) || Number(a.taskVersion ?? 0) - Number(b.taskVersion ?? 0));
+  const theirs = events.findLast(event => ["assignment", "personal_handoff", "run_terminal"].includes(event.kind))?.at;
+  const begun = (event: TimingEvent) => event.kind === "task" && event.state === "in_progress", ended = events.findLastIndex(event => event.kind === "closure" || event.kind === "task" && !begun(event));
+  const again = events.slice(0, Math.max(0, ended)).some(begun) ? events.slice(ended + 1).find(begun)?.at : undefined;
+  return [theirs, again].filter((at): at is string => !!at).sort().at(-1) ?? null;
+}
+/** An own Session had it, and the lead is to say what becomes of it: its pull request was merged, or the service wrote that it cannot go on. */
+function ownSessionLeft(row: QueryResultRow, phase: LeaderWorkPhase): NonNullable<LeaderWorkTask["ownSessionLeft"]> | null {
+  const merged = wasMerged(row, phase);
+  return givenSince(row) ? null : merged ? { why: "merged", at: merged.at } : ownSessionSays(row, phase) === ownSessionIsStuck ? { why: "stuck", at: iso(row.follow_up_updated_at) } : null;
+}
+/** What somebody else wrote of it since it is for the lead: the first sentence. Where it is not known since when, whatever stands there. */
+function writtenSince(row: QueryResultRow, at: string | null): string {
+  const words = String(row.follow_up_action ?? "").trim(), ours = [ownSessionIsDoingIt, ownSessionIsStuck, ...ownSessionMergedWords].includes(ownSessionSaid(words));
+  if (!words || ours || at && Date.parse(iso(row.follow_up_updated_at)) < Date.parse(at)) return "";
+  return `；跟进里写的：${words.split(/\r?\n/, 1)[0]!.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "").slice(0, 120)}`;
+}
+/** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck or the pull request was merged. Null: it is not for them to say, as once it was given to somebody else. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
-  if (row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework") return null;
-  if (row.follow_up_action === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给组长：等组长定换什么做法，或者取消";
-  if (row.follow_up_action !== ownSessionIsDoingIt) return null;
+  const merged = wasMerged(row, phase);
+  if (merged) return givenSince(row) ? null : `PR 已经合了，任务还没交付好，等统筹收${writtenSince(row, merged.at)}`;
+  if (ownSessionSays(row, phase) === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给统筹：等统筹定换什么做法，或者取消";
+  if (!ownSessionHasIt(row, phase)) return null;
   return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
 }
 function taskAction(phase: LeaderWorkPhase): string {
@@ -1021,9 +1077,12 @@ function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReade
   return { kind: purpose === "opinion" ? "missing-question" : "purpose-unspecified", consumer, requirement: row.task_acceptance };
 }
 
-export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): LeaderWorkTask {
-  const phase = taskPhase(row);
-  const timing = taskTiming(row, observedAt);
+export function leaderWorkTaskFromRow(read: QueryResultRow, observedAt: string): LeaderWorkTask {
+  const phase = taskPhase(read);
+  const timing = taskTiming(read, observedAt);
+  // Merged long ago, given to somebody and given back, or closed and begun again: it is for the lead since then, not all the while. So it is where nothing says when it was merged.
+  const back = read.own_merged ? cameBackAt(read) : null, merged = read.own_merged?.at as string | null | undefined;
+  const row = back && (!merged || Date.parse(back) > Date.parse(merged)) ? { ...read, own_merged: { at: back } } : read;
   const reader = taskReaderState(row, phase);
   const personal = ["assigned", "accepted"].includes(row.personal_state);
   const review = row.personal_review;
@@ -1060,11 +1119,12 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       : reader?.kind === "opinion" ? { kind: "consumer", id: reader.consumer, label: "指定使用者" }
       : flowResponsible(row, phase, conventionResponsible(row, phase, taskResponsibility(row, phase, timing))), assignment,
     consumerAnswer: phase === "rework" && row.delivery_id && consumerRejected(row) ? row.consumer_conclusion_result as "notUsed" | "failed" : null,
+    sentBack: row.sent_back ?? null, ownSessionLeft: ownSessionLeft(row, phase),
     waitingTask: phase === "awaiting_prerequisite" && (row.follow_up_waiting_on as LeaderWorkWaitingFor | null)?.id
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
     acceptanceConvention: acceptanceConvention(row),
     flowSteps: flowSteps(row).length ? flowSteps(row) : null,
-    latestRun: row.latest_run_id ? { runId: row.latest_run_id, state: row.latest_run_state,
+    latestRun: row.latest_run_id ? { runId: row.latest_run_id, state: row.latest_run_state, sessionId: row.latest_run_session_id,
       ...(row.latest_run_stopped_at ? { stopped: { at: iso(row.latest_run_stopped_at), reason: row.latest_run_stop_reason ?? null } } : {}) } : null,
     delivery: row.delivery_id ? {
       deliveryId: row.delivery_id, taskRevisionId: row.delivery_task_revision_id,
@@ -1455,7 +1515,8 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     const events = await readTimingEvents(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
     const voided = await changedSinceAccepted(snapshot, projectId, pageResult.rows);
     const notices = await readAssignmentNotices(snapshot, projectId, pageResult.rows.map(row => row.task_id as string), schema);
-    const items = pageResult.rows.map(row => leaderWorkTaskFromRow({ ...row,
+    const merged = await readMerged(snapshot, projectId, pageResult.rows, schema);
+    const items = pageResult.rows.map(row => leaderWorkTaskFromRow({ ...row, own_merged: merged.get(row.task_id),
       live_use_voided: voided.has(row.task_id), timing_events: events.get(row.task_id) ?? [], assignment_notice: notices.get(row.task_id) }, observedAt));
     const nextOffset = offset + items.length;
     const counts = Object.fromEntries(Object.keys(phaseOrder).map(phase =>

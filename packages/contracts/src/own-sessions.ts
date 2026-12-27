@@ -41,6 +41,11 @@ export interface OwnSessionWork {
   /** Since when it has been at this step, where that is known. */
   since: string | null;
   mergedAt: string | null;
+  /**
+   * How much is on the pull request, as GitHub said when it was asked last. Null while that is not known, as after the service was started: what
+   * is in the working directory (`OwnSession.changes`) can be more or less, and does not stand in for it.
+   */
+  size: OwnSessionChanges | null;
 }
 
 export interface OwnSession {
@@ -54,6 +59,7 @@ export interface OwnSession {
   problem: string | null;
   /** The first words while they are not yet in the Session, so the page can show them as said. */
   firstMessage: { messageId: string; text: string } | null;
+  /** `starting` until a Turn was begun for the first words, also when the Session is open by then; not when something keeps those words. */
   activity: ProjectSessionState; waitingYou: boolean;
   /** Absent when there is none. */
   troubles?: SessionTrouble[];

@@ -9,7 +9,7 @@ import { api, requestNullable } from "../../shared/api";
 import { useProjectQuery } from "../../shared/query";
 import { roleClient } from "../../shared/roleClient";
 import { laterWait } from "../../shared/taskGroups";
-import { changeWindowMs, conclusionSentence } from "./teamModel";
+import { changeWindowMs, conclusionSentence, historyDuties } from "./teamModel";
 
 /** At most this many duties are read for their changes: past it the block says it read only these. */
 export const changeDutyLimit = 12;
@@ -19,7 +19,7 @@ export interface DutyHistory { role: RoleRecord; revisions: RoleRevision[]; bind
 /** Revisions and bindings of the duties changed in the last seven days (a duty whose record is older than that and unchanged is not read). */
 export function useDutyHistories(projectId: string, roles: readonly RoleRecord[] | null) {
   const now = Date.now();
-  const live = (roles ?? []).filter(role => role.state !== "rejected" && role.state !== "deferred");
+  const live = historyDuties(roles ?? []);
   const ids = live.map(role => `${role.id}:${role.version}`).join(",");
   return useProjectQuery(projectId, ["team", "duty-histories", ids], async signal => {
     const client = roleClient("", projectId);

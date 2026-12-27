@@ -13,12 +13,12 @@ const health = (customerMessages, replied, unanswered, waitedMinutes, lastReplyM
   lastReplyAt: ago(lastReplyMinutes), problem });
 const group = (n, label, audience, state, value, more = {}) => ({ projectId, id: id(1300 + n), provider: "wechat", connectionId: "wx-cli-macmini",
   conversationId: `group-${n}@chatroom`, label, conversationKind: "group", audience, ownerActorId: actorId, sessionId: id(1200 + n), wake: "doorbell",
-  reporterActorId: "wechat-doorbell", replyLimitMinutes: 10, connectionLabel: "wx-cli · Mac mini", state, trialUntil: null, stateNote: null, changedBy: "leader-actor",
+  reporterActorId: "wechat-doorbell", replyLimitMinutes: 10, connectionLabel: "wx-cli · Mac mini", state, trialUntil: null, heldFrom: null, stateNote: null, changedBy: "leader-actor",
   health: value, healthReportedAt: ago(1), healthReportedBy: "wechat-doorbell", registeredBy: "leader-actor", version: 1,
   createdAt: ago(60 * 24 * (10 - n)), updatedAt: ago(60 * 24 * (10 - n)), ...more });
 
 export const groups = () => [
-  group(1, "JUN 群", "agency", "active", health(23, 23, 0, 0, 27, 6)),
+  group(1, "1 号群", "agency", "active", health(23, 23, 0, 0, 27, 6)),
   group(2, "客户群 04", "customer", "active", health(6, 5, 1, 26, 72, 7)),
   group(3, "代理机构群 11", "agency", "human", health(14, 14, 0, 0, 55, 8), { changedBy: actorId, stateNote: "我来回：接管这个群", updatedAt: ago(40), version: 2 }),
   group(4, "代理机构群 17", "agency", "active", health(9, 7, 2, 12, 19, 5, "微信发送端暂停了，2 条回复排着没发出去")),

@@ -34,6 +34,7 @@
     "./provider-recovery": "./dist/provider-recovery.js",
     "./capability-trials": "./dist/capability-trials.js",
     "./ops-alerts": "./dist/ops-alerts.js",
+    "./work-health": "./dist/work-health.js",
     "./child-loss": "./dist/child-loss.js",
     "./session-compaction": "./dist/session-compaction.js",
     "./decision-delivery": "./dist/decision-delivery.js",
@@ -42,10 +43,13 @@
     "./session-attention": "./dist/session-attention.js",
     "./group-add": "./dist/group-add.js",
     "./terminal": "./dist/terminal.js",
+    "./group-find": "./dist/group-find.js",
     "./group-harness": "./dist/group-harness.js",
     "./group-notice": "./dist/group-notice.js",
     "./task-origin": "./dist/task-origin.js",
-    "./own-sessions": "./dist/own-sessions.js"
+    "./numbers": "./dist/numbers.js",
+    "./own-sessions": "./dist/own-sessions.js",
+    "./own-session-questions": "./dist/own-session-questions.js"
   },
   "dependencies": {
     "@evoloop/contracts": "0.1.0",

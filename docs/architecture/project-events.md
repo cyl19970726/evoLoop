@@ -96,7 +96,7 @@ Accept: text/event-stream
 | `state` | 条件 |
 | --- | --- |
 | `closed` | 会话已关闭 |
-| `starting` | 已登记或正在创建 |
+| `starting` | 已登记或正在创建。自己开的会话在会话列表里多一种：建好了、第一句还没开始做，也是 `starting`（[自己开会话](own-sessions.md)），这里的事件说 `idle` |
 | `unknown` | 服务确认不了它的状态 |
 | `blocked` | 恢复门关着，等人处理 |
 | `working` | 有没结束的 Run，或有正在处理的消息 |

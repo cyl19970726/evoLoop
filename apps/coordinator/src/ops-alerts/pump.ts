@@ -1,6 +1,6 @@
 import { teamRoleSql, teamSessionSql } from "@evoloop/adapter-postgres/own-sessions";
 import type { Pool } from "pg";
-import { alertableSessions, endedSessionQuotaAlerts, listQuotaBlockedSessions, openEngineTroubleAlert, openEngineTroubleAlerts, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
+import { alertableSessions, endedSessionQuotaAlerts, heldProvidersSql, listQuotaBlockedSessions, openEngineTroubleAlert, openEngineTroubleAlerts, openProviderHoldAlert, openSchedulingStallAlert, openSessionQuotaAlert, openStallAlert, recordOpsAlertDeliveryAttempt, resolveOpsAlert,
   resolveEngineTroubleAlert, resolveProviderHoldAlert, resolveSessionQuotaAlert } from "@evoloop/adapter-postgres/ops-alerts";
 import { endedChildLossBlockAlerts, listChildLossBlocks, listUnrecordedChildLosses, openChildLossBlockAlert, recordChildLoss, resolveChildLossBlockAlert } from "@evoloop/adapter-postgres/child-loss";
 import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHoldMs } from "@evoloop/contracts/provider-hold";
@@ -43,7 +43,7 @@ export class OpsAlertPump {
   private readonly createdAt = new Date();
   /** The scheduler's last status that was not `running` (a tick in flight shows `running` with its error cleared): what a running tick is judged by. */
   private settled: { state: string; lastError: string | null } | null = null;
-  constructor(private readonly deps: { pool: Pool; notifyRequirements?: (projectId: string) => Promise<void>;
+  constructor(private readonly deps: { pool: Pool; /** Whether the instance can work (/health): it goes round here, also where no alert is configured. */ work?: { look(): Promise<void> }; notifyRequirements?: (projectId: string) => Promise<void>;
     /** How long a loss the system recovers from is held back before it is an alert (CHILD_LOSS_ALERT_HOLD_MS); tests shorten it. */
     childLossHoldMs?: number;
     /** How old a loss whose original is still in flight must be before it is an alert (CHILD_LOSS_MIN_AGE_MS); tests shorten it. */
@@ -64,6 +64,8 @@ export class OpsAlertPump {
   private now(): Date { return this.deps.now?.() ?? new Date(); }
 
   private async cycle(): Promise<void> {
+    // Before the settings of the alerts are read: it does not depend on them.
+    try { await this.deps.work?.look(); } catch (error) { this.deps.onError?.(error); }
     const settings = await this.deps.settings();
     if ((!settings?.enabled && !this.deps.notifyRequirements) || !this.deps.canWrite()) return;
     for (const projectId of new Set(await this.deps.projects())) {
@@ -86,7 +88,7 @@ export class OpsAlertPump {
     // a delivery waiting for acceptance when its consumer's Sessions (by actor) all are: the consumer agreed on up to the delivery's own revision, which
     // the start and the Delivery wrote anew without repeating it. In a Flow several seats check, and the consumer is only the first: counted, whoever is
     // paused. No held provider: nothing is left out.
-    const held = "(SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held')";
+    const held = `(${heldProvidersSql("$1")})`;
     const team = `s.state<>'closed' AND ${teamRoleSql("$1", "s.role_id")}`;
     const everySessionPaused = (where: string) => `(EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where})
       AND NOT EXISTS(SELECT 1 FROM runtime_session s WHERE s.project_id=$1 AND ${team} AND ${where} AND s.runtime_provider NOT IN ${held}))`;
@@ -113,7 +115,7 @@ export class OpsAlertPump {
   private async pausedSessions(projectId: string): Promise<{ provider: string; sessions: number }[]> {
     return (await this.deps.pool.query(`SELECT s.runtime_provider AS provider, count(*)::int AS sessions FROM runtime_session s WHERE s.project_id=$1 AND s.state<>'closed'
       AND ${teamSessionSql("s.project_id", "s.session_id")}
-      AND s.runtime_provider IN (SELECT provider FROM runtime_provider_hold WHERE project_id=$1 AND state='held') GROUP BY s.runtime_provider ORDER BY s.runtime_provider`, [projectId])).rows
+      AND s.runtime_provider IN (${heldProvidersSql("$1")}) GROUP BY s.runtime_provider ORDER BY s.runtime_provider`, [projectId])).rows
       .map(r => ({ provider: String(r.provider), sessions: Number(r.sessions) }));
   }
 
@@ -171,8 +173,8 @@ export class OpsAlertPump {
 
   /**
    * A lost Codex child (migration 214). `child_loss_block`: a Session the system did not get going again, opened exactly when the execution-loss
-   * notice would go out (session-attention/pump.ts) and resolved when the gate no longer waits on that original; once its opening got through,
-   * the requirements Session and the Leader are not told. `child_loss`: one record per lost child listing every Turn it cut off, sent once.
+   * notice would go out (session-attention/pump.ts) and resolved when the gate no longer waits on that original; for half an hour from when
+   * its opening got through, that notice is not sent to the requirements Session or the Leader. `child_loss`: one record per lost child listing every Turn it cut off, sent once.
    * Both go only to the configured outlet: nothing here writes to a Session, opens a decision request, or asks the owner.
    */
   private async reconcileChildLosses(projectId: string): Promise<void> {

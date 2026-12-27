@@ -61,6 +61,8 @@ export function minutesText(ms: number): string {
   return `${Math.floor(hours / 24)} 天`;
 }
 export const monthDay = (day: string | null) => day ? day.slice(5) : "";
+/** What 交还 sets: the state the group was taken from; on trial when that is not on record (on trial costs one more 转正, on duty would be one nobody gave). */
+export const handBackState = (group: Pick<MessageGroup, "heldFrom">): "trial" | "active" => group.heldFrom ?? "trial";
 
 export function readGroup(group: MessageGroup, now: number): GroupReading {
   const health = group.health;
@@ -105,7 +107,7 @@ export function flagSentence(reading: GroupReading, now: number, readerId: strin
   };
   if (word === "take") return {
     lead: `${group.changedBy === readerId ? "你" : group.changedBy} ${clock(group.updatedAt, now)} 接过去了，还没交还。`,
-    rest: "交还之前群助手不回这个群。接下来是你的事：回完点交还。",
+    rest: group.changedBy === readerId ? "接下来是你的事：回完点交还。" : "回完要点交还。",
   };
   return { lead: `${reading.stopped ?? "停住了"}。`, rest: health?.problem ? "接下来：查发送端和门铃。" : "接下来：看门铃是否在运行、有没有上报。" };
 }

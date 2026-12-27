@@ -8,7 +8,7 @@ import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { ask, useResource, useSpace } from "../../data/hooks";
-import { ink, mark, placeOf } from "../goals/look";
+import { colourOf, ink, mark, placeOf } from "../goals/look";
 import { repository, type Neighbours, type Turn } from "./side";
 import { referenceOf, type Piece } from "./pieces";
 import { PieceList, states } from "./PieceList";
@@ -72,8 +72,8 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
         <article className="mx-auto flex max-w-[860px] flex-col gap-5">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="select-text text-[22px] font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
-            {standing && <span className={`flex items-center gap-1.5 text-label ${ink[standing.place]}`}>
-              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[standing.place]}`} />{placeOf(standing)}</span>}
+            {standing && <span className={`flex items-center gap-1.5 text-label ${ink[colourOf(standing)]}`}>
+              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[colourOf(standing)]}`} />{placeOf(standing)}</span>}
           </div>
           {complaint}
           <Story detail={detail} big />
@@ -158,12 +158,12 @@ function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: string 
   );
 }
 
-const Dot = ({ task }: { task: GoalMapTask | null }) => <span aria-hidden="true" className={`mt-[7px] size-2 flex-none rounded-full border ${task ? mark[task.place] : "border-dashed border-muted-foreground"}`} />;
+const Dot = ({ task }: { task: GoalMapTask | null }) => <span aria-hidden="true" className={`mt-[7px] size-2 flex-none rounded-full border ${task ? mark[colourOf(task)] : "border-dashed border-muted-foreground"}`} />;
 
 const Named = ({ task, title, strong = false }: { task: GoalMapTask | null; title: string; strong?: boolean }) => (
   <span className="flex min-w-0 flex-col">
     <span className={`truncate ${strong ? "font-semibold" : ""}`}>{title}</span>
-    {task && <span className={`text-label ${ink[task.place]}`}>{placeOf(task)}</span>}
+    {task && <span className={`text-label ${ink[colourOf(task)]}`}>{placeOf(task)}</span>}
   </span>
 );
 

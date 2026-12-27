@@ -1,13 +1,13 @@
 // Fake Claude Code CLI for adapter tests. It speaks the stream-json control protocol the pinned SDK uses and
 // never calls any model API. FAKE_CLAUDE_MODE selects the scripted behaviour; FAKE_CLAUDE_LOG records argv and
-// the environment variable names (never values) this process received.
+// the environment variable names (never values) this process received; FAKE_CLAUDE_HEARD records every user message as it came in.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
-if (args[0] === "--version") { process.stdout.write("9.8.7-fake (Claude Code)\n"); process.exit(0); }
+if (args[0] === "--version") { process.stdout.write(`${process.env.FAKE_CLAUDE_VERSION ?? "9.8.7-fake"} (Claude Code)\n`); process.exit(0); }
 const flag = name => {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -106,6 +106,9 @@ const answerBlock = answer => { if (process.env.FAKE_CLAUDE_ANSWER_BLOCK === "1"
 
 function turn(message) {
   const text = typeof message.message?.content === "string" ? message.message.content : "";
+  if (process.env.FAKE_CLAUDE_HEARD) appendFileSync(process.env.FAKE_CLAUDE_HEARD, JSON.stringify(message) + "\n");
+  // What is handed over is marked as what was written; without the mark every test that goes through here fails.
+  if (message.client_composed !== true) { process.stderr.write("a message came without client_composed\n"); process.exit(86); }
   if (!initialized) {
     initialized = true;
     out({ type: "system", subtype: "init", uuid: randomUUID(), session_id: sessionId, cwd: realpathSync(process.cwd()),

@@ -20,6 +20,7 @@ import { readGoalMap, registerGoalMapRoutes } from "../../apps/coordinator/src/g
 import { createLeaderWorkIndexReader } from "../../apps/coordinator/src/work-management/work-index.ts";
 import { AcceptanceRelayService } from "../../apps/coordinator/src/acceptance-relay/service.ts";
 import { readDecisionsForMe } from "@evoloop/adapter-postgres/decisions-for-me";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionNoted, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) throw new Error("dedicated evoloop_*_test database required");
@@ -237,7 +238,7 @@ before(async () => {
     } else if (kind === 3) {
       await ask(await create("answered", "not_started", "not_started"), true);
     } else {
-      const taskId = await create("failed_run", "rework", "rework");
+      const taskId = await create("failed_run", "doing", "doing");
       // A failed Run holds its Session for recovery, so each gets its own.
       await run(taskId, "failed", await session(randomUUID()));
     }
@@ -278,7 +279,7 @@ async function list(): Promise<LeaderWorkTask[]> {
 
 /** The places the task list's phase allows. */
 const allowed: Record<LeaderWorkTask["phase"], TaskPlace[]> = {
-  cancelled: ["cancelled"], closed: ["used", "handed_over"], awaiting_live_use: ["handed_over"], rework: ["rework"],
+  cancelled: ["cancelled"], closed: ["used", "handed_over"], awaiting_live_use: ["handed_over"], rework: ["rework", "doing"],
   awaiting_acceptance: ["waiting_you", "waiting_other"], awaiting_close: ["waiting_you", "waiting_other", "used"],
   blocked: ["waiting_you", "waiting_other"], unknown: ["waiting_you", "waiting_other"],
   awaiting_release: ["waiting_you", "waiting_other", "used"], awaiting_prerequisite: ["waiting_you", "waiting_other", "used"],
@@ -300,6 +301,8 @@ test("every Task is in one place, the one it was built for, and the task list's 
     assert.equal(task.place, want.person, `${want.kind} for the person (${listedTask.phase})`);
     assert.equal(other.place, want.lead, `${want.kind} for the lead (${listedTask.phase})`);
     assert.ok(allowed[listedTask.phase].includes(task.place), `${want.kind}: phase ${listedTask.phase} but place ${task.place}`);
+    assert.equal(task.again, want.kind === "failed_run" ? "broke" : want.kind === "doing" ? "nobody" : undefined, want.kind);
+    assert.equal(listedTask.sentBack, want.kind === "rework", want.kind);
     assert.equal(task.stageId, listedTask.stage?.stageId ?? null);
     assert.equal(task.goalId, listedTask.goal?.goalId ?? null);
     // Two identities read the same data: only whom it is for differs.
@@ -328,6 +331,7 @@ test("who is waited for, since when, and the stages of each goal", async () => {
   assert.equal(of("blocked")[0]!.waitingTaskId, [...expected].find(([, value]) => value.kind === "not_started")![0]);
   assert.match(of("blocked")[0]!.waitingOn!, /^not_started /);
   assert.equal(of("doing")[0]!.sessionId, sessionId);
+  assert.deepEqual([of("doing")[0]!.working, of("doing")[0]!.workSessionId, of("not_started")[0]!.workSessionId], [false, sessionId, null]);
   assert.equal(of("cancelled")[0]!.since, null);
   // The list's timeline cannot say since when a dependency holds a Task; the reading says nothing then, not a guess.
   for (const task of map.tasks.filter(item => item.place !== "cancelled")) assert.equal(task.since === null, expected.get(task.id)!.kind === "blocked",
@@ -363,14 +367,18 @@ test("one reading: how long it takes and how many statements it sends", async ()
     if (!Reflect.has(client, "counted")) Object.assign(client, { counted: true, query: (...args: unknown[]) => { sent.push(String(args[0]).slice(0, 40)); return (query as (...a: unknown[]) => unknown)(...args); } });
   });
   await read("person");
+  const statements = sent.length;
   times.sort((a, b) => a - b);
+  const lists: number[] = [];
+  for (let i = 0; i < 9; i++) { const started = performance.now(); await list(); lists.push(performance.now() - started); }
+  console.log(`task list, ${total} Tasks: median ${lists.sort((a, b) => a - b)[4]!.toFixed(0)} ms (${lists[0]!.toFixed(0)}–${lists[8]!.toFixed(0)})`);
   const shape = (await pool.query(`SELECT (SELECT count(*) FROM delivery)::int AS deliveries,(SELECT count(*) FROM consumer_observation)::int AS observations,
     (SELECT count(*) FROM task_session_assignment_revision)::int AS assignment_revisions,(SELECT count(*) FROM runtime_run)::int AS runs,
     (SELECT count(*) FROM leader_work_change)::int AS changes`)).rows[0];
   console.log(`goal map data: ${JSON.stringify(shape)}`);
   // A reading that asked once per Task would send hundreds.
-  assert.ok(sent.length < 40, `${sent.length} statements`);
-  console.log(`goal map, ${total} Tasks: median ${times[2]!.toFixed(0)} ms (${times[0]!.toFixed(0)}–${times[4]!.toFixed(0)}), ${sent.length} statements`);
+  assert.ok(statements < 40, `${statements} statements`);
+  console.log(`goal map, ${total} Tasks: median ${times[2]!.toFixed(0)} ms (${times[0]!.toFixed(0)}–${times[4]!.toFixed(0)}), ${statements} statements`);
 });
 
 test("an unmarked precondition keeps a delivery out of 等你 until it is marked", async () => {
@@ -446,6 +454,111 @@ async function sameAsTheOtherLists() {
     assert.deepEqual(map.tasks.filter(task => task.place === "waiting_you").map(task => task.id).sort(), [...elsewhere].sort(), as);
   }
 }
+
+test("whether anybody is at work on a Task, whose work it was, and who looked at its delivery last", async () => {
+  const one = async (taskId: string) => { const { place, working, sessionId: now, workSessionId: of, checkedBy } = (await read("person")).tasks.find(task => task.id === taskId)!; return { place, working, now, of, checkedBy: checkedBy?.id ?? null }; };
+  const at = await session(randomUUID()), taskId = await create("working", "doing", "doing", { completionBoundary: "delivered" });
+  assert.deepEqual(await one(taskId), { place: "not_started", working: false, now: null, of: null, checkedBy: null });
+  await apply({ type: "task.assignment.set", taskId, expectedTaskVersion: 1, target: { kind: "owned", sessionId: at }, recipientActorId: worker.actorId, expectedVersion: 0, reason: "Assign" });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "Start" });
+  const nobody = { place: "doing", working: false, now: at, of: at, checkedBy: null };
+  assert.deepEqual(await one(taskId), nobody, "given, and not taken");
+
+  // A Turn about it, of the Session it is given to; of another Session, or about something else, it is not work on this Task.
+  const about = async (on: string, id: string | null) => { const messageId = randomUUID(), revision = id && (await current(id)).currentRevisionId;
+    await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,context_task_id,context_task_revision_id,state,version,created_at,updated_at)
+      VALUES($1,$2,$3,'owned',$4,'lead','做这件',$5,$6,'processing',1,now(),now())`, [projectId, messageId, randomUUID(), on, id, revision]);
+    await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,read_only_policy_fingerprint,version,started_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,'worker','running',$6,1,now(),now())`, [projectId, randomUUID(), messageId, on, randomUUID(), hash("policy")]);
+    const to = (state: string) => pool.query("UPDATE session_message_processing SET state=$3,version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [projectId, messageId, state]);
+    return { unheard: () => to("unknown"), over: async () => { await to("completed");
+      await pool.query("UPDATE session_message SET state='replied',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [projectId, messageId]); } }; };
+  const elsewhere = await about(await session(randomUUID()), taskId); assert.deepEqual(await one(taskId), nobody); await elsewhere.over();
+  const other = await about(at, null); assert.deepEqual(await one(taskId), nobody); await other.over();
+  const turn = await about(at, taskId); assert.deepEqual(await one(taskId), { ...nobody, working: true });
+  await turn.unheard(); assert.equal((await one(taskId)).working, true, "it may still be going"); await turn.over();
+  assert.deepEqual(await one(taskId), nobody);
+
+  // An own Session has it: the service says so on the Task, as it now reads.
+  const task = await current(taskId), says = (words: string, expectedVersion: number, reason: string = ownSessionNoted) => apply({ type: "task.attention.followUp.set", taskId, expectedTaskVersion: task.version, expectedTaskRevisionId: task.currentRevisionId,
+    expectedVersion, waitingOn: { kind: "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null, nextCheckAt: new Date(Date.now() + 864e5).toISOString(), releaseHandoff: null, reason });
+  await says(ownSessionIsDoingIt, 0); await apply({ type: "task.assignment.release", taskId, expectedVersion: 1, reason: "Hand back" });
+  assert.deepEqual(await one(taskId), { ...nobody, working: true, now: null, of: null }, "given back: not theirs any more");
+  // It is for the lead then, since it was written; the list has the same.
+  const left = async () => { const { again, since } = (await read("person")).tasks.find(task => task.id === taskId)!, had = (await list()).find(item => item.taskId === taskId)!.ownSessionLeft; assert.equal(had ? had.why : "nobody", again); if (had) assert.equal(had.at, since); return again; };
+  await says(ownSessionIsStuck, 1); assert.deepEqual([await left(), (await one(taskId)).working], ["stuck", false]);
+  await says("等那个会话回话再派", 2, "Say"); assert.equal((await one(taskId)).working, false); assert.equal(await left(), "nobody", "words of the lead's own");
+  await says(ownSessionIsDoingIt, 3); assert.equal((await one(taskId)).working, true);
+  await says(ownSessionWasMerged, 4, "Say"); assert.equal(await left(), "nobody", "the same words, and not the service's");
+  // Merged is a fact: written once by the service, here by an earlier one that called the lead by another name, it stays so and so does since when, whatever is written afterwards.
+  await says("PR 已经合了，任务还没交付好，等组长收。", 5); assert.deepEqual(await one(taskId), { ...nobody, now: null, of: null }, "merged, and nobody hands it in"); assert.equal(await left(), "merged");
+  const next = async () => (await list()).find(item => item.taskId === taskId)!, first = (await next()).ownSessionLeft; assert.match((await next()).nextAction, /PR 已经合了，任务还没交付好，等统筹收$/);
+  for (const [n, words] of ["我来收", ownSessionWasMerged, ownSessionIsDoingIt].entries()) {
+    await says(words, 6 + n, n ? ownSessionNoted : "Say"); assert.deepEqual([await left(), (await one(taskId)).working, (await next()).ownSessionLeft], ["merged", false, first], words);
+    assert.match((await next()).nextAction, n ? /等统筹收$/ : /等统筹收；跟进里写的：我来收$/, words);
+  }
+  // Given to somebody since, it is theirs, taken yet or not; given back, it is the lead's again, since then.
+  await apply({ type: "task.assignment.set", taskId, expectedTaskVersion: await version(taskId), target: { kind: "owned", sessionId: at }, recipientActorId: worker.actorId, expectedVersion: 2, reason: "Assign" });
+  const theirs = async (phase: string) => { const { phase: is, nextAction, ownSessionLeft } = await next(); assert.deepEqual([is, ownSessionLeft], [phase, null]); assert.doesNotMatch(nextAction, /等统筹收/); assert.equal((await read("person")).tasks.find(task => task.id === taskId)!.again, undefined); };
+  await theirs("awaiting_assignment");
+  await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: 3, expectedTaskVersion: await version(taskId), evidence: "Read it" }, worker); await theirs("ready");
+  await apply({ type: "task.assignment.release", taskId, expectedVersion: 4, reason: "Hand back" }); assert.equal(await left(), "merged"); assert.ok((await next()).ownSessionLeft!.at! > first!.at!);
+
+  // Run and handed in by another than the one who gave it back, looked at, closed: it is the other's, and that and who looked last both stay.
+  const deliveryId = await deliver(taskId); await observe(taskId, deliveryId, checker, "used");
+  assert.deepEqual([(await one(taskId)).working, (await one(taskId)).checkedBy, (await next()).ownSessionLeft], [false, checker.actorId, null]);
+  await apply({ type: "task.close", taskId, deliveryId, expectedVersion: await version(taskId), acceptanceResult: "met", acceptanceEvidence: "Used", reason: "Close" });
+  assert.deepEqual(await one(taskId), { place: "handed_over", working: false, now: null, of: sessionId, checkedBy: checker.actorId });
+  assert.deepEqual((await read("person")).tasks.find(item => item.id === taskId)!.checkedBy!.name, null, "nobody gave them a name");
+});
+
+test("stopped, however it was given out; and sent back, whatever was written of it since", async () => {
+  const one = async (taskId: string) => { const { place, again, working } = (await read("person")).tasks.find(task => task.id === taskId)!; return [place, again, working]; };
+  const phaseOf = async (taskId: string) => (await list()).find(task => task.taskId === taskId)!.phase;
+  const give = async (taskId: string, had = 0) => apply({ type: "task.assignment.set", taskId, expectedTaskVersion: await version(taskId), target: { kind: "owned", sessionId }, recipientActorId: worker.actorId, expectedVersion: had, reason: "Assign" });
+  const take = async (taskId: string, had = 1) => apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: had, expectedTaskVersion: await version(taskId), evidence: "Read it" }, worker);
+  const start = async (taskId: string) => apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Start" });
+  const stopped = async (taskId: string) => { const runId = randomUUID();
+    await apply({ type: "runtime.run.reserve", runId, taskId, sessionId, expectedVersion: await version(taskId), input: "Do it." });
+    await apply({ type: "runtime.run.stop", runId, expectedVersion: 1, reason: "Not now" }); };
+
+  // Taken before the Run began, which wrote the Task anew: the service has it as to be given out anew, and nobody took it back.
+  const taken = await create("stopped", "doing", "doing"); await start(taken); await give(taken); await take(taken); await stopped(taken);
+  assert.deepEqual([await phaseOf(taken), ...await one(taken)], ["unassigned", "doing", "broke", false]);
+  // Not taken: the assignment goes with the Run to the new revision.
+  const asked = await create("stopped", "doing", "doing"); await start(asked); await give(asked); await stopped(asked);
+  assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["awaiting_assignment", "doing", "broke", false]);
+  // Taken once more since: nobody is at it all the same.
+  await take(asked, 2);
+  assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["ready", "doing", "broke", false]);
+  await apply({ type: "task.assignment.release", taskId: asked, expectedVersion: 3, reason: "Hand back" });
+  assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["ready", "doing", "nobody", false], "taken back: to be given to somebody");
+  // Given to another since: it was not theirs that was stopped.
+  const other = await create("stopped", "doing", "doing"); await start(other); await give(other); await stopped(other);
+  await apply({ type: "task.assignment.release", taskId: other, expectedVersion: 2, reason: "Hand back" });
+  await apply({ type: "task.assignment.set", taskId: other, expectedTaskVersion: await version(other), target: { kind: "owned", sessionId: await session(randomUUID()) }, recipientActorId: worker.actorId, expectedVersion: 3, reason: "Assign" });
+  assert.deepEqual([await phaseOf(other), ...await one(other)], ["awaiting_assignment", "doing", undefined, false]);
+
+  // Sent back; then only its title is written anew, then it is given out again and stopped.
+  const back = await create("back", "rework", "rework"); await observe(back, await deliver(back), checker, "failed");
+  assert.deepEqual(await one(back), ["rework", undefined, false]);
+  const { task } = await workflow.getTask(lead, projectId, back);
+  await apply({ type: "task.update", taskId: back, expectedVersion: task.version, title: `${task.title} 改名`, content: "做一件事。", acceptanceItems: items, notPass: "打不开", owner: roleId, reason: "Title" });
+  assert.notEqual(await phaseOf(back), "rework");
+  assert.deepEqual(await one(back), ["rework", undefined, false], "reworded");
+  await redo(back); await start(back); await give(back); await stopped(back);
+  assert.deepEqual([await phaseOf(back), ...await one(back)], ["awaiting_assignment", "rework", undefined, false], "given out again, and stopped");
+
+  // Who is to accept it said no; that somebody else found it good settles nothing, not after it was given out again either.
+  const said = await create("back", "rework", "rework"), first = await deliver(said); await observe(said, first, checker, "failed");
+  // Only who is to accept it may say so now; of Tasks from before that there are such.
+  await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
+    VALUES($1,$2,$3,$4,'somebody-else','agent','used','checked','used','somebody-else',now())`, [projectId, randomUUID(), said, first]);
+  assert.deepEqual([(await list()).find(item => item.taskId === said)!.sentBack, ...await one(said)], [true, "rework", undefined, false]);
+  await redo(said); await run(said, "failed", await session(randomUUID()));
+  assert.deepEqual([(await list()).find(item => item.taskId === said)!.sentBack, ...await one(said)], [true, "rework", undefined, false]);
+  await sameAsTheOtherLists();
+});
 
 test("past the limit the reading says it is not all of them", async () => {
   const cut = await readGoalMap(pool, projectId, person, "UTC", 10);

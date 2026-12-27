@@ -1,6 +1,6 @@
 // Writes of the Session attention pump: one delivery row per item and requirements Session (`session_attention_delivery`), and the note that an item
 // had nobody to tell (`session_attention_skip`). Each statement runs on its own.
-import { quotaAlertDeliveredSql, quotaClosedGateSql } from "./ops-alerts.js";
+import { quotaClosedGateSql, quotaOnCallSql } from "./ops-alerts.js";
 import { teamSessionSql } from "./own-sessions.js";
 type Queryable = { query(sql: string, params?: unknown[]): Promise<unknown> };
 
@@ -72,10 +72,10 @@ export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "QUO
  * question the Session asked the owner: that waits as long as the owner takes, the question is on the owner's list of things to decide,
  * and a Leader told of a "stuck" Session might stop the Turn and lose the question.
  *
- * A gate closed by a Turn that failed on a spent quota is the operations on-call's (`QUOTA_ON_CALL`), but only once the on-call really has it: an
- * open `session_quota_block` alert of this Session for the current span (same failed Turn, same closing moment) whose opening message got
- * through the outlet. Until then (no outlet, an outlet that fails,
- * a project the alert pump does not watch) the Leader is told as before.
+ * A gate closed by a Turn that failed on a spent quota is the operations on-call's (`QUOTA_ON_CALL`), but only for half an hour from when the
+ * on-call really has it: an open `session_quota_block` alert of this Session for the current span (same failed Turn, same closing moment)
+ * whose opening message got through the outlet. Until then (no outlet, an outlet that fails, a project the alert pump does not watch)
+ * and when it is still blocked after that, the Leader is told as before.
  *
  * Nothing could move during a pause, so both clocks start again at its release: `stallMinutes` for the Sessions to take up their queues, and
  * the two hours behind running work.
@@ -92,9 +92,9 @@ export async function explainSessionStall(db: { query(sql: string, params: unkno
       i.cause='queue_overdue' AND GREATEST(i.started_at,released.at) > $3::timestamptz - interval '2 hours' AND (
         EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=s.project_id AND r.session_id=s.session_id AND r.state IN ('dispatching','running'))
         OR EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=s.project_id AND p.session_id=s.session_id AND p.state IN ('dispatching','running'))) AS working,
-      -- Whatever the incident's cause (a queue that waits behind the closed gate too): the gate a quota failure closed, once the on-call has its alert.
+      -- Whatever the incident's cause (a queue that waits behind the closed gate too): the gate a quota failure closed, while the on-call has its alert to itself.
       EXISTS(SELECT 1 FROM session_recovery_gate g WHERE g.project_id=s.project_id AND g.session_id=s.session_id AND ${quotaClosedGateSql("g")}
-        AND ${quotaAlertDeliveredSql("g")}) AS quota_on_call,
+        AND ${quotaOnCallSql("g", "$3::timestamptz")}) AS quota_on_call,
       EXISTS(SELECT 1 FROM session_native_input_request q WHERE q.project_id=s.project_id AND q.session_id=s.session_id AND q.state='pending'
         AND q.supported AND q.method='item/tool/requestUserInput') AS asking
     FROM session_stall_incident i JOIN runtime_session s USING(project_id,session_id)
@@ -114,7 +114,8 @@ export async function clearSessionAttentionSkip(db: Queryable, projectId: string
 }
 
 /** A queue that has waited the whole threshold qualifies on its own. If its connection is
- * unavailable now, report both facts; the queue timestamp does not date the disconnection. */
+ * unavailable now, report both facts; the queue timestamp does not date the disconnection.
+ * While the instance winds down an idle Session with work in its queue is meant to be so, and it has the same 5 minutes afterwards. */
 export async function refreshSessionStalls(db: Queryable, minutes: number, connectionId: string | null, now: Date): Promise<void> {
   await db.query(`WITH idle_due AS MATERIALIZED (
       SELECT * FROM session_idle_queue_signal WHERE started_at < $3::timestamptz - interval '5 minutes'
@@ -124,7 +125,8 @@ export async function refreshSessionStalls(db: Queryable, minutes: number, conne
       WHERE s.started_at < $3::timestamptz - $1::int * interval '1 minute'
       UNION ALL
       SELECT project_id,session_id,cause,started_at,message_id,source_id,priority,session_state,native_thread_id,entry_id
-        FROM idle_due
+        FROM idle_due WHERE NOT EXISTS (SELECT 1 FROM instance_drain
+          WHERE state='draining' OR version>1 AND changed_at > $3::timestamptz - interval '5 minutes')
     ), due AS (
       SELECT DISTINCT ON (s.project_id,s.session_id) s.project_id,s.session_id,
         CASE WHEN s.cause='queue_overdue' AND s.session_state='ready' AND o.thread_id=s.native_thread_id AND

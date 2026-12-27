@@ -1,4 +1,4 @@
-import type { MessageTaskContext, RecoveryHold } from "@evoloop/contracts/session-messages";
+import { holdMarks, type MessageTaskContext, type RecoveryHold } from "@evoloop/contracts/session-messages";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { DirectInputCommand, DirectInputGrant, DirectInputReceipt, DirectInputRecord, DirectInputCapability } from "@evoloop/contracts/direct-input";
 import { publicDirectInput } from "@evoloop/contracts/direct-input";
@@ -67,6 +67,8 @@ export interface DirectInputServiceDeps {
   senderClass?(principal:Principal,projectId:string,sessionId?:string):Promise<SenderClass>;
   /** Records the requested effort beside the one the Thread reported for the started Turn. Best effort. */
   observeEffort?(projectId:string,sessionId:string,inputId:string,turn:RuntimeTurn,requested:string|null):Promise<void>;
+  /** What the team answered the owner, put before their next words in an own Session; empty everywhere else. */
+  answers?(projectId:string,sessionId:string,actorId:string,inputId:string):Promise<string>;
   /** Attachment handling; without it an input that carries attachment IDs is refused. */
   attachments?:DirectInputAttachments;
 }
@@ -92,7 +94,7 @@ export class DirectInputService {
     const stopped=(state:{state:string;stop?:RecoveryHold|null;unsettled?:RecoveryHold|null})=>{
       // A Turn that ended without a completion time still counts as running until it is checked.
       const why=state.state==="idle"?state.stop:state.unsettled;
-      return why?{...result(false,null,null,why.code,why.reason),canRelease:why.canRelease}:null;
+      return why?{...result(false,null,null,why.code,why.reason),canRelease:why.canRelease,...holdMarks(why)}:null;
     };
     let grant:DirectInputGrant,binding:RuntimeBinding;
     try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId,context));}
@@ -134,8 +136,8 @@ export class DirectInputService {
           result(false,null,null,"NATIVE_TURN_NOT_ACTIVE");
       }catch{return result(false,null,null,"NATIVE_TURN_UNKNOWN");}
     }
-    if(await this.deps.store.providerHeld(projectId,sessionId))return result(false,null,null,"PROVIDER_HELD",
-      "the model provider is paused for quota or authentication; messages are saved queued and go out with the release");
+    if(await this.deps.store.providerHeld(projectId,sessionId))return {...result(false,null,null,"PROVIDER_HELD",
+      "the model provider is paused for quota or authentication; messages are saved queued and go out with the release"),...holdMarks(state)};
     if(!grant.canStart)return result(false,null,null,"DIRECT_START_DISABLED");
     if(!capabilities.delivery.idleTurnStart)return result(false,null,null,"NATIVE_IDLE_START_UNAVAILABLE");
     if(grant.maxTurns!==undefined&&state.used>=grant.maxTurns)
@@ -212,7 +214,8 @@ export class DirectInputService {
       return publicDirectInput(await this.deps.store.reject(projectId,record.inputId,
         "This runtime cannot start an idle Turn directly"));
     try{
-      let input = record.context ? `Fixed Task context: ${record.context.taskId}@${record.context.taskRevisionId}\n${record.content}` : record.content;
+      let input = await this.deps.answers?.(projectId,record.sessionId,record.actorId,record.inputId)??"";
+      input += record.context ? `Fixed Task context: ${record.context.taskId}@${record.context.taskRevisionId}\n${record.content}` : record.content;
       if(record.mode==="start"){
         // Name the sender before making the final authorization check.
         const sender=await this.deps.senderClass?.(principal,projectId,record.sessionId)??{kind:"unknown" as const,actorId:principal.actorId};

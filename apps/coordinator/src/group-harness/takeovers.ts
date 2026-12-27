@@ -69,7 +69,12 @@ export function groupContext(input: { groupLabel: string; groupId?: string | und
   const add = (line: string): boolean => { if (used + line.length + 1 > input.budget) return false; sections.push(line); used += line.length + 1; return true; };
   if (takeoverLines.length) {
     add(`待回应的补位（${takeoverLines.length}）：`);
-    for (const [i, line] of takeoverLines.entries()) if (!add(line)) { add(`- 另有 ${takeoverLines.length - i} 条：evoloop group takeovers --state open`); break; }
+    const rest = (left: number) => `- 另有 ${left} 条：evoloop group takeovers${input.groupId ? ` --group ${input.groupId}` : ""} --state open`;
+    for (const [i, line] of takeoverLines.entries()) {
+      // The line that says there are more keeps its room.
+      const left = takeoverLines.length - i;
+      if (used + line.length + 1 + (left > 1 ? rest(left - 1).length + 1 : 0) > input.budget || !add(line)) { add(rest(left)); break; }
+    }
   }
   for (const line of input.extra ?? []) add(line);
   if (practiceLines.length) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requestHandler } from "../src/main/requests";
-import { stopLine, stopState } from "../src/renderer/pages/agent/stop";
+import { stopCard, stopState, type Facts, sayHint } from "../src/renderer/pages/agent/stop";
 import type { ResourceTypes } from "../src/shared/resources";
 import { stateOfStop } from "../src/shared/waiting";
 import { turn, minute, uuid } from "./fixture/service";
@@ -19,7 +19,7 @@ for (const code of ["RECOVERY_BLOCKED", "RECOVERY_IN_PROGRESS"]) test(`said stra
   assert.equal(from.written.length, 1);
 });
 
-test("quota or login paused: there is nothing to release, and the words about a stop are the service's", () => {
+test("which stops a release ends, and which it does not", () => {
   assert.equal(stopState("PROVIDER_HELD", null, true), "provider");
   // Offered only on the service's word that it would do something: not for one it says no to, nor when that word could not be read.
   assert.equal(stopState("RECOVERY_IN_PROGRESS", null, true, false), "unreleasable");
@@ -27,9 +27,121 @@ test("quota or login paused: there is nothing to release, and the words about a 
   assert.equal(stopState("RECOVERY_BLOCKED", null, true, true), "ready");
   assert.equal(stopState("RECOVERY_BLOCKED", null, false, true), "unpermitted");
   assert.equal(stopState(null, "unknown", true), "stuck");
-  assert.equal(stopLine("开发", "ready", "模型服务一时没有容量，会话暂停着，会自动恢复。", false, "放行后就能接着发话。"), "开发：模型服务一时没有容量，会话暂停着，会自动恢复。放行后就能接着发话。");
-  assert.equal(stopLine("开发", "provider", "模型额度用完了，会话停着，要先等额度恢复。", false, ""), "开发：模型额度用完了，会话停着，要先等额度恢复。现在发的话先排着。");
-  assert.equal(stopLine("开发", "ready", null, false, "放行后就能接着发话。"), "开发停住了。放行后就能接着发话。");
+});
+
+// What the card of a stop shows, one case for each row of the table it was decided in.
+const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, after: "npm test", halfDone: false, own: false, retry: true, next: "这一轮到此结束。", ...given });
+
+test("a stop of one's own: where it stopped, and the button says go on", () => {
+  assert.deepEqual(stopCard(facts({ state: "words", own: true, cause: "你让它停下了" })), { mark: "amber", title: "停在 npm test 之后", button: "say", line: null });
+  assert.deepEqual(stopCard(facts({ state: "words", own: true, after: null, halfDone: true })), { mark: "amber", title: "停下了", button: "say", line: "上一步可能做了一半" });
+  // Stopped by the person and nothing holds it: the same card.
+  assert.deepEqual(stopCard(facts({ state: null, own: true })), { mark: "amber", title: "停在 npm test 之后", button: "say", line: null });
+});
+
+test("a stop that needs releasing: why, and the button releases", () => {
+  assert.deepEqual(stopCard(facts({})), { mark: "red", title: "连不上模型", button: "release", line: null });
+  assert.deepEqual(stopCard(facts({ halfDone: true, cause: null })), { mark: "red", title: "停住了", button: "release", line: "上一步可能做了一半" });
+});
+
+test("quota or login paused: named when the service says which, and never a button", () => {
+  for (const [pausedFor, title] of [["quota", "额度用完"], ["login", "登录失效"], [undefined, "模型暂停了"]] as const)
+    assert.deepEqual(stopCard(facts({ state: "provider", ...pausedFor && { pausedFor } })), { mark: "red", title, button: null, line: null });
+});
+
+test("an outcome nobody knows: no button, and what has to be done first", () => {
+  assert.deepEqual(stopCard(facts({ state: "stuck" })), { mark: "red", title: "连不上模型", button: null, line: "上一步可能做了一半，要先核对" });
+});
+
+test("an old service, or somebody else's to release: the button stands there and says why it cannot be pressed", () => {
+  assert.deepEqual(stopCard(facts({ state: "outdated" })).button, { off: "服务版本旧，要先升级" });
+  assert.deepEqual(stopCard(facts({ state: "unpermitted", halfDone: true })), { mark: "red", title: "连不上模型", button: { off: "要统筹来点" }, line: "上一步可能做了一半" });
+});
+
+test("it comes back by itself: only that it is on its way, never that it stopped", () => {
+  assert.deepEqual(stopCard(facts({ state: "resuming", service: "模型服务一时没有容量，它暂停着，会自动恢复。" })), { mark: "spin", title: "正在接上", button: null, line: null });
+});
+
+test("why it stands not read yet: nothing but the spinner, and after a while what is known", () => {
+  assert.deepEqual(stopCard(facts({ state: "unreleasable", reading: "reading" })), { mark: "spin", title: "", button: null, line: null });
+  assert.deepEqual(stopCard(facts({ state: "unreleasable", reading: "late" })), { mark: "red", title: "连不上模型", button: null, line: null });
+  assert.deepEqual(stopCard(facts({ state: "unreleasable", reading: "late", cause: null })), { mark: "red", title: "停住了", button: null, line: null });
+});
+
+test("cannot be released: the service's sentence as it is, also for one an older service does not mark as coming back", () => {
+  const service = "模型服务一时没有容量，它暂停着，会自动恢复。";
+  assert.deepEqual(stopCard(facts({ state: "unreleasable", service })), { mark: "red", title: "连不上模型", button: null, line: service });
+  assert.deepEqual(stopCard(facts({ state: "unreleasable" })), { mark: "red", title: "连不上模型", button: null, line: null });
+});
+
+test("nothing holds it and the Turn did not get done: go on beside the reason, or what would help", () => {
+  assert.deepEqual(stopCard(facts({ state: null })), { mark: "red", title: "连不上模型", button: "say", line: null });
+  assert.deepEqual(stopCard(facts({ state: null, retry: false, cause: "模型额度用完了", next: "要给模型账号充值，或等额度恢复。" })), { mark: "red", title: "模型额度用完了", button: null, line: "要给模型账号充值，或等额度恢复。" });
+  assert.deepEqual(stopCard(facts({ state: "released" })), { mark: "red", title: "连不上模型", button: null, line: "可以接着做了，正在按顺序送出。" });
+});
+
+test("the Task a Session stopped in is the one of the Run that closed the gate, or the one the words were about; not read, the stop is there all the same", async t => {
+  const sessionId = uuid(200);
+  for (const [causeKind, record, task] of [["run", { taskId: uuid(7) }, uuid(7)], ["message", { message: { context: { taskId: uuid(8), taskRevisionId: uuid(9) } } }, uuid(8)], ["message", { message: { context: null } }, null], ["execution_profile", null, null], ["run", null, undefined]] as const) {
+    const from = await service(t), app = client(t, tempDir(t));
+    from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind, causeId: uuid(1), causeState: "failed", version: 1 } } }
+      : record && path === (causeKind === "run" ? `/runtime/runs/${uuid(1)}` : `/session-messages/${uuid(1)}`) ? { status: 200, body: record } : null;
+    const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+    await read.until(item => !!item.data?.gate);
+    assert.equal(read.last!.data!.causeTaskId, task, causeKind);
+  }
+});
+
+test("the Task it stopped in could not be read: not read is not none, and it is asked for again by itself, also by a client opened later on what one before it kept", async t => {
+  const from = await service(t), dir = tempDir(t), sessionId = uuid(200), ref = { name: "recovery", id: sessionId } as const, down = { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } };
+  const asked: number[] = []; let up = false;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind: "run", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === `/runtime/runs/${uuid(1)}` ? (asked.push(Date.now()), up ? { status: 200, body: { taskId: uuid(7) } } : down) : null;
+  const first = client(t, dir), spaceId = await signedIn(first, from), read = see<ResourceTypes["recovery"]>(first, spaceId, ref);
+  await read.until(item => !!item.data?.gate);
+  assert.equal("causeTaskId" in read.last!.data!, false, "not read is left out, and is not null");
+  await read.until(() => asked.length >= 3, "asked again without anything happening");
+  first.stop(); asked.length = 0;
+  // Opened again, with nothing having happened meanwhile: what is kept has no Task in it, as what a client from before this wrote has none.
+  const second = client(t, dir); await second.start();
+  const again = see<ResourceTypes["recovery"]>(second, spaceId, ref);
+  assert.equal(again.last!.data!.gate!.phase, "blocked", "what was kept is shown meanwhile");
+  // Longer and longer in between while it does not come (20 ms first, twice that each time), and not once more when it did.
+  await again.until(() => asked.length >= 5, "asked for by the one opened later");
+  assert.ok(asked[4]! - asked[3]! >= 150, JSON.stringify(asked));
+  up = true; await again.until(item => item.data?.causeTaskId === uuid(7), "read by the one opened later");
+  const enough = asked.length; await new Promise(done => setTimeout(done, 500));
+  assert.equal(asked.length, enough);
+});
+
+test("released while what is known of the stop was being read: read again at once, and not when the Task that is missing is asked for next", async t => {
+  const from = await service(t), sessionId = uuid(200), run = `/runtime/runs/${uuid(1)}`, app = client(t, tempDir(t), undefined, { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, againMs: 4000, link: { firstWaitMs: 20 } } });
+  let phase = "blocked", asked = 0, release = () => undefined as void;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase, causeKind: "run", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === run ? (asked += 1, { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } }) : null;
+  const changed = (state: string) => from.emit({ kind: "session.state", sessionId, seatId: null, state } as never);
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => !!item.data?.gate && item.freshness === "current");
+  from.hold.set(run, new Promise(done => { release = done; }));
+  changed("blocked"); await read.until(() => from.requests.filter(path => path.endsWith(run)).length === 2, "being read once more");
+  const heard = read.all.length; phase = "open"; changed("idle"); await read.until(() => read.all.length > heard, "told of it");
+  from.hold.clear(); release();
+  await read.until(item => item.data?.gate?.phase === "open", "what came while it was read");
+  assert.equal(asked, 2);
+});
+
+test("the connection went before the Task that is missing was asked for again: it is asked for when it is back", async t => {
+  const from = await service(t), sessionId = uuid(200), app = client(t, tempDir(t), undefined, { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, againMs: 100, link: { firstWaitMs: 20 } } });
+  let up = false;
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind: "run", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === `/runtime/runs/${uuid(1)}` ? up ? { status: 200, body: { taskId: uuid(7) } } : { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } } : null;
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  await read.until(item => !!item.data?.gate && item.freshness === "current");
+  from.broken.set("/events/stream", { status: 503, code: "UNAVAILABLE" }); from.drop();
+  await read.until(item => item.freshness === "saved", "no connection");
+  await new Promise(done => setTimeout(done, 500)); // The time of the next try goes by.
+  up = true; from.broken.clear();
+  await read.until(item => item.data?.causeTaskId === uuid(7), "asked for with the connection back");
 });
 
 test("why a Session is held comes from the service, beside what the record of the stop says", async t => {
@@ -49,6 +161,24 @@ test("why a Session is held comes from the service, beside what the record of th
   code = "DIRECT_GRANT_MISSING";
   from.emit({ kind: "session.state", sessionId, seatId: null, state: "blocked" } as never);
   await read.until(item => item.data?.hold === null, "no hold");
+});
+
+test("whether it comes back by itself, and which pause of the model it is, are carried when the service says, and only then", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  let extra: Record<string, unknown> = {};
+  from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeId: uuid(1), causeState: "failed", version: 1 } } }
+    : path === `/sessions/${sessionId}/direct-input-capability` ? { status: 200, body: { available: false, mode: null, expectedTurnId: null, reasonCode: "PROVIDER_HELD", detail: "模型服务停着。", observedAt: minute(1), canRelease: false, ...extra } } : null;
+  const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+  const told = () => from.emit({ kind: "session.state", sessionId, seatId: null, state: "blocked" } as never);
+  await read.until(item => !!item.data?.hold);
+  assert.deepEqual(read.last!.data!.hold, { code: "PROVIDER_HELD", reason: "模型服务停着。", canRelease: false });
+  extra = { recovers: true, pausedFor: "quota" }; told();
+  await read.until(item => item.data?.hold?.recovers === true, "both carried");
+  assert.equal((read.last!.data!.hold as { pausedFor?: string }).pausedFor, "quota");
+  // A word the client does not know is not passed on as one it does.
+  extra = { recovers: "soon", pausedFor: "weather" }; told();
+  await read.until(item => !!item.data?.hold && !("recovers" in item.data.hold), "neither carried");
+  assert.equal("pausedFor" in read.last!.data!.hold!, false);
 });
 
 test("a reason that could not be read is asked for again by itself", async t => {
@@ -87,14 +217,15 @@ test("a stop of one's own waits for words and not for a release", () => {
     unknown as ResourceTypes["recovery"];
   assert.equal(stateOfStop(known, true), "words");
   assert.equal(stateOfStop({ ...known, gate: { phase: "message_pending" } as never }, true), "ready");
-  assert.equal(stopLine("它", "words", null, false, ""), "你让它停下了，说一句就接着做。");
-  assert.equal(stopLine("开发", "words", null, false, "先前排着的 2 句会先送过去。"), "你让开发停下了，说一句就接着做。先前排着的 2 句会先送过去。");
+  // What the button does there is say something, never release.
+  assert.equal(stopCard(facts({ state: "words", own: true })).button, "say");
+  // Stopped from here, before why it is held is read: the card does not turn into a mark that spins and back.
+  assert.deepEqual(stopCard(facts({ state: "unread", own: true, reading: "reading" })), stopCard(facts({ state: "words", own: true })));
+  assert.equal(stopCard(facts({ state: "unread", own: false, reading: "reading" })).mark, "spin");
 });
 
-test("an agent's own name is not said twice", () => {
-  assert.equal(stopLine("它", "ready", "它停住了，要你点“让它接着做”。", false, ""), "它停住了，要你点“让它接着做”。");
-  assert.equal(stopLine("开发", "unreleasable", "它正在恢复。", false, ""), "开发正在恢复。现在发的话先排着。");
-  assert.equal(stopLine("它", "provider", "模型额度用完了。", false, ""), "模型额度用完了。现在发的话先排着。");
+test("the card names nobody: the service's sentence stands as written, with nothing put before it or after it", () => {
+  assert.equal(stopCard(facts({ state: "unreleasable", service: "它正在恢复。" })).line, "它正在恢复。");
 });
 
 test("whether words set it going is the service's to say", async t => {
@@ -121,4 +252,11 @@ test("that the service would refuse this reader's stop is passed on, and nothing
   mayInterrupt = true;
   from.emit({ kind: "session.state", sessionId, seatId: null, state: "working" } as never);
   await read.until(item => !!item.data && item.data.mayInterrupt === undefined, "allowed");
+});
+
+test("pointing at go on says that what waits goes first, and how many only when all of it is read", () => {
+  const goOn = "接着刚才停下的地方做完。";
+  assert.equal(sayHint(goOn, []), goOn);
+  assert.equal(sayHint(goOn, [1, 2]), "先送排着的 2 句，再说“接着刚才停下的地方做完。”");
+  assert.equal(sayHint(goOn, [null, null]), "先送排着的话，再说“接着刚才停下的地方做完。”");
 });

@@ -68,6 +68,7 @@ import { afterStep, sinceActivity, doneTag, isStuck, waitWho, type ComposerSumma
 import { ActionsCard, AgentHeader, AgentStateLine, DoneCard, HandsCard, NowCard, PhoneTiles, SpendCard,
   type ActionRow, type DoneRow, type HandRow, type HeadChip, type HeaderMenuAction, type NowCardView, type SpendView } from "./AgentPageParts";
 import { UsableMaterials } from "./UsableMaterials";
+import { DiagnosticsBody } from "./DiagnosticsBody";
 import { SourceLimitations } from "./SourceLimitations";
 import { clearSessionTimelineReads } from "./useSessionTimeline";
 import { shownTaskTitle } from "../../shared/taskTitle";
@@ -740,14 +741,14 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const diagnostics = <div id="session-information-panel" className="scroll-mt-3 border-t border-border pt-3" data-agent-diagnostics="">
     <CollapsibleRow open={informationOpen} onOpenChange={showInformation} triggerClassName="text-small"
       summary={<span className="min-w-0 [overflow-wrap:anywhere]"><span className="font-semibold text-foreground">运行环境与诊断</span> · {environmentLine}</span>}>
-      <div className="flex min-w-0 flex-col gap-3 pt-1">
-        <SectionBoundary label="运行环境">{environmentCard}</SectionBoundary>
-        {trialCard && <SectionBoundary label="试行">{trialCard}</SectionBoundary>}
-        <SectionBoundary label="它能用的资料"><UsableMaterials projectId={projectId} session={session} dutyOf={dutyOf} rolesHrefOf={rolesHrefOf}
-          enabled={active && informationOpen} readFiles={readFiles} /></SectionBoundary>
-        {nextExtras}
-        <CollapsibleRow summary="记录、来源与原始标识">{records}</CollapsibleRow>
-      </div>
+      <DiagnosticsBody projectId={projectId} session={session} recoveryRead={recoveryRead.status !== "loading"} dutiesRead={!!duties.roles || duties.failed}
+        environment={environmentCard} trial={trialCard}
+        materials={ready => <UsableMaterials key={sessionKey} projectId={projectId} session={session} dutyOf={dutyOf} rolesHrefOf={rolesHrefOf}
+          ready={ready} enabled={active && informationOpen} readFiles={readFiles} />}
+        below={<>
+          {nextExtras}
+          <CollapsibleRow summary="记录、来源与原始标识">{records}</CollapsibleRow>
+        </>} />
     </CollapsibleRow>
   </div>;
   const openDiagnostics = () => {

@@ -66,7 +66,7 @@ function set(/** @type {string} */ key, /** @type {any} */ value) {
   const cut = key.indexOf(":"), kind = cut < 0 ? key : key.slice(0, cut), id = key.slice(cut + 1);
   if (kind === "file") {
     const file = S.files.get(id);
-    if (value === undefined) { S.files.delete(id); gone.set(id, { hash: file?.hash ?? null, base: file?.base ?? "" }); } else if (file) file.text = value; else { S.files.set(id, { text: value, hash: null, base: "", ...gone.get(id) }); gone.delete(id); }
+    if (value === undefined) { S.files.delete(id); gone.set(id, { hash: file?.hash ?? null, base: file?.base ?? "" }); } else if (file) file.text = value; else { const { hash = null, base = "" } = gone.get(id) ?? {}; S.files.set(id, { text: value, hash, base }); gone.delete(id); }
     dirtyFiles.add(id);
   } else {
     const into = kind === "boards" ? S.index.boards : kind === "notes" ? S.index.notes : S.index, name = kind === "boards" || kind === "notes" ? id : key;
@@ -74,7 +74,7 @@ function set(/** @type {string} */ key, /** @type {any} */ value) {
     dirtyIndex.add(key);
   }
 }
-/** Files taken away here, as the folder had them. @type {Map<string, { hash: string | null, base: string }>} */
+/** Files taken away here, as the folder had them; `unseen`: written by somebody else in that moment, and never shown here. @type {Map<string, { hash: string | null, base: string, unseen?: boolean }>} */
 const gone = new Map();
 /** @type {Set<string>} */ const dirtyFiles = new Set();
 /** @type {Set<string>} */ const dirtyIndex = new Set();
@@ -186,20 +186,35 @@ export const redo = () => { clearToast("undo"); back(undone, done, "after"); };
 // To the folder and back
 
 let timer = 0, tries = 0, seq = 0;
+/** Boards that could not be saved, or only once the index can be read again, till they have been sent again and the answer is there: what stands in the folder by then, "" where that is not known, and whether they can be sent. @type {Map<string, { hash: string | null, ready: boolean }>} */ const held = new Map();
+const heldBack = (/** @type {string} */ path) => held.get(path)?.ready === false;
+/** After which save the index was last found good. */ let good = -1;
+/** What an index that cannot be read holds up, as it was said last. @type {"" | "places" | "boards"} */ let heldUp = "";
+/** @type {HTMLElement | null} */ let heldLine = null;
+/** Says so for as long as it is so. */
+function sayList() {
+  const now = [...dirtyFiles].some(heldBack) ? "boards" : S.broken ? "places" : "";
+  // Other lines may have pushed it away.
+  if (now === heldUp && (now !== "boards" || heldLine?.isConnected)) return;
+  heldUp = now; clearToast("broken");
+  if (now === "boards") heldLine = toast("画布的清单坏了，你写的先留在这一页，改好了会自己存", null, 2 ** 31 - 1, "broken");
+  else if (now) toast(`${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000, "broken");
+}
 /** After which save each text was read that stands here as the folder's. @type {Map<string, number>} */ const readAt = new Map();
 /** The write that is under way; true when it went well. @type {Promise<boolean> | null} */ let running = null;
 /** On its way to the folder: as good as not written, until the answer is there. @type {Map<string, string | null>} */ const sendingFiles = new Map();
 /** @type {Set<string>} */ const sendingIndex = new Set();
 const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => void write(), 220); if (!S.saving) { S.saving = true; emit("saving"); } };
 // While the index cannot be read, the boards are written and the places wait.
-const waiting = () => dirtyFiles.size > 0 || !S.broken && dirtyIndex.size > 0;
-/** A text is still on its way to the folder: what runs there runs the old one. */
-export const onItsWay = () => dirtyFiles.size > 0 || sendingFiles.size > 0;
+const waiting = () => [...dirtyFiles].some(path => !heldBack(path)) || !S.broken && !dirtyFiles.size && dirtyIndex.size > 0;
+/** A text is still on its way to the folder: what runs there runs the old one. For one board: what is held back of others is not waited for. @param {string} [path] */
+export const onItsWay = path => sendingFiles.size > 0 || [...dirtyFiles].some(one => path === undefined || one === path || !heldBack(one));
 /** Everything done so far is in the folder; false when it could not be put there. */
 export async function flush() {
   clearTimeout(timer);
-  for (let i = 0; i < 100 && (running || waiting()); i++) if (!await (running ?? write())) return false;
-  return !dirtyIndex.size;
+  // Once in any case: the timer that is gone may have been all that would have said how it stands.
+  for (let i = 0; i < 100 && (!i || running || waiting()); i++) if (!await (running ?? write())) return false;
+  return !dirtyIndex.size && !dirtyFiles.size;
 }
 /** @returns {Promise<boolean>} */
 async function write() {
@@ -208,28 +223,37 @@ async function write() {
   const went = await running;
   running = null;
   if (went && waiting()) return write();
-  if (went && !dirtyIndex.size && S.saving) { S.saving = false; emit("saving"); }
+  if (went && !dirtyIndex.size && !dirtyFiles.size && S.saving) { S.saving = false; emit("saving"); }
+  sayList();
   return went;
 }
 /** As much at a time as the service takes in one go; the places come with the last. */
 async function once() {
   const paths = /** @type {string[]} */ ([]); let size = 0;
-  for (const path of dirtyFiles) { const file = S.files.get(path); size += (file?.text.length ?? 0) + (file?.base.length ?? 0); if (paths.length && size > 5e6) break; paths.push(path); }
+  // Taken back by the person, and as the folder has it: there is nothing to save any more.
+  for (const [path, { hash }] of held) { const file = S.files.get(path); if (file && file.text === file.base && file.hash === hash) { held.delete(path); dirtyFiles.delete(path); } }
+  for (const path of dirtyFiles) { if (heldBack(path)) continue; const file = S.files.get(path); size += (file?.text.length ?? 0) + (file?.base.length ?? 0); if (paths.length && size > 5e6) break; paths.push(path); }
   const keys = S.broken || paths.length < dirtyFiles.size ? [] : [...dirtyIndex];
-  if (!paths.length && !keys.length) return true;
+  // What did not go the last time may have arrived all the same, or was taken back; what waits for the index has a line of its own.
+  if (!paths.length && !keys.length) { clearToast("save"); return true; }
   for (const path of paths) { sendingFiles.set(path, S.files.get(path)?.text ?? null); dirtyFiles.delete(path); }
   for (const key of keys) { sendingIndex.add(key); dirtyIndex.delete(key); }
   const index = copy(S.index), sent = new Map(sendingFiles), bases = new Map(paths.map(path => [path, S.files.get(path)?.base ?? ""]));
   let late = false;
   try {
     const said = await net.save({
-      files: paths.map(path => { const file = S.files.get(path); return { path, text: sent.get(path), base: file ? file.hash : gone.get(path)?.hash ?? null, from: file?.base }; }).filter(file => file.text !== null || file.base !== null),
+      files: paths.map(path => { const file = S.files.get(path); return { path, text: sent.get(path), base: file ? file.hash : gone.get(path)?.hash ?? null, from: file?.base, ...!file && gone.get(path)?.unseen ? { unseen: true } : {} }; }).filter(file => file.text !== null || file.base !== null),
       ...keys.length ? { index: { base: S.indexHash, value: index, gone: keys.filter(key => key.startsWith("boards:") && !index.boards[key.slice(7)]).map(key => key.slice(7)) } } : {},
     });
     seq = Math.max(seq, said.seq ?? 0);
     sendingFiles.clear(); sendingIndex.clear();
+    for (const path of paths) held.delete(path);
     const clash = new Set(said.clash);
     for (const path of paths) if (clash.has(path)) dirtyFiles.add(path);
+    // Not saved, and it goes by itself as soon as it can; the index may have been found good since, before this answer came. That counts once: another run of the service may count from the start.
+    const back = Object.entries(said.held ?? {}), ready = good >= said.seq;
+    for (const [path, there] of back) { dirtyFiles.add(path); held.set(path, { hash: /** @type {string | null} */ (there), ready }); }
+    if (back.length) good = -1;
     for (const [path, why] of Object.entries(said.refused ?? {})) toast(`${path}：${why}，没有存上`, null, 9000);
     for (const [path, hash] of Object.entries(said.hashes)) {
       const file = S.files.get(path), text = sent.get(path);
@@ -244,9 +268,11 @@ async function once() {
       if (typeof real === "string") { file.text = had === text ? real : both ? had : merge(/** @type {string} */ (text), had, real) ?? had; if (file.text !== had) { const texts = new Map([[path, had]]), lost = follow(texts); emit("texts", { files: [path], drawn: false, was: texts }); if (lost) emit("select"); } }
     }
     if (keys.length && !clash.has("canvas.json")) { S.indexHash = said.indexHash; S.indexBase = index; } else for (const key of keys) dirtyIndex.add(key);
-    if (said.ok) { tries = 0; clearToast("save"); } else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
+    clearToast("save");
+    if (said.ok) tries = 0; else { if (++tries > 6) throw new Error(`${said.clash.join("、")} 一直有人在改`); late = true; }
   } catch (error) {
-    for (const path of paths) dirtyFiles.add(path);
+    // It may have been written all the same: what the folder has is not known, and till it is, what was written here gives way to nothing.
+    for (const path of paths) { dirtyFiles.add(path); if (S.files.has(path)) held.set(path, { hash: "", ready: true }); }
     for (const key of keys) dirtyIndex.add(key);
     sendingFiles.clear(); sendingIndex.clear();
     if (!S.away) toast(`没有存上：${/** @type {Error} */ (error).message}`, { label: "再存", run: () => { tries = 0; void write(); } }, 60_000, "save");
@@ -290,7 +316,7 @@ function offerMine() {
 export async function refresh() {
   const now = await net.state();
   // Another run of the service counts from the start.
-  if (now.moved) { seq = now.seq; readAt.clear(); }
+  if (now.moved) { seq = now.seq; good = -1; readAt.clear(); }
   take({ ...now, files: { ...now.files, ...Object.fromEntries([...S.files].filter(([path, file]) => !now.files[path] && file.hash).map(([path]) => [path, null])) } });
   return now;
 }
@@ -324,7 +350,7 @@ function rewritten(path, text) {
   } }, 30_000, "undo");
 }
 
-/** What the folder has now, put together with what is not written yet. @param {{ seq?: number, files?: Record<string, { text: string, hash: string } | null>, index?: Index, indexHash?: string, trouble?: string[], broken?: boolean }} news */
+/** What the folder has now, put together with what is not written yet. @param {{ seq?: number, files?: Record<string, { text: string, hash: string, over?: string } | null>, index?: Index, indexHash?: string, trouble?: string[], broken?: boolean }} news */
 export function take(news) {
   // Read before the last save here: what it says of that is old.
   if (news.seq !== undefined && news.seq < seq) return void refresh().catch(() => undefined);
@@ -332,10 +358,10 @@ export function take(news) {
   let gave = false;
   const changed = /** @type {string[]} */ ([]), kept = /** @type {string[]} */ ([]), was = /** @type {Map<string, string>} */ (new Map());
   for (const [path, theirs] of Object.entries(news.files ?? {})) {
-    const mine = S.files.get(path), held = dirtyFiles.has(path) || sendingFiles.has(path);
+    const mine = S.files.get(path), ours = dirtyFiles.has(path) || sendingFiles.has(path), wait = held.get(path);
     if (theirs === null) {
       if (!mine) continue;
-      if (!held) { S.files.delete(path); changed.push(path); continue; }
+      if (!ours) { S.files.delete(path); changed.push(path); continue; }
       // Taken away here and put back since: this is only word of the taking away.
       if (mine.hash === null || sendingFiles.get(path) === null) { mine.hash = null; mine.base = ""; dirtyFiles.add(path); continue; }
       // Taken away or renamed while it was being changed here: what was done here is not lost with it.
@@ -343,16 +369,22 @@ export function take(news) {
       continue;
     }
     if (mine?.hash === theirs.hash) continue;
-    if (!mine) { if (gone.has(path)) { if (gone.get(path)?.hash !== theirs.hash) rewritten(path, theirs.text); gone.set(path, { hash: theirs.hash, base: theirs.text }); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
+    // Taken away here, and only waiting for the list when they wrote it: it is there anew, as if it had been away already. But when it is the canvas itself that
+    // has put a word of the person's back into what they had taken away, it goes, and what is in it stays in a version.
+    if (!mine && wait && wait.hash !== "" && wait.hash !== theirs.hash && theirs.over !== wait.hash && !sendingFiles.has(path)) { gone.delete(path); held.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
+    if (!mine) { if (gone.has(path)) { const had = gone.get(path), anew = had?.hash !== theirs.hash; if (anew) rewritten(path, theirs.text); gone.set(path, { hash: theirs.hash, base: theirs.text, unseen: anew || had?.unseen }); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
     readAt.set(path, news.seq ?? 0);
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
     // What was on its way from here is in it already: they wrote after that, and it is from there that the two go apart.
     const sent = sendingFiles.get(path), base = typeof sent === "string" && merge(mine.base, sent, theirs.text) === theirs.text ? sent : mine.base;
-    const had = mine.text, both = !held && had === mine.base ? theirs.text : merge(base, had, theirs.text);
+    const had = mine.text, both = !ours && had === mine.base ? theirs.text : merge(base, had, theirs.text);
+    if (wait) wait.hash = theirs.hash;
+    // No version of it is kept yet, and it would be offered back for a minute only: it gives way when it has been sent, and goes once more if it is on its way.
+    if (both === null && wait) { dirtyFiles.add(path); continue; }
     if (both === null) {
       dirtyFiles.delete(path);
       giveWay(path, base, had, theirs.text); gave = true;
-    } else if (held && !sendingFiles.has(path)) dirtyFiles.add(path);
+    } else if (ours && !sendingFiles.has(path)) dirtyFiles.add(path);
     if ((both ?? theirs.text) !== had) { changed.push(path); was.set(path, had); }
     Object.assign(mine, { text: both ?? theirs.text, base: theirs.text, hash: theirs.hash });
   }
@@ -380,7 +412,7 @@ export function take(news) {
     }
   }
   if (news.trouble) S.trouble = news.trouble;
-  if (news.broken !== undefined && news.broken !== S.broken) { S.broken = news.broken; if (S.broken) toast(`${S.trouble[0] ?? "canvas.json 读不懂"}。改好之前，挪动先不存`, null, 600_000, "broken"); else clearToast("broken"); }
+  if (news.broken !== undefined) { S.broken = news.broken; if (!S.broken) { good = news.seq ?? seq; for (const one of held.values()) one.ready = true; } sayList(); }
   if (kept.length) toast(`智能体拿掉了 ${kept.join("、")}，你刚改过，先留着`, null, 9000);
   // What was there to be read for a while has been seen: the marks are for what came since.
   if (changed.length) for (const [path, since] of S.looked) if (Date.now() - since > SEEN) { S.looked.delete(path); S.fresh.delete(path); }
@@ -389,11 +421,11 @@ export function take(news) {
   if (turned) emit("page");
   if (changed.length) emit("texts", { files: changed, drawn: false, theirs: true, was });
   if (lost) emit("select");
-  if (!running && (dirtyFiles.size || dirtyIndex.size)) soon();
+  if (!running && (dirtyFiles.size || dirtyIndex.size || S.saving)) soon();
 }
 export async function load() {
   const now = await net.state();
-  S.index = now.index; S.indexBase = copy(now.index); S.indexHash = now.indexHash; seq = now.seq; S.name = now.name; S.root = now.root; S.threads = now.threads; S.versions = now.versions; S.trouble = now.trouble; S.broken = now.broken;
+  S.index = now.index; S.indexBase = copy(now.index); S.indexHash = now.indexHash; seq = now.seq; S.name = now.name; S.root = now.root; S.threads = now.threads; S.versions = now.versions; S.trouble = now.trouble; S.broken = now.broken; heldUp = now.broken ? "places" : "";
   S.files = new Map(Object.entries(now.files).map(([path, file]) => [path, { text: /** @type {any} */ (file).text, base: /** @type {any} */ (file).text, hash: /** @type {any} */ (file).hash }]));
   S.page = now.index.pages.some((/** @type {any} */ page) => page.id === (now.index.launch?.page ?? now.page)) ? now.index.launch?.page ?? now.page : undefined;
   return now;

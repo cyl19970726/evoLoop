@@ -2,8 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, principalFromAuthEntry, type AuthConfig,
   type CommandResult, type Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
+import type { OwnSessionAskable } from "@evoloop/contracts/own-session-questions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
-import { sessionSendBlock, waitCodeOf, whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { teamUnreadable } from "@evoloop/contracts/team-spec";
+import { clearsByItself, holdMarks, sessionSendBlock, waitCodeOf, whileReadOnly, whileReadOnlyHeld, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { toMediaRef } from "@evoloop/contracts/session-media";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
@@ -131,13 +133,13 @@ export class SeatService {
    * their order and reason show. A Turn running now can still be spoken into.
    */
   private async stopped(reader: Reader, sessionId: string): Promise<SeatBlock | null> {
-    const held = await seats(reader).recoveryHold(sessionId, this.deps.readOnly);
+    const { held } = await seats(reader).stop(sessionId, this.deps.readOnly);
     return held ? recoveryBlock(held, !!held.providerWide && await seats(reader).otherProvider(sessionId)) : null;
   }
   /** What is said of a Turn still being checked: by nobody, where the service can only be read. */
   private async unsettled(reader: Reader, sessionId: string) {
     const held = await seats(reader).unsettled(sessionId);
-    return held && { ...held, reason: whileReadOnly(held.reason, this.deps.readOnly) };
+    return held && whileReadOnlyHeld(held, this.deps.readOnly);
   }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
@@ -201,8 +203,17 @@ export class SeatService {
     });
   }
 
+  /**
+   * The project's team revisions, the last one being the team now. A last one this version cannot read is refused: the one before it is not the
+   * team now, and answering with it (or with no team) would hand seats to Sessions the team has moved on from.
+   */
+  private async teamHistory(store: SeatReader) {
+    const history = await store.teamHistory(), current = history.at(-1);
+    if (current?.unreadable) throw teamUnreadable(current.version, current.unreadable);
+    return history;
+  }
   private async teamMember(store: SeatReader, name: string) {
-    return (await store.teamHistory()).at(-1)?.spec?.members.find(member => member.name === name);
+    return (await this.teamHistory(store)).at(-1)?.spec?.members.find(member => member.name === name);
   }
   private followsTeam(): never {
     throw new DomainError("SEAT_FOLLOWS_TEAM", "这个席位是团队成员：换主会话请在 team.yml 里改该成员的 sessionId，再 team apply。");
@@ -303,29 +314,55 @@ export class SeatService {
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
         const unsettled = await this.unsettled(reader, row.sessionId);
-        const stopped = unsettled ?? await seats(reader).recoveryHold(row.sessionId, this.deps.readOnly);
+        const stop = await seats(reader).stop(row.sessionId, this.deps.readOnly), stopped = unsettled ?? stop.held;
+        let again: { blockedReason: string | null } | null = null;
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" :
-              await seats(reader).retrying(row.sessionId) ? "RATE_LIMITED" : null);
+              (again = await seats(reader).retrying(row.sessionId)) ? "RATE_LIMITED" : null);
+        // Sent again by itself: not in a service that can only be read, nor while the model service is paused or somebody has to act on one of the two.
+        const alone = !this.deps.readOnly && !stop.pausedFor && clearsByItself(message.blockedReason) && clearsByItself(again?.blockedReason);
         // The queue found out at their turn that what they carry cannot go: they wait for their sender, whatever else is going on.
         const media = attachments.length ? /^(MEDIA_NOT_STORED|IMAGE_INPUT_UNSUPPORTED): (.+)$/s.exec(message.blockedReason ?? "") : null;
         if (media) waiting = { code: media[1] as SeatAttachmentCode, canRelease: false,
           reason: media[1] === "MEDIA_NOT_STORED" ? `${media[2]}先把排着的这句撤回。` : WAITING.IMAGE_INPUT_UNSUPPORTED };
         else if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
-          canRelease: stopped.canRelease } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
+          canRelease: stopped.canRelease, ...holdMarks(stopped) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly),
+          ...(code === "RATE_LIMITED" ? { canRelease: false, ...(alone ? { recovers: true } : {}) } : {}),
+          ...(code === "PROVIDER_HELD" ? holdMarks(stop) : {}) };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
       content: row.content, context: row.context, ...(attachments.length ? { attachments } : {}), state: row.state, delivery: open ? null : row.delivery, sending, unconfirmed,
       sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
-      held: row.state === "held" ? row.held && { ...row.held, reason: whileReadOnly(row.held.reason, this.deps.readOnly) } : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
+      held: row.state === "held" ? row.held && whileReadOnlyHeld(row.held, this.deps.readOnly) : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
   private read(projectId: string, row: SeatMessageRecord) {
     return this.deps.uow.read(projectId, reader => this.view(reader, row));
   }
 
-  async send(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest): Promise<SeatMessage> {
+  /**
+   * The seats this person can put a question to now: a Session that takes messages, and every grant it needs. One of a team member who is only
+   * stopped or busy is among them; the words wait there.
+   */
+  async askable(principal: Principal, projectId: string): Promise<OwnSessionAskable[]> {
+    this.requireMember(principal, projectId);
+    const { messagesEnabled } = await this.deps.grants(projectId);
+    const found = await this.deps.uow.read(projectId, async reader => {
+      const result: Array<OwnSessionAskable & { sessionId: string }> = [];
+      for (const seat of await seats(reader).list()) if (!seat.kind && seat.currentSessionId && !await this.sessionBlock(reader, seat, messagesEnabled))
+        result.push({ seatId: seat.seatId, name: seat.name, roleName: (await reader.getRole(seat.roleId))?.proposal.title ?? "", sessionId: seat.currentSessionId });
+      return result;
+    });
+    const result: OwnSessionAskable[] = [];
+    for (const { sessionId, ...seat } of found)
+      if (mayAccessSession(principal, projectId, sessionId) && !await this.deps.authority(principal, projectId, sessionId)) result.push(seat);
+    return result;
+  }
+
+  /** `asked` makes the words a question from an own Session: it writes what it keeps in the transaction that saves them, and they release no stop. */
+  async send(principal: Principal, projectId: string, seatId: string, request: SeatSendRequest,
+    asked?: (tx: Transaction, seat: SeatRecord) => Promise<void>): Promise<SeatMessage> {
     this.requireWrite();
     if (!hasPermission(principal, projectId, "session")) throw new DomainError("FORBIDDEN", "发消息需要本项目的会话权限。");
     const conflict = (): never => { throw new DomainError("SEAT_MESSAGE_CONFLICT", "这个消息编号或操作编号已经用过了。"); };
@@ -333,6 +370,7 @@ export class SeatService {
     const mediaIds = [...new Set(request.attachmentIds?.map(id => id.toLowerCase()))];
     const saved = await this.transaction(projectId, async (tx, store) => {
       const seat = await store.get(seatId) ?? notFound("这个席位");
+      if (asked && seat.kind) notFound("这个席位");
       if (seat.kind && seat.createdBy !== principal.actorId) throw new DomainError("FORBIDDEN", "这是别人自己开的会话，只有开的人能在里面说话。");
       if (seat.currentSessionId && !mayAccessSession(principal, projectId, seat.currentSessionId))
         throw new DomainError("FORBIDDEN", "这个身份无权给该会话发消息。");
@@ -363,6 +401,7 @@ export class SeatService {
         waitCode: null, orderedAt: at, version: 1, createdAt: at, updatedAt: at };
       await store.insertMessage(row);
       await store.attach(row.messageId, mediaIds);
+      if (asked) { await asked(tx, seat); return { row, fresh: true }; }
       // Their own next words to a Session they stopped release that stop, with the saving of them. Words kept from before and
       // sent by the pump release nothing, and neither does a repeat.
       // Words that cannot be handed to the Session release nothing: the same check delivery makes, asked only where a gate is closed.
@@ -440,7 +479,7 @@ export class SeatService {
   }
   /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
   private keep(row: SeatMessageRecord, block: SeatBlock) {
-    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease &&
+    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease && row.held.recovers === block.recovers && row.held.pausedFor === block.pausedFor &&
       row.held.actions.join() === block.actions.join()
       ? Promise.resolve(row)
       : this.save(row, { held: block, waitCode: null });
@@ -531,7 +570,7 @@ export class SeatService {
         unsendable: attachments.length ? attachmentBlock(attachments, await this.takesImages(reader, sessionId)) : null, busy: sessionId ? await store.busy(sessionId) : false,
         postedTo: posted?.target.kind === "owned" && posted.senderActorId === row.senderActorId && posted.content === row.content
           ? posted.target.sessionId : null,
-        changes: [(await reader.team?.current())?.version ?? null, session?.state ?? null, session?.version ?? null,
+        changes: [await reader.team?.version() ?? null, session?.state ?? null, session?.version ?? null,
           session ? await reader.countLiveSessionsForRole?.(session.roleId) ?? null : null] };
     });
     const { row, sessionId, targetId } = facts;
@@ -799,7 +838,8 @@ export class SeatService {
   }
 
   private async planFrom(store: SeatReader): Promise<SeatPlan> {
-    const history = await store.teamHistory(), current = history.at(-1);
+    const history = await this.teamHistory(store), current = history.at(-1);
+    const unreadableTeam = history.flatMap(revision => revision.unreadable ? [{ version: revision.version, part: revision.unreadable }] : []);
     const existing = await store.list(), mains = new Map<string, string>();
     for (const seat of existing) if (seat.currentSessionId) mains.set(seat.currentSessionId, seat.name);
     const entries: SeatPlanEntry[] = [];
@@ -824,8 +864,9 @@ export class SeatService {
     }
     const unseatedSessions = (await store.liveSessions()).filter(session => session.state === "ready" && !mains.has(session.sessionId));
     const teamVersion = current?.version ?? null;
-    return { teamVersion, seats: entries, unseatedSessions,
-      hash: createHash("sha256").update(JSON.stringify({ teamVersion, seats: entries })).digest("hex") };
+    const gaps = unreadableTeam.length ? { unreadableTeam } : {};
+    return { teamVersion, seats: entries, unseatedSessions, ...gaps,
+      hash: createHash("sha256").update(JSON.stringify({ teamVersion, seats: entries, ...gaps })).digest("hex") };
   }
   async plan(principal: Principal, projectId: string): Promise<SeatPlan> {
     this.requireManage(principal, projectId);
