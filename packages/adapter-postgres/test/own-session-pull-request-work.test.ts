@@ -15,7 +15,7 @@ import type { OwnSessionPullRequest, OwnSessionWork } from "@evoloop/contracts/o
 import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
-import { liveOwnSessions } from "../src/own-sessions.ts";
+import { liveOwnSessions, pullRequestTaskId } from "../src/own-sessions.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
 import { readGoalMap } from "../../../apps/coordinator/src/goal-map/routes.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
