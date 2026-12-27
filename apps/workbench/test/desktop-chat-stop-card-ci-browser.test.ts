@@ -155,11 +155,11 @@ test("the desktop pages: the head says since when the service has been gone", { 
   const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), clock: "2026-01-01T09:00:00Z" });
   await inCard(page);
   await push(page, "link", { state: "offline", since: "2026-01-01T09:00:00Z", heardAt: at(58) });
-  assert.equal(await page.getByRole("banner").getByText(/^离线/).count(), 0, "a break of a moment is not told");
+  assert.equal(await page.locator("main header").getByText(/^离线/).count(), 0, "a break of a moment is not told");
   await pass(page, 10_500);
-  await page.getByRole("banner").getByRole("status").filter({ hasText: "离线 16:58" }).waitFor({ timeout: 3_000 });
+  await page.locator("main header").getByRole("status").filter({ hasText: "离线 16:58" }).waitFor({ timeout: 3_000 });
   assert.equal(await page.getByText("离线，内容截至 16:58").count(), 0, "not said a second time at the bottom left");
-  const retry = page.getByRole("banner").getByRole("button", { name: "重试" });
+  const retry = page.locator("main header").getByRole("button", { name: "重试" });
   assert.equal(await retry.evaluate((element: Element) => getComputedStyle(element).opacity), "0");
   await retry.focus();
   await page.waitForFunction(() => getComputedStyle(document.activeElement!).opacity === "1", undefined, { timeout: 3_000 });
