@@ -671,7 +671,7 @@
 
 后一段不满 7 天，数照给，写上“才几天”。前一段里有一部分时间还没开始记，也写出来。一条查询超过 5 秒就停，整个答“太慢，没数完”，不给一半。
 
-**谁能问。** 使用者（`projectOwners`）、统筹，和私有配置 `numbers` 里点了名的人。这一段没列的项目，谁问都没有。别的人得到的回答，跟问一个不存在的地址一样。几个群共用的身份，点了名也不行：按群会话里签名的那个身份算，认不出是谁签名的群会话，当作可能是他；经 Hub 来的一律不行。这一段写错了，只告诉使用者和统筹，别人问还是 404，不是 503；`/health` 照别的段一样会写出 `numbers` 关着。
+**谁能问。** 使用者（`projectOwners`）、统筹，和私有配置 `numbers` 里点了名的人。这一段没列的项目，谁问都没有。别的人得到的回答，跟问一个不存在的地址一样。几个群共用的身份，点了名也不行：按群会话里签名的那个身份算，认不出是谁签名的群会话，当作可能是他；经 Hub 来的一律不行。这一段写错了，只告诉使用者和统筹，别人问还是 404，不是 503；`/health` 照别的段一样会写出 `numbers` 关着。点了名却用不了的（名字不在这个项目的身份里，或者因为几个群共用被挡），`/health` 写 `numbers` `partly`，日志写第几个、为什么，不写名字；谁给哪个群签名，跟[按词找](group-assistant-harness.md)的名单用同一次查，每半分钟一次。
 
 **能看见多少。** 几次、几回，能问的人都看得到。是哪一件，一条一条再过原来的门：任务要能打开那件任务，轮次要能看那个会话；过不了的只写“有几件你看不了”。打回原因只给第一行，也只给能打开那件任务的人，所以总数不按原因分。群名、账号、单号、消息原文都不给。只列最近 50 件。
 
@@ -685,7 +685,7 @@
 
 **命令与查询。**
 
-- `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求（带 `sessionId`、`turnId`、`expiresAt`、`defaultAnswer`、`category`；已过 `expiresAt` 的不再列入）。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。另有三组不计入件数：`recentlyAnswered`、`recentlyExpired`（最近 24 小时内答复或到期的请求，带答案和 `delivery`；`at` 是答复或到期的时刻，`askedAt` 是提出的时刻），以及 `sessionQuestions`（会话在一轮中间提的选择题，那一轮停着等；只给有权回复的身份，回答用 `session.input.reply`，`inputRequestId` 即其 `id`）。
+- `GET /api/projects/:projectId/decisions-for-me` 读出：职责提案（`role_definition` 为 candidate）、阶段提案（`project_stage` 为 proposed）——这两类只对有 `management` 类别与决定权的身份列出——、Task 讨论里 `recipientActorId` 指名当前身份的 `question` 消息（当前身份的回复或“已采纳/已解决”回执前一直在），以及发给当前身份的未答复决定请求（带 `sessionId`、`turnId`、`expiresAt`、`defaultAnswer`、`category`；已过 `expiresAt` 的不再列入）。每项有类型、标题、说明、提出者、时间和决定位置所需的 ID。另有三组不计入件数：`recentlyAnswered`、`recentlyExpired`（最近 24 小时内答复或到期的请求，带答案和 `delivery`；`at` 是答复或到期的时刻，`askedAt` 是提出的时刻），以及 `sessionQuestions`（会话在一轮中间提的选择题，那一轮停着等；只给有权回复的身份，回答用 `session.input.reply`，`inputRequestId` 即其 `id`）。项目的使用者本人另有 `outsideTroubles`，也不计入件数：服务外面定时的活里要紧的、满一小时还没好的，见[服务外面定时的活](outside-schedules.md#要紧的一小时还没好告诉使用者)。
 - `GET /api/projects/:projectId/decision-requests/:requestId` 读单条请求和它的 `delivery`：`state`（`pending`/`posted`/`blocked`/`skipped`）、`deliveredAt`（系统消息已进入会话的队列）、`readAt`（会话开始处理这条消息的那一轮开始了，取自该消息的处理记录）、`targetSessionId` 和 `reachedOrigin`（为 false 表示原会话已关闭，消息送给了接替它的会话或统筹）、`reason`。只有请求人、被请求人和有 Task 决定权的身份读得到。
 - `GET /api/projects/:projectId/decision-requests/waiting-at` 沿用单条请求的读取权限，按保存的收发身份和截止时间提供已核待答件数、最长等待、覆盖范围和分页回执。复核命令见[按晨间截点复核还在等的决定](../development/agent-cli.md#按晨间截点复核还在等的决定)。
 - **答复后送回发起的会话。** 一条请求答复或到期后，协调服务给发起它的会话投一条普通排队的系统消息（发送人是 Leader 通知配置里的 `senderActorId`；内容有请求编号、问题、答案、理由、答复人和时间；到期的写“没等到答复，按默认处理”，不是 `routine` 的写“没等到答复，不要做”）。消息编号和操作编号在第一次尝试前固定在 `decision_request_delivery`，重启后用同一个操作重试，所以只投一次。原会话已关闭时投给同职责里最新的就绪会话，没有就投给 Leader 通知配置里的 Leader 会话，并记 `reachedOrigin=false`；发起时没有会话的请求不投（`skipped`，原因 `NO_ORIGIN_SESSION`）。升级前已答复的请求不补投。答复命令成功后立刻叫醒投递，不等下一次轮询。

@@ -10,7 +10,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { NumbersTooSlow, type DeliveryJudged, type GroupTalk, type NumbersReads, type NumbersWindow, type WorkRecorded, type WorkStep } from "@evoloop/adapter-postgres/numbers";
 import { ConfigurationRefused, ConfigurationSectionClosed } from "../src/configuration-sections.js";
-import { groupsSignedBy, numbersAccess, ownPeople, whoStopped, type NumbersSettings, type StoppedBy } from "../src/numbers/access.js";
+import { groupsSignedBy, numbersAccess, numbersReaderProblems, ownPeople, projectsNamingReaders, whoStopped, type NumbersSettings, type StoppedBy } from "../src/numbers/access.js";
 import { firstReplies, stretchesOf, type OwnPeople } from "../src/numbers/first-reply.js";
 import { numbers, SHOWN, windowsOf, type NumbersDeps, type NumbersQuery } from "../src/numbers/service.js";
 import { inHand, stalledWork } from "../src/numbers/work.js";
@@ -652,6 +652,39 @@ test("an identity several groups share is not let in by its name; the assistant 
   const sessions = ["one", "two"], signers = (known: Record<string, string>) => async (id: string) => { if (!known[id]) throw new Error("not told"); return known[id]; };
   assert.deepEqual([await groupsSignedBy(sessions, signers({ one: "reader", two: "reader" }), "reader"), await groupsSignedBy(sessions, signers({ one: "reader", two: "other" }), "reader"),
     await groupsSignedBy(sessions, signers({ one: "other", two: "other" }), "reader"), await groupsSignedBy(sessions, signers({ one: "reader" }), "reader")], [2, 1, 0, 2]);
+});
+
+test("whoever is named and shut out is said by /health, and nobody who is let in: with how many groups, without the name", async () => {
+  const identity = (actorId: string, projectIds = [projectId]) => ({ actorId, projectIds, permissions: ["task"] });
+  const people = [...["owner", "leader", "checker", "assistant"].map(actorId => identity(actorId)), identity("elsewhere", [randomUUID()])] as unknown as AuthConfig;
+  const names = ["checker", "owner", "assistant", "leader", "elsewhere", "chekcer"];
+  const said = (signs: Array<string | null>, from = settings({ numbers: [{ projectId: randomUUID(), readerActorIds: [] }, { projectId, readerActorIds: names }] }), known = people) =>
+    numbersReaderProblems(from, known, asked => { assert.equal(asked, projectId); return signs; });
+  const nobody = (n: number) => `1.readerActorIds.${n}: not in the identity file for this project`;
+  const out = (n: number, own: number, untold: number) => `1.readerActorIds.${n}: shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs`;
+  const cases: Array<[Array<string | null>, string[]]> = [[[], []], [["assistant", null], [out(2, 1, 1)]], [["assistant", "assistant", "owner", "owner", "leader", "leader"], [out(2, 2, 0)]],
+    [["checker", "assistant"], []], [[null, "somebody"], []], [[null, null], [out(0, 0, 2), out(2, 0, 2)]]];
+  for (const [signs, shut] of cases) {
+    const problems = said(signs);
+    assert.deepEqual(problems, [{ section: "numbers", state: "partly", detail: [...shut, nobody(4), nobody(5)].join("; ") }], JSON.stringify(signs));
+    assert.doesNotMatch(JSON.stringify(problems), new RegExp([...names, projectId].join("|")));
+    // The door itself, asked by each of them who can come at all: it lets in whom /health says nothing of, and nobody else.
+    const access = numbersAccess({ configuration: async () => settings({ numbers: [{ projectId, readerActorIds: names }] }), identities: async () => people,
+      groupsServedBy: async (_project, actorId) => groupsSignedBy(signs.map((_, at) => `${at}`), async at => signs[Number(at)] ?? null, actorId) });
+    for (const [n, actorId] of names.slice(0, 4).entries()) assert.equal(await access({ ...reader, actorId }, projectId), !problems[0]!.detail.includes(`1.readerActorIds.${n}:`), `${actorId} ${JSON.stringify(signs)}`);
+  }
+  // The Leader is one as long as it is written who that is, and the section itself wrong is said already, as closed.
+  assert.match(said(["leader", "leader"], Object.defineProperty(settings({ numbers: [{ projectId: randomUUID(), readerActorIds: [] }, { projectId, readerActorIds: ["leader"] }] }), "leaderResultNotices", { get() { throw new ConfigurationSectionClosed("leaderResultNotices"); } }))[0]!.detail, /^1\.readerActorIds\.0: shut out/);
+  assert.deepEqual([said([null, null], closed("numbers")), said([null, null], settings({ numbers: [] })), said(["checker", "somebody"], settings({ numbers: [{ projectId, readerActorIds: ["checker"] }] }))], [[], [], []]);
+});
+
+test("who signs is asked in the projects where somebody is named, for either, and in each once", () => {
+  const [found, both, off, read, none] = Array.from({ length: 5 }, () => randomUUID()) as [string, string, string, string, string];
+  const groupHarness = [[found, true, ["reviewer"]], [both, true, ["reviewer"]], [off, false, ["reviewer"]], [none, true, []]].map(([projectId, enabled, findReaderActorIds]) => ({ projectId, enabled, findReaderActorIds }));
+  const from = { groupHarness, numbers: [{ projectId: both, readerActorIds: ["reader"] }, { projectId: read, readerActorIds: ["reader"] }, { projectId: none, readerActorIds: [] }] } as unknown as Parameters<typeof projectsNamingReaders>[0];
+  assert.deepEqual(projectsNamingReaders(from), [found, both, read]);
+  assert.deepEqual(projectsNamingReaders({ ...from, groupHarness: undefined }), [both, read]);
+  assert.deepEqual(projectsNamingReaders(Object.defineProperty({ ...from }, "numbers", { get() { throw new ConfigurationSectionClosed("numbers"); } })), [found, both], "the one is not kept from its answer by the other");
 });
 
 test("an identity file that cannot be read says nothing to those it names nothing for", async () => {

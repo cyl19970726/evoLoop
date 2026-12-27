@@ -68,7 +68,7 @@ test("where a mistake cannot be kept to its section the file is refused as befor
   put(right()); assert.deepEqual(await configuration(), { state: "ok", sections: [] }); await own();
 });
 
-test("somebody named for 按词找, and two groups of which nobody can tell who signs: /health says so by itself, and goes on saying it at once while the database is away", async () => {
+test("somebody named for 按词找 or for the numbers, and two groups of which nobody can tell who signs: /health says so by itself, and goes on saying it at once while the database is away", async () => {
   const client = await connect();
   try {
     await client.query("SET session_replication_role=replica"); // the groups alone: their Sessions belong to no Role that anybody signs for
@@ -79,10 +79,15 @@ test("somebody named for 按词找, and two groups of which nobody can tell who 
         VALUES($1,$2,'wechat','wx',$3,$4,'group','agency',$5,$6,'doorbell',30,'paused',$5,$5,1,now(),now())`, [projectId, randomUUID(), `group-${n}@chatroom`, `${n + 1} 号群`, leader, sessionId]);
     }
   } finally { await client.end(); }
+  const shutOut = "shut out, as it may speak for several groups: it signs for 0, and for 2 nobody can tell who signs";
+  // Named for the numbers alone: it is asked who signs all the same.
+  put({ ...right(), numbers: [{ projectId, readerActorIds: ["requirements"] }] }); await restart();
+  assert.deepEqual(await until("it was asked who signs", configuration, found => (found as { state: string }).state !== "ok"), { state: "partly", sections: [{ section: "numbers", state: "partly" }] });
+  assert.ok(serviceLog().includes(`numbers: 0.readerActorIds.0: ${shutOut}`));
   put({ ...right(), groupHarness: [{ projectId, enabled: true, actorId: "requirements", defect: { owner: "dev" }, findReaderActorIds: [leader] }] }); await restart();
   const partly = { state: "partly", sections: [{ section: "groupHarness", state: "partly" }] };
   assert.deepEqual(await until("it was asked who signs", configuration, found => (found as { state: string }).state !== "ok"), partly);
-  assert.match(serviceLog(), /groupHarness: 0\.findReaderActorIds\.0: shut out, as it may speak for several groups: it signs for 0, and for 2 nobody can tell who signs/);
+  assert.ok(serviceLog().includes(`groupHarness: 0.findReaderActorIds.0: ${shutOut}`));
   await databaseAway(0, async () => {
     // It may not write then, which is another matter and its status says so.
     const began = Date.now(), { configuration, loops } = await (await fetch(`${origin}/health`)).json() as { configuration: unknown; loops: Record<string, { lastRunAt: string | null }> };
