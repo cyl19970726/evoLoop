@@ -1,7 +1,8 @@
 /** 这次交了 N 样: one row a piece. A document or a drawing is read in 交来的; a pull request or a link opens outside. */
 import { useState } from "react";
-import { ChevronRight, Copy, ExternalLink, FileText, Frame, GitBranch, Link2 } from "lucide-react";
+import { ChevronRight, ExternalLink, FileText, Frame, GitBranch, Link2 } from "lucide-react";
 import { ask } from "../../data/hooks";
+import { CopiedIcon, useCopied } from "../agent/Bar";
 import type { Piece } from "./pieces";
 
 const icons = { pull_request: GitBranch, prototype: Frame, document: FileText, link: Link2 } as const;
@@ -11,9 +12,9 @@ export const button = "flex h-8 flex-none items-center gap-1.5 rounded-md border
 export const shutWords = "这里只打开 https 的地址，复制到浏览器里开";
 
 export function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return <button type="button" className={button} onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}>
-    <Copy size={14} aria-hidden="true" />{copied ? "已复制" : "复制地址"}</button>;
+  const [copied, copy] = useCopied();
+  return <button type="button" className={button} onClick={() => copy(null, text)}>
+    <CopiedIcon done={copied} size={14} />{copied === null ? "复制地址" : copied ? "已复制" : "没复制成"}</button>;
 }
 
 export function PieceIcon({ kind }: { kind: Piece["kind"] }) {

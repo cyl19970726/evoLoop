@@ -3,7 +3,7 @@ import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
 import { PREREQUISITE_CHANGE_KINDS_SQL, relatedTaskChangeScope } from "./task-change-scope.js";
 import { ASSIGNED_TO_SELF, readAssignmentNotices } from "./assignment-notices.js";
-import { ownSessionIsDoingIt, ownSessionIsStuck } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
@@ -431,9 +431,10 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
 const ownSessionSays = (row: QueryResultRow, phase: LeaderWorkPhase): string | null =>
   row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework" ? null : row.follow_up_action;
 export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => ownSessionSays(row, phase) === ownSessionIsDoingIt;
-/** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck. */
+/** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck or the pull request was merged. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
   if (ownSessionSays(row, phase) === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给组长：等组长定换什么做法，或者取消";
+  if (ownSessionSays(row, phase) === ownSessionWasMerged) return "PR 已经合了，任务还没交付好，等组长收";
   if (!ownSessionHasIt(row, phase)) return null;
   return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
 }
