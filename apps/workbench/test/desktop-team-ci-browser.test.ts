@@ -87,9 +87,11 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await said.getByText("，16 小时了。").waitFor({ timeout: 3_000 });
     assert.equal((await still.innerText()).trim(), "停住 16 小时"); assert.equal(await still.getAttribute("aria-label"), "停住 16 小时，12月31日 22:42 到 现在");
     // Stopped by somebody, as 今天 says it; the line above and the one of the agent alike.
-    const gate = (more: object, causeTaskId: string | null = uuid(408)) => push(page, `resource:recovery:${uuid(206)}`, { ...recovery, data: { ...recovery.data, causeTaskId, gate: { ...recovery.data.gate, failureCategory: null, ...more } } });
-    await gate({ causeState: "interrupted" }); await said.getByText("停住了：这一轮被停掉了").waitFor({ timeout: 3_000 }); assert.match(await row(page, "开发乙").innerText(), /停住了：这一轮被停掉了(\s|$)/);
+    const gate = (more: object, causeTaskId: string | null = uuid(408), halted?: true) => push(page, `resource:recovery:${uuid(206)}`, { ...recovery, data: { ...recovery.data, causeTaskId, halted, gate: { ...recovery.data.gate, failureCategory: null, ...more } } });
+    await gate({ causeState: "failed" }, uuid(408), true); await said.getByText("停住了：这一轮被停掉了").waitFor({ timeout: 3_000 }); assert.match(await row(page, "开发乙").innerText(), /停住了：这一轮被停掉了(\s|$)/);
     await said.getByRole("button").click(); await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 }); await toTeam(page);
+    // A Turn whose engine went is written down as interrupted as well, and nobody stopped it.
+    await gate({ causeState: "interrupted" }); await said.getByText("停住了：这一轮被停掉了").waitFor({ state: "detached", timeout: 3_000 }); assert.match(await row(page, "开发乙").innerText(), /停住了(\s|$)/); assert.equal(await page.getByText("被停掉了").count(), 0);
     // Just now, it is not "了"; and with nothing that says what stopped it, only that it stands. In no Task: nobody was told of one.
     await gate({ blockedSince: now }, null);
     await said.getByText("，不到 1 分钟。").waitFor({ timeout: 3_000 }); assert.equal((await said.innerText()).replace(/\s+/g, " "), "开发乙停住了，不到 1 分钟。"); assert.match(await row(page, "开发乙").innerText(), /停住了(\s|$)/);

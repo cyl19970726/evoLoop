@@ -22,6 +22,7 @@ export const waitedMs = (item: Item, long: boolean, now: number): number | null 
  */
 export function longWords(item: Item, words: string, ms: number | null, day: { whole: boolean } | null): string {
   // It is to be made again; for how long who has it stands still is said where that is said.
+  if (words === sentBack && !item.going) return item.stop || ms === null ? words : `${words}，${/^\d/.test(waitedFor(ms)) ? "等了 " : "等了"}${waitedFor(ms)}`;
   if (item.stop && item.back) return words;
   if (item.going && !item.stop && item.waits !== "work") return item.byTurns && day && !day.whole ? "" : words;
   const what = item.stop ? "停了" : item.going ? words : item.waits === "use" && !item.yours ? "过了" : "等了";
@@ -40,6 +41,8 @@ export const followWords = (seen: NonNullable<ReturnType<typeof seenTo>>, by: st
   `${by ? `${by}：` : ""}${seen.what}${seen.again && zone ? `，${againWords(seen.again, zone, now, fresh)}` : ""}`;
 
 const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
+/** What holds it up besides that it is to be made again: somebody's answer or check, or something else. */
+const besides: ReadonlySet<Item["waits"]> = new Set(["held", "answer", "check"]);
 export const nobodyTries = "还没人试";
 /** As the goal map and the page of the Task call it. Somebody at it again, it is in the colour of what goes on; nobody, in red. */
 export const sentBack = placeNames.rework;
@@ -53,14 +56,16 @@ export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, title
     const title = task.title ?? titleOf(task.id), name = title ? `“${title}”` : "另一件任务";
     return task.over === "cancelled" ? `${name}取消了` : task.over === "done" ? `${name}关了，没办成` : `等${name}`;
   }
-  if (item.going && waits !== "try") return item.back ? sentBack : waits === "take" ? "正在看" : "正在做";
+  // Till it is handed over anew, whoever has it by now, or nobody. What else it waits for is said first, as on the goal map.
+  if (item.back && !besides.has(waits)) return sentBack;
+  if (item.going && waits !== "try") return waits === "take" ? "正在看" : "正在做";
   switch (waits) {
     case "assign": return item.step === "写清" ? "还没派人" : "等派人";
     case "take": return `等${it}接`;
     case "turn": return item.place ? `排在第 ${item.place} 个` : item.step === "写清" ? `等${it}开工` : `在${it}手上`;
     case "unsure": return "说不准做没做完";
     case "hand": return "跑完没交";
-    case "again": return item.back ? sentBack : undoneWords(item.why === "unsound" ? "check" : item.why === "redo" ? "redo" : "broke");
+    case "again": return undoneWords(item.why === "unsound" ? "check" : item.why === "redo" ? "redo" : "broke");
     case "lead": return undoneWords(item.why === "stuck" ? "stuck" : "merged", to?.name);
     case "try": return item.going ? "正在试" : to ? `等${to.name ?? it}试` : nobodyTries;
     case "release": return "试过了，等上线";

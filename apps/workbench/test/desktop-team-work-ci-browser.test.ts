@@ -175,6 +175,10 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await line.waitFor({ timeout: 5_000 }); assert.match(await words(line), /独 独立体验 开 开发乙 做 返工 12 分钟/);
     const again = line.getByText("返工", { exact: true }), red = await token(page, "--danger"); assert.equal(await ink(again), red);
     await push(page, "resource:openWork", board({ waits: "work" })); await page.waitForTimeout(100); assert.match(await words(line), /返工 12 分钟/, "at it again"); assert.equal(await ink(again), await token(page, "--running"));
+    // Opened, it says so at the top, in the colour of what goes on; and red and since when with nobody at it. Given out again and not taken yet, it is so still.
+    await line.getByRole("button", { name: "导出文件名乱码" }).click(); const top = column(page, "导出文件名乱码").locator("header"); await top.getByText("返工 12 分钟", { exact: true }).waitFor({ timeout: 5_000 }); assert.equal(await ink(top.getByText("返工 12 分钟", { exact: true })), await token(page, "--running"));
+    for (const waits of ["take", "turn", "hand", "assign"]) { await push(page, "resource:openWork", board({ waits })); await top.getByText("返工，等了 12 分钟", { exact: true }).waitFor({ timeout: 3_000 }); assert.match(await words(line), /返工 12 分钟/, waits); assert.deepEqual([await ink(again), await ink(top.getByText("返工，等了 12 分钟", { exact: true }))], [red, red]); }
+    await push(page, "resource:openWork", board({ waits: "work" })); await page.keyboard.press("Escape"); await top.waitFor({ state: "detached", timeout: 3_000 });
     // The longest there is to say of it still fits beside the name.
     await push(page, `resource:recovery:${uuid(206)}`, stands({ gate: { ...recovery.data.gate, failureCategory: "context_window_exceeded" } })); const why = line.getByText("停住了：对话太长，超过了模型的上限"); await why.waitFor({ timeout: 5_000 });
     assert.match(await words(line), /^导出文件名乱码 开 开发乙 停住了：对话太长，超过了模型的上限 做 返工 2 小时 6 分/); assert.deepEqual([await ink(why), await ink(again)], [red, red]);

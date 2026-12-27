@@ -1,6 +1,7 @@
 /** Whether the lead has heard of what stands still: what the service told them of the Task, and what they wrote on it. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ownSessionNoted } from "@evoloop/contracts/own-session-store";
 import { leadKnows, type Told } from "../src/shared/told";
 import { client, see, service, signedIn, tempDir, testCipher } from "./fixture/setup";
 
@@ -23,9 +24,13 @@ test("only what got into somebody's conversation, and into whose; asked for agai
   const spaceId = await signedIn(app, from), ref = { name: "taskTold", id: task } as const, first = see<Told>(app, spaceId, ref);
   assert.deepEqual((await first.until(item => item.freshness === "current")).data, { told: [] }, "saved for them, or waiting for the next packet: nothing of it is there to be seen");
   assert.equal(asked[0], task); first.leave();
-  items = [notice(11, "10:09", { linkedSessionId: lead, nativeTurnId: "t-1" }), notice(12, "10:08", inPacket(31, "delivered")), notice(14, "10:06", inPacket(32, "seen")), notice(15, "10:05", inPacket(31, "pending", true)), notice(16, "10:04", { linkedSessionId: lead, readAt: at("10:05") })];
+  items = [notice(11, "10:09", { linkedSessionId: lead, nativeTurnId: "t-1" }), notice(12, "10:08", inPacket(31, "delivered")), notice(14, "10:06", inPacket(32, "seen")), notice(15, "10:05", inPacket(31, "pending", true)), notice(16, "10:04", { linkedSessionId: lead, readAt: at("10:05") }), notice(17, "10:03", inPacket(32, "handled")), notice(18, "10:02", inPacket(31, "withdrawn")), notice(19, "10:01", inPacket(31, "unknown"))];
   const read = see<Told>(app, spaceId, ref);
-  assert.deepEqual((await read.until(item => item.data?.told.length === 5)).data!.told, [{ sessionId: lead, at: at("10:09") }, { sessionId: lead, at: at("10:08") }, { sessionId: chief, at: at("10:06") }, { sessionId: lead, at: at("10:05") }, { sessionId: lead, at: at("10:04") }]);
+  assert.deepEqual((await read.until(item => item.data?.told.length === 6)).data!.told, [{ sessionId: lead, at: at("10:09") }, { sessionId: lead, at: at("10:08") }, { sessionId: chief, at: at("10:06") }, { sessionId: lead, at: at("10:05") }, { sessionId: lead, at: at("10:04") }, { sessionId: chief, at: at("10:03") }]);
+  // Nothing says that a notice came: it is asked for once the connection is back, and now and then while it is looked at.
+  items = []; from.drop(); await read.until(item => item.data?.told.length === 0 && item.freshness === "current"); read.leave();
+  const often = client(t, tempDir(t), testCipher, { tuning: { ...patient.tuning, untoldMs: 40 } }), again = see<Told>(often, await signedIn(often, from), ref); await again.until(item => item.data?.told.length === 0);
+  items = [notice(11, "10:09", { linkedSessionId: lead, nativeTurnId: "t-1" })]; await again.until(item => item.data?.told.length === 1);
 });
 
 test("the lead knows of it when they were told since it stopped, or wrote something on it since", () => {
@@ -34,7 +39,7 @@ test("the lead knows of it when they were told since it stopped, or wrote someth
   assert.deepEqual([leadKnows(since, told(lead, "10:01"), null, who), leadKnows(since, told(lead, "09:30"), null, who), leadKnows(since, told(chief, "10:01"), null, who), leadKnows(null, told(lead, "10:01"), null, who), leadKnows(since, null, null, who), leadKnows(since, { told: [] }, null, who)],
     [true, false, false, false, false, false], "about something before it, to somebody else, not known since when, not read, and nothing");
   // The Run ended, and the Session was closed for it: which of the two is written down first is no difference.
-  assert.equal(leadKnows("2026-01-01T10:00:00.400Z", told(lead, "10:00"), null, who), true);
+  assert.deepEqual(["10:00:00.400", "10:00:04.000", "10:00:50.000"].map(clock => leadKnows(`2026-01-01T${clock}Z`, told(lead, "10:00"), null, who)), [true, true, false], "stopped again within the minute, the lead was told of the stop before");
   const wrote = (actorId: string, clock: string, more: object = {}) => ({ actionTaken: "先让它看布局那条测试。", nextCheckAt: null, publication: null, actorId, updatedAt: at(clock), ...more });
-  assert.deepEqual([leadKnows(since, null, wrote("role-lead", "10:02"), who), leadKnows(since, null, wrote("role-lead", "09:58"), who), leadKnows(since, null, wrote("role-dev", "10:02"), who)], [true, false, false]);
+  assert.deepEqual([leadKnows(since, null, wrote("role-lead", "10:02"), who), leadKnows(since, null, wrote("role-lead", "09:58"), who), leadKnows(since, null, wrote("role-dev", "10:02"), who), leadKnows(since, null, wrote(lead, "10:02"), who), leadKnows(since, null, wrote("role-lead", "10:02", { reason: ownSessionNoted }), who)], [true, false, false, true, false], "what the service wrote in their name is not theirs");
 });

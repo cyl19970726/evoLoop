@@ -2,7 +2,7 @@ import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Princip
 import type { CapabilityView } from "@evoloop/contracts/capabilities";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
-import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
+import type { SessionMessageProcessing, SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { SessionExecutionProfile, SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
@@ -60,8 +60,8 @@ const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
   const profile = profileOf(view.executionProfile);
-  const causeTaskId = view.gate?.phase === "blocked" ? await taskOfCause(api, projectId, view.gate) : undefined;
-  return { gate: view.gate, hold: hold ?? null, ...causeTaskId !== undefined && { causeTaskId }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
+  const cause = view.gate?.phase === "blocked" ? await readCause(api, projectId, view.gate) : undefined;
+  return { gate: view.gate, hold: hold ?? null, ...cause && { causeTaskId: cause.taskId, ...cause.halted && { halted: true as const } }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
     ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {}, ...profile ? { profile } : {} };
 };
 /**
@@ -95,12 +95,19 @@ const readInterjectable: Source["read"] = async (api, projectId, id, before) => 
     await new Promise(done => setTimeout(done, wait));
   }
 };
-/** Whose Run it stopped in, or what the words were about. It only leads to what was written on that Task: undefined, not read, is no failure, and is asked for again. */
-async function taskOfCause(api: Api, projectId: string, { causeKind, causeId }: SessionRecoveryGate): Promise<string | null | undefined> {
-  if (!causeId || causeKind !== "run" && causeKind !== "message") return null;
+/**
+ * Whose Run it stopped in, or what the words were about; and whether somebody asked for it to be stopped, which the gate does not tell: a message that
+ * was stopped only `failed`, and a Run whose engine went is `interrupted`. Undefined, not read, is no failure, and is asked for again.
+ */
+async function readCause(api: Api, projectId: string, { causeKind, causeId }: SessionRecoveryGate): Promise<{ taskId: string | null; halted: boolean } | undefined> {
+  if (!causeId || causeKind !== "run" && causeKind !== "message") return { taskId: null, halted: false };
   try {
-    return causeKind === "run" ? (await api.read<Pick<RuntimeRunRecord, "taskId">>(projectPath(projectId, `/runtime/runs/${causeId}`))).taskId
-      : (await api.read<{ message: Pick<SessionMessageRecord, "context"> }>(projectPath(projectId, `/session-messages/${causeId}`))).message.context?.taskId ?? null;
+    if (causeKind === "run") {
+      const run = await api.read<Pick<RuntimeRunRecord, "taskId" | "interruptRequested" | "stopRequestedAt">>(projectPath(projectId, `/runtime/runs/${causeId}`));
+      return { taskId: run.taskId, halted: run.interruptRequested || !!run.stopRequestedAt };
+    }
+    const { message, processing } = await api.read<{ message: Pick<SessionMessageRecord, "context">; processing: Pick<SessionMessageProcessing, "interruptOperationId"> | null }>(projectPath(projectId, `/session-messages/${causeId}`));
+    return { taskId: message.context?.taskId ?? null, halted: !!processing?.interruptOperationId };
   } catch { return undefined; }
 }
 /** What a newer service says beside the reason: that it comes back by itself, and which pause of the model it is. An older one says neither. */

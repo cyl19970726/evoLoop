@@ -6,8 +6,8 @@ import { seenTo } from "./team-day";
 /** The service's notices about one Task that are in somebody's conversation: in which Session, and when what they tell of happened. Newest first. */
 export interface Told { told: Array<{ sessionId: string; at: string }> }
 
-/** That a Run ended, and that the Session was closed for it, are written down one after the other. */
-const atOnceMs = 60_000;
+/** That a Run ended, and that the Session was closed for it, are written down at once, by two clocks. */
+const atOnceMs = 5_000;
 /** `since`: when it stopped. What was told or written before is about something else; not known since when, nothing is known of it. */
 export function leadKnows(since: string | null, told: Told | null | undefined, followUp: ResourceTypes["taskFollowUp"]["followUp"] | undefined, lead: Pick<TeamMember, "roleId" | "sessionIds">): boolean {
   if (!since) return false;

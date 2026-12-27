@@ -255,7 +255,7 @@ export class Space {
         const team = this.held<TeamView>("team"), own = this.held<OwnSession[]>("ownSessions"), troubled = !!team?.members.some(member => member.troubles);
         if (troubled) this.patch({ name: "team" }, { ...team, members: withoutTroubles(team!.members) });
         if (own?.some(session => session.troubles)) this.patch({ name: "ownSessions" }, withoutTroubles(own));
-        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
+        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" || ref.name === "taskTold" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
         this.heardWrites(frame.writable);

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
 import { stopWords } from "../../../shared/waiting";
-import { axisOf, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
+import { axisOf, stretchesOf, tasksOf, turnsOfEach, withPast, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf } from "../../../shared/day";
 import { useLink, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -70,7 +70,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
   const [track, room, fits] = useTrack();
-  const lead = teamRead.data?.members.find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
+  const lead = withPast(teamRead.data?.members ?? [], day?.owners).find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
   const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;

@@ -22,7 +22,7 @@ export function useStops() {
     // Read now, and nothing holds it any more.
     if (known?.gate && known.gate.phase !== "blocked") return [];
     const hold = known?.hold ?? null;
-    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopCause(known?.gate), since: known?.gate?.blockedSince ?? null, taskId: known?.causeTaskId,
+    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopCause(known), since: known?.gate?.blockedSince ?? null, taskId: known?.causeTaskId,
       state: stateOfStop(known, mayRelease) }];
   });
   const own = new Set(stops.filter(stop => stop.state === "words").map(stop => stop.sessionId));

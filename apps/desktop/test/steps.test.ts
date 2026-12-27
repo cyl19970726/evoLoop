@@ -354,7 +354,7 @@ test("what nobody has is still to be given to somebody, begun or not; but not wh
   assert.deepEqual([step(flow, "写清"), step(flow, "做")], [[3, 3], [3, 0]]);
   assert.deepEqual(flow.long.map(item => [item.taskId, item.step]), [["c", "写清"]], "begun, it is to be taken up in the half hour; not begun, it never waits too long");
   assert.deepEqual([flow.steps[0]!.since, flow.steps[0]!.worst], [ago(40), true]);
-  assert.deepEqual(flow.fine.map(item => [item.taskId, waitWords(item, null, () => undefined, false)]), [["e", "正在做"], ["b", "还没派人"], ["f", "等派人"], ["d", "停住了"], ["a", "还没派人"]], "what nobody was ever asked for comes last");
+  assert.deepEqual(flow.fine.map(item => [item.taskId, waitWords(item, null, () => undefined, false)]), [["e", "正在做"], ["b", "还没派人"], ["f", "返工"], ["d", "停住了"], ["a", "还没派人"]], "what nobody was ever asked for comes last");
   assert.equal(flow.back, 1);
   // It is given to somebody outside, who is not named: they have it.
   assert.deepEqual([standsAt(row("ready", { assignment: { state: "accepted", targetKind: "external", targetId: "x", recipientActorId: null } }))].map(at => [at.step, at.waits, at.by]), [["做", "turn", null]]);
@@ -454,6 +454,10 @@ test("a line says what is waited for, in words", () => {
   // Whoever is to make it again may stand still meanwhile: that is said of them, not of the work. What was not sent back says it itself.
   const stands = (item: LeaderWorkTask) => words(item, {}, [{ id: "x", memberId: "dev", since: ago(20), cause: "连不上模型", taskId: "a" }]);
   assert.deepEqual([stands(row("rework", { sentBack: true, delivery: sentBack })), stands(row("running", { sentBack: true, delivery: sentBack })), words(row("running", { sentBack: true, delivery: sentBack })), stands(row("running"))], ["返工", "返工", "返工", "停住了：连不上模型"]);
+  // Until it is handed over anew it is so whatever became of it since: given out again, taken, lined up, taken back, run and not handed over. What it waits for besides that comes first, as on the goal map.
+  const since = { sentBack: true, delivery: sentBack }, taken = (state: string) => ({ ...since, assignment: { state, targetKind: "owned", targetId: "s-dev", recipientActorId: null } });
+  assert.deepEqual([row("awaiting_assignment", taken("assigned")), row("ready", taken("accepted")), row("ready", { ...taken("accepted"), sessionLine: { sessionId: "s-dev", position: 3, state: "queued" } }), row("unassigned", { ...since, assignment: null }), row("awaiting_delivery", since)].map(item => [words(item), stands(item)]), Array(5).fill(["返工", "返工"]));
+  assert.deepEqual([words(row("blocked", { ...since, pendingImpactCount: 1 })), words(row("rework", since), { carded: new Set(["a"]) })], ["等依据复核", "等你定"]);
   assert.deepEqual([row("blocked", { pendingImpactCount: 1 }), row("blocked", { queueHold: "budget_exhausted" }), row("blocked", { queueHold: "occupied" })].map(item => words(item)), ["等依据复核", "额度用完了", "停在队里"]);
   assert.equal(words(row("ready", { taskState: "todo", sessionLine: { sessionId: "s-dev", position: 3, state: "queued" } })), "排在第 3 个");
   // In a line before it is assigned: the service still has it as given to nobody, or as given out before it was written anew.

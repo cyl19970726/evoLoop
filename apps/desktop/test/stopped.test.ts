@@ -94,6 +94,18 @@ test("the Task a Session stopped in is the one of the Run that closed the gate, 
   }
 });
 
+test("that somebody stopped it is told of a Run and of a message alike, by what was asked and not by how it ended", async t => {
+  const sessionId = uuid(200), run = (more: object) => ["run", "interrupted", { taskId: uuid(7), interruptRequested: false, stopRequestedAt: null, ...more }] as const, message = (interruptOperationId: string | null) => ["message", "failed", { message: { context: null }, processing: { state: "failed", failureCategory: null, interruptOperationId } }] as const;
+  // The engine's process went, and the Turn is written down as interrupted all the same: nobody stopped that one.
+  for (const [[causeKind, causeState, record], halted] of [[run({}), undefined], [run({ interruptRequested: true }), true], [run({ stopRequestedAt: "2026-01-01T10:00:00.000Z" }), true], [message(null), undefined], [message(uuid(9)), true], [["message", "failed", { message: { context: null }, processing: null }], undefined]] as const) {
+    const from = await service(t), app = client(t, tempDir(t));
+    from.routes = (_method, path) => path === `/runtime/sessions/${sessionId}/recovery` ? { status: 200, body: { gate: { phase: "blocked", causeKind, causeId: uuid(1), causeState, failureCategory: null, version: 1 } } }
+      : path === (causeKind === "run" ? `/runtime/runs/${uuid(1)}` : `/session-messages/${uuid(1)}`) ? { status: 200, body: record } : null;
+    const spaceId = await signedIn(app, from), read = see<ResourceTypes["recovery"]>(app, spaceId, { name: "recovery", id: sessionId });
+    await read.until(item => item.data?.causeTaskId !== undefined); assert.equal(read.last!.data!.halted, halted, JSON.stringify(record));
+  }
+});
+
 test("the Task it stopped in could not be read: not read is not none, and it is asked for again by itself, also by a client opened later on what one before it kept", async t => {
   const from = await service(t), dir = tempDir(t), sessionId = uuid(200), ref = { name: "recovery", id: sessionId } as const, down = { status: 503, body: { code: "UNAVAILABLE", message: "正在重启。" } };
   const asked: number[] = []; let up = false;
