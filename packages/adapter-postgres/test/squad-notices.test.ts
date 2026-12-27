@@ -14,6 +14,8 @@ import { LeaderResultNoticePump, type LeaderResultNoticeConfig } from "../../../
 import { pgLeaderPacketPorts, type LeaderPacketPorts } from "../../../apps/coordinator/src/leader-results/packet-ports.ts";
 import { listLeaderNotices } from "../src/leader-result-notices.ts";
 import { raiseSquadNotice } from "../src/squad-notices.ts";
+import { boardWithSquads } from "../../../apps/coordinator/src/work-board/squads.ts";
+import { briefWorkBoard } from "../../../apps/coordinator/src/work-board/brief.ts";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -405,6 +407,52 @@ test("only what happened since the squad has a leader is the leader's; `immediat
     assert.equal(await got("boss", digest), undefined, "it stays for the daily summary");
   } finally { level = "all"; }
   await round();
+});
+
+test("the board says whom each thing waits for: which squad's leader, or the Leader", async () => {
+  const board = () => boardWithSquads(pool, uow, p);
+  await setTeam(squads);
+  // The board names the thirty a squad's leader has had longest: what earlier steps left there is dealt with first.
+  for (const row of (await sent("arch")).filter(item => item.state === "seen"))
+    await apply(who.arch, { type: "leader.notice.handle", noticeId: row.notice_id, packetId: row.packet_id, expectedVersion: row.version, disposition: "handled", reason: "看过了" });
+  const taskId = await newTask("dev"), ready: Record<string, string> = {};
+  for (const role of ["dev", "ops", "mixed", "arch"] as const) await apply(boss, { type: "task.create", taskId: ready[role] = randomUUID(), title: "等人派", content: "# 等人派", acceptance: "1. 有人做", consumer: "boss", owner: roles[role] });
+  const theirs = await notice("task_question", taskId, 55), ours = await notice("session_repeated_failure", taskId);
+  await round();
+  const now = await board(), [dev, product] = now.squads!;
+  assert.deepEqual([dev!.name, dev!.title, dev!.lead, product!.name, product!.lead], ["dev", "开发组", "arch", "product", "product"]);
+  const row = dev!.waiting.find(item => item.id === theirs)!;
+  assert.deepEqual([row.kind, row.taskId, row.squad, row.state], ["notice", taskId, "dev", "seen"]);
+  assert.ok(dev!.count >= dev!.waiting.length);
+  assert.ok(!now.awaitingLeader.some(item => item.id === theirs)); assert.ok(now.awaitingLeader.some(item => item.id === ours && item.squad === undefined));
+  // Handed out by: the squad's leader; the Leader for nobody's squad, for a Role two squads share, and for the leader's own.
+  assert.deepEqual(Object.values(ready).map(id => now.readyNotQueued.find(item => item.taskId === id)!.squad), ["dev", undefined, undefined, undefined]);
+  const brief = briefWorkBoard(now) as { squads: Array<{ name: string; waiting: number; since?: string }>; ready: Array<{ task: string; squad?: string }> };
+  assert.deepEqual([brief.squads[0]!.name, brief.squads[0]!.waiting, brief.squads[0]!.since], ["dev", dev!.count, dev!.waiting[0]!.since]);
+
+  // Only the Leader can put a stopped packet back, so it stays there, with the squad it was for.
+  const stopped = (await sent("arch")).at(-1)!.packet_id;
+  await pool.query("ALTER TABLE leader_notice_packet DISABLE TRIGGER USER");
+  const was = (await pool.query("SELECT state FROM leader_notice_packet WHERE packet_id=$1", [stopped])).rows[0].state;
+  await pool.query("UPDATE leader_notice_packet SET state='blocked' WHERE packet_id=$1", [stopped]);
+  assert.equal((await board()).awaitingLeader.find(item => item.id === stopped)?.squad, "dev");
+  await pool.query("UPDATE leader_notice_packet SET state=$2 WHERE packet_id=$1", [stopped, was]);
+  await pool.query("ALTER TABLE leader_notice_packet ENABLE TRIGGER USER");
+
+  // A leader who may not hand out: a ready Task waits for the Leader.
+  await setTeam([{ ...squads[0], decides: ["rework"] }, squads[1]]);
+  assert.equal((await board()).readyNotQueued.find(item => item.taskId === ready.dev)!.squad, undefined);
+
+  // Another leader now, or no squad: what the earlier one was sent waits for the Leader, who alone may settle it.
+  for (const [now, led] of [[[{ ...squads[0], lead: "ops", members: ["dev"] }, squads[1]], ["dev", "product"]], [[squads[1]], ["product"]]] as const) {
+    await setTeam([...now]);
+    const after = await board();
+    assert.deepEqual(after.squads!.map(s => s.name), led);
+    assert.ok(!after.squads!.some(s => s.waiting.some(item => item.id === theirs)));
+    assert.equal(after.awaitingLeader.find(item => item.id === theirs)?.squad, "dev");
+  }
+  assert.equal((await board()).readyNotQueued.find(item => item.taskId === ready.dev)!.squad, undefined);
+  for (const id of Object.values(ready)) await apply(boss, { type: "task.cancel", taskId: id, expectedVersion: 1, reason: "测完了" });
 });
 
 test("told, and dealt with before the coordinator could be given it: taken back; what the leader passed on is told all the same", async () => {

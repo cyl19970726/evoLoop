@@ -7,7 +7,7 @@ import test, { type TestContext } from "node:test";
 import pg from "pg";
 import { runner } from "node-pg-migrate";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import { explainSessionStall, refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { explainSessionStall, refreshSessionStalls, sessionAttentionGiven, sessionIsShut } from "@evoloop/adapter-postgres/session-attention";
 import { WorkflowService } from "@evoloop/core";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import { buildServer } from "../../apps/coordinator/src/server.js";
@@ -347,17 +347,29 @@ test("a post claimed before recovery cannot write after resolution", async t => 
 });
 
 /** The production wiring: recipients found from configuration and identities, checked again at the write. `recipient` is the Leader's Session. */
-async function withoutRequirementsSession(t: TestContext) {
-  const f = await fixture(t);
+async function withoutRequirementsSession(t: TestContext, squad?: { up?: Record<string, string>; lead?: "lead" | "source"; packets?: false; enabled?: false }) {
+  const f = await fixture(t), lead = randomUUID();
+  if (squad) {
+    const members = [["boss", f.recipient, "leader"], ["arch", lead, "lead"], ["dev", f.source, "worker"]].map(([name, sessionId, actorId]) => ({ name, roleId: f.roleId, actorId, sessionId }));
+    await f.pool.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,
+      native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+      VALUES($1,$2,$3,'/tmp/stall-fixture','project','danger-full-access','never','ready',1,$4,$4,$5,'fixture',now(),now())`, [f.projectId, lead, f.roleId, "thread-" + lead, randomUUID()]);
+    await f.pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,1,$2,'leader','seed',now())", [f.projectId, { members, routes: [], channels: [],
+      notices: { to: "boss", sender: "notifier", level: "all" }, squads: [squad.lead === "source" ? { name: "dev", title: "开发组", lead: "dev", members: ["arch"] } : { name: "dev", title: "开发组", lead: "arch", members: ["dev"], ...(squad.up && { up: squad.up }) }] }]);
+  }
   type Config = Parameters<typeof requirementsAttentionRecipient>[1];
-  const config = { runtime: { enabled: true, materialCli: [] }, leaderResultNotices: { enabled: true, targets: [
+  const config = { runtime: { enabled: true, materialCli: [] }, leaderResultNotices: { enabled: squad?.enabled ?? true, packets: squad?.packets ?? true, targets: [
     { projectId: f.projectId, sessionId: f.recipient, receiverRoleId: f.roleId, receiverActorId: "leader", senderActorId: "notifier" }] } } as unknown as Config;
   const identities: AuthConfig = [
     { token: randomUUID(), actorId: "leader", projectIds: [f.projectId], permissions: ["session", "management"], decisions: true, senderClass: "leader" },
     // The requirements identity works from outside the instance: it has no Session that a message could reach.
     { token: randomUUID(), actorId: "requirements", projectIds: [f.projectId], permissions: ["session"], senderClass: "requirements" },
+    { token: randomUUID(), actorId: "lead", projectIds: [f.projectId], permissions: ["session", "task"] },
+    { token: randomUUID(), actorId: "worker", projectIds: [f.projectId], permissions: ["session", "task"] },
   ];
-  let at = "";
+  let at = "", later = 0;
+  const engine = { connected: true };
+  const refused = new Set<string>();
   const pump = new SessionAttentionPump({ store: pgSessionAttentionStore(f.pool), canWrite: () => true,
     requirementsSessions: projectId => f.uow.read(projectId, async reader => {
       const found = [];
@@ -366,12 +378,17 @@ async function withoutRequirementsSession(t: TestContext) {
     }),
     standIn: async item => {
       const explained = await explainSessionStall(f.pool, item.projectId, item.attentionId, new Date(at), 10);
-      return f.uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained));
+      return f.uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained, {
+        shut: sessionId => sessionIsShut(f.pool, item.projectId, sessionId, engine.connected),
+        given: sessionId => sessionAttentionGiven(f.pool, item.projectId, item.attentionId, sessionId) }, Date.now() + later * 60_000));
     },
-    post: (projectId, to, content, messageId, operationId) => postAttentionMessage(f.workflow, f.sender, projectId, to.sessionId, content, messageId, operationId,
+    post: async (projectId, to, content, messageId, operationId) => refused.has(to.sessionId) ? { ok: false, reason: "no room", definitelyRejected: true } : postAttentionMessage(f.workflow, f.sender, projectId, to.sessionId, content, messageId, operationId,
       reader => requireAttentionRecipient(reader, config, identities, projectId, to)),
     onError: error => { throw error; } });
-  const round = async (time: string) => { at = time; await f.scan(time); await pump.tick(); };
+  const round = async (time: string, minutesLater = 0) => { at = time; later = minutesLater; await f.scan(time); await pump.tick(); };
+  const told = async (sessionId: string) => (await f.pool.query("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2 AND sender_actor_id='notifier' ORDER BY created_at", [f.projectId, sessionId])).rows.map(row => String(row.content));
+  /** The leader's turn has come: the messages in its queue were read. */
+  const reads = () => f.pool.query("UPDATE session_message SET state='processing',version=version+1,updated_at=now() WHERE project_id=$1 AND session_id=$2 AND state='queued'", [f.projectId, lead]);
   const skipped = async () => (await f.pool.query("SELECT reason FROM session_attention_skip WHERE project_id=$1", [f.projectId])).rows.map(row => String(row.reason).split(":")[0]);
   const work = async (sessionId: string) => {
     const message = randomUUID();
@@ -383,7 +400,7 @@ async function withoutRequirementsSession(t: TestContext) {
     return message;
   };
   const release = (time: string) => f.pool.query("UPDATE runtime_provider_hold SET state='released',released_at=$2,released_by='lead',release_reason='paid',version=2 WHERE project_id=$1", [f.projectId, time]);
-  return { ...f, round, skipped, work, release };
+  return { ...f, lead, engine, identities, refused, reads, round, told, skipped, work, release };
 }
 
 test("without a managed requirements Session, a stall reaches the Leader's Session, once", async t => {
@@ -398,6 +415,103 @@ test("without a managed requirements Session, a stall reaches the Leader's Sessi
   assert.deepEqual(await f.skipped(), []);
   await f.round("2026-12-13T04:12:01Z"); await f.round("2026-12-13T05:12:01Z");
   assert.equal((await f.received()).length, 1, "the same stall is told once");
+});
+
+test("in a squad the leader hears of a stall first; the coordinator is told once the leader has had it for as long as the file says", async t => {
+  const f = await withoutRequirementsSession(t, { up: { stuck: "30m" } });
+  const message = await f.queue("2026-12-13T03:52:00Z");
+  await f.round("2026-12-13T04:02:01Z"); await f.round("2026-12-13T04:12:01Z", 29);
+  const [first, ...more] = await f.told(f.lead);
+  assert.equal(more.length, 0); assert.match(first!, /^【会话卡住】/); assert.ok(first!.includes(message));
+  assert.deepEqual(await f.told(f.recipient), []); await f.reads();
+  await f.round("2026-12-13T04:42:01Z", 31); await f.round("2026-12-13T05:42:01Z", 90);
+  assert.equal((await f.told(f.lead)).length, 1);
+  const [second, ...again] = await f.told(f.recipient);
+  assert.equal(again.length, 0); assert.match(second!, /^「开发组」的组长先收到了这一条，到现在还没好。【会话卡住】/);
+});
+
+test("a leader who is busy holds nobody up: the coordinator is told in time, and that the leader has not seen it yet", async t => {
+  const f = await withoutRequirementsSession(t, {});
+  await f.queue("2026-12-13T03:52:00Z"); await f.round("2026-12-13T04:02:01Z"); await f.round("2026-12-13T05:02:01Z", 61);
+  assert.equal((await f.told(f.lead)).length, 1);
+  assert.match((await f.told(f.recipient))[0]!, /^这一条发给了「开发组」的组长，组长还没看到。【会话卡住】/);
+});
+
+test("a gate that closes after the leader was told makes it the coordinator's at once; so does the leader's own gate", async t => {
+  const f = await withoutRequirementsSession(t, {});
+  await f.queue(new Date(Date.now() - 11 * 60_000).toISOString()); await f.round(minutesOn(0));
+  assert.equal((await f.told(f.lead)).length, 1); assert.deepEqual(await f.told(f.recipient), []);
+  await quotaFailure(f); await f.round(minutesOn(1), 1); await f.round(minutesOn(2), 2);
+  const [notice, ...more] = await f.told(f.recipient);
+  assert.equal(more.length, 0); assert.match(notice!, /^恢复门关着、处理结果不明或原生连接断了，「开发组」的组长动不了。【会话卡住】/);
+
+  const own = await withoutRequirementsSession(t, {});
+  await own.queue("2026-12-13T03:52:00Z"); await quotaFailure(own, own.lead); await own.round("2026-12-13T04:02:01Z");
+  assert.match((await own.told(own.recipient))[0]!, /^「开发组」的组长现在收不到。【会话卡住】/); assert.deepEqual(await own.told(own.lead), []);
+});
+
+test("while Codex is not connected it is the coordinator's; what a quiet Session was last seen on before a restart says nothing", async t => {
+  const f = await withoutRequirementsSession(t, {});
+  await f.queue("2026-12-13T03:52:00Z"); await f.round("2026-12-13T04:02:01Z");
+  for (const session of [f.source, f.lead]) await f.pool.query(`INSERT INTO session_native_observation(project_id,session_id,thread_id,connection_id,version,observed_at,last_event_at,freshness,stale_reason,projection)
+    VALUES($1,$2,$3,$4,1,now(),now(),'stale','disconnected','{}')`, [f.projectId, session, "thread-" + session, randomUUID()]);
+  await f.round("2026-12-13T04:03:01Z", 1); assert.deepEqual([(await f.told(f.lead)).length, await f.told(f.recipient)], [1, []]);
+  f.engine.connected = false; await f.round("2026-12-13T04:03:06Z", 1);
+  assert.match((await f.told(f.recipient))[0]!, /「开发组」的组长动不了。【会话卡住】/);
+});
+
+test("without notice packets a leader gets nothing, this neither", async t => {
+  const f = await withoutRequirementsSession(t, { packets: false });
+  await f.queue("2026-12-13T03:52:00Z"); await f.round("2026-12-13T04:02:01Z");
+  assert.match((await f.told(f.recipient))[0]!, /^【会话卡住】/); assert.deepEqual(await f.told(f.lead), []);
+
+  const off = await withoutRequirementsSession(t, { enabled: false });
+  await off.queue("2026-12-13T03:52:00Z"); await off.round("2026-12-13T04:02:01Z");
+  assert.deepEqual([await off.told(off.lead), await off.skipped()], [[], ["NO_REQUIREMENTS_SESSION"]]);
+});
+
+test("a message that is there is not one that did not get through, whatever its receipt says", async t => {
+  const f = await withoutRequirementsSession(t, {});
+  await f.queue("2026-12-13T03:52:00Z"); await f.round("2026-12-13T04:02:01Z");
+  for (const state of ["pending", "blocked"]) {
+    await f.pool.query("UPDATE session_attention_delivery SET state=$3 WHERE project_id=$1 AND recipient_session_id=$2", [f.projectId, f.lead, state]);
+    await f.round("2026-12-13T04:02:06Z");
+  }
+  assert.equal((await f.told(f.lead)).length, 1); assert.deepEqual(await f.told(f.recipient), []);
+});
+
+test("a stall told late is new to the leader all the same: the coordinator waits from when the leader got it", async t => {
+  const f = await withoutRequirementsSession(t, {});
+  await f.work(f.source); await f.queue("2026-12-13T03:52:00Z");
+  await f.round("2026-12-13T04:02:01Z"); assert.deepEqual(await f.skipped(), ["SESSION_WORKING"]);
+  await f.round("2026-12-13T05:52:01Z"); await f.round("2026-12-13T06:52:01Z", 59);
+  assert.equal((await f.told(f.lead)).length, 1); assert.deepEqual(await f.told(f.recipient), []);
+});
+
+test("what does not get through to the leader is told to the coordinator in the next round, and the leader gets it later", async t => {
+  const f = await withoutRequirementsSession(t, {});
+  await f.queue("2026-12-13T03:52:00Z"); f.refused.add(f.lead);
+  await f.round("2026-12-13T04:02:01Z"); await f.round("2026-12-13T04:02:06Z");
+  assert.deepEqual(await f.told(f.lead), []);
+  assert.match((await f.told(f.recipient))[0]!, /^这一条没能送到「开发组」的组长。【会话卡住】/);
+  f.refused.clear(); await f.round("2026-12-13T04:02:11Z"); await f.round("2026-12-13T05:42:11Z", 90);
+  assert.equal((await f.told(f.lead)).length, 1); assert.equal((await f.told(f.recipient)).length, 1);
+});
+
+test("the coordinator alone hears of the leader's own stall, of a leader out of reach, and of what no leader can clear", async t => {
+  const own = await withoutRequirementsSession(t, { lead: "source" });
+  await own.queue("2026-12-13T03:52:00Z"); await own.round("2026-12-13T04:02:01Z");
+  assert.equal((await own.told(own.recipient)).length, 1); assert.deepEqual(await own.told(own.source), []);
+
+  const gone = await withoutRequirementsSession(t, {});
+  gone.identities.splice(gone.identities.findIndex(i => i.actorId === "lead"), 1);
+  await gone.queue("2026-12-13T03:52:00Z"); await gone.round("2026-12-13T04:02:01Z");
+  assert.match((await gone.told(gone.recipient))[0]!, /^「开发组」的组长现在收不到。/); assert.deepEqual(await gone.told(gone.lead), []);
+
+  const gate = await withoutRequirementsSession(t, {});
+  await quotaFailure(gate); await gate.round(minutesOn(11));
+  const [notice] = await gate.told(gate.recipient);
+  assert.match(notice!, /^【会话卡住】.*恢复闸门被挡住/); assert.deepEqual(await gate.told(gate.lead), []);
 });
 
 test("the Leader is not told of a stall that the provider's pause explains, and is told when it outlasts the pause", async t => {
@@ -486,16 +600,16 @@ test("a stuck Leader is not written to; its stall stays on the owner's page with
 });
 
 /** The source Session's gate closed by an ordinary message whose Turn failed on a spent quota (the database trigger closes it, as in service). */
-async function quotaFailure(f: Awaited<ReturnType<typeof withoutRequirementsSession>>) {
+async function quotaFailure(f: Awaited<ReturnType<typeof withoutRequirementsSession>>, session = f.source) {
   const message = randomUUID(), processing = randomUUID();
   await f.pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
-    VALUES($1,$2,$3,'owned',$4,'fixture','evening summary','processing',1,now(),now())`, [f.projectId, message, randomUUID(), f.source]);
+    VALUES($1,$2,$3,'owned',$4,'fixture','evening summary','processing',1,now(),now())`, [f.projectId, message, randomUUID(), session]);
   await f.pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,receiver_actor_id,operation_id,read_only_policy_fingerprint,state,native_turn_id,version,started_at,updated_at)
-    VALUES($1,$2,$3,$4,'fixture',$5,repeat('a',64),'running',$6,1,now(),now())`, [f.projectId, processing, message, f.source, randomUUID(), `turn-${message}`]);
+    VALUES($1,$2,$3,$4,'fixture',$5,repeat('a',64),'running',$6,1,now(),now())`, [f.projectId, processing, message, session, randomUUID(), `turn-${message}`]);
   await f.pool.query(`UPDATE session_message_processing SET state='failed',failure='Model provider quota or balance exhausted',failure_category='quota_exhausted',version=version+1,updated_at=now()
     WHERE project_id=$1 AND processing_id=$2`, [f.projectId, processing]);
   await f.pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=now() WHERE project_id=$1 AND message_id=$2", [f.projectId, message]);
-  assert.equal((await f.pool.query("SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [f.projectId, f.source])).rows[0].phase, "blocked");
+  assert.equal((await f.pool.query("SELECT phase FROM session_recovery_gate WHERE project_id=$1 AND session_id=$2", [f.projectId, session])).rows[0].phase, "blocked");
   return message;
 }
 const minutesOn = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();

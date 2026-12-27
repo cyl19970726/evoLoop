@@ -54,7 +54,8 @@ export interface WorkBoardSession {
   usable?: boolean;
   unusable?: Array<{ code: string; reason: string }>;
 }
-export interface WorkBoardWaitingTask { taskId: string; title: string | null; state: string; since: string }
+/** `squad`: its leader hands this one out, not the Leader (组). Absent: the Leader does. */
+export interface WorkBoardWaitingTask { taskId: string; title: string | null; state: string; since: string; squad?: string }
 /**
  * A recovery gate that has been blocked (phase blocked: waiting for someone to resume it; retrying, reworking, message_pending and awaiting_acceptance are normal waits and are not flagged) for GATE_ATTENTION_MINUTES with messages queued behind it (defect d6dd0a1e: a gate stayed closed for 20 hours
  * with nothing to say so). The item is computed on every read from the gate and the queue, so it is there exactly while the gate is closed and
@@ -65,8 +66,12 @@ export const GATE_ATTENTION_MINUTES = 30;
 export interface WorkBoardLeaderItem {
   kind: "notice" | "decision" | "blocked_packet" | "recovery_gate" | "personal_handoff"; id: string; taskId: string | null; title: string | null; state: string; since: string;
   executionLoss?: boolean;
+  /** Of a notice or a packet that went to a squad's leader: that squad. Among what waits for the Leader: a stopped packet, and what was sent to a leader who is it no longer; the leader of now can settle neither. */
+  squad?: string;
   waitingOn?: { kind: "actor" | "reviewer"; id: string | null } | null;
 }
+/** A squad that has a leader (`lead`: that member's name). */
+export interface WorkBoardSquad { name: string; title: string | null; lead: string; waiting: WorkBoardLeaderItem[]; /** How many wait; the list is capped. */ count: number }
 export interface WorkBoardNode { id: string; kind: "session" | "leader" | "packets"; label: string }
 export interface WorkBoardInFlight { kind: "queue_entry" | "run" | "message" | "packet" | "acceptance"; id: string; title: string | null; state: string; sessionId: string | null }
 export interface WorkBoardSnapshot {
@@ -78,6 +83,8 @@ export interface WorkBoardSnapshot {
   readyNotQueued: WorkBoardWaitingTask[];
   /** What waits for the Leader's decision. */
   awaitingLeader: WorkBoardLeaderItem[];
+  /** The squads that have a leader, and what waits for that leader's decision, oldest first, at most 30 each. Absent without such a squad. */
+  squads?: WorkBoardSquad[];
   /** For the page: the nodes, what is in flight and how many there are per step. */
   graph: { nodes: WorkBoardNode[]; inFlight: WorkBoardInFlight[]; counts: Record<string, number> };
 }
