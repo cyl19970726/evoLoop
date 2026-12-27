@@ -249,12 +249,14 @@ const drain = new DrainControl(pool);
 // from the private file (./team-composition.ts). The snapshot refreshes every 5 seconds; each change of source is logged.
 let teamSnapshot: TeamComposition[] = [];
 let unreadableTeams: UnreadableTeam[] = [];
+/** The projects with a team or a Role whose settings this version cannot read. */
+let unreadableSettings: string[] = [];
 let roleSnapshot: RoleComposition[] = [];
 let teamSourcesLogged = "";
 const refreshTeams = async () => {
   const unreadable: UnreadableTeam[] = [], unreadableRoles: UnreadableRole[] = [];
   try { [teamSnapshot, roleSnapshot] = await Promise.all([readTeamCompositions(pool, unreadable), readRoleCompositions(pool, unreadableRoles)]); } catch { return; }
-  unreadableTeams = unreadable;
+  unreadableTeams = unreadable; unreadableSettings = [...unreadable, ...unreadableRoles].map(part => part.projectId);
   const report = compositionReport(teamSnapshot);
   const roleSources = roleSourceLines(roleSnapshot, unreadableRoles);
   const line = JSON.stringify([report, roleSources, unreadable]);
@@ -1143,7 +1145,7 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
 };
 const serviceStartedAt = new Date();
 const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince, runsNotStarted: runner?.runsNotStarted() ?? [] }),
-  able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available,
+  able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available, unreadable: () => unreadableSettings,
   onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
 const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,
   notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },

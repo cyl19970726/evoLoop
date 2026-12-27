@@ -210,11 +210,19 @@ test("the instance winds down on purpose: nothing counts, until a while after it
 test("the loop of the alerts looks, also where no alert is configured or its settings cannot be read, and a database that is away is said as not known", async t => {
   const h = await harness(t); await h.worked(await h.session()); await h.hold("codex");
   let now = Date.now(), broken = false; const errors: unknown[] = [];
-  const work = new WorkWatch({ read: async at => { if (broken) throw new Error("no database"); return readWorkingSessions(h.pool, { now: at, startedAt: new Date(0), engineGoneSince: null, runsNotStarted: [] }); }, able: () => true, engine: () => true, now: () => new Date(now), onError: error => { errors.push(error); } });
+  const work = new WorkWatch({ unreadable: () => [], read: async at => { if (broken) throw new Error("no database"); return readWorkingSessions(h.pool, { now: at, startedAt: new Date(0), engineGoneSince: null, runsNotStarted: [] }); }, able: () => true, engine: () => true, now: () => new Date(now), onError: error => { errors.push(error); } });
   const loop = (settings: () => Promise<null>) => new OpsAlertPump({ pool: h.pool, work, projects: async () => [], canWrite: () => true, settings, onError: () => {} }).tick();
   await loop(async () => null); assert.deepEqual([work.health().state, work.health().why], ["no", ["provider_held"]]);
   now += MINUTE; await loop(async () => { throw new Error("the configuration is wrong"); }); assert.equal(work.health().checkedAt, new Date(now).toISOString());
   now += MINUTE; broken = true; await loop(async () => null); assert.deepEqual([work.health().state, errors.length], ["unknown", 1]);
   // Nothing in it says which Session, which model or which project.
   const said = JSON.stringify(work.health()); for (const name of ["codex", h.projectId, h.role]) assert.equal(said.includes(name), false);
+});
+
+test("settings that cannot be read count in the project of a Session that is in use, and in no other", async t => {
+  const h = await harness(t), unread = new Map([[h.projectId, "2026-01-01T00:00:00.000Z"]]), other = new Map([[randomUUID(), "2026-01-01T00:00:00.000Z"]]);
+  const brief = async (of: Map<string, string>) => { const now = new Date(), { state, why } = judgeWork(await readWorkingSessions(h.pool, { now, startedAt: new Date(0), engineGoneSince: null, runsNotStarted: [] }), now, of); return `${state} ${why}`; };
+  const s = await h.session(); assert.equal(await brief(unread), "yes ", "nobody has worked in it yet");
+  await h.worked(s); assert.deepEqual([await brief(unread), await brief(other)], ["partly settings_unreadable", "yes "]);
+  await h.hold("codex"); assert.equal(await brief(unread), "no provider_held,settings_unreadable");
 });

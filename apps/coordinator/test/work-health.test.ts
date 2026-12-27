@@ -7,7 +7,7 @@ import { judgeWork, WorkWatch } from "../src/work-health.ts";
 
 const start = Date.UTC(2026, 0, 1), MINUTE = 60_000;
 const at = (minute: number) => new Date(start + minute * MINUTE).toISOString();
-const session = (more: Partial<WorkingSession> = {}): WorkingSession => ({ onPurpose: false, heldAt: null, gateClosedAt: null, queuedAt: null, lastFinishedAt: null, ...more });
+const session = (more: Partial<WorkingSession> = {}): WorkingSession => ({ projectId: "p", onPurpose: false, heldAt: null, gateClosedAt: null, queuedAt: null, lastFinishedAt: null, ...more });
 
 test("one that is stopped is a part, all of them are everything, and one that is stopped on purpose is neither", () => {
   const says = (...sessions: WorkingSession[]) => { const { state, why, since } = judgeWork(sessions, new Date(at(60))); return [state, why.join(), since]; };
@@ -33,9 +33,21 @@ test("the last Turn that was done is that of all of them, also of one that is st
   assert.equal(judgeWork([session({ lastFinishedAt: at(3) }), session({ onPurpose: true, lastFinishedAt: at(5) }), session()], new Date(at(60))).lastFinishedAt, at(5));
 });
 
+test("settings that cannot be read make a yes a part, of a project somebody works in, and nothing lighter of a worse one", () => {
+  const says = (unread: [string, string][], ...sessions: WorkingSession[]) => { const { state, why, since } = judgeWork(sessions, new Date(at(60)), new Map(unread)); return [state, why.join(), since]; };
+  const well = session(), held = session({ heldAt: at(10) });
+  assert.deepEqual(says([["p", at(5)]], well), ["partly", "settings_unreadable", at(5)], "it works, and not as it is set up");
+  assert.deepEqual(says([["p", at(5)]], held), ["no", "provider_held,settings_unreadable", at(5)]);
+  assert.deepEqual(says([["p", at(20)]], well, held), ["partly", "provider_held,settings_unreadable", at(10)]);
+  assert.deepEqual(says([["q", at(5)]], well), ["yes", "", null], "nobody works in that one");
+  assert.deepEqual(says([["q", at(7)], ["p", at(9)], ["r", at(3)]], well, session({ projectId: "q" })), ["partly", "settings_unreadable", at(7)]);
+  assert.deepEqual(says([["p", at(5)]]), ["yes", "", null]);
+  assert.deepEqual(says([["p", at(5)]], session({ onPurpose: true })), ["yes", "", null], "all of it is stopped on purpose");
+});
+
 const watch = (read: (now: Date, engineGoneSince: Date | null) => Promise<WorkingSession[]>) => {
-  const time = { at: start }, able = { now: true }, engine = { there: true }, errors: unknown[] = [];
-  return { time, able, engine, errors, work: new WorkWatch({ read, able: () => able.now, engine: () => engine.there, now: () => new Date(time.at), onError: error => { errors.push(error); } }) };
+  const time = { at: start }, able = { now: true }, engine = { there: true }, errors: unknown[] = [], settings = { unread: [] as string[] };
+  return { time, able, engine, errors, settings, work: new WorkWatch({ read, unreadable: () => settings.unread, able: () => able.now, engine: () => engine.there, now: () => new Date(time.at), onError: error => { errors.push(error); } }) };
 };
 
 test("not looked yet, looked too long ago, and a service that may not write or has no engine: not known, and never said to be well", async () => {
@@ -82,4 +94,16 @@ test("every sentence with which an engine does not take a message is known as on
     assert.ok(said.length >= least, `${engine}: ${said.length} found`);
     for (const words of said) assert.ok(ENGINE_SAYS.some(start => words.startsWith(start)), `${engine}: ${words}`);
   }
+});
+
+test("settings that cannot be read: since this service first saw it, however often it looks; gone once they can be, and new when it comes again", async () => {
+  const { time, work, settings } = watch(async () => [session()]);
+  const brief = () => { const { state, why, since } = work.health(); return [state, why.join(), since]; };
+  await work.look(); assert.deepEqual(brief(), ["yes", "", null]);
+  settings.unread = ["p", "p", "q"]; time.at = start + 15_000; await work.look(); assert.deepEqual(brief(), ["yes", "", null], "once a minute is enough");
+  time.at = start + 2 * MINUTE; await work.look(); assert.deepEqual(brief(), ["partly", "settings_unreadable", at(0.25)], "it was seen in between");
+  time.at = start + 4 * MINUTE; await work.look(); assert.deepEqual(brief(), ["partly", "settings_unreadable", at(0.25)]);
+  assert.doesNotMatch(JSON.stringify(work.health()), /"[pq]"/, "nor which project");
+  settings.unread = ["q"]; time.at = start + 5 * MINUTE; await work.look(); assert.deepEqual(brief(), ["yes", "", null]);
+  settings.unread = ["p"]; time.at = start + 7 * MINUTE; await work.look(); assert.deepEqual(brief(), ["partly", "settings_unreadable", at(7)]);
 });
