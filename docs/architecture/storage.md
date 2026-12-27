@@ -112,7 +112,7 @@ Task 的外部引用按“槽”固定：`task_external_ref_decision` 每次决�
 | `task_proposal` | 002、040、062、095、117、121、161、185、216 | 每个 TaskRevision 的提议：阶段、消费者、是否要求实际使用、证据、停止条件；`acceptance_mode`；`acceptance_target`（含由声明的业务身份直接验收的 `named_agent`）；`acceptance_precondition` 写明验收前要满足什么；`completion_boundary` 是 `delivered` 或 `merged`，空表示这一列出现前的 Task、按 `delivered` 关闭，新 Task 必须声明，由 coordinator 的 `requireCompletionBoundary` 强制、不在数据库里强制；`acceptance_purpose` 是 `opinion` 或 `acceptance`，只在 `human_required` 时可填，旧行未知；`flow_name`、`flow_version`（161）同空或同有，指向登记时固定的流转修订；`flow_adopted_from`（185，jsonb）是写了消费者的 Task 被流转接管时原来写的 `consumer` 和 `acceptanceTarget`，只和 `flow_name` 一起出现；`flow_released_from`（185，jsonb）只在解除固定的那一版上，记离开的 `flowName` 和 `flowVersion`，和 `flow_name` 互斥；`parts`（216，jsonb）是这件任务要交的几样，空表示只交一样，数据库只要求它是数组 |
 | `task_judgement` | 002 | 对 TaskRevision 的判断：`approve`、`needsEvidence`、`defer`、`reject`，带理由、证据和复看条件 |
 | `project_goal` / `goal_revision` | 002 | 项目目标及修订：结果、消费者、授权、范围、负责人 |
-| `goal_measure` / `goal_reading` | 219 | 一个目标看哪个数、要到多少，和每次读到的。只加不改：登记以最新一条为准，读数写错了再写一条，`corrects` 指向写错的那条 |
+| `goal_measure` / `goal_reading` | 227 | 一个目标看哪个数、要到多少，和每次读到的。只加不改：登记以最新一条为准，读数写错了再写一条，`corrects` 指向写错的那条 |
 | `project_stage` / `stage_revision` / `stage_review` | 002、010 | 阶段（`proposed`、`active`、`reviewed`）、修订与阶段复核；更正复核时新复核用 `supersedes_review_id` 指向旧复核，旧复核保留 |
 | `stage_phase_key` | 101 | 阶段与路线阶段号（M0、M0.5、M1…）的链接，每个阶段至多一行。现在没有页面读它，新的关联记在 `stage_milestone.ladder_keys` |
 | `stage_milestone` / `_history` | 118 | 阶段作为里程碑的四个字段：简称、截止日、怎样核对、为哪些验证层级提供证据 |
