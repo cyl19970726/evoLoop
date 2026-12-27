@@ -4,7 +4,7 @@
  */
 import type { TaskDetail } from "@evoloop/contracts";
 import { parseArtifactReference, type ArtifactReference } from "@evoloop/contracts/artifact-reference";
-import { pullRequestNumberOf, type PullRequestsView } from "@evoloop/contracts/pull-requests";
+import { pullRequestNumberOf, type PullRequestStatus, type PullRequestsView } from "@evoloop/contracts/pull-requests";
 import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
 import { repository } from "./side";
 
@@ -22,7 +22,7 @@ type PullState = "open" | "merged" | "closed";
  * What was read of a pull request, or null. The service reads by number in this Project's repository, and the hand-in may name another's. Of a
  * read that failed only what cannot change since is still said of how it stands: merged.
  */
-export function readOf(pulls: PullRequestsView["items"], pull: { number: number; url: string | null }): { title: string | null; state: PullState | null } | null {
+export function readOf(pulls: readonly PullRequestStatus[], pull: { number: number; url: string | null }): { title: string | null; state: PullState | null } | null {
   const found = pulls.find(item => item.number === pull.number), snapshot = found?.snapshot;
   if (!snapshot || (pull.url && repository(pull.url) !== repository(snapshot.url))) return null;
   return { title: snapshot.title?.trim() || null, state: found.stale && snapshot.state !== "merged" ? null : snapshot.state ?? null };
