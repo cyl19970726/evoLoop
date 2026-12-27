@@ -153,6 +153,9 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await push(page, "link", { state: "offline" });
     await push(page, "link", { state: "online", chat: true });
     await clip.waitFor({ timeout: 5_000 });
+    // Whoever answers now may take it: it is no longer crossed for that, and the words can be sent.
+    await tray(page).getByRole("status").filter({ hasText: "这个服务收不了图" }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await send(page).isDisabled(), false);
   });
 
   await t.test("what was turned back hangs on the box even when another upload wrote over the note of it", async t => {
