@@ -158,7 +158,8 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
       {isCut(line.at, line.text) && <Rest length={line.text.length} show={() => show(line.at)} />}
     </div>
   ), [chosen, path, whole]); // eslint-disable-line react-hooks/exhaustive-deps
-  const say = box && pick ? <div className="sticky left-0 pl-28"><SayBox props={props} focus={pick.focus} /></div> : null;
+  // Set in under the words where the column has room for that and the box both.
+  const say = box && pick ? <div className="sticky left-0 @min-[404px]:pl-28"><SayBox props={props} focus={pick.focus} style={{ width: "min(292px, 100cqw)" }} /></div> : null;
 
   // Of a raster picture the changes page can only say it is a binary file: no way there from here.
   const changes = patch && !isRaster(path) && data?.kind !== "image" && <Button variant="secondary" size="compact" onClick={() => showChanges(path)}><FileDiff aria-hidden="true" />看改动</Button>;
@@ -184,7 +185,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
       {refusal ? <div role="status" className="flex flex-col items-start gap-3 px-4 py-3 text-small"><p>{refusal.words}</p>{refusal.again && <Button variant="secondary" size="compact" onClick={fresh.again}>再试</Button>}</div>
         : note ? <p className="px-4 py-3 text-small text-text-secondary">{note}</p>
         : paged && laid !== null ? <Suspense fallback={reading}><DocView sessionId={props.sessionId} path={path} text={laid} choose={choose} /></Suspense>
-        : <div className="flex min-h-0 flex-1 flex-col pt-2" {...handlers}><Rows key={path} label="文件内容" items={lines} keyOf={lineKey} heightOf={lineHeight} placeOf={linePlace} render={render} width={width}
+        : <div className="@container flex min-h-0 flex-1 flex-col pt-2" {...handlers}><Rows key={path} label="文件内容" items={lines} keyOf={lineKey} heightOf={lineHeight} placeOf={linePlace} render={render} width={width}
             under={say ? { key: String(pick!.range.to), node: say } : null} /></div>}
       {data && (data.kind === "text" || data.kind === "html") && data.truncated && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-warning">文件太大，只显示了前面的部分。</p>}
     </section>
