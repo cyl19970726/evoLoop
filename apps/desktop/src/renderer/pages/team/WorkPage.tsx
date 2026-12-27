@@ -9,6 +9,7 @@ import { dayOf, everyMinute, midnightOf, turned } from "../../../shared/day";
 import { LEAD, longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type StepName } from "../../../shared/steps";
 import { seenTo } from "../../../shared/team-day";
 import type { TeamMember } from "../../../shared/team";
+import { stopWords } from "../../../shared/waiting";
 import { useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
@@ -17,11 +18,12 @@ import { knownName } from "../task/side";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { Named, type Who } from "./Face";
-import { againWords, waitedFor, waitedMs, waitWords } from "./handed";
+import { againWords, sentBack, waitedFor, waitedMs, waitWords } from "./handed";
 import { One } from "./One";
 import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
+import { useLeadKnows } from "./useLeadKnows";
 import { asked as shownAtFirst, useFlow } from "./useFlow";
 import { useOfToday } from "./useOfToday";
 
@@ -87,8 +89,8 @@ function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
   );
 }
 
-function Line({ item, title, from, to, words, long, worst, now, seen, opened, brief, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits, or when it is looked at again; that it was not read, where it was not. */ seen: string | null;
-  /** It stands beside the list. */ opened: boolean; /** One does: with less room, what is being done about it is said there alone. */ brief: boolean; onOpen: (() => void) | null; onStop: () => void; onToday: () => void }) {
+function Line({ item, title, from, to, still, words, long, worst, now, seen, opened, brief, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; /** That who has it stands still, and why, where the words are of the work. */ still: string | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits, or when it is looked at again; that it was not read, where it was not. */ seen: string | null;
+  /** It stands beside the list. */ opened: boolean; /** One does: with less room, what is being done about it is said there alone. */ brief: boolean; onOpen: (() => void) | null; /** Null: there is nothing about it with the lead. */ onStop: (() => void) | null; onToday: () => void }) {
   const ms = waitedMs(item, long, now), ink = !long ? "" : item.yours ? "text-warning" : "text-destructive";
   return (
     <li className={`relative grid min-h-[50px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-border px-4 py-1.5 first:border-t-0 has-[button:hover]:bg-selected ${opened ? "bg-selected" : ""} @[700px]:grid-cols-[226px_minmax(0,1fr)_44px_132px_96px] @[1000px]:grid-cols-[238px_minmax(0,1fr)_44px_132px_180px_96px_176px]`}>
@@ -98,14 +100,15 @@ function Line({ item, title, from, to, words, long, worst, now, seen, opened, br
       <span className="order-3 col-span-2 flex min-w-0 items-center gap-3 @[700px]:contents">
         <span className="flex min-w-0 items-center gap-2 @[700px]:order-1 @[700px]:grid @[700px]:grid-cols-[minmax(0,1fr)_14px_minmax(0,1fr)]">
           {(from ?? to) && <Named who={(from ?? to)!} />}{from && to && <><ChevronRight size={14} aria-label="交给" className="flex-none text-muted-foreground" /><Named who={to} /></>}
+          {still && <span className="min-w-0 text-destructive @[700px]:col-span-2">{still}</span>}
         </span>
         <span className={`flex-none @[700px]:order-3 ${worst ? "text-destructive" : "text-text-secondary"}`}>{item.step}</span>
-        <span className="min-w-0 truncate text-text-secondary @[700px]:order-4" title={words}>{words}</span>
+        <span className={`line-clamp-2 min-w-0 @[700px]:order-4 ${words !== sentBack ? "text-text-secondary" : item.going ? "text-running" : "text-destructive"}`} title={words}>{words}</span>
       </span>
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>
-      <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
-        {item.stop && !seen ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
+      <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop && onStop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
+        {onStop && !seen ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
           : item.yours ? <button type="button" onClick={onToday} className="relative flex items-center gap-1 rounded-sm text-warning hover:underline">在“今天”等你<ChevronRight size={14} aria-hidden="true" /></button>
           : seen && <span className="block truncate text-text-secondary" title={seen}>{seen}</span>}
       </span>
@@ -135,6 +138,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   useEffect(() => everyMinute(setClock), []);
   const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
+  const leadKnows = useLeadKnows(stops, lead);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
@@ -166,7 +170,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
     // Where whoever was asked to try it cannot, the map has the one that made it there, who is not to try their own: then it is for nobody.
     const to = item.waits === "try" && !stop && !item.yours && asked?.id === from?.id ? null : asked;
     const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
-    return { item, title, from: from?.id === to?.id ? null : from, to, long, words: waitWords(item, to, titleOf, long), stop };
+    return { item, title, from: from?.id === to?.id ? null : from, to, long, still: stop && item.back ? stopWords(stop.cause) : null, words: waitWords(item, to, titleOf, long), stop };
   };
   /** What is being done about one that waits too long, or when it is looked at again. Of one that stands still the rest is said beside the list. */
   const seenOf = (item: Item, long: boolean): string | null => {
@@ -183,7 +187,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
     const { stop, ...rest } = told(item), { taskId } = item;
     return <Line key={item.key} {...rest} worst={rest.long && flow.steps.some(each => each.worst && each.name === item.step)} now={now} opened={!!taskId && taskId === task} brief={!!task && beside}
       seen={seenOf(item, rest.long)}
-      onOpen={taskId ? () => taskId === task ? shut() : onTask(taskId) : null} onStop={() => onOpenAgent((lead ?? stop?.member)!.id)} onToday={onToday} />;
+      onOpen={taskId ? () => taskId === task ? shut() : onTask(taskId) : null} onStop={stop && leadKnows(stop) ? () => onOpenAgent(lead!.id) : null} onToday={onToday} />;
   };
   const opened = () => {
     const item = all.find(each => each.taskId === task) ?? null, of = item && told(item), place = places.get(task!), dayOld = rest[2]!.trust === "old", readTo = dayRead.readAt ? Date.parse(dayRead.readAt) : now;
