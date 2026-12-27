@@ -343,6 +343,10 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         await wheel(-120);
         await moved(); await atRest();
         assert.equal(await card(), "open", `${viewport.width}: back at the end while the card folds, it opens`);
+        // Down to the end and left alone while the card opens there: the page follows its own end to the last frame.
+        await wheel(-500); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
+        await wheel(99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
+        assert.ok(await end() < 4, `${viewport.width}: at the end while the card opens there, the reader stays at the end, ${await end()} from it`);
         // Down to the end, and a little way up while the card opens there: the reader is no longer at the end and is not taken back to it.
         await wheel(-500); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
         await during("up a little");
