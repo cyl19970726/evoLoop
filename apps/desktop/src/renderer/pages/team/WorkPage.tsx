@@ -138,7 +138,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   useEffect(() => everyMinute(setClock), []);
   const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const leadKnows = useLeadKnows(stops, lead, members), { signs, nameOf } = useSigners(members);
+  const leadKnows = useLeadKnows(stops, lead), { signs, nameOf } = useSigners(members);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
@@ -174,22 +174,22 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
     const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
     return { item, title, from: from?.id === to?.id ? null : from, to, long, still: stop && item.back ? stopWords(stop.cause) : null, words: waitWords(item, to, titleOf, long), stop };
   };
-  /** What is being done about one that waits too long, or when it is looked at again. Of one that stands still the rest is said beside the list. */
-  const seenOf = (item: Item, long: boolean): string | null => {
+  /** What is being done about one that waits too long, or when it is looked at again. `toLead`: there is the way to the lead in its place, and the rest is said beside the list. */
+  const seenOf = (item: Item, long: boolean, toLead: boolean): string | null => {
     if (item.again) return zone && [nameOf(item.again.by), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
     if (!item.taskId || !long || item.yours) return null;
     const read = follows.get(item.taskId);
-    if (!read?.data) return item.stop ? null : "没读";
+    if (!read?.data) return toLead ? null : "没读";
     const seen = seenTo(read.data.followUp, item.since);
     // The service's own note is of what the own Session came to: where it is left to the lead the line says so already, and where somebody else has it since it does not hold.
     if (seen?.noted) return null;
-    return seen?.again && zone ? againWords(seen.again, zone, now, read.freshness === "current") : item.stop ? null : seen?.what ?? null;
+    return seen?.again && zone ? againWords(seen.again, zone, now, read.freshness === "current") : toLead ? null : seen?.what ?? null;
   };
   const line = (item: Item) => {
-    const { stop, ...rest } = told(item), { taskId } = item;
+    const { stop, ...rest } = told(item), { taskId } = item, toLead = !!stop && leadKnows(stop);
     return <Line key={item.key} {...rest} worst={rest.long && flow.steps.some(each => each.worst && each.name === item.step)} now={now} opened={!!taskId && taskId === task} brief={!!task && beside}
-      seen={seenOf(item, rest.long)}
-      onOpen={taskId ? () => taskId === task ? shut() : onTask(taskId) : null} onStop={stop && leadKnows(stop) ? () => onOpenAgent(lead!.id) : null} onToday={onToday} />;
+      seen={seenOf(item, rest.long, toLead)}
+      onOpen={taskId ? () => taskId === task ? shut() : onTask(taskId) : null} onStop={toLead ? () => onOpenAgent(lead!.id) : null} onToday={onToday} />;
   };
   const opened = () => {
     const item = all.find(each => each.taskId === task) ?? null, of = item && told(item), place = places.get(task!), dayOld = rest[2]!.trust === "old", readTo = dayRead.readAt ? Date.parse(dayRead.readAt) : now;
