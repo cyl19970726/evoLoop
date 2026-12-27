@@ -57,7 +57,7 @@ export function readList(text: string): List | null {
     const read = isObject(value) && isObject(value.read) ? value.read : {};
     if (typeof read.bell === "string" && typeof read.key === "string") list.keys.set(read.bell, (list.keys.get(read.bell) ?? new Set()).add(read.key.trim()));
     const parsed = entrySchema.safeParse(value);
-    const mistake = !parsed.success ? rules(parsed.error.issues.map(issue => issue.code === "unrecognized_keys" ? { ...issue, message: "a field that is not known" } : issue))
+    const mistake = !parsed.success ? rules(parsed.error.issues)
       : ids.filter(id => id === parsed.data.id).length > 1 ? "id: more than one with it"
         : parsed.data.read.bell !== undefined && !list.bells.has(parsed.data.read.bell) ? "read.bell: no such bell, or one with a mistake" : null;
     if (mistake === null) list.entries.push(parsed.data!); else { list.wrong++; mistakes.push(`schedules.${index}: ${mistake}`); }

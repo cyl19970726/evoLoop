@@ -106,7 +106,7 @@ test("what cannot be read, or cannot be so, is not known, and never went well", 
   await at.list([backup(path)]);
   const unknown = async (what: string) => { const item = await at.one(); assert.deepEqual([item.state, item.why, item.slots, item.atUtc], ["unknown", "unreadable", [], null], what); };
   await unknown("no file");
-  for (const text of ["", '{"ok":true,"at":"2026-12-27T05:3', "[]", "null", '{"ok":"yes","at":"2026-12-27T05:30:07+08:00"}', '{"ok":true}', '{"ok":true,"at":"2026-12-27T05:30:07"}',
+  for (const text of ["", '{"ok":true,"at":"2026-12-27T05:3', "[]", "null", '{"ok":"yes","at":"2026-12-27T05:30:07+08:00"}', '{"ok":true}', '{"ok":true,"at":"2026-12-26T05:30:07"}',
     '{"ok":true,"at":"yesterday+08:00"}', result("2026-12-27T13:00:00"), `${" ".repeat(70_000)}${result("2026-12-27T05:30:07")}`]) { await at.put("status.json", text); await unknown(text.slice(0, 80)); }
   await rm(path); await mkdir(path); await unknown("a directory");
 });
@@ -166,6 +166,9 @@ test("what launchctl prints beside its two fields stays in the function that rea
   const answers: string[] = [];
   at.tell(async () => printed("running", "0", `\t\tAPI_TOKEN => ${secret}\n`)); answers.push(JSON.stringify(await at.read()));
   at.tell(async () => { throw Object.assign(new Error(`Command failed: launchctl print ${secret}`), { stdout: secret, stderr: secret }); }); answers.push(JSON.stringify(await at.read()));
+  // The same words further in are about something else.
+  at.tell(async () => printed("not running").replace("\tstate", "\tsockets = {\n\t\tstate = running\n\t\tlast exit code = 9\n\t}\n\tstate"));
+  assert.deepEqual((await at.read()).items[0]!.program, { running: false, lastExit: "good" });
   assert.match(answers[0]!, /"running":true/); assert.match(answers[1]!, /"program":null/);
   assert.doesNotMatch([...answers, ...at.logged, ...written].join("\n"), new RegExp(`${secret}|API_TOKEN`));
 });
@@ -188,6 +191,8 @@ test("the times a bell calls: called, given up, forgotten by it, still to come; 
   assert.deepEqual([states(items["patrol-15"]!).map(slot => slot[1]), items["patrol-15"]!.state], [["missed", "missed", "waiting"], "missed"]);
   at.clock("2026-12-27T16:00:01"); items = await by();
   assert.deepEqual([items["patrol-15"]!.state, items["patrol-15"]!.missedSinceUtc, items["patrol-15"]!.nextAtUtc], ["missed", utc("2026-12-25T15:00:00"), utc("2026-12-28T15:00:00")]);
+  // Two tries that did not arrive are no reason to call it off, and none to call it done.
+  await bell(at, ["patrol:00", "patrol:09"], [wake("2026-12-26", "patrol:15", "15:00:20")], { "patrol:15": 2 }); assert.equal((await by())["patrol-15"]!.state, "missed");
   // Three tries that did not arrive.
   await bell(at, ["patrol:00", "patrol:09"], [wake("2026-12-26", "patrol:15", "15:00:20")], { "patrol:15": 3 }); items = await by();
   assert.deepEqual([items["patrol-15"]!.state, states(items["patrol-15"]!).map(slot => slot[1])], ["failed", ["ran", "failed"]]);

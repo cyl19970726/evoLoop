@@ -93,8 +93,8 @@ export async function readBell(bell: Bell, now: number): Promise<BellBook | null
   const days: BellBook["days"] = new Map();
   const put = (day: string, key: string, called: Called) => { const keys = days.get(day) ?? new Map<string, Called>(); days.set(day, keys); const before = keys.get(key); if (!before || called.ok && !before.ok) keys.set(key, called); };
   let first: number | null = null;
-  // Read from the middle, the first line is half a line. One that makes no sense is passed over.
-  for (const text of log ? log.text.split("\n").slice(log.whole ? 0 : 1) : []) {
+  // A line that makes no sense is passed over; read from the middle, the first one is half a line.
+  for (const text of log?.text.split("\n") ?? []) {
     let line: unknown;
     try { line = JSON.parse(text); } catch { continue; }
     if (!isObject(line)) continue;
