@@ -59,7 +59,7 @@ test("what is not known is not said: a day not read to its end, a Session not kn
 
 test("sent back: tried before that and made again after it, each by whoever's it was", () => {
   const maker = { ...dev, state: "working" as const }, detail = task({ observations: [saw("failed", "12:40")] });
-  const back = { detail, item: item({ step: "做", waits: "work", by: "s-开发", from: "role-独立体验", back: true, going: true }), awaited: maker, members: [maker, tester, lead], late: false, words: "退回重改" };
+  const back = { detail, item: item({ step: "做", waits: "work", by: "s-开发", from: "role-独立体验", back: true, going: true }), awaited: maker, members: [maker, tester, lead], late: false, words: "返工" };
   assert.deepEqual(seen({ ...back, turns: [turn("开发", "11:00", "11:58", "t1"), turn("独立体验", "12:10", "12:41", "t1"), turn("统筹", "12:45", "12:50", "t1"), turn("开发", "13:00", null, "t1")] }), [
     ["11:55", "开发交了", "done"],
     ["12:10", "独立体验在试这件，到 12:41", "quiet"],
@@ -68,7 +68,7 @@ test("sent back: tried before that and made again after it, each by whoever's it
   ], "its own Turn that was still ending, and a word of the lead's about it, are neither");
   assert.deepEqual(seen({ ...back, item: item({ step: "做", waits: "again", by: "s-开发", from: "role-独立体验", back: true }), awaited: dev, members, turns: [turn("开发", "13:00", "13:20", "t1")] }).slice(2),
     [["13:00", "开发在做这件，到 13:20", "quiet"], ["13:20", "开发停下了，还没交", "quiet"]]);
-  assert.deepEqual(seen({ ...back, day: null }).at(-1), [null, "退回重改", "now"], "at work by the list, and the day was not read");
+  assert.deepEqual(seen({ ...back, day: null }).at(-1), [null, "返工", "now"], "at work by the list, and the day was not read");
 });
 
 test("what was said of it: not looked at is not passed", () => {
@@ -250,9 +250,12 @@ test("over the opened one: how long only where it is told since when", () => {
   assert.equal(longWords(item({ going: true }), "正在试", 45 * 60_000, null), "正在试", "that long ago it was handed over, not taken up");
   assert.equal(longWords(item({ going: true, waits: "work" }), "正在做", 45 * 60_000, null), "正在做 45 分钟");
   assert.equal(longWords(item(), "等它试", 45 * 60_000, null), "等了 45 分钟");
+  const stop = { id: "x", memberId: "dev", since: null };
+  assert.deepEqual([longWords(item({ stop }), "停住了", 45 * 60_000, null), longWords(item({ stop, back: true }), "返工", 45 * 60_000, null), longWords(item({ stop, back: true }), "返工", null, null), longWords(item({ waits: "again", back: true }), "返工", 45 * 60_000, null), longWords(item({ waits: "again", back: true }), "返工", null, null), longWords(item({ waits: "work", back: true, going: true }), "返工", 45 * 60_000, null)], ["停了 45 分钟", "返工", "返工", "返工，等了 45 分钟", "返工", "返工 45 分钟"], "sent back, it is to be made again whoever stands still: for how long they do is said in their own line");
   // Somebody at it is told by the Turns of the day: by an old reading of them it is not said any more, as in the lines under it. A Run the list tells.
   const old = { whole: false }, byTurns = { going: true, byTurns: true as const };
   assert.deepEqual([longWords(item(byTurns), "正在试", 45 * 60_000, old), longWords(item({ going: true, waits: "work" }), "正在做", 45 * 60_000, old), longWords(item(), "等它试", 45 * 60_000, old), longWords(item(byTurns), "正在试", null, { whole: true }), longWords(item({ going: true, waits: "assign" }), "正在做", null, old)], ["", "正在做 45 分钟", "等了 45 分钟", "正在试", "正在做"], "the goal map tells it, too");
+  assert.equal(longWords(item({ ...byTurns, waits: "again", back: true }), "返工", 45 * 60_000, old), "返工", "that it was sent back no Turn tells");
 });
 
 test("it was at it, and has handed nothing over: whichever of two clocks was read first, and also in the Turn it handed over in", () => {

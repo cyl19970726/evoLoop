@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
+import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
 
@@ -70,6 +70,10 @@ test("why a turn stopped is said in words, and going on is offered only when it 
   assert.deepEqual([why("quota_exhausted").title, why("quota_exhausted").retry], ["模型额度用完了", false]);
   assert.equal(why("a_new_category").title, "运行它的程序出错了");
   assert.equal(stoppedWords({ state: "interrupted", failure: null }).title, "这一轮被停掉了");
+  // Where only what closed the Session is read, and not its Turn, it is called the same. How it ended is not known of every one: then nothing is said.
+  const closed = (halted: boolean | undefined, causeState = "failed", failureCategory: string | null = null) => stopCause({ gate: { causeState, failureCategory } as never, halted });
+  assert.deepEqual([closed(true), closed(true, "interrupted"), closed(undefined, "failed", "connection_lost"), closed(true, "failed", "connection_lost"), closed(false, "interrupted"), closed(undefined, "interrupted"), stopCause({ gate: null }), stopCause(null)], ["这一轮被停掉了", "这一轮被停掉了", "连不上模型", "连不上模型", null, null, null, null], "one that broke off without anybody stopping it is not said to have been stopped");
+  assert.deepEqual([closed(true, "unknown"), closed(true, "completed"), closed(true, "failed", "never_started")], [null, null, null], "asked for is not done: it may go on, have come to its end all the same, or never have begun");
   assert.equal(messageFailure("quota_exhausted：Model provider quota or balance exhausted"), "模型额度用完了");
   assert.equal(messageFailure("something in english"), "");
   assert.equal(waitReason("SESSION_BUSY", "SESSION_BUSY: a turn is active"), "对方正忙");
