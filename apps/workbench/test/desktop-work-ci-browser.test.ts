@@ -251,7 +251,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.equal(await again.getByText("个还没提交").count(), 0);
   });
 
-  await t.test("in the smallest window the words of what is not committed have a place, none of them off to the side", async t => {
+  await t.test("in the smallest window the words of what is not committed have a place, and the menu keeps its own on one line", async t => {
     const { page } = await open(t, dist, scene(session({ work: work("to_merge"), changes: { files: 2 } }), task({ deliveries: [delivery(1)] })));
     await page.setViewportSize({ width: 760, height: 480 });
     const panel = await toTab(page, "任务");
@@ -262,6 +262,11 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.ok(said.x >= frame.x - 0.5 && said.x + said.width <= Math.min(760, frame.x + frame.width) + 0.5, `the words are inside: ${JSON.stringify([said, frame])}`);
     // Beside the menu where there is room, under it where there is none; never over it.
     assert.ok(said.x >= menu.x + menu.width || said.y >= menu.y + menu.height - 1, `not over the menu: ${JSON.stringify([said, menu])}`);
+    // A row held to one line once squeezed the menu until its words stood one under another: the words are one line.
+    const lines = await changes.getByRole("button", { name: /^看哪些改动/ }).evaluate((button: Element) => {
+      const range = document.createRange(); range.selectNodeContents(button.firstChild!); return range.getClientRects().length;
+    });
+    assert.equal(lines, 1, `the menu's words stand on ${lines} lines`);
     assert.ok(await note.evaluate((each: HTMLElement) => each.scrollWidth <= each.clientWidth + 1 || getComputedStyle(each).overflowX === "visible"), "not cut off");
   });
 
