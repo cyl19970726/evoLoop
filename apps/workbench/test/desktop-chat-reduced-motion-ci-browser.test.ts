@@ -96,10 +96,14 @@ test("the desktop pages: scrolled to the top of a long conversation in a narrow 
       /** What is in sight: each row's place, height, how much of it shows through, and how it begins. */
       const inSight = () => list.evaluate((element: Element) => {
         const view = element.getBoundingClientRect();
-        const through = (one: Element | null) => { let shows = 1; for (; one; one = one.parentElement) shows *= Number(getComputedStyle(one).opacity); return shows; };
         const rows = [...element.querySelectorAll("[data-row]")].map(row => ({ row, at: row.getBoundingClientRect() })).filter(({ at }) => at.bottom > view.top && at.top < view.bottom);
         return { top: Math.round(element.scrollTop), of: element.scrollHeight, padding: element.querySelector("[data-row]")?.parentElement?.getAttribute("style"),
-          rows: rows.map(({ row, at }) => ({ top: Math.round(at.top - view.top), height: Math.round(at.height), shows: through(row.querySelector("[data-said]") ?? row.firstElementChild), words: row.textContent!.slice(0, 12) })) };
+          rows: rows.map(({ row, at }) => {
+            // Inline: a function given a name in here is wrapped by the compiler in a helper the page does not have.
+            let shows = 1;
+            for (let one: Element | null = row.querySelector("[data-said]") ?? row.firstElementChild; one; one = one.parentElement) shows *= Number(getComputedStyle(one).opacity);
+            return { top: Math.round(at.top - view.top), height: Math.round(at.height), shows, words: row.textContent!.slice(0, 12) };
+          }) };
       });
       const firstShows = (seen: Awaited<ReturnType<typeof inSight>>) => seen.rows.some((row: { words: string; shows: number }) => row.words.includes("第 0 次问") && row.shows > 0.9);
 
