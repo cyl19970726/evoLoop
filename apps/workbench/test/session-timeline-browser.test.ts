@@ -492,6 +492,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await textarea.fill(Array.from({ length: 9 }, (_, index) => `手机输入行 ${index + 1}`).join("\n"));
   await page.waitForFunction(height => document.querySelector<HTMLTextAreaElement>(".session-composer-host textarea")!.getBoundingClientRect().height > height + 20,
     mobileBefore.inputHeight);
+  // The page measures itself again after the composer grew; only then has the conversation its floor back.
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight >= 260);
   const mobileAfter = await page.evaluate(() => {
     const messages = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;
     const composer = document.querySelector<HTMLElement>(".session-composer-host")!;
@@ -514,8 +516,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   const messageHeight = () => page.evaluate(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight);
   const nineLines = await textarea.inputValue();
   await textarea.fill("");
-  await page.setViewportSize({ width: 390, height: 1200 });
-  await page.waitForFunction(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight > 320);
+  await page.setViewportSize({ width: 390, height: 1800 });
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight > 500);
   const tallBefore = await messageHeight();
   await textarea.fill(nineLines);
   await page.waitForFunction(height => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight < height, tallBefore);
