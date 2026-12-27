@@ -59,6 +59,7 @@ export interface OwnSession {
   problem: string | null;
   /** The first words while they are not yet in the Session, so the page can show them as said. */
   firstMessage: { messageId: string; text: string } | null;
+  /** `starting` until a Turn was begun for the first words, also when the Session is open by then; not when something keeps those words. */
   activity: ProjectSessionState; waitingYou: boolean;
   /** Absent when there is none. */
   troubles?: SessionTrouble[];

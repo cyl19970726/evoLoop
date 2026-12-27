@@ -32,3 +32,19 @@ test("too long a label or selection is cut, says so, and still reads back", () =
   assert.deepEqual(fitted(long), long);
   assert.deepEqual(readPointed(writePointed(long, "这段")), { pointed: long, words: "这段" });
 });
+
+test("a sentence pointed at in the conversation is written with who said it and when, and reads back to the letter", () => {
+  const said: Pointed = { kind: "said", label: "开发甲：登录页的容器高度用了", where: ["06:55"], quote: "登录页的容器高度用了 100vh。" };
+  const written = writePointed(said, "改成别的");
+  assert.equal(written, "【指着·对话】开发甲：登录页的容器高度用了\n位置：06:55\n> 登录页的容器高度用了 100vh。\n【指着的到此】\n改成别的");
+  assert.deepEqual(readPointed(written), { pointed: said, words: "改成别的" });
+  // No time known: no line for it.
+  const unknown = { ...said, where: [] };
+  assert.doesNotMatch(writePointed(unknown, "话"), /位置：/);
+  assert.deepEqual(readPointed(writePointed(unknown, "话")), { pointed: unknown, words: "话" });
+});
+
+test("the four places there were before are written as they were", () => {
+  for (const [kind, word] of [["preview", "预览"], ["changes", "改动"], ["terminal", "终端"], ["file", "文件"]] as const)
+    assert.equal(writePointed({ kind, label: "甲", where: ["乙"], quote: "丙" }, "丁"), `【指着·${word}】甲\n位置：乙\n> 丙\n【指着的到此】\n丁`);
+});
