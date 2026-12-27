@@ -119,8 +119,8 @@ export function stood(sessionId: string, had: Had, now: string): Stood[] {
     const closed = over.find(stall => stall.cause === "recovery_blocked" || stall.cause === "message_unknown"), mine = had.turns.filter(turn => turn.id === closed?.sourceId);
     const stoodAt = closed ? mine.findLast(turn => turn.from <= closed.from) ?? mine[0] : null;
     // Only one stall of a Session is written down at a time, so while what waits is, a gate that closes at a Turn is not. It stays open after a Run that somebody
-    // asked to stop, unless nobody knows whether that ended; and it is open wherever an idle Session is written down.
-    const { last } = gap, open = !last || last.state === "completed" || last.state !== "unknown" && had.stops.some(stop => stop.turnId === last.id && stop.expected) || over.some(stall => stall.cause === "idle_queue");
+    // asked to stop, unless nobody knows whether that ended.
+    const { last } = gap, open = !last || last.state === "completed" || last.state !== "unknown" && had.stops.some(stop => stop.turnId === last.id && stop.expected);
     const turn = closed ? stoodAt : open ? null : last;
     if (turn) {
       // A Turn that was stopped and failed by itself failed by itself; one stopped after it already stood was not what stood it still.
@@ -128,9 +128,10 @@ export function stood(sessionId: string, had: Had, now: string): Stood[] {
       return { ...one, taskIds: turn.taskId ? [turn.taskId] : [], next: false, stoppedBy: stop?.by ?? null, cause: turn.category ?? (stop ? "stopped" : turn.state === "unknown" ? "outcome_unknown" : "unread") };
     }
     if (closed) return { ...one, taskIds: [], next: false, stoppedBy: null, cause: "unread" };
-    // What came next is what did begin in the end, unless it came late itself; a Run that was reserved and waited as long; or what waits now.
-    const reserved = had.turns.find(turn => !turn.begun && lasts(later(turn.from, at), earlier(turn.until, until) ?? now)), waits = over.find(stall => stall.until === null) ?? over.toSorted((a, b) => a.until! < b.until! ? 1 : -1)[0];
-    const next = reserved ? [reserved.taskId] : !gap.next ? [waits?.nextTaskId] : gap.next.taskId ? [gap.next.taskId, waits?.nextTaskId] : [];
+    // What came next: a Run that was reserved and waited as long, the only Turn there can be in here; what did begin in the end, unless it came late itself; or what
+    // waited last.
+    const reserved = had.turns.find(turn => lasts(later(turn.from, at), earlier(turn.until, until) ?? now)), waits = over.reduce((a, b) => earlier(a.until, b.until) === a.until ? b : a).nextTaskId;
+    const next = reserved ? [reserved.taskId] : !gap.next ? [waits] : gap.next.taskId ? [gap.next.taskId, waits] : [];
     return { ...one, taskIds: next.filter(taskId => taskId != null), next: true, stoppedBy: null,
       cause: had.holds.find(hold => meets(hold, at, until))?.category ?? (over.some(stall => stall.cause === "connection_unavailable") ? "connection_unavailable" : "not_started") };
   });
