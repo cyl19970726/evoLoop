@@ -78,16 +78,18 @@ export const signers = (members: readonly TeamMember[], file: TeamFile): Map<str
   new Map([...signing(members, file)].flatMap(([actorId, ids]) => { const id = only(ids); return id ? [[actorId, id] as const] : []; }));
 
 type Asking = Pick<DecisionsForMe, "items" | "sessionQuestions" | "recentlyAnswered" | "recentlyExpired">;
-/** What came to this person: what waits for them now, and the requests that were closed since. Anything else that was answered the service keeps no record of. */
+/** What came to this person: what waits for them now, and the requests that were closed since. Anything else that was answered the service keeps no record of.
+ *  Asked in the middle of a Turn (`proposedBy: null`), the service names who began the Turn and not who asks: only the Session tells that. `began` is for one's own. */
 const askedOf = (decisions: Asking | null) => !decisions ? [] : [
   ...decisions.items.map(({ at, id, title, proposedBy, ...rest }) => ({ id, title, proposedBy, at: at as string | undefined, state: "open" as const, sessionId: "sessionId" in rest ? rest.sessionId ?? null : null })),
-  ...(decisions.sessionQuestions ?? []).filter(question => question.questions.length > 0).map(({ at, id, title, proposedBy, sessionId }) => ({ id, title, proposedBy, at: at as string | undefined, state: "open" as const, sessionId })),
+  ...(decisions.sessionQuestions ?? []).filter(question => question.questions.length > 0).map(({ at, id, title, proposedBy: began, sessionId }) => ({ id, title, proposedBy: null, began, at: at as string | undefined, state: "open" as const, sessionId })),
   ...[...decisions.recentlyAnswered ?? [], ...decisions.recentlyExpired ?? []].map(({ askedAt, id, title, proposedBy, state, sessionId }) => ({ id, title, proposedBy, at: askedAt, state, sessionId }))];
 
 export function heardToday({ day, members, file, decisions, me, since }: { day: Pick<TeamDay, "owners"> & { said: readonly DaySaid[] }; members: readonly TeamMember[]; file: TeamFile;
   decisions: Asking | null; /** This person's identity. */ me: string; /** When the day began. */ since: string }): HeardToday {
   const signs = signing(members, file), lead = members.find(member => member.lead)?.id ?? null, here = new Set(members.map(member => member.id));
-  const at = (sessionId: string) => { const id = day.owners[sessionId] ?? members.find(member => member.sessionIds.includes(sessionId))?.id ?? null; return id && here.has(id) ? id : null; };
+  // Whose a Session was when it was read may say less than the list does now: a seat it was given to since.
+  const at = (sessionId: string) => { const id = day.owners[sessionId]; return id && here.has(id) ? id : members.find(member => member.sessionIds.includes(sessionId))?.id ?? null; };
   // Two that are written down and have one line in the list between them: what one says to the other looks like words to oneself.
   const seats = file.members.flatMap(one => seatIn(members, one)?.id ?? []), twice = new Set(seats.filter((id, n) => seats.indexOf(id) !== n));
   const all: Heard[] = []; let outside = 0, shared = 0;
@@ -99,12 +101,13 @@ export function heardToday({ day, members, file, decisions, me, since }: { day: 
     const by = only(signs.get(from)), to = at(sessionId);
     if (!by) leftOut(from); else if (!to) outside += 1; else if (by !== to) all.push({ id, at: when, from: by, to, ...inserted && { inserted } }); else if (twice.has(by)) shared += 1;
   }
-  for (const { id, title, proposedBy, at: when, state, sessionId } of askedOf(decisions)) {
+  for (const { id, title, proposedBy, at: when, state, sessionId, ...turn } of askedOf(decisions)) {
     // One that was closed says when it was asked only by a newer service; without that it cannot be told of which day it is.
     if (!when || Date.parse(when) < Date.parse(since) || proposedBy === me) continue;
     // The Session that asked tells whose it was better than an identity several may sign with.
-    const by = (sessionId ? at(sessionId) : null) ?? only(signs.get(proposedBy));
-    if (by) all.push({ id, at: when, from: by, to: null, asked: { words: title, state } }); else leftOut(proposedBy);
+    const by = (sessionId ? at(sessionId) : null) ?? (proposedBy === null ? null : only(signs.get(proposedBy)));
+    // A Session this person began and none of the team has is their own: what is asked there is no word of the team.
+    if (by) all.push({ id, at: when, from: by, to: null, asked: { words: title, state } }); else if (proposedBy !== null) leftOut(proposedBy); else if (!("began" in turn) || turn.began !== me) outside += 1;
   }
   const of = squadOf(members, file), rows = new Map<string, HeardRow>(), row = (id: string, squad: string | null) => rows.get(id) ?? rows.set(id, { id, squad, own: 0, others: 0, lead: 0, you: 0, waits: 0 }).get(id)!;
   for (const squad of file.squads) row(`squad:${squad.name}`, squad.title);
