@@ -385,8 +385,8 @@ test("not checked yet is not found wrong: put back and begun again, nobody says 
 
 test("said to be in place and put back, and given to nobody since: it may stand there, so it is not said to be not in place yet", async () => {
   const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await reopen(taskId, "换个人核"); await round();
-  toMorning(2); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /说装上过，后来退回了，到现在没人说装好了没有。东西可能还装在那里。/); assert.doesNotMatch(asked!.text, /还没装/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
+  toMorning(2); const [lead, ...more] = await told(); assert.deepEqual([lead!.to, more], ["lead", []]); assert.match(lead!.text, /以前说装上过，取消以前先看一眼装的地方，还在就先换回去。/); pass(DAY); const [asked] = await told();
+  assert.equal(asked!.to, "user"); assert.match((await request(asked!.id)).question, /取消以前先看一眼装的地方/); assert.match(asked!.text, /说装上过，后来退回了，到现在没人说装好了没有。东西可能还装在那里。/); assert.doesNotMatch(asked!.text, /还没装/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
   await cancel(taskId); await round();
 });
 

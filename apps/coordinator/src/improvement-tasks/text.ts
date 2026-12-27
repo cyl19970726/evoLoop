@@ -33,6 +33,8 @@ export function firstText(projectId: string, chase: ImprovementChase): string {
 const before = (chase: ImprovementChase, reached: boolean): string => chase.first ? reached ? `已经叫过 ${chase.first.name}。` : `该动手的是 ${chase.first.name}，但是叫不到：没有会话，或者会话收不了消息。`
   : { not_given_out: "它还没有派出去。", not_started: "它分派了，还没有开工。", no_holder: "看不出它现在在谁手上：没有分派记录。", no_checker: "它没写由谁核。" }[chase.nobody!];
 
+/** Cancelled as it is, it would be left where it was put. The Leader reads it when told, and once more under what the user answered: the whole question comes with that. */
+const LOOK_FIRST = "以前说装上过，取消以前先看一眼装的地方，还在就先换回去。";
 /** To the Leader. `asked`: it already stands with the user. */
 export function leaderText(projectId: string, chase: ImprovementChase, reached: boolean, asked: boolean): string {
   const wake = chase.first && !reached ? "先把这个席位开起来，或者换一个叫得到的人。" : "";
@@ -41,7 +43,7 @@ export function leaderText(projectId: string, chase: ImprovementChase, reached: 
     : chase.first ? "请你定：换个人、改日子，还是收掉。开了工要改日子，先退回待办，改完再派一次。"
     : { not_given_out: "请你定：现在派、改日子，还是收掉。", not_started: "开工要统筹或者使用者来点，手上有它的人点不了。请你定：现在开工、改日子，还是收掉。",
       no_holder: "请你定：交给谁接着做，还是收掉。", no_checker: "请你定：找一个没参与过的人去核，还是收掉。" }[chase.nobody!];
-  return lines(`【改进任务没动】${stands(chase)}${before(chase, reached)}`, wake + decide, asked ? "使用者那里已经问过。" : "一直没动，系统会去问使用者。",
+  return lines(`【改进任务没动】${stands(chase)}${before(chase, reached)}`, wake + decide, !!chase.installedOnce && LOOK_FIRST, asked ? "使用者那里已经问过。" : "一直没动，系统会去问使用者。",
     commands(projectId, chase, chase.stage === "look" ? "改约和改日子都用 task.liveUse.plan" : "收掉用 task.cancel，退回待办用 task.reopen"));
 }
 
@@ -76,7 +78,7 @@ export function userQuestion(chase: ImprovementChase, reached: { first: boolean;
   const facts = [`${happened(chase, now)}${{ install: notBegun(chase) ? "到现在还没装" : "到现在还没人说装好了", again: "到现在还没人说改好了", once: `到现在没人说装好了没有。${MAY_STAND}`, check: "还没有人去核对是不是真的", look: "到现在还没有结论", undo: "" }[at]}。`, told,
     `${leader?.ready ? "你选了，" : ""}${heard(leader, "你选了，")}不选，${stays(chase)}`];
   return ask({ install: "没装上", again: "没装上", once: "没装好", check: "没人核对", look: "没人看结果", undo: "没撤掉" }[at], chase.title, STUCK[at], facts,
-    lines(...facts, at === "look" && "你自己看过了，也可以直接在桌面客户端里这件任务的页面上记“好用”或者“不好用”。"));
+    lines(...facts, at === "look" && "你自己看过了，也可以直接在桌面客户端里这件任务的页面上记“好用”或者“不好用”。", !!chase.installedOnce && LOOK_FIRST));
 }
 /** It is the user who has to move. */
 export function userFirst(chase: ImprovementChase, leader: Leader, now: string): Question {
@@ -85,7 +87,7 @@ export function userFirst(chase: ImprovementChase, leader: Leader, now: string):
   const done = "装好了，就告诉统筹装在哪、什么时候装的，由统筹登记。", how = { install: done, again: done, once: done, undo: "把装的地方换回原样，再告诉统筹。", look: `去看这里：${sentence(cut(chase.look?.plan.where ?? "", 300))}${then}`,
     check: "到装的地方看一眼：是不是真装上了，和正文写的一不一样。再到桌面客户端里这件任务的页面上，逐处点“看到了”或者“不对”，再按下面的按钮交上去。" }[at];
   const brief = at === "look" ? `${shown(`去看这里：${sentence(cut(chase.look!.plan.where, 50))}`, "去哪里看，写在详情里。")}${then}` : how;
-  return ask({ install: "该你装了", again: "该你装了", once: "该你装了", check: "该你核对了", look: "该你看了", undo: "该你撤了" }[at], chase.title, STUCK[at], [first, brief, last], lines(first, how, last));
+  return ask({ install: "该你装了", again: "该你装了", once: "该你装了", check: "该你核对了", look: "该你看了", undo: "该你撤了" }[at], chase.title, STUCK[at], [first, brief, last], lines(first, how, last, !!chase.installedOnce && LOOK_FIRST));
 }
 
 type Last = NonNullable<ImprovementWatch["ask"][number]["last"]>;

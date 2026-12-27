@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { ImprovementChase, LastTry } from "@evoloop/core";
-import { agreeQuestion, STUCK_OPTIONS, userFirst, userQuestion, type Question } from "../src/improvement-tasks/text.js";
+import { agreeQuestion, leaderText, STUCK_OPTIONS, userFirst, userQuestion, type Question } from "../src/improvement-tasks/text.js";
 
 const now = "2026-11-20T01:00:00.000Z", title = "交接先写已经问过什么", ready = { ready: true };
 const night = { id: "night-actor", name: "夜班" }, checker = { id: "check-actor", name: "质检" }, reader = { id: "read-actor", name: "看结果的" };
@@ -35,6 +35,15 @@ test("said to be in place before, and not handed in again since: it may stand th
   assert.equal(userQuestion(chase(once("not_done")), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又说没装成，到现在没人说装好了没有。东西可能还装在那里。");
   assert.equal(userQuestion(chase(once("changed")), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。");
   assert.equal(userFirst(chase(once("put_back")), ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重做，还等着你说装好了没有。东西可能还装在那里。");
+});
+
+test("before it is cancelled the Leader is told to look at it: when told, and again with what the user answered; not on the card", () => {
+  const look = "以前说装上过，取消以前先看一眼装的地方，还在就先换回去。", once = { installedOnce: { at: "2026-11-01T23:30:00.000Z", since: "put_back" as const } };
+  for (const more of [once, { ...once, turnedDown: true }]) {
+    assert.ok(leaderText("p", chase(more), true, false).split("\n").includes(look));
+    for (const asked of [userQuestion(chase(more), told, ready, now), userFirst(chase(more), ready, now)]) { assert.equal(asked.question.split("\n").at(-1), look); assert.ok(!asked.readerBrief.facts.some(fact => fact.includes("取消以前"))); }
+  }
+  for (const more of [{}, handedIn, { stage: "undo" as const }]) assert.doesNotMatch(leaderText("p", chase(more), true, false) + userQuestion(chase(more), told, ready, now).question, /取消以前先看一眼/);
 });
 
 test("who could not be reached is not said to have been told", () => {

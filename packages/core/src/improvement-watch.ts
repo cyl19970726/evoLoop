@@ -22,7 +22,7 @@ export interface ImprovementChase {
   handedIn: string | null; handedInAt: string | null;
   /** Whoever checked it found that it is not right. It may stand there all the same. */
   turnedDown: boolean;
-  /** It was said to be in place, nobody found it wrong, and that counts no more: it may stand there all the same. `since`: it was reopened; the Task was changed; or it was handed in once more, as not done. */
+  /** It was said to be in place, was not found bad, and that counts no more: it may stand there all the same. `since`: it was reopened; the Task was changed; or it was handed in once more, as not done. */
   installedOnce: { at: string; since: "put_back" | "changed" | "not_done" } | null;
   /** The Delivery to look at, and what was agreed about looking. */
   look: { deliveryId: string; plan: LiveUsePlan; planVersion: number } | null;
@@ -84,7 +84,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const delivery = item.delivery && { ...item.delivery, bad: putBack ? null : bad };
     // It stays so for whoever gets it next, until it is said to be in place again. That it was not looked at yet says nothing.
     const checked = item.delivery && judgingObservation((await reader.listObservations(task.id)).filter(seen => seen.deliveryId === (said ?? item.delivery!).id), (await reader.getTaskProposal(task.id))?.flowName), turnedDown = !!checked && checked.result !== "used";
-    const installedOnce = said && delivery!.now === "none" && !bad && !turnedDown ? { at: said.createdAt, since: said.id !== item.delivery!.id ? "not_done" as const : putBack ? "put_back" as const : "changed" as const } : null;
+    const installedOnce = said && delivery!.now === "none" && !bad ? { at: said.createdAt, since: said.id !== item.delivery!.id ? "not_done" as const : putBack ? "put_back" as const : "changed" as const } : null;
     const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
         dueAt: plan?.dueAt ?? null, badAt: delivery?.bad?.createdAt ?? null }, everyMs);
