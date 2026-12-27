@@ -888,8 +888,18 @@
 ```
 
 - **没有组长的组只是归在一起看。** 不带来任何通路，通知照旧，也不要求写 `channels`、`notices`；不能写 `decides`、`up`。
-- **有组长的组现在只能检查、看计划，写不进去**（`SQUAD_LEAD_TOO_EARLY`）：通知还不会先到组长。`decides` 是组长对本组任务能定的事，`up` 是多久没管就告诉统筹，这两样同样要等。
-- **组长能定的，只对本组的任务**：`assign` 是 `task.start`、`task.assignment.set`（只能派给本组绑了会话的人）、`task.assignment.release`；`rework` 是 `task.reopen`，取消了的除外；`close` 是 `task.close`，关闭的条件一条不少，自己交的那一份不能自己关。`leader.notice.handle` 不看 `decides`，但要带 `packetId`，只许处理发到自己会话的那一包。这份权只从团队文件来：身份仍要有 `task` 类，不给它决定权，别的命令和入口照旧拒绝；团队文件一换就跟着变。先核一次再做准备（派活可能引出一次试能力，那是真的一轮），执行时在项目锁里按当时的团队和任务再核一次，以这次为准。不能定的回 `FORBIDDEN`，写明为什么，不记成这个操作的结果，条件变了可以用原来的操作 ID 再发。
+- **本组任务上的事先到组长**，只有组长定不了的、没人管的才到统筹（`notices.to`）。每种通知先到谁只有一张表（`packages/core/src/squads.ts` 的 `noticeClass`），新加一种通知不归类就编译不过：
+  - 派活、交活（`task_todo`、`delivery`、`observation`、`close_ready`）：组长 4 小时没管，告诉统筹。
+  - 卡住（`run_without_submission`、`run_submission_blocked`、`task_blocker`、`task_question`、`line_confirmation_returned`、`task_attention`、`check_not_started`、`check_not_recorded`）：超过 `up.stuck` 没管，告诉统筹。
+  - 又没过（`observation_failed`、`condition_failed_repeatedly`、`rework_not_converging`）：写了时长就按时长，`daily` 是 4 小时没管才说。
+  - 真用过（`observation_used`）：`daily` 不催，`now` 马上也告诉统筹。
+  - 其余的组长修不了，或要使用者定，直接到统筹。组长自己手里的活、说不上归哪个组的任务，也直接到统筹。
+- **告诉统筹是另写一条 `squad_raised`**，不拿走组长那一条；写明哪个组、什么事、过了多久、组长写过什么。同一条通知只写一次。`source_ref` 是 `squad:组名:原因`，原因是 `unhandled`（没人管）、`raised`（组长交上来）、`unreachable`（组长收不到）、`used`（真用过，`done: now`）。
+- **算“管了”的只有两样**：组长对那一条写了处理、延后或交上去；组长自己派、收回过这件任务，或让它换了状态。别人动了不算。延后的从到点那一刻重新算。任务已经结束、通知已经过时的不报；“没人管”“收不到”已经写了、还没送到统筹，这时有人管了或任务结束了，就撤回；组长交上来的不撤回，已经撤回的也重新送，都带上组长的话。
+- **组长收不到**（Session 没了或没就绪、没授权、恢复门没开）满 10 分钟，压着没送到的卡住类告诉统筹；组长好了，压着的照样送到组长。
+- **只管这个组有组长以后发生的事**，以前的照旧归统筹。组撤掉以后，没送到的回到统筹，组长手里还没管的到时候照样报。
+- **要开着通知包**（`leaderResultNotices.packets`）。没开的时候通知照旧都到统筹，`project plan` 和 `team apply` 的回执都会说。
+- **组长能定的，只对本组的任务**：`assign` 是 `task.start`、`task.assignment.set`（只能派给本组绑了会话的人）、`task.assignment.release`；`rework` 是 `task.reopen`，取消了的除外；`close` 是 `task.close`，关闭的条件一条不少，自己交的那一份不能自己关。`leader.notice.handle` 和 `leader.notice.raise`（交给统筹）不看 `decides`，但要带 `packetId`，只许处理发到自己会话的那一包。这份权只从团队文件来：身份仍要有 `task` 类，不给它决定权，别的命令和入口照旧拒绝；团队文件一换就跟着变。先核一次再做准备（派活可能引出一次试能力，那是真的一轮），执行时在项目锁里按当时的团队和任务再核一次，以这次为准。不能定的回 `FORBIDDEN`，写明为什么，不记成这个操作的结果，条件变了可以用原来的操作 ID 再发。
 - **一件任务归哪个组**只有一处判断（`squadOfTask`）：现在做它的会话在哪个组就归哪个组，这个人后来换了会话也还是他的；没派人，看它的职责，这个职责的人都在同一个组就归它；都说不上，归统筹。组长自己手里的活也由统筹定。有组长的组，组长和组员没有决定权的，都不能用 `task.update` 把别处的任务改成自己组的职责。
 - **组带来的线**由 `squadChannels` 算成等价的 `channels`：组长和每个组员、和 `notices.to`、和别的组长随时能互相发消息；组员之间在同一任务里；`notices.sender` 能发给组长。都不能插话、不能开 Turn。`teamChannels` 是写出来的加上组带来的，授权、`project plan` 的“谁都找不到这个成员”、加微信群时说的那几行，都读它。加微信群时，新助手跟着模板进同一个组。
 - **写错了整份拒绝，原因写在拒绝里**：组员或组长不是成员，一个人在两个组，两个组同名，组长没绑 Session、和别的成员共用一个身份、就是 `notices.to` 或 `notices.sender`，有组长却没写 `notices` 或 `channels`。
@@ -1245,7 +1255,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 级别 | 送达 | 种类 |
 | --- | --- | --- |
-| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛）、`review_needs_owner`（流转审核结论要使用者定）、`check_not_recorded`（检查人看过一项但没记观察） |
+| 立即 `immediate` | Leader 下一个能接收的时点就送，不等 60 秒，排在汇总项前面，同一包里也带上此刻在等的汇总项 | `acceptance_blocked`（验收安排受阻）、`run_submission_blocked`（提交受阻）、`run_without_submission`（Run 结束未提交，被叫停的 Run 除外）、`task_question`、`task_blocker`、`observation_failed`（验收观察记了失败，也包括“未使用”）、`line_entry_suspended`（Session 队伍项挂起）、`direct_dispatch_blocked`（定时直派受阻或等待过久）、`direct_circuit_open`（定时直派熔断）、`session_repeated_failure`（同一 Session 连续三次以同一预检原因失败）、`check_not_started`（流转检查项排队超时没开工）、`condition_failed_repeatedly`（同一判据反复打回）、`rework_not_converging`（来回返工没有收敛）、`review_needs_owner`（流转审核结论要使用者定）、`check_not_recorded`（检查人看过一项但没记观察）、`squad_raised`（组里报上来的，迁移 229） |
 | 汇总 `digest` | 等满 60 秒进下一包 | `delivery`、`observation_used`（验收观察记了使用）、`task_todo`、`task_attention`、`line_confirmation_returned`（Session 退回执行确认）、`schedule_skips_escalated`（定时任务连续跳过），`close_ready`（关闭条件已全部满足、Task 还开着），以及较早的种类 `observation` |
 | 只记录 | 不是通知，不唤醒 Leader | `run_stopped`、`attention_resolved`、`notice_withdrawn`、`line_entry_appended`、`line_entry_started`、`line_entry_ended`、`direct_dispatched`、`direct_dispatch_skipped` |
 
@@ -1253,10 +1263,10 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 - **入库。** 数据库触发器在源写入的同一事务里登记通知：待编排的 Task（`task_todo`）、封存的 Delivery、独立使用 Observation（按结论拆开：`used` 是 `observation_used`，`failed`、`notUsed` 是 `observation_failed`）、Task 通道里的问题与阻塞、终态却缺少本人提交的 Run、提交被封存阻断的 Run、阶段关注（`task_attention`）、验收安排受阻（`acceptance_blocked`），以及上表其余种类。普通进度、阅读、审阅和计划变化不进入。同一来源只登记一次。
 - **可以关闭了（`close_ready`，迁移 189）。** 验收者往往先签 `used`、PR 后合并，合并在库里不留事件。协调服务每分钟找出“当前修订最新交付已通过、最新观察是 `used` 且已过 30 分钟、没有未结的 Run、验收接力都已满足、还开着”的 Task，先看工作索引是不是“待关闭”（在等发布或等另一个未关闭任务的不提醒），再用 `task.close` 自己的判定（含合并事实，只读，不占项目写锁）核一遍，能关的给 Leader 登记一条汇总级通知，每份交付只一条；每轮最多核 20 件，按顺序轮转，一直被拒的不会挡住别的；Task 关闭或换了修订后没送出的撤回（`CLOSE_READY_SUPERSEDED`）。系统不代关：没核的条目能否接受、“关闭后下一步”怎么安排由 Leader 判断。关闭规则不变。
-- **投递。** 协调服务的通知泵（私有配置 `leaderResultNotices`，每个项目至多一个目标）把待投递通知发给 Leader。投递前逐次核对：目标已配置；技术通知者与 Leader 接收者是不同 actor，前者可写 `session`、后者另有 `session` 决定权；项目里恰有一个试行或活跃的 system Lead Role 且与配置一致；该 Role 恰有一个就绪 Session 且与配置一致；Session 执行授权与精确消息授权都在。
+- **投递。** 协调服务的通知泵（私有配置 `leaderResultNotices`，每个项目至多一个目标）把待投递通知发给 Leader。团队文件里有组长的组，本组任务上的事改发给组长：每个收件人各排各的队，谁忙都不挡别人；`level: immediate` 只管 Leader 那一份。组长的资格按当前团队文件核（Session 就绪、有 `task` 类权限、有执行和消息授权），不要决定权。包记着是哪个组的（`leader_notice_packet.squad`，Leader 的为空）。投递前逐次核对：目标已配置；技术通知者与 Leader 接收者是不同 actor，前者可写 `session`、后者另有 `session` 决定权；项目里恰有一个试行或活跃的 system Lead Role 且与配置一致；该 Role 恰有一个就绪 Session 且与配置一致；Session 执行授权与精确消息授权都在。
 - **通知包开关。** 私有配置 `leaderResultNotices.packets` 默认关闭：关闭时一条通知一条消息（`via_packet` 为 false）。打开后，之后新产生的通知走通知包：通知泵每轮把开关抄进 `leader_notice_packet_mode`，由插入触发器给新通知打标；打开前已有的通知和旧通知的恢复替换件永远走旧路径。再关闭时，还没有进过任何包的通知回到旧路径；已经进过包的项仍按包处理完。出问题时改配置即可退回，不必重新发布。
 - **合包条件。** 一个包把等待中的通知合成一条消息：最早一项等满 60 秒（数据库时间）、Leader 空闲（没有 Run 或消息回合在进行）、没有“可以开始”的人的消息在排队、恢复门打开时才合成。判断“有人的消息在等”与消息泵用同一个条件：缺发送者授权而受阻的消息、被 Run 停止取代而未确认的消息，消息泵自己会跳过，不算在等。每包最多 20 项、8 KB（`PACKET_BYTE_BUDGET`，数据库也限 8192 字节）：先尽量写完整行，放不下的降为摘要行，再放不下只写通知 ID，“上一轮已读到过”标记在各种写法里都保留。包里的立即项在行首标“立即·”。每包送出前沿用对通知消息的开始前检查，达到阈值或预算就不开始，交接后再继续。
-- **处置。** Leader 用 `leader.notice.handle`（带通知 ID、当前版本、`handled` 或 `deferred` 与原因；延后要写“不早于”时间）处置。同一条通知进过几包的，`packetId` 说明是哪一包，不写就是最近那一包。处理后才算“已处理”；延后的项到时间后进下一包。
+- **处置。** Leader 用 `leader.notice.handle`（带通知 ID、当前版本、`handled` 或 `deferred` 与原因；延后要写“不早于”时间）处置。同一条通知进过几包的，`packetId` 说明是哪一包，不写就是最近那一包。处理后才算“已处理”；延后的项到时间后进下一包。组长定不了的用 `leader.notice.raise`（通知 ID、`packetId`、当前版本、一句话）：自己那一条记成处理了，统筹马上收到一条 `squad_raised`，带着这句话；统筹早就收到过的不写第二条，回执里说明。只有组长能用，有决定权的身份也不行。
 - **读取。** `GET /api/projects/:projectId/leader-notice-packets/:packetId` 读包、各次送达和各项版本；通知读回（`work leader notices`）里每条包通知带 `viaPacket` 与 `packet`（包状态、项状态、是否读到过、处置、版本）。只记录事件读 `GET /api/projects/:projectId/leader-records?taskId=&kind=&limit=&cursor=`，`kind` 取上表任一种，按时间从旧到新续页，项目读权限即可；调度板与每日评估读这个接口。
 - **按包恢复。** 恢复门关闭时受阻的包出现在 Leader 工作索引（`work-management/index?view=tasks` 的 `blockedNoticePackets`，含包编号和该做什么）。恢复要两步：先按 Session 恢复流程恢复恢复门，再执行 `request leader.notice.recover --id 包编号`（body 只写 `reason`）。之后其中的项进下一包，用新的包和新的 ID 重送并带“上一轮已读到过”标记。
 - **按通知恢复。** `leader.notice.recover` 的旧形式（body 带 `expectedOperationId`、`newNoticeId`、`newMessageId`、`newOperationId` 四个不同的 ID 和 `reason`）按通知恢复被拒绝的一条一消息的通知，建立带全新 ID 的新通知，并关联原通知与原拒绝；供通知包之前已有的通知使用。
@@ -1266,13 +1276,13 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **状态只说明到哪一步。** `linked` 只表示已保存一条受管 Session 消息；原生 Turn、Leader 是否读到、后续安排和 Task 关闭各看自己的记录。投递前核对任一不满足时通知保持 `pending` 并记下原因，不改投别处。收件人一旦固定就不自动改投；原消息操作被明确拒绝时转为 `blocked`，不以原 ID 自动重试。
 - **立即级的约束。** 立即级仍受恢复门、“人的消息在排队”、Leader 正在执行（不打断）、每包 20 项与 8 KB 的约束；多于一包的立即通知排在前面、连续成包，汇总项的积压不会挡住它们。Leader 正在执行时通知先攒着。
 - **至少送达一次。** 读到包的那一轮失败时，项回到待发并标“上一轮已读到过”；恢复门关闭时该包标为 `blocked`，项保持原位、不自动重试。结果未知的只读对账，不重发。
-- **谁能运行包的步骤。** `leader.noticePacket.build`、`.sent`、`.observe` 只允许配置里的通知发送身份（`targets[].senderActorId`，且仍是持 `task` 类的项目成员）运行；Leader 自己、其他有 `management` 类别与决定权的身份和没配置时都被拒绝（`FORBIDDEN`），不能不经回合就把项改成已送达或已看到。`leader.notice.handle` 需要 `task` 类与决定权；组长没有决定权，也能处理发到自己会话的那一包（带 `packetId`）。按包恢复的 HTTP 入口要 `management` 类别与决定权，它执行的 `leader.noticePacket.recover` 命令还要 `task` 类与决定权；按通知恢复的入口同样要 `management` 决定权。版本过期被拒，同一操作 ID 重放不重复生效。
+- **谁能运行包的步骤。** `leader.noticePacket.build`、`.sent`、`.observe` 只允许配置里的通知发送身份（`targets[].senderActorId`，且仍是持 `task` 类的项目成员）运行；Leader 自己、其他有 `management` 类别与决定权的身份和没配置时都被拒绝（`FORBIDDEN`），不能不经回合就把项改成已送达或已看到。`leader.notice.handle` 需要 `task` 类与决定权；组长没有决定权，也能处理、交上去发到自己会话的那一包（带 `packetId`）。按包恢复的 HTTP 入口要 `management` 类别与决定权，它执行的 `leader.noticePacket.recover` 命令还要 `task` 类与决定权；按通知恢复的入口同样要 `management` 决定权。版本过期被拒，同一操作 ID 重放不重复生效。
 - **过时判断在打包事务里做。** 选入的待办通知在 `leader.noticePacket.build` 的事务内按 Task 行锁重新判断，已过时则整次打包被拒、下一轮重来；被撤回的待办必须真的已过时，并在同一事务里为 Task 的当前修订补一条新通知，每个修订最多一条。当前修订 Leader 已经复核过的不补；复核以后 Task 自己又变了，或者直接前置变了（任务、关闭、队列、交了、真用的约定或记录），那次复核就不算，照样补。页面要不要重看，按同一份名单判断。前置变了这件事本身不另发通知，只在撤回旧通知时这样判断。过时项即使这一批没有可送的也会撤回（只记“已撤回”，不建消息）；读候选时分页向后读，排在前面的过时或来源不明的项不会挡住后面的新通知。
 - **人的消息先于通知包，让路要真的取消。** 包的消息还没开始而有人的消息在等，或 Leader Session 已换、通知被关闭、接收者失去资格时，通知泵用消息发送者的身份取消这条包消息；只有取消成功才把包记为“已撤回”，项回到下一包。取消被拒绝（消息版本变了、已经开始）时不记撤回，下一轮按消息的实际状态对账：已开始则记为已送入，之后失败则项带“已读到过”标记。消息泵在启动包消息前问同样的问题（Leader Session 仍是目标、通知仍开着、没有人的消息在等），所以包消息与人的消息不会互相等住。
 - **对账覆盖项目所有未结束的包。** Leader 换 Session 后，旧 Session 上的包按它自己的消息状态收尾：没开始的取消并撤回，项回到候选；已读到的一轮失败则带“已读到过”标记回到候选（旧 Session 的恢复门不再拦这些项）。
 - 通知由数据库触发器生成，所以批量导入业务历史同样会生成通知；迁移后的处置见[部署与迁移](deployment.md#5-迁移之后重新接入)。接线、诊断与恢复步骤见[运行接线手册](../development/runtime-operations.md#1-leader-结果通知)。
 
-**代码位置。** `packages/contracts/src/leader-notices.ts`（`@evoloop/contracts/leader-notices`）、`leader-notice-packets.ts`；`apps/coordinator/src/leader-results/pump.ts`、`apps/coordinator/src/work-management/leader-notice-routes.ts`；迁移 046、047（通知与恢复）、054（`task_attention`）、062（`acceptance_blocked`）、089（通知包）、104（分级）、106（队伍事件）、108（定时直派）。
+**代码位置。** `packages/contracts/src/leader-notices.ts`（`@evoloop/contracts/leader-notices`）、`leader-notice-packets.ts`；`apps/coordinator/src/leader-results/pump.ts`、`apps/coordinator/src/work-management/leader-notice-routes.ts`；迁移 046、047（通知与恢复）、054（`task_attention`）、062（`acceptance_blocked`）、089（通知包）、104（分级）、106（队伍事件）、108（定时直派）、229（组）。
 
 ### 驻留队列：领取、预算、重试与返工
 

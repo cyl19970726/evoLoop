@@ -109,6 +109,7 @@ export const commandPermissionPolicy = {
   "message.group.update": management(true),
   "message.group.health.report": task(),
   "leader.notice.handle": task(true),
+  "leader.notice.raise": task(true),
   "leader.noticePacket.build": task(),
   "leader.noticePacket.observe": task(),
   "leader.noticePacket.recover": task(true),

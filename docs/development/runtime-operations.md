@@ -629,6 +629,8 @@ DEC-038 规定同职责一次只加一个实例，上一个有了被接受的交
 
 **开关（默认关闭）。** 在 `leaderResultNotices` 里加 `"packets": true`：之后新产生的通知走通知包；不写或 `false` 时，新通知仍是一条通知一条消息，与未发布这个功能时一致（迁移 089 本身只加一列和一张开关表，不改变既有行为）。通知泵每轮重读配置并把开关抄进数据库，不需要重启。`enabled:false` 时不投递新通知，但已发出的包仍会收尾（对账、取消没开始的包消息）。回退：把 `packets` 改回 `false`——没进过包的通知回到旧路径，进过包的项由包处理完。上线要先看发布顺序：089 不得早于 084–088 进入正式库。
 
+团队文件里写了有组长的组，要开着这个开关组长才收得到；关着时通知照旧都到 Leader。`GET /api/projects/PROJECT/work-management/notices` 的 `packets` 说现在开没开。组长收不到满 10 分钟，压着的卡住类通知会报给 Leader；这个时长由正在跑的协调服务自己数，重启后重新数。
+
 通知泵在发现等待中的新通知时按包送达：最早一项等满 60 秒、Leader 空闲、没有可以开始的人的消息排队、恢复门打开才合成一包并发一条消息。包的步骤（`leader.noticePacket.build`、`.sent`、`.observe`）只由配置里的通知发送身份（`senderActorId`）运行，Leader 和其他有 `management` 类别与决定权的身份不能运行；它们的处置命令 `leader.notice.handle` 需要 `management` 类别。逐项状态、各步骤和恢复见[接口合同](../architecture/contracts.md#leader-通知层)。
 
 **受阻的包。** 读到包的那一轮失败而恢复门关闭时包为 `blocked`，出现在 Leader 工作索引的 `blockedNoticePackets`。先恢复恢复门，再 `request leader.notice.recover --id 包编号 --file BODY.json --receipt UUID`（body `{"reason":"..."}`）恢复这一包。
