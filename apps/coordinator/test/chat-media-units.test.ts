@@ -10,7 +10,7 @@ import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import { parseTurnDiff } from "../src/chat-media/diffs.js";
 import { sniffImage } from "../src/chat-media/images.js";
 import { localImageRefs } from "../src/chat-media/media.js";
-import { checkOf, tailLines } from "../src/chat-media/pull-requests.js";
+import { checkOf, snapshotOf, tailLines } from "../src/chat-media/pull-requests.js";
 import { ReadRefusal, readRegularFile } from "../src/chat-media/safe-read.js";
 
 const png = (w: number, h: number) => {
@@ -149,6 +149,11 @@ test("PR numbers and checks map from what the host reports", () => {
   assert.equal(checkOf({ __typename: "CheckRun", name: "x", status: "COMPLETED", conclusion: "CANCELLED" }).status, "cancelled");
   assert.equal(checkOf({ __typename: "StatusContext", context: "ci/x", state: "SUCCESS", targetUrl: "u" }).status, "success");
   assert.equal(checkOf({ __typename: "StatusContext", context: "ci/x", state: "ERROR" }).status, "failure");
+  const said = { title: "修好了", url: "https://github.com/o/r/pull/9", state: "MERGED", mergedAt: "2026-12-01T04:00:00Z", headRefName: "fix/x", baseRefName: "main", headRefOid: "abc", commits: [{}, {}],
+    statusCheckRollup: [{ __typename: "StatusContext", context: "ci/x", state: "SUCCESS" }] };
+  assert.deepEqual(snapshotOf(9, said), { number: 9, title: "修好了", url: "https://github.com/o/r/pull/9", state: "merged", mergedAt: "2026-12-01T04:00:00Z", headBranch: "fix/x", baseBranch: "main", headSha: "abc",
+    commitCount: 2, checks: [{ name: "ci/x", detailsUrl: null, status: "success" }] });
+  assert.deepEqual([snapshotOf(9, { ...said, state: "OPEN", mergedAt: null }).mergedAt, snapshotOf(9, { ...said, state: "CLOSED", mergedAt: undefined }).mergedAt], [null, null]);
   const tail = tailLines(Array.from({ length: 100 }, (_, i) => `job\tstep\t2026-01-01T00:00:00Z line ${i}`).join("\n"));
   assert.equal(tail.length, 40);
   assert.ok(tail.at(-1)!.endsWith("line 99"));

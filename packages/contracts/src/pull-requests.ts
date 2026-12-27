@@ -3,6 +3,8 @@ export type PullRequestCheckStatus = "pending" | "success" | "failure" | "skippe
 export interface PullRequestCheck { name: string; status: PullRequestCheckStatus; detailsUrl: string | null; logTail?: string[] }
 export interface PullRequestSnapshot {
   number: number; title: string; url: string; state: PullRequestState;
+  /** When it was merged (UTC); null: it is not, or it was read before this was kept. */
+  mergedAt: string | null;
   headBranch: string; baseBranch: string; headSha: string; commitCount: number; checks: PullRequestCheck[];
 }
 export interface PullRequestStatus {
