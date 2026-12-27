@@ -13,7 +13,7 @@ import type { ProviderProbeResult } from '@evoloop/contracts/runtime';
 import type { SessionMessageRecord } from '@evoloop/contracts/session-messages';
 import { migrate,PostgresUnitOfWork } from '../src/index.ts';
 import { SessionMessagePump } from '../../../apps/coordinator/src/session-messages/pump.ts';
-import { ProviderRecoveryPump } from '../../../apps/coordinator/src/provider-recovery/pump.ts';
+import { ProviderRecoveryPump, longStopText } from '../../../apps/coordinator/src/provider-recovery/pump.ts';
 
 const url=process.env.TEST_DATABASE_URL!;
 const schema=`el_recover_${randomUUID().replaceAll('-','').slice(0,16)}`;
@@ -178,6 +178,8 @@ test('a login that ends while the quota is spent: the pause says so from then on
   const login=await next();
   assert.deepEqual([login.category,login.reason,login.state,login.version],['authentication_failed',loggedOut.summary,'held',first.version]);
   assert.ok(Date.parse(login.nextProbeAt!)>time,'it goes on by itself once somebody has logged in');
+  const toLeader=(hold:typeof login)=>longStopText({...hold,tasks:0,messages:0});
+  assert.match(toLeader(login),/登录失效了.*要先有人重新登录。系统会在 .* 自己再试/,'the Leader is not told only to wait');assert.doesNotMatch(toLeader(first),/登录/);
   await assert.rejects(service.preflightDispatch(projectId,queued.id),/鉴权失败/);
   // No answer, and a refusal that says nothing of either, leave it as it is.
   answer={outcome:'error',detail:'no engine'};assert.equal((await next()).category,'authentication_failed');
