@@ -121,7 +121,7 @@ export interface ProviderHold {
   projectId:string;id:string;provider:'codex'|'claude';state:'held'|'released';category:string;
   quotaResetAt:string|null;quotaResetText:string|null;
   causeSessionId:string|null;causeMessageId:string|null;reason:string;version:number;openedAt:string;
-  /** When the system next tries the provider by itself; null when it will not (authentication, tries used up, released). */
+  /** When the system next tries the provider by itself; null when it will not (opened for authentication, tries used up, released). */
   nextProbeAt:string|null;probeAttempts:number;
   /** The latest of those tries, in the hold list only; `outcome` null: started and not reported back. */
   lastProbe:{at:string;outcome:'passed'|'refused'|'error'|null;detail:string|null}|null;

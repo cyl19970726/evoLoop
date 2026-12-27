@@ -12,7 +12,7 @@ const EMAIL = "(?:(?<![\\w.+-])[\\w.+-]{0,64}(?:…|\\.{3}|\\*{2,8})?@[\\w-]{1,6
 export const ADDRESS = new RegExp(EMAIL, "i");
 
 // Links, paths, flags, days, times, versions, files, names of algorithms and amounts with a unit: letters and digits together, and still no password.
-const ORDINARY = /^(?:[a-z][\w+.-]*:\/\/|[.~]{0,2}\/|--?[a-z]{2}|#\d+$|\$[({A-Z_])|^\d{4}-\d\d(?:-\d\d)?(?!\d)|^\d{1,2}:\d\d|^v?\d+(?:\.\d+)+$|^[\w./-]+\.(?:[cm]?[jt]sx?|json|jsonl|md|ya?ml|env|txt|log|sh|py|sql|html|css|toml|png|jpe?g|pdf|csv|swift)$|^(?:sha|md|utf|base|aes|bcrypt|argon|oauth|http)-?\d+$|^\d+(?:px|ms|s|m|h|d|kb|mb|gb|%|rem|em)$/i;
+export const ORDINARY = /^(?:[a-z][\w+.-]*:\/\/|[.~]{0,2}\/|--?[a-z]{2}|#\d+$|\$[({A-Z_])|^\d{4}-\d\d(?:-\d\d)?(?!\d)|^\d{1,2}:\d\d|^v?\d+(?:\.\d+)+$|^[\w./-]+\.(?:[cm]?[jt]sx?|json|jsonl|md|ya?ml|env|txt|log|sh|py|sql|html|css|toml|png|jpe?g|pdf|csv|swift)$|^(?:sha|md|utf|base|aes|bcrypt|argon|oauth|http)-?\d+$|^\d+(?:px|ms|s|m|h|d|kb|mb|gb|%|rem|em)$/i;
 const NOTHING = /^(?:string|number|boolean|null|undefined|true|false|unknown|any|none|void|never|required|optional|missing|empty|wrong|invalid|hidden|unset)\b/i;
 
 const digits = (word: string): boolean => /^\d{4,}$/.test(word);
@@ -68,6 +68,12 @@ const RULES: Rule[] = [
   rule(`(?:助记词|mnemonic|(?:seed|recovery)[ -](?:phrase|words))[^a-z\\n]{1,12}(?:is[ \\t]+)?(?<v>[a-z]{3,8}(?:[ ,]+[a-z]{3,8}){11,23})`, always),
 ];
 
+/** Looked for only once everything else is covered: see `atLast` in `mask.ts`. An archive opened, and the words that open a wallet when they stand one to a line or have numbers, some of them covered by now. */
+const LATE: Rule[] = [
+  rule(`\\bunzip\\b[^\\n|;&]{0,200}?[ \\t]-P[ \\t]*(?<v>${QUOTED})`, word => like(word.replace(/^["']|["']$/g, ""))),
+  rule(`(?:助记词|mnemonic|(?:seed|recovery)[ -](?:phrase|words))[^a-z]{1,16}(?:is[ \\t]+(?:\\d[^a-z]{1,4})?)?(?<v>[a-z]{3,8}(?:[\\s,，、]+(?:\\d{1,2}[.、)）:：]?\\s*)?(?:[a-z]{3,8}|⟦遮住了⟧)){11,23})`, always),
+];
+
 /** Text kept inside another text writes its line ends as `\\n`. Here they are line ends again, at the same places. */
 export const unescaped = (text: string): string => text.replace(/(?<!\\)\\+[nr]|<w?br[ \t]{0,4}\/?>/g, sign => "\n".padStart(sign.length)).replace(/(?<!\\)\\+t/g, sign => "\t".padStart(sign.length));
 
@@ -76,15 +82,25 @@ export function passwordSpans(text: string, telling: (name: string) => boolean):
   const open = unescaped(text);
   return open === text ? spansIn(text, telling) : [...spansIn(text, telling), ...spansIn(open, telling)];
 }
+export function lateSpans(text: string): Span[] { const open = unescaped(text); return open === text ? ruled(text, LATE) : [...ruled(text, LATE), ...ruled(open, LATE)]; }
 function spansIn(text: string, telling: (name: string) => boolean): Span[] {
-  const spans: Span[] = [];
-  for (const { find, when } of RULES) for (const hit of text.matchAll(find)) {
-    const [from, to] = (hit.indices!.groups!.v ?? hit.indices!.groups!.w)!, word = text.slice(from, to).replace(/<\/?[A-Za-z][^]*$/, "").replace(/["'`,;|)\]}>。】]{1,4}$/, "");
-    if (word && when(word)) spans.push([from, from + word.length]);
-  }
+  const spans = ruled(text, RULES);
   blocks(text, telling, spans); columns(text, telling, spans);
   return spans;
 }
+function ruled(text: string, rules: readonly Rule[]): Span[] {
+  const spans: Span[] = [];
+  for (const { find, when } of rules) for (const hit of text.matchAll(find)) {
+    const [from, to] = (hit.indices!.groups!.v ?? hit.indices!.groups!.w)!, word = text.slice(from, to).replace(/<\/?[A-Za-z][^]*$/, "").replace(/["'`,;|)\]}>。】]{1,4}$/, "");
+    if (word && when(word)) spans.push([from, from + word.length]);
+  }
+  return spans;
+}
+
+/** Letters with a number or a sign among them, and no name, link, file or address: once somebody says that it is a password, it can be known again elsewhere. */
+export const knowable = (word: string): boolean => word.length >= 6 && word.length <= 40 && mixed(word) && !ADDRESS.test(word);
+/** What stands after the colon where a password is spoken of, whatever is said in between: 密码是：X, 密码（新）：X, password is: X. `also`: more ways to speak of one. */
+export const saidWords = (text: string, also: string): string[] => [...text.matchAll(new RegExp(`(?:${SAID}|${TYPED}|${also})(?:(?!单号|订单|套餐|型号)[^\\n:：，,。；;！？、]){0,12}[:：][ \\t　]*${LEAD}(${WORD})`, "gi"))].map(hit => hit[1]!);
 
 /** `password: >-` with the value on the lines below, further in than the name. */
 function blocks(text: string, telling: (name: string) => boolean, spans: Span[]): void {
@@ -124,7 +140,8 @@ function columns(text: string, telling: (name: string) => boolean, spans: Span[]
 /** Passwords told apart in one opened stretch, covered wherever else they stand in it, beside no word that tells. Only those that look like nothing else: a number or a plain word would take ordinary text with it. Held in memory only. */
 export class Known {
   private readonly words = new Set<string>();
-  add(word: string): void { if (strong(word)) this.words.add(word); }
+  /** `sure`: it was told to be one, whatever it looks like. */
+  add(word: string, sure = false): void { if (sure || strong(word)) this.words.add(word); }
 
   learn(text: string, telling: (name: string) => boolean): void {
     if (/@|邮箱|密|口令|码|碼|pass|pwd|pw|cred|login|auth/i.test(text)) for (const [from, to] of passwordSpans(text, telling)) this.add(text.slice(from, to));

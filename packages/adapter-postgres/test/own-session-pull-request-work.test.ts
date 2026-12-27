@@ -12,11 +12,12 @@ import { after, before, test } from "node:test";
 import pg from "pg";
 import type { AuthConfig, Command, CommandResult, MergeFact, Principal } from "@evoloop/contracts";
 import type { OwnSessionPullRequest, OwnSessionWork } from "@evoloop/contracts/own-sessions";
-import { ownSessionIsDoingIt } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
 import { WorkflowService } from "@evoloop/core";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { liveOwnSessions } from "../src/own-sessions.ts";
 import { readLeaderWorkTask } from "../src/work-index.ts";
+import { readGoalMap } from "../../../apps/coordinator/src/goal-map/routes.ts";
 import { OwnSessionService, type OwnSessionServiceDeps } from "../../../apps/coordinator/src/own-sessions/service.ts";
 import type { PullRequestDetails } from "../../../apps/coordinator/src/own-sessions/git.ts";
 import { ownSessionsConfigurationSchema } from "../../../apps/coordinator/src/own-sessions/config.ts";
@@ -110,6 +111,10 @@ before(async () => {
   writeFileSync(join(repository, "README.md"), "一\n");
   git(repository, "add", "-A"); git(repository, "commit", "-m", "start"); git(repository, "push", "origin", "main");
   mkdirSync(join(directory, "trees"), { recursive: true });
+  // After each Turn the branch is asked for a pull request opened by hand. The computer's own `gh` cannot say for this remote, and is asked again
+  // and again: those of the tests before then take all the places of a look. This one says that there is none, which is asked once for each Turn.
+  mkdirSync(join(directory, "bin")); writeFileSync(join(directory, "bin", "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  process.env.PATH = `${join(directory, "bin")}:${process.env.PATH}`;
 });
 after(async () => {
   for (const one of services) await one.stop();
@@ -206,6 +211,22 @@ test("it is registered with the page 改软件 of this repository, which has to 
   const one = await opened(), at = await look(one), { task: made, proposal, revisions } = await task(one.taskId);
   assert.ok(made, at.why!);
   assert.deepEqual([revisions[0]!.method, proposal!.parts], ["method-change-software", [{ kind: "pull_request", name: "PR", fromMethod: true }]]);
+});
+
+test("one that was there before the Session is somebody else's: shown, and nothing is done with it until the owner asks for it here", async () => {
+  const one = await opened({ createdAt: "2020-01-01T00:00:00Z", body: "什么都没写", checks: [check("unit", "failure")], mergeable: false });
+  const { step, why } = await look(one, {}, 3);
+  assert.equal(step, "not_registered"); assert.match(why!, /会话开始以前就开着/);
+  assert.equal((await task(one.taskId)).task, null);
+  assert.deepEqual([ran, told, said, await queued(one)], [[], [], [], []]);
+  assert.equal(await recordedState(one), "open");
+  await pool.query("INSERT INTO own_session_operation(project_id,operation_id,own_session_id,action,request_hash,created_at) VALUES($1,$2,$3,'pull_request',$4,$5)",
+    [projectId, randomUUID(), one.id, "a".repeat(64), now()]);
+  await look(one, { body: body(), checks: green, mergeable: true });
+  assert.ok((await task(one.taskId)).task, "asked for here: theirs to have tried");
+  const own = await opened({ createdAt: new Date(Date.now() + 60 * MINUTE).toISOString() });
+  await look(own);
+  assert.ok((await task(own.taskId)).task, "opened after the Session was, in the conversation");
 });
 
 test("registered, handed in when its checks passed, tried, merged: one step after another, each once", async () => {
@@ -855,6 +876,54 @@ test("merged before it was tried through: the Leader is told once, and the Task 
   const never = await opened({ state: "merged", mergedAt: now() });
   // Nothing is left to be said of it: it is shown as the pull request it is, like every one from before who tries was named.
   assert.deepEqual([await look(never), await recordedState(never), ran], [undefined, "merged", []]);
+});
+
+test("merged and not handed in: once the Leader was told, nobody is said to be at it any more, on the work list and on the goal map", async () => {
+  const merged = () => ({ state: "merged" as const, mergedAt: now() });
+  const working = async (one: Opened) => (await readGoalMap(pool, projectId, owner)).tasks.find(item => item.id === one.taskId)!.working;
+  const said = async (one: Opened) => { const { version, actionTaken, waitingOn } = await written(one); return { version, words: actionTaken, waitsFor: waitingOn?.kind, next: await nextAction(one), working: await working(one) }; };
+
+  // Not told yet: what stands there stays, and it is looked at again.
+  const never = await opened({ checks: [check("unit", "pending")] }); await look(never);
+  const before = await said(never);
+  assert.deepEqual([before.words, before.waitsFor, before.next, before.working], [ownSessionIsDoingIt, "session", "一个会话在做，等它交付；不用再派人", true]);
+  state.hears = "later";
+  try { await look(never, merged(), 2); assert.deepEqual([await said(never), await recordedState(never), told.length], [before, "open", 0]); } finally { state.hears = "told"; }
+  // Somebody else wrote to the Task just then: it is done at the next look, and he is not told twice.
+  const held = workDeps.execute; let lost = 0;
+  workDeps.execute = async (principal, command) => { if (!lost && command.type === "task.attention.followUp.set") { lost++; return { status: "rejected", operationId: command.operationId, code: "VERSION_CONFLICT", message: "changed" } as CommandResult; } return held(principal, command); };
+  try { await look(never); assert.deepEqual([lost, await said(never), await recordedState(never), told.length], [1, before, "open", 1]); } finally { workDeps.execute = held; }
+  await look(never);
+  const after = { version: before.version + 1, words: ownSessionWasMerged, waitsFor: "leader", next: "PR 已经合了，任务还没交付好，等组长收", working: false };
+  assert.deepEqual([await said(never), await recordedState(never), told.length, (await task(never.taskId)).task!.state], [after, "merged", 1, "in_progress"]);
+  assert.match(told[0]!.words, /没等试完就合了。任务还开着，请定怎么收/);
+
+  // Sent back, and merged before it was handed in again; whether the Session was at it, or was stuck and the Leader had it.
+  for (const stuck of [false, true]) {
+    const back = await opened(); await look(back, {}, 3); await answer(back, "failed"); await look(back);
+    if (stuck) { await turnsOver(back); await look(back, {}, 3); await turnsOver(back); await look(back, {}, 3); }
+    const was = await said(back); assert.deepEqual([was.words, was.working], stuck ? [ownSessionIsStuck, false] : [ownSessionIsDoingIt, true]);
+    await look(back, merged()); const is = await said(back);
+    assert.deepEqual([is.words, is.waitsFor, is.working, await recordedState(back)], [ownSessionWasMerged, "leader", false, "merged"]);
+    assert.match(is.next, /不需要再验收；PR 已经合了，任务还没交付好，等组长收$/);
+  }
+
+  // What the Leader wrote there himself is his.
+  const his = await opened({ checks: [check("unit", "pending")] }); await look(his); const { task: it } = await task(his.taskId);
+  await apply("lead", { type: "task.attention.followUp.set", taskId: his.taskId, expectedTaskVersion: it!.version, expectedTaskRevisionId: it!.currentRevisionId, expectedVersion: (await written(his)).version,
+    waitingOn: { kind: "user", id: null }, decision: "waiting", actionTaken: "先放一放", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
+  const own = await said(his); await look(his, merged()); assert.deepEqual([await said(his), await recordedState(his), told.length], [own, "merged", 1]);
+
+  // Nobody can ever be told: it is not looked at again, so what stands there is put right all the same.
+  const alone = await opened({ checks: [check("unit", "pending")] }); await look(alone); state.hears = "never";
+  try { await look(alone, merged()); assert.deepEqual([(await said(alone)).words, await recordedState(alone), told.length], [ownSessionWasMerged, "merged", 0]); } finally { state.hears = "told"; }
+
+  // Handed in, tried or not: as it was.
+  for (const tried of [false, true]) {
+    const handed = await opened(); await look(handed, {}, 3); if (tried) { await answer(handed, "used"); await look(handed); }
+    const stands = await said(handed); assert.equal(stands.working, false);
+    await look(handed, merged()); assert.deepEqual([await said(handed), await recordedState(handed), told.length], [stands, "merged", tried ? 0 : 1]);
+  }
 });
 
 test("a Task that handed the same pull request in already is shown and left alone", async () => {

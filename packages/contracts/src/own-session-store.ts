@@ -11,6 +11,8 @@ export const ownSessionScope = (id: string) => `own-session:${id}`;
 export const ownSessionIsDoingIt = "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。";
 /** The same once the Session does not go on: the Leader is told why. */
 export const ownSessionIsStuck = "会话接着做不下去，原因由服务发给组长，等组长定。";
+/** The same once its pull request was merged with nothing handed in that holds: nobody is at it any more. The Leader is told first, where he can be. */
+export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，等组长收。";
 export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");
 
 /** What the service keeps about an own Session. `own-sessions.ts` is what clients see of it. */
@@ -61,9 +63,16 @@ export interface OwnSessionReader {
    * ended, for it can be reopened. A merged one never changes again. Left out while a pull request is being asked for.
    */
   following(): Promise<OwnSessionRecord[]>;
+  /**
+   * Those with a branch and a Turn that is over whose pull request is not known to be open, or whose `problem` may be waiting for GitHub: each
+   * with a mark of its last such Turn. Left out while a pull request is being asked for, and while a Turn is under way.
+   */
+  unrecorded(): Promise<Array<{ record: OwnSessionRecord; turn: string }>>;
   /** Of these IDs, those of an own Session or of something in one, each with who opened it. */
   openers(ids: readonly string[]): Promise<Map<string, string>>;
   operation(operationId: string): Promise<OwnSessionOperation | null>;
+  /** The owner pressed for a pull request in this Session, or ended it with one. */
+  askedForPullRequest(id: string): Promise<boolean>;
   /** The Task that handed this pull request in last, whoever registered it. */
   deliveredBy(value: OwnSessionPullRequest): Promise<string | null>;
   roleFor(runtime: RuntimeProvider): Promise<string | null>;

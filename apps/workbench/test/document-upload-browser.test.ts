@@ -59,7 +59,7 @@ test("the upload form reads the file, saves the receipt first and sends the same
   await page.goto(`${base}/p/${projectId}/documents`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  await page.getByRole("button", { name: "保存文档" }).click();
+  await page.getByRole("button", { name: "新建文档" }).click();
   const form = page.getByRole("form", { name: "导入过程文档" });
   await form.waitFor();
   assert.equal(await form.evaluate(element => element.hasAttribute("data-ui") && !element.closest("[data-legacy]")), true, "new markup, no old wrapper");

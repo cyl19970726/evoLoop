@@ -383,6 +383,87 @@ test("changing the template returns the schedule to the Leader at once; a paused
   assert.deepEqual((await r.logOf(other)).map(row => [row.state, row.reason]), [["fell_back", "POLICY_REVOKED"]]);
 });
 
+test("a direct schedule goes by what was accepted of its Role: a revision that waits, a new Session or a continued trial leaves it direct; an accepted new text returns it to the Leader", async t => {
+  const r = await rig(t), a = await r.session(); await r.setList([a]);
+  const now = Date.now(), at = (days: number) => new Date(now + days * 24 * HOUR).toISOString();
+  const firstTaskId = await r.leaderTask("the Role's first Task");
+  const written = (over: Record<string, unknown> = {}) => ({ title: "Release stewardship", goal: "Own release health", independentResponsibility: "Judge readiness", ownerScope: "releases", inputs: ["plan"],
+    writableAssets: ["notes"], deliverables: ["decision"], triggers: ["candidate release"], workflow: "Inspect and test", handoffBoundary: "hand off to product",
+    evidence: [["rework", "repeated failures"], ["effect", "blocked users"], ["cost", "six hours"]].map(([kind, observation]) => ({ kind, observation, sourceRef: `task:${kind}`, observedAtUtc: at(-1) })),
+    alternatives: ["method", "knowledge", "another-instance", "temporary-assignment"].map(kind => ({ kind, assessment: `${kind} does not own it`, estimatedCost: "high" })),
+    firstTaskId, baseline: "three failures", expectedEffect: "fewer failures", costLimit: "two hours", trialDays: 14, reviewAtUtc: at(7), exitCriteria: "retire if no improvement", ...over });
+  const roleRow = async () => (await r.pool.query("SELECT version,state,current_revision_id FROM role_definition WHERE project_id=$1 AND role_id=$2", [r.projectId, r.role])).rows[0] as { version: number; state: string; current_revision_id: string };
+  const onRole = async (type: string, fields: Record<string, unknown>) => { await r.applied(r.lead, { type, roleId: r.role, expectedVersion: (await roleRow()).version, ...fields }); return roleRow(); };
+  const revise = (over: Record<string, unknown>) => onRole("role.revise", { proposal: written(over), reason: "try another text" });
+  const decide = (decision: string) => onRole("role.decide", { decision, reason: "decided" });
+  const review = (decision: string, more: Record<string, unknown> = {}) => onRole("role.review", { decision, effectEvidence: "seen", effectEvidenceRefs: ["task:trial"], costEvidence: "one hour", costEvidenceRefs: ["run:cost"], baselineComparison: "better", reason: "reviewed", ...more });
+  const policyOf = async (scheduleId: string) => (await r.pool.query("SELECT mode,revert_reason,role_revision_id FROM schedule_dispatch_policy WHERE project_id=$1 AND schedule_id=$2", [r.projectId, scheduleId])).rows[0] as { mode: string; revert_reason: string | null; role_revision_id: string };
+  /** The next trigger of the schedule: how it was handled, and the Role revision it says it went by. */
+  let hour = 0;
+  const next = async (scheduleId: string) => { hour++; await r.fire(hour); const row = (await r.pool.query(`SELECT state,reason,role_revision_id FROM schedule_dispatch_log
+    WHERE project_id=$1 AND schedule_id=$2 ORDER BY planned_at_utc DESC LIMIT 1`, [r.projectId, scheduleId])).rows[0];
+    // Closed, so that the trigger after this one does not wait for them.
+    for (const { task_id } of (await r.pool.query(`SELECT o.task_id FROM schedule_occurrence o JOIN task t ON t.project_id=o.project_id AND t.task_id=o.task_id AND t.state='todo' WHERE o.project_id=$1`, [r.projectId])).rows)
+      await r.applied(r.lead, { type: "task.cancel", taskId: task_id, expectedVersion: 1, reason: "closed" });
+    return [row.state, row.reason, row.role_revision_id]; };
+
+  const first = await revise({}); assert.equal(first.state, "candidate"); const accepted = await decide("accept-trial"); assert.equal(accepted.state, "trial");
+  const scheduleId = await r.makeSchedule({ overlap: "queue" }); await r.setPolicy(scheduleId);
+  assert.equal((await policyOf(scheduleId)).role_revision_id, accepted.current_revision_id);
+  assert.deepEqual(await next(scheduleId), ["pending", "", accepted.current_revision_id]);
+  // Written down, waiting or put off: nothing of it is so yet.
+  await revise({ goal: "Own everything" }); assert.deepEqual(await next(scheduleId), ["pending", "", accepted.current_revision_id]);
+  assert.equal((await decide("defer")).state, "deferred"); assert.deepEqual(await next(scheduleId), ["pending", "", accepted.current_revision_id]);
+  // Approved while one waits: for the text that is so, not for the one that waits.
+  const later = await r.makeSchedule({ overlap: "queue" }); await r.setPolicy(later); assert.equal((await policyOf(later)).role_revision_id, accepted.current_revision_id);
+  // Refused, the Role has its old text back under a new revision; so has a Session that is bound to it, and a trial that goes on.
+  const back = await decide("reject"); assert.equal(back.state, "trial"); assert.notEqual(back.current_revision_id, accepted.current_revision_id);
+  assert.deepEqual(await next(scheduleId), ["pending", "", back.current_revision_id]);
+  const bound = await onRole("role.bindSession", { sessionId: a, note: "its Session" }); assert.deepEqual(await next(scheduleId), ["pending", "", bound.current_revision_id]);
+  const on = await review("continue-trial", { nextReviewAtUtc: at(20) }); assert.deepEqual(await next(scheduleId), ["pending", "", on.current_revision_id]);
+  assert.deepEqual([(await policyOf(scheduleId)).mode, (await policyOf(later)).mode], ["direct", "direct"]);
+  // Accepted, another text is so: the Leader looks at it again, also where it was approved while that text waited.
+  await revise({ goal: "Own everything" }); const changed = await decide("accept-trial");
+  assert.deepEqual(await next(scheduleId), ["fell_back", "RETURNED_TO_LEADER", changed.current_revision_id]);
+  for (const id of [scheduleId, later]) { const { mode, revert_reason } = await policyOf(id); assert.deepEqual([mode, revert_reason], ["leader", "ROLE_BINDING_CHANGED"]); }
+  // On its way out the Role keeps its text. The trigger makes no Task then; asked all the same, the function sends nothing straight.
+  await r.setPolicy(scheduleId); assert.equal((await next(scheduleId))[0], "pending");
+  assert.equal((await review("retire")).state, "retirement-pending");
+  assert.equal((await r.pool.query("SELECT schedule_direct_intent($1,$2,$3::timestamptz,$3::timestamptz) AS intent", [r.projectId, scheduleId, new Date(r.T0 + 90 * HOUR).toISOString()])).rows[0].intent, "leader");
+  assert.equal((await policyOf(scheduleId)).mode, "leader");
+});
+
+/** The rest of what a direct schedule's Role can have behind it, written as rows: a next revision of it, and what the trigger after it decides. */
+async function roleRows(r: Awaited<ReturnType<typeof rig>>) {
+  await r.setList([await r.session()]);
+  const scheduleId = await r.makeSchedule(); let hour = 0;
+  const write = async (text: string, state: "candidate" | "trial") => { const id = randomUUID(); await r.pool.query(`WITH v AS (UPDATE role_definition SET state=$5,version=version+1,current_revision_id=$3
+      WHERE project_id=$1 AND role_id=$2 RETURNING version) INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc)
+      SELECT $1,$2,$3,version,$5,jsonb_build_object('goal',$4::text),'fixture','written',now(),now()+interval '30 days' FROM v`, [r.projectId, r.role, id, text, state]); return id; };
+  const intent = async () => { hour++; return (await r.pool.query("SELECT schedule_direct_intent($1,$2,$3::timestamptz,$3::timestamptz) AS intent",
+    [r.projectId, scheduleId, new Date(r.T0 + hour * HOUR).toISOString()])).rows[0].intent; };
+  const approvedFor = async () => (await r.pool.query("SELECT role_revision_id FROM schedule_dispatch_policy WHERE project_id=$1 AND schedule_id=$2", [r.projectId, scheduleId])).rows[0].role_revision_id;
+  return { scheduleId, write, intent, approvedFor };
+}
+
+test("an approval that an older version wrote down for a revision that waited returns the schedule to the Leader once that one is accepted, as before", async t => {
+  const r = await rig(t), role = await roleRows(r);
+  await role.write("one", "trial"); const waits = await role.write("two", "candidate"); await r.setPolicy(role.scheduleId);
+  await r.pool.query("UPDATE schedule_dispatch_policy SET role_revision_id=$3 WHERE project_id=$1 AND schedule_id=$2", [r.projectId, role.scheduleId, waits]);
+  assert.equal(await role.intent(), "direct", "nothing was written since"); await role.write("two", "trial"); assert.equal(await role.intent(), "leader");
+});
+
+test("a Role that was never accepted goes by nothing: whatever is written of it next returns the schedule to the Leader, as before", async t => {
+  const r = await rig(t), role = await roleRows(r);
+  // The fixture's Role is accepted from the start; its first revision is made one that was not.
+  await r.pool.query("ALTER TABLE role_revision DISABLE TRIGGER role_revision_immutable");
+  await r.pool.query("UPDATE role_revision SET state='candidate' WHERE project_id=$1 AND role_id=$2", [r.projectId, r.role]);
+  await r.pool.query("ALTER TABLE role_revision ENABLE TRIGGER role_revision_immutable");
+  const one = await role.write("one", "candidate"); await r.setPolicy(role.scheduleId); assert.equal(await role.approvedFor(), one);
+  assert.equal(await role.intent(), "direct"); await role.write("two", "candidate"); assert.equal(await role.intent(), "leader");
+  await r.setPolicy(role.scheduleId); assert.equal(await role.intent(), "direct"); await role.write("two", "trial"); assert.equal(await role.intent(), "leader", "accepted as it was, it is looked at again");
+});
+
 test("no Session can take it: the Task goes to the Leader and the dispatch is reported as blocked at once", async t => {
   const r = await rig(t);
   const a = await r.session();

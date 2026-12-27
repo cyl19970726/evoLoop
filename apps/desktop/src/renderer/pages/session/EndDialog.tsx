@@ -1,46 +1,59 @@
 /** Before one's own session is ended (canvas board DevEnd): what is still standing, and what becomes of the changes. */
-import { useEffect, useState, type ReactNode } from "react";
-import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, MessageSquare, Minus, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Clock, FileDiff, FolderGit2, GitBranch, GitCommitHorizontal, LoaderCircle, MessageSquare, Minus, RotateCw, Server, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from "@evoloop/ui";
 import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
+import { noAnswer, NotDone } from "../../shell/NotDone";
+import { Why } from "../../shell/Why";
 import { committedToEnd } from "../scene/asked";
 import { operationFor } from "./operation";
 
 type How = OwnSessionEndRequest["how"];
 /** Said of a directory whose changes are more than are named one by one (`ownSessionPartialDirectory` of the service's contract). */
 const partly = "这个目录里还有别的改动，没一一列出";
+const unreachable = "现在连不上服务，结束不了。";
 
 export function EndDialog({ session, working = false, onClose }: { session: OwnSession; working?: boolean; onClose: () => void }) {
   const { id: spaceId } = useSpace(), link = useLink(), offline = link.state === "offline" || link.state === "stopped";
   // What was read, and which version of the session it was: ending is asked for that one, so that nothing unseen is ended.
   const [seen, setSeen] = useState<{ stands: Ending; version: number } | null>(null);
-  const [trouble, setTrouble] = useState<string | null>(null), [busy, setBusy] = useState(false), [discarding, setDiscarding] = useState(false), [again, setAgain] = useState(0);
+  // `doing` is the way that was pressed and is not answered yet; `unreadable`, why what stands could not be read.
+  const [trouble, setTrouble] = useState<string | null>(null), [doing, setDoing] = useState<How | null>(null), [discarding, setDiscarding] = useState(false), [again, setAgain] = useState(0);
+  const [unreadable, setUnreadable] = useState<string | null>(null), [toKeep, setToKeep] = useState(false), busy = doing !== null;
   useEffect(() => {
     let gone = false;
     // What was shown stays while it is read again, so that the dialog does not fold up and open again.
     void ask("own.ending", { spaceId, id: session.id }).then(reply => {
       if (gone) return;
-      if (reply.ok) setSeen({ stands: reply.value, version: session.version }); else setTrouble(reply.error.message);
+      if (reply.ok) setSeen({ stands: reply.value, version: session.version });
+      setUnreadable(reply.ok ? null : reply.error.message);
     });
     return () => { gone = true; };
   }, [spaceId, session.id, session.version, again]);
+  // It is put aside before its terminals are closed and the answer comes, and also where no answer comes.
+  const isKept = toKeep && session.state === "kept";
+  useEffect(() => { if (isKept) onClose(); }, [isKept, onClose]);
+  // Closed before the answer came, it does not close the one that is open by then.
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
   const end = async (how: How) => {
-    if (!seen || busy) return;
-    const expectedTree = seen.stands.tree;
+    // Kept, nothing is taken away: it is not asked for what was seen, and works also when that cannot be read.
+    if (busy || !seen && how !== "keep") return;
+    const expectedTree = seen?.stands.tree ?? null, expectedVersion = how !== "keep" && seen ? seen.version : session.version;
     // Ending these two ways takes back the words that are waiting: the ones shown here, and the service refuses if there are others by now.
-    const dropUnsent = how === "plain" || how === "discard" ? (seen.stands.unsent ?? []).map(item => item.messageId) : [];
-    const operationId = operationFor(`end:${session.id}:${seen.version}:${expectedTree}:${how}:${dropUnsent.join(",")}`);
-    setBusy(true); setTrouble(null);
-    const reply = await ask("own.end", { spaceId, id: session.id, end: { operationId, expectedVersion: seen.version, expectedTree, how, ...dropUnsent.length ? { dropUnsent } : {} } });
-    setBusy(false);
+    const dropUnsent = how === "plain" || how === "discard" ? (seen?.stands.unsent ?? []).map(item => item.messageId) : [];
+    const operationId = operationFor(`end:${session.id}:${expectedVersion}:${expectedTree}:${how}:${dropUnsent.join(",")}`);
+    setDoing(how); setTrouble(null); setToKeep(how === "keep");
+    const reply = await ask("own.end", { spaceId, id: session.id, end: { operationId, expectedVersion, expectedTree, how, ...dropUnsent.length ? { dropUnsent } : {} } });
+    setDoing(null);
     // What the last commit was asked for is changed only by what the service took on; with no answer, a commit to end may well have been taken.
     if (how === "pull_request" && (reply.ok || reply.error.code === "UNREACHABLE")) committedToEnd.add(session.sessionId);
     else if (reply.ok) committedToEnd.delete(session.sessionId);
-    if (reply.ok) return onClose();
-    if (reply.error.code === "UNREACHABLE") return setTrouble("没收到回话，再按一次，不会做两遍。");
+    if (reply.ok) return here.current ? onClose() : undefined;
+    if (reply.error.code === "UNREACHABLE") return setTrouble(noAnswer);
     setTrouble(reply.error.message);
     // Something moved meanwhile: show it as it is now.
     if (["CHANGES_MOVED", "VERSION_CONFLICT", "UNCOMMITTED_CHANGES", "WORDS_UNSENT"].includes(reply.error.code)) setAgain(value => value + 1);
@@ -49,25 +62,36 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
   const stands = seen?.stands, changes = stands?.changes?.files ? stands.changes : null;
   // Without its working directory (`changes` is null) nothing can be committed or pushed there.
   const request = !!session.branch && session.state !== "failed" && !!stands?.changes && !!(changes || stands.unpushed);
-  const off = !seen || busy || offline;
+  const off = !seen || busy;
+  // Ending takes the service: said on the buttons themselves. It also stops what is at work, whichever way is pressed.
+  const blocked = offline ? unreachable : null;
   const waiting = stands?.unsent?.length ?? 0, gone = stands?.ignored, goneCount = (gone?.names.length ?? 0) + (gone?.more ?? 0), partial = gone?.partial ?? [];
   // What was not read is said so: left out, it would be taken for there being none. Only one with code of its own has a copy of it.
   const code = !!session.repository && session.state !== "failed", unread = (what: "checks" | "services" | "terminals") => !!stands?.unread?.includes(what);
   // What is saved before the changes are thrown away does not take in what git is told to ignore.
-  const left = [working ? "它正在干活，会被打断。" : "", waiting ? `排着的 ${waiting} 句话不会发出去。` : "", goneCount || partial.length ? "被忽略的文件不在存的那份里。" : ""].join("");
-  if (discarding && changes) return <ConfirmDialog open danger title={`丢掉 ${changes.files} 个文件的改动？`} description={`丢掉前会存一份，留 7 天。${left}`} confirmLabel="丢掉并结束"
+  const left = [waiting ? `排着的 ${waiting} 句话不会发出去。` : "", goneCount || partial.length ? "被忽略的文件不在存的那份里。" : ""].join("");
+  if (discarding && changes) return <ConfirmDialog open danger title={`丢掉 ${changes.files} 个文件的改动？`} description={`丢掉前会存一份，留 7 天。${left}`} confirmLabel={working ? "打断并丢掉" : "丢掉并结束"}
     onConfirm={() => { setDiscarding(false); void end("discard"); }} onCancel={() => setDiscarding(false)} />;
+  // On the one that was pressed, in place of what it says at its side.
+  const under = (how: How) => doing === how && (working ? "正在停它" : "正在办");
+  const reread = <Way icon={RotateCw} name="再读一次" first={!stands} disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />;
+  const keep = (side: string) => session.state === "open" && <Way icon={Clock} name={working ? "打断，先留着" : "先留着，下次接着改"} side={under("keep") || side} disabled={busy} blocked={blocked} onClick={() => void end("keep")} />;
   return (
-    <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
+    // Not closed while the service has it: what it answers, such as that nothing was done, is said here and nowhere else. With no connection none comes.
+    <Dialog open onOpenChange={next => { if (!next && (!busy || offline)) onClose(); }}>
       {/* Taller than the smallest window when much is left standing. */}
       <DialogContent className="max-h-[calc(100vh-32px)] w-[min(520px,calc(100vw-32px))] overflow-y-auto [&>*]:flex-none">
         <DialogTitle>{changes ? "结束前，这些改动怎么办" : "结束这个会话"}</DialogTitle>
         <DialogDescription className="sr-only">结束前要处理的事</DialogDescription>
-        {/* Why it is open again after ending was asked: what changed, to be looked at before it is asked once more. */}
-        {session.problem && session.state !== "failed" && <p role="status" className="text-pretty break-keep text-label text-warning [overflow-wrap:anywhere]">{session.problem}</p>}
-        {working && <p role="status" className="text-label text-warning">它正在干活，结束会打断它。</p>}
-        {offline && <p role="status" className="text-label text-warning">现在连不上服务，结束不了。</p>}
-        {!stands ? <p role="status" className="text-text-secondary">{trouble ?? "正在看还有什么没处理"}</p> : <>
+        {!stands && !unreadable && <p role="status" aria-label="正在看还有什么没处理" className="flex justify-center py-3"><LoaderCircle size={16} aria-hidden="true" className="animate-spin text-text-secondary" /></p>}
+        {!stands && unreadable && <>
+          <NotDone unknown={trouble === noAnswer}>{trouble}{unreadable}</NotDone>
+          <div className="flex flex-col gap-2">
+            {reread}
+            {keep("开着的终端会关掉")}
+          </div>
+        </>}
+        {stands && <>
           <ul aria-label="还在的" className="flex flex-col border-t border-border empty:hidden">
             {changes && <Stands icon={FileDiff} name={`${changes.files} 个文件，还没提交`}><span className="text-[var(--role-green)]">+{changes.added}</span> <span className="text-destructive">−{changes.removed}</span></Stands>}
             {code && !stands.changes && <Unread icon={FileDiff} name="没提交的改动" />}
@@ -83,7 +107,7 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
               {stands.checks.staleSinceChange && "，之后又改过"}
             </Stands>}
             {unread("services") ? <Unread icon={Server} name="开发服务" /> : !!stands.services.length && <Stands icon={Server} name={stands.services.length > 1 ? `开发服务 ${stands.services.length}` : "开发服务"}>结束后停掉</Stands>}
-            {unread("terminals") ? <Unread icon={SquareTerminal} name="终端" /> : !!stands.terminals.length && <Stands icon={SquareTerminal} name={`终端 ${stands.terminals.length}`}>结束后关掉</Stands>}
+            {unread("terminals") ? <Unread icon={SquareTerminal} name="终端" /> : !!stands.terminals.length && <Stands icon={SquareTerminal} name={`终端 ${stands.terminals.length}`}>{session.state === "open" ? "结束、先留着都会关掉" : "结束后关掉"}</Stands>}
             {code && !gone && <Unread icon={Trash2} name="会删掉的忽略文件" />}
             {!!stands.repositories?.length && <Listed title="里面另有的仓库，删之前整个存一份，留 7 天" label="另有的仓库" names={stands.repositories} more={stands.moreRepositories} />}
             {!!stands.submoduleCommits?.length && <Listed title="子模块里没推的提交，删之前存一份，留 7 天" label="有没推提交的子模块" names={stands.submoduleCommits} />}
@@ -93,18 +117,20 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
                 <p>结束会删掉，不留底</p>
                 <ul aria-label="会删掉的文件" className="mt-1 max-h-[96px] overflow-y-auto font-mono text-label text-text-secondary">
                   {gone!.names.map(name => <li key={name} className="truncate" title={name}>{name}</li>)}
-                  {partial.map(name => <li key={`partial:${name}`} className="truncate" title={`${name} ${partly}`}>{name} <span className="font-sans">{partly}</span></li>)}
+                  {partial.map(name => <Why key={`partial:${name}`} words={`${name} ${partly}`}><li tabIndex={0} className="truncate">{name} <span className="font-sans">里面还有别的</span></li></Why>)}
                 </ul>
                 {!!gone!.more && <p className="text-label text-text-secondary">另有 {gone!.more} 个</p>}
               </div>
             </li>}
           </ul>
-          {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+          {(trouble || unreadable) && <NotDone unknown={trouble === noAnswer}>{trouble}{unreadable}</NotDone>}
           <div className="flex flex-col gap-2">
-            {request && <Way icon={GitBranch} name={session.pullRequest?.state === "open" ? "提交并更新 PR" : "提交并创建 PR"} side={<span className="font-mono">{session.branch}</span>} first disabled={off} onClick={() => void end("pull_request")} />}
-            {!changes && <Way icon={X} name="结束会话" first={!request} disabled={off} onClick={() => void end("plain")} />}
-            {session.state === "open" && <Way icon={Clock} name="先留着，下次接着改" side="在“接着做”里" disabled={off} onClick={() => void end("keep")} />}
-            {changes && <Way icon={X} name="丢掉这些改动" side="会再问一次" danger disabled={off} onClick={() => setDiscarding(true)} />}
+            {/* What is listed is from before: it could not be read since. */}
+            {unreadable && reread}
+            {request && <Way icon={GitBranch} name={`${working ? "打断，" : ""}${session.pullRequest?.state === "open" ? "提交并更新 PR" : "提交并创建 PR"}`} side={under("pull_request") || <span className="font-mono">{session.branch}</span>} first disabled={off} blocked={blocked} onClick={() => void end("pull_request")} />}
+            {!changes && <Way icon={X} name={working ? "打断并结束" : "结束会话"} side={under("plain")} first={!request} disabled={off} blocked={blocked} onClick={() => void end("plain")} />}
+            {keep("在“接着做”里")}
+            {changes && <Way icon={X} name={working ? "打断并丢掉这些改动" : "丢掉这些改动"} side={under("discard") || "会再问一次"} danger disabled={off} blocked={blocked} onClick={() => setDiscarding(true)} />}
           </div>
         </>}
       </DialogContent>
@@ -142,13 +168,16 @@ function Unread({ icon, name }: { icon: LucideIcon; name: string }) {
   return <Stands icon={icon} name={name}><span className="text-warning">没读到</span></Stands>;
 }
 
-function Way({ icon: Icon, name, side, first = false, danger = false, disabled, onClick }: { icon: LucideIcon; name: string; side?: ReactNode; first?: boolean; danger?: boolean; disabled: boolean; onClick: () => void }) {
+/** `blocked`: why it cannot be pressed now; the keyboard still reaches it, and the reason is read there. */
+function Way({ icon: Icon, name, side, first = false, danger = false, disabled, blocked, onClick }: { icon: LucideIcon; name: string; side?: ReactNode; first?: boolean; danger?: boolean; disabled: boolean; blocked?: string | null; onClick: () => void }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick}
-      className={`flex h-[50px] items-center gap-3 rounded-lg border px-4 text-left text-small hover:bg-selected disabled:cursor-default disabled:opacity-50 ${first ? "border-foreground font-semibold" : "border-line-strong"} ${danger ? "text-destructive" : ""}`}>
-      <Icon size={15} aria-hidden="true" className="flex-none" />
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {side && <span className="min-w-0 max-w-[55%] flex-none truncate text-label font-normal text-text-secondary">{side}</span>}
-    </button>
+    <Why words={blocked ?? null}>
+      <button type="button" disabled={!blocked && disabled} aria-disabled={!!blocked || undefined} onClick={blocked ? undefined : onClick}
+        className={`flex h-[50px] items-center gap-3 rounded-lg border px-4 text-left text-small hover:bg-selected disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent ${first ? "border-foreground font-semibold" : "border-line-strong"} ${danger ? "text-destructive" : ""}`}>
+        <Icon size={15} aria-hidden="true" className="flex-none" />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {side && <span className="min-w-0 max-w-[55%] flex-none truncate text-label font-normal text-text-secondary">{side}</span>}
+      </button>
+    </Why>
   );
 }
