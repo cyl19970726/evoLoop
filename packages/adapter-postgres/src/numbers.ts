@@ -49,6 +49,19 @@ export interface WorkRecorded { steps: WorkStep[]; stalls: SessionStall[]; turns
 /** The observations of a Task's Deliveries, for the caller to say which of them send back. */
 export interface JudgedStep { taskId: string; at: string; flowName: string | null; result: "used" | "failed" | "notUsed"; reviewVerdict: "pass" | "changes" | "reject" | "owner" | null; conditionReview: unknown }
 
+/** What was said in the groups between two times, each in the order of time. */
+export interface GroupTalk {
+  /** By somebody else than the group's assistant. `text`: only where it may ask something. */
+  heard: Array<{ groupId: string; at: string; sender: string | null; text: string | null }>;
+  /** When it was read of the ones that do not say when they were said. */
+  undated: string[];
+  /** By the assistant. `turnEnds`: sent past the gate, which leaves no time but that of its Turn: `from` when that began, `at` when it was over. */
+  sent: Array<{ groupId: string; sessionId: string; turnId: string | null; from: string; at: string; turnEnds: boolean }>;
+  /** When a Turn of the group's Session was running; `until` null: it is. */
+  turns: Array<{ groupId: string; from: string; until: string | null }>;
+  groups: Array<{ groupId: string; sessionId: string; at: string; retired: boolean }>;
+}
+
 const iso = (value: Date | string): string => new Date(value).toISOString();
 /** A Task's agreements stand on the last revision that wrote them: starting, a Run and a Delivery each write one without. */
 const flowNameOf = (task: string) => `(SELECT a.flow_name FROM task_proposal a JOIN task_revision ar ON ar.project_id=a.project_id AND ar.task_id=a.task_id AND ar.revision_id=a.task_revision_id
@@ -108,19 +121,55 @@ export class NumbersReads {
   /** Since when a Delivery is handed over and its real use is asked for. */
   usesSince() { return this.tableSince("200_live_use"); }
 
-  async platformTurns({ from, to }: NumbersWindow, code: string): Promise<PlatformTurns> {
-    const [seen] = await this.rows(`SELECT count(*) FILTER (WHERE read_state='read' AND platform_results>0)::int AS asked, count(*) FILTER (WHERE read_state='unreadable')::int AS unreadable
-      FROM group_turn_observation WHERE project_id=$1 AND turn_started_at>=$2 AND turn_started_at<$3`, from, to);
+  /** Settled Turns of group assistants that began in the window and were looked at without being readable, or never looked at. */
+  async groupTurnsMissed({ from, to }: NumbersWindow): Promise<{ unreadable: number; unseen: number }> {
+    const [blind] = await this.rows("SELECT count(*)::int AS n FROM group_turn_observation WHERE project_id=$1 AND turn_started_at>=$2 AND turn_started_at<$3 AND read_state='unreadable'", from, to);
     const [missed] = await this.rows(`SELECT count(DISTINCT (p.session_id,p.native_turn_id))::int AS n FROM session_message_processing p
       WHERE p.project_id=$1 AND p.started_at>=$2 AND p.started_at<$3 AND p.state IN ('completed','failed') AND p.native_turn_id IS NOT NULL
         AND p.session_id IN (SELECT session_id FROM message_group WHERE project_id=$1 UNION SELECT session_id FROM group_turn_observation WHERE project_id=$1)
         AND NOT EXISTS (SELECT 1 FROM group_turn_observation o WHERE o.project_id=p.project_id AND o.session_id=p.session_id AND o.turn_id=p.native_turn_id)`, from, to);
+    return { unreadable: blind.n, unseen: missed.n };
+  }
+
+  async platformTurns(window: NumbersWindow, code: string): Promise<PlatformTurns> {
+    const { from, to } = window;
+    const [seen] = await this.rows("SELECT count(*)::int AS asked FROM group_turn_observation WHERE project_id=$1 AND turn_started_at>=$2 AND turn_started_at<$3 AND read_state='read' AND platform_results>0", from, to);
     const hits = await this.rows(`SELECT o.session_id,o.turn_id,o.turn_started_at,count(*)::int AS times FROM group_turn_observation o
       JOIN group_problem_occurrence p ON p.project_id=o.project_id AND p.session_id=o.session_id AND p.turn_id=o.turn_id
       WHERE o.project_id=$1 AND o.turn_started_at>=$2 AND o.turn_started_at<$3 AND o.read_state='read' AND o.platform_results>0 AND p.error_code=$4
       GROUP BY o.session_id,o.turn_id,o.turn_started_at ORDER BY o.turn_started_at DESC,o.turn_id`, from, to, code);
-    return { of: seen.asked, unreadable: seen.unreadable, unseen: missed.n,
+    return { of: seen.asked, ...await this.groupTurnsMissed(window),
       hits: hits.map(x => ({ sessionId: x.session_id, turnId: x.turn_id, at: iso(x.turn_started_at), times: x.times })) };
+  }
+
+  /** Since when what is said in the groups can be read: it is kept for some weeks only, and before 215 without when it was said. null: nothing is kept. */
+  async talkSince(): Promise<string | null> {
+    const kept = (await this.rows("SELECT min(seen_at) AS since FROM group_incoming_message WHERE project_id=$1"))[0].since, dated = await this.tableSince("215_decision_group_answer");
+    return kept && dated ? [iso(kept), dated].toSorted()[1]! : null;
+  }
+
+  async groupTalk({ from, to }: NumbersWindow): Promise<GroupTalk> {
+    const heard = await this.rows(`SELECT group_id,sent_at,sender,CASE WHEN text ~ '[?？@吗么]' THEN text END AS text FROM group_incoming_message
+      WHERE project_id=$1 AND sent_at>=$2 AND sent_at<$3 ORDER BY sent_at,length(cursor),cursor`, from, to);
+    const undated = await this.rows("SELECT seen_at FROM group_incoming_message WHERE project_id=$1 AND sent_at IS NULL AND seen_at>=$2 AND seen_at<$3", from, to);
+    // One whose send result never came may be in the group, and counts as sent, as it does elsewhere.
+    const sent = await this.rows(`SELECT o.group_id,o.session_id,t.turn_id,o.at AS began,o.at,false AS turn_ends
+      FROM (SELECT group_id,session_id,COALESCE(sent_at,created_at) AS at FROM group_outbound WHERE project_id=$1 AND send_state IN ('sent','pending')) o
+        -- The first of the group's to be over after that, if it had begun by then: one runs after the other.
+        LEFT JOIN LATERAL (SELECT turn_id,turn_started_at FROM group_turn_observation t WHERE t.project_id=$1 AND t.group_id=o.group_id AND t.turn_settled_at>=o.at ORDER BY t.turn_settled_at LIMIT 1) t ON t.turn_started_at<=o.at
+      WHERE o.at>=$2 AND o.at<$3
+      UNION ALL SELECT group_id,session_id,turn_id,turn_started_at,turn_settled_at,true FROM group_turn_observation WHERE project_id=$1 AND bypass_sends>0 AND turn_settled_at>=$2 AND turn_settled_at<$3
+      ORDER BY at`, from, to);
+    const turns = await this.rows(`WITH held AS (SELECT group_id,session_id FROM message_group WHERE project_id=$1 UNION SELECT group_id,session_id FROM group_turn_observation WHERE project_id=$1 AND turn_settled_at>=$2),
+      changed AS (SELECT c.session_id,${told("state")} AS state,c.occurred_at AS began,lead(c.occurred_at) OVER told AS ended
+        FROM session_observation_change c WHERE c.project_id=$1 AND c.session_id IN (SELECT session_id FROM held) AND c.source_table IN ('runtime_run','session_message_processing')
+          AND ${told("state")} IS DISTINCT FROM ${told("previousState")} WINDOW told AS (PARTITION BY c.source_table,c.entity_id ORDER BY c.sequence))
+      SELECT held.group_id,changed.began,changed.ended FROM changed JOIN held USING(session_id) WHERE changed.state='running' AND changed.began<$3 AND (changed.ended IS NULL OR changed.ended>$2) ORDER BY changed.began`, from, to);
+    const groups = await this.rows("SELECT group_id,session_id,created_at,state='retired' AS retired FROM message_group WHERE project_id=$1");
+    return { heard: heard.map(x => ({ groupId: x.group_id, at: iso(x.sent_at), sender: x.sender, text: x.text })), undated: undated.map(x => iso(x.seen_at)),
+      sent: sent.map(x => ({ groupId: x.group_id, sessionId: x.session_id, turnId: x.turn_id, from: iso(x.began), at: iso(x.at), turnEnds: x.turn_ends })),
+      turns: turns.map(x => ({ groupId: x.group_id, from: iso(x.began), until: x.ended ? iso(x.ended) : null })),
+      groups: groups.map(x => ({ groupId: x.group_id, sessionId: x.session_id, at: iso(x.created_at), retired: x.retired })) };
   }
 
   /** The Deliveries of the window, newest first, each with everything that was said about it, whenever that was. */

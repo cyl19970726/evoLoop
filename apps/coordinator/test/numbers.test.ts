@@ -8,9 +8,10 @@ import { test } from "node:test";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
-import { NumbersTooSlow, type DeliveryJudged, type NumbersReads, type NumbersWindow, type WorkRecorded, type WorkStep } from "@evoloop/adapter-postgres/numbers";
+import { NumbersTooSlow, type DeliveryJudged, type GroupTalk, type NumbersReads, type NumbersWindow, type WorkRecorded, type WorkStep } from "@evoloop/adapter-postgres/numbers";
 import { ConfigurationRefused, ConfigurationSectionClosed } from "../src/configuration-sections.js";
-import { groupsSignedBy, numbersAccess, whoStopped, type NumbersSettings, type StoppedBy } from "../src/numbers/access.js";
+import { groupsSignedBy, numbersAccess, ownPeople, whoStopped, type NumbersSettings, type StoppedBy } from "../src/numbers/access.js";
+import { firstReplies, stretchesOf, type OwnPeople } from "../src/numbers/first-reply.js";
 import { numbers, SHOWN, windowsOf, type NumbersDeps, type NumbersQuery } from "../src/numbers/service.js";
 import { inHand, stalledWork } from "../src/numbers/work.js";
 import { buildServer } from "../src/server.js";
@@ -348,7 +349,7 @@ test("what no Session was given is not in the share, and is said", () => {
 
 type Fake = Partial<{ [Name in keyof NumbersReads]: NumbersReads[Name] }>;
 const answer = (query: Partial<NumbersQuery> & { measure: NumbersQuery["measure"] }, reads: Fake, extra: Partial<NumbersDeps> = {}, who = reader) => numbers({
-  store: () => ({ at: work => work(reads as NumbersReads) }), mayOpenTask: async () => true, mayOpenSession: async () => true, whoStopped: async (_project, actorId) => stopper(actorId), now: () => now, ...extra }, who, projectId, { ...asked, ...query });
+  store: () => ({ at: work => work(reads as NumbersReads) }), mayOpenTask: async () => true, mayOpenSession: async () => true, whoStopped: async (_project, actorId) => stopper(actorId), ownPeople: async () => new Map(), now: () => now, ...extra }, who, projectId, { ...asked, ...query });
 const inAfter = (window: NumbersWindow) => window.from === day(12);
 const turns = (value: Partial<Awaited<ReturnType<NumbersReads["platformTurns"]>>>) => ({ of: 0, unreadable: 0, unseen: 0, hits: [], ...value });
 const hit = (n: number, at: string, times = 1) => ({ sessionId: `session-${n}`, turnId: `turn-${n}`, at, times });
@@ -380,6 +381,85 @@ test("not met, not known and too few days are three things, and none of them is 
   const short = await numbers({ store: () => ({ at: work => work({ platformSince: async () => day(1), platformTurns: async () => turns({ of: 1 }) } as unknown as NumbersReads) }),
     mayOpenTask: async () => true, mayOpenSession: async () => true, now: () => day(15) }, reader, projectId, { ...asked, measure: "platform-rejections", code });
   assert.ok(short.words.includes("才几天：后一段不满 7 天。"));
+});
+
+// ---- the first word in a group ----
+
+const group = "group-a", talkOf = (heard: Array<[at: string, text?: string | null, sender?: string | null]>, sent: Array<[at: string, more?: Partial<GroupTalk["sent"][number]>]> = [], more: Partial<GroupTalk> = {}): GroupTalk => ({
+  heard: heard.map(([at, text = "单子好了吗", sender = "other"]) => ({ groupId: group, at, sender, text })), sent: sent.map(([at, more]) => ({ groupId: group, sessionId: session, turnId: "turn-1", from: at, at, turnEnds: false, ...more })),
+  undated: [], turns: [], groups: [{ groupId: group, sessionId: session, at: day(1), retired: false }], ...more });
+const ours: OwnPeople = new Map([[group, [{ senderId: "boss", label: "老板" }, { senderId: "boss-2", label: "老板二" }]]]);
+const replied = async (talk: GroupTalk, at = now) => { const { of, hit, unanswered, half, quiet, early } = firstReplies(talk, await stretchesOf(talk, ours), after, at); return { of, hit, unanswered, half, quiet, early }; };
+const waited = async (talk: GroupTalk) => (await stretchesOf(talk, ours)).map(one => one.waited);
+
+test("the first word: from the first thing they said since the assistant spoke, whatever they said after it", async () => {
+  assert.deepEqual(await waited(talkOf([[minute(0)], [minute(3)], [minute(20)]], [[minute(5)], [minute(6)], [minute(31)]])), [5, 11]);
+  assert.deepEqual(await waited(talkOf([[minute(5)]], [[minute(5)]])), [0], "in the same moment what they said comes first");
+  assert.deepEqual(await waited(talkOf([], [[minute(5)]])), [], "it spoke by itself");
+  // Ten minutes are not slow; what follows is.
+  assert.deepEqual(await replied(talkOf([[minute(0)], [minute(20)]], [[minute(10)], [minute(31)]])), { of: 2, hit: 1, unanswered: 0, half: 10, quiet: 0, early: 0 });
+});
+
+test("the first word: an hour after the last thing they said it is a notice, and what they say after an hour is another matter", async () => {
+  assert.deepEqual(await waited(talkOf([[minute(0)], [minute(50)]], [[minute(110)]])), [110], "an hour from the last, not from the first");
+  assert.deepEqual(await waited(talkOf([[minute(0)]], [[minute(61)]])), [null]);
+  assert.deepEqual(await waited(talkOf([[minute(0)], [minute(61)]], [[minute(62)]])), [null, 1]);
+  assert.deepEqual(await waited(talkOf([[minute(0)]], [[minute(61)], [minute(62)]])), [null], "and it is over then");
+});
+
+test("the first word: without one, only what asks for it counts", async () => {
+  const none = async (text: string | null, sender = "other") => { const { of, unanswered, quiet } = await replied(talkOf([[minute(0), text, sender]])); return [of, unanswered, quiet]; };
+  for (const text of ["单子好了吗", "什么时候到？", "人在么\n急", "@小助手 看一下", "好的 @小助手"]) assert.deepEqual(await none(text), [1, 1, 0], text);
+  for (const text of ["收到", null, "发到 a@example.com 了", "看 https://example.com/x?id=1", "@老板 看一下", "@老板二 看一下"]) assert.deepEqual(await none(text), [0, 0, 1], String(text));
+  // One of ours asks the others; the assistant when they name it.
+  assert.deepEqual([await none("单子好了吗", "boss"), await none("@小助手 单子好了吗", "boss")], [[0, 0, 1], [1, 1, 0]]);
+  assert.deepEqual(await replied(talkOf([[minute(0), "收到", "boss"]], [[minute(12)]])), { of: 1, hit: 1, unanswered: 0, half: 12, quiet: 0, early: 0 }, "what had a reply counts, whoever said what");
+  assert.deepEqual(await replied(talkOf([[minute(0), "在吗"], [minute(1), "收到"]])), { of: 1, hit: 1, unanswered: 1, half: null, quiet: 0, early: 0 }, "anywhere in it");
+  const talk = talkOf([[day(19, 23)]]);
+  assert.deepEqual(await Promise.all([10, 11].map(n => replied(talk, new Date(Date.parse(day(19, 23)) + n * 60_000).toISOString()))), [{ of: 0, hit: 0, unanswered: 0, half: null, quiet: 0, early: 1 }, { of: 1, hit: 1, unanswered: 1, half: null, quiet: 0, early: 0 }], "asked a moment ago");
+});
+
+test("the first word: sent past the gate it is as late as its Turn, and is a reply when that Turn began in time", async () => {
+  const past = async (from: string, at: string) => { const talk = talkOf([[minute(0)]], [[at, { from, turnEnds: true }]]), { of, hit, turnEnds } = firstReplies(talk, await stretchesOf(talk, ours), after, now); return [await waited(talk), of, hit, turnEnds]; };
+  assert.deepEqual([await past(minute(2), minute(8)), await past(minute(2), minute(70)), await past(minute(61), minute(62))], [[[8], 1, 0, 1], [[70], 1, 1, 1], [[null], 1, 1, 0]]);
+});
+
+test("the first word: whether the assistant was in a Turn when they wrote, half of them, and each group by itself", async () => {
+  const talk = talkOf([[minute(0)], [minute(100)], [minute(200)], [minute(300)]], [[minute(20)], [minute(101)], [minute(204)]], { turns: [[minute(0), minute(19)], [minute(90), minute(100)], [minute(299), null]].map(([from, until]) => ({ groupId: group, from: from!, until: until! })) });
+  const found = firstReplies(talk, await stretchesOf(talk, ours), after, now);
+  assert.deepEqual([found.busy, found.idle, found.half], [{ of: 2, hit: 2, unanswered: 1, half: 20 }, { of: 2, hit: 0, unanswered: 0, half: 1 }, 4]);
+  assert.deepEqual(found.slow.map(one => [one.at, one.waited, one.busy]), [[minute(300), null, true], [minute(0), 20, true]], "the newest first");
+  const other = { groupId: "group-b", sessionId: "session-b", at: day(1), retired: false };
+  const two = talkOf([[minute(0)]], [[minute(3), { groupId: "group-b" }]], { groups: [...talk.groups, other, { ...other, groupId: "group-c", retired: true }, { ...other, groupId: "group-d", at: day(20) }], undated: [minute(4), day(11)], turns: [{ groupId: "group-b", from: minute(0), until: null }] });
+  const apart = firstReplies(two, await stretchesOf(two, ours), after, now);
+  assert.deepEqual([apart.of, apart.unanswered, apart.idle.of, apart.silent, apart.undated], [1, 1, 1, 1, 1], "neither the reply nor the Turn of another group; one group of which nothing is kept, one thing said without a time");
+});
+
+test("the first word: what is said of it, by when the first thing was said", async () => {
+  const before = talkOf([[day(2)], [day(9)], [day(13)], [day(14), "收到"]], [[day(13), { at: new Date(Date.parse(day(13)) + 754_000).toISOString(), turnEnds: true }]]), windows: NumbersWindow[] = [];
+  const reads = (since: string | null, talk = before): Fake => ({ talkSince: async () => since, groupTurnsMissed: async window => inAfter(window) ? { unreadable: 1, unseen: 2 } : { unreadable: 0, unseen: 0 }, groupTalk: async window => { windows.push(window); return talk; } });
+  const found = await answer({ measure: "group-first-reply" }, reads(day(1)), { ownPeople: async () => ours });
+  assert.deepEqual(windows, [{ from: "2026-11-30T00:00:00.000Z", to: now }], "from a day before");
+  assert.deepEqual([found.before!.of, found.before!.hit, found.before!.items], [1, 1, [{ at: day(2), sessionId: session, waited: null, busy: false }]]);
+  assert.equal(found.before!.words, "该回 1 段，慢了 1 段，其中 1 段没回；回了的不到一半；来话时正忙的，没有，闲着的，1 段慢了 1 段");
+  assert.deepEqual(found.after!.items, [{ at: day(13), sessionId: session, turnId: "turn-1", waited: 12.6, busy: false, turnEnds: true }]);
+  assert.deepEqual(found.after!.replies, { unanswered: 0, half: 12.6, turnEnds: 1, busy: { of: 0, hit: 0, unanswered: 0, half: null }, idle: { of: 1, hit: 1, unanswered: 0, half: 12.6 } });
+  assert.equal(found.after!.words, "该回 1 段，慢了 1 段，其中 0 段没回；一半在 12.6 分钟以内；来话时正忙的，没有，闲着的，1 段慢了 1 段；其中 1 段是按那一轮结束算的，只会多算；另有 1 段没回，也不像在问，没算；另有 1 轮读不出来；另有 2 轮没看过");
+  assert.ok(!JSON.stringify(found).includes("单子好了吗") && !JSON.stringify(found).includes(group), "nothing that was said, and no group");
+  // What is kept no longer is no 0; and part of it is said.
+  const gone = await answer({ measure: "group-first-reply" }, reads(day(10)), { ownPeople: async () => ours });
+  assert.deepEqual([gone.before!.state, gone.before!.of, gone.before!.hit, gone.before!.items, gone.before!.replies], ["unread", null, null, [], undefined]);
+  assert.match(gone.words[2]!, /^群里来话只留一段时间，2026-12-10 08:00.*以前的读不到。$/);
+  assert.equal((await answer({ measure: "group-first-reply" }, reads(null))).after!.state, "unread", "nothing is kept");
+  const nothing = await answer({ measure: "group-first-reply" }, reads(day(1), talkOf([])), { ownPeople: async () => null });
+  assert.deepEqual([nothing.before!.state, nothing.after!.state], ["notMet", "unread"], "a Turn that could not be read may have had some");
+  assert.equal(nothing.words.at(-1), "配置里的负责人读不出来，我方的人问的也算进去了。");
+  assert.deepEqual((await answer({ measure: "group-first-reply" }, reads(day(1)), { mayOpenSession: async () => false })).after!.items, []);
+});
+
+test("our own people are those of the project, by group; where that is written wrongly nobody is", async () => {
+  const owners = [{ senderId: "boss", label: "老板" }], read = (more: object) => ownPeople(async () => ({ groupHarness: [{ projectId, groups: [{ groupId: group, owners, dailyTodo: true }] }, { projectId: randomUUID(), groups: [{ groupId: "group-b", owners }] }], ...more }) as never)(projectId);
+  assert.deepEqual([[...(await read({}))!], await read({ groupHarnessError: "wrong" }), [...(await read({ groupHarness: undefined }))!]], [[[group, owners]], null, []]);
 });
 
 const delivery = (n: number, observations: Array<Partial<DeliveryJudged["observations"][number]>>, more: Partial<DeliveryJudged> = {}): DeliveryJudged => ({ deliveryId: `delivery-${n}`, taskId: `task-${n}`, title: `第 ${n} 件`,
@@ -554,7 +634,7 @@ test("who may not ask gets what an address gets that nothing is at, whatever the
   for (const web of [{}, { webRoot }]) await t.test("webRoot" in web ? "with the workbench" : "without it", async t => {
     opened = 0;
     const app = await buildServer({ ...web, service: new Proxy(service, { get: (known, name) => known[name as keyof typeof known] ?? (async () => null) }) as unknown as WorkflowService, credentials: [identity("reader"), identity("somebody"), identity("stranger", [randomUUID()])], ready: async () => true,
-      numbers: { now: () => now, whoStopped: async () => "unknown", mayAsk: async who => who.actorId === "reader" || who.actorId === "stranger",
+      numbers: { now: () => now, whoStopped: async () => "unknown", ownPeople: async () => new Map(), mayAsk: async who => who.actorId === "reader" || who.actorId === "stranger",
         store: () => ({ at: work => work({ deliveries: async () => [delivery(1, [{ result: "failed", reason: "看得见" }], { taskId }), delivery(2, [{ result: "failed", reason: "看不见" }])] } as unknown as NumbersReads) }) } } as never);
     t.after(() => app.close());
     const get = async (actorId: string, path: string) => { const { statusCode, body, headers } = await app.inject({ url: `/api/projects/${projectId}/${path}`, headers: { authorization: `Bearer ${token(actorId)}` } });
@@ -580,7 +660,7 @@ test("a Session is listed for whom it is given to, and never one that somebody o
   const app = await buildServer({ service: new Proxy({}, { get: () => async () => null }) as unknown as WorkflowService, ready: async () => true,
     credentials: [{ token, actorId: "reader", projectIds: [projectId], permissions: ["task", "session"], sessionIds: [given, own] }],
     ownSessions: { hidden: async (...asked: [string, string[], string]) => { asks.push(asked); return asked[1].filter(id => id === own); } },
-    numbers: { now: () => now, whoStopped: async () => "unknown", mayAsk: async () => true, store: () => ({ at: work => work({ platformSince: async () => day(1),
+    numbers: { now: () => now, whoStopped: async () => "unknown", ownPeople: async () => new Map(), mayAsk: async () => true, store: () => ({ at: work => work({ platformSince: async () => day(1),
       platformTurns: async () => turns({ of: 3, hits: [given, kept, own].map((sessionId, n) => ({ ...hit(n + 1, day(14)), sessionId })) }) } as unknown as NumbersReads) }) } } as never);
   t.after(() => app.close());
   const { statusCode, body } = await app.inject({ url: `/api/projects/${projectId}/numbers/platform-rejections?code=${code}&installed=${encodeURIComponent(day(9))}&checked=${encodeURIComponent(day(12))}`, headers: { authorization: `Bearer ${token}` } });
