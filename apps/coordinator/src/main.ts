@@ -283,11 +283,13 @@ const loadedAtStart = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FI
 /** What is set up once, here, goes without the sections that are wrong now: corrected, they are there after a restart. */
 const integrations = whatStands(loadedAtStart);
 const closedAtStart = (section: string) => loadedAtStart.problems.some(problem => problem.section === section && problem.state === "closed");
+/** What the rounds of the 改进任务 found, once they go. */
+let improvementProblems: () => import("./configuration-sections.js").SectionProblem[] = () => [];
 const configurationState = configurationReport(loadedAtStart.problems, async () => {
   const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   // Without the identity file nobody gets in at all: that is not said of this configuration.
   const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
-  return { problems: [...loaded.problems, ...people ? improvementSenderProblems(loaded, people) : []] };
+  return { problems: [...loaded.problems, ...people ? improvementSenderProblems(loaded, people) : [], ...improvementProblems()] };
 }, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
@@ -1075,11 +1077,15 @@ const improvementPump = new ImprovementPump({ pool,
     return id ? { id, ready: await leaderNoticeSession.ready(projectId, id) } : null; },
   post: async (projectId, sender, sessionId, content, messageId, operationId) =>
     postAttentionMessage(service, await improvementSender(sender), projectId, sessionId, content, messageId, operationId),
-  command: async (projectId, sender, command, operationId) => { const who = await improvementSender(sender);
+  ask: async (projectId, sender, command, operationId) => { const who = await improvementSender(sender);
     if (!who) throw new Error("improvementTasks names a senderActorId that is not in the identity file");
     return service.execute(localDecisionPrincipal(who), { ...command, projectId, operationId } as import("@evoloop/contracts").Command); },
+  takeBack: async (projectId, raisedBy, command, operationId) => { const who = await improvementSender(raisedBy);
+    return who && hasPermission(who, projectId, "task") ? service.execute(localDecisionPrincipal(who), { ...command, projectId, operationId } as import("@evoloop/contracts").Command) : null; },
+  log: line => console.log(line),
   now: clock.now, canWrite: lease.canWrite, pollIntervalMs: 300_000,
   onError: error => console.error(`Improvement tasks round: ${error instanceof Error ? error.message : "unknown error"}`) });
+improvementProblems = () => improvementPump.problems();
 let postingRoleNotices = false;
 async function deliverRoleDescriptions() {
   if (postingRoleNotices || !lease.canWrite()) return;
