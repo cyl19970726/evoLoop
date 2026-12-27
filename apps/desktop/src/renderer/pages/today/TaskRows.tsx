@@ -37,7 +37,7 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
 export function TaskItem({ id, row, onOpen, onSeen }: { id: string; row: TaskRow; onOpen: (keyboard: boolean) => void; onSeen: () => void }) {
   const settles = useSettles(), seen = row.asked || row.gone ? undefined : whenSeen(onSeen);
   return (
-    <li ref={settles} className="min-w-0 max-w-[380px] flex-[1_1_260px]">
+    <li ref={settles} className="min-w-0">
       <button ref={seen} type="button" data-task={id} onClick={event => onOpen(event.detail === 0)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 hover:bg-selected">
         {row.gone ? <Sign place={row.gone.place} /> : <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" />}
         {/* The name has its room first, so that which Task it is can be told; what is said on the right gives way. */}

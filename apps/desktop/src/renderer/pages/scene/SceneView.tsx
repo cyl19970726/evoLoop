@@ -23,7 +23,7 @@ function mark(view: ReturnType<typeof workShown>): [typeof CircleDot, string] {
   if (view.marks.includes("red")) return [CircleX, "text-destructive"];
   if (view.tone === "yours") return [CircleDot, "text-warning"];
   if (view.tone === "done") return [CircleCheck, "text-(--role-green)"];
-  return view.tone === "idle" ? [CircleDashed, ""] : [CircleDot, "text-running"];
+  return view.tone === "idle" || view.tone === "stopped" ? [CircleDashed, ""] : [CircleDot, "text-running"];
 }
 
 /** What the 任务 tab is opened with. Its body reads the application's data, which this half does not: whoever puts the half there gives it. */
@@ -106,7 +106,7 @@ function Side(props: Props) {
         </div>
       </div>
       <div role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className="flex min-h-0 flex-1 flex-col">
-        {none ? <p className="px-4 py-3 text-small text-text-secondary">{none}</p> : <>
+        {none ? <p className="px-4 py-3 text-small">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
           {tab === "changes" && <Changes props={props} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}

@@ -287,7 +287,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
   if (!detail || detail.state === "loading") return <p role="status" className="text-label text-text-secondary">正在读</p>;
   if (detail.state === "failed") return (
     <p role="alert" className="flex items-center gap-2 text-label text-text-secondary">{detail.message}
-      <button type="button" className={quietButton} onClick={() => readDetail(row.sessionKey, row.step)}>重试</button></p>
+      <button type="button" className={quietButton} onClick={() => readDetail(row.sessionKey, row.step)}>重读</button></p>
   );
   const block = (title: string, body: string, tone = "text-foreground") => (
     <figure className="overflow-hidden rounded-lg border border-border bg-field">

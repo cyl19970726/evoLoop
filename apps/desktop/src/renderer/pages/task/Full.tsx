@@ -78,7 +78,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           {complaint}
           <Story detail={detail} big />
           <OtherPictures />
-          <h3 className="text-heading">怎样算完成</h3>
+          <h3 className="text-heading font-semibold">怎样算完成</h3>
           <Acceptance detail={detail} name={name} onRecords={() => onTwo("records")} />
         </article>
       </div>
@@ -136,7 +136,7 @@ function Around({ around, here, title, age, onOpenTask }: { around: Neighbours; 
       <div className="flex flex-col">
         {(before.length > 0 || unread > 0) && <><Side tasks={before} note={unread > 0 ? `${unread} 件没读到` : null} onOpenTask={onOpenTask} />{link}</>}
         <div className="flex items-start gap-2 py-1"><Dot task={here} /><Named task={here} title={title} strong /></div>
-        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? "可能还有没读到的" : null} onOpenTask={onOpenTask} /></>}
+        {(after.length > 0 || more) && <>{link}<Side tasks={after} note={more ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />可能不全</span> : null} onOpenTask={onOpenTask} /></>}
       </div>
       {age}
     </Part>
@@ -144,7 +144,7 @@ function Around({ around, here, title, age, onOpenTask }: { around: Neighbours; 
 }
 
 /** One side: five, and the rest when asked for. */
-function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: string | null; onOpenTask: (taskId: string) => void }) {
+function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: ReactNode; onOpenTask: (taskId: string) => void }) {
   const [whole, setWhole] = useState(false);
   const shown = whole ? tasks : tasks.slice(0, 5);
   return (
@@ -153,7 +153,7 @@ function Side({ tasks, note, onOpenTask }: { tasks: GoalMapTask[]; note: string 
         <button type="button" onClick={() => onOpenTask(task.id)} className="-mx-2 flex w-[calc(100%+16px)] items-start gap-2 rounded-md px-2 py-1 text-left hover:bg-selected"><Dot task={task} /><Named task={task} title={task.title} /></button>
       </li>)}
       {tasks.length > shown.length && <li><button type="button" onClick={() => setWhole(true)} className="ml-4 rounded-sm py-1 text-label underline underline-offset-2 hover:text-foreground">还有 {tasks.length - shown.length} 件</button></li>}
-      {note && <li className="ml-4 py-1 text-label text-warning">{note}</li>}
+      {note && <li className="ml-4 py-1 text-label text-text-secondary">{note}</li>}
     </ul>
   );
 }

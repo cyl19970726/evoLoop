@@ -8,11 +8,13 @@ export const sessionStates: Record<ProjectSessionState, { word: string; dot: str
   working: { word: "运行中", dot: "bg-running" },
   idle: { word: "空闲", dot: "bg-idle" },
   starting: { word: "启动中", dot: "bg-idle" },
-  blocked: { word: "卡住", dot: "bg-destructive" },
+  blocked: { word: "停住了", dot: "bg-destructive" },
   unknown: { word: "待核对", dot: "bg-warning" },
   closed: { word: "已关闭", dot: "bg-idle" },
 };
 export const waitingForYou = { word: "等你", dot: "bg-warning" };
+/** It stopped, and comes back by itself. */
+export const comingOn = { word: "正在接上", dot: "bg-idle" };
 /** It is working, and compacts in circles. */
 export const maybeStuck = { word: "可能卡住", dot: "bg-warning" };
 /** One's own session in a list: what it does, or, when it does nothing, the day it was last used. */
@@ -37,12 +39,14 @@ export const stateNow = (state: ProjectSessionState, offline: boolean): { word: 
  * One agent of the team, said the same way beside its name in the sidebar and on 团队. Two things at once: the dot says whether it is working, the
  * words say whether it waits for the person. `own`: the Sessions the one here stopped.
  */
-export function memberNow(member: TeamMember, waiting: ReadonlySet<string>, own: ReadonlySet<string>, offline: boolean): { asks: boolean; stuck: boolean; now: ProjectSessionState | null; word: string | null; dot: string } {
+export function memberNow(member: TeamMember, waiting: ReadonlySet<string>, own: ReadonlySet<string>, offline: boolean, /** The Sessions that are coming back by themselves. */ returning: ReadonlySet<string> = new Set()): { asks: boolean; stuck: boolean; now: ProjectSessionState | null; word: string | null; dot: string } {
   const asks = member.sessionIds.some(id => waiting.has(id));
   // What one stopped oneself is not stuck: it rests until something is said.
   const now = member.state === "blocked" && member.sessionId && own.has(member.sessionId) ? "idle" : member.state;
   // One that asks waits for an answer, whatever it did before it asked.
-  const stuck = !asks && circling(member, offline) !== null, state = stuck ? maybeStuck : now ? stateNow(now, offline) : null;
+  const stuck = !asks && circling(member, offline) !== null, on = now === "blocked" && !offline && !!member.sessionId && returning.has(member.sessionId);
+  // Coming back by itself it is not stopped: said as at the head of its page.
+  const state = stuck ? maybeStuck : on ? comingOn : now ? stateNow(now, offline) : null;
   // Working and stopped keep their own colour; a resting one that waits for the person takes the waiting yellow.
-  return { asks, stuck, now, word: state?.word ?? null, dot: asks && (offline || now !== "working") && now !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle" };
+  return { asks, stuck, now, word: state?.word ?? null, dot: asks && (offline || now !== "working") && (now !== "blocked" || on) ? waitingForYou.dot : state?.dot ?? "bg-idle" };
 }

@@ -9,7 +9,7 @@ export function PageHead({ title, back, children, actions, long = false, wraps =
   wraps?: boolean }) {
   const [whole, setWhole] = useState(false);
   return (
-    <header className={`window-drag flex flex-none items-center gap-3 border-b border-border px-5 ${wraps ? "min-h-12 flex-wrap gap-y-2 py-2" : whole ? "min-h-12 py-2" : "h-12"}`}>
+    <header className={`window-drag flex flex-none items-center gap-3 border-b border-border px-5 ${wraps ? "min-h-12 flex-wrap gap-y-2 py-[5px]" : whole ? "min-h-12 py-2" : "h-12"}`}>
       {back && <div className="flex min-w-0 flex-none items-center gap-2 text-text-secondary">
         <button type="button" aria-label={`回到${back.name}`} onClick={back.go} className="window-still -ml-2 flex h-8 max-w-[240px] items-center gap-1.5 rounded-md px-2 transition-colors duration-150 hover:bg-selected hover:text-foreground">
           <LineIcon name="back" /><span className="truncate">{back.name}</span>

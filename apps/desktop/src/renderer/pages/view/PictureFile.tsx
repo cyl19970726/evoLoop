@@ -9,10 +9,11 @@ import { svgPicture } from "./svg";
 import { usePicture } from "./usePicture";
 import { useZoom } from "./useZoom";
 import type { Size } from "./zoom";
+import { Reading } from "../../shell/Reading";
 
 export type Source = { kind: "raster"; mediaId: string; width: number | null; height: number | null } | { kind: "vector"; text: string };
 
-interface Ready { url: string | null; bytes: Uint8Array | null; size: Size | null; onSize?: (size: Size) => void; failed: ReactNode }
+interface Ready { url: string | null; bytes: Uint8Array | null; size: Size | null; onSize?: (size: Size) => void; failed: ReactNode; /** It cannot be drawn at all: there is nothing to size or copy. */ none?: boolean }
 
 /** The frame shared by both kinds. `extra`: what stands at the right of the line of tools. `stale`: why a newer picture could not be read. */
 function Frame({ path, byteSize, extra, stale, picture }: { path: string; byteSize: number; extra: ReactNode; stale: string | null; picture: Ready }) {
@@ -25,9 +26,9 @@ function Frame({ path, byteSize, extra, stale, picture }: { path: string; byteSi
         <Measures size={picture.size} bytes={byteSize} />
         {/* Where there is no room the tools take a line of their own, all together. */}
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">
-          <ZoomTools zoom={zoom} />
-          <span aria-hidden="true" className="h-5 border-l border-line-strong" />
-          <KeepTools key={picture.url ?? ""} keep={keep} name={nameOf(path)} size={picture.size} bytes={picture.bytes} image={() => image.current} />
+          {!picture.none && <><ZoomTools zoom={zoom} />
+          <span aria-hidden="true" className="h-5 border-l border-line-strong" /></>}
+          <KeepTools key={picture.url ?? ""} keep={keep} name={nameOf(path)} size={picture.size} bytes={picture.bytes} image={() => image.current} drawn={!picture.none} />
           {extra}
         </div>
       </div>
@@ -49,7 +50,7 @@ function Raster({ path, byteSize, mediaId, width, height, extra, stale }: { path
   // What the picture itself says, once loaded; until then what the service said of it.
   const size = natural?.of === shown?.url && natural ? natural.size : width && height ? { w: width, h: height } : null;
   const state = !shown && <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center text-small">
-    {failed ? <>{failed.words}{failed.again && <Button variant="secondary" size="compact" onClick={retry}>再试</Button>}</> : <span className="text-text-secondary">正在读…</span>}
+    {failed ? <>{failed.words}{failed.again && <Button variant="secondary" size="compact" onClick={retry}>重读</Button>}</> : <Reading />}
   </div>;
   return <Frame path={path} byteSize={byteSize} extra={extra} stale={stale} picture={{ url: shown?.url ?? null, bytes: shown?.bytes ?? null, size,
     onSize: next => { if (shown) setNatural({ of: shown.url, size: next }); }, failed: state }} />;
@@ -69,7 +70,7 @@ function Vector({ path, byteSize, text, extra, stale }: { path: string; byteSize
     return () => { here = false; };
   }, [url]);
   const failed = broken === url ? <div role="status" className="absolute inset-0 flex items-center justify-center px-4 text-center text-small">这张矢量图画不出来，看代码吧。</div> : false;
-  return <Frame path={path} byteSize={byteSize} extra={extra} stale={stale} picture={{ url: broken === url ? null : url, bytes, size: { w: drawn.w, h: drawn.h }, failed }} />;
+  return <Frame path={path} byteSize={byteSize} extra={extra} stale={stale} picture={{ url: broken === url ? null : url, bytes, size: { w: drawn.w, h: drawn.h }, failed, none: broken === url }} />;
 }
 
 export default function PictureFile({ path, byteSize, source, extra, stale }: { path: string; byteSize: number; source: Source; extra: ReactNode; stale: string | null }) {

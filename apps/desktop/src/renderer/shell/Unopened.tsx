@@ -20,11 +20,10 @@ export function Unopened({ app, space }: { app: AppView; space: Space }) {
       <div className="window-drag h-12 flex-none" />
       <main className="flex flex-1 items-center justify-center pb-24">
         <div className="flex w-[360px] flex-col gap-4">
-          <h1 className="text-heading font-semibold">打不开这个项目</h1>
+          <h1 aria-live="polite" className="text-heading font-semibold">{state === "failed" ? "还是打不开这个项目" : "打不开这个项目"}</h1>
           <p className="truncate text-text-secondary">{space.projectTitle} · {new URL(space.origin).host}</p>
-          <p role="status" className="min-h-5 text-small text-warning empty:invisible">{state === "failed" ? "还是打不开" : ""}</p>
           <div className="flex gap-2">
-            <Button variant="primary" disabled={state === "trying"} onClick={() => void again()}>{state === "trying" ? "正在打开" : "再试一次"}</Button>
+            <Button variant="primary" disabled={state === "trying"} onClick={() => void again()}>{state === "trying" ? "正在打开" : "再试"}</Button>
             <Button variant="ghost" onClick={() => void logout(false)}>退出登录</Button>
           </div>
           {others.length > 0 && (

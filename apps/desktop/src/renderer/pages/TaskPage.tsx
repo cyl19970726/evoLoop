@@ -199,9 +199,6 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const [voided, setVoided] = useState(false);
   useEffect(() => { if (marks.stale) { setVoided(true); marks.dropStale(); } }, [marks]);
 
-  // The delivery the service has taken a "not right" of: who does it again is the lead's to arrange.
-  const [returned, setReturned] = useState<string | null>(null);
-
   // The hand-in: written down with the marks before it goes, and asked about until the service has said.
   const sentMark = marks.marks?.[sentPlace], out = readKept(sentMark && !sentMark.seen ? sentMark.words : undefined);
   const [handing, setHanding] = useState(false), [handTrouble, setHandTrouble] = useState<string | null>(null);
@@ -211,7 +208,6 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const taken = sentCheck ? new Map(readList<Said>(sentCheck.said[3]).map(item => [item.number, item.wrong] as const)) : null;
   const settle = (kept: Kept) => {
     if (!delivery) return;
-    if (kept.said[0] === "failed") setReturned(delivery.id);
     setVoided(false);
     tookCheck(kept);
     marks.clear();
@@ -272,7 +268,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
     still.take(); toTop.current = true; setTurned(count => count + 1); readAnew(`${spaceId}:${taskId}`);
     if (holding && still.redelivered) { setSeen(currentDelivery(live)?.id ?? seen); setReplaced(false); }
   };
-  const changed = voided ? "要看的换过了，之前点的没交，作废了" : replaced && lead === "review" ? "要看的换成新的一版了" : null;
+  const changed = voided ? { words: "要看的换了，点的没交", dot: "bg-warning" } : replaced && lead === "review" ? { words: "换成新一版了", dot: "bg-running" } : null;
   const yours = served ? null : <Yours observations={(detail.observations ?? []).filter(item => item.deliveryId === handed?.id && item.observer === me)} opinion={!!opinion} flowName={proposal?.flowName} />;
   const rights: Array<[string, string]> = [
     ...shown === "draft" ? [["before", "开工前"] as [string, string]] : [],
@@ -295,11 +291,11 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const accepts = (holding ? stepsFor(detail) : steps).find(step => step.name === "试")?.state === "done";
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
     : accepts && !unseen ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
-      : accepts ? <span className="text-warning">验收 {unseen} 条没看成</span> : `验收 ${results.passed}/${acceptanceCount}`;
+      : accepts ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />验收 {unseen} 条没看成</span> : `验收 ${results.passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
-    : work?.reader?.kind === "purpose-unspecified" ? `等${named(standing)!.waitingOn ?? "负责的人"}写明要你验收还是给意见`
-      : standing.waitingOn && !steps.some(step => step.state === "now") ? `等${named(standing)!.waitingOn}` : null;
+    : work?.reader?.kind === "purpose-unspecified" ? { words: `等${named(standing)!.waitingOn ?? "负责的人"}写明`, whole: `等${named(standing)!.waitingOn ?? "负责的人"}写明要你验收还是给意见` }
+      : standing.waitingOn && !steps.some(step => step.state === "now") ? { words: `等${named(standing)!.waitingOn}`, whole: undefined } : null;
 
   const [chosen, setChosen] = useState<string | null>(null);
   // Stacked in a narrow window the records are further down: asked for, they are brought into view.
@@ -345,15 +341,14 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
           {waitingToShow && (holding || !full) && <span role="status" className="flex items-center gap-2 px-1 text-label">
             {another ?? `这件任务往下走了${phase === "review" ? "，等你看" : phase === "done" && mayRecordUse(live, me) && standing?.forYou ? "，等你去用" : ""}`}
             <button type="button" onClick={takeNew} className="h-7 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected">看现在的</button></span>}
-          {(returned !== null && returned === delivery?.id || sentCheck?.said[0] === "failed") && <span role="status" className="px-1 text-label text-text-secondary">退回了，等返工</span>}
           {full ? <button type="button" onClick={() => two(worker ? "chat" : undefined)} className="h-8 rounded-md border border-line-strong px-3 text-label font-semibold hover:bg-selected">{worker ? "聊这件" : "回两栏"}</button>
             : headPull?.url && <button type="button" onClick={() => void ask("external.open", { url: headPull.url! })} className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-label hover:bg-selected">
               <ExternalLink size={14} aria-hidden="true" />打开 PR {headPull.number}</button>}
         </>}>
-        {changed && <span role="status" className="text-warning">{changed}</span>}
+        {changed && <span role="status" className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${changed.dot}`} />{changed.words}</span>}
         {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
         {(full && !holding ? phase : shown) === "cancelled" && <span>已经取消</span>}
-        {heldBy && !changed && <span className="flex-none">{heldBy}</span>}
+        {heldBy && !changed && !full && <span className="flex-none" title={heldBy.whole}>{heldBy.words}</span>}
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}><Track steps={steps} now={now} day={day} /></div>
@@ -408,10 +403,11 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
             <Before situation={situation} detail={detail} asks={asks.state} current={current} given={given} queue={queue} owner={task.owner ? name(task.owner) : null} trier={proposal?.consumer ? name(proposal.consumer) : null}
               writer={unwritten(detail).length || !acceptanceCount ? tellMember(byRole(/需求/)) : null} leader={tellMember(byRole(/统筹|leader/i))} />
           </TabsContent>
-          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-heading">怎样算完成</h2><Acceptance detail={detail} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
+          <TabsContent value="spec" className={column}><div className="flex flex-col gap-5">{lead !== "use" && complaint}<Story detail={detail} /><h2 className="text-body font-semibold">怎样算完成</h2><Acceptance detail={detail} name={name} onRecords={toRecords} /><OtherPictures /></div></TabsContent>
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{handed && <Handed listed={lead !== "spec"} onShow={showPiece} delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} read={pulls?.items ?? []} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
-          <TabsContent value="records" className={column}><Records detail={detail} revisions={readRevisions} unread={!history.data && history.freshness !== "checking"} name={name} day={day} /></TabsContent>
+          <TabsContent value="records" className={column}><Records detail={detail} revisions={readRevisions} unread={!history.data && history.freshness !== "checking"}
+            name={id => knownName(id, me, members) ?? "别人"} day={day} /></TabsContent>
         </Tabs>
       </div>
       </div>

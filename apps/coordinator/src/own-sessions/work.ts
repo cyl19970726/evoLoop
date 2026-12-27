@@ -278,7 +278,7 @@ export class PullRequestWork {
       task = await this.task(projectId, record.pullRequest!);
     }
     if (!task) return false;
-    if (no || !leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "leader", why: no ?? "登记任务的身份或者收话身份现在用不了。" }; return pr.state === "open"; }
+    if (no || !leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "leader", why: no ?? "登记用的身份失效了，要统筹换。" }; return pr.state === "open"; }
     // Opened again and merged between two looks, too.
     if (pr.state !== "closed" && task.state === "cancelled" && task.reason === CLOSED_REASON) task = await this.act(look, leader, task, { type: "task.reopen", taskId: task.id, expectedVersion: task.version, reason: REOPENED_REASON });
     if (pr.state !== "open") return task ? this.over(look, leader, task) : !!look.trouble && look.told;

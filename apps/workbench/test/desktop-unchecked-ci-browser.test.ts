@@ -52,7 +52,8 @@ test("today and the Task's page say one thing of what could not be looked at onc
   // The tab is in yellow as the line is; what no longer stands is in the grey of a column's head, not in green.
   const colour = (found: any): Promise<string> => found.evaluate((element: Element) => getComputedStyle(element).color);
   const yellow = await colour(row.getByText("没看成", { exact: true }));
-  assert.equal(await colour(tab.getByText("验收 1 条没看成", { exact: true })), yellow);
+  await tab.getByText("验收 1 条没看成", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await tab.locator("span[aria-hidden='true']").evaluate((element: Element) => getComputedStyle(element).backgroundColor), yellow, "a yellow dot, the words in the page's own colour");
   const grey = await colour(table.getByRole("columnheader").first());
   assert.equal(await colour(row.getByText("上线前看到", { exact: true })), grey);
   assert.notEqual(grey, yellow);
@@ -137,9 +138,9 @@ test("one that could not be looked at comes just as the person presses 关掉: n
   await push(page, resource, { ...made([passed]), freshness: "checking" });
   await stood(page);
   await box.getByRole("button", { name: "关掉这件任务" }).click();
-  await box.getByText(/正在核对/).waitFor({ timeout: 5_000 });
+  await box.getByRole("status", { name: "正在核对最新的" }).waitFor({ timeout: 5_000 });
   await push(page, resource, made([passed, looked(6, tester, "notChecked", "手边没有苹果手机")]));
-  await box.getByText("这份交付刚有人交过验收或意见，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
+  await box.getByText("没发：这份交付刚有人交过验收或意见").waitFor({ timeout: 5_000 });
   assert.deepEqual(await sent("command.run"), []);
   await box.getByRole("heading", { name: "1 条没看成，等你收尾" }).waitFor({ timeout: 5_000 });
   await page.getByRole("tab", { name: "验收 1 条没看成", exact: true }).waitFor({ timeout: 5_000 });
