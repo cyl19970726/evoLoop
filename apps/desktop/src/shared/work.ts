@@ -8,7 +8,7 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 
 /** null: not come to yet. */
 export type StepMark = "done" | "now" | "red" | "yours" | "stop" | null;
-export type StepTone = "working" | "yours" | "done" | "idle";
+export type StepTone = "working" | "yours" | "done" | "idle" | "stopped";
 export interface WorkShown { words: string; tone: StepTone; marks: StepMark[] }
 
 export const stepNames = ["做", "试", "上线", "真用过"] as const;
@@ -40,7 +40,7 @@ export function workShown(work: Pick<OwnSessionWork, "step" | "failures" | "why"
     // The Leader has it for much else than three failures: cancelled, not seen, the checks never passing, nobody to speak as.
     // Stopped at the trial where something was handed in, before it where nothing was; which is not known until the Task is read.
     leader: () => work.failures >= TRIES ? shown("组长在看", "working", "done", "red")
-      : versions === null ? shown("停住了", "idle") : versions ? shown("停住了", "idle", "done", "stop") : shown("停住了", "idle", "stop"),
+      : versions === null ? shown("停住了", "stopped") : versions ? shown("停住了", "stopped", "done", "stop") : shown("停住了", "stopped", "stop"),
     // The service names nobody who merges it and has told nobody to: who it waits for is not its to say here either.
     to_merge: () => shown(next ? `试过了，等${next}` : "试过了", "idle", "done", "done", "stop"),
     asks_owner: () => shown("等你一句", "yours", "done", "done", "yours"),

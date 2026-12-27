@@ -84,6 +84,10 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     await toToday(page);
     const card = page.getByRole("region", { name: "开发甲停住了" });
     await page.getByRole("region", { name: "开发乙停住了" }).waitFor();
+    // Stopped looks one way everywhere: a red dot, and no yellow triangle.
+    assert.equal(await card.locator("svg.lucide-triangle-alert").count(), 0);
+    assert.equal(await card.getByRole("heading").locator("span[aria-hidden='true']").evaluate((dot: Element) => getComputedStyle(dot).backgroundColor),
+      await page.evaluate(() => { const probe = document.createElement("i"); probe.style.backgroundColor = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).backgroundColor; probe.remove(); return seen; }));
     await card.getByRole("button", { name: "接着做", exact: true }).waitFor();
     await page.waitForTimeout(700);
     const [x, y] = await spot(card.getByRole("button", { name: "接着做", exact: true }));
@@ -474,6 +478,21 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     assert.equal((await sent("command.run")).length, 1);
   });
 
+  await t.test("today: the small cards are one width and fill their row, as far from the large ones as those are from each other", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [asks(1), asks(2), asks(3), asks(4)], resources: quiet });
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await toToday(page);
+    const chips = page.getByRole("list", { name: "还在等的" }).getByRole("listitem");
+    await chips.nth(1).waitFor({ timeout: 5_000 });
+    const [left, right] = [(await asked(page, 1).locator("..").boundingBox())!, (await asked(page, 2).locator("..").boundingBox())!];
+    const [first, second] = [(await chips.nth(0).boundingBox())!, (await chips.nth(1).boundingBox())!];
+    const near = (a: number, b: number) => Math.abs(a - b) < 1;
+    assert.ok(near(first.width, second.width), `one width: ${first.width} and ${second.width}`);
+    assert.ok(near(first.x, left.x) && near(second.x + second.width, right.x + right.width), "both edges are straight");
+    const between = right.x - (left.x + left.width);
+    assert.ok(near(second.x - (first.x + first.width), between) && near(first.y - (left.y + left.height), between), "one gap, across and down");
+  });
+
   await t.test("today: a stop still being read holds its place, and its button stays in view", async t => {
     const unread = { kind: "snapshot", snapshot: { data: null, readAt: null, freshness: "checking", error: null } };
     const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), decisions: [asks(1)], resources: { ...quiet, chat: unread, "resource:team": team("blocked") } });
@@ -681,6 +700,11 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     await page.getByRole("button", { name: "看全部任务" }).press("Enter");
     await page.getByRole("region", { name: "在做" }).waitFor({ timeout: 3_000 });
     assert.equal((await focused(page)).task, true);
+  });
+
+  await t.test("its head is as high as every page's", async t => {
+    const { page } = await onGoals(t, dist, 1440, 900);
+    assert.equal(Math.round((await page.getByRole("main").locator("header").boundingBox())!.height), 48);
   });
 
   await t.test("at the narrowest window nothing in the head lies over the way to the list", async t => {

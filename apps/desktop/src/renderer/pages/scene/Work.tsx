@@ -17,7 +17,7 @@ import { triedOf } from "./tried";
 
 const tones: Record<StepTone, { text: string; dot: string }> = {
   working: { text: "text-running", dot: "bg-running" }, yours: { text: "text-warning", dot: "bg-warning" },
-  done: { text: "text-(--role-green)", dot: "bg-(--role-green)" }, idle: { text: "text-text-secondary", dot: "bg-idle" },
+  done: { text: "text-(--role-green)", dot: "bg-(--role-green)" }, idle: { text: "text-text-secondary", dot: "bg-idle" }, stopped: { text: "text-text-secondary", dot: "bg-destructive" },
 };
 
 function Dot({ mark, label }: { mark: StepMark; label: string }) {
@@ -93,7 +93,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   return (
     <section aria-label="任务" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <header className="border-b border-border px-5 pb-4 pt-3.5">
+        <header className="border-b border-border px-4 pb-4 pt-3.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <div className="flex min-w-0 flex-auto items-baseline gap-3">
               <h2 className="min-w-0 text-body font-semibold wrap-anywhere">
@@ -117,7 +117,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
             ))}
           </ol>}
         </header>
-        <div className="px-5 py-3">
+        <div className="px-4 py-3">
           {work.why && <p className="select-text pb-3 text-small">{work.why}</p>}
           {work.step === "asks_owner" && asks.shown && <div className="pb-3">
             <Asks asks={asks} memberOf={sessionId => members.find(each => each.sessionIds.includes(sessionId))} onOpenAgent={memberId => onOpenAgent?.(memberId)} />
@@ -148,7 +148,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
           </p>
         </div>
       </div>
-      {(watch || port !== null || wrong) && <div className="flex flex-none flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
+      {(watch || port !== null || wrong) && <div className="flex flex-none flex-wrap justify-end gap-2 border-t border-border px-4 py-3">
         {watch && <Button variant="secondary" size="compact" onClick={() => onOpenAgent!(member!.id)}>去看它试</Button>}
         {port !== null && <Button variant="secondary" size="compact" onClick={() => openPreview(port)}>打开网页</Button>}
         {wrong && <Button variant="secondary" size="compact" onClick={() => onOpenTask!(work.taskId!)}>我用着不对</Button>}

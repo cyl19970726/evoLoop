@@ -20,6 +20,7 @@ import { Rows } from "./Rows";
 import { SayBox, useBoxed } from "./SayBox";
 import { pasteable } from "./paste";
 import { useEvery, useMoved, useSteadyRead } from "./steady";
+import { Reading } from "../../shell/Reading";
 
 /** What can be typed into a new terminal for the person (contracts/terminal.ts): one line without control characters, 2000 at most. */
 export const rerunnable = (command: string): boolean => { const line = command.trim(); return !!line && line.length <= 2000 && !/[\u0000-\u001f\u007f]/.test(line); };
@@ -83,10 +84,10 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
         {again && <Button variant="secondary" size="compact" onClick={event => { if (event.detail < 2) again(); }}><RotateCw aria-hidden="true" />重跑</Button>}
       </div>
       {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
-        : got?.of !== command.entryId ? <p className="px-4 py-3 text-small text-text-secondary">正在读输出…</p>
+        : got?.of !== command.entryId ? <div className="px-4 py-3"><Reading what="正在读输出" /></div>
         : got.trouble ? <NotDone className="px-4 py-3 text-small">{got.trouble}</NotDone>
         : <div className="flex min-h-0 flex-1 flex-col" {...handlers}>
-            {got.cut && <p className="flex-none px-4 pt-1.5 text-label text-text-secondary">只有末尾的部分</p>}
+            {got.cut && <p className="flex-none px-4 pt-1.5 text-label">只有末尾的部分</p>}
             <Rows key={command.entryId} label="输出内容" items={lines} keyOf={key} heightOf={height} placeOf={place} render={render} width={width} under={say ? { key: String(pick!.range.to), node: say } : null} />
           </div>}
     </section>
@@ -306,7 +307,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
           dot={item.state === "running" ? "bg-running" : item.state === "failed" || item.exitCode ? "bg-destructive" : "bg-[var(--role-green)]"}
           note={item.state === "running" ? "在跑" : item.state === "failed" || item.exitCode ? "没过" : "跑完了"} onClick={() => setShown(now => ({ ...now, command: item.command }))} />)}
         {services.map(service => <Entry key={`${service.pid}:${service.port}`} on={false} name={service.name} dot="bg-[var(--role-green)]" note={`:${service.port} 在跑，${ago(service.since)}`} onClick={() => port(service.port)} />)}
-        {!commands.length && !services.length && <p className="px-2.5 text-label text-text-secondary">{read.data?.unavailable ?? read.error ?? (read.data ? "还没跑过命令" : "正在读…")}</p>}
+        {!commands.length && !services.length && (read.data || read.error ? <p className="px-2.5 text-label">{read.data?.unavailable ?? read.error ?? "还没跑过命令"}</p> : <Reading className="px-2.5" />)}
         {off && <>{caption("你开的")}<p className="px-2.5 text-label text-text-secondary">{off}</p></>}
         {can && <>
           {caption("你开的")}
@@ -336,7 +337,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
               open={io.openExternal}
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
           </section>
-        ) : !command && <p className="px-4 py-3 text-small text-text-secondary">还没有可看的输出。</p>}
+        ) : !command && (commands.length > 0 || services.length > 0) && <p className="px-4 py-3 text-small">还没有可看的输出。</p>}
         {shellBox && <div className="absolute bottom-3 right-3 z-10"><SayBox props={props} focus={false} /></div>}
       </div>
     </div>

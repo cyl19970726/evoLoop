@@ -372,6 +372,9 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       const { page } = await open(t, dist, stoppedDay(recovery));
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+      // Stopped is red on the bar at the top too, not the yellow of what may be going in circles.
+      assert.equal(await page.getByRole("status").filter({ hasText: "1 个停住了" }).locator("span[aria-hidden]").first().evaluate((element: Element) => getComputedStyle(element).color),
+        await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
       await page.getByText(said).waitFor({ timeout: 3_000 });
       assert.equal(await page.getByText("没有等你的事").count(), 0);
       assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
@@ -387,7 +390,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
     assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
-    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件\s*开发甲停住了，其中 1 件停着/);
+    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件/);
     assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
   });
 
@@ -403,6 +406,28 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.doesNotMatch(await row.innerText(), /停住/);
     // That they have stopped is said of them.
     await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today and 目标与任务: one that was sent back reads 返工 while it is made again too, though the map has it under way", async t => {
+    const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "doing", working: true, since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    // Its row in the list of open work says it was sent back and not handed over again.
+    const row = { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress", at: { step: "做", waits: "work", since: at(7), by: sessionId, from: null, back: true } };
+    const day = stoppedDay({ gate: gate("open"), hold: null }, [row]);
+    // 正在做 says where it stands once the Task itself has been read.
+    const detail = read({ task: { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null,
+      deliveries: [], observations: [], closures: [], personalHandoff: null });
+    const { page } = await open(t, dist, { ...day, chat: chatOf([], []), resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail,
+      "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }] }) } });
+    await toToday(page);
+    const doing = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await doing.getByText("返工").waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await doing.innerText(), /在做/);
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+    const list = page.getByRole("button", { name: "列表", exact: true });
+    await list.or(page.locator("main li button").first()).first().waitFor({ timeout: 5_000 });
+    if (await list.count() && await list.getAttribute("aria-pressed") === "false") await list.click();
+    await page.locator("main li button").filter({ hasText: "把导出改对" }).first().getByText("返工").waitFor({ timeout: 3_000 });
   });
 
   await t.test("today: a map read before what was handed over again does not call the Task 返工", async t => {

@@ -34,14 +34,14 @@ function useGone(): { heard: string } | null {
   return link.state === "offline" && Date.now() - since! >= blipMs ? { heard: link.heardAt && zone ? readTime(link.heardAt, zone) : "" } : null;
 }
 
-/** The service is gone: since when what is on screen stands. What it had got to still opens from here; "重试" comes to the pointer and the keyboard. */
+/** The service is gone: since when what is on screen stands. What it had got to still opens from here; "再试" comes to the pointer and the keyboard. */
 function Gone({ heard, steps }: { heard: string; steps: Row[] }) {
   const { id: spaceId } = useSpace();
   return (
     <div className="group flex min-w-0 items-center gap-2">
       <Status dot="bg-idle" words={heard ? `离线 ${heard}` : "离线"} steps={steps} />
       <button type="button" onClick={() => void ask("link.retry", { spaceId })}
-        className="window-still flex-none rounded-sm px-1 text-foreground opacity-0 transition-opacity duration-150 hover:underline focus-visible:opacity-100 group-hover:opacity-100">重试</button>
+        className="window-still flex-none rounded-sm px-1 text-foreground opacity-0 transition-opacity duration-150 hover:underline focus-visible:opacity-100 group-hover:opacity-100">再试</button>
     </div>
   );
 }
@@ -66,7 +66,7 @@ export function Header({ name, state, offline, resuming = false, stuck, asks, as
         : stuck && !stopped ? <Status dot={maybeStuck.dot} words={maybeStuck.word} tone="text-warning" steps={rows} />
         : running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
-        : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停下了：${stoppedWords(turn).title}`} steps={rows} />
+        : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停住了：${stoppedWords(turn).title}`} steps={rows} />
         : asks ? <Status dot={waitingForYou.dot} words={asked ? `等你定“${asked}”` : "等你选一个"} steps={rows} />
         : offline && (state === "working" || state === "starting") ? <Status dot="bg-idle" words="离线" steps={rows} />
         : state ? <Status dot={sessionStates[state].dot} words={sessionStates[state].word} steps={rows} /> : null}

@@ -54,7 +54,7 @@ function Lost({ why, retry, style, className = "" }: { why: string | null; retry
     <div role="status" style={style} className={`flex flex-col items-center justify-center gap-2.5 text-label text-muted-foreground ${className}`}>
       <span className="flex items-center gap-2"><ImageOff size={14} aria-hidden="true" />图片没读到</span>
       {why ? <span className="px-2 text-center">{why}</span>
-        : <button type="button" onClick={event => { event.stopPropagation(); retry(); }} className="h-7 rounded-md border border-line-strong px-2.5 text-text-secondary hover:bg-selected hover:text-foreground">再试</button>}
+        : <button type="button" onClick={event => { event.stopPropagation(); retry(); }} className="h-7 rounded-md border border-line-strong px-2.5 text-text-secondary hover:bg-selected hover:text-foreground">重读</button>}
     </div>
   );
 }

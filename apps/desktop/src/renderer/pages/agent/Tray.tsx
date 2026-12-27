@@ -43,7 +43,8 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
             className="absolute inset-0 m-auto flex size-6 items-center justify-center rounded-full bg-destructive text-background"><X size={13} aria-hidden="true" /></button>
         </Why>
       </span>
-      <span role="status" className="flex h-8 items-center rounded-md border border-line-strong px-2.5 text-label">{tile.bad.said}</span>
+      {/* Two that cannot go look alike: each says which file it is. */}
+      <span role="status" className="flex h-8 items-center gap-2 rounded-md border border-line-strong px-2.5 text-label"><span className="max-w-[160px] truncate font-semibold">{tile.name}</span>{tile.bad.said}</span>
     </li>
   );
   if (tile.kind === "image") return (

@@ -77,6 +77,10 @@ export function stopState(code: string | null, causeState: string | null, mayRel
 export const sinceStop = (read: Reading<ResourceTypes["recovery"]> | undefined): ResourceTypes["recovery"] | null =>
   read?.data && (read.freshness === "current" || read.data.gate?.phase === "blocked") ? read.data : null;
 
+/** It comes back by itself, or is doing so: marked by the service while it is held, and plain without a mark in the three phases it is coming back in. */
+export const comingBack = (phase: string | undefined, blocked: boolean, recovers: boolean | undefined): boolean =>
+  blocked && !!recovers || phase === "retrying" || phase === "reworking" || phase === "message_pending";
+
 /** What can be done about a stop, from what is read of it since. Null: not read. */
 export function stateOfStop(known: ResourceTypes["recovery"] | null, mayRelease: boolean | undefined): StopState | null {
   if (!known) return null;

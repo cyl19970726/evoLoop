@@ -129,9 +129,10 @@ test("when writing ended is when the work first got under way, not when the word
 
 test("with nothing written: that it served is recorded as pressed; what did not has to be said", () => {
   assert.deepEqual(recordOf("good", "  ", true), { words: "没写字，按了‘好用’" });
-  assert.deepEqual(recordOf("bad", "", true), { missing: "写一句哪里不对，再按" });
+  // Asked for in the box itself, where nothing is written.
+  assert.deepEqual(recordOf("bad", "", true), { missing: "写一句哪里不对，再按", inBox: true });
   // Only a person may leave it unsaid: the service asks an agent what it saw.
-  assert.deepEqual(recordOf("good", "", false), { missing: "写一句你看到了什么，再按" });
+  assert.deepEqual(recordOf("good", "", false), { missing: "写一句你看到了什么，再按", inBox: true });
   assert.deepEqual(recordOf("bad", " 点了没反应 \n", true), { words: "点了没反应" });
   // Written under 哪里不对, the words are a complaint: they are never recorded as what served.
   assert.deepEqual(recordOf("good", "第三列还是英文", true, true), { missing: "框里写的是哪里不对，清掉再按“好用”" });

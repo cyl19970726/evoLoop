@@ -11,6 +11,7 @@ import { lookedAt, remember } from "./remembered";
 import { svgPicture } from "./svg";
 import { usePicture } from "./usePicture";
 import { unreadable } from "./words";
+import { Reading } from "../../shell/Reading";
 
 /** The box that scrolls, against which "near the screen" is judged. */
 const Scroller = createContext<Element | null>(null);
@@ -29,7 +30,7 @@ function Vector({ text, alt }: { text: string; alt: string }) {
 function Raster({ path, mediaId, alt }: { path: string; mediaId: string; alt: string }) {
   const { media } = useIO();
   const { shown, failed } = usePicture(path, mediaId, () => media(mediaId, "original"));
-  if (!shown) return note(failed ? failed.words : "正在读…");
+  if (!shown) return failed ? note(failed.words) : <span className={holder}><Reading /></span>;
   return <img src={shown.url} alt={alt} className="picture-ground max-h-96 max-w-full" />;
 }
 
@@ -40,7 +41,7 @@ function Read({ path, alt, choose }: { path: string; alt: string; choose(path: s
     if (data?.kind === "image") remember(lookedAt(session, path), { mediaId: data.mediaId });
     else if (vector !== null) remember(lookedAt(session, path), { svg: vector });
   }, [session, path, data, vector]);
-  if (!data) return note(read.error ? unreadable(read.code, read.error).words : "正在读…");
+  if (!data) return read.error ? note(unreadable(read.code, read.error).words) : <span className={holder}><Reading /></span>;
   if (data.kind === "binary" && data.mediaType?.startsWith("image/")) return note(unreadable("READ_ONLY").words);
   if (data.kind !== "image" && vector === null) return note(unreadable("NOT_AN_IMAGE").words);
   const called = alt || nameOf(path);

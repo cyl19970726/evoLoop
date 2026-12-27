@@ -22,7 +22,7 @@ const shown = new Set<() => void>();
  */
 export function prButton(own: Pick<OwnSession, "problem" | "version">, sent: boolean, pressed: number | undefined): { words: string; off: boolean; again: boolean } {
   const again = /^(没建成 PR|PR 没更新成|推上去了|还不知道 PR)/.test(own.problem ?? "") && !(sent && own.version === pressed);
-  return again ? { words: "再试一次", off: false, again } : sent ? { words: "已经让它去做", off: true, again } : { words: "提交并创建 PR", off: false, again };
+  return again ? { words: "再试", off: false, again } : sent ? { words: "已经让它去做", off: true, again } : { words: "提交并创建 PR", off: false, again };
 }
 
 /**

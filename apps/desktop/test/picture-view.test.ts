@@ -83,7 +83,7 @@ test("a size is written as a person reads it", () => {
 
 test("a picture that cannot be looked at is said in a sentence of ours, one for each reason, never the service's own", () => {
   const said = (code: string | null, message = "原句") => unreadable(code, message);
-  assert.equal(said("TOO_LARGE").words, "这张图超过 10 MB，这里看不了。");
+  assert.equal(said("TOO_LARGE").words, "这张图超过 10 MB。");
   assert.equal(said("IMAGE_TOO_LARGE").words, said("TOO_LARGE").words);
   assert.match(said("MEDIA_REFUSED", "这个 Session 的图片和附件已达 256 MB 上限，没有保存").words, /这个会话存的图满了（256 MB）/);
   assert.match(said("MEDIA_REFUSED", "整个实例的图片和附件已达 8192 MB 上限，没有保存").words, /服务里存图片的地方满了/);

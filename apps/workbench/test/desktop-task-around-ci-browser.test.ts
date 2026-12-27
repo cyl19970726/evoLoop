@@ -89,9 +89,9 @@ test("the Task page spread over the window: what comes before and after", { skip
     assert.equal(await part.getByRole("button", { name: /把导出改对/ }).count(), 0);
     await part.getByRole("button", { name: "还有 2 件" }).click();
     await part.getByRole("button", { name: /后面第 7 件/ }).waitFor({ timeout: 2_000 });
-    assert.doesNotMatch(await part.innerText(), /可能还有/);
+    assert.doesNotMatch(await part.innerText(), /可能不全/);
     await push(page, "resource:goalMap", read({ ...around(waitingMap(), 1), truncated: true }));
-    await part.getByText("可能还有没读到的").waitFor({ timeout: 5_000 });
+    await part.getByText("可能不全").waitFor({ timeout: 5_000 });
   });
 
   await t.test("gone to from the spread page the next one is spread too, and back again the reader is where they were", async t => {
@@ -125,7 +125,7 @@ test("the Task page spread over the window: what comes before and after", { skip
     assert.match((await part.innerText()).replace(/\s+/g, " "), /1 件没读到 把导出改对 后面第 1 件 没开始$/);
     assert.equal(await part.getByRole("status").count(), 0);
     await push(page, "resource:goalMap", { ...read(around(waitingMap(), 1)), freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
-    await part.getByRole("status").filter({ hasText: "内容截至" }).waitFor({ timeout: 5_000 });
+    await part.getByRole("status").filter({ hasText: "截至" }).waitFor({ timeout: 5_000 });
     assert.match((await part.innerText()).replace(/\s+/g, " "), /把导出改对 等别人/);
   });
 

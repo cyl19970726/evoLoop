@@ -25,7 +25,7 @@ export function LinkLine({ link, headed = false }: { link: LinkView; headed?: bo
     <div role="status" className="mx-2.5 mb-2 flex items-start gap-2 text-label text-text-secondary">
       <span aria-hidden="true" className="mt-[7px] size-1.5 flex-none rounded-full bg-warning" />
       <span className="flex-1">{words}</span>
-      <button type="button" onClick={() => void ask("link.retry", { spaceId: id })} className="flex-none rounded-sm text-foreground hover:underline">重试</button>
+      <button type="button" onClick={() => void ask("link.retry", { spaceId: id })} className="flex-none rounded-sm text-foreground hover:underline">再试</button>
     </div>
   );
 }

@@ -23,10 +23,10 @@ export const waitingSession = (waiting: Waiting): string | null => waiting.kind 
  * `old`: the last reading of the map is not the newest (trust.ts). Null: read, or still being read for the first time.
  */
 export function tasksUnread(read: { data: GoalMap | null; freshness: string; error?: { code: string } | null }, old: boolean): string | null {
-  if (read.data) return old ? "任务里等你的没读到最新的" : read.data.truncated ? "任务太多，等你的可能没有列全" : null;
-  if (read.error?.code === "HTTP_404") return "服务版本旧，任务里等你的读不到，这里只列决定和提问";
-  if (read.error?.code === "FORBIDDEN") return "没有权限看任务，这里只列决定和提问";
-  return read.freshness === "saved" ? "离线，任务里等你的还没读过" : read.freshness === "failed" ? "没读到任务里等你的" : null;
+  if (read.data) return old ? "任务里等你的没读到最新的" : read.data.truncated ? "还有更多" : null;
+  if (read.error?.code === "HTTP_404") return "服务版本旧，任务里等你的读不到";
+  if (read.error?.code === "FORBIDDEN") return "没有权限看任务";
+  return read.freshness === "saved" ? "任务里等你的还没读过" : read.freshness === "failed" ? "没读到任务里等你的" : null;
 }
 
 export type Asked = "验收" | "关闭" | "接手" | "核对" | "去用一次";

@@ -77,12 +77,12 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await asked("webdoc.show");
     const picture = (path: string) => ({ path, picture: true }), file = (path: string) => ({ path, picture: false });
     await push("webdoc", { ...ready, missing: [picture("shots/a.png")] });
-    await panel.getByText("1 张图没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    await panel.getByText("缺 1 张图", { exact: true }).waitFor({ timeout: 5_000 });
     // By what was wanted there, not by the ending of its name: a stylesheet from a font service has none.
     await push("webdoc", { ...ready, missing: [file("https://fonts.example/css2?family=Inter")] });
-    await panel.getByText("1 个文件没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    await panel.getByText("缺 1 个文件", { exact: true }).waitFor({ timeout: 5_000 });
     await push("webdoc", { ...ready, missing: [picture("shots/a.png"), picture("shots/two"), file("look.css")] });
-    await panel.getByText("2 张图、1 个文件没读到", { exact: true }).waitFor({ timeout: 5_000 });
+    await panel.getByText("缺 2 张图、1 个文件", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("cut off: said in the frame's place with the view away, and read again once the service is back", async t => {
@@ -91,7 +91,7 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await push("link", { state: "offline", chat: false });
     const hidden = await count("webdoc.hide");
     await push("webdoc", { state: "failed", message: "现在连不上服务。", offline: true, missing: [] });
-    await panel.getByText("现在连不上，连上以后自己读。").waitFor({ timeout: 5_000 });
+    await panel.getByRole("status").filter({ hasText: /^离线$/ }).waitFor({ timeout: 5_000 });
     await asked("webdoc.hide", hidden);
     assert.equal(await panel.getByRole("button", { name: "放大" }).count(), 0);
     assert.equal(await count("webdoc.retry"), 0);
@@ -106,7 +106,7 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await push("webdoc", { state: "failed", message: "这份文档的原件读不到。", offline: false, missing: [] });
     await panel.getByText("这份文档的原件读不到。").waitFor({ timeout: 5_000 });
     await asked("webdoc.hide", hidden);
-    await panel.getByRole("button", { name: "再试" }).click();
+    await panel.getByRole("button", { name: "重读" }).click();
     await asked("webdoc.retry");
     const shown = await count("webdoc.show");
     await push("webdoc", { state: "loading", message: null, offline: false, missing: [] });
@@ -192,9 +192,10 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     await page.evaluate(() => { (window as any).fails = { "document.words": { code: "FORBIDDEN", message: "你没有看这份文档的权限。" } }; });
     const main = page.locator("main");
     await main.getByRole("tab", { name: "交来的" }).click();
-    await main.getByText("你没有看这份文档的权限。").waitFor({ timeout: 5_000 });
+    // Why it was not read is on the words, for who rests on them.
+    await main.getByTitle("你没有看这份文档的权限。").filter({ hasText: "没读到" }).waitFor({ timeout: 5_000 });
     await page.evaluate(() => { (window as any).fails = null; });
-    await main.getByRole("button", { name: "再试" }).click();
+    await main.getByRole("button", { name: "重读" }).click();
     await main.getByRole("region", { name: "画稿画面" }).waitFor({ timeout: 5_000 });
   });
 
@@ -202,6 +203,8 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     const { page, panel } = await onIt(detail({ deliveries: [{ ...drawn, technicalEvidence: "画好了，请看。" }] }));
     await page.setViewportSize({ width: 1440, height: 420 });
     const said = panel.getByText("交的人说"), header = panel.getByText("画稿「设置页」");
+    // As big as the headings beside it.
+    assert.equal(await said.evaluate((element: Element) => getComputedStyle(element).fontSize), "16px");
     // Drawn at its new height first: until then the browser has nothing there to scroll, and the turn of the wheel is lost.
     await page.screenshot();
     await header.hover();
