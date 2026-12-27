@@ -53,7 +53,7 @@ const sessions = (...steps: string[]) => steps.map((step, index) => ({ id: uuid(
   activity: "idle", work: { taskId, step, failures: 0, why: null, since: null, mergedAt: null } }));
 const moved = (at: number) => ({ kind: "session.state" as const, sessionId: uuid(800 + at), sessionKey: `owned:${uuid(800 + at)}` as const, seatId: uuid(700 + at), state: "idle" as const });
 const options = { status: 200, body: { allowed: true, reason: null, repositories: [], models: [], terminal: false } };
-type Listed = { data?: Array<{ work: { step: string } }> | null };
+type Listed = Array<{ work: { step: string } }>;
 
 test("the session page says it was merged: the Task's reading is asked for again, and once more when the service has let go of its last answer", async t => {
   const from = await service(t), app = client(t, tempDir(t), testCipher, { tuning: { ...patient.tuning, followMs: 80 } });
@@ -65,8 +65,8 @@ test("the session page says it was merged: the Task's reading is asked for again
     // For a while the service answers with what it read before.
     return at === path ? { status: 200, body: answer(held-- > 0 ? "open" : now) } : null;
   };
-  const spaceId = await signedIn(app, from), own = see(app, spaceId, { name: "ownSessions" }), read = see(app, spaceId, ref);
-  await own.until((item: Listed) => item.data?.[0]?.work.step === "to_merge"); await read.until(stands("open"));
+  const spaceId = await signedIn(app, from), own = see<Listed>(app, spaceId, { name: "ownSessions" }), read = see(app, spaceId, ref);
+  await own.until(item => item.data?.[0]?.work.step === "to_merge"); await read.until(stands("open"));
   step = "to_install"; now = "merged"; held = 1;
   from.emit(moved(0));
   await read.until(stands("merged"), "asked once more");
@@ -82,8 +82,8 @@ test("two sessions on one Task, each at a step of its own: the list read again w
     if (at === path) { asked++; return { status: 200, body: answer("open") }; }
     return null;
   };
-  const spaceId = await signedIn(app, from), own = see(app, spaceId, { name: "ownSessions" }), read = see(app, spaceId, ref);
-  await own.until((item: Listed) => !!item.data); await read.until(stands("open"));
+  const spaceId = await signedIn(app, from), own = see<Listed>(app, spaceId, { name: "ownSessions" }), read = see(app, spaceId, ref);
+  await own.until(item => !!item.data); await read.until(stands("open"));
   const before = { listed, asked };
   from.emit(moved(1));
   for (let tries = 0; listed === before.listed && tries < 100; tries++) await new Promise(done => setTimeout(done, 20));
