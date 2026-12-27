@@ -99,7 +99,9 @@ function writer(/** @type {string} */ key, /** @type {string} */ label, /** @typ
     const now = here ? here.value : drafts.get(key) ?? "", rest = now.startsWith(all) ? now.slice(all.length) : now, to = made ? `thread:${made.id}` : key;
     drafts.delete(key); S.drafts.delete(key); if (rest.trim()) drafts.set(to, rest);
     // The box of a new one is gone once it is said: what was typed on is the next word on it. Another box is left alone.
-    if (made) { if (here) open = shutWith(); if (!S.threads.some(item => item.id === made.id)) { S.threads = [...S.threads, made]; emit("said"); } emit("bars"); if (here && rest.trim()) showThread(made.id); }
+    // Its thread may be open by then, for others tell of it too: what was typed on goes in there, or shutting it would throw that away.
+    if (made && rest.trim() && box?.dataset.key === to) { box.value = [rest, box.value].filter(one => one.trim()).join("\n"); grow(box); }
+    if (made) { if (here) open = shutWith(); if (!S.threads.some(item => item.id === made.id)) S.threads = [...S.threads, made]; emit("said"); emit("bars"); if (here && rest.trim()) showThread(made.id); }
     else if (here) { here.value = rest; grow(here); }
     shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
   const field = /** @type {HTMLTextAreaElement} */ (/** @type {unknown} */ (h("textarea", { rows: 2, placeholder: label, "aria-label": label, value: drafts.get(key) ?? "", data: { key }, oninput: () => { grow(field); shelve(); }, onkeydown: (/** @type {KeyboardEvent} */ event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void go(); } } })));
