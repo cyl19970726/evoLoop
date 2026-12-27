@@ -2,7 +2,7 @@
 import { bounds, nameOf, numbered, numbers, overlap } from "../../board/format.mjs";
 import { S, emit, on, select, shownNotes } from "../base/store.mjs";
 import { everything, fit, openRoom, stageBox, toStage } from "../wall/camera.mjs";
-import { boxOf, callIt, docOf, elOf, isGround, markOf, owner, wordsOf } from "../wall/frames.mjs";
+import { boxOf, callIt, elOf, isDrawn, isGround, markOf, owner, wordsOf } from "../wall/frames.mjs";
 import { textOf } from "../edit/edit.mjs";
 import { refind } from "../../board/merge.mjs";
 import { LIKE, like } from "../../board/follow.mjs";
@@ -56,11 +56,11 @@ export async function openDraft(key) {
   if (!at || !begunAt(at)) return;
   if (board?.page && board.page !== (S.page ?? S.index.pages[0]?.id)) { S.page = board.page; emit("page"); }
   // What it is about is looked for on the board itself, which comes up only where one is looking.
-  if (board && !docOf(at.file)) fit(board, { most: 1 });
-  for (let i = 0; i < 40 && at.file && S.index.boards[at.file] && !docOf(at.file); i++) await new Promise(done => setTimeout(done, 50));
+  if (board && !isDrawn(at.file)) fit(board, { most: 1 });
+  for (let i = 0; i < 40 && at.file && S.index.boards[at.file] && !isDrawn(at.file); i++) await new Promise(done => setTimeout(done, 50));
   // Somebody who has begun something else by then is not taken away from it.
   const now = begunAt(at); if (!now || open || S.drafts.get(key) !== at) return;
-  const { one, said, ...rest } = at; if (at.file && said.some((/** @type {any} */ thing) => thing.el) && !docOf(at.file)) return toast(`“${nameOf(S.index, at.file)}”还没画出来，等一下再点`);
+  const { one, said, ...rest } = at; if (at.file && said.some((/** @type {any} */ thing) => thing.el) && !isDrawn(at.file)) return toast(`“${nameOf(S.index, at.file)}”还没画出来，等一下再点`);
   const things = said.flatMap((/** @type {any} */ thing) => { if (thing.file || thing.note) return [thing.file ? { file: thing.file } : { note: thing.note }]; const el = still(thing, at.file); return el ? [{ el: markOf(el) }] : []; });
   const place = { ...rest, el: one && things[0] ? elOf(at.file, things[0].el) : null, ...at.ring ? { things } : {}, x: now.x, y: now.y }, spot = toStage(place.x + (at.ring?.w ?? 0), place.y), room = stageBox();
   if (spot.x < 0 || spot.y < 0 || spot.x > room.width - 320 || spot.y > room.height) fit(at.file ? S.index.boards[at.file] : at.ring ? { x: place.x, y: place.y, ...at.ring } : { x: place.x - 400, y: place.y - 250, w: 800, h: 500 }, { most: 1 });
