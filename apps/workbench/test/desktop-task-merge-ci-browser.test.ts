@@ -102,6 +102,8 @@ test("the Task page: before and after the merge, of the delivery that stands", {
       "an address that names no repository": waiting(task({ deliveries: [first, again, { ...last, artifactRef: "https://code.example/c/d/e/pull/12" }] })),
       // Seen not to work once merged, but not condition by condition: it fills no cell, so there is no second column to say "not tried" of it.
       "looked at as a whole only": waiting(task({ observations: [...earlier, before, { ...after, conditionReview: undefined }] })),
+      // And seen only as a whole before the merge: the first column would say "not tried" of what was.
+      "looked at as a whole only, before the merge": waiting(task({ observations: [...earlier, { ...before, conditionReview: undefined }, after] })),
       // Handed in again after the merge: before the merge there was no such delivery to try.
       "handed in after the merge": waiting(task({ deliveries: [first, again, { ...last, createdAt: at(15) }] })),
     };
