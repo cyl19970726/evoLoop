@@ -11,7 +11,7 @@ import { pasteAttaches } from "../../../shared/attach";
 import { Tray } from "../agent/Tray";
 import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
-import { EngineMark } from "../agent/Answering";
+import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { engineNames, type Engine } from "../agent/who";
 import { ownState } from "../../shell/state";
@@ -139,7 +139,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           </Pick>}
           {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
           <span className="flex-1" />
-          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="truncate">{model.name}</span></>}>
+          {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="truncate">{model.name}</span>{/* Nothing to choose here: a session begins with it never set. */}<HowHard effort={null} /></>}>
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
           </Pick>}
           <button type="submit" aria-label="发送" disabled={!text.trim() || offline || sending || !model || !choices} title={offline ? "离线，草稿会留着" : "发送"}
@@ -159,7 +159,7 @@ function Pick({ label, shown, children, align = "start", onClose }: { label: str
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={label} className="flex h-8 min-w-0 max-w-[240px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
+        <button type="button" aria-label={label} className="flex h-8 min-w-0 max-w-[280px] items-center gap-1.5 rounded-md px-2 text-label text-text-secondary hover:bg-selected">
           {shown}<ChevronDown size={12} aria-hidden="true" className="flex-none" />
         </button>
       </DropdownMenuTrigger>
