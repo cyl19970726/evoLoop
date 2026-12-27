@@ -36,7 +36,7 @@ test("today's times of a routine: what the last record says of one, the passed o
   const three = looks(item({ rule: { kind: "interval", anchorUtc: iso("2026-12-01T00:00:00"), everyMinutes: 180 } }));
   assert.deepEqual(three.ticks.map(tick => tick.look), ["past", "past", "past", "past", "past", "ahead", "ahead", "ahead"]);
   assert.deepEqual(looks(item({ rule: { kind: "interval", anchorUtc: iso("2026-12-01T00:00:00"), everyMinutes: 5 } })),
-    { band: { ran: null, unknown: [at("2026-12-27T00:00:00"), now], missed: null, skipped: [], ahead: true }, ticks: [] }, "an older service lists nothing: what ran is not known");
+    { band: { ran: [], unknown: [at("2026-12-27T00:00:00"), now], missed: null, skipped: [], ahead: true }, ticks: [] }, "an older service lists nothing: what ran is not known");
   assert.deepEqual(looks(item({ state: "stopped", nextAtUtc: null })).ticks, [], "a stopped one has nothing coming and nothing to claim of the past");
 });
 
@@ -294,24 +294,34 @@ const made = (planned: number, state: "created" | "skipped" = "created") => ({ p
 
 test("a band draws as run only what is on record: one made minutes ago does not run back to midnight", () => {
   const [first, , last] = times("14:00", 3, 5);
-  assert.deepEqual(bandOf(often(times("14:00", 3, 5).map(one => made(one)))), { ran: [first, last], unknown: null, missed: null, skipped: [], ahead: true });
-  assert.deepEqual(bandOf(often([])), { ran: null, unknown: null, missed: null, skipped: [], ahead: true }, "nothing has been triggered");
+  assert.deepEqual(bandOf(often(times("14:00", 3, 5).map(one => made(one)))), { ran: [[first, last]], unknown: null, missed: null, skipped: [], ahead: true });
+  assert.deepEqual(bandOf(often([])), { ran: [], unknown: null, missed: null, skipped: [], ahead: true }, "nothing has been triggered");
 });
 
 test("when the list is full what came before it is not known; when it reaches back into yesterday the day is covered from midnight", () => {
   const seven = times("14:00", 7, 5);
   assert.deepEqual(bandOf(often(seven.map(one => made(one)))).unknown, [at("2026-12-27T00:00:00"), seven[0]]);
   const over = [made(at("2026-12-26T23:55:00")), made(at("2026-12-27T00:00:00")), made(at("2026-12-27T00:05:00"))];
-  assert.deepEqual(bandOf(often(over)).ran, [at("2026-12-27T00:00:00"), at("2026-12-27T00:05:00")]);
+  assert.deepEqual(bandOf(often(over)).ran, [[at("2026-12-27T00:00:00"), at("2026-12-27T00:05:00")]]);
   assert.equal(bandOf(often(over)).unknown, null);
-  assert.deepEqual(bandOf(often([made(at("2026-12-26T12:00:00"))])), { ran: null, unknown: null, missed: null, skipped: [], ahead: true }, "nothing of today");
+  assert.deepEqual(bandOf(often([made(at("2026-12-26T12:00:00"))])), { ran: [], unknown: null, missed: null, skipped: [], ahead: true }, "nothing of today");
 });
 
 test("a band says what was skipped, and from when one was due that did not come", () => {
   const [first, second, third] = times("13:00", 3, 5);
   assert.deepEqual(bandOf(often([made(first!), made(second!, "skipped"), made(third!, "skipped")])).skipped, [second, third]);
   const due = bandOf(often([made(first!)], { overdue: { expectedAtUtc: iso("2026-12-27T13:05:00") } }));
-  assert.deepEqual([due.ran, due.missed], [[first, first], [at("2026-12-27T13:05:00"), now]]);
+  assert.deepEqual([due.ran, due.missed], [[[first, first]], [at("2026-12-27T13:05:00"), now]]);
   assert.equal(bandOf(often([], { state: "stopped", nextAtUtc: null })).ahead, false);
   assert.equal(bandOf(often([], { nextAtUtc: null })).ahead, false, "its authorization is over");
+});
+
+test("a band does not join across a stretch with no record: paused, asleep, or the service down, and only the latest made up", () => {
+  const stretch = (first: string, count: number) => times(first, count, 5), ends = (all: number[]) => [all[0], all.at(-1)];
+  const morning = stretch("09:00", 4), back = stretch("14:05", 3);
+  const paused = bandOf(often([...morning, ...back].map(one => made(one))));
+  assert.deepEqual([paused.ran, paused.unknown], [[ends(morning), ends(back)], [at("2026-12-27T00:00:00"), morning[0]]]);
+  const yesterday = [made(at("2026-12-26T12:00:00")), made(at("2026-12-26T12:05:00"))], today = stretch("14:10", 2);
+  assert.deepEqual(bandOf(often([...yesterday, ...today.map(one => made(one))])).ran, [ends(today)], "nothing says it ran in between: the day does not begin at midnight");
+  assert.deepEqual(bandOf(often(stretch("14:00", 2).map((one, n) => made(one + n * 90_000)))).ran, [[at("2026-12-27T14:00:00"), at("2026-12-27T14:06:30")]], "a little late is still the next one");
 });

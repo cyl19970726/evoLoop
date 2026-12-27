@@ -92,8 +92,8 @@ const lookOf: Record<Ran, Look> = { done: "done", late: "late", open: "doing", c
 
 /** Today of one that comes round too closely for its times to be told apart. Only what is on record is drawn as run. */
 export interface Band {
-  /** From the first record of today that is listed to the last; null: none is. */
-  ran: [number, number] | null;
+  /** The stretches of today with one record after another. Between two of them there is none. */
+  ran: Array<[number, number]>;
   /** Before that, where the list is as long as it gets, or the service lists nothing: not known. */
   unknown: [number, number] | null;
   /** From the time the service says one was due, to now. */
@@ -108,16 +108,26 @@ function bandOf(item: RoutineHealthItem, zone: string, now: number): Band {
   const due = item.overdue ? Math.max(from, Date.parse(item.overdue.expectedAtUtc)) : now;
   const missed: Band["missed"] = due < now ? [due, now] : null, ahead = active && item.nextAtUtc !== null;
   const today = (at: number) => at >= from && at <= now;
+  // A record that comes more than half a period late is not the next one: in between, nothing was triggered (paused, asleep, the service down).
+  const next = item.rule?.kind === "interval" ? item.rule.everyMinutes * MINUTE * 1.5 : 0;
   if (!listed) {
     const last = item.lastTrigger;
-    return { ran: null, unknown: active ? [from, now] : null, missed, skipped: last?.outcome === "skipped" && today(Date.parse(last.plannedAtUtc)) ? [Date.parse(last.plannedAtUtc)] : [], ahead };
+    return { ran: [], unknown: active ? [from, now] : null, missed, skipped: last?.outcome === "skipped" && today(Date.parse(last.plannedAtUtc)) ? [Date.parse(last.plannedAtUtc)] : [], ahead };
   }
-  const all = listed.map(record => Date.parse(record.plannedAtUtc)), seen = all.filter(today);
+  const all = listed.map(record => Date.parse(record.plannedAtUtc)).sort((a, b) => a - b), seen = all.filter(today);
   const skipped = listed.filter(record => record.state === "skipped").map(record => Date.parse(record.plannedAtUtc)).filter(today);
-  if (!seen.length) return { ran: null, unknown: null, missed, skipped, ahead };
-  // A list that reaches back into yesterday holds everything since midnight; one as long as it gets may have left some of today out.
-  const earlier = all.some(at => at < from), first = earlier ? from : Math.min(...seen);
-  return { ran: [first, Math.max(...seen)], unknown: !earlier && listed.length >= routineRecentCount && first > from ? [from, first] : null, missed, skipped, ahead };
+  if (!seen.length) return { ran: [], unknown: null, missed, skipped, ahead };
+  const ran: Band["ran"] = [];
+  for (const at of seen) {
+    const last = ran.at(-1);
+    if (last && at - last[1] <= next) last[1] = at;
+    else ran.push([at, at]);
+  }
+  // Only where the last record before midnight goes on into the first one after it did it run from the start of the day.
+  const before = all.filter(at => at < from).at(-1), first = seen[0]!;
+  if (before !== undefined && first - before <= next) ran[0]![0] = from;
+  // A list as long as it gets that does not reach back into yesterday may have left some of today out.
+  return { ran, unknown: before === undefined && listed.length >= routineRecentCount && first > from ? [from, first] : null, missed, skipped, ahead };
 }
 
 export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { band: Band | null; ticks: Tick[] } {

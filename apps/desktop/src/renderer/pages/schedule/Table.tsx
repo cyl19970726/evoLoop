@@ -27,7 +27,7 @@ function Times({ row, zone, now }: { row: Row; zone: Zone; now: number }) {
       {band && <>
         {/* Solid only where there are records; a thin line where it is not known; nothing where nothing was. */}
         {band.unknown && <span title={`${between(band.unknown)} 不知道`} className="absolute top-1/2 border-t border-line-strong" style={stretch(band.unknown)} />}
-        {band.ran && <span title={`${between(band.ran)} 有记录`} className="absolute top-1/2 h-2 min-w-1 -translate-y-1/2 rounded-full bg-idle" style={stretch(band.ran)} />}
+        {band.ran.map(one => <span key={one[0]} title={`${between(one)} 有记录`} className="absolute top-1/2 h-2 min-w-1 -translate-y-1/2 rounded-full bg-idle" style={stretch(one)} />)}
         {band.missed && <span title={`${clockTime(band.missed[0], zone)} 起该跑，没有记录`} className="absolute top-1/2 min-w-1 -translate-y-1/2 border-t-2 border-dashed border-destructive" style={stretch(band.missed)} />}
         {band.skipped.map(at => <span key={at} title={`${clockTime(at, zone)} 跳过了`} className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-destructive" style={{ left: along(at, from) }} />)}
         {band.ahead && <span className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full border border-line-strong" style={{ left: along(now, from), right: 0 }} />}
