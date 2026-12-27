@@ -131,7 +131,8 @@ function coordinator() {
     await seats.deliverHeld(projectId);
     for (let time = 0; time < 3; time++) await pump.tick();
     await questions.look();
-    assert.deepEqual(failures, []);
+    // Each error once: the tests after it say what is wrong with themselves.
+    assert.deepEqual(failures.splice(0), []);
   };
   const command = async (body: Record<string, unknown>, principal = owner) => {
     const result = await workflow.execute(principal, { projectId, operationId: randomUUID(), ...body } as never, [], undefined, undefined, true);
@@ -331,7 +332,10 @@ test("an answer whose carrier was bound to a Turn that never appeared goes with 
   await pool.query("UPDATE session_message_processing SET state='failed',failure='never started',failure_category='never_started',version=version+1,updated_at=now() WHERE session_id=$1 AND state='running'", [mine.sessionId]);
   await pool.query("UPDATE session_message SET state='failed',version=version+1,updated_at=now() WHERE session_id=$1 AND content='这句没开起来'", [mine.sessionId]);
   engine.turns.set(mine.sessionId, []);
-  await pool.query("DELETE FROM session_recovery_gate WHERE session_id=$1", [mine.sessionId]);
+  // The owner lets it go on.
+  const closed = await gate(mine.sessionId); assert.equal(closed.phase, "blocked");
+  await service.command({ type: "runtime.session.recovery.resume", sessionId: mine.sessionId, expectedVersion: closed.version, expectedCauseId: closed.cause_id,
+    resumeMessageId: closed.resume_message_id, reason: "接着做", evidenceRef: "test" });
   await say(mine, "再来"); await service.settleDown();
   assert.ok(engine.of(mine.sessionId).at(-1)!.text.includes("断电以前答的"), "the agent has not read it yet");
 });
