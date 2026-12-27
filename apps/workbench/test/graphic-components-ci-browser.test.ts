@@ -349,7 +349,7 @@ test("the graphic components on the sample page: named, readable in both palette
     assert.deepEqual(still, [], `${mode}: with reduced motion no figure, dot or step mark has an animation or a transition`);
     const lastReading = await meter();
     await page.getByRole("button", { name: "重新读取" }).click();
-    // The button pressed is in this section too; base.css cuts its own colour transition to 0.01ms, which is not movement.
+    // The button pressed is in this section too; base.css gives its own colour transition no time (0s), so it is not movement.
     assert.deepEqual((await inMotion()).filter(item => item.duration > 1), [], `${mode}: a re-read under reduced motion starts no movement`);
     const rested = await meter();
     assert.notEqual(rested.label, lastReading.label, `${mode}: the reading did change`);
