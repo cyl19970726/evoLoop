@@ -183,6 +183,23 @@ test("a message the engine turned away before it began: the gate opens five minu
   assert.equal(await state(id), "failed"); assert.equal(timesSent(id), 0);
 });
 
+test("it says that it gets going by itself only while nobody has to act on the message that goes first", async () => {
+  const s = await open("refuse"), { roundAt } = recovery();
+  const id = await post(s); time += 1; const next = await post(s); await look(s);
+  assert.equal(await state(id), "failed"); assert.equal((await gate(s)).resumeMessageId, next);
+  const held = async () => (await readRecoveryHold(pool, p, s))!, reason = async () => (await messages.get(p, next)).blockedReason;
+  // The next round of the pump saves on it that the gate is closed: that says nothing of the message.
+  await look(s); assert.match((await reason())!, /^RECOVERY_BLOCKED: /);
+  const before = await held(); assert.equal(before.recovers, true);
+  const { recovers: _recovers, ...words } = before;
+  const wait = (value: string | null) => uow.transaction(p, tx => tx.sessionMessages!.setSessionMessageBlockedReason(next, value));
+  for (const somebody of ["MESSAGE_BUDGET_EXHAUSTED: x", "MEDIA_NOT_STORED: x"]) { await wait(somebody); assert.deepEqual(await held(), words, "the words stay as they are"); }
+  for (const passes of [null, "PROVIDER_HELD: x", "RATE_LIMITED: x"]) { await wait(passes); assert.deepEqual(await held(), before); }
+  await roundAt(await closedAt(s) + 5 * MINUTE); assert.equal((await gate(s)).phase, "message_pending");
+  assert.deepEqual([(await held()).code, (await held()).recovers], ["RECOVERY_IN_PROGRESS", true]);
+  await wait("MESSAGE_BUDGET_EXHAUSTED: x"); assert.equal("recovers" in await held(), false, "opened, and still nothing goes on behind it");
+});
+
 test("proved ten minutes later that it never began: counted from when the gate closed, so it opens in the next round", async () => {
   const s = await open("lose_the_answer"), { roundAt } = recovery();
   const id = await post(s); await look(s);

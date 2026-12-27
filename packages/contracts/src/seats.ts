@@ -1,4 +1,4 @@
-import type { RecoveryHold } from "./session-messages.js";
+import type { RecoveryHold, SessionStop } from "./session-messages.js";
 import { z } from "zod";
 import type { DirectInputState } from "./direct-input.js";
 import { messageTaskContext, type MessageTaskContext, type SessionSendBlockCode } from "./session-messages.js";
@@ -57,6 +57,10 @@ export interface SeatBlock {
   code: SeatHoldCode;
   /** Only on a block that comes from a stopped or recovering Session: offer the release exactly when true. */
   canRelease?: boolean;
+  /** It gets going again without anybody doing anything (RecoveryHold). */
+  recovers?: true;
+  /** What the model service is paused for (RecoveryHold). */
+  pausedFor?: "quota" | "login";
   /** In plain words. */
   reason: string;
   /** What someone can do about it, each one sentence. */
@@ -199,12 +203,12 @@ export interface SeatReader {
   interjectedAt(sessionId: string, turnIds: string[]): Promise<Map<string, string>>;
   /** A Turn is under way for certain: unlike `busy`, a Turn whose outcome is unknown does not count. */
   running(sessionId: string): Promise<boolean>;
-  /** Why the Session starts no new Turn now; null when nothing stops it. `readOnly`: this service can only be read, and opens nothing by itself. */
-  recoveryHold(sessionId: string, readOnly?: boolean): Promise<RecoveryHold | null>;
+  /** Why the Session starts no new Turn now; `held` null when its own gate is open. `readOnly`: this service can only be read, and opens nothing by itself. */
+  stop(sessionId: string, readOnly?: boolean): Promise<SessionStop>;
   /** A Turn that ended without a completion time and is still being checked; null otherwise. */
   unsettled(sessionId: string): Promise<RecoveryHold | null>;
-  /** A message of this Session waits to be sent again because the model service had no room. */
-  retrying(sessionId: string): Promise<boolean>;
+  /** The first message of this Session that waits to be sent again because the model service had no room, with its saved reason now. */
+  retrying(sessionId: string): Promise<{ blockedReason: string | null } | null>;
   /** The seat's Role has a ready, unused Session on another model service that nothing stops. */
   otherProvider(sessionId: string): Promise<boolean>;
   /** Words counted as interjected whose record does not say the runtime took them, in order; `seatId` null: every seat. */
@@ -250,7 +254,7 @@ export interface SeatMessage {
   /** Equals `messageId` unless the words were moved to another Session after first being queued. */
   sessionMessageId: string | null;
   held: SeatBlock | null;
-  waiting: { code: SeatWaitCode; reason: string; canRelease?: boolean } | null;
+  waiting: { code: SeatWaitCode; reason: string; canRelease?: boolean; recovers?: true; pausedFor?: "quota" | "login" } | null;
   /** An interjection this process is delivering right now: neither confirmed nor unconfirmed yet. `delivery` is null. */
   sending: boolean;
   /** An interjection nothing has confirmed: the agent may or may not have the words. `delivery` is then null. The service
