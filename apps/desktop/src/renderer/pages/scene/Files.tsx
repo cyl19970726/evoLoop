@@ -28,7 +28,9 @@ const PictureFile = lazy(() => import("../view/PictureFile")), DocView = lazy(()
 
 const marks = { modified: ["改", "text-warning"], added: ["新", "text-[var(--role-green)]"], deleted: ["删", "text-destructive"] } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
-const nodeHeight = () => 30, nodeKey = (node: Node) => node.path, nodePlace = (node: Node): Placed => ({ group: node.path, kind: node.kind, text: node.name, number: null });
+/** A note says why in a whole sentence, which takes lines of its own: about 13 of its characters go across the list, one fewer for each folder in. */
+const nodeHeight = (node: Node) => node.kind === "note" ? Math.max(30, 12 + 18 * Math.ceil(node.name.length / Math.max(6, 13 - node.depth))) : 30;
+const nodeKey = (node: Node) => node.path, nodePlace = (node: Node): Placed => ({ group: node.path, kind: node.kind, text: node.name, number: null });
 
 /** Reads one open directory and hands it up; draws nothing. */
 function Directory({ path, got }: { path: string; got(path: string, value: SceneTree | string | null): void }) {
@@ -71,7 +73,7 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
     return all;
   }, [only, changed, read, open]);
 
-  const render = useCallback((node: Node) => node.kind === "note" ? <p className="flex h-full items-center truncate text-label text-text-secondary" style={{ paddingLeft: 22 + node.depth * 14 }}>{node.name === stillReading ? <Reading /> : node.name}</p> : (
+  const render = useCallback((node: Node) => node.kind === "note" ? <p className="flex h-full items-center pr-2 text-label leading-[18px] text-text-secondary" style={{ paddingLeft: 22 + node.depth * 14 }}>{node.name === stillReading ? <Reading /> : node.name}</p> : (
     <button type="button" role="treeitem" aria-selected={node.path === chosen} aria-expanded={node.kind === "directory" ? node.open : undefined} title={node.path}
       onClick={() => node.kind === "file" ? choose(node.path) : fold(now => { const next = new Set(now.open); if (!next.delete(node.path)) next.add(node.path); return { ...now, open: next }; })}
       className={`flex h-full w-full items-center gap-1.5 rounded-[5px] pr-2 text-left text-small ${node.path === chosen ? "bg-selected" : "hover:bg-selected"}`} style={{ paddingLeft: 8 + node.depth * 14 }}>
