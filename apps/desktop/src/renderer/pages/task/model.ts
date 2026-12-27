@@ -7,7 +7,9 @@ import { capabilityName } from "@evoloop/contracts/capability-names";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
+import { leftToLead, undoneWords, type OfRow } from "../../../shared/steps";
 import { shortDay, type Zone } from "../../../shared/day";
+import { placeOf } from "../goals/look";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
 
@@ -17,8 +19,8 @@ export interface Place { number: number; how: string; expect: string | null; min
 export interface Step {
   name: "写清" | "做" | "试" | "上线" | "真用过";
   state: "done" | "now" | "ahead";
-  /** Whose turn colours it: the person's, an agent's, or nobody's. */
-  tone: "yours" | "working" | "idle";
+  /** Whose turn colours it: the person's, an agent's, or nobody's. `still`: begun, and nobody is making it. */
+  tone: "yours" | "working" | "idle" | "still";
   note: string;
   /** For a note that ends in a time: since when. */
   since: string | null;
@@ -56,10 +58,7 @@ const sentBack = (seen: readonly ConsumerObservation[], flowName: string | null 
   return !!last && last.result !== "used";
 };
 
-/**
- * Somebody has answered of this delivery that it goes back: in trying it, or in using it. The map's rework is wider than that, taking in a run
- * that broke off and a check that failed, which nobody answered.
- */
+/** Somebody has answered of the delivery as the Task stands that it goes back: in trying it, or in using it. */
 export function sentBackNow(detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal" | "completion">): boolean {
   const delivery = currentDelivery(detail);
   const use = newest(detail.completion?.liveUse?.records.filter(record => record.deliveryId === delivery?.id));
@@ -73,10 +72,13 @@ export const asksMe = (detail: Facts, me: string): boolean =>
 const accepted = (seen: readonly ConsumerObservation[], consumer: string | undefined): boolean =>
   seen.filter(item => !consumer || item.observer === consumer).at(-1)?.result === "used";
 
-/** The delivery of the Task as it is written now stands accepted and nothing since has sent it back: what its page, card and line go by. */
+/**
+ * The delivery of the Task as it is written now stands accepted and nothing since has sent it back: what its page, card and line go by. While the map has
+ * it being made, it was sent back all the same: by another step of its Flow, say, and who is asked last found it good.
+ */
 export function acceptedNow(detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal">, standing: Pick<GoalMapTask, "place"> | null): boolean {
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
-  return !!delivery && standing?.place !== "rework" && !sentBack(seen, detail.proposal?.flowName) && accepted(seen, detail.proposal?.consumer);
+  return !!delivery && standing?.place !== "rework" && standing?.place !== "doing" && !sentBack(seen, detail.proposal?.flowName) && accepted(seen, detail.proposal?.consumer);
 }
 
 /**
@@ -237,23 +239,29 @@ export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pic
 }
 
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
-  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone): Step[] {
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone, /** What its row in the list says; null: not read. */ row: OfRow | null = null): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
-  const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
+  const delivery = currentDelivery(detail);
   const steps: Step[] = [];
   const add = (step: Step["name"], state: Step["state"], note = "", tone: Step["tone"] = "idle", since: string | null = null) =>
     steps.push({ name: step, state, note, tone, since });
   const missing = unwritten(detail).length, owner = task.owner ? name(task.owner) : "";
 
+  // Made again now, the map has it under way: that it was sent back its row says.
+  const back = sentBackNow(detail) || standing?.place === "rework" || !!standing && !!row?.back, made = !!delivery && delivery.technicalResult === "passed" && !back;
+  const unasked = phase === "doing" && !made && !back && !!row?.unasked;
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
+  // Begun, and nobody has it any more: it is to be given to somebody first, as the list has it.
+  else if (unasked) add("写清", "now", undoneWords("nobody"), "still");
   // The wording is written anew by many things, so the current one's time is not when this step ended: the first one under way is. Not
   // read, or never under way: no time rather than a wrong one.
   else add("写清", "done", "", "idle", revisions?.find(item => item.state === "in_progress")?.createdAt ?? null);
 
-  const returned = standing?.place === "rework" || sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
-  else if (phase === "doing") add("做", "now", returned ? `${owner}返工` : delivery ? `${owner}，检查没过` : owner, "working");
+  // What nobody is making is said as everywhere, after who has it; made again now, it was sent back all the same.
+  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : standing?.again ? [(standing.again === "nobody" || leftToLead(standing)) && !standing.stopped ? "" : owner, placeOf(standing)].filter(Boolean).join("，") : delivery ? `${owner}，检查没过` : owner,
+    standing?.again || standing?.place === "rework" ? "still" : "working");
   else add("做", "ahead", owner);
 
   const tried = acceptedNow(detail, standing);

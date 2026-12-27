@@ -18,7 +18,7 @@ import type { Stop } from "./useStops";
 const name = "rounded-sm font-semibold hover:underline";
 
 /** The same button as in its chat, with the same go on after it: the chat is read to know what there is to take up again. */
-export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Stop; chat: ChatTarget; slots: Slots; onOpenAgent: (memberId: string) => void }) {
+export function useSetGoing(stop: Pick<Stop, "sessionId" | "cause">, target: ChatTarget) {
   const chat = useChat(target), view = chat.data;
   const build = useRef(rowBuilder());
   const rows = view ? build.current(view.segments, { open: new Set(), details: new Map() }, [], false, view.older !== "end") : [];
@@ -28,6 +28,11 @@ export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Sto
   const cause = failed ? stoppedWords(failed.turn).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
   // Pressed before the chat is read, nothing would be said to go on with.
   const unread = !view && chat.freshness !== "failed";
+  return { cause, hold: hold && unread ? { ...hold, releasing: true } : hold };
+}
+
+export function StopCard({ stop, chat, slots, onOpenAgent }: { stop: Stop; chat: ChatTarget; slots: Slots; onOpenAgent: (memberId: string) => void }) {
+  const { cause, hold } = useSetGoing(stop, chat);
   const settles = useSettles(), released = hold?.state === "released";
   const press = (ended: Promise<Released>) => {
     slots.press(stop.id, `${stop.member.name}接着做了`, { question: stop.member.name, answer: "接着做了" });
@@ -43,14 +48,14 @@ export function StopCard({ stop, chat: target, slots, onOpenAgent }: { stop: Sto
       </h3>
       {hold && <>
         {hold.state !== "released" && hold.why && <p className="select-text">{hold.why}</p>}
-        <ReleaseInCard hold={unread ? { ...hold, releasing: true } : hold} onPress={press} />
+        <ReleaseInCard hold={hold} onPress={press} />
       </>}
     </section>
   );
 }
 
 /** Why it stands, for one the person here cannot set going. */
-const standing = ({ state, why, cause }: Stop): string => state === null ? "没读到原因"
+export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "cause">): string => state === null ? "没读到原因"
   : state === "outdated" ? outdated
   : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“让它接着做”。`
   : why ?? cause ?? "没读到原因";

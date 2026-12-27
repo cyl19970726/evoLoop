@@ -1,8 +1,8 @@
 /** The person's words as they are drawn: a place they pointed at while saying them is a small card above, opened to see exactly where. */
-import { ChevronRight, Eye, FileText, GitCompare, SquareTerminal } from "lucide-react";
+import { ChevronRight, Eye, FileText, GitCompare, Quote, SquareTerminal } from "lucide-react";
 import { readPointed, shownName, type Pointed } from "../../../shared/pointed";
 
-export const pointedIcons = { preview: Eye, changes: GitCompare, terminal: SquareTerminal, file: FileText } satisfies Record<Pointed["kind"], unknown>;
+export const pointedIcons = { preview: Eye, changes: GitCompare, terminal: SquareTerminal, file: FileText, said: Quote } satisfies Record<Pointed["kind"], unknown>;
 
 export function Said({ text }: { text: string }) {
   const read = readPointed(text);

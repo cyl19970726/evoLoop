@@ -616,6 +616,47 @@
 - 判了不好，排回队伍的返工写的是“换回原样，不用再交付”，不是“改好再交”。
 - 写错的日子、没写“哪天装”的，没有日子可算，不催。
 
+### 改前改后的数
+
+装了一处改进，想知道有没有用，就看同一件坏事改前改后各出了几次。用一条只读命令问：`evoloop numbers <数哪种> --project P --installed 装上的时间 --checked 有人核过真装上了的时间`，走 `GET /api/projects/:projectId/numbers/:measure`。它只读已经有的表，自己不存东西；两段在同一个快照里数。
+
+**两段怎么分。** 后一段从 `checked` 到现在，最多数从 `checked` 起的头 90 天；前一段到 `installed` 为止，跟后一段一样长；两个时间中间的不算。
+
+**数哪几种。** 分子一定是分母里的一部分，两段都按分母那件事发生的时间分。早先交的、后来才被打回，算在早先那段。
+
+| 数哪种 | 出了几次（`hit`） | 一共几回（`of`） | 按什么时间分 | 旁边另写 |
+| --- | --- | --- | --- | --- |
+| `platform-rejections`（要 `--code`） | 几轮里退过这个码 | 群助手真跟平台打过交道的几轮；只有开着“群里的事”记录的群会话才有 | 那一轮开始 | 一共退了几次（一轮里同一个单子算一次）、读不出来的、没看过的 |
+| `deliveries-sent-back` | 几份被打回；一份被几个人各判一次算一份，打回以后又有人记了用上也算 | 交了几份 | 交付 | 还没判的 |
+| `work-stalled` | 几件在手上时停下来满 10 分钟；停过几次还是一件，另写共几回 | 派给会话几件，一轮没跑起来的也算 | 派出去 | 按原因各几件、还没解开的、没能开工的几件（`unstarted`）、人按停的几件、没挂在活上的几回、派给真人或外面的几件 |
+| `bad-use` | 几次记了不好 | 真用记了几次 | 真用 | 交了还没人用的 |
+| `pull-requests` | | | | 只答“库里没有，看账”：开到合、合到装上、改几回、红几版，库里没有存全，由开发自己在库外记的账数 |
+
+- **打回**跟别处是同一条规矩（`sendsBack`）：还没核的、等使用者定的不算。`scripts/duty-ledger.mjs` 把没通过、没用上的都算，两边的数对不上是正常的。
+- **派出去**：手上没有这件活，或者换了人，才算又派一次；排进会话的队伍、分派、确认接手、开 Run 都是同一次。只排着队、还没轮到的也算，时间是排进去的那一刻；没有分派、直接开 Run 的也算。后来拿出队伍的、取消的，照样留在分母里。交了就不在手上；被打回，又回到原来那个会话手上，还是那一次派的，自动排回队伍也一样。还没建起 Run 就被拒的，手上没人时算派出去一次。派给真人或外面的，停没停住这里看不见，不进分母，只写几件没算。
+- **停住**：做它的会话停在原地满 10 分钟，前后两段用同一把尺。会话一直在干活、只是有消息排在后面等，不算。该看哪一段时间，照服务记下的停住记录（见[会话长时间卡住时](../development/runtime-operations.md#会话长时间卡住时)）：同一个会话的几条合在一起，去掉有轮次在跑的，剩下的空档再分成两种，恢复闸门关着的一截，和闸门开着、下一件却没开始的一截；满 10 分钟的各算一回。`sessionStallMinutes` 设得比 10 分钟长时，闸门关着、消息排着都要到那个数才有记录，短的这里数不到；会话空着、队里有东西等的不受它管。使用者自己开的会话不算，也不提。
+- **没能开工**：这件活开工失败，10 分钟里也没开起来；只认 Run，改用普通消息做起来的看不出来。单独一个数，跟停住用同一个分母、同一把尺，写在 `unstarted` 里，不进 `hit`。同一件可能两边都有，不能相加。
+- **一次停住只算到一件活上**：闸门关着的，算关上它的那一轮或那个 Run 的那件。闸门开着、下一件没开始的，算接下来的那件，依次看：订了没开跑的 Run，后来先开跑的那件，轮到的消息或队伍里那件；头一个等满 10 分钟的就是它，刚到就开跑的不算等过。后面排着的不跟着算，几条都在等也只算一件一回。看不出是哪件的，或者那件不在它手上的，写进“没挂在活上的几回”，不猜。
+- **人按停的不算停住**：使用者或统筹叫停的那一轮，不进分子，另写几件；闸门打开以后，接下来那件要是没开始，照算。那一轮自己先出了错（额度用完、登录失效），照算；整个服务商因此停着、别的会话跟着开始不了的，原因也写它。看不出是谁停的，算停住，原因写“原因没读到”；别的智能体叫停的也算，原因单写。
+- **看不见的**：一轮一直开着、不出结果，库里看着是在干活；停停走走、每段不满 10 分钟的；订了 Run 没开跑、后面又没有消息在等的；队伍里挂起的一项（`suspended`），恢复那一下偶尔会被记成一直在等；叫停一个结果不明的 Run，查清以后闸门自己打开、下一件又没开始的，下一件漏算；消息被限流放回队列、接着订的 Run 又没开跑的，算在那条消息头上。早派出去的活，出事的时间也长，前一段会比后一段略高。
+- **分不开的**：一条消息自己送不出去（等授权、等发布），会话空着的时候算它停着；发版收尾时会话按规矩不开新活，这时等满 10 分钟的也算。
+
+**数不出来的，不写 0。** `state` 分开写，`hit` 是空：
+
+| `state` | 意思 |
+| --- | --- |
+| `notMet` | 还没碰上：这段里一回也没有，没法比。不是“坏事没再出” |
+| `unjudged` | 没人看过：交了，一份也没人判，或者没人用 |
+| `unread` | 读不到：轮次读不出来、没看过，或者那时候还没有这种记录 |
+
+后一段不满 7 天，数照给，写上“才几天”。前一段里有一部分时间还没开始记，也写出来。一条查询超过 5 秒就停，整个答“太慢，没数完”，不给一半。
+
+**谁能问。** 使用者（`projectOwners`）、统筹，和私有配置 `numbers` 里点了名的人。这一段没列的项目，谁问都没有。别的人得到的回答，跟问一个不存在的地址一样。几个群共用的身份，点了名也不行：按群会话里签名的那个身份算，认不出是谁签名的群会话，当作可能是他；经 Hub 来的一律不行。这一段写错了，只告诉使用者和统筹，别人问还是 404，不是 503；`/health` 照别的段一样会写出 `numbers` 关着。
+
+**能看见多少。** 几次、几回，能问的人都看得到。是哪一件，一条一条再过原来的门：任务要能打开那件任务，轮次要能看那个会话；过不了的只写“有几件你看不了”。打回原因只给第一行，也只给能打开那件任务的人，所以总数不按原因分。群名、账号、单号、消息原文都不给。只列最近 50 件。
+
+**代码位置。** `apps/coordinator/src/numbers/`、`packages/adapter-postgres/src/numbers.ts`、`apps/cli/src/numbers.ts`。
+
 ### 待我决定与决定请求
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。
@@ -647,18 +688,18 @@
 
 **负责什么。** 记下每个外部聊天群（或私聊）由哪个会话服务、谁是本群负责人、服务对象是谁，以及上报者看到的当天健康。渠道和服务对象是会话上的标记，不是职责：每个群一个会话，都在同一项“群助手”职责下（[消息路由](message-connectors.md)仍只按连接、会话、发送者把消息送到这个会话）。
 
-**对象与状态。** `message_group`：来源（`provider`、`connectionId`、`conversationId`）、名字、群或私聊、服务对象（`agency`、`customer`、`internal`）、本群负责人、服务它的会话、唤醒方式（`doorbell` 门铃或 `connector`）、上报者身份、响应时限（分钟，默认 10）、连接说明、状态（`trial`、`active`、`human` 真人接管、`paused`、`retired`）、试运行到哪天、最近一次改动的说明和改动者、版本。健康是一张快照：当天客户消息数、回了多少、没回几条和最早一条没回的时间、最慢一次回复、最后一条客户消息与回复的时间、一句问题；只有计数，消息正文留在渠道里。“等你”（没回超过响应时限）和“停住了”（有问题，或上报者超过 15 分钟没报）由工作台从健康读出来，不存。
+**对象与状态。** `message_group`：来源（`provider`、`connectionId`、`conversationId`）、名字、群或私聊、服务对象（`agency`、`customer`、`internal`）、本群负责人、服务它的会话、唤醒方式（`doorbell` 门铃或 `connector`）、上报者身份、响应时限（分钟，默认 10）、连接说明、状态（`trial`、`active`、`human` 真人接管、`paused`、`retired`）、试运行到哪天、接管前的状态（`heldFrom`）、最近一次改动的说明和改动者、版本。健康是一张快照：当天客户消息数、回了多少、没回几条和最早一条没回的时间、最慢一次回复、最后一条客户消息与回复的时间、一句问题；只有计数，消息正文留在渠道里。“等你”（没回超过响应时限）和“停住了”（有问题，或上报者超过 15 分钟没报）由工作台从健康读出来，不存。
 
 **命令与查询。**
 
 - `message.group.register`（分工或负责人，`management` 决定）：一个来源、一个会话各只能登记一个未退役的群；会话必须存在。
-- `message.group.update`（同上，带 `expectedVersion` 和必填的 `note`）：改状态（接管、暂停、交还、退役）或任何设置；什么都没改时拒绝。
+- `message.group.update`（同上，带 `expectedVersion` 和必填的 `note`）：改状态（接管、暂停、交还、退役）或任何设置；什么都没改时拒绝。进接管或暂停时记下原状态 `trial` 或 `active`（两者互换时保持），回到这两个状态或退役时清空。
 - `message.group.health.report`（`task`）：只有登记的上报者或真人能报；健康不推进版本，所以上报永远不会和人的改动冲突。
 - `GET /api/projects/:projectId/message-groups` 读出未退役的群，按登记先后；项目成员可读。
 
 **不变量与失败保证。** 退役的群不再占用来源和会话，可以重新登记。登记、改动都写进操作记录；健康上报覆盖上一张快照，不留历史。
 
-**代码位置。** `packages/contracts/src/message-groups.ts`、`packages/core/src/message-groups/`、`packages/adapter-postgres/src/message-groups.ts`；迁移 140（`message_group`）。
+**代码位置。** `packages/contracts/src/message-groups.ts`、`packages/core/src/message-groups/`、`packages/adapter-postgres/src/message-groups.ts`；迁移 140（`message_group`）、221（`held_from`）。
 
 ## 文档与来源
 
@@ -1419,7 +1460,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 对象 | 字段与语义 |
 | --- | --- |
-| 分发策略 | `mode`=`leader`/`direct`；状态 `active`、`paused`、`revoked`、`circuit_open`；等待上限分钟数（默认 120）；每日运行预算（可空）；设为 `direct` 时记下此刻日程的 Task 模板和 Role 的当前修订。 |
+| 分发策略 | `mode`=`leader`/`direct`；状态 `active`、`paused`、`revoked`、`circuit_open`；等待上限分钟数（默认 120）；每日运行预算（可空）；设为 `direct` 时记下此刻日程的 Task 模板，和 Role 上次点过头的那一版修订（没有就记当前修订）。 |
 | 直派名单 | 某个 Role 的最多 20 个该 Role 的 Session，按偏好顺序。 |
 | 派发意图 `schedule_dispatch_log` | 状态 `pending`、`dispatched`、`fell_back`、`skipped`；记模板哈希、Role 修订、等待上限、原因和各时间点。 |
 
@@ -1435,14 +1476,15 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **候选必须通过同一套预检。** 派发主体对候选 Session 核：就绪、恢复门打开、执行配置没有被拒或未知、队首没有挂起的项、不是控制者自己的 Session，以及**签名身份**（与队伍泵用同一个 `resolveLineRecipient`：同一 Role 有多个在线 Session 时必须有该 Session 自己的 `runtime.materialCli`，身份须是当前项目成员且至少可写一类对象）。“控制者自己的 Session”也用这个业务身份判断，不能使用创建 Session 的 `runtime_session.actor_id`。
 - **执行授权每次重读。** 每次到点，派发主体对每个候选 Session 重新读一次私有配置（`sessionDenial`），确认它就绪，且配置里有它的 Role 在其授权范围、工作目录与沙箱下的运行时执行授权（`runtime.run.reserve` 随后要用的那份），工作目录被允许；没有授权的 Session 被跳过。直派授权 = 日程原有的授权范围 + 分发策略的状态，撤权 = 把策略设为 `revoked`；没有单独的直派配置段。
 - **都不通过就退回 Leader。** 没有任何候选通过或追加被拒时，Task 回到 Leader：补发待分诊，并发立即级 `direct_dispatch_blocked`，不会只留下一个挂起的队伍项。原因取名单里第一个被拒的 Session 的，写在日志和通知的来源里：`NOT_AVAILABLE:<SESSION_NOT_READY|RECOVERY_GATE_CLOSED|EXECUTION_PROFILE_UNAVAILABLE|HEAD_SUSPENDED|CONTROLLER_SESSION>`、`NOT_AUTHORIZED:<NO_EXECUTION_GRANT|…>`（另有 `RUNTIME_NOT_ENABLED`、`CWD_NOT_ALLOWED`、`SESSION_NOT_READY`）、`RECIPIENT_UNAVAILABLE:<…>`、`DIRECT_LIST_EMPTY`。
-- **退回交 Leader 的情形。** 日程模板改了（修订时触发器立刻把策略改成 `leader`，原因 `TEMPLATE_CHANGED`）、Role 的修订变了（下一次到点时 `ROLE_BINDING_CHANGED`）、策略被设为暂停或撤权，到点的 Task 都走 Leader 的待分诊。
+- **退回交 Leader 的情形。** 日程模板改了（修订时触发器立刻把策略改成 `leader`，原因 `TEMPLATE_CHANGED`）、Role 照着做的文字变了（下一次到点时 `ROLE_BINDING_CHANGED`）、策略被设为暂停或撤权，到点的 Task 都走 Leader 的待分诊。Role 比的是上次点过头的那版写了什么，不比版本号：还没点头的修订（待定、先放着）、绑一个新会话、继续试行，都照旧直派；批准直派时记的也是点过头的那一版。正在退场、或者从没点过头的 Role，到点不生成 Task，日程泵报错，走不到这一步。已经退回的不会自己变回直派，要再批准一次。
 - **防失控。** 每日运行预算按日程时区的日历日计，用完则本次跳过并记录（`DAILY_BUDGET`，只记录事件 `direct_dispatch_skipped`，不发通知）；上一次还没关闭则本次跳过（`PREVIOUS_STILL_OPEN`），连续 2 次跳过发汇总级的 `schedule_skips_escalated`；直派队伍项的 Run 连续 2 次失败（`failed`/`interrupted`；被请求停止的和完成的不计，完成会清零）熔断：策略改成 `leader`、状态 `circuit_open`，发立即级的 `direct_circuit_open`，重新批准（再设 `direct`）才清除；已进队伍的 Task 在队伍里等过等待上限，发一次 `direct_dispatch_blocked`。
 - **Leader 知情。** 直派的 Task 不发待分诊；`direct_dispatched`（已直派）和 `direct_dispatch_skipped`（本次跳过）是只记录事件，读 `/leader-records`。
 - **定时项的撤下。** 普通的 `line.remove` 对定时项一律拒绝（`SCHEDULE_CHOICE_REQUIRED`）。
 - **清理过期占位。** 已取消或已关闭的定时 Task 的队伍项（挂起或已开始的队首会让该 Session 永远不能再直派）由 `schedule.directEntry.withdraw` 清理（Task 已关闭时只清条目，不再取消 Task），派发主体每轮也自动清理，并且选 Session 时不把这类条目算作队伍长度或挂起的队首。已开始且 Run 已结束的队伍项是做完的工作：不算队伍长度，也不会被当作过期占位去清理（按现行约束它本来就不能被移除）。清理按（追加时间、条目编号）分页读完所有过期占位，不会被固定的第一页挡住真正的挂起队首；清理被拒绝时不静默：带条目、原因、操作报错，并在队伍事件里记一条 `entry.cleanupFailed`（同一失败只记一次，每轮重试不重复刷屏）。清理不会让已发生的直派不再计入每日预算。
 - **现有边界。** `line.append` 仍按 `management` 类别与决定权的服务端检查，不限定只有派发主体能追加；分发策略只支持日程。执行授权按 Session 自己的授权范围检查，日程的授权范围由日程泵既有的 grant 检查负责，两者没有合成一次检查。
+- **一条出错不耽误别的。** 一条日程出错（例如它的职责正在退场，生成不了 Task），同一轮里别的日程、已经生成的 Task 的直派、每日任务和后面的授权都照旧做完，这一轮最后仍报出错（[状态怎么写](../development/local-run.md)）。
 
-**代码位置。** `packages/contracts/src/schedule-dispatch.ts`、`packages/contracts/src/routine-health.ts`；`apps/coordinator/src/scheduling/direct-dispatch.ts`；迁移 108。
+**代码位置。** `packages/contracts/src/schedule-dispatch.ts`、`packages/contracts/src/routine-health.ts`；`apps/coordinator/src/scheduling/direct-dispatch.ts`；迁移 108、223。
 
 ### 普通 Task 的一次与每日复制
 

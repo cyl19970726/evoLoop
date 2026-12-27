@@ -64,7 +64,7 @@ const daysShown = 7, weekdays = [..."日一二三四五六"];
 const workOf = (map: Pick<GoalMap, "tasks" | "truncated">, sessions: ReadonlySet<string>): GoalMapTask[] | null =>
   !map.truncated && map.tasks.some(task => task.workSessionId !== undefined) ? map.tasks.filter(task => task.workSessionId && sessions.has(task.workSessionId)) : null;
 
-export interface Week { days: Array<{ day: string; name: string; used: number; handed: number }>; used: number; handed: number; /** Being redone now, since whenever. */ rework: number }
+export interface Week { days: Array<{ day: string; name: string; used: number; handed: number }>; used: number; handed: number; /** Sent back by somebody and not handed over again, since whenever. */ rework: number }
 /** What came of its Tasks in the last seven days, today the last. Handed over is not used: they are never added up in words. */
 export function weekOf(map: Pick<GoalMap, "tasks" | "truncated">, sessions: ReadonlySet<string>, now: number, zone: string): Week | null {
   const tasks = workOf(map, sessions);

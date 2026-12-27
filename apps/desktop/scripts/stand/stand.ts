@@ -88,7 +88,7 @@ async function many(count: number, make: (n: number) => Promise<unknown>): Promi
   await Promise.all(Array.from({ length: 6 }, async () => { while (next < count) await make(next++); }));
 }
 const now = new Date().toISOString(), soon = new Date(Date.now() + 14 * 864e5).toISOString();
-const proposal = (title: string, firstTaskId: string, projectId: string, workflow = "读任务，做完，登记。") => ({ title, roleClass: "business", templateKey: "functional-development", goal: `${title}：做完并回报结果。`, independentResponsibility: "在本职责内自己判断。", ownerScope: "试用",
+const proposal = (title: string, firstTaskId: string, projectId: string, workflow = "读任务，做完，登记。", ownerScope = "导出和报表这一块") => ({ title, roleClass: "business", templateKey: "functional-development", goal: `${title}：做完并回报结果。`, independentResponsibility: "在本职责内自己判断。", ownerScope,
   inputs: ["任务"], writableAssets: ["文档"], deliverables: ["交付"], triggers: ["收到任务"], workflow, handoffBoundary: "跨职责的交给统筹。",
   evidence: ["backlog", "effect", "cost"].map(kind => ({ kind, observation: "造的数据。", sourceRef: `project:${projectId}`, observedAtUtc: now })),
   alternatives: ["method", "knowledge", "another-instance", "temporary-assignment"].map(kind => ({ kind, assessment: "造的数据。", estimatedCost: "低" })),
@@ -179,19 +179,21 @@ async function up(asked: boolean, options: string[]): Promise<void> {
   const send = (projectId: string, payload: Record<string, unknown>) => command(tokens.owner, projectId, payload), roles = new Map<string, string>(), tasks = projects.map(() => randomUUID());
   const task = (projectId: string, title: string, roleId: string, taskId: string = randomUUID()) =>
     send(projectId, { type: "task.create", affectsInterface: false, taskId, title, content: `## 目标\n${title}\n\n造的数据，用来试客户端。\n\n关闭后下一步：无`, acceptance: "能打开。", owner: roleId, completionBoundary: "delivered", noStageReason: "造的数据，不属于哪个阶段。" });
+  // The scope is part of the notice each seat is sent. A --claude stand may have another scene laid over it (flower.ts), so it names no business.
+  const scopeOf = claude ? "试用" : undefined;
   for (const agent of agents) {
     const roleId = randomUUID(), n = projects.indexOf(agent.projectId);
     if (agent.name === leader) {
       // The first Role of a project comes with the project; the first Task needs it.
       const { operationId } = await send(agent.projectId, { type: "project.create", title: ["示例项目", "另一个项目"][n] });
-      const { firstTaskId: _none, ...first } = proposal(agent.name, "", agent.projectId);
+      const { firstTaskId: _none, ...first } = proposal(agent.name, "", agent.projectId, undefined, scopeOf);
       await send(agent.projectId, { type: "role.bootstrap", roleId, projectCreateOperationId: operationId, proposal: { ...first, roleClass: "system", templateKey: "lead" }, reason: "造的数据" });
       await task(agent.projectId, "第一件事", roleId, tasks[n]);
       roles.set(agent.sessionId, roleId);
       continue;
     }
     const way = claude && agent.projectId === big ? `改代码的是${claude.edit}${tester ? `，试别人交付的是${tester}` : ""}。读任务，做完，登记。` : undefined;
-    const { version = 1 } = await send(agent.projectId, { type: "role.propose", roleId, proposal: proposal(agent.name, tasks[n]!, agent.projectId, way) });
+    const { version = 1 } = await send(agent.projectId, { type: "role.propose", roleId, proposal: proposal(agent.name, tasks[n]!, agent.projectId, way, scopeOf) });
     await send(agent.projectId, { type: "role.decide", roleId, expectedVersion: version, decision: "accept-trial", reason: "造的数据" });
     roles.set(agent.sessionId, roleId);
   }
