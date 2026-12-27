@@ -7,7 +7,7 @@ export interface SquadDay {
   squads: SquadDayEntry[];
 }
 export interface SquadDayTask { taskId: string; title: string }
-/** By the team file and by whoever has each Task as they are now, not as they were that day. */
+/** By the team file and by whoever has each Task as they are now, not as they were that day; only what was raised, and a notice a leader was sent, stays with that leader's squad while there is one. */
 export interface SquadDayEntry {
   name: string; title: string | null; lead: string | null; members: string[];
   /** Closed that day, or not closed that day and somebody used it then with nothing wrong later that day; a review that passed is not a use. */
