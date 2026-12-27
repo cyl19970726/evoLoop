@@ -13,12 +13,17 @@ const chip = (page: any) => page.getByRole("group", { name: "带着选中的一�
 const box = (page: any) => page.getByRole("textbox", { name: "给开发甲发消息" });
 /** The row of the conversation these words are in. */
 const sentence = (page: any, text: string) => page.locator("[data-said]").filter({ hasText: text });
-/** Rests the pointer on them until the bar is there: the page's clock is taken past the wait, not slept through. */
-const rest = async (page: any, text: string) => { await sentence(page, text).hover(); await pass(page, 500); await bar(page).waitFor({ timeout: 3_000 }); };
 /** From here the page's timers move only when `pass` moves them: CI runs a new test many at once, and half a second has to stay half a second. */
 const holdClock = (page: any) => page.clock.pauseAt(new Date("2026-01-01T09:05:00Z"));
 /** Waits for what is still sliding or fading into place; what goes on for ever (the mark of what runs) is not waited for. */
 const arrived = (page: any) => page.evaluate(() => Promise.all(document.getAnimations().filter(one => one.effect!.getComputedTiming().endTime !== Infinity).map(one => one.finished.catch(() => undefined))));
+/**
+ * Waits for the bar, and for it to have risen into place (it comes up over 150ms of real time, whatever the page's clock does). Pointed at while it still
+ * rises, Playwright finds it "not stable" and tries again after scrolling it into view its own way, and a scroll is what takes the bar away.
+ */
+const up = async (page: any) => { await bar(page).waitFor({ timeout: 3_000 }); await arrived(page); };
+/** Rests the pointer on them until the bar is there: the page's clock is taken past the wait, not slept through. */
+const rest = async (page: any, text: string) => { await sentence(page, text).hover(); await pass(page, 500); await up(page); };
 /** Waits until the conversation has stopped moving. */
 async function still(page: any) {
   const list = page.getByRole("region", { name: "对话" });
@@ -73,7 +78,7 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
     await pass(page, 300);
     assert.equal(await bar(page).count(), 0, "not at once");
     await pass(page, 200);
-    await bar(page).waitFor({ timeout: 3_000 });
+    await up(page);
     assert.deepEqual(await bar(page).getByRole("button").allInnerTexts(), ["问这句", "复制"]);
     assert.equal(await bar(page).locator("time").innerText(), "16:00");
     // To the bar without a break, and away from both.
