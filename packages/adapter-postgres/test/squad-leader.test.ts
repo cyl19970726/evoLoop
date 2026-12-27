@@ -40,8 +40,8 @@ const workflow = new WorkflowService(deps);
 const squads = [{ name: "dev", title: "开发组", lead: "arch", members: ["dev", "dev2"] }, { name: "product", title: "产品组", lead: "product", members: ["writer"] }];
 let version = 0;
 /** Written past `team.configure`, which does not store a squad with a leader yet (SQUAD_LEAD_TOO_EARLY). */
-async function setTeam(withSquads: unknown[] | null) {
-  const spec = teamSchema.parse({ members: names.map(n => ({ name: n, roleId: roles[people[n]], actorId: n, sessionId: session[n] })), routes: [], channels: [],
+async function setTeam(withSquads: unknown[] | null, moved: Partial<Record<Name, string>> = {}) {
+  const spec = teamSchema.parse({ members: names.map(n => ({ name: n, roleId: roles[people[n]], actorId: n, sessionId: moved[n] ?? session[n] })), routes: [], channels: [],
     notices: { to: "boss", sender: "notice-bot", level: "all" }, ...(withSquads && { squads: withSquads }) });
   await uow.transaction(p, tx => tx.team!.configure({ projectId: p, version: ++version, spec, actorId: "boss", reason: "test", at: new Date().toISOString() }));
 }
@@ -96,7 +96,8 @@ async function apply(as: Principal, command: Fields) {
 /** Refused for want of authority: thrown, so it is never kept as the answer of the operation. */
 const refused = (as: Principal, command: Fields, why: RegExp, service = workflow) =>
   assert.rejects(run(as, command, service), (error: { code?: string; message: string }) => { assert.equal(error.code, "FORBIDDEN", error.message); assert.match(error.message, why); return true; });
-const noDecision = /decision|决定/i;
+/** The refusal everybody without decision authority has always got, word for word. */
+const noDecision = /^Decision authority for (task|session|management) is required for this project$/;
 
 const task = (id: string) => uow.read(p, r => r.getTask(id)).then(t => t!);
 const held = (id: string) => uow.read(p, r => r.sessionAssignments!.getTaskSessionAssignment(id));
@@ -114,8 +115,8 @@ const close = async (taskId: string, deliveryId: string = randomUUID()) => ({ ty
   acceptanceResult: "met", acceptanceEvidence: "照着做过", reason: "试过，能用" });
 /** Confirmed and delivered by whoever has it, and tried by the coordinator; the Delivery's id. */
 async function deliver(taskId: string, by: Name) {
-  const now = await task(taskId);
-  await apply(who[by], { type: "task.assignment.acknowledge", taskId, expectedVersion: (await held(taskId))!.version, expectedTaskVersion: now.version, evidence: "读了任务",
+  const now = await task(taskId), assignment = await held(taskId);
+  if (assignment) await apply(who[by], { type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: now.version, evidence: "读了任务",
     verdict: "confirm", plan: "照验收写", expectedRevisionId: now.currentRevisionId });
   await apply(who[by], { type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, artifactRef: "https://example.invalid/result", artifactRevision: "1",
     contentHash: "a".repeat(64), technicalResult: "passed", technicalEvidence: "照验收看过", reason: "交付" });
@@ -182,6 +183,8 @@ test("nothing outside the squad, and nothing that is not on the list", async () 
   await apply(boss, await start(theirs)); await apply(boss, await assign(theirs, "product"));
   await refused(who.arch, await close(theirs, await deliver(theirs, "product")), /不归「开发组」，归「产品组」/);
   await refused(who.arch, await reopen(theirs), /不归「开发组」，归「产品组」/);
+  // The Session is the squad's, and the one who would sign for the work is not.
+  await refused(who.arch, { ...await assign(own, "dev"), recipientActorId: "ops" }, /只能派给「开发组」里绑了会话的人/);
   // A member of the squad, and a leader's words brought in by the hub, are not the leader.
   for (const as of [who.dev, principal("arch", { origin: "hub" })]) await refused(as, await start(own), noDecision);
   // Without the Task permission the file gives nothing.
@@ -192,6 +195,35 @@ test("nothing outside the squad, and nothing that is not on the list", async () 
   await refused(who.arch, { type: "team.configure", expectedVersion: version, spec: null, reason: "拆了" }, noDecision);
   await refused(who.arch, { type: "team.dispatch", taskId: own, to: "dev", expectedTeamVersion: version, expectedTaskVersion: 1, reason: "派" }, noDecision);
   assert.deepEqual([(await task(own)).state, await held(own)], ["todo", null], "nothing of it happened");
+  // What the coordinator called off stays off.
+  await apply(boss, { type: "task.cancel", taskId: own, expectedVersion: (await task(own)).version, reason: "不做了" });
+  await refused(who.arch, await reopen(own), /取消了，要不要重开由统筹定/);
+  await apply(boss, await reopen(own));
+});
+
+test("a leader who is refused has set nothing going: whether the Session can do the work is not even asked", async () => {
+  await setTeam(squads);
+  const asked: unknown[] = [], asking = new WorkflowService({ ...deps, capabilityGate: async (_p, what) => { asked.push(what); return null; } });
+  const theirs = await newTask("product"), own = await newTask("dev"), now = await start(own);
+  for (const command of [await start(theirs), await assign(theirs, "product"), await assign(own, "writer")]) await refused(who.arch, command, /「开发组」/, asking);
+  assert.deepEqual(asked, []);
+  assert.equal((await run(who.arch, now, asking)).status, "applied");
+  assert.deepEqual(asked, [{ taskId: own }], "asked for a dispatch the leader may make, as for anybody's");
+});
+
+test("a member who is given another Session keeps the Task, and the squad keeps it too", async () => {
+  await setTeam(squads);
+  const taskId = await newTask("dev");
+  await apply(who.arch, await start(taskId)); await apply(who.arch, await assign(taskId, "dev"));
+  await setTeam(squads, { dev: randomUUID() });
+  await refused(who.product, await release(taskId), /不归「产品组」，归「开发组」/);
+  await apply(who.arch, await release(taskId));
+  // The leader's own work too.
+  await setTeam(squads);
+  const own = await newTask("arch");
+  await apply(boss, await start(own)); await apply(boss, await assign(own, "arch"));
+  await setTeam(squads, { arch: randomUUID() });
+  await refused(who.arch, await release(own), /你自己手里的活，由统筹定/);
 });
 
 test("a leader's own work is the coordinator's to decide", async () => {
@@ -202,6 +234,12 @@ test("a leader's own work is the coordinator's to decide", async () => {
   const deliveryId = await deliver(taskId, "arch");
   for (const command of [await release(taskId), await reopen(taskId), await close(taskId, deliveryId)]) await refused(who.arch, command, /你自己手里的活，由统筹定/);
   await apply(boss, await close(taskId, deliveryId));
+  // A Task of the squad that nobody was given and the leader delivered: not closed by the one who made it.
+  const theirs = await newTask("dev");
+  await apply(who.arch, await start(theirs));
+  const own = await deliver(theirs, "arch");
+  await refused(who.arch, await close(theirs, own), /你自己交的，由统筹来关/);
+  await apply(boss, await close(theirs, own));
 });
 
 test("another squad's Task cannot be made the own squad's by changing its Role", async () => {
@@ -209,15 +247,18 @@ test("another squad's Task cannot be made the own squad's by changing its Role",
   const theirs = await newTask("product"), nobodys = await newTask("ops"), own = await newTask("dev");
   const update = async (taskId: string, owner: string) => ({ type: "task.update", taskId, expectedVersion: (await task(taskId)).version, title: "整理接口说明", content: "# 整理接口说明",
     acceptance: "1. 说明能照着用", owner, reason: "换人" });
-  const taken = { code: "FORBIDDEN" };
-  for (const taskId of [theirs, nobodys]) {
-    const result = await run(who.arch, await update(taskId, roles.dev)).then(r => r.status === "rejected" ? r : null, error => error);
-    assert.equal(result?.code, taken.code, JSON.stringify(result)); assert.match(result.message, /不能把职责改成你们组的/);
-  }
-  // As before: the text of any Task, giving one away, and whoever leads no squad.
+  // Not by the leader, by a member the leader asks, or by the leader's words brought in by the hub.
+  for (const as of [who.arch, who.dev, principal("arch", { origin: "hub" })]) for (const taskId of [theirs, nobodys])
+    await refused(as, await update(taskId, roles.dev), /不归「开发组」，不能把职责改成你们组的/);
+  // As before: the text of any Task, a Task of the squad to another Role of it, giving one away, and whoever is not in that squad.
+  await apply(who.dev, await update(own, roles.arch));
+  await apply(boss, await update(own, roles.dev));
   await apply(who.arch, await update(theirs, roles.product));
   await apply(who.arch, await update(own, roles.product));
   await apply(who.ops, await update(nobodys, roles.dev));
+  // A squad nobody leads: nobody gains a right by it.
+  await setTeam([{ name: "dev", members: ["arch", "dev", "dev2"] }]);
+  await apply(who.dev, await update(theirs, roles.dev));
 });
 
 test("`decides` says which of the three; the squad's right goes with the squad, at once", async () => {
@@ -238,7 +279,7 @@ test("`decides` says which of the three; the squad's right goes with the squad, 
     return async (project: string, work: never) => { if (once) { once = false; await setTeam(null); } return target.transaction(project, work); };
   } }) });
   const now = await start(taskId);
-  await refused(who.arch, now, /团队文件里你不是组长了/, late);
+  await refused(who.arch, now, /^团队文件里你不是组长了/, late);
   await refused(who.arch, now, noDecision);
   assert.equal((await task(taskId)).state, "todo");
   // Written by a newer version in a way this one cannot read: nobody is taken for a leader, and the version before it is not used instead.

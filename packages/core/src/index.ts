@@ -327,6 +327,10 @@ export class WorkflowService {
     const command = parsed.data;
     const squadLead = await mayBeSquadLead(work => this.deps.uow.read(command.projectId, work), principal, command);
     authorizeCommand(principal, command, squadLead);
+    // Before anything is prepared for it; what this very operation did already is only told again.
+    if (squadLead) await this.deps.uow.read(command.projectId, async reader => {
+      if (!await reader.getOperation(command.operationId)) await requireSquadLead(reader, principal, command);
+    });
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
     const asksOwner = command.type === "observation.record" && command.verdict === "owner";
     // Who the user is decides who may record a use: unreadable refuses, it does not fall back to "anyone who decides".
@@ -378,6 +382,7 @@ export class WorkflowService {
       }
       // Thrown, not journalled, like every refusal for want of authority: once the file or the Task says otherwise the same operation goes through.
       if (squadLead) await requireSquadLead(tx, principal, command);
+      if (command.type === "task.update") await assertNotTakenIntoSquad(tx, principal, command);
 
       const createdAt = this.deps.clock.now();
       let result: CommandResult;
@@ -552,7 +557,6 @@ export class WorkflowService {
     if (command.type === "task.create") await requireRealTaskOwner(tx, command.owner);
     if (command.type === "task.update") {
       const priorTask = await tx.getTask(command.taskId);
-      if (priorTask) await assertNotTakenIntoSquad(tx, principal, priorTask, command.owner);
       if (priorTask && priorTask.owner !== command.owner) await requireRealTaskOwner(tx, command.owner);
       else await requireAssignableOwner(tx, command.owner);
     }
