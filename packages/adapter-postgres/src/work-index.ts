@@ -1087,7 +1087,7 @@ export function leaderWorkTaskFromRow(row: QueryResultRow, observedAt: string): 
       ? { taskId: String((row.follow_up_waiting_on as LeaderWorkWaitingFor).id), state: String(row.waiting_task_state ?? "unknown") } : null,
     acceptanceConvention: acceptanceConvention(row),
     flowSteps: flowSteps(row).length ? flowSteps(row) : null,
-    latestRun: row.latest_run_id ? { runId: row.latest_run_id, state: row.latest_run_state,
+    latestRun: row.latest_run_id ? { runId: row.latest_run_id, state: row.latest_run_state, sessionId: row.latest_run_session_id,
       ...(row.latest_run_stopped_at ? { stopped: { at: iso(row.latest_run_stopped_at), reason: row.latest_run_stop_reason ?? null } } : {}) } : null,
     delivery: row.delivery_id ? {
       deliveryId: row.delivery_id, taskRevisionId: row.delivery_task_revision_id,

@@ -94,6 +94,8 @@ export interface LeaderWorkAssignment {
 export interface LeaderWorkRunFact {
   runId: string;
   state: "requested" | "dispatching" | "running" | "unknown" | "completed" | "failed" | "interrupted";
+  /** The Session that ran it: the Task may have been given to another since. Absent from a service of before. */
+  sessionId?: string;
   /** The Run was stopped on request (runtime.run.stop); its failed/interrupted end is not work to redo. */
   stopped?: { at: string; reason: string | null };
 }

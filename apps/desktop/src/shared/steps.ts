@@ -4,7 +4,7 @@
  * the two together. What the row does not say is not said here either.
  */
 import type { AcceptancePrecondition } from "@evoloop/contracts/acceptance-convention";
-import { cameToNothing, somebodyHas, wasSentBack } from "@evoloop/contracts/came-to-nothing";
+import { cameToNothing, goesOn, somebodyHas, wasSentBack } from "@evoloop/contracts/came-to-nothing";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { GoalMap, GoalMapTask } from "./goal-map";
 import type { TeamMember } from "./team";
@@ -138,8 +138,8 @@ export function standsAt(row: Row): StandsAt {
   // Stopped, whoever had it: theirs until it is taken back.
   if (nothing === "broke") return at("做", "again", holder, before);
   switch (phase) {
-    // In a line it was given to somebody, before anything else says so.
-    case "unassigned": return row.sessionLine ? inLine(row.sessionLine) : at(given, "assign", LEAD, before, begun);
+    // In a line it was given to somebody, before anything else says so; held there, it does not begin by itself.
+    case "unassigned": return row.sessionLine && goesOn(row) ? inLine(row.sessionLine) : at(given, "assign", LEAD, before, begun);
     case "awaiting_assignment": return at(step, "take", holder ?? named, before);
     case "awaiting_delivery": return at(step, "hand", holder ?? named, before);
     case "running": return at(step, "work", holder ?? named, before);

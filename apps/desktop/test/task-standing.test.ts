@@ -50,6 +50,10 @@ test("what came to nothing, and what was sent back: the card, the Task's page an
   for (const [what, facts] of Object.entries({ "by who tried it": tried, "by a real use": used, "and made again, which broke off": redone }))
     assert.deepEqual(says(facts, "rework"), ["返工", "返工", "开发甲返工", "rework", "rework", "still"], what);
   assert.deepEqual(says(redone, "doing", undefined, { row: { unasked: false, back: true } }), ["在做", "在做", "开发甲返工", "doing", "doing", "working"], "being made again now");
+  // One step of its Flow sent it back, who is asked last found it good, and somebody is at it before a new Run: neither made nor accepted.
+  const undone = { ...detail(), proposal: { ...detail().proposal, consumer: "我", flowName: "改代码", useRequired: true }, observations: [{ id: "o1", deliveryId: "d1", observer: "架构", result: "failed", createdAt: at(1) }, { id: "o2", deliveryId: "d1", observer: "我", result: "used", createdAt: at(2) }] } as unknown as Facts;
+  assert.deepEqual(says(undone, "doing", undefined, { row: { unasked: false, back: true } }), ["在做", "在做", "开发甲返工", "doing", "doing", "working"]);
+  assert.equal(taskFacts(undone, standingOf(map("doing"), undone)).steps.find(step => step.name === "验收")?.state, "now", "the card does not have it accepted either");
 });
 
 test("the service's place decides which time it is, and what the step it stands at says", () => {

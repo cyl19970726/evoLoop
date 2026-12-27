@@ -72,10 +72,13 @@ export const asksMe = (detail: Facts, me: string): boolean =>
 const accepted = (seen: readonly ConsumerObservation[], consumer: string | undefined): boolean =>
   seen.filter(item => !consumer || item.observer === consumer).at(-1)?.result === "used";
 
-/** The delivery of the Task as it is written now stands accepted and nothing since has sent it back: what its page, card and line go by. */
+/**
+ * The delivery of the Task as it is written now stands accepted and nothing since has sent it back: what its page, card and line go by. While the map has
+ * it being made, it was sent back all the same: by another step of its Flow, say, and who is asked last found it good.
+ */
 export function acceptedNow(detail: Pick<Facts, "revision" | "deliveries" | "observations" | "proposal">, standing: Pick<GoalMapTask, "place"> | null): boolean {
   const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
-  return !!delivery && standing?.place !== "rework" && !sentBack(seen, detail.proposal?.flowName) && accepted(seen, detail.proposal?.consumer);
+  return !!delivery && standing?.place !== "rework" && standing?.place !== "doing" && !sentBack(seen, detail.proposal?.flowName) && accepted(seen, detail.proposal?.consumer);
 }
 
 /**
@@ -244,7 +247,8 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
     steps.push({ name: step, state, note, tone, since });
   const missing = unwritten(detail).length, owner = task.owner ? name(task.owner) : "";
 
-  const back = sentBackNow(detail) || standing?.place === "rework", made = !!delivery && delivery.technicalResult === "passed" && !back;
+  // Made again now, the map has it under way: that it was sent back its row says.
+  const back = sentBackNow(detail) || standing?.place === "rework" || !!standing && !!row?.back, made = !!delivery && delivery.technicalResult === "passed" && !back;
   const unasked = phase === "doing" && !made && !back && !!row?.unasked;
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
   // Begun, and nobody has it any more: it is to be given to somebody first, as the list has it.
@@ -256,7 +260,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
   // What nobody is making is said as everywhere, after who has it; made again now, it was sent back all the same.
-  else if (phase === "doing" && !unasked) add("做", "now", back || row?.back ? `${owner}返工` : standing?.again ? [standing.again === "nobody" && !standing.stopped ? "" : owner, placeOf(standing)].filter(Boolean).join("，") : delivery ? `${owner}，检查没过` : owner,
+  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : standing?.again ? [standing.again === "nobody" && !standing.stopped ? "" : owner, placeOf(standing)].filter(Boolean).join("，") : delivery ? `${owner}，检查没过` : owner,
     standing?.again || standing?.place === "rework" ? "still" : "working");
   else add("做", "ahead", owner);
 

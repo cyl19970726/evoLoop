@@ -155,7 +155,7 @@ test("started, and nobody is at work on it: the place stays, and the Task says s
   assert.equal(doing("closed", { taskState: "done" }, { hasTurn: true, ownSessionHasIt: true }).working, false);
 });
 
-const run = (state: string, stopped = false) => ({ latestRun: { runId: "x", state, stopped: stopped ? { by: "lead", at: "2026-12-01T00:00:00.000Z", reason: null } : null } }) as never as Partial<LeaderWorkTask>;
+const run = (state: string, stopped = false) => ({ latestRun: { runId: "x", state, sessionId: "s1", stopped: stopped ? { by: "lead", at: "2026-12-01T00:00:00.000Z", reason: null } : null } }) as never as Partial<LeaderWorkTask>;
 const failedCheck = { delivery: { deliveryId: "d", taskRevisionId: revision, technicalResult: "failed" } } as never as Partial<LeaderWorkTask>;
 test("rework is what somebody sent back, until it is handed over anew or made again; what nobody sent back is under way, and says why nobody is at it", () => {
   const theirs = { assignment: assigned("accepted"), sentBack: false }, back = { ...theirs, sentBack: true }, stopped = run("interrupted", true);
@@ -166,6 +166,8 @@ test("rework is what somebody sent back, until it is handed over anew or made ag
     ["stopped", seen("ready", { ...theirs, ...stopped }), ["doing", "broke", false]],
     ["stopped, taken before it began", seen("unassigned", { ...before, ...stopped }), ["doing", "broke", false]],
     ["stopped, begun out of a line and not taken", seen("awaiting_assignment", { ...asked, ...stopped }), ["doing", "broke", false]],
+    ["stopped, and given to another, who has not taken it", seen("awaiting_assignment", { sentBack: false, assignment: assigned("assigned", { targetId: "s2" }), ...stopped }), ["doing", undefined, false]],
+    ["held in the line of who is to have it", seen("unassigned", { ...before, sessionLine: { sessionId: "s1", state: "suspended" } as never }), ["doing", "nobody", false]],
     ["reworded, and to be given out anew", seen("unassigned", before), ["doing", "nobody", false]],
     ["given to nobody", seen("ready", { assignment: null, sentBack: false }), ["doing", "nobody", false]],
     ["given to nobody, and an own Session has it", seen("ready", { assignment: null, sentBack: false }, { ownSessionHasIt: true }), ["doing", undefined, true]],

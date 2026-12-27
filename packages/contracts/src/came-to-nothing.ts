@@ -11,6 +11,8 @@ export const wasSentBack = (row: Pick<Row, "sentBack" | "phase">): boolean => ro
 const withPerson = (row: Row): boolean => !!row.personalHandoff && ["assigned", "accepted"].includes(row.personalHandoff.state);
 /** It was given to somebody, or stands in the line of a Session. One of an older revision is somebody's too: whether it still holds the phase says. */
 export const somebodyHas = (row: Row): boolean => !!row.assignment && row.assignment.state !== "released" || withPerson(row) || !!row.sessionLine;
+/** Its turn in the line of a Session comes by itself. One that was held there does not: somebody is to look at it first. */
+export const goesOn = (row: Pick<Row, "sessionLine">): boolean => row.sessionLine?.state === "queued" || row.sessionLine?.state === "starting";
 
 /**
  * Why nobody is making it though it was begun: `broke`, the last Run broke off or was stopped; `check`, what was handed over failed its check; `redo`,
@@ -23,8 +25,8 @@ export function cameToNothing(row: Row): "broke" | "check" | "redo" | "nobody" |
   if (row.phase === "rework") return ended && !run?.stopped ? "broke" : row.delivery?.technicalResult === "failed" ? "check" : row.sentBack ? null : "redo";
   if (!["ready", "unassigned", "awaiting_assignment"].includes(row.phase)) return null;
   // Stopped on request it is no rework to the service. A Run writes the Task anew, so who had it may have it of the revision before, or be asked to take
-  // it once more: it is still theirs until it is taken back. In a line, or in a person's hands, making it again is on its way.
-  const onItsWay = row.sessionLine?.state === "queued" || row.sessionLine?.state === "starting" || withPerson(row);
-  if (ended && run?.stopped && !onItsWay && row.assignment?.targetKind === "owned" && row.assignment.state !== "released") return "broke";
-  return row.phase === "unassigned" && !row.sessionLine || row.phase === "ready" && !somebodyHas(row) ? "nobody" : null;
+  // it once more: it is still theirs until it is taken back, or given to another. In a line, or in a person's hands, making it again is on its way.
+  const theirs = row.assignment?.targetKind === "owned" && row.assignment.state !== "released" && row.assignment.targetId === run?.sessionId;
+  if (ended && run?.stopped && theirs && !goesOn(row) && !withPerson(row)) return "broke";
+  return row.phase === "unassigned" && !goesOn(row) || row.phase === "ready" && !somebodyHas(row) ? "nobody" : null;
 }

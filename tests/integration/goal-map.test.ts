@@ -504,7 +504,7 @@ test("stopped, however it was given out; and sent back, whatever was written of 
     await apply({ type: "runtime.run.stop", runId, expectedVersion: 1, reason: "Not now" }); };
 
   // Taken before the Run began, which wrote the Task anew: the service has it as to be given out anew, and nobody took it back.
-  const taken = await create("stopped", "doing", "doing"); await give(taken); await take(taken); await start(taken); await stopped(taken);
+  const taken = await create("stopped", "doing", "doing"); await start(taken); await give(taken); await take(taken); await stopped(taken);
   assert.deepEqual([await phaseOf(taken), ...await one(taken)], ["unassigned", "doing", "broke", false]);
   // Not taken: the assignment goes with the Run to the new revision.
   const asked = await create("stopped", "doing", "doing"); await start(asked); await give(asked); await stopped(asked);
@@ -514,6 +514,11 @@ test("stopped, however it was given out; and sent back, whatever was written of 
   assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["ready", "doing", "broke", false]);
   await apply({ type: "task.assignment.release", taskId: asked, expectedVersion: 3, reason: "Hand back" });
   assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["ready", "doing", "nobody", false], "taken back: to be given to somebody");
+  // Given to another since: it was not theirs that was stopped.
+  const other = await create("stopped", "doing", "doing"); await start(other); await give(other); await stopped(other);
+  await apply({ type: "task.assignment.release", taskId: other, expectedVersion: 2, reason: "Hand back" });
+  await apply({ type: "task.assignment.set", taskId: other, expectedTaskVersion: await version(other), target: { kind: "owned", sessionId: await session(randomUUID()) }, recipientActorId: worker.actorId, expectedVersion: 3, reason: "Assign" });
+  assert.deepEqual([await phaseOf(other), ...await one(other)], ["awaiting_assignment", "doing", undefined, false]);
 
   // Sent back; then only its title is written anew, then it is given out again and stopped.
   const back = await create("back", "rework", "rework"); await observe(back, await deliver(back), checker, "failed");
@@ -526,7 +531,10 @@ test("stopped, however it was given out; and sent back, whatever was written of 
   assert.deepEqual([await phaseOf(back), ...await one(back)], ["awaiting_assignment", "rework", undefined, false], "given out again, and stopped");
 
   // Who is to accept it said no; that somebody else found it good settles nothing, not after it was given out again either.
-  const said = await create("back", "rework", "rework"), first = await deliver(said); await observe(said, first, checker, "failed"); await observe(said, first, lead, "used");
+  const said = await create("back", "rework", "rework"), first = await deliver(said); await observe(said, first, checker, "failed");
+  // Only who is to accept it may say so now; of Tasks from before that there are such.
+  await pool.query(`INSERT INTO consumer_observation(project_id,observation_id,task_id,delivery_id,observer,observer_kind,result,evidence,reason,actor_id,created_at)
+    VALUES($1,$2,$3,$4,'somebody-else','agent','used','checked','used','somebody-else',now())`, [projectId, randomUUID(), said, first]);
   assert.deepEqual([(await list()).find(item => item.taskId === said)!.sentBack, ...await one(said)], [true, "rework", undefined, false]);
   await redo(said); await run(said, "failed", await session(randomUUID()));
   assert.deepEqual([(await list()).find(item => item.taskId === said)!.sentBack, ...await one(said)], [true, "rework", undefined, false]);
