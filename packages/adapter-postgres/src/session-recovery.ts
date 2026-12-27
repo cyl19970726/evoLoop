@@ -43,9 +43,8 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
 export async function readSessionStop(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS,readOnly=false):Promise<SessionStop>{
   // `self_opening` is what the pump opens by itself, from the same text; `child_loss_releasing` is listChildLossGates'.
   const row=(await db.query(`SELECT g.phase,${CAUSE_STATE_NOW_SQL} AS cause_state,f.category,
-      -- What never began, or was done after all, is due at a set time: well past it (the resume was refused, or the runtime is not back) a person releases.
-      -- For want of room nobody releases: it only no longer says that it opens by itself.
-      CASE WHEN $4 OR so.kind='no_room' OR NOT so.overdue THEN so.kind END AS self_opening,so.overdue,
+      -- Each is due at a set time: well past it (the resume was refused, or the runtime is not back) a person releases.
+      CASE WHEN $4 OR NOT so.overdue THEN so.kind END AS self_opening,
       g.claim_id IS NOT NULL AS claimed,
       (SELECT m.blocked_reason FROM session_message m WHERE m.project_id=g.project_id AND m.message_id=g.resume_message_id) AS pinned_wait,
       -- Only while the system's own resume is due: once the alert wait is over (it was refused, or the runtime is not back), a person releases.
@@ -66,7 +65,7 @@ export async function readSessionStop(db:Pick<PoolClient,'query'>,projectId:stri
       WHERE o.project_id=g.project_id AND o.session_id=g.session_id ORDER BY overdue LIMIT 1) so ON true
     WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,childLossHoldMs,readOnly])).rows[0];
   return {held:row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_opening==='no_room',settled:row.self_opening&&row.self_opening!=='no_room'?row.self_opening:null,
-    childLossReleasing:row.child_loss_releasing,readOnly,claimed:row.claimed,pinnedWait:row.pinned_wait,overdue:row.overdue===true,
+    childLossReleasing:row.child_loss_releasing,readOnly,claimed:row.claimed,pinnedWait:row.pinned_wait,
     unreleasable:row.unreleasable,providerHold:row.provider_hold}):null,...pausedForOf(row?.provider_hold)};
 }
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,

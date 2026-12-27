@@ -129,7 +129,6 @@ test("what goes on by itself for now ends with a person, or is held up by one: i
       // The words and the button stay as they are.
       assert.deepEqual(without({ ...gate, ...more }), without(gate)); return "recovers" in held; };
     assert.equal(say({ claimed: true }), false, "a claimed Task comes to its acceptance next");
-    assert.equal(say({ overdue: true }), false, "it should have been open for a while");
     // The words that go first wait for the Session, or for nothing: they go. PASSING_WAITS, and the gate's own reason, which the pump saves on them.
     for (const wait of [null, ...PASSING_WAITS.map(code => `${code}: x`), "RATE_LIMITED: x", "RECOVERY_BLOCKED: x"]) assert.equal(say({ pinnedWait: wait }), true, String(wait));
     for (const wait of ["MEDIA_NOT_STORED: x", "IMAGE_INPUT_UNSUPPORTED: x", "MESSAGE_GRANT_MISSING: x", "MESSAGE_BUDGET_EXHAUSTED: x", "EXECUTION_PROFILE_NOT_ALLOWED: x",

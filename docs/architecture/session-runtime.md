@@ -239,7 +239,7 @@ Turn 失败时，适配器把原生错误归为 `quota_exhausted`（额度或余
 
 - **消息。** Turn 以这两类失败时，消息用原来的编号回到 `queued`，`retry_at` 写下次发送时间，`blocked_reason` 以 `RATE_LIMITED:` 开头写明第几次；不关恢复门。等待依次是 30 秒、1、2、5、10、15、30、30、60、60、60、60 分钟，共 12 次、约六小时，之后照常失败并关门。被拒的那次处理整行存进 `session_message_rate_limited_attempt`。再次发送时正文前多一句说明：上一轮因为没有容量中断，已经做过的部分不要重做。等待期间这条消息仍占着队首，后面的消息、新的 Run 和验收派发一起等。这段等待不算会话卡住；它若是会话队伍的执行确认请求，条目也照常等着，不挂起。
 - **不重发的情况。** 处理已标为结果未知、有人叫停、由即时输入直接启动、或留有恢复被拒记录的，照常失败。Task Run 不自动重跑，它的 Leader 照常收到失败通知。
-- **门自动打开。** 因这两类失败而关上的门（Run，或重试用完的消息），2 分钟后由 `system:provider-recovery` 提交普通的 `runtime.session.recovery.resume` 打开，留一条恢复决定。只管这个功能装上以后关的门（起点记在 `provider_recovery_start`），更早关的留给人。队列认领里的门不动，仍走 `queue.retryFailed`。
+- **门自动打开。** 因这两类失败而关上的门（Run，或重试用完的消息），2 分钟后由 `system:provider-recovery` 提交普通的 `runtime.session.recovery.resume` 打开，留一条恢复决定。只管这个功能装上以后关的门（起点记在 `provider_recovery_start`），更早关的留给人。过了该开的时间 3 分钟还没开成（放行被拒，或者引擎没接上），会话的说明改成“要放行”，`canRelease` 为 true，人放得了。队列认领里的门不动，仍走 `queue.retryFailed`。
 
 #### 结果清楚了，门自己开
 
@@ -369,7 +369,7 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 | --- | --- | --- | --- | --- |
 | 提供方额度用完或登录失效暂停中 | `PROVIDER_HELD` | 先等额度或处理登录，不提放行 | false | 不带 |
 | 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对 | false | 不带 |
-| 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复 | false | true；过了该开的时间 3 分钟还没开就不带 |
+| 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复；过了该开的时间 3 分钟还没开，就改说要放行 | false；改说以后 true | true；改说以后不带 |
 | 门关着，Codex 子进程断开打断了上一轮、系统会自己开 | `RECOVERY_BLOCKED` | 引擎接上后自动恢复，被打断的那一轮不重做 | false | true |
 | 门关着，关门的那条做完了，或者证实没有跑起来，系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复；没有跑起来的写明不重发 | false | true |
 | 门关着，失败的任务认领还没决定重试 | `RECOVERY_BLOCKED` | 先在会话页决定是否重试 | false | 不带 |
