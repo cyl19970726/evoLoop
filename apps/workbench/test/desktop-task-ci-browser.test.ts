@@ -1961,3 +1961,21 @@ test("the Task page: what a walk through it asked for", { skip, timeout: 120_000
     await page.locator("header").getByText("订单页让对账的人一次办完").waitFor({ timeout: 5_000 });
   });
 });
+
+test("the Task page's 记录 says who it was given to, who took it back and that it was put back to be done later, in 协作's words", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, scene, toTask } = taskKit();
+  const wording = (id: string, state: string, minute: number) => ({ revision: { id, state, createdAt: at(minute), actorId: uuid(101), reason: "" }, basis: null });
+  const given = { projectId: uuid(1), taskId, taskRevisionId: "rev", version: 1, teamVersion: 1, recipientActorId: uuid(100), assignedBy: uuid(101), actorId: uuid(101), at: at(2), note: "", state: "assigned" };
+  const made = scene(detail());
+  made.resources![`resource:taskHandoffs:${taskId}`] = read({ items: [given, { ...given, version: 2, at: at(4), state: "released" }] });
+  made.resources![`resource:taskRevisions:${taskId}`] = read([wording("r0", "todo", 1), wording("r1", "in_progress", 3), wording("rev", "todo", 5)]);
+  const { page } = await open(t, dist, made);
+  await toTask(page);
+  await page.getByRole("tab", { name: "记录" }).click();
+  const list = page.getByRole("list", { name: "记录" });
+  await list.getByText("收回了").waitFor({ timeout: 5_000 });
+  const lines = (await list.getByRole("listitem").allInnerTexts()).map(line => line.replace(/\s+/g, " "));
+  assert.match(lines.join("\n"), /统筹 退回待办.*\n统筹 收回了.*\n.*开工.*\n统筹 交给开发甲/s);
+  assert.doesNotMatch(lines.join("\n"), /改了任务/);
+});
