@@ -767,7 +767,7 @@ test('session input CLI: a repeat with a known ID answers from what was saved, n
   const directory = await mkdtemp(join(tmpdir(), 'evoloop-input-retry-'));
   const base = `/api/projects/${projectId}`;
   const calls: string[] = [];
-  let reconciled = false, capabilityCalls = 0, postMode: 'down' | 'ok' = 'ok';
+  let reconciled = false, capabilityCalls = 0, postMode: 'down' | 'ok' = 'ok', readMode: 'down' | 'ok' = 'ok';
   const accepted = (inputId: string, item: string | null) => ({ inputId, operationId: inputId, mode: 'steer', state: 'accepted', actualTurnId: 'turn-7', nativeItemId: item, reason: null });
   const fetch = mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname; calls.push(`${init?.method ?? 'GET'} ${path}`);
@@ -779,7 +779,7 @@ test('session input CLI: a repeat with a known ID answers from what was saved, n
     if (path === `${base}/sessions/${sessionId}/direct-inputs/${converted}`) return json({ inputId: converted, operationId: converted, mode: 'steer', state: 'rejected', reason: 'TURN_CHANGED: the Turn changed before the input was added; saved as a queued ordinary message', queuedMessageId: converted });
     if (path.startsWith(`${base}/sessions/${sessionId}/direct-inputs/`)) return json({ code: 'NOT_FOUND' }, 404);
     if (path === `${base}/session-messages/${converted}`) return json({ message: { id: converted, state: 'queued' } });
-    if (path.startsWith(`${base}/session-messages/`)) return json({ code: 'NOT_FOUND' }, 404);
+    if (path.startsWith(`${base}/session-messages/`)) return readMode === 'down' ? json({ code: 'RESULT_UNCONFIRMED', message: 'try again' }, 503) : json({ code: 'NOT_FOUND' }, 404);
     if (path === `${base}/sessions/${sessionId}/direct-inputs` && init?.method === 'POST') { if (postMode === 'down') return json({ message: 'down' }, 503); return json(accepted(lost, 'x')); }
     if (path === '/api/commands') return json({ status: 'applied', operationId: converted, entityId: converted, version: 1 });
     throw new Error(`Unexpected ${init?.method ?? 'GET'} ${path}`);
@@ -815,6 +815,12 @@ test('session input CLI: a repeat with a known ID answers from what was saved, n
     postMode = 'down';
     const unknown = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'insert', '--content', 'new text', '--input', lost, '--operation', lost], env);
     assert.equal(unknown.code, 3, unknown.stderr); assert.match(unknown.stderr, /RESULT_UNCONFIRMED/); assert.match(unknown.stderr, new RegExp(lost));
+    // 6. A queued message that was saved and could not be read back says that it was, and not "try again": that would send it twice.
+    readMode = 'down';
+    const saved = await run(['session', 'input', 'send', sessionId, '--project', projectId, '--mode', 'queue', '--content', 'later text', '--operation', converted], env);
+    assert.equal(calls.filter(call => call === 'POST /api/commands').length, 1);
+    assert.equal(saved.code, 3, saved.stderr); assert.match(saved.stderr, /RESULT_UNCONFIRMED/); assert.match(saved.stderr, /was saved.*session input show.*do not send the text again/);
+    assert.doesNotMatch(saved.stderr, /try again/);
   } finally { fetch.mock.restore(); await rm(directory, { recursive: true, force: true }); }
 });
 

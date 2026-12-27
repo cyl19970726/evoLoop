@@ -563,7 +563,11 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       await dispatchMutation(client,store,origin,token,{id:operationId,operationId,projectId,kind:command.type,path:"/api/commands",
         body:command,confirmation:"command",recovery:{kind:"core",path:`${base}/operations/${operationId}`}},
         value=>io.stderr(JSON.stringify(value)+"\n"),await verifiedActor());
-      const detail=await client.get(`${base}/session-messages/${inputId}`);
+      // Saved by now, whatever the reading says. The service's own words for one that failed are to try again, and this command run again without its IDs
+      // would send the text twice.
+      const detail=await client.get(`${base}/session-messages/${inputId}`).catch(()=>{
+        throw new ReceiptError("RESULT_UNCONFIRMED",`The message was saved and could not be read back. Run: session input show ${sessionId} ${inputId} --project ${projectId}; do not send the text again.`,identity);
+      });
       return {mode:"queue",...identity,via:"message",...queuedMessageOutcome(detail),detail};
     }
     // Insert: the service reads this sender's authorization and the Session's Turn; a missing grant is named, not guessed.
