@@ -149,12 +149,17 @@ test("a board that is gone costs nothing, and one that cannot be put right holds
   // Its folder is a file by now.
   { const { folder, at, dir, save } = await canvas(), path = "里面/S.dc.html"; await mkdir(at("里面")); await writeFile(at(path), was); assert.equal((await folder.save({ files: [{ path, text: mine, base: hash(was), from: was }] })).ok, true); await rm(at("里面"), { recursive: true }); await writeFile(at("里面"), "");
     assert.equal((await save(first, was)).ok, true); await older(dir, 2 * KEPT); assert.equal((await save(mine, first)).ok, true); assert.deepEqual(await readdir(join(dir, ".canvas", "aside")).then(names => names.length), 1); }
+  // Whatever else goes wrong with it: the others are saved, and in the end it is kept.
+  { const { folder, dir, save } = await canvas(); await folder.ownSide(); await broken(dir, B); const { mend } = folder; folder.mend = (one, ...more) => { if (one.path === B) throw new Error("EIO"); return mend.call(folder, one, ...more); }; assert.equal((await save(first, was)).ok, true);
+    await older(dir, 2 * KEPT); assert.equal((await save(mine, first)).ok, true); const said = (await folder.byHand()).join("\n"), where = /放不回去，另一份放在 (\S+)/.exec(said)?.[1]; assert.ok(where, said); assert.equal(readFileSync(join(dir, where), "utf8"), was); }
   // Nobody knows of what it was: in the end it is kept.
   const { folder, dir } = await canvas(), side = join(dir, ".canvas", "aside", `${Date.now()}-x`); await folder.ownSide(); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), ""); await writeFile(join(side, "old"), theirs); await folder.guard(); assert.ok(existsSync(side)); await older(dir, 2 * KEPT); const said = (await folder.byHand()).join("\n"), where = /不知道是哪一块的，另一份放在 (\S+)/.exec(said)?.[1]; assert.ok(where, said); assert.equal(readFileSync(join(dir, where), "utf8"), theirs);
 });
 test("a program that had the list open writes it after a command, though the person had moved something before: the command's stands, theirs is kept beside", async () => {
-  const { folder, at, dir, index } = await canvas(), file = fs.openSync(at(LIST), "r+"); await moves(folder); await folder.changeIndex(({ index }) => { index.boards[B].y = 900; }); fs.ftruncateSync(file, 0); fs.writeSync(file, JSON.stringify(list({ title: "它的" })), 0); fs.closeSync(file);
-  const said = (await folder.byHand()).join("\n"), where = /另一份放在 (\S+)/.exec(said)?.[1], { boards } = await index(); assert.deepEqual([boards[A].x, boards[B].y], [77, 900]); assert.ok(where, said); assert.equal(JSON.parse(readFileSync(join(dir, where), "utf8")).title, "它的");
+  for (const opened of ["before the person", "before the command"]) {
+    const { folder, at, dir, index } = await canvas(); if (opened === "before the command") await moves(folder); const file = fs.openSync(at(LIST), "r+"); if (opened === "before the person") await moves(folder); await folder.changeIndex(({ index }) => { index.boards[B].y = 900; }); fs.ftruncateSync(file, 0); fs.writeSync(file, JSON.stringify(list({ title: "它的" })), 0); fs.closeSync(file);
+    const said = (await folder.byHand()).join("\n"), where = /另一份放在 (\S+)/.exec(said)?.[1], { boards } = await index(); assert.deepEqual([boards[A].x, boards[B].y], [77, 900], opened); assert.ok(where, said); assert.equal(JSON.parse(readFileSync(join(dir, where), "utf8")).title, "它的");
+  }
 });
 test("on a drive that knows no second name: ended while it copied, or with no room left, the board is whole again", async t => {
   const over = none(t), copy = fs.copyFileSync; let how = "";
