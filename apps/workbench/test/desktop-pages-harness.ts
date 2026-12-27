@@ -44,6 +44,7 @@ export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknow
   /** What the Task was registered with as how it looks now and should; answered a moment after it is asked, as reading files is. */
   taskPictures?: Array<{ path: string; bytes: number[] }>;
   /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown>;
+  /** The bytes of the chat's pictures, by mediaId; a picture not named here comes back empty. */ media?: Record<string, number[]>;
   /** What this machine keeps of where pages stood, by the page's name (place.read). */ places?: Record<string, string> }
 
 /** The stand-in for `window.evoloop`, as the text of a function: what the test runner adds to compiled functions does not exist in the page. */
@@ -137,7 +138,10 @@ const bridge = `function (given) {
     "scene.restore": () => { if (given.before) given.sceneReads.changes = given.before; return { restored: [], tree: "before" }; },
     "own.pullRequest": () => null,
     "account.logout": () => window.signOut,
-    "chat.media": () => ({ bytes: new Uint8Array(0), mediaType: "image/png" }),
+    "chat.media": input => ({ bytes: new Uint8Array((given.media || {})[input.mediaId] || []), mediaType: "image/png" }),
+    "picture.copy": nothingBack,
+    "picture.save": input => ({ id: "00000000-0000-4000-8000-000000000999", name: input.name }),
+    "picture.reveal": nothingBack,
     "command.run": () => window.slow ? new Promise(done => { window.answerCommand = done; }) : window.refuse ? { status: "rejected", operationId: crypto.randomUUID(), error: window.refuse, currentVersion: null } : window.lost ? { status: "unconfirmed", operationId: "lost-1" } : { status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() },
   };
   window.sent = sent;
@@ -236,7 +240,7 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
   };
   const nothing = { data: null, readAt: null, freshness: "checking", error: null };
   if (scene.clock) await page.clock.install({ time: new Date(scene.clock) });
-  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, taskPictures: scene.taskPictures, places: scene.places })})`);
+  await page.addInitScript(`(${bridge})(${JSON.stringify({ topics, nothing, drafts: scene.drafts, standings: scene.standings, handed: scene.handed, sceneReads: scene.sceneReads, taskPictures: scene.taskPictures, media: scene.media, places: scene.places })})`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
   await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
   await page.getByRole("textbox", { name: "给开发甲发消息" }).waitFor();
@@ -247,7 +251,9 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
 
 let building: Promise<string> | null = null;
 
-after(async () => { if (building) await rm(await building, { recursive: true, force: true }); });
+// A build that failed is told by the tests that asked for it. Thrown again here it would skip the `after` hooks that
+// follow, a file's own browser would stay open, and the run would never end.
+after(async () => { await building?.then(dist => rm(dist, { recursive: true, force: true }), () => {}); });
 
 /** The pages, built once for every group of a file. */
 export function pages(): Promise<string> {

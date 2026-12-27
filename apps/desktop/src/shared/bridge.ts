@@ -18,6 +18,7 @@ import { resourceRef, type ResourceName, type ResourceTypes } from "./resources"
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
 import { ownSessionCreateRequest, ownSessionEndRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
+import { copiedPictureLimit } from "./picture";
 
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
 
@@ -368,6 +369,15 @@ export const requestSchemas = {
   "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
+  /** The picture on show, which the page has drawn to PNG, onto this computer's clipboard. The page itself has no clipboard permission. */
+  "picture.copy": z.strictObject({ png: z.instanceof(Uint8Array).refine(bytes => bytes.length <= copiedPictureLimit) }),
+  /**
+   * A picture the person keeps, written into the downloads folder under its own name (beside a file already there, never over it) and checked by
+   * the main process first: at most 20 MB, and a picture by its bytes (main/save-picture.ts). `id` answers `picture.reveal`.
+   */
+  "picture.save": z.strictObject({ name: z.string().max(1024), bytes: z.instanceof(Uint8Array) }),
+  /** Shows in Finder a picture saved since the application was started. No path goes with it. */
+  "picture.reveal": z.strictObject({ id: z.uuid() }),
 } as const;
 export type RequestName = keyof typeof requestSchemas;
 export type RequestInput<N extends RequestName> = z.input<(typeof requestSchemas)[N]>;
@@ -448,6 +458,9 @@ export interface RequestValues {
   "place.read": { text: string | null };
   "place.write": null;
   "external.open": null;
+  "picture.copy": null;
+  "picture.save": { id: string; name: string };
+  "picture.reveal": null;
 }
 
 /** `window.evoloop`, the only thing the preload script puts on the page. */
