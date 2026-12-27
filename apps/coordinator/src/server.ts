@@ -2,6 +2,7 @@ import { faultCode } from "./fault-log.js";
 import { closeConnectionsPromptly } from "./prompt-close.js";
 import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
+import type { OutsideTrouble } from "@evoloop/contracts/routine-health";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { registerProjectEventRoutes, type ProjectEventRouteDeps } from "./project-events/routes.js";
 import { registerSceneRoutes } from "./scene/routes.js";
@@ -277,6 +278,8 @@ export async function buildServer(options: {
   leaderNotices?: LeaderNoticeReader;
   ownerSessionAttention?: (projectId: string, sessionIds?: readonly string[]) => Promise<SessionStallAttention[]>;
   isSessionAttentionOwner?: (projectId: string, actorId: string) => Promise<boolean>;
+  /** What runs outside the service, matters most and has been wrong for an hour (docs/architecture/outside-schedules.md). */
+  outsideTroubles?: (projectId: string) => Promise<OutsideTrouble[] | undefined>;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
   decisionsForMe?: (projectId: string, principal: Principal, canDecide: boolean) => Promise<DecisionsForMe>;
   /** One decision request and what became of its answer (who was told, when, when the Session started the Turn that handles it). Null: not there, or not for this caller. */
@@ -675,7 +678,10 @@ export async function buildServer(options: {
     // A list carries no ID for the gate to exchange: questions of a Session somebody else opened are left out here.
     const others = new Set(asked.length ? await ownSessions?.hidden(p.projectId, asked.map(item => item.sessionId), principal.actorId) : []);
     const waiting = asked.filter(item => !others.has(item.sessionId));
-    const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
+    // What waits for the person is given whether or not it can be read who that is, and what is wrong outside: without it, it is not known.
+    const troublesForOwner = async () => principal.identityKind === "human" && await options.isSessionAttentionOwner?.(p.projectId, principal.actorId) ? options.outsideTroubles!(p.projectId) : undefined;
+    const outsideTroubles = options.outsideTroubles ? await troublesForOwner().catch(() => undefined) : undefined;
+    const withQuestions = { ...decisions, ...(waiting.length ? { sessionQuestions: waiting } : {}), ...(outsideTroubles ? { outsideTroubles } : {}) };
     const visibility = await sessionStallVisibility(principal, p.projectId);
     if (visibility && options.ownerSessionAttention) {
       return { ...withQuestions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };

@@ -5,6 +5,7 @@ import type { OutsideKnown, OutsideRun } from "@evoloop/adapter-postgres/outside
 import type { OutsideRoutine, OutsideSlot } from "@evoloop/contracts/routine-health";
 import { buildAlert } from "../src/ops-alerts/message.js";
 import { ranSince, toWrite, unseen, verdict as verdictOf, withHistory } from "../src/outside-schedules/remember.js";
+import { trouble, type Trouble } from "../src/outside-schedules/trouble.js";
 
 const at = (text: string) => Date.parse(`2026-12-${text}Z`), iso = (text: string) => new Date(at(text)).toISOString();
 const daily = { kind: "daily", localTime: "05:30", timezone: "UTC" } as const, every = (everyMinutes: number) => ({ kind: "interval", everyMinutes }) as const, always = { kind: "always" } as const;
@@ -176,4 +177,25 @@ test("the words: which one, when it was due, when it was found, who looks after 
   assert.match(say({ unreadable: true, foundAt: one.foundAt }, "opened", "outside_list").text, /读不懂了.*没人看着/);
   assert.match(say({ wrong: 2, foundAt: one.foundAt }, "opened", "outside_list").text, /有 2 样写错了.*这几样没人看着/);
   for (const [cause, words] of [[{ unreadable: true }, /又读得懂了/], [{ wrong: 2 }, /写错的改好了/], [{ notListed: ["todo:1030", "todo:1130"] }, /todo:1030、todo:1130 .*对上了/]] as const) assert.match(say({ ...cause, ended: "fits" } as never, "resolved", "outside_list").text, words);
+});
+
+test("wrong since the first time that it was, whatever it is now, until it is seen to go well", () => {
+  const missed = run("26T05:30:00", "missed", null, "26T06:31:00"), failed = run("27T05:30:00", "failed", "27T05:32:00", "27T05:33:00"), now = at("27T08:00:00");
+  const look = (what: OutsideRoutine, on: OutsideKnown, before: Trouble | null, of: { out?: boolean; unseen?: boolean } = {}) => trouble({ item: what, said: of.out ? null : verdict(what, on, now), inSight: !of.out, unseen: of.unseen ?? false }, on, before, now);
+  const bad = item(daily, "failed", { atUtc: iso("27T05:32:00"), slots: [slot("26T05:30:00", "missed"), slot("27T05:30:00", "failed", "27T05:32:00")] });
+  const is: Trouble = { what: "failed", dueAt: iso("27T05:30:00"), since: iso("26T06:31:00"), lastRunAt: iso("27T05:32:00") };
+  assert.deepEqual(look(bad, known("20T00:00:00", failed, missed), null), is, "from the rows, when nobody remembers");
+  assert.deepEqual(look(bad, known("20T00:00:00", failed, run("26T05:30:00", "ran"), run("25T05:30:00", "missed", null, "25T06:31:00")), null)?.since, iso("27T05:33:00"), "it went well in between");
+  assert.equal(look(bad, known("26T12:00:00", failed, missed), null)?.since, iso("27T05:33:00"), "what was there before it was put on the list again does not count");
+  assert.equal(look(bad, known("20T00:00:00", failed), { ...is, what: "unseen", since: iso("27T04:00:00") })?.since, iso("27T04:00:00"), "out of sight before");
+  // Nobody can say: what is known stays, out of sight or not.
+  const on = known("20T00:00:00", failed, missed), nothing = item(daily, "unknown", { why: "nothing_yet" });
+  assert.deepEqual([look(nothing, on, null, { out: true, unseen: true }), look(nothing, on, is)], [is, is]);
+  assert.deepEqual([look(item(daily, "ran", { atUtc: iso("25T05:31:00") }), on, is), look(item(daily, "ran", { atUtc: iso("27T07:30:00") }), on, is)], [is, null], "only a run after it settles it");
+  // Out of sight, and nothing known against it.
+  const door = item(always, "unknown", { why: "unreadable" }), fine = known("20T00:00:00", run("26T05:30:00", "running")), blind: Trouble = { what: "unseen", dueAt: null, since: iso(new Date(now).toISOString().slice(8, 19)), lastRunAt: null };
+  assert.deepEqual([look(door, fine, null, { out: true }), look(door, fine, null, { out: true, unseen: true })], [null, blind]);
+  const longer = { ...blind, since: iso("27T06:00:00") }; assert.deepEqual(look(door, fine, longer, { out: true }), longer, "after a start it is not yet long enough to be told anew");
+  assert.deepEqual([look(item(always, "unknown", { why: "gone" }), fine, longer), look(item(always, "unknown", { why: "gone" }), fine, null)], [{ ...longer, what: "missed" }, null]);
+  assert.deepEqual([look(item(always, "running"), fine, longer), look(nothing, fine, longer)], [null, null]);
 });
