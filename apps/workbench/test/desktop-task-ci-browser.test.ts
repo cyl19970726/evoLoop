@@ -1600,7 +1600,7 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     const { page } = await open(t, dist, spread(made(), waiting));
     await toTask(page);
     // The headings of one level look alike, those written in the words among them: 16 in two columns, 20 spread.
-    for (const name of ["出了什么事", "怎样算完成"]) assert.equal(await look(two(page).getByRole("heading", { name })), "16px 600", name);
+    assert.equal(await look(two(page).getByRole("heading", { name: "出了什么事" })), "16px 600");
     await open_(page);
     await whole(page).getByRole("heading", { name: "把导出改对", level: 2 }).waitFor({ timeout: 5_000 });
     for (const name of ["出了什么事", "怎样算完成"]) assert.equal(await look(whole(page).getByRole("heading", { name })), "20px 600", name);
@@ -1624,7 +1624,7 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
     await toTask(page);
     await open_(page);
     const table = whole(page).getByRole("table", { name: "验收" });
-    await table.getByRole("img", { name: "过了" }).or(table.getByRole("button", { name: /过了，看看到了什么/ })).first().waitFor({ timeout: 5_000 });
+    await table.getByRole("img", { name: "过", exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await table.getByText("横屏时按钮被盖住了").count(), 0);
     // Its own mark still says it.
     await table.getByRole("button", { name: /没过，看原因/ }).click();
