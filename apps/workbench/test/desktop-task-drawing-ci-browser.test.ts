@@ -203,6 +203,8 @@ test("the Task page: a drawing handed in is looked at here", { skip, timeout: 18
     const { page, panel } = await onIt(detail({ deliveries: [{ ...drawn, technicalEvidence: "画好了，请看。" }] }));
     await page.setViewportSize({ width: 1440, height: 420 });
     const said = panel.getByText("交的人说"), header = panel.getByText("画稿「设置页」");
+    // As big as the headings beside it.
+    assert.equal(await said.evaluate((element: Element) => getComputedStyle(element).fontSize), "16px");
     // Drawn at its new height first: until then the browser has nothing there to scroll, and the turn of the wheel is lost.
     await page.screenshot();
     await header.hover();

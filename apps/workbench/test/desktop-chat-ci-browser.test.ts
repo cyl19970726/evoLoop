@@ -372,6 +372,9 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       const { page } = await open(t, dist, stoppedDay(recovery));
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+      // Stopped is red on the bar at the top too, not the yellow of what may be going in circles.
+      assert.equal(await page.getByRole("status").filter({ hasText: "1 个停住了" }).locator("span[aria-hidden]").first().evaluate((element: Element) => getComputedStyle(element).color),
+        await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
       await page.getByText(said).waitFor({ timeout: 3_000 });
       assert.equal(await page.getByText("没有等你的事").count(), 0);
       assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);

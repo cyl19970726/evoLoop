@@ -33,6 +33,7 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
   const rows = async (region: any, count = 4) => {
     const list = region.getByRole("region", { name: `这次交了 ${count} 样` });
     await list.getByRole("button", { name: listed[0] }).waitFor({ timeout: 5_000 });
+    assert.equal(await list.getByRole("heading").evaluate((element: Element) => getComputedStyle(element).fontSize), "16px");
     for (const name of listed) assert.equal(await list.getByRole("button", { name }).count(), 1, String(name));
     return list;
   };
