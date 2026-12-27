@@ -12,12 +12,12 @@ type Gate = Parameters<typeof recoveryHold>[0];
 const itself: Gate = { phase: "blocked", selfReleasing: true }, somebody: Gate = { phase: "blocked" };
 
 /** One message at a seat whose Session is stopped by `gate`: kept at the seat with `held`, or queued in that Session. */
-const read = (gate: Gate, readOnly: boolean, held: SeatBlock | null, more: { wait?: string; retrying?: boolean } = {}) => {
+const read = (gate: Gate, readOnly: boolean, held: SeatBlock | null, more: { wait?: string; retrying?: string } = {}) => {
   const row = { projectId, seatId, messageId, senderActorId: "owner", content: "x", context: null, state: held ? "held" : "sent", delivery: held ? null : "posted",
     sessionId: held ? null : sessionId, sessionMessageId: held ? null : messageId, held, waitCode: null, version: 1, createdAt: "t", updatedAt: "t" };
   const reader = { sessionMessages: { getSessionMessage: async () => ({ state: "queued", blockedReason: more.wait ?? null }) },
     seats: { message: async () => row, get: async () => ({ seatId, currentSessionId: sessionId }), attachments: async () => [], unsettled: async () => null,
-      busy: async () => false, retrying: async () => more.retrying === true,
+      busy: async () => false, retrying: async () => more.retrying ? { blockedReason: more.retrying } : null,
       stop: async (_session: string, only?: boolean) => ({ held: recoveryHold({ ...gate, readOnly: only === true }), ...pausedForOf(gate.providerHold) }) } };
   return new SeatService({ uow: { read: async (_project: string, work: (value: unknown) => unknown) => work(reader) }, readOnly } as never)
     .message(owner as never, projectId, seatId, messageId);
@@ -60,9 +60,13 @@ test("words kept at a seat are written down again when only what goes with the r
 
 test("words that wait in a Session whose own gate is open say it too: sent again by itself, and what the model service is paused for", async () => {
   const open: Gate = { phase: "open" };
-  const again = (await read(open, false, null, { retrying: true })).waiting!;
+  const retrying = "RATE_LIMITED: x", again = (await read(open, false, null, { retrying })).waiting!;
   assert.deepEqual([again.code, again.canRelease, again.recovers], ["RATE_LIMITED", false, true]);
-  assert.equal("recovers" in (await read(open, true, null, { retrying: true })).waiting!, false);
+  assert.equal("recovers" in (await read(open, true, null, { retrying })).waiting!, false);
+  // Not while the model service is paused since, nor when the one that is sent again, or this one, now needs somebody: all of them wait behind that.
+  for (const providerHold of ["authentication_failed", "quota_exhausted"]) assert.equal("recovers" in (await read({ ...open, providerHold }, false, null, { retrying })).waiting!, false, providerHold);
+  assert.equal("recovers" in (await read(open, false, null, { retrying: "MESSAGE_BUDGET_EXHAUSTED: x" })).waiting!, false);
+  assert.equal("recovers" in (await read(open, false, null, { retrying, wait: "MESSAGE_GRANT_MISSING: x" })).waiting!, false);
   for (const readOnly of [false, true]) for (const [providerHold, pausedFor] of [["quota_exhausted", "quota"], ["authentication_failed", "login"]] as const) {
     const waits = (await read({ ...open, providerHold }, readOnly, null, { wait: "PROVIDER_HELD: x" })).waiting!;
     assert.deepEqual([waits.code, waits.pausedFor, "canRelease" in waits, "recovers" in waits], ["PROVIDER_HELD", pausedFor, false, false]);

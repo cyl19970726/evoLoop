@@ -314,17 +314,20 @@ export class SeatService {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
         const unsettled = await this.unsettled(reader, row.sessionId);
         const stop = await seats(reader).stop(row.sessionId, this.deps.readOnly), stopped = unsettled ?? stop.held;
+        let again: { blockedReason: string | null } | null = null;
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" :
-              await seats(reader).retrying(row.sessionId) ? "RATE_LIMITED" : null);
+              (again = await seats(reader).retrying(row.sessionId)) ? "RATE_LIMITED" : null);
+        // Sent again by itself: not in a service that can only be read, nor while the model service is paused or somebody has to act on one of the two.
+        const alone = !this.deps.readOnly && !stop.pausedFor && clearsByItself(message.blockedReason) && clearsByItself(again?.blockedReason);
         // The queue found out at their turn that what they carry cannot go: they wait for their sender, whatever else is going on.
         const media = attachments.length ? /^(MEDIA_NOT_STORED|IMAGE_INPUT_UNSUPPORTED): (.+)$/s.exec(message.blockedReason ?? "") : null;
         if (media) waiting = { code: media[1] as SeatAttachmentCode, canRelease: false,
           reason: media[1] === "MEDIA_NOT_STORED" ? `${media[2]}先把排着的这句撤回。` : WAITING.IMAGE_INPUT_UNSUPPORTED };
         else if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
           canRelease: stopped.canRelease, ...holdMarks(stopped) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly),
-          ...(code === "RATE_LIMITED" ? { canRelease: false, ...(!this.deps.readOnly && clearsByItself(message.blockedReason) ? { recovers: true } : {}) } : {}),
+          ...(code === "RATE_LIMITED" ? { canRelease: false, ...(alone ? { recovers: true } : {}) } : {}),
           ...(code === "PROVIDER_HELD" ? holdMarks(stop) : {}) };
       }
     }

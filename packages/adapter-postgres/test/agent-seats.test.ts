@@ -1299,11 +1299,15 @@ test("words behind a message waiting to be sent again say the model service had 
     completedAtUtc: now(), error: { category: "rate_limited", summary: "busy" } } as Parameters<SessionMessageService["settle"]>[2], null);
   const second = await send(seatId, "one more while waiting");
   for (const view of [second, await seats.message(owner, projectId, seatId, first.messageId)]) {
-    assert.deepEqual([view.state, view.waiting?.code, view.waiting?.canRelease], ["sent", "RATE_LIMITED", false]);
+    assert.deepEqual([view.state, view.waiting?.code, view.waiting?.canRelease, view.waiting?.recovers], ["sent", "RATE_LIMITED", false, true]);
     assert.match(view.waiting!.reason, /没有容量，会自动再试/);
     assert.match(view.waiting!.reason, PLAIN);
   }
   assert.equal((await readingSeats().message(owner, projectId, seatId, first.messageId)).waiting!.reason, "模型服务一时没有容量。这个服务现在只能看，要等装上新版才会再试。话已经排队，轮到时读。");
+  // What is sent again now needs somebody: what waits behind it does not get going by itself either.
+  const recovers = async () => (await seats.message(owner, projectId, seatId, second.messageId)).waiting!.recovers;
+  await pool.query("UPDATE session_message SET blocked_reason='MESSAGE_BUDGET_EXHAUSTED: x',version=version+1 WHERE message_id=$1", [first.sessionMessageId]);
+  assert.equal(await recovers(), undefined);
 });
 
 test("an interrupted Turn still being checked is said as that, not as the agent being busy", async () => {

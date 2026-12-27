@@ -207,8 +207,8 @@ export interface SeatReader {
   stop(sessionId: string, readOnly?: boolean): Promise<SessionStop>;
   /** A Turn that ended without a completion time and is still being checked; null otherwise. */
   unsettled(sessionId: string): Promise<RecoveryHold | null>;
-  /** A message of this Session waits to be sent again because the model service had no room. */
-  retrying(sessionId: string): Promise<boolean>;
+  /** The first message of this Session that waits to be sent again because the model service had no room, with its saved reason now. */
+  retrying(sessionId: string): Promise<{ blockedReason: string | null } | null>;
   /** The seat's Role has a ready, unused Session on another model service that nothing stops. */
   otherProvider(sessionId: string): Promise<boolean>;
   /** Words counted as interjected whose record does not say the runtime took them, in order; `seatId` null: every seat. */
