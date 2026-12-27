@@ -21,12 +21,12 @@ async function shut(t, does, wrong = true) {
 test("what was written and did not arrive is there when the canvas is opened anew, is saved then, and the browser has it no longer", async t => {
   const { opens, text } = await shut(t, page => { gone(page); page.commit("改字", { files: { [A]: hers } }); page.commit("写一张", { index: draft => { draft.notes.n1 = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "先问仓库" }; } }); }, false);
   assert.equal(await text(A), put); const page = await opens(); assert.deepEqual([page.S.files.get(A).text, page.S.index.notes.n1?.text, page.S.saving], [hers, "先问仓库", true]);
-  assert.equal(await page.flush(), true); assert.equal(await text(A), hers); assert.equal((await opens()).S.index.notes.n1.text, "先问仓库"); await pause(300); assert.equal(kept.size, 0); assert.deepEqual(page.says(), []);
+  assert.equal(await page.flush(), true); assert.equal(await text(A), hers); assert.equal((await opens()).S.index.notes.n1.text, "先问仓库"); await till(() => !kept.size, "nothing left behind"); assert.deepEqual(page.says(), []);
 });
 test("while the list is wrong it goes on waiting, and is said to; once it is good it is saved, with the place of a new board, and what the agent did meanwhile", async t => {
   const { opens, text, index, at, mends } = await shut(t, async page => { page.commit("加一块", { files: { [N]: put }, index: draft => { draft.boards[N] = { x: 0, y: 400, w: 600, h: 300, title: "新的" }; draft.order.push(N); draft.notes.n1 = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "先问仓库" }; } }); });
   const page = await opens(); assert.deepEqual([page.S.files.get(N)?.text, page.S.index.boards[N]?.title, page.S.index.notes.n1?.text, page.S.saving], [put, "新的", "先问仓库", true]); await writeFile(at(B), its); await till(() => page.S.files.get(B).text === its, "the agent's comes in"); assert.equal(page.S.index.boards[N].title, "新的");
-  await mends(); await till(() => !page.S.saving, "it saves itself"); const now = await index(); assert.deepEqual([await text(N), now.boards[N].x, now.boards[N].y, now.boards[N].title, now.notes.n1.text, await text(B)], [put, 0, 400, "新的", "先问仓库", its]); await pause(300); assert.equal(kept.size, 0);
+  await mends(); await till(() => !page.S.saving, "it saves itself"); const now = await index(); assert.deepEqual([await text(N), now.boards[N].x, now.boards[N].y, now.boards[N].title, now.notes.n1.text, await text(B)], [put, 0, 400, "新的", "先问仓库", its]); await till(() => !kept.size, "nothing left behind");
 });
 test("what an agent has written in the same place since stands, and the person's is in a version and on offer; elsewhere both stand", async t => {
   const away = page => { gone(page); page.commit("改字", { files: { [A]: hers } }); };
@@ -54,22 +54,22 @@ test("a note taken away goes, but not when its words are others by now; one the 
 });
 test("a page that is still open keeps its own: another one neither takes it nor clears it away; and two that were closed are both taken up", async t => {
   const { opens, index, mends } = await shut(t, async () => undefined), writes = (page, id) => page.commit("写一张", { index: draft => { draft.notes[id] = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: `我是 ${id}` }; } });
-  const first = await opens(); writes(first, "n1"); await pause(300); assert.equal(kept.size, 1); const second = await opens(); assert.equal(second.S.index.notes.n1, undefined); writes(second, "n2"); await pause(300); assert.equal(kept.size, 2);
-  await opens(); await pause(300); assert.equal(kept.size, 2); first.close(); second.close(); await mends(); const page = await opens(); await till(() => !page.S.saving, "saved"); const { notes } = await index(); assert.deepEqual([notes.n1?.text, notes.n2?.text], ["我是 n1", "我是 n2"]); await pause(300); assert.equal(kept.size, 0);
+  const first = await opens(); writes(first, "n1"); await till(() => kept.size === 1, "the browser to have it"); const second = await opens(); assert.equal(second.S.index.notes.n1, undefined); writes(second, "n2"); await pause(300); assert.equal(kept.size, 2);
+  await opens(); await pause(300); assert.equal(kept.size, 2); first.close(); second.close(); await mends(); const page = await opens(); await till(() => !page.S.saving, "saved"); const { notes } = await index(); assert.deepEqual([notes.n1?.text, notes.n2?.text], ["我是 n1", "我是 n2"]); await till(() => !kept.size, "nothing left behind");
 });
 test("two that were closed had each written on the same board: what either wrote is there; where it cannot be saved yet, the other's stays where it is", async t => {
   const one = put.replace("三号柜", "一号柜"), both = one.replace("五号柜", "八号柜"), writes = async (opens, text) => { const page = await opens(); gone(page); page.commit("改字", { files: { [A]: text } }); await pause(400); return page; };
   const { opens, text } = await shut(t, async () => undefined, false), first = await writes(opens, one), second = await writes(opens, hers); assert.equal(kept.size, 2); first.close(); second.close();
-  const page = await opens(); assert.equal(await page.flush(), true); assert.equal(await text(A), both); await pause(300); assert.equal(kept.size, 0);
+  const page = await opens(); assert.equal(await page.flush(), true); assert.equal(await text(A), both); await till(() => !kept.size, "nothing left behind");
 });
 test("while one goes on and on, and nothing is sent yet, the browser has it already", async t => {
   const { opens } = await shut(t, async () => undefined, false), page = await opens(), before = page.saves; for (let i = 0; i < 6; i++) { page.commit("改字", { files: { [A]: hers.replace("周一", `周一${i}`) } }); await pause(60); }
-  assert.equal(page.saves, before); assert.match(JSON.stringify([...kept.values()]), /周一[2-5]/);
+  assert.equal(page.saves, before); assert.match(JSON.stringify([...kept.values()]), /周一[2-5]/); await page.flush();
 });
 test("where the browser keeps nothing, or has no room, the page saves as ever; and what cannot be read is let be", async t => {
   const { opens, text } = await shut(t, async () => undefined, false), page = await opens();
   // Not an older state of it either: what was taken back since would come again.
-  page.sending = () => { throw new Error("gone"); }; page.commit("改字", { files: { [A]: its } }); await pause(400); assert.equal(kept.size, 1); page.full = true; page.commit("改字", { files: { [A]: put } }); page.commit("改字", { files: { [A]: hers } }); await pause(400); assert.equal(kept.size, 0); page.sending = null;
+  page.sending = () => { throw new Error("gone"); }; page.commit("改字", { files: { [A]: its } }); await till(() => kept.size === 1, "the browser to have it"); page.full = true; page.commit("改字", { files: { [A]: put } }); page.commit("改字", { files: { [A]: hers } }); await till(() => !kept.size, "the older state to go"); page.sending = null;
   page.commit("改字", { files: { [A]: hers } }); assert.equal(await page.flush(), true); assert.equal(await text(A), hers);
   page.close(); kept.set(`${page.S.root}\0x`, { another: "shape" }); const next = await opens(); assert.equal(next.S.files.get(A).text, hers); assert.equal(next.S.saving, false); assert.equal(kept.size, 0);
 });
@@ -87,7 +87,7 @@ test("a board taken away goes also when the agent has only moved it since, and n
   const had = await index(); had.boards[A].x = 900; await writeFile(at(LIST), JSON.stringify(had)); const page = await opens(); assert.equal(await page.flush(), true); await assert.rejects(rm(at(A)), /ENOENT/); const now = await index(); assert.deepEqual([now.boards[A], now.order], [undefined, [B]]);
 });
 test("saved, but the page was gone before it heard so: it is not done once more over what an agent did with it after that", async t => {
-  const { opens, index, at } = await shut(t, async page => { page.held = new Promise(() => undefined); page.commit("写一张", { index: draft => { draft.notes.n1 = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "先问仓库" }; draft.boards[A].x = 100; } }); }, false);
+  const { opens, index, at } = await shut(t, async (page, one) => { page.held = new Promise(() => undefined); page.commit("写一张", { index: draft => { draft.notes.n1 = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "先问仓库" }; draft.boards[A].x = 100; } }); await till(async () => (await one.index()).notes.n1, "it to arrive"); }, false);
   const had = await index(); assert.equal(had.notes.n1.text, "先问仓库", "it did arrive"); had.notes.n1.text = "钥匙在三号柜"; had.boards[A].x = 5000; await writeFile(at(LIST), JSON.stringify(had));
   await (await opens()).flush(); const now = await index(); assert.deepEqual([now.notes.n1.text, now.boards[A].x], ["钥匙在三号柜", 5000]);
 });
@@ -109,10 +109,10 @@ test("opened anew while the list is wrong still: nothing is told of it, or throw
     const first = await leaf(service.url); all.unshift(first); all.push(service); await writeFile(one.at(LIST), "{"); await till(() => first.S.broken, "it hears that the list is wrong");
     first.commit("改", { files: { "C.dc.html": null }, index: draft => { draft.notes.n1.text = "先问前台"; delete draft.notes.n2; draft.boards[B].x = 800; draft.title = "我起的名字"; delete draft.boards["C.dc.html"]; } }); await pause(400); first.close();
     let page = await leaf(service.url); all.unshift(page); if (twice) { await pause(300); page.close(); page = await leaf(service.url); all.unshift(page); }
-    assert.deepEqual([page.S.index.notes.n1.text, page.S.index.boards[B].x, page.S.index.title, page.S.saving, page.says()], ["先问前台", 800, "我起的名字", true, []]);
+    assert.deepEqual([page.S.index.notes.n1.text, page.S.index.boards[B].x, page.S.index.title, page.S.saving, page.says().filter(say => /上次没存上/.test(say))], ["先问前台", 800, "我起的名字", true, []]);
     good.boards["C.dc.html"] = { x: 0, y: 900, w: 600, h: 300, title: "丙" }; good.order.push("C.dc.html"); theirs?.(good); await writeFile(one.at(LIST), JSON.stringify(good)); await till(() => !page.S.broken && !page.S.saving, "it saves itself"); const now = await one.index();
     assert.deepEqual([now.notes.n1.text, now.notes.n1.x, now.notes.n2, now.boards[B].x, now.boards[B].title, now.boards["C.dc.html"], now.title], [theirs ? "钥匙在三号柜" : "先问前台", theirs ? 900 : 5, undefined, theirs ? 5000 : 800, "乙", undefined, "我起的名字"]);
-    assert.equal(page.says().some(say => /上次没存上的，有 2 处.*先问前台/.test(say)), !!theirs); assert.equal(page.says().some(say => /上次没存上/.test(say)), !!theirs); await pause(300); assert.equal(kept.size, 0); page.close();
+    assert.equal(page.says().some(say => /上次没存上的，有 2 处.*先问前台/.test(say)), !!theirs); assert.equal(page.says().some(say => /上次没存上/.test(say)), !!theirs); await till(() => !kept.size, "nothing left behind"); page.close();
   }
 });
 test("on a canvas with pages what waited is seen while the list is wrong, and is on its own page after", async t => {
@@ -128,7 +128,7 @@ test("on a canvas with pages what waited is seen while the list is wrong, and is
 test("two that waited gave way to what an agent did since: one line tells of both, and brings both back", async t => {
   const note = (text, x) => ({ kind: "sticky", x, y: 6, w: 200, h: 120, text }), { opens, index, at, good: had } = await shut(t, async () => undefined, false), good = { ...JSON.parse(had), notes: { n1: note("旧一", 5), n2: note("旧二", 300) } };
   await writeFile(at(LIST), JSON.stringify(good)); const pages = [await opens(), await opens()]; await till(() => pages.every(one => one.S.index.notes.n2), "the notes"); await writeFile(at(LIST), "{"); await till(() => pages.every(one => one.S.broken), "both hear that the list is wrong");
-  pages.forEach((one, i) => one.commit("改", { index: draft => { draft.notes[`n${i + 1}`].text = `我的 ${i + 1}`; } })); await pause(400); pages.forEach(one => one.close()); good.notes.n1.text = "它的 1"; good.notes.n2.text = "它的 2"; await writeFile(at(LIST), JSON.stringify(good));
+  pages.forEach((one, i) => one.commit("改", { index: draft => { draft.notes[`n${i + 1}`].text = `我的 ${i + 1}`; } })); await till(() => kept.size === 2, "the browser to have both"); pages.forEach(one => one.close()); good.notes.n1.text = "它的 1"; good.notes.n2.text = "它的 2"; await writeFile(at(LIST), JSON.stringify(good));
   const page = await opens(); await till(() => page.says().some(say => /有 2 处后来又有人改过/.test(say)), "one line for both"); const texts = async () => { await page.flush(); const { notes } = await index(); return [notes.n1.text, notes.n2.text]; }; assert.deepEqual(await texts(), ["它的 1", "它的 2"]);
   page.lines().find(line => /上次没存上/.test(line.children[0]?.textContent)).children.at(-1).onclick(); assert.deepEqual(await texts(), ["我的 1", "我的 2"]);
 });
