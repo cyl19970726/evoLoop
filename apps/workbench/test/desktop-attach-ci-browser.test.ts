@@ -125,9 +125,11 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await tray(page).getByRole("status").filter({ hasText: "图没了，重贴" }).waitFor({ timeout: 5_000 });
     assert.equal((await sent("chat.edit")).length, 1);
     assert.equal(await composer(page).inputValue(), "带着图的话");
-    assert.equal(await tray(page).getByTitle("附件「乙.png」不在了").count(), 1);
-    // Pointing is not the only way to it.
-    assert.equal(await tray(page).getByRole("button", { name: "移除 乙.png" }).getAttribute("aria-description"), "附件「乙.png」不在了");
+    // What the service said of it: read with the button, and shown where the keyboard stands on it.
+    const off = tray(page).getByRole("button", { name: "移除 乙.png" });
+    assert.equal(await off.getAttribute("aria-description"), "附件「乙.png」不在了");
+    await off.focus();
+    await page.getByRole("tooltip").filter({ hasText: "附件「乙.png」不在了" }).waitFor({ timeout: 5_000 });
     assert.equal(await send(page).isDisabled(), true);
     await composer(page).press("Enter");
     await tray(page).getByRole("button", { name: "移除 乙.png" }).click();

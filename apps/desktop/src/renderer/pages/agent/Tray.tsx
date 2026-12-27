@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { FileText, X } from "lucide-react";
 import type { Tile } from "../../data/tray";
+import { Why } from "../../shell/Why";
 import { useMediaUrl } from "./bytes";
 
 const size = (bytes: number): string => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
@@ -32,12 +33,15 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
   const ring = <span aria-hidden="true" className="step-spin size-4 flex-none rounded-full border-2 border-text-secondary border-t-running" />;
   const frame = `relative size-14 flex-none overflow-hidden rounded-md border ${tile.bad ? "border-destructive" : "border-line-strong"} bg-field`;
   if (tile.bad) return (
-    <li title={tile.bad.why ?? tile.name} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex items-center gap-2">
+    // Without a reason from the service, the name says which one it was.
+    <li title={tile.bad.why ? undefined : tile.name} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex items-center gap-2">
       <span className={frame}>
         <Picture tile={tile} faded />
-        {/* What the service said of it is read with the button, not only seen under the pointer. */}
-        <button type="button" aria-label={`移除 ${tile.name}`} aria-description={tile.bad.why ?? undefined} onClick={() => remove(id)}
-          className="absolute inset-0 m-auto flex size-6 items-center justify-center rounded-full bg-destructive text-background"><X size={13} aria-hidden="true" /></button>
+        {/* What the service said of it: under the pointer, on the keyboard, and read with the button. */}
+        <Why words={tile.bad.why}>
+          <button type="button" aria-label={`移除 ${tile.name}`} onClick={() => remove(id)}
+            className="absolute inset-0 m-auto flex size-6 items-center justify-center rounded-full bg-destructive text-background"><X size={13} aria-hidden="true" /></button>
+        </Why>
       </span>
       <span role="status" className="flex h-8 items-center rounded-md border border-line-strong px-2.5 text-label">{tile.bad.said}</span>
     </li>

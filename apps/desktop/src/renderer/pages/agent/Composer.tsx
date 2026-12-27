@@ -11,6 +11,7 @@ import { pointedIcons } from "./Said";
 import { ask, chatDraftKey, editMessage, useDraft, useLink, useListIf, useResourceIf, useSpace } from "../../data/hooks";
 import { draftText, writeDraft } from "../../data/draft";
 import { takesNone, useHanging } from "../../data/tray";
+import { NotDone } from "../../shell/NotDone";
 import { takingBack } from "../task/send";
 import { Tray } from "./Tray";
 import { ReleaseAboveBox, type Hold } from "./Release";
@@ -155,7 +156,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
   return (
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(false); }} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
       {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
-      {(trouble ?? hung.trouble) && <p role="alert" className="pb-1.5 text-label text-warning">{trouble ?? hung.trouble}</p>}
+      {(trouble ?? hung.trouble) && <NotDone className="pb-1.5 text-label">{trouble ?? hung.trouble}</NotDone>}
       {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}
       {hold && <ReleaseAboveBox hold={hold} name={name} />}
       <div className={`@container flex flex-col gap-2.5 rounded-[10px] border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>
