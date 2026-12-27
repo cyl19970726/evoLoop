@@ -66,7 +66,7 @@ export function userFirst(chase: ImprovementChase, leader: Leader): Question {
  * own (the page of the method says so), and where they did not, what they wrote is shown and nothing is made of it.
  */
 export function lastTime(last: NonNullable<ImprovementWatch["ask"][number]["last"]>): string[] {
-  const { handedIn, foundBy, seen, reopened } = last, back = reopened?.reason.match(/^\s*(?:[-*+]\s+)?换回去没有\s*[:：]\s*(\S.*)$/m)?.[1];
+  const { handedIn, foundBy, seen, reopened } = last, back = reopened?.reason.match(/^\s*(?:[-*+]\s+)?换回去没有[^\S\n]*[:：][^\S\n]*(\S.*)$/m)?.[1];
   return [`上次${handedIn ? ` ${beijing(handedIn).slice(0, 10)} 装上，` : ""}${foundBy}判了不好：${cut(seen.replace(/\s+/gu, " ").trim(), 200)}`,
     `换回去没有：${back ? cut(back.trim(), 200) : reopened ? `没单独写。${reopened.by}退回时写的是“${cut(reopened.reason.replace(/\s+/gu, " ").trim(), 200)}”` : "没有写"}`];
 }

@@ -14,6 +14,10 @@ test("whether it was put back is said in the words of whoever reopened it, and w
   // It may be said in there in other words. Nothing is made of that: it is shown.
   assert.equal(lastTime(last({ reopened: { by: "你", reason: "已经拿掉了\n再想想" } }))[1], "换回去没有：没单独写。你退回时写的是“已经拿掉了 再想想”");
   assert.equal(lastTime(last({ reopened: { by: "统筹", reason: "换回去没有：" } }))[1], "换回去没有：没单独写。统筹退回时写的是“换回去没有：”");
+  // Whichever colon, and whatever stands around it.
+  for (const said of ["换回去没有:换回去了", "　换回去没有 ： 换回去了 ", "  * 换回去没有　:　换回去了　", "改一改\r\n换回去没有：换回去了\r\n再试"]) assert.equal(lastTime(last({ reopened: { by: "统筹", reason: said } }))[1], "换回去没有：换回去了", said);
+  // Left empty is not said: the line under it is not the answer.
+  assert.equal(lastTime(last({ reopened: { by: "统筹", reason: "换回去没有：\n改一改再试" } }))[1], "换回去没有：没单独写。统筹退回时写的是“换回去没有： 改一改再试”");
   assert.equal(lastTime(last({ reopened: null }))[1], "换回去没有：没有写");
   assert.equal(lastTime(last({ handedIn: null }))[0], "上次夜班判了不好：这一周重复问了 9 次");
 });
