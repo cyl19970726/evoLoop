@@ -39,6 +39,8 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
   let running = false, queuedText: string | null = null, failedRound = false;
   // Earlier history that arrives when the test lets it: the first read says there is more, and the read of it waits.
   let earlier: Promise<void> | null = null;
+  // One more message that arrives by itself, with the next read of what is new.
+  let late = false;
   const runningTurn = { id: "turn-2", state: "running", startedAt: stamp, completedAt: null, origin: { kind: "message", id: id(8), taskId: null, taskRevisionId: null, initiatingActorId: "reader" } };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
@@ -85,7 +87,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         pending: queuedText ? [timelineMessage(queuedId, queuedText, { state: "pending", occurredAt: stamp })] : [],
         turns: failedRound ? [{ id: "turn-3", state: "failed", startedAt: stamp, completedAt: stamp, origin: { kind: "message", id: "m3", taskId: null, taskRevisionId: null, initiatingActorId: "reader" } }] : [],
         liveTurns: running ? [runningTurn] : [], activeTurnId: running ? "turn-2" : null });
-      else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: [], turns: running ? [runningTurn] : [], freshness: "live", limitations: [], activeTurnId: running ? "turn-2" : null };
+      else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: late ? [timelineMessage("late", "刚来的一条", { turnId: "late-turn" })] : [], turns: running ? [runningTurn] : [], freshness: "live", limitations: [], activeTurnId: running ? "turn-2" : null };
       else if (url.pathname.endsWith("/recovery")) { status = 404; value = { message: "无恢复记录" }; }
       else if (url.pathname === `${root}/runtime/runs` || url.pathname === `${root}/runtime/sessions` || url.pathname === `${root}/resident-queues`) value = [];
       else if (url.pathname === `${root}/runtime`) value = { available: true, error: null, allowedCwds: [], grants: [] };
@@ -336,6 +338,29 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
         await reached(before, 150, "the card folds most of the way in the frame of the move");
         await card.evaluate(node => (node as Element).remove());
+      }
+      // The end reached in the very frame in which the card folds by (not on a phone, where the page scrolls): the list grows at its end and the browser has
+      // already taken that much off the way down, so nothing more is made up for. Made up for twice, the reader stood that far off the end and no longer followed.
+      if (viewport.width >= 760) {
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        await fromTheTop();
+        await wheel(99999); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+        await wheel(-300); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await frames();
+        await page.evaluate(() => {
+          const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement;
+          for (const one of document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true })) one.currentTime = Number(one.effect!.getComputedTiming().duration) * .9;
+          node.scrollTop = node.scrollHeight;
+        });
+        await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        await atRest();
+        const end = () => list.evaluate((node: HTMLElement) => node.scrollHeight - node.scrollTop - node.clientHeight);
+        assert.ok(await end() < 4, `${viewport.width}: down to the end in the frame of the fold is at the end ${await where()}`);
+        late = true;
+        await list.locator("[data-workspace-entry='message:late']").waitFor({ state: "attached" });
+        await atRest();
+        assert.ok(await end() < 4, `${viewport.width}: and what arrives then is followed ${await where()}`);
+        late = false;
       }
       // Back to the very top while it folds: the top opens the card, as it does once the fold is done.
       await fromTheTop();
