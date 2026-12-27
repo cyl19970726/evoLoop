@@ -472,8 +472,11 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       const line = page.locator("[data-workspace-entry='message:first']"), at = async () => (await line.boundingBox())!.y;
       arrive();
       await page.locator("[data-workspace-entry='message:older-0']").waitFor({ state: "attached" });
+      // The card is held still while the line is read: read as it moves, the line can be caught a step before the page has put it back.
+      await animations.send("Animation.setPlaybackRate", { playbackRate: 0 });
       await frames();
       const before = await at();
+      await animations.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
       await wheel(-10); await frames();
       assert.ok(await page.evaluate(() => document.querySelector("[data-now-fold]")!.getAnimations({ subtree: true }).length > 0), `${viewport.width}: the history landed while the card opens`);
       await animations.send("Animation.setPlaybackRate", { playbackRate: 1 });
