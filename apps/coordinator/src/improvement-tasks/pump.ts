@@ -90,8 +90,7 @@ export class ImprovementPump {
     // One that cannot be told or asked does not hold up the others.
     const each = async (work: () => Promise<void>) => { try { await work(); } catch (error) { this.deps.onError(error); } };
     for (const item of watch.ask) await each(() => this.ask(projectId, watch, leader, item.requestId, item.taskId, agreeQuestion(item, leader, this.deps.now())));
-    const { turn } = watch;
-    if (turn && leader?.ready) await each(async () => {
+    if (leader?.ready) for (const turn of watch.turns) await each(async () => {
       const id = fixedId("improvement-turn", projectId, turn.taskId, turn.freedAt);
       if (!(await this.sent(projectId, [id])).has(id)) await this.post(projectId, watch, leader.id, turnText(projectId, turn), id);
     });

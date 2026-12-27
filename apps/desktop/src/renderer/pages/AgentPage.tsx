@@ -9,7 +9,7 @@ import { Chat, Empty } from "./agent/Chat";
 import { Header } from "./agent/Header";
 import { OpenFile } from "./agent/context";
 import { OpenLocal } from "./agent/Markdown";
-import { Scene } from "./scene/Scene";
+import { besideScene, Scene } from "./scene/Scene";
 import { useLeft } from "./session/left";
 import { useSmallBox } from "./session/smallbox";
 
@@ -44,8 +44,8 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
   const button = session && !open ? <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })}
     className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button> : null;
   return (
-    <div className="appear flex min-h-0 flex-1">
-      <div className={`flex min-h-0 min-w-0 flex-col ${!open ? "flex-1" : right.wide ? "w-[320px] flex-none" : "w-2/5 min-w-[320px] flex-none"}`}>
+    <div className="appear @container relative flex min-h-0 flex-1">
+      <div className={`flex min-h-0 min-w-0 flex-col ${besideScene(open, right.wide)}`}>
         {member.chat ? <OpenLocal.Provider value={session ? show : null}><OpenFile.Provider value={session ? openFile : null}>
           <Chat who={member} target={member.chat} head={told => <Header name={member.name} {...told} actions={button} />} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask}
             taskHere={taskHere} above={above} composer={{ ...member.runtime ? { engine: member.runtime.provider } : {}, ...session && read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} />
