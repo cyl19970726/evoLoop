@@ -161,7 +161,7 @@
 | `duration-pulse` | 2000ms | 运行中的圆点呼吸一次 |
 | `duration-spin` | 1100ms | 正在进行的一步的标记转一圈 |
 
-缓动统一用减速曲线（ease-out）；转动的标记是匀速。尊重 `prefers-reduced-motion`：上面几种时长归零，图形组件的生长、过渡、呼吸和转动全部关掉（`packages/ui/src/graphics.css`）。公共样式（`packages/ui/src/base.css`）把过渡时长设为 0 而不是极短值：长列表改完尺寸马上量，过渡哪怕只有 0.01 毫秒也会让它量到旧尺寸。使用原则见[设计原则](principles.md#动效)。
+缓动统一用减速曲线（ease-out）；转动的标记是匀速。尊重 `prefers-reduced-motion`：上面几种时长归零，图形组件的生长、过渡、呼吸和转动全部关掉（`packages/ui/src/graphics.css`）。使用原则见[设计原则](principles.md#动效)。
 
 ## 状态的视觉表达
 

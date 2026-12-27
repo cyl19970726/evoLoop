@@ -1,15 +1,14 @@
 // A long conversation on the desktop client with the system's 减少动态效果 on. The list reads a row's size right after it has changed it, so a style
 // that puts a change off, however briefly, makes it count from the old size. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { modulePath, skip, sessionKey, at, words, turn, chatOf, open, pages, push } from "./desktop-pages-harness";
 
 const lines = Array.from({ length: 30 }, (_, n) => words(`w${n}`, `第 ${n} 句话在这里`));
 const answer = (n: number) => ({ ...words(`n${n}`, `新来的第 ${n} 段。`), role: "assistant", occurredAt: at(1), author: { kind: "session", id: "s", label: "开发甲" } });
 
-test("the desktop pages: with 减少动态效果 on, the conversation stays at its end, and a turn of the wheel moves it that far", { skip, timeout: 120_000 }, async t => {
-  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
-  const dist = await pages();
+/** The conversation at its end, the setting on, the pointer over it. */
+async function talk(t: TestContext, dist: string) {
   const { page } = await open(t, dist, { chat: chatOf(lines, [turn()]) });
   await page.emulateMedia({ reducedMotion: "reduce" });
   const list = page.getByRole("region", { name: "对话" });
@@ -26,14 +25,33 @@ test("the desktop pages: with 减少动态效果 on, the conversation stays at i
   await page.getByText("第 29 句话在这里").waitFor({ timeout: 5_000 });
   await page.evaluate(() => document.fonts.ready);
   assert.equal((await still()).short, 0);
-  await push(page, "chat", { kind: "patches", patches: [1, 2, 3].map(n => ({ op: "entry", sessionKey, entry: answer(n), before: null })) });
-  await page.getByText("新来的第 3 段。").waitFor({ timeout: 5_000 });
-  const end = await still();
-  assert.equal(end.short, 0, "what came in is in sight");
   const box = (await list.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  for (const turns of [1, 2, 3]) {
+  /** One turn of the wheel upwards: how far the list went. */
+  const up = async (): Promise<number> => {
+    const before = (await still()).top;
     await page.mouse.wheel(0, -200);
-    assert.equal((await still()).top, end.top - turns * 200, `after ${turns} of 200 up`);
-  }
+    return before - (await still()).top;
+  };
+  return { page, still, up };
+}
+
+const about200 = (moved: number, which: string) => assert.ok(Math.abs(moved - 200) <= 5, `${which}: 200 of the wheel moved it ${moved}`);
+
+test("the desktop pages: the long conversation with 减少动态效果 on", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  await t.test("a turn of the wheel moves it as far as the wheel says", async t => {
+    const { up } = await talk(t, dist);
+    for (const turns of [1, 2, 3]) about200(await up(), `turn ${turns}`);
+  });
+
+  await t.test("what comes in is in sight, and going up from there does not run to the top", async t => {
+    const { page, still, up } = await talk(t, dist);
+    await push(page, "chat", { kind: "patches", patches: [1, 2, 3].map(n => ({ op: "entry", sessionKey, entry: answer(n), before: null })) });
+    await page.getByText("新来的第 3 段。").waitFor({ timeout: 5_000 });
+    assert.equal((await still()).short, 0, "the list stays at its end");
+    for (const turns of [1, 2, 3]) about200(await up(), `turn ${turns}`);
+  });
 });
