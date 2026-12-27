@@ -43,11 +43,14 @@ test("a board taken away goes, but not when somebody has written on it since", a
   { const { opens, at } = await shut(t, takes, false), page = await opens(); assert.equal(page.S.files.has(A), false); assert.equal(await page.flush(), true); await assert.rejects(rm(at(A)), /ENOENT/); }
   const { opens, at, text, index } = await shut(t, takes, false); await writeFile(at(A), its); const page = await opens(); assert.equal(page.S.files.get(A)?.text, its); assert.equal(await page.flush(), true); assert.equal(await text(A), its); assert.ok((await index()).boards[A]);
 });
-test("a note taken away goes, but not when its words are others by now", async t => {
+test("a note taken away goes, but not when its words are others by now; one the person wrote on stands where the agent has put it", async t => {
   for (const [then, stands] of [["先问仓库", undefined], ["先问仓库，周日不开", "先问仓库，周日不开"]]) {
     const note = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "先问仓库" }, { opens, index, at } = await shut(t, async page => { page.commit("写一张", { index: draft => { draft.notes.n1 = note; } }); assert.equal(await page.flush(), true); gone(page); page.commit("拿掉", { index: draft => { delete draft.notes.n1; } }); }, false);
     await writeFile(at(LIST), JSON.stringify({ ...await index(), notes: { n1: { ...note, text: then } } })); const page = await opens(); await page.flush(); assert.equal((await index()).notes.n1?.text, stands); assert.equal(page.S.index.notes.n1?.text, stands);
   }
+  // Its words changed by the person, and where it is by the agent: both.
+  const { opens, index, at } = await shut(t, async page => { page.commit("写一张", { index: draft => { draft.notes.n1 = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "先问仓库" }; } }); assert.equal(await page.flush(), true); gone(page); page.commit("改字", { index: draft => { draft.notes.n1.text = "先问前台"; } }); }, false);
+  const had = await index(); had.notes.n1.x = 900; await writeFile(at(LIST), JSON.stringify(had)); await (await opens()).flush(); const { n1 } = (await index()).notes; assert.deepEqual([n1.text, n1.x], ["先问前台", 900]);
 });
 test("a page that is still open keeps its own: another one neither takes it nor clears it away; and two that were closed are both taken up", async t => {
   const { opens, index, mends } = await shut(t, async () => undefined), writes = (page, id) => page.commit("写一张", { index: draft => { draft.notes[id] = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: `我是 ${id}` }; } });
