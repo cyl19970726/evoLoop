@@ -1,6 +1,6 @@
 /**
  * 文档 (canvas board 44): every document that is not a Task's own words, under the tabs they are read by, and a title search over all of them.
- * One opens in place of the list (Reader.tsx). What is read and how the tabs are made: `shared/docs`, `main/docs.ts`.
+ * One opens in place of the list, to be read and to be talked about (Reader.tsx). What is read and how the tabs are made: `shared/docs`, `main/docs.ts`.
  */
 import { useEffect, useState } from "react";
 import { Search, X } from "lucide-react";
@@ -49,11 +49,11 @@ function TabBody({ shelf, tab, all, onAll, onOpen }: { shelf: DocShelf; tab: Doc
   );
 }
 
-export function DocsPage({ at, onGo }: { at: DocsAt; onGo: (to: DocsAt) => void }) {
+export function DocsPage({ at, onGo, onOpenAgent }: { at: DocsAt; onGo: (to: DocsAt) => void; onOpenAgent: (id: string) => void }) {
   const read = useResource("docShelf"), shelf = read.data;
   const find = at.find ?? "", sought = find.trim(), words = useSettled(sought, 250);
   const onOpen = (id: string) => onGo({ doc: id });
-  if (at.doc) return <Reader key={at.doc} id={at.doc} back={() => onGo({ doc: undefined })} />;
+  if (at.doc) return <Reader id={at.doc} back={() => onGo({ doc: undefined })} onOpen={onOpen} onOpenAgent={onOpenAgent} />;
   if (!shelf) return <><PageHead title="文档" /><NothingYet read={read} thing="文档" /></>;
   const tabs = tabsShown(shelf), tab = at.tab && tabs.includes(at.tab) ? at.tab : tabs[0];
   return (

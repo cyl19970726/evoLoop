@@ -2,18 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Frame } from "lucide-react";
 import { ago, coverOf, dayWords, firstWords, markOf, withoutTitle, type Cover, type DocRow } from "../../../shared/docs";
-import { ask, useResourceIf, useSpace, useZone } from "../../data/hooks";
+import { ask, useSpace, useZone } from "../../data/hooks";
 import { Markdown, picturesNamed } from "../agent/Markdown";
 import { external, pictureFor } from "../task/place";
-import { useNameOf, useNear, useWords } from "./read";
-
-/** The words of a row's current revision, read only once it is near the screen. */
-function useBody(id: string, near: boolean) {
-  const current = useResourceIf("document", near ? id : null).data?.current;
-  const apart = near && current && current.body === null && current.format === "markdown" ? id : null;
-  const words = useWords(apart, apart ? current!.id : null);
-  return { current, body: current ? current.body ?? words?.words ?? null : null };
-}
+import { useBody, useNameOf, useNear } from "./read";
 
 /** The first picture the words place, cut to the size of the cover. One that cannot be shown is named. */
 function CoverPicture({ documentId, revisionId, markdown }: { documentId: string; revisionId: string; markdown: string }) {

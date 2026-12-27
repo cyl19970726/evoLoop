@@ -41,7 +41,7 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const onDocs = useCallback((to: DocsAt) => setPlace(from => ({ ...from.kind === "docs" && from, ...to, kind: "docs" })), []);
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
-    if (place.kind === "docs") return <DocsPage at={place} onGo={onDocs} />;
+    if (place.kind === "docs") return <DocsPage at={place} onGo={onDocs} onOpenAgent={openAgent} />;
     if (place.kind === "team" && place.side === "work") return <WorkPage task={place.task ?? null} onSide={onSide} onTask={onTeamTask} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPerson={onPerson} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
