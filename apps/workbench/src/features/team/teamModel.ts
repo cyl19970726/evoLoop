@@ -8,6 +8,7 @@ import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import type { UsageOverview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Tone } from "@evoloop/ui";
+import { takesWork } from "../../shared/duties";
 import { readerName } from "../../shared/readerNames";
 import type { ArrangementRow } from "../sessions";
 
@@ -238,7 +239,7 @@ export function groupPeople(input: PeopleInput): DutyGroup[] {
   };
   // Live duties first, so a duty with nobody on it still has its row (and its unheld tasks).
   for (const role of [...roles].sort((a, b) => a.createdAtUtc.localeCompare(b.createdAtUtc)))
-    if (role.state === "trial" || role.state === "active" || role.state === "retirement-pending") groupFor(role.id, role.proposal.title, role.proposal.roleClass === "system");
+    if (takesWork(role) || role.state === "retirement-pending") groupFor(role.id, role.proposal.title, role.proposal.roleClass === "system");
   // A closed Session is a retired member, not a stopped one: the duty it served keeps its row, but the closed Session is no person of the team
   // (it was read as 停住了, and as the 统筹, after the Leader was swapped and the old Session closed). Only the Sessions that are current count.
   for (const session of input.sessions.filter(session => session.runtimeState !== "closed")) {
