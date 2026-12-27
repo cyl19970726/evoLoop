@@ -30,7 +30,7 @@ export interface Shared {
   ids: { next(): string };
   service: WorkflowService;
   messageService: SessionMessageService;
-  /** null: no AI runtime here. None is configured, it is switched off, or its section was wrong when the service started. */
+  /** null: no AI runtime here: none is configured, or it is switched off. */
   runner: RuntimeRunner | null;
   /** null without an AI runtime, like the runner. */
   messagePump: SessionMessagePump | null;
@@ -44,7 +44,7 @@ export interface Shared {
   /** The identity file as it was when the service started; `currentIdentity` reads it again. */
   credentials: AuthConfig;
   currentIdentity: () => Promise<AuthConfig>;
-  /** The project's owner as configured; null where none is. */
+  /** The project's owner; null when the settings name none that can be. */
   configuredOwner: (projectId: string) => Promise<string | null>;
   /** Says something in a Session, as the project's configured notice sender. */
   postReminder: (projectId: string, sessionId: string, content: string, messageId: string, operationId: string) => ReturnType<typeof postAttentionMessage>;

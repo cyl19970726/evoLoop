@@ -12,7 +12,7 @@ import type { TerminalRouteDeps } from "../terminal/routes.js";
 import type { Shared } from "./shared.js";
 
 // The owner's terminals on Sessions they opened, and the preview tunnel (terminal/): off unless the project's own-Session settings turn them
-// on. Which Session the owner opened, and its working directory, come from own Sessions (the service further down); the preview also takes
+// on. Which Session the owner opened, and its working directory, come from own Sessions; the preview also takes
 // a team seat's current main Session, in the directory the scene says it is at work in.
 export function ownerTerminals({ pool, lease, clock, currentIdentity, configuredOwner, scene, databaseUrl, port, pagesPort, terminalOwnSession }:
   Pick<Shared, "pool" | "lease" | "clock" | "currentIdentity" | "configuredOwner" | "scene"> &
