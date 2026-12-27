@@ -133,8 +133,8 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     const list = join(dir, "canvas.json"), good = await readFile(list, "utf8"), at = join(dir, "A.dc.html"), said = "画布的清单坏了", shown = () => page.run(`document.querySelector('.board[data-file="A.dc.html"] iframe').contentDocument.body.innerText`);
     const writes = async words => { await click("h1", 2); await key("a", { code: "KeyA", modifiers: process.platform === "darwin" ? 4 : 2, windowsVirtualKeyCode: 65, commands: ["selectAll"] }); await type(words); await key("Escape", { windowsVirtualKeyCode: 27 }); }, stands = async words => (await readFile(at, "utf8")).includes(words);
     await writes("我写的标题"); await till(() => stands("我写的标题"), "it to be saved");
-    // The agent writes on that while its list is half written: no version can be kept, so nothing goes over it yet.
-    await writeFile(list, "{ 写了一半"); await writeFile(at, (await readFile(at, "utf8")).replace("</body>", "<p>智能体加的</p></body>")); await till(async () => (await shown()).includes("智能体加的"), "the agent's");
+    // The agent draws it anew while its list is half written: no version of the person's can be kept, so nothing goes over it yet.
+    await writeFile(list, "{ 写了一半"); await writeFile(at, `<!doctype html>\n<html><body style="margin:0">\n<div style="padding:40px"><h1 style="font-size:40px">另起一张</h1><p>智能体加的</p></div>\n</body></html>\n`); await till(async () => (await shown()).includes("智能体加的"), "the agent's");
     await writes("我改的标题"); await till(async () => (await text("body")).includes(said), "that it waits"); await pause(200); assert.equal(await stands("我改的标题"), false);
     const url = await page.run("location.href"); void page.send("Page.crash").catch(() => undefined); await pause(500); await page.open(url); await page.run("window.canvasReady");
     await till(async () => (await shown()).includes("我改的标题"), "the words"); assert.ok((await shown()).includes("智能体加的")); await till(async () => (await text("body")).includes(said), "that it waits still");
