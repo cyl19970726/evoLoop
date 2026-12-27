@@ -93,6 +93,13 @@ test("a 要改 before the check seat's use stays rework: the later use does not 
   assert.equal(item.phase, "rework");
   assert.match(item.nextAction, /^review 步判要改（architect）；在原 Task 安排返工/);
   assert.equal(item.timing.current.stage, "rework");
+  assert.equal(item.sentBack, true);
+  // Given out again it is written anew, and what was handed over is of an older revision: who asked for the change still sent it back.
+  const entry = (await p.workflow.listSessionLineEntries(p.owner, p.projectId, p.sessions["impl"]!)).find(each => each.taskId === taskId);
+  if (entry) await p.apply({ type: "line.remove", entryId: entry.id, expectedVersion: entry.version, reason: "Redo by hand" });
+  for (const type of ["task.reopen", "task.start"]) await p.apply({ type, taskId, expectedVersion: (await p.task(taskId)).version, reason: "Rework" });
+  const redone = await p.index(taskId);
+  assert.deepEqual([redone.phase === "rework", redone.sentBack], [false, true]);
   // Without a nomination only the check step counts, and nothing about a review is said.
   const plain = await p.createTask();
   const only = await p.firstDelivery(plain, "impl");

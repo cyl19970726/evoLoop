@@ -11,6 +11,7 @@ import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { PgGroupHarness, PgGroupOutbound, type PlatformRejection } from "../src/group-harness.ts";
 import { NumbersTooSlow, PgNumbers, type NumbersReads } from "../src/numbers.ts";
 import { numbers, type NumbersQuery } from "../../../apps/coordinator/src/numbers/service.ts";
+import { recognizeTurn } from "../../../apps/coordinator/src/group-harness/recognize.ts";
 import { seedSealingWorkerSubmission } from "./signed-worker-fixture.js";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -381,10 +382,10 @@ test("the first word in a group: what they said, what its assistant sent through
     if (how === "sent" || how === "failed") await store.markSent(outboundId, { sent: how === "sent", detail: null, at: when });
   };
   /** A Turn of the assistant, looked at afterwards. */
-  const turn = async (turnId: string, from: string, until: string, bypassSends = 0, bypassSentAt?: Array<string | null>, session = groupSession) => {
+  const turn = async (turnId: string, from: string, until: string, bypassSends = 0, bypassSentAt?: Array<string | null>, session = groupSession, group = groups[0]) => {
     const messageId = randomUUID();
     await journal("session_message_processing", { processing_id: randomUUID(), message_id: messageId, session_id: session }, [["dispatching", from], ["running", from], ["completed", until]]);
-    assert.equal(await harness.recordObservation({ turn: { groupId: groups[0], sessionId: session, turnId, messageId, startedAt: from, settledAt: until, conversationId: null }, readState: "read", itemCount: 1, platformResults: 0, bypassSends, bypassSentAt, rejections: [], observedAt: until }, 99), true);
+    assert.equal(await harness.recordObservation({ turn: { groupId: group, sessionId: session, turnId, messageId, startedAt: from, settledAt: until, conversationId: null }, readState: "read", itemCount: 1, platformResults: 0, bypassSends, bypassSentAt, rejections: [], observedAt: until }, 99), true);
   };
   assert.deepEqual([(await ask("group-first-reply")).before!.state, (await ask("group-first-reply")).after!.state], ["unread", "unread"], "nothing is kept yet");
   // Read on the 5th: what was said before that can be read back only as far as it was seen then.
@@ -412,7 +413,7 @@ test("the first word in a group: what they said, what its assistant sent through
   assert.deepEqual([found.before!.of, found.before!.hit, found.before!.replies!.half], [1, 0, 4]);
   assert.deepEqual([found.after!.of, found.after!.hit, found.after!.replies], [9, 4, { unanswered: 3, unsure: 2, half: 30, busy: { of: 2, hit: 2, unanswered: 2, unsure: 0, half: null }, idle: { of: 7, hit: 2, unanswered: 1, unsure: 2, half: 14 }, ours: { of: 0, hit: 0, unanswered: 0, unsure: 0, half: null } }]);
   assert.deepEqual(found.after!.items, [{ at: at(15, 400), sessionId: otherGroupSession, waited: null, busy: false }, { at: at(14, 601), sessionId: groupSession, waited: null, busy: true }, { at: at(14, 0), sessionId: groupSession, waited: null, busy: true }, { at: at(13, 0), sessionId: groupSession, waited: 14, busy: false }]);
-  assert.match(found.after!.words, /；另有 1 段没回，也不像在问，没算；另有 1 句来话没带时间，没算；另有 1 轮读不出来；另有 1 轮没看过$/);
+  assert.match(found.after!.words, /；另有 1 段没回，也不像在问，没算；另有 1 句来话没带时间，没算；另有 1 个群这段里一句发话都没记到，先核发送命令认不认得；另有 1 轮读不出来；另有 1 轮没看过$/);
   assert.match(found.before!.words, /闲着的，1 段慢了 0 段；另有 1 句来话是群助手接手以前说的，没算$/, "and that group had nobody to keep anything of it then");
   assert.match(found.words.at(-1)!, /^群里来话只留一段时间，2026-11-05 08:01.*以前的不全。$/);
   const talk = await new PgNumbers(pool, projectId).at(reads => reads.groupTalk({ from: at(5, 0), to: at(13, 101) }));
@@ -422,6 +423,23 @@ test("the first word in a group: what they said, what its assistant sent through
   // It was kept before it was written down when it was said.
   await pool.query("UPDATE pgmigrations SET run_on='2026-11-10T00:00:00Z' WHERE name LIKE '215%'");
   try { assert.equal((await ask("group-first-reply")).before!.state, "unread"); } finally { await pool.query("UPDATE pgmigrations SET run_on='2026-10-20T00:00:00Z' WHERE name LIKE '215%'"); }
+  // The assistant of the other group sends with a script of its own: whether that was noted is up to what the configuration takes for a send command.
+  const looked = async (turnId: string, sendCommand: string, exitCode = 0) => {
+    const items = [{ type: "commandExecution", command: "python3 tools/example.py say --id 1 --text 好了", aggregatedOutput: "", exitCode, status: "completed", startedAt: at(15, 404) }];
+    const facts = recognizeTurn(items, [], { readCommand: "example\\.py read", sendCommand });
+    await turn(turnId, at(15, 402), at(15, 410), facts.directSends, facts.directSentAt, otherGroupSession, groups[1]);
+    const { of, hit, words } = (await ask("group-first-reply")).after!;
+    return [of, hit, /另有 (\d+) 个群这段里一句发话都没记到，先核发送命令认不认得/.exec(words)?.[1]];
+  };
+  const never = (from: string, to: string) => new PgNumbers(pool, projectId).at(reads => reads.groupsNeverPastGate({ from, to }));
+  assert.deepEqual(await looked("first-8", "another\\.py say"), [9, 4, "1"], "it takes something else for one: that is no reply, and it is said that this is to be looked at first");
+  assert.deepEqual([await never(at(15, 410), at(15, 500)), await never(at(15, 300), at(15, 402)), await never(at(15, 300), at(15, 403))], [[groups[1]], [], [groups[1]]], "a Turn that ran at some time in it");
+  await harness.recordObservation({ turn: { groupId: groups[1], sessionId: otherGroupSession, turnId: "first-9", messageId: randomUUID(), startedAt: at(15, 440), settledAt: at(15, 450), conversationId: null }, readState: "unreadable", itemCount: 0, platformResults: 0, rejections: [], observedAt: at(15, 450) }, 99);
+  assert.deepEqual(await never(at(15, 411), at(15, 500)), [], "it was looked at, and could not be read");
+  assert.deepEqual(await looked("first-10", "example\\.py say", 1), [9, 4, undefined], "it knows the command, which did not send");
+  assert.deepEqual(await looked("first-11", "example\\.py say"), [9, 3, undefined]);
+  await pool.query("UPDATE group_turn_observation SET bypass_sends=NULL,bypass_sent_at=NULL WHERE group_id=$1", [groups[1]]);
+  assert.deepEqual(await never(at(15, 300), at(15, 403)), [], "from before that was counted: nobody knows");
 });
 
 test("real use that went badly, by when it was used; before there was such a record, none is no answer", async () => {

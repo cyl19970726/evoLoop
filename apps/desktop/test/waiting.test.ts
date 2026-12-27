@@ -10,7 +10,8 @@ import type { Snapshot } from "../src/shared/bridge";
 import type { GoalMap, GoalMapTask } from "../src/shared/goal-map";
 import type { ResourceTypes } from "../src/shared/resources";
 import type { TeamView } from "../src/shared/team";
-import { settledTasks, sinceStop, stateOfStop, todayCount } from "../src/shared/waiting";
+import { settledTasks, sinceStop, stateOfStop, stopWords, todayCount, type StopState } from "../src/shared/waiting";
+import { notFromHere } from "../src/renderer/pages/team/GoOn";
 import { goalMap } from "./fixture/goal-map";
 import { otherProjectId, projectId, uuid, type FakeService } from "./fixture/service";
 import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
@@ -280,4 +281,15 @@ test("a service whose clock is behind is asked again in a while for a day it has
   // After 150, 300 and 600 more, not every 150.
   assert.ok(more >= 2 && more <= 4, `asked ${more} more times`);
   assert.equal(seen.last!.waiting[spaceId], all, "and the number stays meanwhile");
+});
+
+test("that an agent stands still is one sentence, with what stopped it where that is known", () => {
+  assert.deepEqual([stopWords("连不上模型"), stopWords("停了，没有给出原因"), stopWords(null), stopWords(undefined)], ["停住了：连不上模型", "停住了：没有给出原因", "停住了", "停住了"]);
+});
+
+test("under it, where it cannot be set going from here, what it waits for: never to press what is not there, nor twice what stopped it", () => {
+  const says = (state: StopState | null, why: string | null, cause: string | null = "连不上模型") => notFromHere({ state, why, cause });
+  assert.deepEqual([says("ready", "它停住了，要你点“让它接着做”。"), says("provider", "模型额度用完了，它停着，要先等额度恢复。"), says("provider", null), says("stuck", "它停住了：上一轮结果不明，要先核对。"), says("unreleasable", "它停住了，要你点“让它接着做”。"), says("unreleasable", "连不上模型。")],
+    [null, "模型额度用完了，它停着，要先等额度恢复。", null, "上一轮结果不明，要先核对。", null, null]);
+  assert.deepEqual([says("outdated", null), says("unpermitted", "它停住了，要你点“让它接着做”。"), says(null, null, null), says(null, null)], ["服务版本旧，这里没法接着做，请先升级服务", "要统筹来点“接着做”。", "没读到原因", null]);
 });

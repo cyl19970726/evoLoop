@@ -19,7 +19,9 @@ import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/co
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
+import type { Attached } from "../shared/attach";
 import { withoutTroubles } from "../shared/troubles";
+import { inTurn, sessionOfSeat, uploadToSeat, type Upload } from "./attach";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
@@ -672,17 +674,31 @@ export class Space {
     return { api: this.deps.api, store: this.deps.store, projectId: this.deps.info.projectId, mayRead: () => this.mayRead(), closed: () => this.closed,
       onUnauthenticated: code => { if (!this.closed) this.deps.onRefused("identity", { code, message: "这个令牌不能用了。" }); } };
   }
-  /** `wait`: answer only once the service has, with how the message stands then. */
-  async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean, operationId?: string): Promise<Reply<RequestValues["chat.send"]>> {
-    if ("sessionKey" in target && !target.sessionKey.startsWith("owned:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里不能发消息。" } };
+  private readonly uploading = inTurn();
+  attach(seatId: string, file: Upload): Promise<Reply<Attached>> {
+    return this.uploading(seatId, async () => {
+      if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有传上去。" } };
+      try { return { ok: true, value: await uploadToSeat(this.deps.api, this.deps.info.projectId, seatId, file) }; }
+      catch (error) { return { ok: false, error: failureOf(error) }; }
+    });
+  }
+  async uploadsTo(seatId: string): Promise<Reply<RequestValues["chat.uploadsTo"]>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };
-    const { done, ...ids } = this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", fromBox ? chatDraftKey(target) : null, operationId);
+    try { return { ok: true, value: { sessionId: await sessionOfSeat(this.deps.api, this.deps.info.projectId, seatId) } }; }
+    catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** `wait`: answer only once the service has, with how the message stands then. */
+  async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean, operationId?: string, attachments?: Attached[]): Promise<Reply<RequestValues["chat.send"]>> {
+    if ("sessionKey" in target && !target.sessionKey.startsWith("owned:")) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里不能发消息。" } };
+    if ("sessionKey" in target && attachments?.length) return { ok: false, error: { code: "INVALID_REQUEST", message: "这里带不了图和文件。" } };
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };
+    const { done, ...ids } = this.outbox.send("seatId" in target ? seatTargetKey(target.seatId) : targetKey(target.sessionKey), content, whenBusy === "interject", fromBox ? chatDraftKey(target) : null, operationId, attachments);
     if (!wait) return { ok: true, value: ids };
     await done;
     return { ok: true, value: { ...ids, ...this.outbox.standing(ids.operationId) } };
   }
   retry(operationId: string): Reply<null> { return this.outbox.retry(operationId); }
-  edit(operationId: string, into?: ChatTarget): Reply<{ text: string }> {
+  edit(operationId: string, into?: ChatTarget): Reply<RequestValues["chat.edit"]> {
     const row = this.deps.store.outgoing("chat").find(item => item.operationId === operationId);
     return this.outbox.edit(operationId, into ? chatDraftKey(into) : row?.target ? chatDraftKey(JSON.parse(row.target) as ChatTarget) : "");
   }
