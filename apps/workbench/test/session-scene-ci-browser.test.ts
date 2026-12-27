@@ -1509,6 +1509,30 @@ test("files: at the width the panel has on a 1440 window, a picture's name, meas
   assert.ok(Math.max(...middles) - Math.min(...middles) < 4, `more than one line: ${middles.map(Math.round).join(" ")}; widths ${boxes.map(box => Math.round(box.width)).join(" ")}`);
 });
 
+test("files: what came of copying or keeping floats over the picture's corner, and nothing moves", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("登录页-390.png"),
+    "file:shots/登录页-390.png": picture("shots/登录页-390.png", "m-login", 780, 1688, 55 * 1024) });
+  await choose("shots/登录页-390.png");
+  const shown = view("shots/登录页-390.png"), stage = shown.locator("[data-picture-stage]");
+  await stage.locator("img").waitFor();
+  // The width the panel has on a 1440 window, where the tools only just fit on their line.
+  await page.setViewportSize({ width: 420 + 714, height: 900 });
+  const before = (await stage.boundingBox())!;
+  const floats = async (words: string) => {
+    const said = shown.getByRole("status").filter({ hasText: words });
+    await said.waitFor();
+    assert.deepEqual(await stage.boundingBox(), before, `the picture moved: ${words}`);
+    const at = (await said.boundingBox())!;
+    assert.ok(at.y >= before.y && at.x >= before.x && at.x + at.width <= before.x + before.width, `not over the picture: ${words}`);
+  };
+  await shown.getByRole("button", { name: "复制" }).click();
+  await floats("已复制");
+  await shown.getByRole("button", { name: "存一份" }).click();
+  await floats("存到下载了");
+  await shown.getByRole("button", { name: "在访达里看" }).click();
+  assert.equal((await calls(page, "reveal")).length, 1);
+});
+
 test("files: a picture too large to copy says so, and nothing is handed to the main process", { skip, timeout: 60_000 }, async t => {
   const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("tall.png"), "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600) });
   await choose("shots/tall.png");

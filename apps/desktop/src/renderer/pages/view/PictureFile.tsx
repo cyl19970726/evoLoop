@@ -19,7 +19,7 @@ function Frame({ path, byteSize, extra, picture }: { path: string; byteSize: num
   const zoom = useZoom(path, picture.size), image = useRef<HTMLImageElement>(null);
   return (
     <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex min-h-11 flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-1 pl-4 pr-2.5">
+      <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-2 gap-y-1 border-b border-border py-1 pl-4 pr-2.5">
         <h3 className="min-w-0 truncate text-small font-semibold" title={path}>{nameOf(path)}</h3>
         <Measures size={picture.size} bytes={byteSize} />
         {/* Where there is no room the tools take a line of their own, all together. */}

@@ -57,7 +57,7 @@ export default function Viewer({ sessionKey, pictures, start, from, onClose }: {
   const arrow = "absolute top-1/2 z-10 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-raised text-foreground hover:bg-selected";
   return createPortal(
     <div ref={dialog} role="dialog" aria-modal="true" aria-label={called} onPointerDown={event => { began.current = beside(event.target); }} onClick={press} className="appear window-still fixed inset-0 z-50 flex flex-col bg-black/90">
-      <div data-keep="" className="flex min-h-14 flex-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
+      <div data-keep="" className="relative flex min-h-14 flex-none flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2">
         <p className="min-w-0 truncate text-small">{called}</p>
         <Measures size={size} bytes={item.byteSize} />
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">

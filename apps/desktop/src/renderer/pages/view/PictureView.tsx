@@ -97,7 +97,8 @@ async function asPng(image: HTMLImageElement, size: Size): Promise<Blob | null> 
 const notCopied = "没复制成", notSaved = "没存成";
 
 type Told = { kind: "copied" } | { kind: "saved"; id: string } | { kind: "failed"; of: "copy" | "save"; words: string; crossed: boolean } | null;
-/** Copy and keep, and what came of it beside them. Give it a `key` of the picture: what was said of one is not said of the next. */
+/** Copy and keep, and what came of it. Give it a `key` of the picture: what was said of one is not said of the next. The line of tools it stands in
+ * is positioned (`relative`): what came of a press hangs from it. */
 export function KeepTools({ keep, name, size, bytes, image }: { keep: Keep; name: string; size: Size | null; bytes: Uint8Array | null; image: () => HTMLImageElement | null }) {
   const [told, setTold] = useState<Told>(null);
   const clear = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -135,7 +136,8 @@ export function KeepTools({ keep, name, size, bytes, image }: { keep: Keep; name
         <IconButton compact label="复制" icon={told?.kind === "copied" ? <Check aria-hidden="true" /> : crossed === "copy" ? <X aria-hidden="true" /> : <Copy aria-hidden="true" />} disabled={!bytes || !size} onClick={() => void copy()} />
         <IconButton compact label="存一份" icon={crossed === "save" ? <X aria-hidden="true" /> : <Download aria-hidden="true" />} disabled={!bytes} onClick={() => void save()} />
       </div>
-      <span role="status" className="flex items-center gap-2 text-small empty:hidden">
+      {/* Over the picture's corner, from the line of tools: beside the buttons it took a line of its own, and the picture moved under the pointer. */}
+      <span role="status" className="absolute right-2.5 top-full z-20 mt-2 flex max-w-[calc(100%-1.25rem)] flex-wrap items-center justify-end gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-small shadow-lg empty:hidden">
         {told?.kind === "copied" && "已复制"}
         {told?.kind === "saved" && <>存到下载了<Button variant="link" onClick={() => keep.reveal(told.id)}>在访达里看</Button></>}
         {told?.kind === "failed" && <span className="text-text-secondary">{told.words}</span>}
