@@ -12,19 +12,22 @@ export interface NumbersQuery { measure: Measure; code?: string | undefined; ins
 /** One of the counted things, by the name it can be opened with. */
 export interface NumberItem {
   at: string; taskId?: string; title?: string; deliveryId?: string; sessionId?: string; turnId?: string;
-  /** How often in this Turn. */
+  /** How often in this Turn, or how often it stood still. */
   times?: number;
   /** Why it was sent back: the first line of each reason. */
   reasons?: string[];
+  /** Why it stood still; `causes` of its side says each in words. */
   causes?: string[]; stillStalled?: boolean;
 }
 export interface NumberSide extends NumbersWindow {
   /** `counted`; `notMet`: nothing it could have happened to; `unjudged`: there was, and nobody has looked; `unread`: it cannot be known. */
   state: "counted" | "notMet" | "unjudged" | "unread";
-  /** To how many it could have happened. */
-  of: number;
+  /** To how many it could have happened; null when that is not known either. */
+  of: number | null;
   /** To how many of these it did; null when that is not known. */
   hit: number | null;
+  /** Work that stood still, by why: to how many Tasks each happened. */
+  causes?: Array<{ cause: string; words: string; hit: number }>;
   words: string;
   items: NumberItem[];
   /** Of the newest `SHOWN`, how many the asker may not open. */
@@ -43,16 +46,22 @@ export interface NumbersDeps {
   /** Whether this identity may open the Task, or the Session. Its own rules, asked again for every line. */
   mayOpenTask(principal: Principal, projectId: string, taskId: string): Promise<boolean>;
   mayOpenSession(principal: Principal, projectId: string, sessionId: string): Promise<boolean>;
+  /** Whether what this identity stopped was stopped by hand. */
+  ownerOrLeader(projectId: string, actorId: string): Promise<boolean>;
   now(): string;
 }
 
 type ConditionReview = NonNullable<ConsumerObservation["conditionReview"]>;
 const DAY = 86_400_000;
 export const MOST_DAYS = 90, FEW_DAYS = 7, SHOWN = 50;
+/** Why a Turn ended, a start failed or nothing began; anything else is said by its own code. */
+const CAUSES: Record<string, string> = { quota_exhausted: "额度用完", authentication_failed: "登录失效", unsupported_model: "模型用不了", rate_limited: "被限流", provider_rejected: "被模型服务拒绝",
+  provider_unavailable: "模型服务没有容量", connection_lost: "连接断了", context_window_exceeded: "上下文太长", budget_exceeded: "超出预算", native_failure: "引擎出错", never_started: "没跑起来", refused_at_start: "没跑起来",
+  outcome_unknown: "结果不明", not_started: "轮到了没开始", stopped: "被别的智能体叫停", unread: "原因没读到" };
 const COUNTS: Record<Measure, string> = {
-  "platform-rejections": "真跟平台打过交道的几轮里，有几轮退过这个码。按那一轮开始的时间分。",
+  "platform-rejections": "群助手真跟平台打过交道的几轮里，有几轮退过这个码。按那一轮开始的时间分。",
   "deliveries-sent-back": "交的几份里，有几份被打回。一份被几个人各判一次只算一份。按交付的时间分。",
-  "work-stalled": "派出去的几件活里，有几件还在手上时停住过。一轮没跑起来的也算派出去。按派出去的时间分。",
+  "work-stalled": "派给会话的几件活里，有几件在手上时停下来满 10 分钟。一轮没跑起来的也算派出去，人按停的不算停住。按派出去的时间分。",
   "bad-use": "真用过记了几次，有几次记了不好。按那一次真用的时间分。",
   "pull-requests": "从开到合、合到装上、改几回、红几版。",
 };
@@ -67,9 +76,9 @@ export function windowsOf({ installed, checked }: Pick<NumbersQuery, "installed"
 }
 
 /** What one side counted, before anybody asks who may see which. */
-interface Counted { of: number; hits: NumberItem[]; state?: "unjudged" | "unread"; said: string; beside: Array<[number, string]> }
+interface Counted { of: number; hits: NumberItem[]; causes?: NumberSide["causes"]; state?: "unjudged" | "unread"; said: string; beside: Array<[number, string]> }
 
-async function count(reads: NumbersReads, query: NumbersQuery, windows: { before: NumbersWindow; after: NumbersWindow }): Promise<{ since: string | null; before: Counted; after: Counted }> {
+async function count(reads: NumbersReads, query: NumbersQuery, windows: { before: NumbersWindow; after: NumbersWindow }, now: string, byHand: (actorId: string) => Promise<boolean>): Promise<{ since: string | null; before: Counted; after: Counted }> {
   const both = async (one: (window: NumbersWindow) => Promise<Counted>) => ({ before: await one(windows.before), after: await one(windows.after) });
   if (query.measure === "platform-rejections") return { since: await reads.platformSince(), ...await both(async window => {
     const { of, hits, unreadable, unseen } = await reads.platformTurns(window, query.code!);
@@ -90,11 +99,15 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
   }) };
   if (query.measure === "work-stalled") {
     const work = await reads.work({ from: windows.before.from, to: windows.after.to }, step => sendsBack(judgedOf(step), step.flowName));
+    const hands = new Set<string>();
+    for (const actorId of new Set(work.turns.flatMap(turn => turn.stopped ? [turn.stopped.by] : []))) if (await byHand(actorId)) hands.add(actorId);
     const one = (window: NumbersWindow): Counted => {
-      const { of, hits, idle } = stalledWork(work, window);
-      return { of, hits: hits.map(hit => ({ at: hit.at, taskId: hit.taskId, title: work.titles.get(hit.taskId) ?? "", ...(hit.sessionId ? { sessionId: hit.sessionId } : {}), causes: hit.causes,
-          stillStalled: hit.open })),
-        said: `派出去 ${of} 件，${hits.length} 件停住过，${hits.filter(hit => hit.open).length} 件还没解开`, beside: [[idle, "回停住时手上没有活"]] };
+      const { of, hits, stopped, idle, outside } = stalledWork(work, window, now, actorId => hands.has(actorId));
+      const causes = [...new Set(hits.flatMap(hit => hit.causes))].map(cause => ({ cause, words: CAUSES[cause] ?? cause, hit: hits.filter(hit => hit.causes.includes(cause)).length }))
+        .toSorted((a, b) => b.hit - a.hit || (a.cause < b.cause ? -1 : 1));
+      return { of, causes, hits: hits.map(hit => ({ at: hit.at, taskId: hit.taskId, title: work.titles.get(hit.taskId) ?? "", sessionId: hit.sessionId, causes: hit.causes, times: hit.times, stillStalled: hit.open })),
+        said: `派出去 ${of} 件，${hits.length} 件停住过` + (hits.length ? `，共 ${hits.reduce((sum, hit) => sum + hit.times, 0)} 回（${causes.map(({ words, hit }) => `${words} ${hit} 件`).join("、")}），${hits.filter(hit => hit.open).length} 件还没解开` : ""),
+        beside: [[stopped, "件是人按停的"], [idle, "回停住时没挂在活上"], [outside, "件派给真人或外面的，没算"]] };
     };
     return { since: await reads.stallsSince(), before: one(windows.before), after: one(windows.after) };
   }
@@ -114,9 +127,9 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
   if (measure === "pull-requests") return { ...head, state: "notInDatabase", before: null, after: null, words: ["库里没有，看账。"] };
   if ((measure === "platform-rejections") !== (query.code !== undefined))
     throw new DomainError("INVALID_INPUT", measure === "platform-rejections" ? "数平台退回要写是哪个码（code）。" : "只有数平台退回才写码（code）。");
-  const windows = windowsOf(query, deps.now());
+  const now = deps.now(), windows = windowsOf(query, now);
   let counted: Awaited<ReturnType<typeof count>>;
-  try { counted = await deps.store(projectId).at(reads => count(reads, query, windows)); }
+  try { counted = await deps.store(projectId).at(reads => count(reads, query, windows, now, actorId => deps.ownerOrLeader(projectId, actorId))); }
   catch (error) { if (error instanceof NumbersTooSlow) return { ...head, state: "tooSlow", before: null, after: null, words: ["太慢，没数完。"] }; throw error; }
 
   const tasks = new Map<string, Promise<boolean>>(), sessions = new Map<string, Promise<boolean>>();
@@ -124,7 +137,7 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
   const mayTask = (id: string) => once(tasks, id, () => deps.mayOpenTask(principal, projectId, id));
   const maySession = (id: string) => once(sessions, id, () => deps.mayOpenSession(principal, projectId, id));
   const { since } = counted, recorded = measure !== "deliveries-sent-back";
-  const side = async (window: NumbersWindow, { of, hits, said, beside, state: found }: Counted): Promise<NumberSide> => {
+  const side = async (window: NumbersWindow, { of, hits, causes, said, beside, state: found }: Counted): Promise<NumberSide> => {
     // Before it was written down, none is no answer.
     const state = recorded && (since === null || window.to <= since) ? "unread" : found ?? (of ? "counted" : "notMet");
     const items: NumberItem[] = [];
@@ -137,13 +150,13 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
     const also = beside.filter(([n]) => n).map(([n, what]) => `另有 ${n} ${what}`);
     if (shown > items.length) also.push(`有 ${shown - items.length} 件你看不了`);
     if (hits.length > shown && state === "counted") also.push(`只列最近 ${SHOWN} 件`);
-    return { ...window, state, of, hit: state === "counted" ? hits.length : null, items, hidden: shown - items.length, more: state === "counted" ? hits.length - shown : 0,
+    return { ...window, state, of: state === "unread" ? null : of, ...(causes && state === "counted" ? { causes } : {}), hit: state === "counted" ? hits.length : null, items, hidden: shown - items.length, more: state === "counted" ? hits.length - shown : 0,
       words: [state === "counted" ? said : NOT_COUNTED[state], ...also].join("；") };
   };
   const before = await side(windows.before, counted.before), after = await side(windows.after, counted.after);
-  const span = ({ from, to }: NumbersWindow) => `${beijing(from)}到 ${beijing(to)}`;
+  const span = ({ from, to }: NumbersWindow) => `${beijing(from).replace("（北京时间）", "")} 到 ${beijing(to)}`;
   return { ...head, state: "answered", before, after, words: [
-    `改前（${span(before)}）：${before.words}。`, `改后（${span(after)}）：${after.words}。`,
+    `改前，${span(before)}：${before.words}。`, `改后，${span(after)}：${after.words}。`,
     ...(Date.parse(after.to) - Date.parse(after.from) < FEW_DAYS * DAY ? ["才几天：后一段不满 7 天。"] : []),
     ...(recorded && since !== null && since > before.from ? [`${beijing(since)}才开始记，以前有没有不知道。`] : []),
   ] };

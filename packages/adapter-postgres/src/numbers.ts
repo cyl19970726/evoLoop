@@ -25,14 +25,19 @@ export interface DeliveryJudged {
   observations: Array<{ result: "used" | "failed" | "notUsed"; reviewVerdict: "pass" | "changes" | "reject" | "owner" | null; conditionReview: unknown; reason: string }>;
 }
 export interface UseRecorded { taskId: string; title: string; deliveryId: string; at: string; result: "good" | "bad" }
-/** What happened to a Task, as far as it says in whose hands it was. */
+/** What happened to a Task, as far as it says in whose hands it was. `to`: a Session (`session`), or a person or somebody outside. */
 export type WorkStep = { taskId: string; at: string } & (
-  | { kind: "dispatched"; sessionId: string | null } | { kind: "released" } | { kind: "delivered" } | { kind: "sentBack" } | { kind: "closed" });
-/** One Session that stood still, from when until when; null: it still does. */
-export interface SessionStall { sessionId: string; cause: string; from: string; to: string | null }
-/** Three starts in a row failed on this Task for one cause. */
-export interface StartFailure { sessionId: string; taskId: string; cause: string; at: string }
-export interface WorkRecorded { steps: WorkStep[]; stalls: SessionStall[]; startFailures: StartFailure[]; titles: Map<string, string> }
+  | { kind: "lined" | "dispatched" | "unlined" | "released"; to: string; session: boolean } | { kind: "delivered" } | { kind: "sentBack" } | { kind: "closed" });
+/** One Session that was written down as standing still, from when until when; null: it still is. `sourceId`: the Run or message it stands at. */
+export interface SessionStall { sessionId: string; cause: string; from: string; until: string | null; sourceId: string;
+  /** The Task whose turn it was in the Session's line. */
+  nextTaskId: string | null }
+/** A Run, or the Turn of a message; `taskId`: the Task it is for. `until`: when it ended, or its end was lost; null: it runs. */
+export interface SessionTurn { id: string; sessionId: string; taskId: string | null; from: string; until: string | null; state: string; category: string | null;
+  stopped: { by: string; at: string } | null }
+/** A start of this Task that failed; `until`: when the next one did not. */
+export interface StartFailure { sessionId: string; taskId: string; cause: string; from: string; until: string | null }
+export interface WorkRecorded { steps: WorkStep[]; stalls: SessionStall[]; turns: SessionTurn[]; startFailures: StartFailure[]; titles: Map<string, string> }
 /** The observations of a Task's Deliveries, for the caller to say which of them send back. */
 export interface JudgedStep { taskId: string; at: string; flowName: string | null; result: "used" | "failed" | "notUsed"; reviewVerdict: "pass" | "changes" | "reject" | "owner" | null; conditionReview: unknown }
 
@@ -40,6 +45,9 @@ const iso = (value: Date | string): string => new Date(value).toISOString();
 /** A Task's agreements stand on the last revision that wrote them: starting, a Run and a Delivery each write one without. */
 const flowNameOf = (task: string) => `(SELECT a.flow_name FROM task_proposal a JOIN task_revision ar ON ar.project_id=a.project_id AND ar.task_id=a.task_id AND ar.revision_id=a.task_revision_id
   WHERE a.project_id=$1 AND a.task_id=${task} ORDER BY ar.version DESC LIMIT 1)`;
+
+/** Written down as standing still after $2, and not one the owner opened for themself. */
+const stalledSince = (i: string) => `${i}.project_id=$1 AND (${i}.resolved_at IS NULL OR ${i}.resolved_at>$2) AND NOT EXISTS (SELECT 1 FROM own_session o WHERE o.project_id=${i}.project_id AND o.session_id=${i}.session_id)`;
 
 export class PgNumbers {
   constructor(private readonly pool: Pool, private readonly projectId: string, private readonly queryMs = NUMBERS_QUERY_MS) {}
@@ -60,10 +68,10 @@ export class PgNumbers {
     } finally { client.release(broken); }
   }
 
-  /** How many groups that are not retired this identity is the assistant of. */
-  async groupsServedBy(actorId: string): Promise<number> {
-    return (await this.pool.query(`SELECT count(DISTINCT g.group_id)::int AS n FROM message_group g JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id
-      WHERE g.project_id=$1 AND g.state<>'retired' AND s.actor_id=$2`, [this.projectId, actorId])).rows[0].n;
+  /** The open Sessions of the groups that are not retired; each has one of its own. */
+  async groupSessions(): Promise<string[]> {
+    return (await this.pool.query(`SELECT g.session_id FROM message_group g JOIN runtime_session s ON s.project_id=g.project_id AND s.session_id=g.session_id
+      WHERE g.project_id=$1 AND g.state<>'retired' AND s.state<>'closed'`, [this.projectId])).rows.map(x => x.session_id);
   }
 }
 
@@ -72,7 +80,8 @@ export class NumbersReads {
   private async rows(sql: string, ...values: unknown[]) { return (await this.client.query(sql, [this.projectId, ...values])).rows; }
   /** Since when this database has the table something is written into. Before that, nothing written says nothing. */
   private async tableSince(migration: string): Promise<string | null> {
-    const found = (await this.client.query("SELECT run_on FROM pgmigrations WHERE name=$1", [migration])).rows[0];
+    // Written without a time zone, in that of the database.
+    const found = (await this.client.query("SELECT run_on AT TIME ZONE current_setting('TimeZone') AS run_on FROM pgmigrations WHERE name=$1", [migration])).rows[0];
     return found ? iso(found.run_on) : null;
   }
 
@@ -81,8 +90,8 @@ export class NumbersReads {
     const found = (await this.rows("SELECT min(turn_started_at) AS since FROM group_turn_observation WHERE project_id=$1"))[0].since;
     return found ? iso(found) : null;
   }
-  /** Since when a Session that stands still is written down. */
-  stallsSince() { return this.tableSince("154_session_stall_attention"); }
+  /** Since when a Session that stands still is written down whatever it stands at; the last was work whose turn has come. */
+  stallsSince() { return this.tableSince("158_session_idle_queue_attention"); }
   /** Since when a Delivery is handed over and its real use is asked for. */
   usesSince() { return this.tableSince("200_live_use"); }
 
@@ -122,31 +131,57 @@ export class NumbersReads {
   }
 
   /**
-   * What `stalledWork` needs of the windows: every step of each Task sent out in one of them, and of each one a Session had that stood still since `from`.
-   * `sentBack` says which observations send back. The owner's own Sessions are left out: nobody is told of them.
+   * What `stalledWork` needs of the windows: every step of each Task sent out in one of them, and of each one a Session stood still at since `from`; the Turns
+   * those Sessions had meanwhile, and the ones somebody stopped. `sentBack` says which observations send back. The owner's own Sessions are left out: nobody is
+   * told of them.
    */
   async work({ from, to }: NumbersWindow, sentBack: (step: JudgedStep) => boolean): Promise<WorkRecorded> {
-    const stalls = await this.rows(`SELECT i.session_id,i.cause,i.started_at,i.resolved_at FROM session_stall_incident i
-      WHERE i.project_id=$1 AND (i.resolved_at IS NULL OR i.resolved_at>$2) AND NOT EXISTS (SELECT 1 FROM own_session o WHERE o.project_id=i.project_id AND o.session_id=i.session_id)
-      ORDER BY i.started_at,i.attention_id`, from);
-    const failures = await this.rows(`SELECT session_id,task_id,cause,created_at FROM session_attention WHERE project_id=$1 AND task_id IS NOT NULL AND created_at>=$2 ORDER BY created_at,attention_id`, from);
+    const stalls = await this.rows(`SELECT i.session_id,i.cause,i.started_at,i.resolved_at,i.source_id,CASE WHEN i.cause='idle_queue' THEN e.task_id END AS next_task_id
+      FROM session_stall_incident i LEFT JOIN session_line_entry e ON e.project_id=i.project_id AND e.entry_id=i.cause_queue_entry_id
+      WHERE ${stalledSince("i")} ORDER BY i.started_at,i.attention_id`, from);
+    const turns = await this.rows(`WITH stalled AS MATERIALIZED (SELECT i.session_id,i.source_id,i.started_at,COALESCE(i.resolved_at,'infinity') AS until FROM session_stall_incident i WHERE ${stalledSince("i")}),
+      ran AS (
+        SELECT r.run_id AS id,r.session_id,r.task_id,r.created_at AS started,CASE WHEN r.state NOT IN ('requested','dispatching','running') THEN r.updated_at END AS ended,r.state,r.failure_category,
+          COALESCE(r.stop_requested_by,e.actor_id) AS stopped_by,COALESCE(r.stop_requested_at,e.created_at) AS stopped_at
+        FROM runtime_run r LEFT JOIN LATERAL (SELECT v.actor_id,v.created_at FROM runtime_record_event v WHERE v.project_id=r.project_id AND v.run_id=r.run_id AND v.kind='run.interruptRequested'
+          ORDER BY v.sequence LIMIT 1) e ON r.interrupt_requested
+        WHERE r.project_id=$1 AND (r.updated_at>=$2 OR r.state IN ('requested','dispatching','running'))
+        UNION ALL
+        SELECT p.message_id,p.session_id,m.context_task_id,p.started_at,CASE WHEN p.state NOT IN ('dispatching','running') THEN p.updated_at END,p.state,p.failure_category,p.interrupt_actor_id,p.interrupt_requested_at
+        FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
+        WHERE p.project_id=$1 AND (p.updated_at>=$2 OR p.state IN ('dispatching','running')))
+      SELECT * FROM ran WHERE stopped_at>=$2 AND task_id IS NOT NULL
+      UNION SELECT ran.* FROM ran JOIN stalled s ON s.session_id=ran.session_id AND (s.source_id=ran.id OR ran.started<s.until AND (ran.ended IS NULL OR ran.ended>s.started_at))`, from);
+    const failures = await this.rows(`SELECT e.session_id,e.task_id,e.cause,e.occurred_at,(SELECT min(r.created_at) FROM runtime_run r WHERE r.project_id=e.project_id AND r.task_id=e.task_id
+          AND r.created_at>e.occurred_at AND NOT EXISTS (SELECT 1 FROM session_start_event f WHERE f.project_id=r.project_id AND f.run_id=r.run_id AND f.cause<>'OK')) AS started
+      FROM session_start_event e WHERE e.project_id=$1 AND e.cause<>'OK' AND e.occurred_at>=$2 ORDER BY e.seq`, from);
     const tasks: string[] = (await this.rows(`SELECT task_id FROM task_session_assignment_revision WHERE project_id=$1 AND state='assigned' AND updated_at>=$2 AND updated_at<$3
-      UNION SELECT task_id FROM runtime_run WHERE project_id=$1 AND task_id IS NOT NULL AND created_at>=$2 AND created_at<$3
-      UNION SELECT task_id FROM task_session_assignment_revision WHERE project_id=$1 AND target_kind='owned' AND target_id=ANY($4::uuid[])
-      UNION SELECT task_id FROM runtime_run WHERE project_id=$1 AND task_id IS NOT NULL AND session_id=ANY($4::uuid[])`, from, to, [...new Set(stalls.map(x => x.session_id))])).map(x => x.task_id);
-    const steps = await this.rows(`SELECT task_id,updated_at AS at,CASE state WHEN 'released' THEN 'released' ELSE 'dispatched' END AS kind,CASE WHEN target_kind='owned' THEN target_id END AS session_id
-        FROM task_session_assignment_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('assigned','released')
-      UNION ALL SELECT task_id,created_at,'dispatched',session_id FROM runtime_run WHERE project_id=$1 AND task_id=ANY($2::uuid[])
-      UNION ALL SELECT task_id,created_at,'delivered',NULL FROM delivery WHERE project_id=$1 AND task_id=ANY($2::uuid[])
-      UNION ALL SELECT task_id,created_at,'sentBack',NULL FROM task_live_use WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND result='bad'
-      UNION ALL SELECT task_id,created_at,'closed',NULL FROM task_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('done','cancelled')`, tasks);
+      UNION SELECT task_id FROM session_line_entry WHERE project_id=$1 AND appended_at>=$2 AND appended_at<$3
+      UNION SELECT task_id FROM task_handoff_revision WHERE project_id=$1 AND state='assigned' AND at>=$2 AND at<$3
+      UNION SELECT task_id FROM runtime_run WHERE project_id=$1 AND created_at>=$2 AND created_at<$3
+      UNION SELECT unnest($4::uuid[])`, from, to, [...new Set([...stalls.map(x => x.next_task_id), ...turns.map(x => x.task_id)].filter(Boolean))])).map(x => x.task_id);
+    const steps = await this.rows(`SELECT task_id,updated_at AS at,CASE state WHEN 'released' THEN 'released' ELSE 'dispatched' END AS kind,CASE target_kind WHEN 'owned' THEN '' ELSE 'outside:' END||target_id AS holder,
+          target_kind='owned' AS session FROM task_session_assignment_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('assigned','released')
+      UNION ALL SELECT task_id,appended_at,'lined',session_id::text,true FROM session_line_entry WHERE project_id=$1 AND task_id=ANY($2::uuid[])
+      -- One the Session gave back is out of its hands; one the Leader took out of the line may still be assigned.
+      UNION ALL SELECT task_id,updated_at,CASE WHEN withdrawn_reason LIKE 'returned: %' THEN 'released' ELSE 'unlined' END,session_id::text,true
+        FROM session_line_entry WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state='withdrawn'
+      UNION ALL SELECT task_id,at,CASE state WHEN 'assigned' THEN 'dispatched' ELSE 'released' END,'person:'||recipient_actor_id,false
+        FROM task_handoff_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('assigned','returned','released')
+      UNION ALL SELECT task_id,created_at,'dispatched',session_id::text,true FROM runtime_run WHERE project_id=$1 AND task_id=ANY($2::uuid[])
+      UNION ALL SELECT task_id,created_at,'delivered',NULL,NULL FROM delivery WHERE project_id=$1 AND task_id=ANY($2::uuid[])
+      UNION ALL SELECT task_id,created_at,'sentBack',NULL,NULL FROM task_live_use WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND result='bad'
+      UNION ALL SELECT task_id,created_at,'closed',NULL,NULL FROM task_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('done','cancelled')`, tasks);
     const judged = await this.rows(`SELECT c.task_id,c.created_at,c.result,c.review_verdict,c.condition_review,${flowNameOf("c.task_id")} AS flow_name
       FROM consumer_observation c WHERE c.project_id=$1 AND c.task_id=ANY($2::uuid[]) AND c.result<>'used'`, tasks);
     const titles = await this.rows("SELECT task_id,title FROM task WHERE project_id=$1 AND task_id=ANY($2::uuid[])", tasks);
-    return { stalls: stalls.map(x => ({ sessionId: x.session_id, cause: x.cause, from: iso(x.started_at), to: x.resolved_at ? iso(x.resolved_at) : null })),
-      startFailures: failures.map(x => ({ sessionId: x.session_id, taskId: x.task_id, cause: x.cause, at: iso(x.created_at) })),
+    const ended = (at: Date | null) => at ? iso(at) : null;
+    return { stalls: stalls.map(x => ({ sessionId: x.session_id, cause: x.cause, from: iso(x.started_at), until: ended(x.resolved_at), sourceId: x.source_id, nextTaskId: x.next_task_id })),
+      turns: turns.map(x => ({ id: x.id, sessionId: x.session_id, taskId: x.task_id, from: iso(x.started), until: ended(x.ended), state: x.state, category: x.failure_category,
+        stopped: x.stopped_by && x.stopped_at ? { by: x.stopped_by, at: iso(x.stopped_at) } : null })),
+      startFailures: failures.map(x => ({ sessionId: x.session_id, taskId: x.task_id, cause: x.cause, from: iso(x.occurred_at), until: ended(x.started) })),
       titles: new Map(titles.map(x => [x.task_id, x.title])),
-      steps: [...steps.map(x => ({ taskId: x.task_id, at: iso(x.at), kind: x.kind, ...(x.kind === "dispatched" ? { sessionId: x.session_id ?? null } : {}) }) as WorkStep),
+      steps: [...steps.map(x => ({ taskId: x.task_id, at: iso(x.at), kind: x.kind, ...(x.holder === null ? {} : { to: x.holder, session: x.session }) }) as WorkStep),
         ...judged.map(x => ({ taskId: x.task_id, at: iso(x.created_at), flowName: x.flow_name ?? null, result: x.result, reviewVerdict: x.review_verdict ?? null, conditionReview: x.condition_review ?? undefined }))
           .filter(sentBack).map(({ taskId, at }) => ({ taskId, at, kind: "sentBack" }) as WorkStep)] };
   }

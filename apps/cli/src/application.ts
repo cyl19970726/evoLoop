@@ -863,7 +863,8 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
     check(args, 2, ["project", "installed", "checked", "code"]);
     const measure = args.words[1], installed = option(args, "installed"), checked = option(args, "checked");
     if (!measure || !installed || !checked) throw new UsageError(`Use: ${numbersHelp[0]}`);
-    return client.get(numbersPath(projectId, measure, { installed, checked, code: option(args, "code") }));
+    // It may run several queries of five seconds, and says so itself when one takes longer.
+    return client.get(numbersPath(projectId, measure, { installed, checked, code: option(args, "code") }), env.EVOLOOP_TIMEOUT_MS === undefined ? 60_000 : timeoutMs);
   }
   if (action === "staffing") {
     if (args.words[1] !== "check") throw new UsageError("Use: staffing check --project UUID");

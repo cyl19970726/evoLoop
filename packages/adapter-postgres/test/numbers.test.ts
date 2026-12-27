@@ -47,6 +47,8 @@ async function row(table: string, values: Record<string, unknown>) {
     await client.query("COMMIT");
   } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
 }
+const bare = (id: string) => ({ project_id: projectId, session_id: id, role_id: randomUUID(), cwd: "/tmp/numbers", authorization_scope: "project", sandbox: "danger-full-access", approval_policy: "never", state: "ready", version: 1,
+  native_thread_id: `thread-${id}`, native_session_id: `native-${id}`, operation_id: randomUUID(), actor_id: "assistant", created_at: day(1), updated_at: day(1) });
 const version = async (taskId: string) => (await uow.read(projectId, reader => reader.getTask(taskId)))!.version;
 async function create(taskId: string, title: string) {
   await apply({ type: "task.create", taskId, owner: roleId, consumer: checker.actorId, title, content: "做它。", acceptance: "1. 看得到。" });
@@ -74,12 +76,29 @@ async function deliver(taskId: string, at: string): Promise<string> {
 const observe = (taskId: string, deliveryId: string, result: "used" | "failed", reason: string, at: string) => { clock = at;
   return apply({ type: "observation.record", taskId, deliveryId, observer: checker.actorId, observerKind: "agent", result, evidence: "opened it", reason,
     ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed", seen: "打开后看到了要的那一格" }] } : {}) }, checker); };
-const stall = async (session: string, cause: string, from: string, to: string | null) => {
+/** A Session that stood still, as the service writes it down: `source` is the Run or message it stood at. */
+const stall = async (session: string, cause: string, from: string, to: string | null, source: string = randomUUID(), entry: string | null = null) => {
   const attentionId = randomUUID();
   await row("session_attention", { project_id: projectId, attention_id: attentionId, session_id: session, cause, event_id: randomUUID(), created_at: from });
-  await row("session_stall_incident", { project_id: projectId, session_id: session, attention_id: attentionId, cause, source_id: randomUUID(), started_at: from, resolved_at: to });
+  await row("session_stall_incident", { project_id: projectId, session_id: session, attention_id: attentionId, cause, source_id: source, started_at: from, resolved_at: to, cause_queue_entry_id: entry });
 };
-const ask = (measure: NumbersQuery["measure"], more: Partial<NumbersQuery> = {}) => numbers({ store: project => new PgNumbers(pool, project), mayOpenTask: async () => true, mayOpenSession: async () => true,
+/** A Run that failed. */
+async function fails(taskId: string, session: string, from: string, until: string, more: Record<string, unknown> = {}): Promise<string> {
+  const runId = randomUUID();
+  await row("runtime_run", { project_id: projectId, run_id: runId, task_id: taskId, task_revision_id: randomUUID(), basis_set_id: randomUUID(), session_id: session, operation_id: randomUUID(), input: "x", input_hash: "a".repeat(64),
+    state: "failed", version: 2, interrupt_requested: false, actor_id: "worker", execution_profile_snapshot: "{}", created_at: from, updated_at: until, ...more });
+  return runId;
+}
+/** The Turn of a message, for a Task or for none. */
+async function turn(taskId: string | null, session: string, from: string, until: string, more: Record<string, unknown> = {}): Promise<string> {
+  const messageId = randomUUID();
+  await row("session_message", { project_id: projectId, message_id: messageId, operation_id: randomUUID(), target_kind: "owned", session_id: session, sender_actor_id: "lead", content: "x", context_task_id: taskId, context_task_revision_id: taskId && randomUUID(),
+    state: "failed", version: 2, created_at: from, updated_at: until });
+  await row("session_message_processing", { project_id: projectId, processing_id: randomUUID(), message_id: messageId, session_id: session, operation_id: randomUUID(), receiver_actor_id: "worker", state: "failed", read_only_policy_fingerprint: "a".repeat(64),
+    version: 2, started_at: from, updated_at: until, ...more });
+  return messageId;
+}
+const ask = (measure: NumbersQuery["measure"], more: Partial<NumbersQuery> = {}) => numbers({ store: project => new PgNumbers(pool, project), mayOpenTask: async () => true, mayOpenSession: async () => true, ownerOrLeader: async (_project, actorId) => actorId === "owner" || actorId === "lead",
   now: () => today }, lead, projectId, { ...asked, measure, ...more });
 
 before(async () => {
@@ -104,8 +123,7 @@ before(async () => {
     await runtime.bindSession(projectId, id, { owner: "evoloop-codex-app-server", projectId, sessionId: id, roleId, cwd: saved.cwd, authorizationScope: "project", nativeThreadId: `thread-${id}`, nativeSessionId: `native-${id}`,
       resumeProfile: { actorId: saved.actorId, model: saved.model, sandbox: saved.sandbox, approvalPolicy: saved.approvalPolicy, executionProfileRevisionId: saved.executionProfile!.revision.revisionId } });
   }
-  for (const id of [own, groupSession, otherGroupSession]) await row("runtime_session", { project_id: projectId, session_id: id, role_id: randomUUID(), cwd: "/tmp/numbers", authorization_scope: "project", sandbox: "danger-full-access",
-    approval_policy: "never", state: "ready", version: 1, native_thread_id: `thread-${id}`, native_session_id: `native-${id}`, operation_id: randomUUID(), actor_id: "assistant", created_at: day(1), updated_at: day(1) });
+  for (const id of [own, groupSession, otherGroupSession]) await row("runtime_session", bare(id));
   await row("own_session", { project_id: projectId, own_session_id: randomUUID(), seat_id: randomUUID(), session_id: own, role_id: randomUUID(), title: "自己的", mode: "talk", cwd: "/tmp/numbers", model: "m", model_name: "m",
     runtime_provider: "codex", state: "open", owner_actor_id: "owner", first_message_id: randomUUID(), created_at: day(1), last_at: day(1) });
   for (const [i, groupId] of groups.entries()) await apply({ type: "message.group.register", groupId, provider: "wechat", connectionId: "wx", conversationId: `group-${i}@chatroom`, label: `群 ${i}`, audience: "agency",
@@ -117,7 +135,7 @@ after(async () => {
   try { await client.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await client.end(); }
 });
 
-test("Deliveries sent back, by when they were delivered; work stood still, by when it was sent out", async () => {
+test("Deliveries sent back, by when they were delivered", async () => {
   const [redone, waiting, elsewhere, early] = Array.from({ length: 4 }, () => randomUUID()) as [string, string, string, string];
   clock = day(1);
   for (const [taskId, title] of [[redone, "重做过的"], [waiting, "没跑起来的"], [elsewhere, "别处的"], [early, "早先的"]] as const) await create(taskId, title);
@@ -139,24 +157,6 @@ test("Deliveries sent back, by when they were delivered; work stood still, by wh
   await observe(redone, again, "used", "看到了", day(15));
   assert.deepEqual([(await ask("deliveries-sent-back")).after!.state, (await ask("deliveries-sent-back")).after!.hit], ["counted", 0]);
 
-  // Sent out after, and never got a Turn: its Session stood still, and still does.
-  await assign(early, second, day(4));
-  await assign(waiting, sessionId, day(16));
-  await assign(elsewhere, second, day(17));
-  await stall(sessionId, "recovery_blocked", day(17), null);
-  await stall(second, "queue_overdue", day(5), day(6));
-  await stall(own, "recovery_blocked", day(18), null);
-  await stall(groupSession, "message_unknown", day(18), day(19));
-  const still = await ask("work-stalled");
-  assert.deepEqual([still.before!.of, still.before!.hit, still.before!.items.map(item => [item.taskId, item.causes, item.stillStalled])], [2, 1, [[early, ["queue_overdue"], false]]]);
-  assert.deepEqual([still.after!.of, still.after!.hit, still.after!.items], [2, 1, [{ at: day(16), taskId: waiting, title: "没跑起来的", sessionId, causes: ["recovery_blocked"], stillStalled: true }]]);
-  assert.equal(still.after!.words, "派出去 2 件，1 件停住过，1 件还没解开；另有 1 回停住时手上没有活", "the owner's own Session is not spoken of");
-
-  // Sent on to somebody else before it was started: out twice, one Task. The failed starts are its own.
-  await assign(elsewhere, sessionId, day(18));
-  await row("session_attention", { project_id: projectId, session_id: sessionId, cause: "RUN_SESSION_BUSY", event_id: randomUUID(), task_id: elsewhere, task_revision_id: randomUUID(), created_at: day(18, 5) });
-  const more = await ask("work-stalled");
-  assert.deepEqual([more.after!.of, more.after!.hit, more.after!.items.map(item => [item.taskId, item.at, item.causes!.toSorted()])], [2, 2, [[elsewhere, day(18), ["RUN_SESSION_BUSY", "recovery_blocked"]], [waiting, day(16), ["recovery_blocked"]]]]);
 });
 
 test("a Task without an assignment is sent out by its Run", async () => {
@@ -165,6 +165,59 @@ test("a Task without an assignment is sent out by its Run", async () => {
   await create(taskId, "直接开的");
   await deliver(taskId, day(7));
   assert.equal((await ask("work-stalled")).before!.of, before + 1);
+});
+
+test("work that stood still: by when it was sent out, at the Task the Turn was for, and not where somebody stopped it", async () => {
+  const names = ["quota", "waits", "behind", "stopped", "unstarted", "outside", "person", "message"] as const;
+  const ids = Object.fromEntries(names.map(name => [name, randomUUID()])) as Record<typeof names[number], string>;
+  const was = (await ask("work-stalled")).after!;
+  clock = day(12);
+  for (const name of names) await create(ids[name], name);
+  await assign(ids.quota, sessionId, day(13));
+  // Waits in the line of a Session: sent out, though it is assigned to nobody yet.
+  const line = async (taskId: string, at: string) => { clock = at;
+    return (await apply({ type: "line.append", sessionId: second, taskId, expectedTaskVersion: await version(taskId), reason: "排队" }) as unknown as { entityId: string }).entityId; };
+  const first = await line(ids.waits, day(13, 1)); await line(ids.behind, day(13, 2));
+  await assign(ids.stopped, sessionId, day(13, 3));
+  await assign(ids.unstarted, sessionId, day(13, 4));
+  await assign(ids.message, sessionId, day(13, 5));
+  await row("task_session_assignment_revision", { project_id: projectId, task_id: ids.outside, version: 1, target_kind: "external", target_id: randomUUID(), state: "assigned", task_revision_id: randomUUID(), actor_id: "lead", reason: "x", updated_at: day(13) });
+  await row("task_handoff_revision", { project_id: projectId, task_id: ids.person, task_revision_id: randomUUID(), version: 1, team_version: 1, recipient_actor_id: "somebody", assigned_by: "lead", actor_id: "lead", state: "assigned", note: "x", at: day(13) });
+  const sent = (await ask("work-stalled")).after!;
+  assert.deepEqual([sent.of! - was.of!, sent.state, sent.hit], [6, "counted", 0]);
+  assert.match(sent.words, /另有 2 件派给真人或外面的，没算$/);
+
+  await stall(sessionId, "recovery_blocked", day(14, 1), day(14, 3), await fails(ids.quota, sessionId, day(14), day(14, 1), { failure_category: "quota_exhausted" }));
+  await stall(second, "idle_queue", day(14, 1), null, second, first);
+  // A Run the owner interrupted; that is an event of the Run. And one that was asked to stop.
+  const pressed = await fails(ids.stopped, sessionId, day(15), day(15, 1), { state: "interrupted", native_turn_id: "turn-x", interrupt_requested: true });
+  await row("runtime_record_event", { project_id: projectId, event_id: randomUUID(), run_id: pressed, session_id: sessionId, kind: "run.interruptRequested", detail: "x", actor_id: "owner", created_at: day(15) });
+  await stall(sessionId, "recovery_blocked", day(15, 1), day(15, 5), pressed);
+  await fails(ids.stopped, sessionId, day(15, 6), day(15, 7), { stop_requested_at: day(15, 6), stop_reason: "x", stop_requested_by: "lead" });
+  // A start that failed twice before one did not.
+  for (const hour of [1, 2]) await row("session_start_event", { project_id: projectId, session_id: sessionId, cause: "BUSINESS_IDENTITY_UNBOUND", source: "refusal", task_id: ids.unstarted, task_revision_id: randomUUID(), occurred_at: day(16, hour) });
+  const again = await fails(ids.unstarted, sessionId, day(16, 3), day(16, 4));
+  await row("session_start_event", { project_id: projectId, session_id: sessionId, cause: "THREAD_UNAVAILABLE", source: "run", run_id: again, task_id: ids.unstarted, task_revision_id: randomUUID(), occurred_at: day(16, 4) });
+  await fails(ids.unstarted, sessionId, day(16, 5), day(16, 6), { state: "completed", native_turn_id: "turn-y" });
+  // A message about a Task whose end nobody knows; one of nothing in hand; one the owner stopped; and one that only waited behind work.
+  await stall(sessionId, "message_unknown", day(17, 1), day(17, 2), await turn(ids.message, sessionId, day(17), day(17, 1), { state: "unknown" }));
+  await stall(sessionId, "recovery_blocked", day(17, 4), day(17, 5), await turn(null, sessionId, day(17, 3), day(17, 4), { failure: "x" }));
+  await stall(sessionId, "recovery_blocked", day(17, 7), day(17, 8), await turn(null, sessionId, day(17, 6), day(17, 7), { interrupt_operation_id: randomUUID(), interrupt_actor_id: "owner", interrupt_reason: "x", interrupt_requested_at: day(17, 6) }));
+  await turn(null, sessionId, day(18), day(18, 5), { state: "completed", response: "x" });
+  await stall(sessionId, "queue_overdue", day(18, 1), day(18, 5));
+  await stall(own, "recovery_blocked", day(18), null);
+  const still = (await ask("work-stalled")).after!;
+  const title = new Map<string, string>(names.map(name => [ids[name], name]));
+  assert.deepEqual(still.items.map(item => [title.get(item.taskId!), item.causes, item.times, item.stillStalled]), [["message", ["outcome_unknown"], 1, false], ["unstarted", ["BUSINESS_IDENTITY_UNBOUND", "THREAD_UNAVAILABLE"], 1, false],
+    ["waits", ["not_started"], 1, true], ["quota", ["quota_exhausted"], 1, false]]);
+  assert.deepEqual([still.of, still.hit], [sent.of, 4]);
+  assert.match(still.words, /4 件停住过，共 4 回（.*额度用完 1 件.*），1 件还没解开；另有 1 件是人按停的；另有 1 回停住时没挂在活上；另有 2 件派给真人或外面的，没算$/);
+
+  // Taken out of the line, it is in nobody's hands, and no longer stands.
+  clock = day(19);
+  const entry = (await uow.read(projectId, reader => reader.sessionLines!.getSessionLineEntry(first)))!;
+  await apply({ type: "line.remove", entryId: first, expectedVersion: entry.version, reason: "先不做" });
+  assert.deepEqual((await ask("work-stalled")).after!.items.filter(item => item.stillStalled), []);
 });
 
 test("platform rejections: Turns that asked the platform, by when they started", async () => {
@@ -229,9 +282,23 @@ test("a query that takes too long is no number, writes are refused, and the conn
   assert.equal((await pool.query("SHOW statement_timeout")).rows[0].statement_timeout, "0", "the limit is gone with its transaction");
 });
 
-test("how many groups an identity is the assistant of", async () => {
+test("the Sessions of groups: not of one that is retired, nor a closed one", async () => {
   const store = new PgNumbers(pool, projectId);
-  assert.deepEqual([await store.groupsServedBy("assistant"), await store.groupsServedBy("worker"), await new PgNumbers(pool, randomUUID()).groupsServedBy("assistant")], [2, 0, 0]);
+  assert.deepEqual((await store.groupSessions()).toSorted(), [groupSession, otherGroupSession].toSorted());
+  assert.deepEqual(await new PgNumbers(pool, randomUUID()).groupSessions(), []);
   await pool.query("UPDATE message_group SET state='retired' WHERE group_id=$1", [groups[1]]);
-  assert.equal(await store.groupsServedBy("assistant"), 1, "a retired one is not served");
+  assert.deepEqual(await store.groupSessions(), [groupSession]);
+  const shut = randomUUID();
+  await row("runtime_session", { ...bare(shut), state: "closed" });
+  await row("message_group", { project_id: projectId, group_id: randomUUID(), provider: "wechat", connection_id: "wx", conversation_id: "shut@chatroom", conversation_kind: "group", label: "群 2", audience: "agency", owner_actor_id: "lead",
+    session_id: shut, wake: "doorbell", reply_limit_minutes: 10, state: "active", changed_by: "lead", registered_by: "lead", version: 1, created_at: day(1), updated_at: day(1) });
+  assert.deepEqual(await store.groupSessions(), [groupSession]);
+});
+
+test("since when something is written down does not hang on the time zone of the service", async () => {
+  await pool.query("UPDATE pgmigrations SET run_on='2026-11-05T00:00:00' WHERE name='158_session_idle_queue_attention'");
+  for (const zone of ["UTC", "Asia/Shanghai"]) {
+    const there = new pg.Pool({ connectionString: url, options: `-c search_path=${schema} -c TimeZone=${zone}` });
+    try { assert.equal(await new PgNumbers(there, projectId).at(reads => reads.stallsSince()), zone === "UTC" ? "2026-11-05T00:00:00.000Z" : "2026-11-04T16:00:00.000Z"); } finally { await there.end(); }
+  }
 });
