@@ -96,7 +96,7 @@ node $C said $D           # 人在墙上说的话
 | `sessionMessages.grants` | 为具体发送者和目标会话补充消息授权。Hub 身份须登记该目标的 `senderKind: "hub"`。项目现行 `team.yml` 写了 `channels` 时改由它给出，这里同项目的条目不生效（`directInputs.grants` 同理；`leaderResultNotices.targets` 由 `notices` 给出；`residentQueue.roleActors` 只替换成员表能定的职责：一个成员身份的，或共用职责里标了 `primary: true` 的那位） | 发送和派发时检查 | 每次重读；`team.yml` 改动 5 秒内生效 |
 | `runtime.roleSkills` | Role 的业务 skill 路径；缺省为项目业务 skill。职责的 `role.yml` 写了 `skills` 时改由它给出（`runtime.grants` 的模型列表同理由 `runtime.models` 给出） | `role_skill` | 每次重读；`role.yml` 设定 5 秒内生效 |
 
-`role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/main.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
+`role_actor` 一个代码对应三种情形，`missingDetails` 会说清是哪一种：`residentQueue` 未启用；已启用但没有这个 Role 的映射（要加 `{"projectId":"<项目>","roleId":"<Role>","actorId":"<业务身份>"}`）；有映射但该 `actorId` 在身份文件里对本项目没有任务、文档或 Session 写权限。以上“每次重读”按代码核对（`apps/coordinator/src/parts/roles.ts` 的 `sessionPreparation` 每次调用都重读 integrations 与身份文件），未在运行中的实例上逐项验证；仍以所连服务的实际回读为准。
 
 Leader、需求身份和项目所有者可以双向联系项目会话。系统调度、定时和结果通知身份可以向项目会话发消息。私有 integrations 的 `projectOwners` 按 `projectId` 指定一名已登记的本地人类 `actorId`。
 
@@ -726,6 +726,8 @@ Leader 用 `evoloop command run` 提交 `line.append`（sessionId、taskId、exp
 ## Leader 通知包
 
 Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT/leader-notice-packets/PACKET` 读每一项的状态与版本，读当前 Task 和固定来源，再用 `command run` 提交 `leader.notice.handle`（`command schema leader.notice.handle` 取结构）：`noticeId`、`expectedVersion`、`disposition`（`handled` 或 `deferred`）、`reason`，延后要写 `notBefore`；`packetId` 写是哪一包，可以不写，组长要写。团队文件里有组长的组，本组任务上的事送到组长；组长定不了的提交 `leader.notice.raise`（`noticeId`、`packetId`、`expectedVersion`、`reason` 写一句要统筹定什么），马上到统筹，自己那一条同时记成处理了。重复提交同一操作安全；版本过期（`VERSION_CONFLICT`）要重新读。只读到这包不算处理，一轮正常结束只记“已看到”。
+
+写日报时，用 `work squads --day 2026-12-26 --project UUID` 读每个组这一天：办成了什么、退回几次、现在还停着哪件、报上去什么、几条停在组长那里。
 
 被阻塞的包（读到后那一轮失败且恢复门关闭）不会自动重发，它出现在 `work` 的 Leader 索引（`blockedNoticePackets`，带包编号和提示）。先按 Session 恢复流程恢复恢复门，再用 `request leader.notice.recover --project UUID --id 包编号 --file BODY.json --receipt UUID`（body 只写 `{"reason":"..."}`，需要项目管理决定权）恢复这一包，其中的项进入下一包。`leader.notice.recover` 带 `expectedOperationId` 等四个 ID 的旧形式仍用于迁移前已有的、消息被拒绝的通知。包的步骤（打包、已送、观察）只由配置里的通知发送身份运行，不是 Agent 的命令。
 
