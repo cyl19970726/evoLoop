@@ -72,7 +72,7 @@ export interface ResourceTypes {
   /** Every wording the Task has had, oldest first: when work started is only here. */
   taskRevisions: Array<{ revision: TaskRevision }>;
   /** Every step of the Task's personal hand-offs, newest first: an answer writes its own words over what was handed over. */
-  taskHandoffs: { items: Handoff[] };
+  taskHandoffs: { items: Handoff[]; nextCursor?: number | null };
   /** One Task's row of the work index, as the list has it: what it must wait for before it is tried, why it does not count as waiting for its reader, and whether anybody has it. */
   taskWork: LeaderWorkTask;
   /** What was last written on how the Task is being seen to, by whom, and when it is looked at again. `followUp` null: nothing was. */
