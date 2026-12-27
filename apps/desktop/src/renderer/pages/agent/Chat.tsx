@@ -249,7 +249,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         <Picked />
       </div>
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
-      {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
+      {/* Offline is told at the head. */}
+      {unread && !offline && <p role="status" className={`${column} pb-1.5 text-label`}>没读到它有没有在问你</p>}
       {footer ?? (maySpeak
         // The button is in the box when the card's head is not in sight, or there is no card. Never while it works.
         ? <Composer target={target} name={who.name} busy={busy} hold={hold} go={!busy && (sight === "none" || sight === "away") ? go : null} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} attach={attach} />

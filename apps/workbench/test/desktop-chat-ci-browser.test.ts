@@ -643,17 +643,19 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await page.getByRole("menuitem", { name: /另一个项目.*4 件等你/ }).waitFor({ timeout: 3_000 });
   });
 
-  await t.test("with what waits not read, the sidebar gives no number for it, and offline the chat says it cannot tell", async t => {
-    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])] });
+  await t.test("with what waits not read, the sidebar gives no number for it; offline the head says so and the chat adds nothing", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), decisions: [request(["页面顶部", "页头右侧"])], clock: "2026-01-01T09:00:00Z" });
     const entries = page.getByRole("navigation", { name: "入口" });
     assert.match(await entries.innerText(), /今天\s*1/);
     await push(page, "resource:decisions", { ...decided([]), freshness: "failed" });
     await page.getByText("没读到它有没有在问你").waitFor({ timeout: 3_000 });
     await push(page, "resource:decisions", { ...decided([request(["页面顶部", "页头右侧"])]), freshness: "failed" });
     assert.doesNotMatch(await entries.innerText(), /[0-9]/);
-    await push(page, "link", { state: "offline", chat: false });
-    await page.getByText("离线，看不到它有没有新的事要你定").waitFor({ timeout: 3_000 });
-    assert.equal(await page.getByText("没读到它有没有在问你").count(), 0);
+    await push(page, "link", { state: "offline", chat: false, since: "2026-01-01T09:00:00Z", heardAt: at(58) });
+    await page.getByText("没读到它有没有在问你").waitFor({ state: "detached", timeout: 3_000 });
+    await pass(page, 10_500);
+    await page.locator("main header").getByRole("status").filter({ hasText: "离线" }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText(/看不到它有没有新的事|有没有在问你/).count(), 0);
   });
 
   await t.test("today: more than three answered today are folded, and do not push the work down", async t => {
