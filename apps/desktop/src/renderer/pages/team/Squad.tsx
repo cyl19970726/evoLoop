@@ -7,6 +7,7 @@ import { Check, X } from "lucide-react";
 import type { HeardRow, TeamFile } from "../../../shared/heard";
 import { peopleOf, reachOf, rulesOf, type Outside, type Rule } from "../../../shared/squad";
 import type { TeamMember } from "../../../shared/team";
+import { Face } from "./Face";
 import { broken, Legend, ReachMap, type Node } from "./Reach";
 
 const what: Record<Rule["key"], readonly string[]> = { work: ["派活、交活"], stuck: ["卡住了"], again: ["又没过，换做法"], raised: ["组里定不了的"], used: ["真用过了"], above: ["组长修不了的：排队停了、会话起不来、没人能试"],
@@ -38,14 +39,14 @@ export function Squad({ squad, file, members, me, lead, said, asked, faceOf, sea
   const outsideOf = (who: Outside, words: string): Node => {
     if (who.kind === "one") { const led = ledBy(who.name); return { body: faceOf(who.name).body, under: led ? `${led.title}组长，${words}` : words }; }
     const other = who.kind === "squad" ? file.squads.find(each => each.name === who.name) : null;
-    return { body: <b className="flex h-[26px] items-center truncate font-semibold">{other ? other.title : "你"}</b>, under: words };
+    return other ? { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face id={other.name} name={other.title} /><b title={other.title} className="truncate font-semibold">{other.title}</b></span>, under: words } : { body: <b className="flex h-[26px] items-center font-semibold">你</b>, under: words, faceless: true };
   };
   const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["别的组", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, "bg-warning"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
   return (
     <div className="@container flex flex-col gap-3.5">
       <nav aria-label="在哪" className="flex min-h-9 items-center gap-2"><button ref={back} type="button" onClick={onBack} className="rounded-sm text-text-secondary hover:text-foreground hover:underline">组织</button><span aria-hidden="true" className="text-muted-foreground">/</span><h1 className="min-w-0 truncate text-[17px] font-semibold">{squad.title}</h1></nav>
       <section aria-label={written ? "谁能找谁" : "谁在里面"}>
-        <Title more={written && broken(reach) && <Legend />}>{written ? "谁能找谁" : "谁在里面"}</Title>
+        <Title more={written && (broken(reach) || !leader) && <span className="flex items-center gap-4 text-label text-text-secondary">{broken(reach) && <Legend />}{!leader && `${above}直接管`}</span>}>{written ? "谁能找谁" : "谁在里面"}</Title>
         {written ? <ReachMap reach={reach} leader={leader} people={people} isAbove={who => who.kind === "one" && !!seatOf(who.name)?.lead} nameOf={nameOf} outsideOf={outsideOf}
             nodeOf={name => { const { body, under } = faceOf(name); return { body, under: name === leader ? <>组长{under && <>，{under}</>}</> : under }; }} />
           : <ul className="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg border border-line-strong bg-card px-4 py-3.5">{people.map(name => { const { body, under } = faceOf(name); return <li key={name} className="flex min-w-0 items-center gap-2.5">{body}<span className="text-label text-text-secondary">{name === leader ? "组长" : under}</span></li>; })}

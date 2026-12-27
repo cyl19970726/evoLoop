@@ -13,7 +13,7 @@ const toSquads = async (page: any) => {
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
   await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button", { name: "组织" }).click();
 };
-const mates = (page: any, name: string) => squad(page, name).getByRole("button").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label")));
+const mates = (page: any, name: string) => squad(page, name).locator("button:not([data-squad])").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label")));
 const runsOver = (page: any) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll("section")].some(one => one.scrollWidth > one.clientWidth + 1));
 const failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
 

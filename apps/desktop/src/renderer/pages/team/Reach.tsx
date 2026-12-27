@@ -6,8 +6,8 @@ import type { ReactNode } from "react";
 import type { Among, Line, Outside, Reach } from "../../../shared/squad";
 import { useTrack } from "./Track";
 
-/** `body`: the face and the name. `under`: what stands below it. */
-export interface Node { body: ReactNode; under: ReactNode }
+/** `body`: the face and the name, or the name alone. `under`: what stands below the name. */
+export interface Node { body: ReactNode; under: ReactNode; faceless?: boolean }
 const tall = 52, gap = 16, pad = 16, step = tall + gap;
 const lineWords = ({ at, way, always }: Line, all: number, nameOf: (name: string) => string): string => {
   const whom = at.length === all && all > 1 ? "全组" : at.map(nameOf).join("、");
@@ -20,7 +20,7 @@ const tip = (x: number, y: number, to: 1 | -1) => `M${x - 4 * to} ${y - 3.5}L${x
 interface Drawn { d: string; tips: string; always: boolean; look: string }
 const plain = "text-text-secondary", upward = "text-(--running)";
 
-const Inner = ({ body, under }: Node) => <div className="flex w-full min-w-0 flex-col items-start leading-[1.35]">{body}<span className="w-full truncate text-label text-text-secondary">{under}</span></div>;
+const Inner = ({ body, under, faceless }: Node) => <div className="flex w-full min-w-0 flex-col items-start leading-[1.35]">{body}<span title={typeof under === "string" ? under : undefined} className={`w-full truncate text-label text-text-secondary ${faceless ? "" : "pl-[34px]"}`}>{under}</span></div>;
 
 export const broken = ({ among, outside }: Reach): boolean => outside.some(line => !line.always) || among.some(one => "between" in one && !one.always);
 export const Legend = () => (
@@ -38,7 +38,8 @@ export function ReachMap({ reach: { among, outside }, leader, people, isAbove, n
   const outer = parties.map(({ who, lines }) => ({ who, lines, node: outsideOf(who, lines.map(line => lineWords(line, people.length, nameOf)).join("；")) }));
   const others = people.filter(name => name !== leader), said = among.map(one => amongWords(one, nameOf));
   const frame = "rounded-lg border border-line-strong bg-card";
-  if (width < 640) return (
+  // Nothing but a list of equals has no lines to follow either.
+  if (width < 640 || !leader && !outer.length) return (
     <div ref={box} className={`flex flex-col gap-3 px-4 py-3.5 ${frame}`}>
       {width > 0 && <>
         <ul className="flex flex-wrap gap-x-6 gap-y-3">{people.map(name => <li key={name} className="min-w-0"><Inner {...nodeOf(name)} /></li>)}</ul>
@@ -49,8 +50,8 @@ export function ReachMap({ reach: { among, outside }, leader, people, isAbove, n
   );
 
   const groups = among.flatMap(one => "between" in one ? [{ names: one.between.filter(name => name !== leader), always: one.always }] : []).filter(group => group.names.length > 1);
-  const edge = outer.length ? Math.round(width * 0.6) : width, x0 = pad + groups.length * 9, beside = leader !== null && others.length > 0;
-  const wide = Math.min(beside ? (edge - x0 - pad - 84) / 2 : edge - x0 - pad, 300), xr = x0 + wide, lx = beside ? edge - pad - wide : x0, most = Math.max(others.length, outer.length, 1), high = pad * 2 + most * step - gap;
+  const beside = leader !== null && others.length > 0, edge = outer.length ? Math.round(width * (beside ? 0.58 : 0.46)) : width, x0 = pad + groups.length * 9;
+  const wide = beside ? Math.min((edge - x0 - pad - 84) / 2, 300) : edge - x0 - pad, xr = x0 + wide, lx = beside ? edge - pad - wide : x0, most = Math.max(others.length, outer.length, 1), high = pad * 2 + most * step - gap;
   const top = (count: number, n: number) => pad + (most - count) * step / 2 + n * step, centre = (count: number, n: number) => top(count, n) + tall / 2;
   const own = beside ? others : people, at = new Map(own.map((name, n) => [name, centre(own.length, n)])), ly = centre(1, 0), drawn: Drawn[] = [];
   if (beside) for (const one of among) {
@@ -74,14 +75,15 @@ export function ReachMap({ reach: { among, outside }, leader, people, isAbove, n
   const node = (key: string, x: number, y: number, across: number, inner: Node, strong = false) => <li key={key} style={{ left: x, top: y, width: across, height: tall }} className={`absolute flex items-center rounded-md border bg-raised px-3 ${strong ? "border-(--role-green)" : "border-line-strong"}`}><Inner {...inner} /></li>;
   return (
     <div ref={box} className="relative" style={{ height: high }}>
-      <div aria-hidden="true" style={{ width: edge }} className={`absolute inset-y-0 left-0 ${frame}`} />
+      <div aria-hidden="true" className={`absolute inset-0 ${frame}`} />
+      {outer.length > 0 && <div aria-hidden="true" style={{ width: edge - 6 }} className="absolute inset-y-1.5 left-1.5 rounded-md border border-dashed border-line-strong" />}
       <svg aria-hidden="true" width={width} height={high} className="absolute inset-0">
         {drawn.map(({ d, tips, always, look }, n) => <g key={n} className={look} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"><path d={d} strokeDasharray={always ? undefined : "4 4"} />{tips && <path d={tips} />}</g>)}
       </svg>
       <ul>
         {beside && node(leader, lx, top(1, 0), wide, nodeOf(leader), true)}
         {own.map((name, n) => node(name, x0, top(own.length, n), wide, nodeOf(name), name === leader))}
-        {outer.map(({ node: inner }, n) => node(`outside:${n}`, x3, top(outer.length, n), width - x3, inner))}
+        {outer.map(({ node: inner }, n) => node(`outside:${n}`, x3, top(outer.length, n), width - x3 - pad, inner))}
       </ul>
       {said.length > 0 && <p className="sr-only">{said.join("；")}</p>}
     </div>

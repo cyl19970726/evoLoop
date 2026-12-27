@@ -45,7 +45,9 @@ test("the desktop pages: one squad", { skip, timeout: 180_000 }, async t => {
     const day = itsSquads(none), { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquad(page, "开发组");
     assert.deepEqual(await each(region(page, "谁在里面").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了", "统筹直接管"]); for (const name of ["什么事，到谁那里", "组长自己能定", "谁能找谁"]) assert.equal(await region(page, name).count(), 0);
     await push(page, "resource:teamFile", itsSquads(none, [{ between: ["开发甲", "开发乙", "统筹"], within: "task" }]).resources["resource:teamFile"]);
-    await region(page, "谁能找谁").waitFor({ timeout: 3_000 }); assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了", "统筹 跟全组，同一件任务里"]); await region(page, "谁能找谁").getByText("同一件任务里", { exact: true }).waitFor({ timeout: 1_000 });
+    await region(page, "谁能找谁").waitFor({ timeout: 3_000 }); assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了", "统筹 跟全组，同一件任务里"]); await region(page, "谁能找谁").getByText("同一件任务里", { exact: true }).waitFor({ timeout: 1_000 }); await region(page, "谁能找谁").getByText("统筹直接管", { exact: true }).waitFor({ timeout: 1_000 });
+    // Nobody outside, and no leader: equals side by side, and what is written of them in words.
+    await push(page, "resource:teamFile", itsSquads(none, [{ between: ["开发甲", "开发乙"], within: "project" }]).resources["resource:teamFile"]); await region(page, "谁能找谁").getByText("开发甲、开发乙随时能互相说").waitFor({ timeout: 3_000 }); assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了"]);
   });
 
   await t.test("what was not read is said to be so, and one that was written out of the file is not kept", async t => {

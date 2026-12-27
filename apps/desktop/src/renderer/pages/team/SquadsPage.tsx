@@ -128,8 +128,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   };
 
   const seats = seatsOf(members, file), faceOf = (name: string) => {
-    const seat = seats.get(name), stop = seat && stops.find(each => each.member.id === seat.id), { asks, word } = seat ? nowOf(seat) : { asks: false, word: null };
-    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span className="text-destructive">停住了</span> : asks ? <span className="text-warning">在等你</span> : word };
+    const seat = seats.get(name), stop = seat && stops.find(each => each.member.id === seat.id), { asks, stuck: maybe, word } = seat ? nowOf(seat) : { asks: false, stuck: false, word: null };
+    return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span className="text-destructive">停住了</span> : asks || maybe ? <span className="text-warning">{asks ? "在等你" : word}</span> : word };
   };
   // Here what came to the person counts as well; of all of them it is told on 今天.
   const spoke = here && heard ? heardToday({ day: day!, members, file, decisions, me: me!.actorId ?? "", since: midnightOf(clock, zone!).toISOString() }).rows.find(each => each.id === `squad:${here.name}`) ?? null : null;
