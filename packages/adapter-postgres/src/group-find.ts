@@ -31,7 +31,7 @@ const WHEN = "COALESCE(m.sent_at,m.seen_at)";
 /** How many messages before and after one are looked at with it, and how far away they may be. */
 const BEFORE = 3, AFTER = 2, DAYS = "interval '3 days'";
 
-const PLACE = [/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?[+-]\d\d(?::\d\d){0,2}$/, /^(?:assistant|group)$/, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, /^[^\x00]{1,200}$/];
+const PLACE = [/^(?!0000)\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?[+-]\d\d(?::\d\d){0,2}$/, /^(?:assistant|group)$/, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, /^[^\x00]{1,200}$/];
 /** 2026-02-30 and 25:00 have the shape of a time and are none. */
 const isTime = (at: string): boolean => { const said = at.slice(0, 19).replace(" ", "T"), time = new Date(`${said}Z`); return !Number.isNaN(time.getTime()) && time.toISOString().startsWith(said) && /[+-](?:0\d|1[0-4])(?::[0-5]\d){0,2}$/.test(at); };
 /** Whether this is a place given out before. */
@@ -91,10 +91,12 @@ export class PgGroupFind {
     return r.rows;
   }
 
-  /** Everything ever said in a group, by anybody, that holds one of the pieces asked about there. */
-  async saying(asked: ReadonlyArray<{ groupId: string; piece: string }>): Promise<string[]> {
-    const said = (table: string) => `SELECT s.text FROM unnest($2::uuid[],$3::text[]) q(group_id,piece) JOIN ${table} s ON s.project_id=$1 AND s.group_id=q.group_id AND strpos(s.text,q.piece)>0`;
-    return (await this.pool.query(`${said("group_outbound")} UNION ${said("group_incoming_message")}`, [this.projectId, asked.map(one => one.groupId), asked.map(one => one.piece)])).rows.map(x => x.text);
+  /** Everything ever said in a group, by anybody, that holds one of the pieces asked about there and one of the words of `telling` (a pattern). */
+  async saying(asked: ReadonlyArray<{ groupId: string; piece: string }>, telling: string): Promise<string[]> {
+    // By the pattern first, once for each message; the pieces, of which there may be thousands, are looked for in what is left.
+    const said = (table: string) => `SELECT group_id, text FROM ${table} WHERE project_id=$1 AND group_id=ANY($2::uuid[]) AND text ~* $4`;
+    return (await this.pool.query(`WITH s AS MATERIALIZED (${said("group_outbound")} UNION ${said("group_incoming_message")})
+      SELECT DISTINCT s.text FROM s JOIN unnest($2::uuid[],$3::text[]) q(group_id,piece) ON s.group_id=q.group_id AND strpos(s.text,q.piece)>0`, [this.projectId, asked.map(one => one.groupId), asked.map(one => one.piece), telling])).rows.map(x => x.text);
   }
   /** The numbers on record as orders in these groups, open and done. */
   async orderRefs(groupIds: readonly string[]): Promise<string[]> {

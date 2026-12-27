@@ -164,7 +164,7 @@ test("the coordinator takes of trace-files only what covers keys and passwords, 
   const seen = new Set(), look = file => { if (seen.has(file)) return; seen.add(file);
     for (const next of importsOf(readFileSync(file, "utf8"))) { assert.ok(next.startsWith("./"), `${relative(root, file)} imports ${next}`); look(join(dirname(file), next.replace(/\.js$/, ".ts"))); } };
   look(join(from, entry.replace("./dist/", "src/").replace(/\.js$/, ".ts")));
-  assert.deepEqual([...seen].map(file => relative(from, file)).sort(), ["src/mask.ts", "src/nearby.ts", "src/passwords.ts"]);
+  assert.deepEqual([...seen].map(file => relative(from, file)).sort(), ["src/chat.ts", "src/mask.ts", "src/nearby.ts", "src/passwords.ts"]);
 });
 
 test("tests import undeclared packages or other directories only where TEST_EXCEPTIONS records it", () => {

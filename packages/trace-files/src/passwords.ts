@@ -97,12 +97,10 @@ function ruled(text: string, rules: readonly Rule[]): Span[] {
   return spans;
 }
 
-/** What models, plans and devices are called: letters and a short number. Pro20x, Claude4.5, GPT-5.6-Sol, iPhone15Pro. A password can be of this shape too, and then only what is said of it tells. */
-export const CALLED = /^[a-z]{2,12}[-_]?\d{1,2}(?:\.\d{1,2})?(?:[-_]?(?:x|k|b|pro|plus|max|mini|ultra|air|sol|team)){0,2}$/i;
 /** Letters with a number or a sign among them, and no name, link, file or address: once somebody says that it is a password, it can be known again elsewhere. */
-export const knowable = (word: string): boolean => word.length >= 6 && word.length <= 40 && mixed(word) && !CALLED.test(word) && !ADDRESS.test(word);
-/** What stands after the colon where a password is spoken of, whatever is said in between: 密码是：X, 密码（新）：X, password is: X. */
-export const saidWords = (text: string): string[] => [...text.matchAll(new RegExp(`(?:${SAID}|${TYPED})[^\\n:：]{0,12}[:：][ \\t　]*${LEAD}(${WORD})`, "gi"))].map(hit => hit[1]!);
+export const knowable = (word: string): boolean => word.length >= 6 && word.length <= 40 && mixed(word) && !ADDRESS.test(word);
+/** What stands after the colon where a password is spoken of, whatever is said in between: 密码是：X, 密码（新）：X, password is: X. `also`: more ways to speak of one. */
+export const saidWords = (text: string, also: string): string[] => [...text.matchAll(new RegExp(`(?:${SAID}|${TYPED}|${also})[^\\n:：]{0,12}[:：][ \\t　]*${LEAD}(${WORD})`, "gi"))].map(hit => hit[1]!);
 
 /** `password: >-` with the value on the lines below, further in than the name. */
 function blocks(text: string, telling: (name: string) => boolean, spans: Span[]): void {

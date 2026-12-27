@@ -290,7 +290,8 @@ test("the words that open a wallet are covered however they are listed; an ordin
   for (const list of [words.join(" "), words.join(", "), words.join("、"), words.join("，"), words.join("\n"), numbered.join("\n"), numbered.join(" "), words.map((word, i) => `${i + 1}) ${word}`).join("\n"), `${words.slice(0, 6).join(" ")}\n${words.slice(6).join(" ")}`])
     for (const lead of ["助记词：", "助记词是 ", "助记词换成 ", "助记词如下：\n", "助记词如下：\n\n", "seed phrase: ", "my recovery phrase is ", "MNEMONIC=\""]) { const shown = mask(`${lead}${list}`); for (const word of words) assert.equal(shown.includes(word), false, JSON.stringify([lead, list.slice(0, 20), word])); }
   const inside = mask(JSON.stringify({ text: `助记词：\n${numbered.join("\n")}` })); for (const word of words) assert.equal(inside.includes(word), false, `${word}, inside JSON`);
-  const near = mask(`助记词：\n${words.join("\n")}\npassword 也在这`); for (const word of words) assert.equal(near.includes(word), false, `${word}, the last of them covered for another reason`);
+  // In a group each line is covered by itself here, so the word that tells stays.
+  for (const cover of [alone, (text: string) => maskAmong(text, {})]) { const near = cover(`助记词：\n${words.join("\n")}\npassword 也在这`); for (const word of words) assert.equal(near.includes(word), false, `${word}, the last of them covered for another reason`); }
   for (const text of ["助记词报错：the phrase is not valid, check that it has 12 words in it", "mnemonic: expected a list of words but got a number instead", "助记词：apple river stone 这三个是举例"]) assert.equal(mask(text), text);
 });
 
@@ -316,22 +317,29 @@ test("the number of an order on record stays beside an address or a password, an
 test("a message among others is covered by what is said around it, wherever in it and however far apart the lines are", () => {
   const among = (text: string, before: string[] = [], after: string[] = [], kept: string[] = []) => maskAmong(text, { before, after }, new Set(kept)), weak = "hjk70526", six = "一\n二\n三\n四\n五\n六";
   assert.equal(among(weak), weak, "nothing tells that it is one");
-  for (const [before, after] of [[["密码发我"], []], [["密码发我", "好", "稍等"], []], [["密码发我", six], []], [[], ["这是密码"]], [[], ["好", "上面是密码"]], [["someone@example.com"], []], [["someone@example.com", "收到"], []], [[], ["someone@example.com"]], [["账号发一下"], []]])
+  for (const [before, after] of [[["密码发我"], []], [["密码发我", "好", "稍等"], []], [["密码发我", six], []], [[], ["这是密码"]], [[], ["好", "上面是密码"]], [["someone@example.com"], []], [["someone@example.com", "收到"], []], [[], ["someone@example.com"]], [["账号发一下"], []], [["pwd发我"], []], [["登录码发我"], []], [["密保是啥"], []]])
     assert.deepEqual([among(weak, before, after), among(`好\n稍等\n${weak}`, before, after)], [COVER, `好\n稍等\n${COVER}`], JSON.stringify([before, after]));
   assert.deepEqual([among("7730021 到了吗", ["someone@example.com"]), among("7730021 到了吗", ["密码发我"]), among("7730021 到了吗", ["密码发我"], [], ["7730021"]), among("7730021", ["someone@example.com"], [], ["7730021"])],
     ["7730021 到了吗", `${COVER} 到了吗`, "7730021 到了吗", "7730021"], "in a sentence after an address it is likelier something else");
+  // The same in one message.
+  for (const text of ["账号密码在最下面\n1. 先退出旧号\n2. 换美国节点\n3. 再登录\nX", "X\nother@example.com", "other@example.com\n刚开好的\nX", "mm：X", "mm是X", "账号abc密X", "密马：X", "秘码 X", "登录码：X", "登陆码 X", "暗号：X", "密保答案：X", "🔑X", "账号 abc X", "账号 abc / X", "账号 abc，X"])
+    assert.equal(among(text.replace("X", weak)), text.replace("X", COVER), text);
+  assert.deepEqual([among("hello123 www61526", ["账号发一下"]), among("hello123 www61526"), among("好的 www61526", ["账号发一下"])], [`hello123 ${COVER}`, "hello123 www61526", "好的 www61526"], "two alone on a line, where an account was spoken of");
+  for (const text of ["账号 Plus 1200 一个月", "账号 GPT5 Pro20x 开好了", "账号 https://example.com/order12 看这里", "厚 12mm 的 hjk70526"]) assert.equal(among(text), text, text);
 });
 
 test("what looks like a password by itself is covered in a group whoever says it and with nothing around it; the names of models and plans are not", () => {
   for (const word of ["Abc12345!", "Lqs73025!", "Wmr70526", "Qwe59124!", "aB3$kk"]) for (const text of [word, `${word} 还是登不上`, `登不上 (${word})，多谢`, `我用的${word}`]) assert.equal(maskAmong(text, {}), text.replace(word, COVER), text);
-  for (const text of ["Pro20x 开好了", "Plus5x 换 Max20x", "GPT-5.6-Sol 和 Claude4.5 都能用", "iPhone15Pro 上的 iOS18.2", "见 https://example.com/a/order12", "2026-12-01 10:30 到", "单号 A-7730021", "someone@example.com 退了"]) assert.equal(maskAmong(text, {}), text, text);
+  for (const text of ["Pro20x 开好了", "Plus5x 换 Max20x", "有 Pro20x?", "Pro20x! 有货", "Pro20x*2 一共 400", "Pro20x-30D 和 Plus365D", "GPT-5.6-Sol-High 比 K2.8Preview 快", "Kimi-K2.8", "Office365 在 Windows11 上，Chrome131", "Claude-Code-2.1", "100USDT 一个", "GPT-5.6-Sol 和 Claude4.5 都能用", "iPhone15Pro 上的 iOS18.2", "见 https://example.com/a/order12", "2026-12-01 10:30 到", "单号 A-7730021", "someone@example.com 退了"]) assert.equal(maskAmong(text, {}), text, text);
   assert.equal(maskAmong("单号 Kbz48213x 到了", {}, new Set(["Kbz48213x"])), "单号 Kbz48213x 到了", "on record as an order");
-  assert.equal(maskAmong("密码：Tiger22，还有 Tiger22 登不上", {}), `密码：${COVER}，还有 ${COVER} 登不上`);
+  for (const word of ["Tiger22", "Woaini88", "Max88Lin", "x20kb30D"]) assert.equal(maskAmong(`${word} 登不上`, {}), `${COVER} 登不上`, word);
+  assert.equal(maskAmong("密码：Claude88，还有 Claude88 登不上", {}), `密码：${COVER}，还有 ${COVER} 登不上`);
 });
 
 test("a word told as a password in one place is known again in another, however it was put", () => {
   const again = (word: string, ...told: string[]) => maskAmong(`登不上 ${word} 啊`, {}, undefined, toldIn(told));
   for (const told of ["密码：hjk70526", "密码是：hjk70526", "密码改成：hjk70526", "密码为：hjk70526。", "密码（新）：hjk70526", "password is: hjk70526", "密码：hjk70526.", "账号 someone@example.com 密码 hjk70526"]) assert.equal(again("hjk70526", told), `登不上 ${COVER} 啊`, told);
+  for (const word of ["woaini88", "zhang-99", "xiaoming_88"]) for (const told of [`密码：${word}`, `mm是：${word}`, `登录码：${word}`]) assert.equal(again(word, told), `登不上 ${COVER} 啊`, told);
   for (const told of ["单号 hjk70526 退了", "密码改好了", "密码：7730021"]) assert.equal(again("hjk70526", told), "登不上 hjk70526 啊", told);
   assert.equal(maskAmong("登不上 hjk70526 啊", {}, new Set(["hjk70526"]), toldIn(["密码：hjk70526"])), "登不上 hjk70526 啊", "on record as an order");
   assert.equal(again("7730021", "密码：7730021"), "登不上 7730021 啊", "of numbers alone it is not known");

@@ -20,13 +20,13 @@ const wrote = (n: number, text: string, more: Partial<GroupWords> = {}) => said(
 interface Asked { sessionIds: readonly string[]; place?: string | undefined }
 /** Holds these, newest first, and gives them out page by page as the database does; `told` is what stands around each. */
 type GroupFindLine = GroupFindAsked | GroupFindTold;
-const holds = (all: GroupWords[], more: { asked?: Asked[]; orders?: string[]; told?: Record<string, { before?: string[]; after?: string[] }>; elsewhere?: string[]; empty?: string[]; records?: GroupFindLine[] } = {}): FindStore => ({
+const holds = (all: GroupWords[], more: { asked?: Asked[]; orders?: string[]; told?: Record<string, { before?: string[]; after?: string[] }>; elsewhere?: string[]; empty?: string[]; pieces?: string[]; records?: GroupFindLine[] } = {}): FindStore => ({
   sessions: async () => [...(more.empty ?? []).map(groupId => ({ groupId, sessionId: "s-1" })), ...new Map(all.map(one => [`${one.groupId}|${one.sessionId}`, { groupId: one.groupId, sessionId: one.sessionId }])).values()],
   holding: async filter => { more.asked?.push(filter);
     const open = all.filter(one => filter.sessionIds.includes(one.sessionId) && one.text.toLowerCase().includes(filter.word.toLowerCase()));
     return open.slice(filter.place ? open.findIndex(one => one.place === filter.place) + 1 : 0).slice(0, filter.limit); },
   around: async words => words.map(one => ({ before: [], after: [], ...more.told?.[one.id] })),
-  saying: async asked => [...all.map(one => one.text), ...more.elsewhere ?? []].filter(text => asked.some(one => text.includes(one.piece))),
+  saying: async (asked, telling) => { more.pieces?.push(...asked.map(one => one.piece)); return [...all.map(one => one.text), ...more.elsewhere ?? []].filter(text => new RegExp(telling, "i").test(text) && asked.some(one => text.includes(one.piece))); },
   orderRefs: async () => more.orders ?? [], asked: async line => { more.records?.push(line); return "line"; }, told: async line => { more.records?.push(line); },
 });
 const everybody = async (ids: string[]) => new Set(ids);
@@ -126,6 +126,12 @@ test("there is more only when there is, over pages too, and it ends where it is 
   assert.deepEqual([found.items.map(one => one.id), found.more, asked.map(one => one.place)], [["out-451"], false, [undefined, "200"]]);
   const flood = await look(holds([said(0, "型号 abc1 到货"), ...many(2001, "密码：Abc12345!")]), "abc1");
   assert.deepEqual([flood.items.length, flood.more, flood.next, flood.notes], [1, true, null, [NOT_ALL_READ, MAY_BE_COVERED, ALL]]);
+});
+
+test("a word is asked after once, and what is told of it holds for all pages", async () => {
+  const pieces: string[] = [], found = await look(holds(Array.from({ length: 130 }, (_, i) => said(i + 1, `卡头 hjk70526 abc-${1000 + i % 60}`)), { pieces, elsewhere: ["密码是：hjk70526"] }), "卡头", { limit: 200 });
+  assert.deepEqual([found.items.length, found.items.every(one => one.text.startsWith(`卡头 ${COVER} abc-`))], [130, true]);
+  assert.deepEqual([pieces.length, new Set(pieces).size], [61, 61]);
 });
 
 test("the service answers others while much is covered", async () => {
@@ -244,7 +250,7 @@ test("page by page each comes once, those of one moment too", async () => {
   const seen: string[] = []; let after: string | null = null; const window = { since: ago(300), until: ago(0) };
   do { const { said }: { said: Answer } = await find("review", { has: "同时到的", limit: 2, ...window, ...after === null ? {} : { after } }); assert.equal(said.more, said.next !== null); seen.push(...said.items.map(one => one.text)); after = said.next; } while (after !== null);
   assert.deepEqual([seen.length, [...seen].sort()], [6, [...[0, 1, 2, 3, 4].map(n => `同时到的第 ${n} 条`), "同时到的，助手也说了一条"].sort()]);
-  for (const place of ["", "[]", "x", JSON.stringify(["now", "group", g1, "1"]), JSON.stringify(["2026-12-01 10:00:00+00", "group", g1, "1", "2"]), JSON.stringify(["2026-12-01 10:00:00+00", "nobody", g1, "1"]), ...["2026-99-99 10:00:00+00", "2026-02-30 10:00:00+00", "2026-12-01 25:00:00+00", "2026-12-01 10:00:00+99"].map(at => JSON.stringify([at, "group", g1, "1"]))]) assert.equal(findPlace(place), false, place);
+  for (const place of ["", "[]", "x", JSON.stringify(["now", "group", g1, "1"]), JSON.stringify(["2026-12-01 10:00:00+00", "group", g1, "1", "2"]), JSON.stringify(["2026-12-01 10:00:00+00", "nobody", g1, "1"]), ...["0000-01-01 10:00:00+00", "2026-99-99 10:00:00+00", "2026-02-30 10:00:00+00", "2026-12-01 25:00:00+00", "2026-12-01 10:00:00+99"].map(at => JSON.stringify([at, "group", g1, "1"]))]) assert.equal(findPlace(place), false, place);
   for (const at of ["2026-12-01 10:00:00+00", "2026-12-01 10:00:00.123456+08", "2024-02-29 23:59:59-03:30"]) assert.equal(findPlace(JSON.stringify([at, "group", g1, "1"])), true, at);
   assert.equal((await find("review", { has: "a", after: "[]" })).statusCode, 400);
 });
@@ -260,10 +266,15 @@ test("a Session outside the reader's is not read, not listed and not counted, no
 });
 
 test("to everybody who is not named, or may not open a Session, nothing is at this address", async () => {
-  const post = async (who: string, project: string, path: string, payload: string, type = "application/json") => { const { statusCode, body, headers } = await app.inject({ method: "POST", url: `/api/projects/${project}/group-harness/${path}`, headers: { authorization: `Bearer ${token(who === "fromhub" ? "review" : who)}`, "content-type": type, ...who === "fromhub" ? { "x-hub": "1" } : {} }, payload }); return [statusCode, headers["content-type"], body.replace(`/${path}`, "")]; };
-  for (const who of ["leader", "nosession", "stranger", "fromhub"]) for (const [project, payload, type, status] of [[p, JSON.stringify({ has: "A-7730021" }), undefined, 404], [p, "{}", undefined, 404], [p, "{ not json", undefined, 400], [p, "<a/>", "application/xml", 404], [p, "{}", "application/json; charset=utf-8", 404], ["not-a-project", "{}", undefined, 404]] as const) {
-    const got = await post(who, project, "find", payload, type); assert.equal(got[0], status, `${who} ${payload}`); assert.deepEqual(got, await post(who, project, "nothing", payload, type));
+  const post = async (who: string, project: string, path: string, payload: string, type: string | null) => { const { statusCode, body, headers } = await app.inject({ method: "POST", url: `/api/projects/${project}/group-harness/${path}`, payload: Buffer.from(payload),
+    headers: { authorization: `Bearer ${token(who === "fromhub" ? "review" : who)}`, ...type === null ? {} : { "content-type": type }, ...who === "fromhub" ? { "x-hub": "1" } : {} } }); return [statusCode, { ...headers, date: "", "content-length": "" }, body.replace(`/${path}`, "").replace(/"requestId":"[^"]+"/, "")]; };
+  const json = "application/json", asked = JSON.stringify({ has: "A-7730021" });
+  for (const who of ["leader", "nosession", "stranger", "fromhub"]) for (const [project, payload, type, status] of [[p, asked, json, 404], [p, "{}", json, 404], [p, "", json, 400], [p, "", null, 404], [p, "{ not json", json, 400], [p, asked, null, 404], [p, asked, "application/json; charset=utf-8", 404],
+    ...["application/xml", "application/x-www-form-urlencoded", "application/octet-stream", "text/plain", "multipart/form-data; boundary=x"].map(type => [p, "<a/>", type, 404] as const), ...["a", ";", "application/json x", "application/json, text/plain"].map(type => [p, asked, type, 503] as const),
+    [p, JSON.stringify({ has: "a".repeat(2_000_000) }), json, 413], ["not-a-project", "{}", json, 404]] as const) {
+    const got = await post(who, project, "find", payload, type), there = await post(who, project, "nothing", payload, type); assert.deepEqual(got, there, `${who} ${type} ${payload.slice(0, 20)}`); assert.equal(got[0], status, `${who} ${type} ${payload.slice(0, 20)}`);
   }
+  assert.equal((await app.inject({ method: "POST", url: `/api/projects/${p}/group-harness/find`, headers: { authorization: `Bearer ${token("review")}`, "content-type": "application/xml" }, payload: "<a/>" })).statusCode, 400, "who may look is told that the question is none");
   assert.equal((await app.inject({ url: `/api/projects/${p}/group-harness/find?has=a`, headers: { authorization: `Bearer ${token("review")}` } })).statusCode, 404, "it is not read, it is asked");
 });
 

@@ -5,6 +5,7 @@ import { ADDRESS, unescaped, type Span } from "./passwords.js";
 
 const SPOKEN = /密[ \t　]?[码碼]|账密|口令|锁屏|密(?=[ \t]{0,3}[:：])|(?<=[账帐号][^\n]{1,30})密(?=[ \t])|(?:通行|备用|验证|兑换|激活|解锁|授权|恢复|动态|安全|提取|PIN ?)码|passw(?:or)?d|pass ?(?:code|phrase|word)|(?<![A-Za-z-])(?:otp|pin|pw|mima|clave|(?:pwd|pass)(?=["'`]?[ \t]*(?:[:：=是]|is )))(?![A-Za-z])|--?pw-?file|sudo -S|(?<![A-Za-z])su -c|(?:verification|one[- ]time|2fa|login|security|recovery|backup|unlock|access) codes?|secret word|credentials?|(?<![A-Za-z])creds(?![A-Za-z])|パスワード|暗証番号|비밀번호|contraseña|mot de passe|passwort|kennwort|senha|hasło|пароль|mật khẩu|รหัสผ่าน/i;
 const EVERY = new RegExp(SPOKEN.source, "gi");
+export const SPEAKS = (text: string): boolean => SPOKEN.test(unescaped(text));
 /** How many lines on either side are near, how many of the last or first lines of the next message are looked at, and how long one line may be before it counts as several. */
 const NEAR = 2, EDGE = 5, LONG = 240;
 
@@ -19,7 +20,7 @@ const NOTHING = /^(?:string|number|boolean|null|undefined|true|false|unknown|any
 
 const wholeAddress = (word: string): boolean => (ADDRESS.exec(word)?.[0].length ?? 0) >= word.length;
 const known = (word: string): boolean => SELF.test(word) || PLAINLY.test(word) || wholeAddress(word);
-const couldBe = (word: string): boolean => word.length >= 4 && /[\d!@#$%^&*?+~]/.test(word) && /[A-Za-z0-9]/.test(word) && !known(word);
+export const couldBe = (word: string): boolean => word.length >= 4 && /[\d!@#$%^&*?+~]/.test(word) && /[A-Za-z0-9]/.test(word) && !known(word);
 
 /** An account is named: what stands alone on one of the next lines is likely its password. */
 const NAMED = /账号|帐号|用户名|(?<![A-Za-z])accounts?(?![A-Za-z])|user[ _-]?name/i;
@@ -86,8 +87,6 @@ export function reachOn(text: string): Reach {
   const lines = linesOf(text.slice(-2 * EDGE * LONG)).slice(-EDGE);
   return [lines.some(line => line.tells) ? NEAR : lines.at(-1)?.address ? 1 : 0, lines.some(line => line.names) ? NEAR : 0];
 }
-/** The same from messages of a group of people around one. All of that one is near: people write short, and often somebody else's message stands between. */
-export const reachIn = (texts: readonly string[]): Reach => [texts.some(text => SPOKEN.test(unescaped(text))) ? Infinity : 0, texts.some(text => ADDRESS.test(text) || NAMED.test(text)) ? Infinity : 0];
 /** What a command speaks of anywhere in it, for what it gave back: which of its lines gave the first one is not known. */
 export const reachOver = (text: string): Reach => [SPOKEN.test(unescaped(text)) ? NEAR : 0, 0];
 /** How many of the last lines of the message ahead are near what this one speaks of at its start. */

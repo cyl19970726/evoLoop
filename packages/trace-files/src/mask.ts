@@ -4,8 +4,9 @@
 // Then comes the wrapped rest of a covered line, and last, near any place where a password is spoken of, whatever could be a value.
 // When in doubt it covers: a covered commit hash costs a second look, a printed key costs the key.
 
-import { farthest, nearSpans, reachBack, reachIn, reachOn, reachOver, tellingLines, type Reach } from "./nearby.js";
-import { CALLED, Known, ORDINARY, knowable, lateSpans, passwordSpans, saidWords, strong, unescaped, type Span } from "./passwords.js";
+import { called, calledPassword, handedOver, reachIn, tellable, TELLS, valueSpans } from "./chat.js";
+import { farthest, nearSpans, reachBack, reachOn, reachOver, tellingLines, type Reach } from "./nearby.js";
+import { Known, ORDINARY, lateSpans, passwordSpans, strong, unescaped, type Span } from "./passwords.js";
 
 declare const masked: unique symbol;
 export type Masked = string & { readonly [masked]: true };
@@ -307,33 +308,31 @@ export const UNSHOWN = "这条命令提到了密码，没给看";
 
 export function mask(text: string, known?: Known, command = false): Masked { return atLast(maskPart(text, known, command)); }
 const NOBODY: ReadonlySet<string> = new Set();
-/** Whatever could be a value, wherever it stands, without the characters it is written on to: 我用的Abc12345!. */
-const valueSpans = (text: string): Span[] => nearSpans(text, [Infinity, 0]).map(([from, to]) => [from + /^\p{Script=Han}*/u.exec(text.slice(from, to))![0].length, to]);
 /**
- * One message of a group of people. More is covered than by `mask`: whatever could be a value, when a password is spoken of in one of the messages `around` it;
- * what stands alone on its line, when one of them has an address or names an account; and always what looks like a password by itself, whoever says it and
- * whenever, for what told of it may be long gone.
+ * One message of a group of people. More is covered than by `mask`: whatever could be a value, when a password is spoken of in it or in one of the messages
+ * `around` it; what stands alone on its line, when there is an address or an account named in one of them; and always what looks like a password by itself,
+ * whoever says it and whenever, for what told of it may be long gone.
  * What is exactly one of `kept`, or several of them in a row, stays for all that, and also when it is in `known`: the number of an order that is on record as
  * one. What has a reason of its own here to be covered (it is written as somebody's password, it looks like a key) is covered all the same.
  */
 export function maskAmong(text: string, around: { before?: readonly string[]; after?: readonly string[] }, kept: ReadonlySet<string> = NOBODY, known?: Known): Masked {
-  const covered = byThemselves(text), word = ([from, to]: Span): string => covered.slice(from, to), again = new Known();
-  const spans = [...nearSpans(covered, reachIn([...around.before ?? [], ...around.after ?? []])), ...valueSpans(covered).filter(span => strong(word(span)) && !CALLED.test(word(span))), ...known?.spans(covered) ?? []]
+  const covered = byThemselves(text), word = ([from, to]: Span): string => covered.slice(from, to), again = new Known(), reach = reachIn([text, ...around.before ?? [], ...around.after ?? []]);
+  const spans = [...nearSpans(covered, reach), ...handedOver(covered, reach[1] > 0), ...valueSpans(covered).filter(span => strong(word(span)) && !called(word(span))), ...known?.spans(covered) ?? []]
     .filter(span => !word(span).split(/[,/;|+&]/).every(one => kept.has(one.replace(/^#/, ""))));
   for (const span of spans) again.add(word(span).replace(/^\p{Script=Han}+/u, ""));
   return atLast(replaced(covered, [...spans, ...again.spans(covered)], () => COVER) as Masked);
 }
 /** Of each word here that could be known again as a password, its longest run of letters and digits, or all of it where that is too short to look for: where else that is said, it may be told as one. What `maskAmong` covers anyway is not among them. */
-export const askAfter = (text: string): string[] => [...new Set(valueSpans(text).map(([from, to]) => text.slice(from, to)).filter(word => knowable(word) && !strong(word)).map(word => {
+export const askAfter = (text: string): string[] => [...new Set(valueSpans(text).map(([from, to]) => text.slice(from, to)).filter(word => tellable(word) && !strong(word)).map(word => {
   const run = word.split(/[^A-Za-z0-9]+/).reduce((best, one) => one.length > best.length ? one : best);
   return run.length < 4 ? word : run;
 }))];
-/** The passwords that are written as such in any of these, to be covered where one stands without the word. Not what merely stands near one. */
-export function toldIn(texts: Iterable<string>): Known {
-  const known = new Known();
-  for (const text of texts) for (const word of [...passwordSpans(text, tellingName).map(([from, to]) => text.slice(from, to)), ...saidWords(text)]) { const bare = word.replace(/["'`)\]}>,;:.]+$/, ""); if (knowable(bare)) known.add(bare, true); }
+/** The passwords that are written as such in any of these, to be covered where one stands without the word. Not what merely stands near one. `known`: goes on with these. */
+export function toldIn(texts: Iterable<string>, known = new Known()): Known {
+  for (const text of texts) for (const word of [...passwordSpans(text, tellingName).map(([from, to]) => text.slice(from, to)), ...calledPassword(text)]) { const bare = word.replace(/["'`)\]}>,;:.]+$/, ""); if (tellable(bare)) known.add(bare, true); }
   return known;
 }
+export { TELLS };
 /** As `mask`, for what goes on to `coverTogether`, which looks at what stands around it before the last is added. */
 export function maskPart(text: string, known?: Known, command = false): Masked {
   const covered = byThemselves(text, known, command);
