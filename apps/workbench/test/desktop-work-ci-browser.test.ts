@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
 import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, taskId, sessionId, sessionKey } from "./desktop-pages-harness";
+import { waitingMap } from "./desktop-task-kit";
 
 const tester = uuid(101), delivery = (n: number) => ({ id: uuid(400 + n), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(10 * n), technicalResult: "passed", technicalEvidence: "自己跑过一遍", artifactRef: "https://example.test/pull/128", artifactRevision: `${n}`.repeat(40) });
 const conditions = ["手机宽 390，按钮不超出", "键盘弹出来，按钮还看得见"], expects = ["按钮右边留出空", "停在键盘上面"];
@@ -146,17 +147,87 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
   });
 
-  await t.test("tried and nobody named to merge it: said in grey, and marked as standing there", async t => {
+  await t.test("tried and nothing says whose turn it is: only that it was tried, in grey, and marked as standing there", async t => {
     const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]])] })));
     const panel = await toTab(page, "任务");
-    const status = panel.getByRole("status").filter({ hasText: "试过了，还没定谁来合" });
+    const status = panel.getByRole("status").filter({ hasText: "试过了" });
     await status.waitFor({ timeout: 5_000 });
+    assert.equal((await status.innerText()).trim(), "试过了");
     assert.match(await status.getAttribute("class"), /text-text-secondary/);
     assert.deepEqual(await marks(panel), ["做：完", "试：完", "上线：停在这", "真用过：还没到"]);
     // With room, the four steps stand in one row.
     await page.setViewportSize({ width: 1440, height: 900 });
     const steps = panel.getByRole("list", { name: "走到哪" }).getByRole("listitem");
     assert.equal((await steps.first().boundingBox())!.y, (await steps.last().boundingBox())!.y);
+  });
+
+  await t.test("whose turn it is once tried: the tab names whom the Task's own page names", async t => {
+    const other = uuid(398), assigned = `resource:taskAssignment:${taskId}`;
+    const mapped = (entry: Record<string, unknown> | null) => {
+      const map = waitingMap(), first = { ...map.tasks[0]!, title: "登录页移动端修复", place: "waiting_other", forYou: false, waitingOn: "统筹", ...entry };
+      return read({ ...map, tasks: entry === null ? [] : [first, { ...map.tasks[0]!, id: other, title: "先修接口" }] });
+    };
+    const made = scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]])] }));
+    made.resources["resource:goalMap"] = mapped({});
+    made.resources[assigned] = read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } });
+    const { page } = await open(t, dist, made);
+    const panel = await toTab(page, "任务");
+    const says = async (words: string) => {
+      const status = panel.getByRole("status").filter({ hasText: "试过了" });
+      await page.waitForFunction((words: string) => [...document.querySelectorAll('section[aria-label="任务"] [role="status"]')].some(each => each.textContent === words), words, { timeout: 5_000 });
+      // Who it waits for changes the words alone.
+      assert.match(await status.getAttribute("class"), /text-text-secondary/);
+      assert.deepEqual(await marks(panel), ["做：完", "试：完", "上线：停在这", "真用过：还没到"]);
+    };
+    await says("试过了，等统筹");
+    await push(page, "resource:goalMap", mapped({ place: "waiting_you", forYou: true, waitingOn: null }));
+    await says("试过了，等你");
+    // Waiting for another Task is not waiting for a person.
+    await push(page, "resource:goalMap", mapped({ waitingTaskId: other }));
+    await says("试过了");
+    await push(page, "resource:goalMap", mapped(null));
+    await says("试过了");
+    // A question of this Task that waits for me is my turn, wherever the map has it.
+    await push(page, "resource:goalMap", mapped({}));
+    await says("试过了，等统筹");
+    await push(page, "resource:decisions", read({ items: [], observedAt: at(59), recentlyAnswered: [], recentlyExpired: [], sessionQuestions: [{ id: uuid(821), sessionId, taskId, title: "会话在等你回答",
+      detail: "导出放在哪", proposedBy: uuid(101), at: at(1), version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null, response: null,
+      createdAt: at(1), updatedAt: at(1), questions: [{ id: "where", header: "", question: "导出放在哪", isOther: true, options: [{ label: "桌面", description: "" }] }] }] }));
+    await says("试过了，等你");
+    await push(page, "resource:decisions", read({ items: [], observedAt: at(59), recentlyAnswered: [], recentlyExpired: [], sessionQuestions: [] }));
+    await says("试过了，等统筹");
+    await panel.getByRole("button", { name: "登录页移动端修复" }).click();
+    await page.getByRole("button", { name: "铺满" }).click();
+    await page.getByRole("complementary", { name: "这件任务" }).getByRole("region", { name: "轮到谁", exact: true }).getByText("统筹").waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("看改动 opens what this branch has and says how much of it is not committed; the other ways in are as before", async t => {
+    const made = scene(session({ work: work("to_merge"), changes: { files: 2 } }), task({ deliveries: [delivery(1)] }));
+    const branch = made.sceneReads["changes:branch"];
+    made.sceneReads["changes:uncommitted"] = { ...branch, range: "uncommitted", files: [{ ...branch.files[0]!, path: "notes.txt" }] };
+    const { page } = await open(t, dist, made);
+    const panel = await toTab(page, "任务");
+    const changes = page.getByRole("region", { name: "改动" }), note = changes.getByText("个还没提交");
+    const showing = (name: string) => changes.getByRole("button", { name: `看哪些改动：${name}` }).waitFor({ timeout: 5_000 });
+    await page.getByRole("tab", { name: /^改动/ }).click();
+    await showing("还没提交的");
+    assert.equal(await note.count(), 0);
+    await page.getByRole("tab", { name: "任务" }).click();
+    await panel.getByRole("button", { name: "看改动" }).click();
+    await showing("这条分支的");
+    await changes.getByText("src/LoginPage.tsx").waitFor({ timeout: 5_000 });
+    assert.equal((await note.innerText()).trim(), "其中 2 个还没提交");
+    assert.doesNotMatch(await note.getAttribute("class"), /text-text-secondary|text-warning|muted/);
+    // Nothing that is not committed: nothing to say of it.
+    await push(page, "resource:ownSessions", read([session({ work: work("to_merge"), changes: { files: 0 }, version: 2 })]));
+    await note.waitFor({ state: "detached", timeout: 5_000 });
+
+    // The branch not read: how many of it are not committed is not said either.
+    made.sceneReads["changes:branch"] = { ...branch, files: [], unavailable: "这一段读不了" };
+    const again = (await open(t, dist, made)).page;
+    await (await toTab(again, "任务")).getByRole("button", { name: "看改动" }).click();
+    await again.getByText("这一段读不了").waitFor({ timeout: 5_000 });
+    assert.equal(await again.getByText("个还没提交").count(), 0);
   });
 
   await t.test("at the smallest window nothing of it is cut off or lies off to the side", async t => {

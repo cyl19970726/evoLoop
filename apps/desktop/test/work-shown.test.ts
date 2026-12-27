@@ -5,9 +5,9 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { ownState } from "../src/renderer/shell/state";
 import { workShown } from "../src/shared/work";
 
-interface Case { who?: string | null; versions?: number | null; failures?: number; why?: string; activity?: ProjectSessionState }
-const of = (step: OwnSessionWorkStep, { who = "独立体验", versions = 1, failures = 0, why, activity = "idle" }: Case = {}) =>
-  workShown({ step, failures, why: why ?? null }, who, versions, activity);
+interface Case { who?: string | null; versions?: number | null; failures?: number; why?: string; activity?: ProjectSessionState; turn?: string }
+const of = (step: OwnSessionWorkStep, { who = "独立体验", versions = 1, failures = 0, why, activity = "idle", turn }: Case = {}) =>
+  workShown({ step, failures, why: why ?? null }, who, versions, activity, turn);
 const rows = (all: Array<[OwnSessionWorkStep, Case, string, string, Array<string | null>]>) => {
   for (const [step, given, words, tone, marks] of all) {
     const got = of(step, given)!;
@@ -20,8 +20,9 @@ test("each step has its words and its four marks: made, tried, out, used", () =>
   ["not_registered", {}, "还没登记成任务", "idle", ["done", null, null, null]],
   ["checks_running", {}, "在跑检查", "working", ["now", null, null, null]],
   ["trying", {}, "独立体验在试", "working", ["done", "now", null, null]],
-  // The service names nobody to merge it and tells nobody to: it stands there, and nobody is at it.
-  ["to_merge", {}, "试过了，还没定谁来合", "idle", ["done", "done", "stop", null]],
+  // Nobody is said to merge it unless whose turn it is says so, and either way it stands there.
+  ["to_merge", {}, "试过了", "idle", ["done", "done", "stop", null]],
+  ["to_merge", { turn: "统筹" }, "试过了，等统筹", "idle", ["done", "done", "stop", null]],
   ["asks_owner", {}, "等你一句", "yours", ["done", "done", "yours", null]],
   ["to_install", {}, "合了，等装上", "working", ["done", "done", "now", null]],
   ["owner_only", {}, "装上了，只有你看得到", "done", ["done", "done", "done", null]],
