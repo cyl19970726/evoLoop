@@ -79,7 +79,7 @@ const NOT_JOURNALLED = new Set(["PROVIDER_HELD", "QUEUE_RELEASE_NOT_YET", "QUEUE
 import { applyProviderHoldRelease } from "./provider-hold.js";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
 import { applySessionRecovery, releasedByWords, releaseOwnStop, type RecoveryAuthority } from './session-recovery.js';
-export { MODEL_CHANGE_UNSUPPORTED_MESSAGE, releaseOwnStop } from './session-recovery.js';
+export { MODEL_CHANGE_UNSUPPORTED_MESSAGE, releasedByWords, releaseOwnStop } from './session-recovery.js';
 import type { SessionRecoveryView } from '@evoloop/contracts/session-recovery';
 
 export { DomainError } from "@evoloop/contracts/ports";
