@@ -367,6 +367,7 @@ test("one reading: how long it takes and how many statements it sends", async ()
     if (!Reflect.has(client, "counted")) Object.assign(client, { counted: true, query: (...args: unknown[]) => { sent.push(String(args[0]).slice(0, 40)); return (query as (...a: unknown[]) => unknown)(...args); } });
   });
   await read("person");
+  const statements = sent.length;
   times.sort((a, b) => a - b);
   const lists: number[] = [];
   for (let i = 0; i < 9; i++) { const started = performance.now(); await list(); lists.push(performance.now() - started); }
@@ -376,8 +377,8 @@ test("one reading: how long it takes and how many statements it sends", async ()
     (SELECT count(*) FROM leader_work_change)::int AS changes`)).rows[0];
   console.log(`goal map data: ${JSON.stringify(shape)}`);
   // A reading that asked once per Task would send hundreds.
-  assert.ok(sent.length < 40, `${sent.length} statements`);
-  console.log(`goal map, ${total} Tasks: median ${times[2]!.toFixed(0)} ms (${times[0]!.toFixed(0)}–${times[4]!.toFixed(0)}), ${sent.length} statements`);
+  assert.ok(statements < 40, `${statements} statements`);
+  console.log(`goal map, ${total} Tasks: median ${times[2]!.toFixed(0)} ms (${times[0]!.toFixed(0)}–${times[4]!.toFixed(0)}), ${statements} statements`);
 });
 
 test("an unmarked precondition keeps a delivery out of 等你 until it is marked", async () => {

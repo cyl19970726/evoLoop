@@ -26,6 +26,8 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
 
   await t.test("the five steps with how many stand at each, and what waits too long before what is in time", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsWork() });
+    // Wide enough for the bars, which a list of less than a thousand has no room for.
+    await page.setViewportSize({ width: 1440, height: 800 });
     await toWork(page); await lines(page, "等太久了").first().waitFor({ timeout: 5_000 });
     assert.equal(await words(steps(page)), "今天进来 15 件 写清 2 件 最久 6 分钟，1 件还没派人 做 4 件 最久 2 小时 6 分 试 2 件 最久 2 小时 48 分 上线 1 件 最久 22 分钟 真用过 1 件 今天，还有 1 件等人用 退回 1 件");
     const danger = await token(page, "--danger"), count = (name: string) => steps(page).getByRole("button", { name: new RegExp(`^${name}`) }).locator("b").last();
@@ -65,7 +67,9 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await page.getByRole("button", { name: /^团队/ }).first().click();
     const waits = page.getByRole("button", { name: /接手/ }); await waits.waitFor({ timeout: 5_000 });
     assert.equal(await words(waits), "6 件在等别人接手，2 件等太久了 看协作");
-    await push(page, "resource:goalMap", failed); await waits.getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 }); await push(page, "resource:openWork", { ...day.resources["resource:openWork"] as object, data: { ...(day.resources["resource:openWork"] as any).data, more: true } }); await page.getByRole("button", { name: /^至少 6 件在等别人接手，至少 1 件等太久了/ }).waitFor({ timeout: 5_000 });
+    await push(page, "resource:goalMap", failed); await waits.getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 }); await push(page, "resource:openWork", { ...day.resources["resource:openWork"] as object, data: { ...(day.resources["resource:openWork"] as any).data, more: true } });
+    // What waits for the person is not known to be theirs, nor for whom else it is: it is not among them.
+    await page.getByRole("button", { name: /^至少 5 件在等别人接手，至少 1 件等太久了/ }).waitFor({ timeout: 5_000 });
     await push(page, "resource:goalMap", day.resources["resource:goalMap"]); await push(page, "resource:openWork", failed); await page.getByRole("button", { name: /几件在等别人接手没读到/ }).waitFor({ timeout: 5_000 });
     await push(page, "resource:openWork", day.resources["resource:openWork"]); await waits.click(); await lines(page, "等太久了").first().waitFor({ timeout: 5_000 }); assert.equal(await lines(page, "等太久了").count(), 2);
   });
@@ -152,7 +156,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
       ...Object.fromEntries(many.map(task => [`resource:taskFollowUp:${task.id}`, read({ followUp: null })])) } });
     await toWork(page); await steps(page).getByText("至少 60 件").waitFor({ timeout: 5_000 });
     assert.equal(await lines(page, "等太久了").count(), 20); await page.getByRole("button", { name: "看全部 60 件" }).click(); assert.equal(await lines(page, "等太久了").count(), 61, "with the one that stands still at a Task that is not among them");
-    assert.equal(await lines(page, "等太久了").getByText("没读", { exact: true }).count(), 40, "what was written of the rest is not read, which is not that nothing was");
+    assert.equal(await lines(page, "等太久了").getByText("没读", { exact: true }).count(), 41, "what was written of the rest is not read, which is not that nothing was: it is asked for twenty, the one that stands still among them");
     // Where one of them takes the place of the list, the way back is to its line, however far down that is.
     await page.setViewportSize({ width: 900, height: 700 }); await list(page, "等太久了").getByRole("button", { name: "第 45 件活", exact: true }).click(); await column(page, "第 45 件活").waitFor({ timeout: 5_000 });
     await page.keyboard.press("Escape"); await list(page, "等太久了").waitFor({ timeout: 5_000 }); assert.equal(await lines(page, "等太久了").count(), 61);
