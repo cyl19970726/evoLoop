@@ -661,8 +661,10 @@ test("what took up everything is through: one for each group is told that it can
   assert.deepEqual(await told(), []);
   await conclude(all, "good");
   assert.deepEqual(turns(await told()).sort(), [first, early].sort());
+  await cancel(early); pass(HOUR); const after = await create(text({ who: "early", day: far }), later(60));
+  assert.deepEqual(await told(), [], "written down after that, it never waited"); await cancel(after);
   await cancel(first); assert.deepEqual(turns(await told()), [second]);
-  await cancel(second); await cancel(early); assert.deepEqual(turns(await told()), [both]);
+  await cancel(second); assert.deepEqual(turns(await told()), [both]);
 }));
 
 test("one whose own trial is over has not waited for a place: put back, nobody is told that it is its turn", () => inGroups(async () => {
@@ -727,13 +729,16 @@ test("one that goes first and then stays where it is does not keep the rest unhe
 }));
 
 test("told that it can go, and given out: whoever was told with it can still go, and one that this keeps waiting was not told", () => inGroups(async () => {
-  const all = await create(text({ who: "所有人" }), later(60)), [asked] = await told(); await answer(asked!.id, "可以改");
-  await apply(await start(all)); await handIn(all); await check(all); pass(HOUR);
-  const first = await create(text({ day: day(40) }), later(60)), both = await create(text({ who: "night、early", day: day(1) }), later(60)), early = await create(text({ who: "early", day: day(40) }), later(60));
-  pass(3 * DAY); assert.deepEqual(await told(), []);
-  await conclude(all, "good"); assert.deepEqual(turns(await told()), [first]);
-  await apply(await start(first)); assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(early)), /先让「/);
-  assert.deepEqual(await told(), []); await cancel(both);
+  // The day of the one for both has come when the place is free, or comes before the next round.
+  for (const [comes, idle] of [[1, 0], [5, 2]] as const) {
+    const all = await create(text({ who: "所有人" }), later(60)), [asked] = await told(); await answer(asked!.id, "可以改");
+    await apply(await start(all)); await handIn(all); await check(all); pass(HOUR);
+    const first = await create(text({ day: day(40) }), later(60)), both = await create(text({ who: "night、early", day: day(comes) }), later(60)), early = await create(text({ who: "early", day: day(40) }), later(60));
+    pass(3 * DAY); assert.deepEqual(await told(), []);
+    await conclude(all, "good"); pass(idle * DAY); assert.deepEqual(turns(await told()), [first]);
+    await apply(await start(first)); assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(early)), /先让「/);
+    assert.deepEqual(await told(), []); for (const each of [early, both, first]) await cancel(each);
+  }
 }));
 
 test("what was tried in a group long ago stays that group's when it gets another Session or leaves the team: another group's wait does not begin again", () => inGroups(async () => {
