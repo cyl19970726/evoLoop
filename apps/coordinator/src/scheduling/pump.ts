@@ -1,6 +1,7 @@
 import { hasDecisionAuthority, principalFromAuthEntry, type Permission, type Principal } from "@evoloop/contracts";
 import type { Occurrence, ScheduleDefinition, ScheduleStore } from "@evoloop/contracts/scheduling";
 import { SchedulingService } from "@evoloop/core/scheduling";
+import { TaskTimingTickPartialError } from "@evoloop/adapter-postgres/task-timing";
 import type { AuthConfig } from "../auth.js";
 
 export interface ScheduleGrant {
@@ -49,6 +50,11 @@ export interface PumpTickResult {
 
 const sameGrant = (a: ScheduleGrant, b: ScheduleGrant): boolean =>
   a.projectId === b.projectId && a.actorId === b.actorId && a.scopeId === b.scopeId && a.roleId === b.roleId;
+/** What a round that went wrong is told as: its first error, and before it how many there were, for the log cuts the end off. */
+const roundError = (errors: readonly unknown[]): unknown => {
+  const first = errors[0]; if (errors.length === 1) return first;
+  return new AggregateError(errors, `${errors.length} errors in this round, the first: ${first instanceof Error ? first.message : String(first)}`);
+};
 const grantKey = (grant: ScheduleGrant): string =>
   `${grant.projectId}\0${grant.actorId}\0${grant.scopeId}\0${grant.roleId}`;
 
@@ -136,7 +142,8 @@ export class SchedulingPump {
       (!authority.expiresAtUtc || Date.parse(this.options.now?.() ?? new Date().toISOString()) < Date.parse(authority.expiresAtUtc));
   }
 
-  private guardedStore(grant: ScheduleGrant): ScheduleStore {
+  /** `made` hears of each occurrence as it is saved: a schedule that fails after it takes nothing of that back. */
+  private guardedStore(grant: ScheduleGrant, made: (occurrence: Occurrence) => void): ScheduleStore {
     const store = this.options.store;
     const demand = async (projectId: string, scheduleId: string): Promise<void> => {
       const current = await store.get(projectId, scheduleId);
@@ -149,7 +156,8 @@ export class SchedulingPump {
       revise: (definition, expectedVersion) => store.revise(definition, expectedVersion),
       materialize: async (definition, plannedAtUtc, observedAtUtc, state, reason) => {
         await demand(definition.projectId, definition.id);
-        return store.materialize(definition, plannedAtUtc, observedAtUtc, state, reason);
+        const occurrence = await store.materialize(definition, plannedAtUtc, observedAtUtc, state, reason);
+        made(occurrence); return occurrence;
       },
       getOccurrence: (projectId, scheduleId, plannedAtUtc) => store.getOccurrence(projectId, scheduleId, plannedAtUtc),
       hasOpenOccurrence: (projectId, scheduleId) => store.hasOpenOccurrence(projectId, scheduleId),
@@ -161,26 +169,30 @@ export class SchedulingPump {
     };
   }
 
-  private async tickTasks(grant: ScheduleGrant, now: string): Promise<number> {
-    if (!this.options.taskTiming) return 0;
-    try {
-      const slots = await this.options.taskTiming.tick(grant.projectId, now, grant.actorId, grant.roleId, grant.scopeId);
-      return slots.filter(item => item.created).length;
-    } finally {
-      // One series can fail after others have committed. Those due slots must still reach their lines.
-      const principal = this.principal(grant);
-      if (principal && !this.stopped && this.options.canWrite() && this.options.enabled())
-        await this.options.dispatchDailyTasks?.(grant.projectId, principal, grant.roleId, grant.scopeId, now);
-    }
-  }
-
   private async runTick(): Promise<PumpTickResult> {
     const empty = (state: PumpTickResult["state"]): PumpTickResult => ({ state, occurrences: [] });
     if (!this.options.enabled()) { this.current = { ...this.current, state: "disabled" }; return empty("disabled"); }
     if (!this.options.canWrite()) { this.current = { ...this.current, state: "unavailable" }; return empty("unavailable"); }
     this.current = { ...this.current, state: "running", lastError: null };
     const now = this.options.now?.() ?? new Date().toISOString();
-    try {
+    const occurrences: Occurrence[] = [], errors: unknown[] = [];
+    let taskCopies = 0, authorized = true;
+    // One step that fails is kept for the end of the round and holds nothing else up: not the rest of its own grant, nor the grants after it.
+    const step = async (run: () => Promise<unknown>) => { try { await run(); } catch (error) { errors.push(error); } };
+    const processTiming = async (grant: ScheduleGrant) => {
+      const copied = (slots: readonly { created: boolean }[]) => { taskCopies += slots.filter(item => item.created).length; };
+      await step(async () => {
+        try { copied(await this.options.taskTiming!.tick(grant.projectId, now, grant.actorId, grant.roleId, grant.scopeId)); }
+        catch (error) { if (error instanceof TaskTimingTickPartialError) copied(error.completed); throw error; }
+      });
+      // One series can fail after others have committed. Those due slots must still reach their lines.
+      await step(async () => {
+        const principal = this.principal(grant);
+        if (principal && !this.stopped && this.options.canWrite() && this.options.enabled())
+          await this.options.dispatchDailyTasks?.(grant.projectId, principal, grant.roleId, grant.scopeId, now);
+      });
+    };
+    await step(async () => {
       if (!Number.isFinite(Date.parse(now))) throw new Error("invalid schedule clock");
       const grants = [...new Map(this.options.grants().map(grant => [grantKey(grant), grant])).values()];
       const valid = grants.filter(grant => this.permitted(grant));
@@ -188,42 +200,32 @@ export class SchedulingPump {
       const validTiming = [...new Map(taskTimingGrants.map(grant =>
         [`${grant.projectId}\0${grant.actorId}\0${grant.roleId}`, grant])).values()]
         .filter(grant => this.taskTimingPermitted(grant));
-      if (!valid.length && !validTiming.length) {
-        this.current = { ...this.current, state: "no-authority", lastTickAt: now, lastCreated: 0 };
-        return empty("no-authority");
-      }
-      const occurrences: Occurrence[] = [];
-      let taskCopies = 0;
-      const timingErrors: unknown[] = [];
-      const processTiming = async (grant: ScheduleGrant) => {
-        try { taskCopies += await this.tickTasks(grant, now); }
-        catch (error) { timingErrors.push(error); }
-      };
+      if (!valid.length && !validTiming.length) { authorized = false; return; }
       for (const grant of valid) {
         if (!this.permitted(grant)) continue;
         const principal = this.principal(grant);
         if (!principal) continue;
-        const service = new SchedulingService(this.guardedStore(grant));
-        occurrences.push(...await service.tick(principal, grant.projectId, now, [grant.scopeId]));
-        if (this.options.directDispatch && this.permitted(grant)) await this.options.directDispatch.process(grant.projectId, principal, now);
+        const service = new SchedulingService(this.guardedStore(grant, occurrence => { occurrences.push(occurrence); }));
+        await step(() => service.tick(principal, grant.projectId, now, [grant.scopeId]));
+        if (this.options.directDispatch && this.permitted(grant)) await step(() => this.options.directDispatch!.process(grant.projectId, principal, now));
         if (this.options.taskTiming && this.permitted(grant))
           await processTiming(grant);
       }
-      for (const grant of validTiming) {
-        if (!this.options.taskTiming || !this.taskTimingPermitted(grant)) continue;
+      for (const grant of validTiming) await step(async () => {
+        if (!this.options.taskTiming || !this.taskTimingPermitted(grant)) return;
         const current = await this.options.taskTimingGrants?.() ?? [];
         if (!current.some(item => item.projectId === grant.projectId &&
-          item.actorId === grant.actorId && item.roleId === grant.roleId)) continue;
+          item.actorId === grant.actorId && item.roleId === grant.roleId)) return;
         await processTiming({ ...grant, scopeId: "task-timing:*" });
-      }
-      if (timingErrors.length) throw timingErrors[0];
-      this.current = { state: "idle", lastTickAt: now, lastError: null,
-        lastCreated: occurrences.filter(item => item.state === "created").length + taskCopies };
-      return { state: "completed", occurrences };
-    } catch (error) {
-      this.current = { ...this.current, state: "error", lastTickAt: now,
-        lastError: error instanceof Error ? error.message : String(error) };
+      });
+    });
+    const lastCreated = occurrences.filter(item => item.state === "created").length + taskCopies;
+    if (errors.length) {
+      const error = roundError(errors);
+      this.current = { state: "error", lastTickAt: now, lastError: error instanceof Error ? error.message : String(error), lastCreated };
       throw error;
     }
+    this.current = { state: authorized ? "idle" : "no-authority", lastTickAt: now, lastError: null, lastCreated };
+    return authorized ? { state: "completed", occurrences } : empty("no-authority");
   }
 }

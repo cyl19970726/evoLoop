@@ -111,7 +111,8 @@ export async function applyDecisionRequest(tx: Transaction, principal: Principal
 }
 
 const OWNER_SUBJECT_MAX = 240, BRIEF_QUESTION_MAX = 96, BRIEF_FACT_MAX = 100, QUESTION_MAX = 4000;
-const cut = (value: string, max: number) => value.length <= max ? value : value.slice(0, max - 1) + "…";
+// Never through the middle of a character: half of one cannot be stored, and the request would never be raised.
+const cut = (value: string, max: number) => value.length <= max ? value : value.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/u, "") + "…";
 /** What the user reads first about a Task: what is asked with its name, and up to three facts, without lines that only make sense to an Agent. */
 export function briefAbout(asks: string, title: string, facts: readonly string[]): DecisionReaderBrief {
   const clean = (value: string) => value.replace(/\s+/gu, " ").trim();

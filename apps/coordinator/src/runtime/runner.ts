@@ -915,6 +915,8 @@ export class RuntimeRunner {
   }
   /** Why a Session that was asked for is not being made yet; null when nothing keeps it waiting. */
   notCreatedYet(projectId: string, sessionId: string): string | null { return this.saidUnfit(this.faultKey(projectId, "session_create", sessionId)); }
+  /** The Runs that are not started because their engine will not do: it is too old, or does not say which it is. Not those that wait for their place. */
+  runsNotStarted(): string[] { return [...this.faults].flatMap(([key, fault]) => fault.runId && this.saidUnfit(key) ? [fault.runId] : []); }
   private async create(session: RuntimeSessionRecord): Promise<void> {
     if (!await this.authorized(session) || !await this.deps.allowedCwd(session.projectId, session.cwd)) return;
     if (this.deps.mayCreateSession && !await this.deps.mayCreateSession(session)) return;
