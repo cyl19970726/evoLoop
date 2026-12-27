@@ -5,8 +5,8 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUp, ChevronRight, LoaderCircle } from "lucide-react";
-import { everyMinute, midnightOf, turned } from "../../../shared/day";
-import { heardToday, squadOf } from "../../../shared/heard";
+import { everyMinute, midnightOf } from "../../../shared/day";
+import { heardToday, leftOutWords, squadOf } from "../../../shared/heard";
 import { betweenSquads, halfway, loadOf, organised, squadsAt, type Between, type Load, type Named, type SquadShown } from "../../../shared/squads";
 import { sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
 import { useLink, useResource, useZone } from "../../data/hooks";
@@ -26,6 +26,7 @@ import { Tell } from "./Tell";
 import { useTrack } from "./Track";
 import { useColumn } from "./useColumn";
 import { useFlow } from "./useFlow";
+import { useOfToday } from "./useOfToday";
 
 /** Between two squads side by side: with room for what they said, or without. */
 const wide = 92, narrow = 14;
@@ -62,12 +63,12 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; /** To one Task on 协作. */ onWork: (taskId: string) => void; onToday: () => void }) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped", [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
-  const fileRead = useResource("teamFile"), dayRead = useResource("teamDay"), meRead = useResource("me"), me = meRead.data, decisions = useResource("decisions").data, own = useResource("team"), forYou = useForYou();
+  const fileRead = useResource("teamFile"), { read: dayRead, day: today } = useOfToday("teamDay", clock), meRead = useResource("me"), me = meRead.data, decisions = useResource("decisions").data, own = useResource("team"), forYou = useForYou();
   const { workRead, work, team, stops, settled, missing, flow, now } = useFlow(clock), workOld = useTrust(workRead) === "old", { own: held } = useStops();
   const members = team?.members, one = members?.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   const [box, width] = useTrack();
-  // Of another day, or from before the messages were kept: it is being read again.
-  const day = zone && dayRead.data?.said as unknown && !turned(dayRead.data, clock, zone) ? dayRead.data : null, unheard = !day && !!dayRead.error || !me && !!meRead.error;
+  // From before the messages were kept, it is being read again as well as one of another day.
+  const day = today?.said as unknown ? today : null, unheard = !day && !!dayRead.error || !me && !!meRead.error;
   const head = (
     <PageHead title="团队"><Tabs at="members" onGo={onSide} /><span className="[&>*+*]:hidden">{([["team", own], ["file", fileRead], ["day", dayRead], ["work", workRead]] as const).map(([key, read]) => <Age key={key} read={read} />)}</span>
       {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
@@ -78,7 +79,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), at = squadsAt(members, file), waiting = sessionsWaitingForYou(decisions);
   // Counted only when the day was read to its end: a part of it would look like all.
   const heard = squads.length && day?.whole && zone && me ? heardToday({ day, members, file, decisions: null, me: me.actorId ?? "", since: midnightOf(clock, zone).toISOString() }) : null;
-  const { pairs, up } = betweenSquads(heard?.all ?? [], of, lead?.id ?? null), known = !!work && settled && !missing;
+  const leftOut = heard && leftOutWords(heard), { pairs, up } = betweenSquads(heard?.all ?? [], of, lead?.id ?? null), known = !!work && settled && !missing;
   const loads = known ? loadOf([...flow.long, ...flow.fine], at) : null, stuck = known ? halfway(flow.long, at) : [], titles = new Map(squads.map(({ name, title }) => [name, title])), title = (name: string) => titles.get(name) ?? name;
   const memberOf = (id: string | null) => members.find(member => member.id === id), nowOf = (member: TeamMember) => memberNow(member, waiting, held, offline);
 
@@ -160,7 +161,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
               {squads.length > 0 && <>
                 {unheard && <p role="status">今天谁跟谁说过话没读到</p>}
                 {(missing || !work && workOld) && <p role="status">哪个组手上有几件没读全</p>}
-                {!!heard?.untold && <p className="text-text-secondary">今天还有 {heard.untold} 条认不出是谁的，没算进来</p>}
+                {leftOut && <p className="text-text-secondary">今天说的话里没算进来的：{leftOut}</p>}
               </>}
             </div>
             {lead?.chat && me?.mayMessage !== false && !one && <div className="px-2"><Tell about={{ key: "squads", name: "怎么分组", label: "想怎么分组、谁报给谁", asks: "想怎么分组、谁报给谁，直接说" }} lead={lead} onOpenAgent={onOpenAgent} /></div>}

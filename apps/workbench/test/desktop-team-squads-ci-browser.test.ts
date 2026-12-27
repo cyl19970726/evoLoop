@@ -31,7 +31,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     assert.deepEqual(await mates(page, "接待组"), ["A 群助手，运行中", "B 群助手，在等你", "C 群助手，空闲"]); assert.deepEqual(await mates(page, "开发组"), ["开发甲，运行中", "开发乙，卡住"]);
     assert.deepEqual(await page.locator("p:has(> span > .sr-only)").evaluateAll((all: HTMLElement[]) => all.map(one => one.textContent)), ["接待组发给开发组 6 条", "开发组发给接待组 1 条", "体验组发给开发组 1 条"]);
     assert.equal(await words(squad(page, "卡在两个组中间")), "1 件卡在两个组中间 开发组交的，体验组 2 小时 48 分没接：团队交接报错修复 看这一件");
-    await page.getByText("今天还有 2 条认不出是谁的，没算进来").waitFor({ timeout: 1_000 }); assert.equal(await runsOver(page), false);
+    await page.getByText("今天说的话里没算进来的：2 条，发的或收的不在团队里").waitFor({ timeout: 1_000 }); assert.equal(await runsOver(page), false);
     for (const width of [1000, 700]) { await page.setViewportSize({ width, height: 860 }); assert.equal(await runsOver(page), false); assert.match(await words(squad(page, "开发组")), /开发乙停住了/); }
     // One under the other, what each said to the others stands in its own.
     assert.match(await words(squad(page, "接待组")), /开发组 6 条$/);
@@ -50,7 +50,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
   await t.test("no squads written: that, with everybody, and the box to say how", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsSquads([]) }); await toSquads(page); await squad(page, "还没分组").waitFor({ timeout: 5_000 });
     assert.equal(await words(squad(page, "还没分组")), "还没分组 复盘 A 群助手 B 群助手 C 群助手 开发甲 开发乙 独立体验 开发乙停住了，B 群助手在等你");
-    await page.getByRole("textbox", { name: "想怎么分组、谁报给谁" }).waitFor({ timeout: 3_000 }); assert.equal(await page.getByText("认不出").count(), 0);
+    await page.getByRole("textbox", { name: "想怎么分组、谁报给谁" }).waitFor({ timeout: 3_000 }); assert.equal(await page.getByText("没算进来").count(), 0);
   });
 
   await t.test("what was not read is said to be so: no numbers of a part of the day, and not that there are no squads", async t => {

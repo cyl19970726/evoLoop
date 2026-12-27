@@ -34,8 +34,8 @@ test("who belongs together goes by role and Session, not by what they sign with:
   const alike = file({ members: file().members.map(one => one.name === "a2" || one.name === "a3" ? { ...one, actorId: "both" } : one) });
   assert.deepEqual([...squadOf(members, alike)], [["a1", "a"], ["a2", "a"], ["a3", "a"], ["b1", "b"]]);
   // What is said to one of them by the third of the squad stays in it.
-  const { rows, untold } = heardToday({ day: { owners: {}, said: [{ id: "m1", at: "2026-01-15T01:00:00.000Z", from: "as-a1", sessionId: "s-a2" }, { id: "m2", at: "2026-01-15T01:00:00.000Z", from: "both", sessionId: "s-a1" }] }, members, file: alike, decisions: null, me: "me", since: "2026-01-15T00:00:00.000Z" });
-  assert.deepEqual(rows.map(({ id, own, others }) => [id, own, others]), [["squad:a", 1, 0], ["squad:b", 0, 0]]); assert.equal(untold, 1, "whose words those were cannot be told");
+  const { rows, shared } = heardToday({ day: { owners: {}, said: [{ id: "m1", at: "2026-01-15T01:00:00.000Z", from: "as-a1", sessionId: "s-a2" }, { id: "m2", at: "2026-01-15T01:00:00.000Z", from: "both", sessionId: "s-a1" }] }, members, file: alike, decisions: null, me: "me", since: "2026-01-15T00:00:00.000Z" });
+  assert.deepEqual(rows.map(({ id, own, others }) => [id, own, others]), [["squad:a", 1, 0], ["squad:b", 0, 0]]); assert.equal(shared, 1, "whose words those were cannot be told");
   const seats = [member("x", { roleId: "r", sessionIds: ["sx"] }), member("y", { roleId: "r", sessionIds: ["sy"] })], line = (name: string, sessionId: string | null) => ({ name, roleId: "r", actorId: name, sessionId });
   assert.deepEqual([...squadOf(seats, { members: [line("y", "sy")], sender: null, squads: [{ name: "a", title: "甲组", lead: null, members: ["y"] }] })], [["y", "a"]]);
   assert.deepEqual([...squadOf(seats, { members: [line("y", null)], sender: null, squads: [{ name: "a", title: "甲组", lead: null, members: ["y"] }] })], [], "which of two seats is not said");
