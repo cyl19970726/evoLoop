@@ -110,8 +110,8 @@ function recorded({ detail, handoffs, assignment, revisions, followUp, item: now
         : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}${item.state === "todo" && before.state !== "todo" ? "重开了" : "改了任务"}`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
-    // Left to the lead, that note is the service's own, and its words are what is said last of all.
-    ...followUp && now?.waits !== "lead" ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
+    // Left to the lead, that note is the service's own, and its words are what is said last of all; not where the person, or a stop, is.
+    ...followUp && (now?.waits !== "lead" || now.yours || now.stop) ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
   ];
 }
 

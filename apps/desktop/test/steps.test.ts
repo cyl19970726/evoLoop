@@ -148,6 +148,12 @@ test("what a person's own Session left to the lead waits for the lead, at 做: i
   // Read a moment before the list, the map still has the Session at it.
   const before = new Map([["merged", { id: "merged", place: "doing", working: true } as GoalMapTask]]);
   assert.deepEqual(seen(flowOf([left("merged", 5)], [], { ...known, map: before }, now).fine), [["merged", "做", "lead", LEAD, null, false, ago(5)]]);
+  // Somebody else was asked something on it: for that it waits, as the map has it.
+  const asked = new Map([["merged", { id: "merged", place: "waiting_other", waitingOn: "独立体验", waitingTaskId: null, since: ago(2) } as GoalMapTask]]);
+  assert.deepEqual(seen(flowOf([left("merged", 45)], [], { ...known, map: asked }, now).fine), [["merged", "做", "answer", null, LEAD, false, ago(2)]]);
+  // Sent back it is 返工, and what a person handed back is to be looked at first.
+  const back = standsAt(row("rework", { assignment: null, sentBack: true, delivery: sentBack, ownSessionLeft: { why: "merged", at: ago(5) } })); assert.deepEqual([back.waits, back.back], ["again", true]);
+  assert.equal(standsAt(row("ready", { assignment: null, personalHandoff: { state: "submitted", recipientActorId: "小林", version: 3, taskRevisionId: "r1", reviewBy: "小周" }, ownSessionLeft: { why: "merged", at: ago(5) } })).waits, "check");
   // Given to somebody since, it is theirs.
   assert.deepEqual([standsAt(row("ready", { ownSessionLeft: { why: "merged", at: ago(5) } })).by, standsAt(row("ready", { assignment: null, ownSessionLeft: null })).waits], ["s-dev", "assign"]);
 });

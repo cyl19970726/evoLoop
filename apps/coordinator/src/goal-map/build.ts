@@ -77,6 +77,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const prerequisite = task.waitingTask?.taskId ?? unmet ?? (responsible.kind === "task" ? responsible.id : null);
   const waitingTaskId = place === "waiting_other" && !byAsk ? prerequisite : null;
 
+  // Under way, and nobody is at it.
+  const nothing = place === "doing" && !atWork ? cameToNothing(task) : null, toLead = nothing === "merged" || nothing === "stuck";
   // The pages call the lead 统筹 and nothing else (docs/frontend/principles.md).
   const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "统筹" : null;
   let waitingOn: string | null = null;
@@ -84,19 +86,19 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
   else if (byAsk) waitingOn = lookup.name(facts.ask!.from);
   else if (waitingTaskId) waitingOn = lookup.title(waitingTaskId);
+  // The list still names the role the Task belongs to.
+  else if (toLead) waitingOn = person(null, "leader");
   // Nothing says who will mark the precondition or put the delivery right: the Task's owner, not the consumer the list names.
   else if (held) waitingOn = task.owner ? lookup.role(task.owner) : null;
   else if (responsible.kind === "role") waitingOn = responsible.id ? lookup.role(responsible.id) : null;
   else if (responsible.kind === "session") waitingOn = responsible.id ? lookup.session(responsible.id) : null;
   else if (personKinds.has(responsible.kind)) waitingOn = person(responsible.id, responsible.kind);
 
-  // Under way, and nobody is at it.
-  const nothing = place === "doing" && !atWork ? cameToNothing(task) : null;
   const since = place === "cancelled" ? null
     : place === "used" ? facts.usedAt ?? task.dates.completedAt
     : place === "handed_over" ? facts.handedAt ?? task.dates.completedAt
     : byAsk && !personPhase ? facts.ask!.at
-    : nothing === "merged" || nothing === "stuck" ? task.ownSessionLeft!.at
+    : toLead ? task.ownSessionLeft!.at
     : task.timing.current.startedAt;
 
   const open = place !== "cancelled" && !closed;

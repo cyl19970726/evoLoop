@@ -262,7 +262,7 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
       return { ...item, yours: true, ...known.carded.has(id) && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
     }
     // Something was asked of somebody else on the way: the phase does not say so, the map does.
-    if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again"].includes(at.waits)) return { ...item, waits: "answer", by: null, from: at.by, going: false, since: place.since };
+    if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) return { ...item, waits: "answer", by: null, from: at.by, going: false, since: place.since };
     // Its day has to be over first; from then on it is counted from when it was to be used.
     return at.waits === "use" ? { ...item, since: at.dueAt ?? null } : item;
   });
