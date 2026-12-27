@@ -28,6 +28,8 @@ export interface DocShelf {
   more: DocTab[];
   /** There is a report of some kind, also one that was not formally put out or was handed in: 报告 has its 看全部. */
   anyReport: boolean;
+  /** The service is from before it could list what says no kind: none of those is under 其他. */
+  unkindedUnread?: true;
 }
 export interface DocFound { items: DocRow[]; nextCursor: string | null }
 
@@ -58,8 +60,11 @@ export function takenWith(written: string, sentence: string): string {
   return words.includes(sentence) ? written : words ? `${words}\n${sentence}` : sentence;
 }
 
-/** A tab with nothing in it is not drawn. */
-export const tabsShown = (shelf: DocShelf): DocTab[] => docTabs.map(([tab]) => tab).filter(tab => shelf.tabs[tab].length > 0 || tab === "report" && shelf.anyReport);
+/** A tab with nothing in it is not drawn. 其他 is, beside others, when there is something to say about what it could not list. */
+export function tabsShown(shelf: DocShelf): DocTab[] {
+  const filled = docTabs.map(([tab]) => tab).filter(tab => shelf.tabs[tab].length > 0 || tab === "report" && shelf.anyReport);
+  return shelf.unkindedUnread && filled.length > 0 && !filled.includes("other") ? [...filled, "other"] : filled;
+}
 
 /** What a card shows: the document's own first picture or table, else its first lines. Nothing is drawn that the document does not have. */
 export type Cover = { kind: "figure" | "table"; markdown: string } | { kind: "lines"; lines: string[] } | { kind: "none" };

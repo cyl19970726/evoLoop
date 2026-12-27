@@ -281,6 +281,8 @@ export function whileReadOnlyHeld<T extends { reason: string; recovers?: true }>
 }
 interface RecoveryGate { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
   selfReleasing?: boolean; settled?: "completed" | "never_began" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
+  /** That one, minutes after it should have been open: the resume was refused, or the runtime is not back. */
+  roomOverdue?: boolean;
   /** A lost Codex child cut the last Turn off; the service opens the gate by itself once the child is back (migration 214). */
   childLossReleasing?: boolean;
   /** The gate belongs to a claimed Task: once it goes on, it comes to the acceptance, and a person decides that. */
@@ -310,7 +312,8 @@ function holdOf(value: RecoveryGate): RecoveryHold | null {
   if (value.unreleasable) return wait("RECOVERY_BLOCKED", value.unreleasable === "retry_decision"
     ? "会话停住了：一项任务失败了，要先在会话页决定是否重试。" : "会话停住了：它的模型设置还没确认，要先在会话页核对。",
     "处理好以后，话会按先后顺序送过去。");
-  const reason = value.failureCategory === "quota_exhausted" ? "会话上次因模型额度用完停住了，确认额度恢复后要放行。"
+  const reason = value.roomOverdue ? "会话上次因模型服务没有容量停住了，到点没自己恢复，要放行。"
+    : value.failureCategory === "quota_exhausted" ? "会话上次因模型额度用完停住了，确认额度恢复后要放行。"
     : value.failureCategory === "authentication_failed" ? "会话上次因模型服务登录失效停住了，确认登录恢复后要放行。"
       : "会话停住了，要放行。";
   return { code: "RECOVERY_BLOCKED", reason, action: "放行这个会话，话会按先后顺序自动送过去。", canRelease: true };
