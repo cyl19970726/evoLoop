@@ -32,7 +32,8 @@ async function still(page: any) {
 /** The fonts in, nothing sliding or scrolling: a list that still settles takes the bar away, as any scroll does. */
 const settled = async (page: any) => { await page.evaluate(() => document.fonts.ready); await arrived(page); await still(page); };
 /** Drags from the start of `from` to the end of `to`, as a person marks words. */
-async function mark(page: any, from: string, to: string = from) {
+/** `down`: what happens once the pointer is down, before it moves. */
+async function mark(page: any, from: string, to: string = from, down?: () => Promise<unknown>) {
   const spot = (needle: string, end: boolean) => page.evaluate(([text, last]: [string, boolean]) => {
     const walker = document.createTreeWalker(document.querySelector('[aria-label="对话"]')!, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -46,7 +47,7 @@ async function mark(page: any, from: string, to: string = from) {
     throw new Error(`no words: ${text}`);
   }, [needle, end]);
   const a = await spot(from, false), b = await spot(to, true);
-  await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 8 }); await page.mouse.up();
+  await page.mouse.move(a.x, a.y); await page.mouse.down(); await down?.(); await page.mouse.move(b.x, b.y, { steps: 8 }); await page.mouse.up();
 }
 /** What the page itself put on the clipboard at each copy: the two readings it filled into the copy's event. */
 const watchCopies = (page: any) => page.evaluate(() => {
@@ -288,6 +289,20 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
     // A letter with a key of its own: the driver types Chinese without any key, which a person's input method does not.
     await page.keyboard.press("a");
     await marked(page).waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("the box does not take the focus back in the middle of the next marking", async t => {
+    const { page } = await open(t, dist, { clock, chat: conversation() });
+    await settled(page);
+    await holdClock(page);
+    // A press on the blank of the chat: the box takes the focus back a moment later, here once the page's clock is moved.
+    const list = (await page.getByRole("region", { name: "对话" }).boundingBox())!;
+    await page.mouse.click(list.x + 4, list.y + 4);
+    // That moment comes late, after the pointer is down again and before it has moved: nothing is marked yet.
+    await mark(page, "手机上", "手机上", () => pass(page, 10));
+    await pass(page, 10);
+    await marked(page).waitFor({ timeout: 3_000 });
+    assert.equal(await page.evaluate(() => window.getSelection()!.toString()), "手机上");
   });
 });
 
