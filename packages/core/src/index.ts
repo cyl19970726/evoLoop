@@ -47,6 +47,7 @@ import { applyTeam, guardTeamCommand } from "./team.js";
 import { acceptanceNobodyCouldGive } from "./acceptance-signable.js";
 import { applyFlow, flowPin, flowReviewConditions } from "./flow.js";
 import { applyRoleSettings } from "./role-settings.js";
+import { applyGoalMeasure } from "./goal-measure.js";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 export * from "./communication.js";
 import { applySessionAssignment } from "./session-assignments/index.js";
@@ -476,6 +477,7 @@ export class WorkflowService {
         nested => this.apply(tx, principal, nested, now, subjectsFor, methodResultReview, bypassedStaffingChecks));
     if (command.type === "flow.configure") return applyFlow(tx, principal, command, now);
     if (command.type === "role.settings.configure") return applyRoleSettings(tx, principal, command, now);
+    if (command.type === "goal.measure.set" || command.type === "goal.reading.record") return applyGoalMeasure(tx, principal, command, now);
     if (command.type === "team.configure" || command.type === "team.dispatch" ||
         command.type === "task.handoff.respond" || command.type === "task.handoff.release")
       return applyTeam(tx, principal, command, now, this.deps);

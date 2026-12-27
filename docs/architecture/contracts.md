@@ -83,6 +83,8 @@
 | `discussion.receipt.record` | `task` | 否 |
 | `goal.create` | `task` | 否 |
 | `goal.revise` | `task` | 否 |
+| `goal.measure.set` | `task` | 是 |
+| `goal.reading.record` | `task` | 是 |
 | `observation.record` | `task` | 否 |
 | `stage.propose` | `task` | 否 |
 | `stage.milestone.set` | `task` | 否（改已接受阶段的到期日、检查办法另需 Task 决定权） |
@@ -1489,7 +1491,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - 命令都要 `management` 类别与决定权：`schedule.dispatch.set`（设分发策略）、`schedule.directList.set`（按偏好顺序整体替换某个 Role 的直派名单）、`schedule.directEntry.withdraw`（把一个定时项从队伍撤下，必须选 `cancel` 取消 Task 或 `to_leader` 交 Leader，这时才补上它没发过的“待分诊”）。
 - **到点。** 同一事务里生成 occurrence、Task 和一行 `pending` 派发意图，并关掉这一个 Task 的待分诊通知（`schedule_direct_intent`）。之后服务进程内的派发主体（`ScheduleDirectDispatcher`，随日程泵运行；重启后也会做完所有 `pending`）选 Session：**先空闲的，再队伍最短的，一样长按名单顺序**，另可由 `sessionAuthorized` 再核私有配置里的执行授权；选定后用 `line.append`（来源 `schedule`）追加到队尾。
 - **只读观测。** 项目读权限可读三块事实：`GET /api/projects/:projectId/schedules/:id/dispatch` 返回当前策略，尚未配置时明确为 `null`；`GET /api/projects/:projectId/roles/:id/direct-list` 返回 Role 的有序 Session 名单与版本；`GET /api/projects/:projectId/schedules/:id/dispatches?limit=&cursor=` 按 `plannedAtUtc` 从旧到新分页返回 `plannedAtUtc`、`state`、`reason`、`taskId`、`sessionId`、`entryId`、`decidedAt`、`dispatchedAt`、`escalatedAt`。`plannedAtUtc` 与同日程 occurrence 的时间相同；分页游标只属于发出它的项目与日程。CLI 对应 `read schedule --dispatch|--dispatches` 与 `read role --direct-list`。
-- **例行健康读取。** `GET /api/projects/:projectId/routine-health`（项目成员只读，契约 `@evoloop/contracts/routine-health`）一次返回全部日程与定时任务系列的上次触发、连续跳过、下次时间、逾期标记，由 `PgRoutineHealth` 的一条查询和 `buildRoutineHealth` 推算，不落库；逾期是核对水位落后一个周期加 30 分钟且没有触发记录。
+- **例行健康读取。** `GET /api/projects/:projectId/routine-health`（项目成员只读，契约 `@evoloop/contracts/routine-health`）一次返回全部日程与定时任务系列的上次触发、连续跳过、下次时间、逾期标记，由 `PgRoutineHealth` 的一条查询和 `buildRoutineHealth` 推算，不落库；逾期是核对水位落后一个周期加 30 分钟且没有触发记录。旁边的 `outside` 是电脑自己定时跑的那些，见[服务外面定时的活](outside-schedules.md)。
 
 **不变量与失败保证。**
 

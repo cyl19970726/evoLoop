@@ -35,7 +35,7 @@ mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 
 ## 一张画布是什么
 
-一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。你在页面上改、智能体同时写同一个文件，两边的都在；放不到一起的，当场说一句，那份留在 `.canvas/` 里。只有一种看不见：一个程序把文件开着超过十分钟才写。能放进 git，能打包发给人。给智能体读的说明用英文写，它画出来的字跟着你说的话走。写法见[文件怎么写](references/format.md)，要讲架构、讲原理先看[怎么找出机制](references/mechanism.md)，画法见[怎么画，人才看得懂](references/drawing.md)、[怎么画得好看](references/looks.md)和[画结构、画流程](references/diagrams.md)，里面有五种现成的样子：
+一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。你在页面上改、智能体同时写同一个文件，两边的都在；放不到一起的，当场说一句，那份留在 `.canvas/` 里。只有一种看不见：一个程序把文件开着超过十分钟才写。能放进 git，能打包发给人。给智能体读的说明用英文写，它画出来的字跟着你说的话走。写法见[文件怎么写](references/format.md)，要讲架构、讲原理先看[怎么找出机制](references/mechanism.md)，画法见[怎么画，人才看得懂](references/drawing.md)、[怎么画得好看](references/looks.md)和[画结构、画流程](references/diagrams.md)，里面有五块样板，只看怎么摆，颜色按你要讲的事来定：
 
 ![五种样子：讲谁做什么的全图，讲缺哪样的图纸，选方案的蓝黄，看进度的夜台，讲数字的账本](references/looks/all.png)
 
@@ -43,7 +43,7 @@ mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 | --- | --- |
 | 新开一张，加一块 | `new`、`add`、`tidy` |
 | 开给人看，关上 | `open`、`status`、`stop` |
-| 挑毛病，截图 | `check`、`shot`。只有框和字、没有图的块也会说出来 |
+| 挑毛病，截图 | `check`、`shot`。字贴着框边、上下排差一点没对齐、只有框和字没有图的块，也会说出来 |
 | 听人说，回他 | `said`、`wait`、`answer`、`view`；他圈着一片说的，`shot --said 第几条` 看得到圈在哪 |
 | 留一版，看差别 | `keep`、`versions`、`diff`。差别是跟留过的版比的，动手改之前先留一版 |
 | 给别人 | `export`：图片、PDF、一页 HTML 只能看；压缩包、文件夹里有画布本身，对方也有这个程序就能接着改。说过的话不带，要带加 `--words` |
