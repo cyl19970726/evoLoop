@@ -165,13 +165,13 @@ export function Handed({ delivery, pull, linked, read: pullsRead, who, when, pie
   const arrive = useArrive(to, !!drawing);
 
   const pulls = linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
-    <h3 className="font-semibold">这件任务关联的 PR</h3>
+    <h3 className="text-body font-semibold">这件任务关联的 PR</h3>
     {linked.map(item => <Read key={item.number} pull={item} pulls={pullsRead} />)}
   </section>;
   // One not among the pieces, as one whose address was not read: said here as in the list.
   const unlisted = pull && !pieces?.some(piece => piece.pull?.number === pull.number) ? <Read pull={pull} pulls={pullsRead} /> : null;
   const said = delivery.technicalEvidence && <section className="flex flex-col gap-1.5 border-t border-border pt-3.5">
-    <h3 className="font-semibold">交的人说</h3>
+    <h3 className="text-body font-semibold">交的人说</h3>
     {/* No attachments of its own, and the Task's are not the hand-in's: a picture it names is only named. */}
     <div className="text-text-secondary"><PlaceImage.Provider value={null}><Markdown source={delivery.technicalEvidence} /></PlaceImage.Provider></div>
   </section>;
@@ -197,7 +197,7 @@ export function Handed({ delivery, pull, linked, read: pullsRead, who, when, pie
         <p className="text-label text-muted-foreground">{who} · {when}</p>
         {pieces ? (
           <div ref={arrive} className="flex flex-col gap-4">
-            <h3 className="font-semibold">这次交了 {pieces.length} 样</h3>
+            <h3 className="text-body font-semibold">这次交了 {pieces.length} 样</h3>
             {pieces.map(piece => <One key={`${piece.key} ${piece.held.artifactRef}`} piece={piece} given={piece.key === first?.key && ref ? read : undefined} onLook={() => onShow(piece.key)} />)}
             {unlisted}
           </div>

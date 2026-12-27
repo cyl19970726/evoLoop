@@ -54,5 +54,5 @@ export function PieceList({ pieces, stacked = false, onShow }: { pieces: readonl
 /** The list as it stands in the left column, above what the person is asked. */
 export function PiecesHanded({ pieces, onShow }: { pieces: readonly Piece[]; onShow: (key: string) => void }) {
   const title = `这次交了 ${pieces.length} 样`;
-  return <section aria-label={title} className="flex flex-col gap-2"><h3 className="font-semibold">{title}</h3><PieceList pieces={pieces} onShow={onShow} /></section>;
+  return <section aria-label={title} className="flex flex-col gap-2"><h3 className="text-body font-semibold">{title}</h3><PieceList pieces={pieces} onShow={onShow} /></section>;
 }
