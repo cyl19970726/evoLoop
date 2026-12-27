@@ -67,7 +67,7 @@ function harness(options: { items?: (turnId: string) => unknown[]; teamVersion?:
     cardsAwaitingTask: async () => [...cards.values()].filter(c => c.state === "task_pending" || (c.state === "task_created" && !c.dispatchedAt && !c.dispatchRefusal)).map(c => ({ ...c })),
     markTaskCreated: async code => { const c = cards.get(code)!; if (c.state === "task_pending") { c.state = "task_created"; c.taskCreatedAt = "now"; } },
     markDispatch: async (code, _g, result) => { const c = cards.get(code)!; if ("to" in result) { c.dispatchedTo = result.to; c.dispatchedAt = result.at; } else c.dispatchRefusal = result.refusal; },
-    occurrences: async (code): Promise<ProblemOccurrence[]> => [{ errorCode: code, generation: 1, groupId: "g", groupLabel: "JUN", sessionId: "s", turnId: "t",
+    occurrences: async (code): Promise<ProblemOccurrence[]> => [{ errorCode: code, generation: 1, groupId: "g", groupLabel: "1 号群", sessionId: "s", turnId: "t",
       orderRef: "T-1", accountRef: null, operation: "order.fail", httpStatus: 403, source: "envelope", observedAt: "2026-12-22T03:00:00.000Z" }],
   };
   const reads = new Map<string, number>();
@@ -155,11 +155,11 @@ test("the defect Task names every occurrence and, for a recurrence, the earlier 
     dispatchRefusal: null, version: 2 };
   const occurrence = (order: string, label: string): ProblemOccurrence => ({ errorCode: "FORBIDDEN", generation: 2, groupId: "g", groupLabel: label, sessionId: "s", turnId: "t",
     orderRef: order, accountRef: null, operation: "order.fail", httpStatus: 403, source: "envelope", observedAt: "2026-12-22T03:00:00.000Z" });
-  const cmd = defectTaskCommand(entry({ defect: { threshold: 2, owner: "dev-role", consumer: "user-check" } }), projectId, card, [occurrence("T-1", "JUN"), occurrence("T-2", "Bella")]);
+  const cmd = defectTaskCommand(entry({ defect: { threshold: 2, owner: "dev-role", consumer: "user-check" } }), projectId, card, [occurrence("T-1", "1 号群"), occurrence("T-2", "2 号群")]);
   assert.equal(cmd.taskId, card.taskId);
   assert.equal(cmd.consumer, "user-check");
-  assert.match(cmd.content, /JUN｜单号 T-1/);
-  assert.match(cmd.content, /Bella｜单号 T-2/);
+  assert.match(cmd.content, /1 号群｜单号 T-1/);
+  assert.match(cmd.content, /2 号群｜单号 T-2/);
   assert.match(cmd.content, /复发.*30000000-0000-4000-8000-000000000001/);
   assert.equal(commandSchema.safeParse(cmd).success, true, "the command is a valid task.create");
 });

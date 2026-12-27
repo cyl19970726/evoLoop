@@ -7,4 +7,8 @@ import "./main.css";
 (globalThis as { __webpack_nonce__?: string }).__webpack_nonce__ = document.querySelector<HTMLMetaElement>('meta[name="csp-nonce"]')?.content ?? "";
 
 window.addEventListener("online", () => { void ask("network.back", {}); });
+// A file let go where nothing takes it does nothing at all: it is never opened in place of the page.
+const carriesFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
+window.addEventListener("dragover", event => { if (carriesFiles(event) && !event.defaultPrevented) { event.preventDefault(); event.dataTransfer!.dropEffect = "none"; } });
+window.addEventListener("drop", event => { if (carriesFiles(event)) event.preventDefault(); });
 createRoot(document.getElementById("root")!).render(<App />);

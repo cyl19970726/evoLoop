@@ -11,8 +11,8 @@ spec:
       actorId: demo-ops-leader
       roleId: 20000000-0000-4000-8000-000000000201
       sessionId: 30000000-0000-4000-8000-000000000201
-    - name: group-jun
-      actorId: demo-group-jun
+    - name: group-1
+      actorId: demo-group-1
       roleId: 20000000-0000-4000-8000-000000000202
       sessionId: 30000000-0000-4000-8000-000000000202
     - name: tte-dev

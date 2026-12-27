@@ -52,8 +52,8 @@ test("main.ts wiring: enabled entries only, the interval, the send gate's mode, 
   const group = "50000000-0000-4000-8000-000000000001";
   assert.deepEqual(await wiring(undefined).gateSettings(projectId, group), DEFAULT_GATE_SETTINGS);
   assert.deepEqual(await wiring([entry({ enabled: false, gateRules: { answerSimilarity: 0.5 } })]).gateSettings(projectId, group), DEFAULT_GATE_SETTINGS, "a disabled entry");
-  const tuned = await wiring([entry({ gateRules: { answerSimilarity: 0.5 }, groups: [{ groupId: group, owners: [{ senderId: "wxid_hhh", label: "HHH" }] }] })]).gateSettings(projectId, group);
-  assert.deepEqual([tuned.tuning.answerSimilarity, tuned.owners.map(o => o.label)], [0.5, ["HHH"]]);
+  const tuned = await wiring([entry({ gateRules: { answerSimilarity: 0.5 }, groups: [{ groupId: group, owners: [{ senderId: "wxid_lead_a", label: "负责人甲" }] }] })]).gateSettings(projectId, group);
+  assert.deepEqual([tuned.tuning.answerSimilarity, tuned.owners.map(o => o.label)], [0.5, ["负责人甲"]]);
   // A groupHarness section that does not parse: the pump's round fails and reports it. The send gate fails too, never reading it as "observe"
   // (an enforcing project would let everything through): /outbound answers 5xx and the CLI treats the gate as unavailable.
   const broken = harnessWiring(async () => ({ groupHarness: undefined, groupHarnessError: "Invalid groupHarness configuration, the harness is off: 0.gateRules.answerSimilarity: Too small" }));
@@ -63,7 +63,7 @@ test("main.ts wiring: enabled entries only, the interval, the send gate's mode, 
 
   const asked: string[] = [];
   const store = (): HarnessContextStore => ({
-    sessionGroup: async () => { asked.push("sessionGroup"); return { groupId: "50000000-0000-4000-8000-000000000001", label: "JUN 群", state: "active", sessionActorId: "assistant" }; },
+    sessionGroup: async () => { asked.push("sessionGroup"); return { groupId: "50000000-0000-4000-8000-000000000001", label: "1 号群", state: "active", sessionActorId: "assistant" }; },
     practices: async () => { asked.push("practices"); return []; },
     takeovers: async () => { asked.push("takeovers"); return []; },
   });

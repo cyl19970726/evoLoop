@@ -288,5 +288,5 @@ test("under it, where it cannot be set going from here, what it waits for: never
   const says = (state: StopState | null, why: string | null, cause: string | null = "连不上模型") => notFromHere({ state, why, cause });
   assert.deepEqual([says("ready", "它停住了，要你点“让它接着做”。"), says("provider", "模型额度用完了，它停着，要先等额度恢复。"), says("provider", null), says("stuck", "它停住了：上一轮结果不明，要先核对。"), says("unreleasable", "它停住了，要你点“让它接着做”。"), says("unreleasable", "连不上模型。")],
     [null, "模型额度用完了，它停着，要先等额度恢复。", null, "上一轮结果不明，要先核对。", null, null]);
-  assert.deepEqual([says("outdated", null), says("unpermitted", "它停住了，要你点“让它接着做”。"), says(null, null, null), says(null, null)], ["服务版本旧，这里没法让它接着做，请先升级服务", "要统筹来点“让它接着做”。", "没读到原因", null]);
+  assert.deepEqual([says("outdated", null), says("unpermitted", "它停住了，要你点“让它接着做”。"), says(null, null, null), says(null, null)], ["服务版本旧，这里没法接着做，请先升级服务", "要统筹来点“接着做”。", "没读到原因", null]);
 });
