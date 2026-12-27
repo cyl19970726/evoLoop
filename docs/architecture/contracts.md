@@ -53,7 +53,8 @@
 
 - 跨系统引用使用稳定的项目、任务、日程、文档、文档修订、关系、来源、逻辑 Role、Session、操作和成果标识。外部平台 ID 保留在各自的链接表（任务投影的 `collaboration_binding`、消息 Connector 的 `connector_message_link`），不能把可变化的标题或会话窗口名当唯一身份。
 - 每条可追溯变更至少记录行为者与承载 Session、发生时间、所读基线、写入意图、操作 ID 与结果依据；可见范围跟随来源权限，不因被摘要引用而自动公开。
-- 身份文件在服务启动时读取，改了要重启服务才生效。
+- 服务启动时读一次身份文件，普通请求按那一份认，改了要重启服务才生效。开终端、实时更新、核对发送人这些地方每次现读：改了马上生效，写成这一版不认得的样子，也马上出错。
+- 身份文件的一条，`token` 和 `tokenFingerprint` 正好写一个，都写、都不写，整份拒绝。指纹是 `sha256("decision-recipient-v1\0" + 钥匙)` 的 64 位小写十六进制，和“要你决定”记收件人用的是同一个数，所以同一把钥匙从原文换成指纹，开着的问题照样认得他；换一把新钥匙就不认得了。同一把钥匙不能给两条用，一条写原文、一条写它的指纹也不行。报错和日志里不带钥匙，也不带指纹。换法见[本机运行](../development/local-run.md#环境与启动)。
 - 服务启动时只接受新格式；含 `read`/`write`/`review` 的旧文件被明确拒绝并给出迁移提示，不会静默解释。`evoloop identity migrate` 先输出逐身份的转换前后表，再写新的 0600 文件：`read` 变为项目成员读取（不再出现在 `permissions`），`write` 变为 `task`、`document`、`session`，`review` 只有在显式 `--confirm-review-as-management` 后才变为 `management` 加决定权。因此旧的 `review` 不会静默扩大成项目管理，旧 `read` + `write` 的身份也不会自动获得开工、关闭或阶段决定。逐条规则和私有配置步骤见[本机运行](../development/local-run.md#环境与启动)。
 
 **代码位置。** 类型 `packages/contracts/src/identity.ts`；逐命令策略 `packages/core/src/command-policy.ts`。
@@ -119,6 +120,7 @@
 | `document.adopt` | `document` | 是 |
 | `document.archive` | `document` | 是 |
 | `document.publish` | `document` | 是 |
+| `document.reportDay.set` | `document` | 是 |
 | `document.restore` | `document` | 是 |
 | `runtime.handoff.record` | `session` | 否 |
 | `session.input.reply` | `session` | 否 |
@@ -341,8 +343,8 @@
 **命令与查询。**
 
 - `task.create` 接收 title、content、acceptance（或 `acceptanceItems`）、owner 和按需元数据，一次创建 Task 与主 DocumentRevision。验收相关字段（`acceptanceTarget`、`acceptancePurpose`、`acceptancePrecondition`、`completionBoundary`）和界面申报见[验收](#验收声明接力与关闭条件)。
-- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`。
-- 申报改变界面（`affectsInterface: true`）的任务必须用方法 `method-prototype-ui`（照原型改界面）：创建、把任务改成界面任务、改方法这三种时候检查，缺了或写别的时拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`。创建被拒时任务没有建出来，提示是在原创建命令里补上方法、换新的 operation ID 重提；另两种提示用 `task.update` 补，已开工的先 `task.reopen`。规则之前建的、没有方法的界面任务，不碰这两项的修订（工作台改标题、改验收、统筹转交负责人）照常通过；给已开工的这种任务补方法和别的换方法一样，要先退回待办。工作台新建任务选“改界面”时自动带上它。
+- `task.create`、`task.update` 写 `method` 时，由服务按当前源码提交核对，读不到返回 `TASK_METHOD_UNKNOWN`；省略则沿用上一修订，只在 todo 时可改。任务输入签名只在写了方法时包含它。`GET /api/projects/:projectId/task-methods` 列出可用方法及固定引用。派单首包（两种协议）和验收交接带同一提交、同一哈希的读取命令，经读者自己 Role 的固定 skill 路由读取；`work acceptance mine` 的直接验收项带 `method` 与 `methodGuidance`；没写方法、有画稿的界面任务，这里的 `method` 是 `method-prototype-ui`。
+- 申报改变界面（`affectsInterface: true`）的任务，要么方法是 `method-prototype-ui`（照原型改界面），要么[要交的几样](#一件任务交几样)里有画稿。改前截图和目标图两种都要。创建、把任务改成界面任务、改方法、改 `parts` 这四种时候检查，两样都没有就拒绝，错误码 `TASK_INTERFACE_METHOD_REQUIRED`。创建被拒时任务没有建出来，提示是在原创建命令里补上方法、换新的 operation ID 重提；另两种提示用 `task.update` 补，已开工的先 `task.reopen`。规则之前建的、没有方法的界面任务，不碰这两项的修订（工作台改标题、改验收、统筹转交负责人）照常通过；给已开工的这种任务补方法和别的换方法一样，要先退回待办。工作台新建任务选“改界面”时自动带上它。
 - `task.start` 校验当前版本、实际授权和固定原件，原子发布主正文、封存 BasisSet 并进入 `in_progress`；外部材料可显式加入，主正文自动加入，无需另建或采纳其他 Document。`task.start` 保留明确的 Task 决定权核验；状态简化不把旧提议自动变成已获准运行。
 - 执行中改变正文或验收，须先核清在途运行，再显式 `task.reopen` → `task.update` → `task.start`。
 - `delivery.record` 登记后 Task 仍是 `in_progress`。`delivery.record.runId` 可显式关联同项目、同 Task 的确定终态 Run；登记前核对当前完整业务输入与该 Run 的固定执行修订一致（不一致为 `DELIVERY_INPUT_CHANGED`）。约定了验收的 Task 还要核来源：提交者取自该 Run 已封存的签名提交（`ordinary.submit` 或受管 `worker.submit`）；Run 已 `completed`、没被叫停、不是受管 Run、也没有任何签名提交时，只认这个 Run 的固定接收者本人登记，提交者记为他；其余一律 `DELIVERY_ORIGIN_UNVERIFIED`。这样“Run 已完成、还没有交付记录”的 Task 由原承担者自己补记，不用开新 Run。
@@ -446,7 +448,7 @@
 
 后两列是写给人和智能体看的，系统不照着动。要不要问使用者，看的是改动碰了什么，不看有没有写哪一样零件。
 
-**任务上写要哪几样。** `task.create`、`task.update` 的 `parts` 是 `[{kind, name?, without?}]`，最多 8 样。`name` 不写就用这一种的中文名，不能重名；`without` 写“为什么不要这一样”，留在约定里读得到，交的时候不要它。它存在任务的约定里（`proposal.parts`），不进任务输入签名。`task.update` 不写就不动，写了就是全部，写空数组等于不要零件。
+**任务上写要哪几样。** `task.create`、`task.update` 的 `parts` 是 `[{kind, name?, without?}]`，最多 8 样。`name` 不写就用这一种的中文名，不能重名；`without` 写“为什么不要这一样”，留在约定里读得到，交的时候不要它。它存在任务的约定里（`proposal.parts`），不进任务输入签名。`task.update` 不写就不动，写了就是全部，写空数组等于不要零件；方法页默认要的除外：那几样要同时换掉方法，或者写上 `without`。
 
 ```json
 "parts": [{ "kind": "pull_request" }, { "kind": "document", "name": "装法说明" }]
@@ -476,7 +478,17 @@
 
 改界面的任务，画稿那一样不能写 `without`（`TASK_PARTS_INVALID`）。
 
-**还没有的。** 方法页写默认要哪几样；改界面的任务凭“画稿”这一样换别的方法；按另外几样反查任务。
+**默认要哪几样，写在方法页里。** 方法 skill 头部的 `metadata.parts` 写零件的中文名，几个用顿号隔开，例如 `parts: PR`。有这一行的：
+
+- 登记时没写 `parts`，照这一行带上；改界面的任务再带上画稿。流转接走的和只做决定的不带。
+- 自己写了 `parts`，写的就是全部。默认的哪一样不要，也要写上并带 `without`，不然拒（`TASK_PARTS_INVALID`），提示里有能照抄的写法。
+- 从方法页来的那一样，服务记 `fromMethod: true`，每一种最多记一样：原来记着的那一样还在就还是它，不然是这一种里头一个不是以前自己写的。方法页还没要的时候就自己写好的那一样，一直算自己写的，换掉方法也留着；换方法时连着重写 `parts` 的，照新登记算。命令里不收这个字段；自己写的、方法页没要的，没有这个记号。不改界面的任务，画稿不记。
+- **只有换方法、改 `parts`、“是不是改界面”变了，才重算。** 别的改动原样照抄，老任务改个标题不会多出一样；改了方法页，已经登记的任务也不跟着变。换方法时，旧方法带来的去掉，自己写的留着。从改界面改成不改，自动带的画稿去掉。
+- 写了不认得的名字，用这一页登记就拒（`TASK_METHOD_PARTS_UNKNOWN`），说明是哪个词。仓库里有一条测试核每一页都认得。
+
+有画稿、方法又不是 `method-prototype-ui` 的界面任务（没写方法的也算），做的人的任务输入里多一段“改页面照的那一页”，试的人的方法说明里也有这一句，指到同一份 `method-prototype-ui` 的固定版本。知道试的人是哪个职责时，给的是能直接读的命令；不知道时，写明 skill 名、提交和哈希。
+
+**还没有的。** 按另外几样反查任务。
 
 ### 真用过和验收条目
 
@@ -556,6 +568,102 @@
 
 **迁移 200 和旧数据。** 加三张表、`task_proposal` 四个可空列、`session_line_entry` 一个可空列；把四条 CHECK 换成更宽的（完成条件、变化种类、返工来源、队列放行种类）。不改旧行、不回填。旧任务没有条目，`acceptance` 原样读；完成条件为空或 `delivered`、`merged` 照原来关闭；两张真用表对它们是空的。迁移按号顺序执行，199 必须先于 200 合入。
 
+### 改进任务：开工前的一道门
+
+一件改进任务只改队伍的一处做法、检查、工具、规矩、本事或人手，装上以后到约好的日子回来看有没有用（[DEC-074、DEC-083](../decisions.md)）。它就是一件 `used` 任务，靠 `method: method-improve-one-thing` 认出来，没有自己的表、列和命令。写法和怎么验见项目 skill `method-improve-one-thing`。
+
+**默认关着。** 私有配置 `improvementTasks` 没列的项目，这个方法名就是一页普通手册，什么都不拦。列了的，登记照样不拦，开工前拦。这一段写错，或者它要用的 `leaderResultNotices` 写错，不当成关着：这一类任务派不出去，回 503 `CONFIGURATION_SECTION_CLOSED`，写明是哪一段、请实例管理员改；队伍里轮到的先等着，改好自己接着走，同一支队伍里排在它后面的也跟着等。这时不知道哪个项目开了，所以没开的项目里这一类任务也派不出去。别的方法的任务不读这一段。
+
+**在哪拦。** 任务还是待处理时：`line.append`（`team.dispatch` 派给有会话的成员也走这里）、`task.assignment.set`、`team.dispatch` 派给没有会话的个人、`task.start`，都调同一个 `assertImprovementAgreed`。队伍轮到它时再查一遍。没有会话的个人其实接不了这一类任务：那条路带不了 `parts`，而这一类要交一份文档。已经开工的不查，所以打开开关不影响正在做的。按顺序查三样：
+
+| 查什么 | 拒绝码 | 说明 |
+| --- | --- | --- |
+| 写齐了没有 | `IMPROVEMENT_INCOMPLETE` | 一次说全缺哪几处：正文的五个小标题、`liveUsePlan`（日子要在哪天装以后，按 `projectTimeZones` 的日历天算，没配按北京）、`completionBoundary: used`、`parts` 里有一份文档。交的是“装在哪、什么时候装的、到哪看得出来”，不是 PR |
+| 该点头的人点了没有 | `IMPROVEMENT_NOT_AGREED` | 谁排进队伍、谁点开工，就是谁点头。归使用者点头的，使用者在“待我决定”里答过“可以改”，统筹也派得出去（见下一节）。只分派给会话不算：分派时查一遍，开工时还要再查开工的人 |
+| 有没有别的还在试 | `IMPROVEMENT_ON_TRIAL` | 一个项目同时只试一处。开了工、当前这份“交了”还没有好的真用记录的，占着位置；排在队伍里等的也占，拿出队伍就让出来。记成不好的，取消或退回待办才让出来；先把改动换回原样再这样做，系统不核 |
+
+**谁点头**只在一处算（`whoAgrees`）。改到的人里有统筹或复盘、写的是“所有人”、名字不在团队文件里；改的是规矩、本事、人手；碰到 [DEC-080](../decisions.md) 那六样里除花钱以外的，或者没写清（本来就在花的归统筹，先写清为什么；新买东西、新开开销、改付款的代码写“新开销或改付款”，归使用者，见 DEC-083）；统筹自己提的，或者没写全谁提的、原话在哪：都只有 `projectOwners` 写的使用者能派。别的，统筹或使用者能派。认不出的一律归使用者。统筹和复盘按团队文件里那个成员的岗位认：`templateKey` 是 `lead`、`cognition`，或者岗位收 Leader 通知。模板看这项职责最近一次被接受的那一版：待定的修订不算，从没被接受过的、正在退役或已经退役的认不出；收 Leader 通知的岗位不看这些。
+
+- **服务认不出“谁提的”是真是假**，只看写没写。核的人要打开原话对一遍。
+- **队伍里排着的，认排它的人，不认发命令的人。** 到点自动排进去的没有人点过头，轮到它时停住，告诉统筹。
+- **程序代发的命令不算点头**，哪怕用的是统筹的身份：只认从命令入口来的（`execute` 的 `written`）。受管循环、服务代办开工都会被拒。
+- **派了以后正文又改过，要重新派。** 只改“哪天装”那一行日期不算。开工以后正文本来就不能改，改日子也先 `task.reopen`。
+
+### 改进任务：过了日子没动，系统来催
+
+`improvementTasks` 里那一项写了 `senderActorId`，才有这一节的事；没写，只有开工前那道门，和判了不好以后“换回原样”的话。服务用这个身份发消息、发请求。它不能是统筹自己，也不能是使用者本人，不然等于没写。它要有 `task` 和 `session` 两类权限，进得了统筹和各个会话，但不用决定权。身份文件里没有它，或者权限不够，也等于没写，`/health` 的配置里会列出 `improvementTasks`。
+
+**问使用者。** 归使用者点头的，正文一写齐，服务就替统筹发一条决定请求：选项是“可以改”“先不改”，卡片上先写毛病（“什么毛病”的头一句）和“改成”那一行，点开是为什么要问和正文，不带默认答案，也没有期限，没答就一直等着。答复送回统筹的会话；会话没开，就等它开了再送。开工前那道门只认同时满足这几样的“可以改”：请求是 `senderActorId` 发的，问的是这件任务、这份正文，答的人是 `projectOwners`，请求发出以后没被人改过（别人改得了使用者先看到的那段简述，改过的不算，重新问）。正文连同里面的验收，除“哪天装”那一行外一改，旧的撤回，重新问。
+
+**判了不好又退回待办的，重新问，正文没改也问。** 以前那次“可以改”只算到判不好为止。请求里带上次的结果：哪天说装上了（交东西那天）、谁判的不好、真用记录里写的坏在哪、换回去没有；正文跟上次一字不差的（“哪天装”那行不算），写“跟上次一样”。那以后又试过、判了好的，就不提上次没试好。最后一样没有字段记，读的是最近一次退回待办的理由：有一行“换回去没有：……”就用那一行，没有就写“没单独写”，把理由原话放上，不替它下结论。判了不好以后又开过工、没下结论的，也写出来。还在手上、没退回的不受影响，去撤掉不用问。归统筹点头的也不问。
+
+**催谁。** 每 5 分钟从库里重算一遍，走到该走的那一步：
+
+| 停在哪 | 先叫谁 | 从什么时候算 |
+| --- | --- | --- |
+| 没装上 | 手上有它的人，排在队伍里的是排着它的会话；交了没核的，叫核的人；没派的、只分派了没开工的，直接叫统筹，因为只有统筹和使用者点得了开工 | “哪天装”第二天早上 9 点（按项目时区）；刚接手、刚交、刚退回的，至少先等一个间隔 |
+| 到日子没结论 | `liveUsePlan` 约的人 | `dueAt` |
+| 判了不好还没收掉 | 手上有它的人；退回过待办的不算，那是再试一次，重新开工以后照“没装上”催 | 记“不好”以后一个间隔 |
+
+先叫的人没动，隔一个间隔告诉统筹；还没动，再隔一个，使用者的“待我决定”里多一条，标题说是哪一种：没装上、没装好、没人核对、没人看结果、没撤掉。选项跟着走：没装上的是“换个人装”“先不做了”“再等几天”；装上以后没人核、没人看的，是“换个人核”或者“换个人看”、“先撤掉”“再等几天”，不给“先不做了”，因为它还装在那里；核过说没装对的，也给“换个人装”“先撤掉”“再等几天”，退回重派、换人以后也一样，直到再说一次装上了；说装上过、没人说不对、现在又不算数的（退回待办、任务又改动过，或者后来又交了一次没装成的），标题是“没装好”，写明哪天说装上过、东西可能还装在那里，也给这三个，没派出去的也一样；没撤掉的只有“换个人撤”“再等几天”。说装上过、还没重交的，告诉统筹的那条和答复带过去的问话全文里，都写一句“取消以前先看一眼装的地方，还在就先换回去”。间隔是 `remindEveryMinutes`，默认一天，最短 5 分钟，和重算的间隔一样。写得再短，每人也只说一次，使用者那条也只问一次。
+
+- **叫不到的当场走下一步。** 没有会话、会话没就绪、发进去被拒，都算叫不到；等叫得到了，再补上那一条。前后是同一个人的，只说一次。
+- **不重发、不漏发。** 不记走到了哪步。消息和请求的编号由“哪一件、停在哪、哪一版和哪份交付、谁手上、第几步”算出来，库里有这个编号就是说过了。间隔从上一步真发出去算，所以服务停了几天，回来也只先走一步。
+- **改了日子、换了人、排进队伍又拿出来、交了东西、被核的人退回，从第一步重来。** 前面挂在使用者那里的请求自己撤回；撤回过的不算说过，又停下来了会再问，撤回多少次都一样。
+- **换了 `senderActorId`、把它拿掉、整个关掉，或者任务换了方法**，服务以前挂在使用者那里的请求下一轮撤回。用的是当初发起的那个身份，这也是服务用旧身份做的唯一一件事；收了几条、用谁收的，日志写一行。是不是服务自己发的，看操作记录：发起那一步的操作编号由请求的内容算得出来，算得出来的才收，同一个身份另外发的不动。旧身份不在身份文件里、没有 `task` 权限了，或者换过令牌，就收不了：`/health` 列出 `improvementTasks`，由统筹或使用者撤回。
+- **不催的**：排在别的后面等着的；在等使用者点头、或者使用者答了“先不改”的。前一件试完，等着的里面最早登记的那件，告诉统筹一声轮到它了。
+- **约好看结果的那一下**，用的是真用提醒原来的消息编号，只是换成改进任务自己的话，所以两边不会各叫一次。团队设置读不懂的时候，认不出哪些该由这边叫，真用提醒就照旧全发，日志写一行 `Live use reminders: …`，读得懂以前不再写。
+- 判了不好，排回队伍的返工写的是“换回原样，不用再交付”，不是“改好再交”。
+- 写错的日子、没写“哪天装”的，没有日子可算，不催。
+
+### 改前改后的数
+
+装了一处改进，想知道有没有用，就看同一件坏事改前改后各出了几次。用一条只读命令问：`evoloop numbers <数哪种> --project P --installed 装上的时间 --checked 有人核过真装上了的时间`，走 `GET /api/projects/:projectId/numbers/:measure`。它只读已经有的表，自己不存东西；两段在同一个快照里数。
+
+**两段怎么分。** 后一段从 `checked` 到现在，最多数从 `checked` 起的头 90 天；前一段到 `installed` 为止，跟后一段一样长；两个时间中间的不算。
+
+**数哪几种。** 分子一定是分母里的一部分，两段都按分母那件事发生的时间分。早先交的、后来才被打回，算在早先那段。
+
+| 数哪种 | 出了几次（`hit`） | 一共几回（`of`） | 按什么时间分 | 旁边另写 |
+| --- | --- | --- | --- | --- |
+| `platform-rejections`（要 `--code`） | 几轮里退过这个码 | 群助手真跟平台打过交道的几轮；只有开着“群里的事”记录的群会话才有 | 那一轮开始 | 一共退了几次（一轮里同一个单子算一次）、读不出来的、没看过的 |
+| `deliveries-sent-back` | 几份被打回；一份被几个人各判一次算一份，打回以后又有人记了用上也算 | 交了几份 | 交付 | 还没判的 |
+| `work-stalled` | 几件在手上时停下来满 10 分钟；停过几次还是一件，另写共几回 | 派给会话几件，一轮没跑起来的也算 | 派出去 | 按原因各几件、还没解开的、没能开工的几件（`unstarted`）、人按停的几件、没挂在活上的几回、派给真人或外面的几件 |
+| `bad-use` | 几次记了不好 | 真用记了几次 | 真用 | 交了还没人用的 |
+| `group-first-reply` | 该回的几段里，群助手第一句超过 10 分钟的，加上没回的 | 该回几段：回了的都算；没回的，只有里面有一句像在问的才算 | 那一段对方的第一句 | 没回几段、一半在几分钟以内、来话时助手正忙的和闲着的各多少（`replies`）、其中几段是我方的人起的、几段说不准慢没慢、刚问的、没回也不像在问的、没带时间的几句、接手以前的几句、几个群没存下来话 |
+| `pull-requests` | | | | 只答“库里没有，看账”：开到合、合到装上、改几回、红几版，库里没有存全，由开发自己在库外记的账数 |
+
+- **打回**跟别处是同一条规矩（`sendsBack`）：还没核的、等使用者定的不算。`scripts/duty-ledger.mjs` 把没通过、没用上的都算，两边的数对不上是正常的。
+- **派出去**：手上没有这件活，或者换了人，才算又派一次；排进会话的队伍、分派、确认接手、开 Run 都是同一次。只排着队、还没轮到的也算，时间是排进去的那一刻；没有分派、直接开 Run 的也算。后来拿出队伍的、取消的，照样留在分母里。交了就不在手上；被打回，又回到原来那个会话手上，还是那一次派的，自动排回队伍也一样。还没建起 Run 就被拒的，手上没人时算派出去一次。派给真人或外面的，停没停住这里看不见，不进分母，只写几件没算。
+- **停住**：做它的会话停在原地满 10 分钟，前后两段用同一把尺。会话一直在干活、只是有消息排在后面等，不算。该看哪一段时间，照服务记下的停住记录（见[会话长时间卡住时](../development/runtime-operations.md#会话长时间卡住时)）：同一个会话的几条合在一起，去掉有轮次在跑的，剩下的空档再分成两种，恢复闸门关着的一截，和闸门开着、下一件却没开始的一截；满 10 分钟的各算一回。`sessionStallMinutes` 设得比 10 分钟长时，闸门关着、消息排着都要到那个数才有记录，短的这里数不到；会话空着、队里有东西等的不受它管。使用者自己开的会话不算，也不提。
+- **没能开工**：这件活开工失败，10 分钟里也没开起来；只认 Run，改用普通消息做起来的看不出来。单独一个数，跟停住用同一个分母、同一把尺，写在 `unstarted` 里，不进 `hit`。同一件可能两边都有，不能相加。
+- **一次停住只算到一件活上**：闸门关着的，算关上它的那一轮或那个 Run 的那件。闸门开着、下一件没开始的，算接下来的那件，依次看：订了没开跑的 Run，后来先开跑的那件，轮到的消息或队伍里那件；头一个等满 10 分钟的就是它，刚到就开跑的不算等过。后面排着的不跟着算，几条都在等也只算一件一回。看不出是哪件的，或者那件不在它手上的，写进“没挂在活上的几回”，不猜。
+- **人按停的不算停住**：使用者或统筹叫停的那一轮，不进分子，另写几件；闸门打开以后，接下来那件要是没开始，照算。那一轮自己先出了错（额度用完、登录失效），照算；整个服务商因此停着、别的会话跟着开始不了的，原因也写它。看不出是谁停的，算停住，原因写“原因没读到”；别的智能体叫停的也算，原因单写。
+- **看不见的**：一轮一直开着、不出结果，库里看着是在干活；停停走走、每段不满 10 分钟的；订了 Run 没开跑、后面又没有消息在等的；队伍里挂起的一项（`suspended`），恢复那一下偶尔会被记成一直在等；叫停一个结果不明的 Run，查清以后闸门自己打开、下一件又没开始的，下一件漏算，那一段多半算到那个 Run 的那件上；消息被限流放回队列、接着订的 Run 又没开跑的，算在那条消息头上。早派出去的活，出事的时间也长，前一段会比后一段略高。
+- **分不开的**：一条消息自己送不出去（等授权、等发布），会话空着的时候算它停着；发版收尾时会话按规矩不开新活，这时等满 10 分钟的也算。
+
+- **群里的一段**（`group-first-reply`）：从群助手上次说话以后对方的第一句起，到群助手下一次说话为止；对方隔了 60 分钟没说话，另起一段。对方最后一句过了 60 分钟才说的，多半是例行通知，算没回。谁说的都起一段，我方的人也一样，答案里单写其中几段是我方的人起的（`ours`）：那几句可能本来就不是叫它回的。群助手接手以前的来话不起段，只写有几句：它第一次读群会把旧话也读回来，那时候是谁回的，库里没有。接手的时间，取群登记的时间和它第一轮被看过的时间往前一小时，两个里晚的。
+- **像在问**：带问号，或者有一行以“吗”“么”结尾，跟发送闸同一条规矩，或者 @ 了人，点的不是我方的人；网址里的问号和 @ 都不算。我方的人（私有配置 `groupHarness[].groups[].owners`）光带问号不算，那多半是在问对方。助手在群里叫什么，库里没有，所以我方的人 @ 对方也会算进来。
+- **第一句几点说的**：经发送闸发的，用发出去的时间；发没发成没有回音的，当发了，用判定的时间。绕过发送闸直接发的，用库里存的发出时间（`bypass_sent_at`，迁移 225）。没存下准的时间，就按最早和最晚夹着算：没存时间的，是那一轮的开始和结束；发送结果比判定晚 3 分钟以上才写回来的，是判定和写回来。旁边另有一句是准的，也要看没准的那句是不是可能更早。最早也过了 10 分钟，是慢；最晚也没过，不慢；落在中间的、可能回过也可能没回的，都说不准，单写几段（`unsure`），不进慢的，“一半在几分钟以内”按最晚的算。没存下准时间的那句，要是在对方说话以前就发了，会当成回过。它要是盖住好几段，几段都算说不准，哪怕它只能回其中一段。
+- **正忙**：对方说第一句的那一刻，这个群的会话有没有一轮在跑。
+- **群里来话看不见的**：只有配了负责人的群才存来话，默认只留 14 天，前后要一样长，所以装上以后一周左右数最好，更早的不全。群助手没去读的来话也没有，一直没人叫醒它的那种慢，这里数不到。真人接管、暂停的那一段，交还以后助手把来话读回来，会算没回：库里没有接管的起止。没回的那段，写的是这个群现在的会话，中间换过会话的，不一定是当时那个。消息原文只用来看像不像在问，不进回答。
+
+**数不出来的，不写 0。** `state` 分开写，`hit` 是空：
+
+| `state` | 意思 |
+| --- | --- |
+| `notMet` | 还没碰上：这段里一回也没有，没法比。不是“坏事没再出” |
+| `unjudged` | 没人看过：交了，一份也没人判，或者没人用 |
+| `unread` | 读不到：轮次读不出来、没看过，那时候还没有这种记录，或者记录已经清掉了 |
+
+后一段不满 7 天，数照给，写上“才几天”。前一段里有一部分时间还没开始记，也写出来。一条查询超过 5 秒就停，整个答“太慢，没数完”，不给一半。
+
+**谁能问。** 使用者（`projectOwners`）、统筹，和私有配置 `numbers` 里点了名的人。这一段没列的项目，谁问都没有。别的人得到的回答，跟问一个不存在的地址一样。几个群共用的身份，点了名也不行：按群会话里签名的那个身份算，认不出是谁签名的群会话，当作可能是他；经 Hub 来的一律不行。这一段写错了，只告诉使用者和统筹，别人问还是 404，不是 503；`/health` 照别的段一样会写出 `numbers` 关着。
+
+**能看见多少。** 几次、几回，能问的人都看得到。是哪一件，一条一条再过原来的门：任务要能打开那件任务，轮次要能看那个会话；过不了的只写“有几件你看不了”。打回原因只给第一行，也只给能打开那件任务的人，所以总数不按原因分。群名、账号、单号、消息原文都不给。只列最近 50 件。
+
+**代码位置。** `apps/coordinator/src/numbers/`、`packages/adapter-postgres/src/numbers.ts`、`apps/cli/src/numbers.ts`。
+
 ### 待我决定与决定请求
 
 **负责什么。** 把等当前身份决定的事项集中读出，并给“Leader 请你确认”这类请求一个结构化来源。
@@ -587,18 +695,18 @@
 
 **负责什么。** 记下每个外部聊天群（或私聊）由哪个会话服务、谁是本群负责人、服务对象是谁，以及上报者看到的当天健康。渠道和服务对象是会话上的标记，不是职责：每个群一个会话，都在同一项“群助手”职责下（[消息路由](message-connectors.md)仍只按连接、会话、发送者把消息送到这个会话）。
 
-**对象与状态。** `message_group`：来源（`provider`、`connectionId`、`conversationId`）、名字、群或私聊、服务对象（`agency`、`customer`、`internal`）、本群负责人、服务它的会话、唤醒方式（`doorbell` 门铃或 `connector`）、上报者身份、响应时限（分钟，默认 10）、连接说明、状态（`trial`、`active`、`human` 真人接管、`paused`、`retired`）、试运行到哪天、最近一次改动的说明和改动者、版本。健康是一张快照：当天客户消息数、回了多少、没回几条和最早一条没回的时间、最慢一次回复、最后一条客户消息与回复的时间、一句问题；只有计数，消息正文留在渠道里。“等你”（没回超过响应时限）和“停住了”（有问题，或上报者超过 15 分钟没报）由工作台从健康读出来，不存。
+**对象与状态。** `message_group`：来源（`provider`、`connectionId`、`conversationId`）、名字、群或私聊、服务对象（`agency`、`customer`、`internal`）、本群负责人、服务它的会话、唤醒方式（`doorbell` 门铃或 `connector`）、上报者身份、响应时限（分钟，默认 10）、连接说明、状态（`trial`、`active`、`human` 真人接管、`paused`、`retired`）、试运行到哪天、接管前的状态（`heldFrom`）、最近一次改动的说明和改动者、版本。健康是一张快照：当天客户消息数、回了多少、没回几条和最早一条没回的时间、最慢一次回复、最后一条客户消息与回复的时间、一句问题；只有计数，消息正文留在渠道里。“等你”（没回超过响应时限）和“停住了”（有问题，或上报者超过 15 分钟没报）由工作台从健康读出来，不存。
 
 **命令与查询。**
 
 - `message.group.register`（分工或负责人，`management` 决定）：一个来源、一个会话各只能登记一个未退役的群；会话必须存在。
-- `message.group.update`（同上，带 `expectedVersion` 和必填的 `note`）：改状态（接管、暂停、交还、退役）或任何设置；什么都没改时拒绝。
+- `message.group.update`（同上，带 `expectedVersion` 和必填的 `note`）：改状态（接管、暂停、交还、退役）或任何设置；什么都没改时拒绝。进接管或暂停时记下原状态 `trial` 或 `active`（两者互换时保持），回到这两个状态或退役时清空。
 - `message.group.health.report`（`task`）：只有登记的上报者或真人能报；健康不推进版本，所以上报永远不会和人的改动冲突。
 - `GET /api/projects/:projectId/message-groups` 读出未退役的群，按登记先后；项目成员可读。
 
 **不变量与失败保证。** 退役的群不再占用来源和会话，可以重新登记。登记、改动都写进操作记录；健康上报覆盖上一张快照，不留历史。
 
-**代码位置。** `packages/contracts/src/message-groups.ts`、`packages/core/src/message-groups/`、`packages/adapter-postgres/src/message-groups.ts`；迁移 140（`message_group`）。
+**代码位置。** `packages/contracts/src/message-groups.ts`、`packages/core/src/message-groups/`、`packages/adapter-postgres/src/message-groups.ts`；迁移 140（`message_group`）、221（`held_from`）。
 
 ## 文档与来源
 
@@ -724,21 +832,22 @@
 - 分类沿 Role 的不可变修订与 reviewer CAS 决定更新。持续的新责任走 `role.propose` 与试行审阅；业务 Role 走普通的 `role.propose` / `role.decide`。
 - **空项目的第一个 Role** 用 `role.bootstrap`：项目已有 `project.create` 操作，但尚无任何 Role（连 candidate、retired 也算已有）时，具备 `management` 类别与决定权的身份可提交不含 `firstTaskId`、但保留其余 proposal 规则与四条备选的同一个 system `lead` 提案，并给出 `projectCreateOperationId` 与理由。服务端校验该操作确为同项目已应用的 `project.create`，原子创建版本 1 的 trial Lead、该修订及 `accept-trial` 决定；proposal 至少一条依据须引用 `project:<projectId>`。
 - **修订既有职责**用 `role.revise`（`roleId`、`expectedVersion`、同 `role.propose` 的 `proposal`、可选 `reason`）：只给同一 Role 追加一条不可变修订（版本加一、新修订 ID，不新建 Role 行；旧修订、旧决定、Task owner 与 Session 都不动），要求 `management` 类别、决定权与版本 CAS，Role 须是 candidate、trial 或 active；proposal 与 `role.propose` 一样校验分类与模板、受限的试行期和仍未完成的首 Task。例外是项目引导出的第一个 Role（Lead）：它现行的 proposal 本来没有 `firstTaskId`，修订也可以不写，只校验分类、模板和试行期，而且必须仍是 `templateKey: lead`、`roleClass: system`，否则拒绝 `INVALID_BOOTSTRAP_ROLE`（不能借这条路把统筹改成业务职责）；别的 Role 的修订不写首 Task 时拒绝 `FIRST_TASK_REQUIRED`。新修订的状态是 candidate，须再经 `role.decide` 才回到 trial。
-- **待定的修订不生效。** 修订被接受之前（candidate 或 deferred），已绑定的 Session 仍按此前接受的文本工作：职责说明通知、每个消息 Turn 的 Role 指针和受管 Run 首包都指向该 Session 生效的修订（`session_effective_role_description`），不指向 Role 的当前修订；从未被接受的 Role（首个提案待定）没有生效修订，消息指针、队列首包和非队列首包都写明尚无生效职责（只保留已固定的 skill 读取），不回退到候选。`role.decide` 对修订作 `defer` 时修订仍待定；作 `reject` 时，曾被接受过的 Role（已记试行开始时间）回到最近一条 trial/active 修订的状态、文本、回看日与合并目标（追加一条新修订，拒绝决定记在其上），不关闭 Role，也不发新的职责说明；从未接受过的首个提案被拒仍关闭为 rejected。
+- **待定的修订不生效。** 修订被接受之前（candidate 或 deferred），已绑定的 Session 仍按此前接受的文本工作：职责说明通知、每个消息 Turn 的 Role 指针和受管 Run 首包都指向该 Session 生效的修订（`session_effective_role_description`），不指向 Role 的当前修订；从未被接受的 Role（首个提案待定）没有生效修订，消息指针、队列首包和非队列首包都写明尚无生效职责（只保留已固定的 skill 读取），不回退到候选。`role.decide` 对修订作 `defer` 时修订仍待定；作 `reject` 时，曾被接受过的 Role（已记试行开始时间）回到最近一条 trial/active 修订的状态、文本、回看日与合并目标（追加一条新修订，拒绝决定记在其上），不关闭 Role，也不发新的职责说明；从未接受过的首个提案被拒仍关闭为 rejected。派活和日程也按它：修订待定时，看最近一条 trial/active 修订，有就照常新建 Task、新建日程、设定时、指给它的 Session，日程与每日复制到点照常建 Task，照常自动排进会话的队伍，没人开工的旧份照常收掉，配给它的业务身份照常在 Task 频道里说话，它的 Session 照常从队列领活、收外部连接器的消息、按授权看网页（自动编排派出的除外），开工前检查也过（还没绑上的 Session 要等修订定下来才能绑，检查照旧挡住），也照常能被点名派活；结果通知按最近一条 trial/active 修订的模板认 Lead，待定的修订既不会把 Lead 认丢，也不会多认出一个；从未被接受的、retirement-pending、retired 和 rejected 的 Role 都不行（`takesNewWork`；只有一处例外：首个提案还是 candidate 时，仍可把 Task 指给它的 Session）。日程的直派是批给一条修订的，提了新修订就退回 Leader，不受这条影响。
 - **职责现状**：`GET /api/projects/:projectId/roles/:roleId/standing?days=1..90`（默认 7）返回生效文本（被接受、经回看保留或由绑定固定的最新 trial/active 修订，及其之前最近一次接受或保留的决定人、理由和时间）、待定修订（提出人、理由、暂缓决定）、每个绑定 Session 的生效版本、送达版本、是否与生效文本相同、最近一次工作（只算真正开始的工作：消息须已绑定原生 Turn，且未被原生历史证实从未启动——这类结算保留原 Turn 编号但不算工作，开始后失败的仍算；Run 须已开始。消息按其记录的 Role 指针取确切版本；Run 按派发时对该 Session 已生效的版本推算）以及窗口内的工作证据：首项任务、Role 拥有的任务按状态计数、Role 的 Session 的 Run 按状态计数、这些 Run 的交付数、涉及任务数、多次交付的任务数和被使用的交付数。只能访问部分 Session 的身份只看到这些 Session 及其工作。实现 `apps/coordinator/src/session-preparation/role-standing.ts`。
   `sessions` 是可见的当前承担会话，`closedSessions` 保留可见的已关闭会话送达记录。关闭会话不删除窗口内的工作证据。`sessionScope` 为 `project` 或 `restricted`。受限视角只返回获准会话，不披露其他会话的数量。
-- 只读领域路由仅对当前 trial/active Role 给出承载状态。
+- 只读领域路由仅对接得了新工作的 Role 给出承载状态，判断同上（修订待定不影响）。
 - **职责的运行设定**用 `role.settings.configure`（`roleId`、`expectedVersion`、`spec`、`reason`），由 `role.yml` 顶层的 `skills`、`can`、`runtime`、`needs` 写出，管理决定权，和 `team.configure`、`flow.configure` 一样经 `manifestCommandSchema` 核对、不进共享 `commandSchema`。它和职责文字分开：改设定不追加职责修订，也不用重新决定。每个 Role 一条追加历史（迁移 180，`role_settings_revision`，视图 `role_settings_current`），`spec: null` 清空，私有文件重新生效。读回 `GET /api/projects/:projectId/role-settings`。
   - `skills`：业务 skill 名，对应源码检出里的 `.agents/skills/<名>/SKILL.md`，代替私有 `runtime.roleSkills` 的这一条。
   - `can`：这个职责的成员可以被授予的工程动作类别（`worktree.write`、`git.commit`、`git.push`、`pr.create`、`pr.review`、`pr.merge`、`deployment`）。只收窄不放宽：私有 `residentQueue.actionGrants` 里给某成员的授权，类别不在他所有职责的 `can` 里就不用；具体授权（身份、仓库、工作树）仍只在私有文件。
   - `runtime.provider`：第一次给这个职责开 Session 时绑定的运行时；已绑定别的运行时，开 Session 被拒（`ROLE_RUNTIME_MISMATCH`）。`runtime.models`：这个职责的 Session 可用的模型，代替私有 `runtime.grants` 里本职责授权的模型列表。
   - `needs`：这个职责的活需要的能力，见[开工前试能力](session-runtime.md#开工前试能力)。
   - 身份、令牌、工作目录、仓库不进 YAML：开身份仍是单独一步，仍要人点头。协调器和团队清单一起每 5 秒重读，日志写明哪些职责的设定来自 `role.yml`。
+  - **这个版本读不懂的设定**，多半是更新的版本写的：`skills` 和模型用私有文件里的；写了 `can` 的，当成一条都没列，这个职责带来的动作授权先不算；没写 `can` 的，动作授权不变。不拿前一版顶上，日志写明是哪个项目、哪个职责、第几版、哪一段。这时整个项目的设定都读不回来，改这项职责的设定、给它开 Session 也会出错，装回读得懂它的版本才恢复。
 
 **不变量与失败保证。**
 
 - 项目只要已有 Role，`role.bootstrap` 就返回 `ROLE_BOOTSTRAP_NOT_EMPTY`；`role.propose` 仍必须引用仍未完成的首 Task，不能用引导路径跳过正常证据。操作日志、Role 的 `proposedBy`、不可变修订与决定记录同一执行者。
-- `role.revise` 之后、`role.decide` 之前，该 Role 不能被指为新建 Task 的 owner（沿用对 candidate 的规则）。相同操作 ID 且正文相同的重放返回原结果，正文不同则拒绝。
+- `role.revise` 之后、`role.decide` 之前，曾被接受过的 Role 照常能被指为新建 Task 的 owner（见上文“待定的修订不生效”）；首个提案还待定的不能。相同操作 ID 且正文相同的重放返回原结果，正文不同则拒绝。
 - 不能凭显示名、领域或模板取得执行权。
 - 每个新 Session 引用当前职责说明或临时任务约定，补充实例目标、输入修订、首项任务、操作范围和交接、退出条件。新 Role 另附缺口证据、替代办法、独立责任与工作流程、试行基线和回看条件；换窗口仅更新实例关联。撤回 Role 时交接未完任务与知识、停止相应触发并核对在途实例，不能仅更改登记状态。流程见[动态多 Session](../product/definition.md#两个维度四个组成部分)。
 
@@ -762,6 +871,26 @@
 - `notices`：`{to: 成员名, sender: 身份, level: all|immediate}`。结果通知包发给这个成员的 Session，由 `sender` 发出。`immediate` 只送立即级通知，汇总级留给每日汇总。它代替 `leaderResultNotices.targets`。
 - 写了其中任一项，职责到身份的映射（常驻队列的 `residentQueue.roleActors`）也由成员表给出，但只替换团队能定的职责：只有一个成员身份的职责，或几个成员共用、其中一位标了 `primary: true` 的职责。几个身份共用又没标 `primary` 的职责，保留私有文件里的那一条。启动日志逐个职责写明来自 `team.yml` 还是私有文件。
 - `enabled`、轮询间隔、通知包开关这些实例级开关仍在私有文件。协调器每 5 秒重读各项目最新的团队版本；启动和每次来源变化时，日志逐个项目写明消息、通知和职责身份来自 `team.yml` 还是私有文件。成员的 Session 关闭后，指向它的授权随之失效。
+
+**组写进 `team.yml` 的 `squads`。** 一段写清谁和谁是一组、谁带。没写这一段的项目，什么都不变。
+
+```yaml
+  squads:
+    - name: dev
+      title: 开发组
+      lead: architecture                 # 可以不写
+      members: [impl, impl-hard]         # 组长不用再写一遍
+      decides: [assign, rework, close]   # 不写就是这三样
+      up: { stuck: 1h, again: daily, done: daily }   # 不写就是这样
+```
+
+- **没有组长的组只是归在一起看。** 不带来任何通路，通知照旧，也不要求写 `channels`、`notices`；不能写 `decides`、`up`。
+- **有组长的组现在只能检查、看计划，写不进去**（`SQUAD_LEAD_TOO_EARLY`）：通知还不会先到组长。`decides` 是组长对本组任务能定的事，`up` 是多久没管就告诉统筹，这两样同样要等。
+- **组带来的线**由 `squadChannels` 算成等价的 `channels`：组长和每个组员、和 `notices.to`、和别的组长随时能互相发消息；组员之间在同一任务里；`notices.sender` 能发给组长。都不能插话、不能开 Turn。`teamChannels` 是写出来的加上组带来的，授权、`project plan` 的“谁都找不到这个成员”、加微信群时说的那几行，都读它。加微信群时，新助手跟着模板进同一个组。
+- **写错了整份拒绝，原因写在拒绝里**：组员或组长不是成员，一个人在两个组，两个组同名，组长没绑 Session、和别的成员共用一个身份、就是 `notices.to` 或 `notices.sender`，有组长却没写 `notices` 或 `channels`。
+- 不写的几项不填进库里，存的就是写的那份，用的时候再算（`squadDecides`、`squadUp`）。`GET /team` 的 `spec.squads` 给出每个组的 `name`、`title`、`lead`、`members`。
+
+**这个版本读不懂的团队版本。** 更新的版本可能写了这个版本不认得的一段。`GET /team`、点名派单、写 Flow、席位换会话和加群清单都拒绝（`TEAM_UNREADABLE`），写明是第几版、哪一段，不当成“没有团队”，也不拿前一版顶上。消息、通知和职责身份这时用私有文件，日志写明；只写在 `team.yml` 里的授权这时不算。它写的收紧读不出来，这两样就照紧的算：成员之间不能在同一件任务里直接发消息，检查人和作者那一对、私有文件里有显式授权的照旧；这个项目只要有职责写了 `can`，私有文件里没写明职责的身份（不在团队里的也算），动作授权先不算，写明了的照旧按 `can` 算。统筹和调度照旧能发，前提是私有文件的通知收件人或身份文件里认得出统筹；只写在 `team.yml` 里的统筹，这时按成员算。席位的话不因为读不懂团队就停，送不送得到看私有文件里有没有授权和收话身份，没有的留在席位，读得懂了再接着送。照这个版本认得的写法再写一版，用 `team apply` 写进去，就恢复（`project plan` 要先读现在这版，这时用不了）。
 
 | 命令或查询 | 合同 |
 | --- | --- |
@@ -799,7 +928,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 命令或查询 | 合同 |
 | --- | --- |
-| `flow.configure` | 管理决定权。按 `name` 和 `expectedVersion` 追加一版；`spec: null` 退役这个名字，历史保留。写入时核对当前团队版本里每个成员名都存在且绑定了 Session，并记下所核的团队版本；再核对没有别的现行 Flow 认领同一种任务。拒绝码 `FLOW_MEMBER_INVALID`、`FLOW_KIND_CLAIMED`、`VERSION_CONFLICT`、`FLOW_NOT_FOUND`。它照常经 `POST /api/commands` 提交，但和 `team.configure` 一样不在共享的 `commandSchema` 里：工作台首屏用那份合同核对每条命令，而工作台不写团队也不写 Flow。服务、协调器和 CLI 按 `type` 改用 `manifestCommandSchema`（`@evoloop/contracts/manifests`） |
+| `flow.configure` | 管理决定权。按 `name` 和 `expectedVersion` 追加一版；`spec: null` 退役这个名字，历史保留。写入时核对当前团队版本里每个成员名都存在且绑定了 Session，并记下所核的团队版本；再核对没有别的现行 Flow 认领同一种任务。拒绝码 `FLOW_MEMBER_INVALID`、`FLOW_KIND_CLAIMED`、`VERSION_CONFLICT`、`FLOW_NOT_FOUND`。它照常经 `POST /api/commands` 提交，但和 `team.configure` 一样不在共享的 `commandSchema` 里：工作台用那份合同核对自己发的每条命令，而工作台不写团队也不写 Flow。服务、协调器和 CLI 按 `type` 改用 `manifestCommandSchema`（`@evoloop/contracts/manifests`） |
 | 项目下的 `GET /flows` | 每个名字的最新一版，退役的 `spec` 为 `null` |
 
 存储是只追加的 `flow_revision`（迁移 160），视图 `flow_current` 取每个名字的最新一版。
@@ -1338,7 +1467,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 | 对象 | 字段与语义 |
 | --- | --- |
-| 分发策略 | `mode`=`leader`/`direct`；状态 `active`、`paused`、`revoked`、`circuit_open`；等待上限分钟数（默认 120）；每日运行预算（可空）；设为 `direct` 时记下此刻日程的 Task 模板和 Role 的当前修订。 |
+| 分发策略 | `mode`=`leader`/`direct`；状态 `active`、`paused`、`revoked`、`circuit_open`；等待上限分钟数（默认 120）；每日运行预算（可空）；设为 `direct` 时记下此刻日程的 Task 模板，和 Role 上次点过头的那一版修订（没有就记当前修订）。 |
 | 直派名单 | 某个 Role 的最多 20 个该 Role 的 Session，按偏好顺序。 |
 | 派发意图 `schedule_dispatch_log` | 状态 `pending`、`dispatched`、`fell_back`、`skipped`；记模板哈希、Role 修订、等待上限、原因和各时间点。 |
 
@@ -1354,14 +1483,15 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **候选必须通过同一套预检。** 派发主体对候选 Session 核：就绪、恢复门打开、执行配置没有被拒或未知、队首没有挂起的项、不是控制者自己的 Session，以及**签名身份**（与队伍泵用同一个 `resolveLineRecipient`：同一 Role 有多个在线 Session 时必须有该 Session 自己的 `runtime.materialCli`，身份须是当前项目成员且至少可写一类对象）。“控制者自己的 Session”也用这个业务身份判断，不能使用创建 Session 的 `runtime_session.actor_id`。
 - **执行授权每次重读。** 每次到点，派发主体对每个候选 Session 重新读一次私有配置（`sessionDenial`），确认它就绪，且配置里有它的 Role 在其授权范围、工作目录与沙箱下的运行时执行授权（`runtime.run.reserve` 随后要用的那份），工作目录被允许；没有授权的 Session 被跳过。直派授权 = 日程原有的授权范围 + 分发策略的状态，撤权 = 把策略设为 `revoked`；没有单独的直派配置段。
 - **都不通过就退回 Leader。** 没有任何候选通过或追加被拒时，Task 回到 Leader：补发待分诊，并发立即级 `direct_dispatch_blocked`，不会只留下一个挂起的队伍项。原因取名单里第一个被拒的 Session 的，写在日志和通知的来源里：`NOT_AVAILABLE:<SESSION_NOT_READY|RECOVERY_GATE_CLOSED|EXECUTION_PROFILE_UNAVAILABLE|HEAD_SUSPENDED|CONTROLLER_SESSION>`、`NOT_AUTHORIZED:<NO_EXECUTION_GRANT|…>`（另有 `RUNTIME_NOT_ENABLED`、`CWD_NOT_ALLOWED`、`SESSION_NOT_READY`）、`RECIPIENT_UNAVAILABLE:<…>`、`DIRECT_LIST_EMPTY`。
-- **退回交 Leader 的情形。** 日程模板改了（修订时触发器立刻把策略改成 `leader`，原因 `TEMPLATE_CHANGED`）、Role 的修订变了（下一次到点时 `ROLE_BINDING_CHANGED`）、策略被设为暂停或撤权，到点的 Task 都走 Leader 的待分诊。
+- **退回交 Leader 的情形。** 日程模板改了（修订时触发器立刻把策略改成 `leader`，原因 `TEMPLATE_CHANGED`）、Role 照着做的文字变了（下一次到点时 `ROLE_BINDING_CHANGED`）、策略被设为暂停或撤权，到点的 Task 都走 Leader 的待分诊。Role 比的是上次点过头的那版写了什么，不比版本号：还没点头的修订（待定、先放着）、绑一个新会话、继续试行，都照旧直派；批准直派时记的也是点过头的那一版。正在退场、或者从没点过头的 Role，到点不生成 Task，日程泵报错，走不到这一步。已经退回的不会自己变回直派，要再批准一次。
 - **防失控。** 每日运行预算按日程时区的日历日计，用完则本次跳过并记录（`DAILY_BUDGET`，只记录事件 `direct_dispatch_skipped`，不发通知）；上一次还没关闭则本次跳过（`PREVIOUS_STILL_OPEN`），连续 2 次跳过发汇总级的 `schedule_skips_escalated`；直派队伍项的 Run 连续 2 次失败（`failed`/`interrupted`；被请求停止的和完成的不计，完成会清零）熔断：策略改成 `leader`、状态 `circuit_open`，发立即级的 `direct_circuit_open`，重新批准（再设 `direct`）才清除；已进队伍的 Task 在队伍里等过等待上限，发一次 `direct_dispatch_blocked`。
 - **Leader 知情。** 直派的 Task 不发待分诊；`direct_dispatched`（已直派）和 `direct_dispatch_skipped`（本次跳过）是只记录事件，读 `/leader-records`。
 - **定时项的撤下。** 普通的 `line.remove` 对定时项一律拒绝（`SCHEDULE_CHOICE_REQUIRED`）。
 - **清理过期占位。** 已取消或已关闭的定时 Task 的队伍项（挂起或已开始的队首会让该 Session 永远不能再直派）由 `schedule.directEntry.withdraw` 清理（Task 已关闭时只清条目，不再取消 Task），派发主体每轮也自动清理，并且选 Session 时不把这类条目算作队伍长度或挂起的队首。已开始且 Run 已结束的队伍项是做完的工作：不算队伍长度，也不会被当作过期占位去清理（按现行约束它本来就不能被移除）。清理按（追加时间、条目编号）分页读完所有过期占位，不会被固定的第一页挡住真正的挂起队首；清理被拒绝时不静默：带条目、原因、操作报错，并在队伍事件里记一条 `entry.cleanupFailed`（同一失败只记一次，每轮重试不重复刷屏）。清理不会让已发生的直派不再计入每日预算。
 - **现有边界。** `line.append` 仍按 `management` 类别与决定权的服务端检查，不限定只有派发主体能追加；分发策略只支持日程。执行授权按 Session 自己的授权范围检查，日程的授权范围由日程泵既有的 grant 检查负责，两者没有合成一次检查。
+- **一条出错不耽误别的。** 一条日程出错（例如它的职责正在退场，生成不了 Task），同一轮里别的日程、已经生成的 Task 的直派、每日任务和后面的授权都照旧做完，这一轮最后仍报出错（[状态怎么写](../development/local-run.md)）。
 
-**代码位置。** `packages/contracts/src/schedule-dispatch.ts`、`packages/contracts/src/routine-health.ts`；`apps/coordinator/src/scheduling/direct-dispatch.ts`；迁移 108。
+**代码位置。** `packages/contracts/src/schedule-dispatch.ts`、`packages/contracts/src/routine-health.ts`；`apps/coordinator/src/scheduling/direct-dispatch.ts`；迁移 108、223。
 
 ### 普通 Task 的一次与每日复制
 
@@ -1390,7 +1520,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 - **停止只停未来。** 停止系列后不再生成新的时点，已生成和在途的 Task 不受影响，下一时点显示为空。
 - **授权。** 私有配置 `scheduling.taskTimingGrants` 按项目、业务 actor 和 owner Role 授权每日重复；它不能创建旧 Schedule，也不授予 Session 或 Run 的执行资格。一次性时点和停止系列不需要这项授权。授权配置与时间读取见[运行接线手册](../development/runtime-operations.md#4-普通-task-的每日复制)；逐字段的复制、重建与阻断分析见[实施前分析](../references/task-timing-copy-design.md)。
 
-**代码位置。** `packages/contracts/src/task-timing.ts`、`packages/adapter-postgres/src/task-timing.ts`；迁移 057（系列与时点）、134（`task_timing_dispatch`，每日时点的派发意图）。
+**代码位置。** `packages/contracts/src/task-timing.ts`、`packages/adapter-postgres/src/task-timing.ts`；迁移 057（系列与时点）、134（`task_timing_dispatch`，每日时点的派发意图）、219（待定修订时照旧自动排队）。
 
 ## 受管循环与分工
 

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Principal } from "@evoloop/contracts";
-import type { SessionMessageProcessing } from "@evoloop/contracts/session-messages";
+import { whileReadOnly, type SessionMessageProcessing } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
@@ -13,6 +13,8 @@ export function registerSessionMessageRoutes(app: FastifyInstance, deps: {
   workflow: WorkflowService; observation: SessionObservationService; messages: SessionMessageService;
   /** The same judgment the receiving Session's opening line uses, read once per request: the page shows exactly the class the Session was told (Task bedd0ef3). */
   senderClassResolver?: () => Promise<(from: SenderFrom) => SenderClass>;
+  /** The service can only be read until another version is installed: a waiting reason saved before says so too. */
+  readOnly?: boolean;
 }): void {
   const classOf = async (projectId: string, message: { senderActorId: string; senderOrigin?: "hub" | undefined; target: { kind: string; sessionId?: string } }) => {
     const resolve = await deps.senderClassResolver?.();
@@ -50,7 +52,7 @@ export function registerSessionMessageRoutes(app: FastifyInstance, deps: {
       const response = processing?.response ?? null;
       const senderClass = resolveClass?.(senderFromMessage(item)).kind;
       const preview = { ...item, ...(senderClass ? { senderClass } : {}), content: item.content.slice(0, 600), contentTruncated: item.content.length > 600,
-        blockedReason: item.blockedReason?.slice(0, 600) ?? null,
+        blockedReason: whileReadOnly(item.blockedReason, deps.readOnly)?.slice(0, 600) ?? null,
         readReceipt: item.readReceipt ? { ...item.readReceipt, evidence: item.readReceipt.evidence.slice(0, 600) } : null,
         ...(processing ? { processing: { ...processing,
           response: response?.slice(0, 1200) ?? null, failure: processing.failure?.slice(0, 600) ?? null } } : {}),
@@ -68,7 +70,8 @@ export function registerSessionMessageRoutes(app: FastifyInstance, deps: {
   app.get("/api/projects/:projectId/session-messages/:id", async request => {
     const { projectId, id } = z.strictObject({ projectId: z.uuid(), id: z.uuid() }).parse(request.params);
     await identity(request.principal, projectId);
-    const { message, processing, manualStop } = await deps.messages.detail(projectId, id);
+    const { message: saved, processing, manualStop } = await deps.messages.detail(projectId, id);
+    const message = { ...saved, blockedReason: whileReadOnly(saved.blockedReason, deps.readOnly) };
     const senderClass = await classOf(projectId, message);
     return { message: senderClass ? { ...message, senderClass } : message, processing, manualStop, metadata: { generatedAt: new Date().toISOString(), sourceObservedAt: manualStop?.recordedAt ?? processing?.updatedAt ?? message.updatedAt,
       partial: false, limitations: message.target.kind === "external" ? ["人工转交记录不证明原聊天已收到。"] : [] } };

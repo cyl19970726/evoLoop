@@ -6,7 +6,7 @@ import { Check, ChevronDown, CircleHelp, X } from "lucide-react";
 import { useResource } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { useFloating } from "../scene/cover";
-import { sessionStates, waitingForYou } from "../../shell/state";
+import { maybeStuck, sessionStates, waitingForYou } from "../../shell/state";
 import { duration, failed, stepKind, stepTarget, stepVerbs, stoppedWords, type Step } from "./rows";
 
 /** Redraws every so often, for "so long by now". */
@@ -22,7 +22,7 @@ const stretchOf = (entries: readonly WorkspaceEntry[], turns: readonly Workspace
   return { turn: turns.find(turn => turn.id === id) ?? null, entries: id ? entries.filter(entry => entry.turnId === id) : [] };
 };
 
-export function Header({ name, state, offline, asks, asked, stopped, entries, turns, actions }: { /** What can be done on the page, at the right of its head. */ actions?: ReactNode; name: string; state: ProjectSessionState | null; offline: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
+export function Header({ name, state, offline, stuck, asks, asked, stopped, entries, turns, actions }: { /** What can be done on the page, at the right of its head. */ actions?: ReactNode; name: string; state: ProjectSessionState | null; offline: boolean; /** It compacts in circles. */ stuck: boolean; asks: boolean; /** What it asks, when a card for it is on the page. */ asked: string; /** The Turn waits for an answer. */ stopped: boolean; entries: readonly WorkspaceEntry[]; turns: readonly WorkspaceTurn[] }) {
   const { turn, entries: own } = stretchOf(entries, turns);
   const running = !offline && !stopped && state === "working" && turn?.state === "running";
   const taskId = turn?.origin?.taskId;
@@ -30,7 +30,8 @@ export function Header({ name, state, offline, asks, asked, stopped, entries, tu
   return (
     <PageHead title={name} actions={actions}>
       {/* What it is doing comes first; only when it is doing nothing is the head about what it waits for. */}
-      {running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
+      {stuck && !stopped ? <Status dot={maybeStuck.dot} words={maybeStuck.word} tone="text-warning" steps={rows} />
+        : running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />
         : running ? <Running dot={sessionStates.working.dot} since={turn!.startedAt} entries={own} steps={rows} />
         : turn?.failure || turn?.state === "failed" ? <Status dot="bg-destructive" words={`停下了：${stoppedWords(turn).title}`} steps={rows} />
         : asks ? <Status dot={waitingForYou.dot} words={asked ? `等你定“${asked}”` : "等你选一个"} steps={rows} />
@@ -62,7 +63,7 @@ function Running({ dot, since, entries, steps }: { dot: string; since: string | 
 type Row = Step | Extract<WorkspaceEntry, { kind: "message" }>;
 const shownSteps = 14;
 
-function Status({ dot, words, steps }: { dot: string; words: string; steps: Row[] }) {
+function Status({ dot, words, tone = "", steps }: { dot: string; words: string; tone?: string; steps: Row[] }) {
   // The list drops over the right half, where the preview is a view of its own: that is put out of the way before the list opens.
   const [open, setOpen] = useFloating();
   const root = useRef<HTMLDivElement>(null);
@@ -73,7 +74,7 @@ function Status({ dot, words, steps }: { dot: string; words: string; steps: Row[
     window.addEventListener("pointerdown", outside); window.addEventListener("keydown", escape);
     return () => { window.removeEventListener("pointerdown", outside); window.removeEventListener("keydown", escape); };
   }, [open, setOpen]);
-  const mark = <><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span></>;
+  const mark = <><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className={`min-w-0 truncate ${tone}`}>{words}</span></>;
   if (!steps.length) return <p role="status" className="flex min-w-0 items-center gap-2">{mark}</p>;
   return (
     <div ref={root} className="window-still relative min-w-0">

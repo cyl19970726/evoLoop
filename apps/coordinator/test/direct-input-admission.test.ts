@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -10,6 +10,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { loadIntegrations } from "../src/configuration.js";
 import { createCommunicationAuthority } from "../src/session-messages/communication.js";
 import { createDirectInputAdmission } from "../src/direct-input/integration.js";
+import { DirectInputService } from "../src/direct-input/service.js";
 
 const projectId=randomUUID(),sessionId=randomUUID(),roleId=randomUUID(),cwd="/tmp/direct-input-admission";
 const bookingActor="session-booking-agent",businessActor="session-business-agent",senderActor="human-sender";
@@ -48,7 +49,7 @@ async function admissionFor(value:ReturnType<typeof configuration>, taskOnly = f
   const result=createDirectInputAdmission({uow,pool,configuration:()=>loadIntegrations(file),
     currentProjectWriter:async(_project,actor)=>actor===businessActor||actor===senderActor,
     currentSessionExecutionAuthority:async()=>true,allowedCwd:async(_project,value)=>value===cwd});
-  return {result,cleanup:()=>rm(root,{recursive:true,force:true})};
+  return {result,file,cleanup:()=>rm(root,{recursive:true,force:true})};
 }
 
 test("a historical task-only team edge does not veto explicit ordinary and direct grants", async()=>{
@@ -101,6 +102,42 @@ test("a refusal names the item that is missing, and a grant written for the busi
   none.sessionMessages={enabled:true,grants:[]}; none.directInputs={enabled:true,grants:[]};
   const both=await refusal(none);
   assert.match(both,/direct input grant[\s\S]*ordinary message grant/, "both are named when both are missing");
+});
+
+test("a mistake in the private configuration is not told as an authorization that is missing or was taken away, before the words are taken and right before they are sent", async()=>{
+  const {result,file,cleanup}=await admissionFor(configuration(businessActor));
+  try{
+    const right=await readFile(file,"utf8"), wrong=JSON.stringify({...configuration(businessActor),directInputs:{enabled:true,grants:[{projectId}]}});
+    let sent=0,said:string|null=null,then=right,reserved:Record<string,unknown>={};
+    const command={inputId:randomUUID(),operationId:randomUUID(),content:"look at this too",expectedTurnId:"turn"};
+    const steer={...command,projectId,sessionId,actorId:senderActor,mode:"steer",state:"attempted",reason:null};
+    const service=new DirectInputService({canWrite:()=>true,admission:result.admission,bindingFor:async()=>({}) as never,
+      runtime:()=>({isReady:()=>true,registerBinding:async()=>{},capabilities:()=>({provider:"codex",delivery:{midTurnInput:true,idleTurnStart:true}}),
+        steerTurn:async()=>{sent++;return {turnId:"turn",itemId:null};},startConversationTurn:async()=>{sent++;return {id:"turn"};}}) as never,
+      store:{inspect:async()=>({state:"running",turnId:"turn",used:0}),get:async()=>null,hasPrimary:async()=>true,
+        reserve:async()=>{await writeFile(file,then);return {record:reserved,created:true};},
+        reject:async(_project:string,_id:string,reason:string)=>{said=reason;return {...reserved,state:"rejected",reason};}} as never});
+    const cases=[[wrong,"CONFIGURATION_SECTION_CLOSED","实例的私有配置里“directInputs”这一段写错了，请实例管理员改好。"],
+      ["{","CONFIGURATION_REFUSED","实例的私有配置现在读不了，请实例管理员改好。"]] as const;
+    for(const [text,code,words] of cases){
+      await writeFile(file,text);
+      const capability=await service.capability(principal,projectId,sessionId);
+      assert.deepEqual([capability.available,capability.reasonCode,capability.detail],[false,code,words]);
+      then=text;
+      for(const [record,first] of [[steer,"这句话没有送出去。"],[{...steer,mode:"start"},"这句话没有送出去。"],[{...steer,fromMessageId:randomUUID()},"这次没有提前送到，原来那句还排着。"]] as const){
+        reserved=record;await writeFile(file,right);
+        const receipt=await service.submit(principal,projectId,sessionId,"fromMessageId" in record?{...command,fromMessageId:record.fromMessageId}:command);
+        assert.deepEqual([receipt.state,said,sent],["rejected",first+words,0]);
+        // The desktop app shows a sentence with one of these in words of its own, and any other as it is, a code in it too.
+        assert.doesNotMatch(first+words,/会话|放行|插话|[A-Z_]{4}/);
+      }
+    }
+    // Taken away in a file that is right: said as before.
+    then=JSON.stringify({...configuration(businessActor),directInputs:{enabled:true,grants:[]}});reserved=steer;await writeFile(file,right);
+    await service.submit(principal,projectId,sessionId,command);
+    assert.deepEqual([said,sent],["Authorization changed before native send",0]);
+    assert.equal((await service.capability(principal,projectId,sessionId)).reasonCode,"DIRECT_GRANT_MISSING");
+  }finally{await cleanup();}
 });
 
 test("task-scoped insertion requires the fixed project revision, both participants and the separate direct grant", async () => {

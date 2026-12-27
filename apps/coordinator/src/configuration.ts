@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { delegationTemplateSchema, type DelegationTemplate } from "@evoloop/contracts/division";
-import type { Principal } from "@evoloop/contracts";
+import { hasPermission, type ImprovementSettings, type Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
 import { groupHarnessConfigurationSchema } from "./group-harness/configuration.js";
@@ -198,6 +198,19 @@ const integrationSchema = z.strictObject({
    */
   methodResultReviewers: z.array(z.strictObject({ projectId: z.uuid(), actorId: z.string().trim().min(1).max(240) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One method result reviewer per project").default([]),
+  /** The projects whose 改进任务 go through their door before anybody starts (docs/architecture/contracts.md). Not listed: a Task of that method is like any other. */
+  improvementTasks: z.array(z.strictObject({ projectId: z.uuid(),
+    /** Whose name the service writes in when one stands still past its day, and asks the user in. Not the Leader's. Absent: it does neither. */
+    senderActorId: z.string().trim().min(1).max(100).optional(),
+    /** How long each one who was told has before the next one is. No shorter than a round of the check (main.ts, `improvementPump`). */
+    remindEveryMinutes: z.number().int().min(5).max(43_200).default(1440) })).max(200)
+    .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
+  /**
+   * The projects that `evoloop numbers` answers for, and who besides the owner and the Leader may ask (docs/architecture/contracts.md, 改前改后的数). Not listed: as if
+   * there were no such command. An identity that several groups share is not let in by its name here.
+   */
+  numbers: z.array(z.strictObject({ projectId: z.uuid(), readerActorIds: z.array(z.string().trim().min(1).max(100)).max(20).default([]) })).max(200)
+    .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),
     sender: z.string().trim().min(1).max(100),
@@ -376,6 +389,27 @@ export const activeTaskTimingGrants = (configuration: SchedulingConfiguration | 
 /** The external knowledge backend serves this project. */
 export const knowledgeServesProject = (knowledge: IntegrationFile["knowledge"], projectId: string): boolean =>
   !!knowledge?.enabled && knowledge.projectIds.includes(projectId);
+const mayWrite = (people: readonly Principal[], projectId: string, actorId: string): boolean =>
+  people.some(person => person.actorId === actorId && hasPermission(person, projectId, "task") && hasPermission(person, projectId, "session"));
+/** Someone 改进任务 are to be written about as who cannot do it: then nobody is told and nobody asked, as if the name were not written. */
+export function improvementSenderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks">, people: readonly Principal[]): SectionProblem[] {
+  const wrong = orWithout(() => loaded.improvementTasks, []).flatMap(({ projectId, senderActorId }, at) => senderActorId && !mayWrite(people, projectId, senderActorId) ? [at] : []);
+  return wrong.length ? [{ section: "improvementTasks", state: "partly", detail: wrong.map(at => `${at}.senderActorId: not in the identity file for this project with task and session`).join("; ") }] : [];
+}
+/** Somebody named for 按词找 whom nobody can be, or who may not open a Session: to whoever comes as that name nothing is there, and the answer does not say why. */
+export function findReaderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "groupHarness">, people: readonly Principal[]): SectionProblem[] {
+  const wrong = (loaded.groupHarness ?? []).flatMap(({ projectId, findReaderActorIds }, at) => findReaderActorIds.flatMap((actorId, n) =>
+    people.some(person => person.actorId === actorId && hasPermission(person, projectId, "session")) ? [] : [`${at}.findReaderActorIds.${n}`]));
+  return wrong.length ? [{ section: "groupHarness", state: "partly", detail: wrong.map(place => `${place}: not in the identity file for this project with session`).join("; ") }] : [];
+}
+/** What the gate before an 改进任务 asks; null: the project has not turned it on. */
+export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">, projectId: string, people: readonly Principal[]): ImprovementSettings | null {
+  const entry = loaded.improvementTasks.find(item => item.projectId === projectId);
+  if (!entry) return null;
+  return { sender: entry.senderActorId && mayWrite(people, projectId, entry.senderActorId) ? entry.senderActorId : null, everyMs: entry.remindEveryMinutes * 60_000, leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
+    owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
+    timeZone: loaded.projectTimeZones.find(zone => zone.projectId.toLowerCase() === projectId.toLowerCase())?.timeZone ?? "Asia/Shanghai" };
+}
 /** Feishu collaboration is granted to this actor in this project. */
 export const hasFeishuActorGrant = (feishu: IntegrationFile["feishu"], projectId: string, actorId: string): boolean =>
   !!feishu?.enabled && feishu.grants.some(g => g.projectId === projectId && g.actorId === actorId && g.scope === "project");
@@ -425,9 +459,11 @@ export function hasExactEngineeringActionGrant(grants:EngineeringActionGrant[],p
  * must then be inside one of them, or the configuration is refused as a whole (DEC-048 item 6). The exact-path and realpath rules below stay as they were.
  */
 let teamCompositions: () => readonly TeamComposition[] = () => [];
+let unreadableTeams: () => readonly { projectId: string }[] = () => [];
 let roleCompositions: () => readonly RoleComposition[] = () => [];
 /** The coordinator's snapshot of applied team.yml files; every load composes them over the private file (./team-composition.ts). */
-export function useTeamCompositions(source: () => readonly TeamComposition[]): void { teamCompositions = source; }
+export function useTeamCompositions(source: () => readonly TeamComposition[], unreadable: () => readonly { projectId: string }[]): void {
+  teamCompositions = source; unreadableTeams = unreadable; }
 let ownSessionRecords: () => readonly OwnSessionRecord[] = () => [];
 /** The coordinator's snapshot of own Sessions; every load adds their exact authorizations (./own-sessions/composition.ts). */
 export function useOwnSessions(source: () => readonly OwnSessionRecord[]): void { ownSessionRecords = source; }
@@ -455,9 +491,9 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
   const groupHarness = harness?.success ? harness.data : undefined;
   /** Where groupHarness is wrong (paths and rules, never values); the harness then runs for no project. */
   const groupHarnessError = harness && !harness.success ? `Invalid groupHarness configuration, the harness is off: ${wrong("groupHarness", harness.error.issues)}`.slice(0, 1000) : null;
-  const teams = teamCompositions();
-  let configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams), roleCompositions(),
-    teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))));
+  const teams = teamCompositions(), unreadable = new Set(unreadableTeams().map(team => team.projectId));
+  let configuration = composeRoles(composeTeams({ ...parsed, groupHarness }, teams, unreadable), roleCompositions(),
+    teams.flatMap(t => t.team.members.map(m => ({ projectId: t.projectId, actorId: m.actorId, roleId: m.roleId }))), unreadable);
   const roots = options.allowedRoots !== undefined ? options.allowedRoots : new MachineCredentialSource().current()?.allowedRoots ?? null;
   if (roots) {
     const { runtime, repositories } = configuration;
@@ -520,10 +556,10 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
     team: { runtime: configuration.runtime && { ...configuration.runtime }, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
     automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
-    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers,
+    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks, numbers: configuration.numbers,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
-    scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
+    scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, teamGrants: configuration.teamGrants, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,
     getDelegationTemplate,
     /** Which sections are wrong, and what became of them. A closed one throws `ConfigurationSectionClosed` at whoever reads it. */
     problems: problems as readonly SectionProblem[] };

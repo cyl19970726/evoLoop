@@ -155,6 +155,8 @@ const insertionCauses = {
   NATIVE_TURN_NOT_ACTIVE: "运行时里这一轮已经不在进行",
   NATIVE_TURN_UNKNOWN: "运行时里这一轮的状态无法判断",
   PROVIDER_HELD: "模型服务因额度或鉴权问题已暂停新的一轮",
+  CONFIGURATION_SECTION_CLOSED: "实例的私有配置有一段写错了，要请实例管理员改好",
+  CONFIGURATION_REFUSED: "实例的私有配置现在读不了，要请实例管理员改好",
 };
 
 test("every insertion refusal code gives its exact Chinese sentence and keeps the service detail separately", () => {

@@ -85,6 +85,7 @@ test("a good release passes: every kind was tried, and it says what it did not s
   assert.deepEqual([tried.code, notPassed(tried.kinds)], [0, []], `${tried.said}\n${JSON.stringify(tried.details)}`);
   assert.deepEqual(Object.keys(tried.kinds), ["恢复备份", "跑迁移", "每张表的行数", "先在空库上认：库比它新，它就只能看", "在拷贝上起来", "只能看，不认识的只有演练加的那一个", "整页的读法", "每件任务", "每个问题"]);
   assert.match(tried.said, /没看　新版能不能写/); assert.match(tried.said, /没看　capability-trials、collaboration、runtime、members 这几页/);
+  assert.match(tried.said, /没看　decisions-for-me 里指名问某个人的那几样/);
 });
 
 test("a migration that loses rows or a table: it names the tables and no numbers; one that is meant to is let through by name", async () => {
@@ -98,10 +99,10 @@ test("a migration that loses rows or a table: it names the tables and no numbers
 });
 
 test("what cannot be read: which page and which kind are on the screen, which task is in the details", async () => {
-  const release = releaseWith({ first: `import dc from "node:diagnostics_channel";\ndc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRequest", async (request, reply) => { if (/\\/(goals|tasks\\/${taskId})$/.test(request.url)) return reply.code(500).send({ code: "BROKEN" }); if (request.url.endsWith("/live-use")) return reply.send({ status: "unavailable", reason: "read_failed" }); }));` });
+  const release = releaseWith({ first: `import dc from "node:diagnostics_channel";\ndc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRequest", async (request, reply) => { if (/\\/(goals|decisions-for-me|tasks\\/${taskId})$/.test(request.url)) return reply.code(500).send({ code: "BROKEN" }); if (request.url.endsWith("/live-use")) return reply.send({ status: "unavailable", reason: "read_failed" }); }));` });
   const tried = await tryOut({ release });
-  assert.deepEqual([tried.code, notPassed(tried.kinds)], [1, ["整页的读法", "每件任务"]], tried.said); assert.match(tried.said, /没过　整页的读法：goals、live-use$/m);
-  assert.deepEqual(tried.details.find(one => one.bad).bad.map((one: any) => [one.of, one.status, one.path.endsWith(`/tasks/${taskId}`)]).sort(), [["任务", 500, true], ["整页 goals", 500, false], ["整页 live-use", 200, false]]);
+  assert.deepEqual([tried.code, notPassed(tried.kinds)], [1, ["整页的读法", "每件任务"]], tried.said); assert.match(tried.said, /没过　整页的读法：decisions-for-me、goals、live-use$/m);
+  assert.deepEqual(tried.details.find(one => one.bad).bad.map((one: any) => [one.of, one.status, one.path.endsWith(`/tasks/${taskId}`)]).sort(), [["任务", 500, true], ["整页 decisions-for-me", 500, false], ["整页 goals", 500, false], ["整页 live-use", 200, false]]);
 });
 
 test("a version that would write to a database newer than it is: it is never started on the copy", async () => {

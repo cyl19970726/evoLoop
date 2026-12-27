@@ -239,7 +239,7 @@ export function found(thread, sure = false) {
 }
 let current = 0;
 export function setPin(/** @type {number} */ id) { current = id; soon(); }
-/** @type {Map<number, HTMLElement>} */ const pinBoxes = new Map();
+/** @type {Map<number, HTMLElement>} */ const pinBoxes = new Map(); /** @type {Map<string, HTMLElement>} */ const begunBoxes = new Map();
 function drawPins() {
   const here = new Set(), page = new Set(shownBoards()), loose = new Set(shownNotes());
   if (S.showPins) for (const thread of S.threads) {
@@ -257,12 +257,15 @@ function drawPins() {
   }
   for (const [id, pin] of pinBoxes) if (!here.has(id)) { pin.remove(); pinBoxes.delete(id); }
   // Words begun and left: they wait where they were begun.
-  for (const old of pins.querySelectorAll(".begun")) old.remove();
+  const begun = new Set();
   if (S.showPins) for (const [key, { file, note, section, x, y, ring }] of S.drafts) {
     const own = note ?? section, area = own ? S.index.notes[own] && areaOf(own) : file ? S.index.boards[file] : { x: 0, y: 0 };
     if (!area || (own ? !loose.has(own) : file ? !page.has(file) : false)) continue;
     const at = toStage(area.x + x + (ring?.w ?? 0), area.y + y);
-    pins.append(h("button.pin.begun", { type: "button", title: "写了一半，还没说出去", "aria-label": "写了一半，还没说出去", style: { transform: `translate(${at.x - 4}px, ${at.y}px)` }, onclick: () => acts.draft(key) }, "…"));
+    begun.add(key); let pin = begunBoxes.get(key);
+    if (!pin) { pin = h("button.pin.begun", { type: "button", title: "写了一半，还没说出去", "aria-label": "写了一半，还没说出去", onclick: () => acts.draft(key) }, "…"); begunBoxes.set(key, pin); pins.append(pin); }
+    pin.style.transform = `translate(${at.x - 4}px, ${at.y}px)`;
   }
+  for (const [key, pin] of begunBoxes) if (!begun.has(key)) { pin.remove(); begunBoxes.delete(key); }
 }
 export const pinBox = (/** @type {number} */ id) => pinBoxes.get(id)?.getBoundingClientRect() ?? null;

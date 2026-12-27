@@ -1,5 +1,7 @@
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { TeamMember } from "../../shared/team";
+import { circling } from "../../shared/troubles";
 
 /** A Session's state in the words and colours of the canvas. */
 export const sessionStates: Record<ProjectSessionState, { word: string; dot: string }> = {
@@ -11,6 +13,8 @@ export const sessionStates: Record<ProjectSessionState, { word: string; dot: str
   closed: { word: "已关闭", dot: "bg-idle" },
 };
 export const waitingForYou = { word: "等你", dot: "bg-warning" };
+/** It is working, and compacts in circles. */
+export const maybeStuck = { word: "可能卡住", dot: "bg-warning" };
 /** One's own session in a list: what it does, or, when it does nothing, the day it was last used. */
 export function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string): { dot: string; side: string; sideClass?: string } {
   if (asks) return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
@@ -18,6 +22,7 @@ export function ownState(session: OwnSession, asks: boolean, offline: boolean, d
   if (session.state === "failed") return { dot: "bg-destructive", side: "没建成" };
   if (session.state === "kept") return { dot: "bg-idle", side: "先留着" };
   if (session.state === "ending") return { dot: "bg-idle", side: "正在结束" };
+  if (circling({ state: session.activity, troubles: session.troubles }, offline)) return { dot: maybeStuck.dot, side: maybeStuck.word, sideClass: "text-warning" };
   const now = stateNow(session.activity, offline);
   return session.activity === "idle" || session.activity === "closed" ? { dot: now.dot, side: day } : { dot: now.dot, side: now.word };
 }
@@ -25,3 +30,17 @@ export function ownState(session: OwnSession, asks: boolean, offline: boolean, d
 /** With no connection nothing is known to be going on: an agent last seen working is not said to be. */
 export const stateNow = (state: ProjectSessionState, offline: boolean): { word: string; dot: string } =>
   offline && (state === "working" || state === "starting") ? { word: "离线", dot: "bg-idle" } : sessionStates[state];
+
+/**
+ * One agent of the team, said the same way beside its name in the sidebar and on 团队. Two things at once: the dot says whether it is working, the
+ * words say whether it waits for the person. `own`: the Sessions the one here stopped.
+ */
+export function memberNow(member: TeamMember, waiting: ReadonlySet<string>, own: ReadonlySet<string>, offline: boolean): { asks: boolean; stuck: boolean; now: ProjectSessionState | null; word: string | null; dot: string } {
+  const asks = member.sessionIds.some(id => waiting.has(id));
+  // What one stopped oneself is not stuck: it rests until something is said.
+  const now = member.state === "blocked" && member.sessionId && own.has(member.sessionId) ? "idle" : member.state;
+  // One that asks waits for an answer, whatever it did before it asked.
+  const stuck = !asks && circling(member, offline) !== null, state = stuck ? maybeStuck : now ? stateNow(now, offline) : null;
+  // Working and stopped keep their own colour; a resting one that waits for the person takes the waiting yellow.
+  return { asks, stuck, now, word: state?.word ?? null, dot: asks && (offline || now !== "working") && now !== "blocked" ? waitingForYou.dot : state?.dot ?? "bg-idle" };
+}

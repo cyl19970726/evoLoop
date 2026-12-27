@@ -10,8 +10,8 @@ import { board, fresh } from "./kit.mjs";
 export const chrome = findChrome();
 if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
 export const pause = ms => new Promise(done => setTimeout(done, ms));
-/** @param {() => Promise<any>} what */
-export const till = async (what, say, most = 12_000) => { for (const late = Date.now() + most; Date.now() < late; await pause(60)) { const got = await what().catch(() => null); if (got) return got; } assert.fail(`waited for: ${say}`); };
+/** @param {() => Promise<any>} what @param {string | (() => Promise<string>)} say what is waited for, or how it stands when it did not come */
+export const till = async (what, say, most = 12_000) => { for (const late = Date.now() + most; Date.now() < late; await pause(60)) { const got = await what().catch(() => null); if (got) return got; } assert.fail(`waited for: ${typeof say === "function" ? await say() : say}`); };
 
 /** A key goes to the frame that has the focus. When it closes that very frame (Esc while a board is shown), Chrome never answers for the key let go: its frame is no more. So: answered, or the frame gone. */
 export async function given(page, method, params) {
@@ -31,13 +31,16 @@ export async function onPage(work, { files = { "A.dc.html": board() }, index = {
       await page.open(service.url); await page.run("window.canvasReady"); await page.run("void (window.first = true)");
       const at = (tag, file = "A.dc.html") => page.run(`(() => { const frame = document.querySelector('.board[data-file="${file}"] iframe'), box = frame.getBoundingClientRect(), z = box.width / parseFloat(frame.style.width), el = frame.contentDocument.querySelector("${tag}").getBoundingClientRect(); return [box.x + (el.x + 12) * z, box.y + (el.y + el.height / 2) * z]; })()`);
       const mouse = (type, [x, y], count) => page.send("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: count });
+      const where = (what, nth = 0) => till(() => page.run(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(what)})][${nth}], box = el?.getBoundingClientRect(); return box?.width ? [box.x + box.width / 2, box.y + box.height / 2] : null; })()`), what);
       await work({
         page, dir, folder: () => folder, same: () => page.run("window.first === true"),
         click: async (tag, times = 1, file) => { const spot = Array.isArray(tag) ? tag : await at(tag, file); await mouse("mouseMoved", spot, 0); for (let n = 1; n <= times; n++) { await mouse("mousePressed", spot, n); await mouse("mouseReleased", spot, n); } await pause(200); },
         /** Pressed at one place, let go at another; `half` is done while it is still held. */
         pull: async (from, to, half) => { await mouse("mouseMoved", from, 0); await mouse("mousePressed", from, 1); for (let i = 1; i <= 6; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from[0] + (to[0] - from[0]) * i / 6, y: from[1] + (to[1] - from[1]) * i / 6, button: "left", buttons: 1 }); await pause(20); } await half?.(); await mouse("mouseReleased", to, 1); await pause(200); },
         /** A press on something of the page itself. */
-        press: async (what, { nth = 0, right = false } = {}) => { const spot = await till(() => page.run(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(what)})][${nth}], box = el?.getBoundingClientRect(); return box?.width ? [box.x + box.width / 2, box.y + box.height / 2] : null; })()`), what); await mouse("mouseMoved", spot, 0); for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: spot[0], y: spot[1], button: right ? "right" : "left", buttons: type === "mousePressed" ? right ? 2 : 1 : 0, clickCount: 1 }); await pause(200); },
+        press: async (what, { nth = 0, right = false } = {}) => { const spot = await where(what, nth); await mouse("mouseMoved", spot, 0); for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: spot[0], y: spot[1], button: right ? "right" : "left", buttons: type === "mousePressed" ? right ? 2 : 1 : 0, clickCount: 1 }); await pause(200); },
+        /** The same, but the finger stays down till `then` is through. */
+        hold: async (what, then) => { const spot = await where(what); await mouse("mouseMoved", spot, 0); await mouse("mousePressed", spot, 1); await then(); await mouse("mouseReleased", spot, 1); await pause(200); },
         text: what => page.run(`document.querySelector(${JSON.stringify(what)})?.innerText ?? null`), many: what => page.run(`document.querySelectorAll(${JSON.stringify(what)}).length`),
         /** Words, once there is something to write in: a box that is still opening would lose them. */
         type: async text => { await till(() => page.run(`(() => { const on = document.activeElement, el = on?.localName === "iframe" ? on.contentDocument?.activeElement : on; return !!el && (el.isContentEditable || /^(input|textarea)$/.test(el.localName)); })()`), "something to write in"); await page.send("Input.insertText", { text }); },

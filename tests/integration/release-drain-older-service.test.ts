@@ -79,7 +79,7 @@ test("the drain and its record are written together or not at all", async () => 
   const before = await drain(), client = new pg.Client({ connectionString: own }); await client.connect();
   try {
     await assert.rejects(turnDrainOnInDatabase({ client, said: await new DrainControl(pool).status(), actorId: "maintainer", reason: "the way on", status: async () => assert.fail("it went on"),
-      record: async (db: pg.Client) => { await db.query("UPDATE instance_drain SET state='draining',version=version+1"); throw new Error("the record was not written"); } }), /the record was not written/);
+      record: async (db: pg.Client) => { await db.query("UPDATE instance_drain SET state='draining',version=version+1"); throw new Error("the record was not written"); } }), /the drain is not on: the record was not written/);
   } finally { await client.end(); }
   assert.deepEqual(await drain(), before);
 });
@@ -90,13 +90,20 @@ test("a copy of the database has the same version and moment: turned on there, t
   assert.deepEqual(await drain(), before); assert.equal((await drain(copy)).now.state, "draining");
 });
 
-test("what is in flight does not end without an engine: it stops at once and names it, with the drain off and with it on", async () => {
+test("what is in flight does not end without an engine: the drain is turned on first, then it stops at once and names it, and where the drain cannot be turned on it says that too", async () => {
   const messageId = randomUUID();
   await query(own, "INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at) VALUES($1,$2,$3,'owned',$4,'sender','hello','queued',1,now(),now())", [projectId, messageId, randomUUID(), sessionId]);
   await query(own, "INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,read_only_policy_fingerprint,state,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver',$6,'unknown',1,now(),now())", [projectId, randomUUID(), messageId, sessionId, randomUUID(), "a".repeat(64)]);
   const kept = (await query(own, "SELECT * FROM instance_drain"))[0], named = new RegExp(`message ${messageId} \\(unknown\\).*Session ${sessionId}`);
-  const began = Date.now(); await stops(named);
-  await query(own, "UPDATE instance_drain SET state='draining',actor_id='somebody',reason='before'"); await stops(named, null);
+  const began = Date.now(), without = await stops(named, null); assert.match(without.said, /The drain: The drain is not on.*EVOLOOP_DATABASE_URL/);
+  // A name with two addresses, and nobody at either: that error has no words of its own.
+  const nobody = await stops(named, "postgresql://somebody:not-to-be-said@localhost:1/evoloop_test"); assert.match(nobody.said, /The drain: The drain is not on.*could not be reached.*ECONNREFUSED/); assert.doesNotMatch(nobody.said, /stays on/);
+  await query(copy, "UPDATE instance_drain SET version=version+1"); assert.match((await stops(named, copy)).said, /The drain: .*not the one the service reads.*Nothing was changed/); await query(copy, "UPDATE instance_drain SET version=version-1");
+  const before = await drain(), first = await start(), now = await drain();
+  assert.deepEqual([first.code, first.out], [2, null], first.said); assert.match(first.said, named); assert.match(first.said, /The drain is on, and stays on/);
+  assert.deepEqual([now.now.state, now.now.version, now.now.actor_id, now.events.slice(before.events.length).map(event => event.action)], ["draining", Number(before.now.version) + 1, "maintainer", ["start"]]);
+  // Again: it is on already, and the database is not asked for.
+  assert.match((await stops(named, null)).said, /The drain is on, and stays on/);
   assert.ok(Date.now() - began < 30_000, "it waited");
   await query(own, "UPDATE instance_drain SET state=$1,actor_id=$2,reason=$3", [kept.state, kept.actor_id, kept.reason]); await query(own, "UPDATE session_message_processing SET state='failed',failure='test: the Turn ended',version=version+1,updated_at=now()");
 });

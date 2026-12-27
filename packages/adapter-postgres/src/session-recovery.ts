@@ -3,7 +3,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainError } from '@evoloop/contracts/ports';
 import { ownOpeners, teamSessionSql } from './own-sessions.js';
 import { selfOpeningGateSql } from './provider-recovery.js';
-import { recoveryHold, unsettledTurn, type RecoveryHold } from '@evoloop/contracts/session-messages';
+import { pausedForOf, recoveryHold, unsettledTurn, type RecoveryHold, type SessionStop } from '@evoloop/contracts/session-messages';
 import { CHILD_LOSS_ALERT_HOLD_MS, PROBE_MAX_QUICK_REOPENS, firstProbeAt, quickReopens, providerHeldMessage, type ProviderHold, type ProviderHoldImpact } from '@evoloop/contracts/provider-hold';
 import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryDecision,
   SessionRecoveryGate, SessionRecoveryTransaction } from '@evoloop/contracts/session-recovery';
@@ -32,17 +32,24 @@ export async function readUnsettledTurn(db:Pick<PoolClient,'query'>,projectId:st
 
 /**
  * What keeps a Session from starting a Turn now, from its gate, what closed it and its provider's hold. `unreleasable` repeats
- * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets.
+ * the refusals of applySessionRecovery (core/session-recovery.ts) that a plain release meets. `readOnly`: nothing opens until another version is
+ * installed (its database is newer), and that one opens what is due by itself, also when it is well past it. (Not what never began or was done after all
+ * once a day is over: selfOpeningGateSql leaves that to a person.)
  */
-export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS):Promise<RecoveryHold|null>{
+export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS,readOnly=false):Promise<RecoveryHold|null>{
+  return (await readSessionStop(db,projectId,sessionId,childLossHoldMs,readOnly)).held;
+}
+/** The same, and what the model service of the Session is paused for, also while its own gate is open: only what it is then asked to start waits. */
+export async function readSessionStop(db:Pick<PoolClient,'query'>,projectId:string,sessionId:string,childLossHoldMs=CHILD_LOSS_ALERT_HOLD_MS,readOnly=false):Promise<SessionStop>{
   // `self_opening` is what the pump opens by itself, from the same text; `child_loss_releasing` is listChildLossGates'.
   const row=(await db.query(`SELECT g.phase,${CAUSE_STATE_NOW_SQL} AS cause_state,f.category,
-      -- What never began, or was done after all, is due at a set time: well past it (the resume was refused, or the runtime is not back) a person releases.
-      (SELECT o.kind FROM (${selfOpeningGateSql("now()")}) o WHERE o.project_id=g.project_id AND o.session_id=g.session_id
-        AND (o.kind='no_room' OR o.opens_at > now() - $3::int * interval '1 millisecond') LIMIT 1) AS self_opening,
+      -- Each is due at a set time: well past it (the resume was refused, or the runtime is not back) a person releases.
+      CASE WHEN $4 OR NOT so.overdue THEN so.kind END AS self_opening,
+      g.claim_id IS NOT NULL AS claimed,
+      (SELECT m.blocked_reason FROM session_message m WHERE m.project_id=g.project_id AND m.message_id=g.resume_message_id) AS pinned_wait,
       -- Only while the system's own resume is due: once the alert wait is over (it was refused, or the runtime is not back), a person releases.
       EXISTS(SELECT 1 FROM child_loss_recoverable_gate c WHERE c.project_id=g.project_id AND c.session_id=g.session_id
-        AND c.cause_id=g.cause_id AND c.version=g.version AND c.blocked_since > now() - $3::int * interval '1 millisecond') AS child_loss_releasing,
+        AND c.cause_id=g.cause_id AND c.version=g.version AND ($4 OR c.blocked_since > now() - $3::int * interval '1 millisecond')) AS child_loss_releasing,
       CASE WHEN g.cause_kind='run' AND EXISTS(SELECT 1 FROM resident_queue_claim c WHERE c.project_id=g.project_id
             AND c.claim_id=g.claim_id AND c.released_at IS NULL)
           AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND r.state<>'completed')
@@ -54,10 +61,12 @@ export async function readRecoveryHold(db:Pick<PoolClient,'query'>,projectId:str
     FROM session_recovery_gate g CROSS JOIN LATERAL (SELECT COALESCE((SELECT p.failure_category FROM session_message_processing p
         WHERE g.cause_kind='message' AND p.project_id=g.project_id AND p.message_id=g.cause_id ORDER BY p.updated_at DESC LIMIT 1),
       (SELECT r.failure_category FROM runtime_run r WHERE g.cause_kind='run' AND r.project_id=g.project_id AND r.run_id=g.cause_id)) AS category) f
-    WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,childLossHoldMs])).rows[0];
-  return row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_opening==='no_room',settled:row.self_opening&&row.self_opening!=='no_room'?row.self_opening:null,
-    childLossReleasing:row.child_loss_releasing,
-    unreleasable:row.unreleasable,providerHold:row.provider_hold}):null;
+    LEFT JOIN LATERAL (SELECT o.kind,o.opens_at <= now() - $3::int * interval '1 millisecond' AS overdue FROM (${selfOpeningGateSql("now()")}) o
+      WHERE o.project_id=g.project_id AND o.session_id=g.session_id ORDER BY overdue LIMIT 1) so ON true
+    WHERE g.project_id=$1 AND g.session_id=$2`,[projectId,sessionId,childLossHoldMs,readOnly])).rows[0];
+  return {held:row?recoveryHold({phase:row.phase,causeState:row.cause_state,failureCategory:row.category,selfReleasing:row.self_opening==='no_room',settled:row.self_opening&&row.self_opening!=='no_room'?row.self_opening:null,
+    childLossReleasing:row.child_loss_releasing,readOnly,claimed:row.claimed,pinnedWait:row.pinned_wait,
+    unreleasable:row.unreleasable,providerHold:row.provider_hold}):null,...pausedForOf(row?.provider_hold)};
 }
 const revisionOf=(r:QueryResultRow):ExecutionProfileRevision=>({projectId:r.project_id,sessionId:r.session_id,
   revisionId:r.revision_id,version:r.version,previousRevisionId:r.previous_revision_id,

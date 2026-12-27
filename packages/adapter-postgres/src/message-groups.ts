@@ -8,7 +8,7 @@ const dateOf = (v: Date | string | null): string | null => v === null ? null : v
 const groupOf = (r: QueryResultRow): MessageGroup => ({ projectId: r.project_id, id: r.group_id, provider: r.provider, connectionId: r.connection_id,
   conversationId: r.conversation_id, label: r.label, conversationKind: r.conversation_kind, audience: r.audience, ownerActorId: r.owner_actor_id,
   sessionId: r.session_id, wake: r.wake, reporterActorId: r.reporter_actor_id, replyLimitMinutes: r.reply_limit_minutes, connectionLabel: r.connection_label,
-  state: r.state, trialUntil: dateOf(r.trial_until), stateNote: r.state_note, changedBy: r.changed_by, health: r.health ?? null,
+  state: r.state, trialUntil: dateOf(r.trial_until), heldFrom: r.held_from, stateNote: r.state_note, changedBy: r.changed_by, health: r.health ?? null,
   healthReportedAt: iso(r.health_reported_at), healthReportedBy: r.health_reported_by, registeredBy: r.registered_by, version: r.version,
   createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)! });
 
@@ -46,9 +46,9 @@ export class PgMessageGroups implements MessageGroupTransaction {
     let r;
     try {
       r = await this.client.query(`UPDATE message_group SET label=$4,audience=$5,owner_actor_id=$6,session_id=$7,reporter_actor_id=$8,reply_limit_minutes=$9,
-        connection_label=$10,state=$11,trial_until=$12,state_note=$13,changed_by=$14,version=$15,updated_at=$16
+        connection_label=$10,state=$11,trial_until=$12,state_note=$13,changed_by=$14,version=$15,updated_at=$16,held_from=$17
         WHERE project_id=$1 AND group_id=$2 AND version=$3`, [this.projectId, v.id, expectedVersion, v.label, v.audience, v.ownerActorId, v.sessionId,
-        v.reporterActorId, v.replyLimitMinutes, v.connectionLabel, v.state, v.trialUntil, v.stateNote, v.changedBy, v.version, v.updatedAt]);
+        v.reporterActorId, v.replyLimitMinutes, v.connectionLabel, v.state, v.trialUntil, v.stateNote, v.changedBy, v.version, v.updatedAt, v.heldFrom]);
     } catch (error) {
       if (unique(error)) throw new DomainError("SESSION_SERVES_ANOTHER_GROUP", "This session already serves another group");
       throw error;

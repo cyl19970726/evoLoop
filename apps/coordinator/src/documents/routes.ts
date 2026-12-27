@@ -84,7 +84,7 @@ export function registerDocumentRoutes(app: FastifyInstance, options: DocumentRo
       format: revision.format, mediaType: revision.mediaType, ...bodyPage(bytes, cursor ?? 0, limit ?? 4096) };
   });
   app.get("/api/projects/:projectId/documents/:id/revisions/:revisionId/assets/:blobId", async request => {
-    const { projectId, id, revisionId, blobId } = paramsSchema.extend({ blobId: idSchema }).parse(request.params);
+    const { projectId, id, revisionId, blobId } = paramsSchema.extend({ blobId: idSchema.toLowerCase() }).parse(request.params);
     const principal = scoped(request.principal, projectId, "read");
     const revision = await fixedRevision(principal, projectId, id, revisionId);
     const asset = revision.assetsManifest.find(item => item.blobId === blobId);

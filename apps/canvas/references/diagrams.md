@@ -1,6 +1,6 @@
 # Structures and flows
 
-Read this whenever a board shows who is connected to whom, what the layers are, or how one thing goes from start to end. What such boards should say in the first place is found with [mechanism.md](mechanism.md). These are the boards that most often come out as a page of small boxes. What saves them is a grid settled in advance, one job for colour, and a drawing of each thing beside its name.
+Read this first whenever a board shows who is connected to whom, what the layers are, or how one thing goes from start to end. What such boards should say in the first place is found with [mechanism.md](mechanism.md). These are the boards that most often come out as a page of small boxes. What saves them is a grid settled in advance, one job for colour, and a drawing of each thing beside its name.
 
 ## Pick the sample by the question
 

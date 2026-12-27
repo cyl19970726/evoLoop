@@ -152,4 +152,12 @@ test("a board is called by the number its title starts with, and no two by the s
   const index = { pages: [], order: files, boards: Object.fromEntries(files.map((file, i) => [file, { x: i * 200, y: 0, w: 100, h: 100, title: titles[i] }])), notes: {} };
   assert.deepEqual([...format.numbers(index)], files.map((file, i) => [file, [67, 1, 3, 4, 2, 6, 5, 7][i]]), "read from left to right");
 });
-
+test("a board with things in one another by the thousand is read, each where it stands: what is changed on it damages nothing", () => {
+  for (const deep of [600, 9000]) for (const tag of ["div", "span"]) {
+    const html = format.blankBoard("深的", 600, 300, `\n${`<${tag}>`.repeat(deep)}里面${`</${tag}>`.repeat(deep)}<p>后面的话</p>\n`), { scope } = parsing.parse(html), ground = parsing.elements(scope).find(el => el.tag === "div"), all = [...parsing.walk(scope)], after = all.find(el => el.tag === "p");
+    assert.deepEqual([ground.closeStart, after.parent === ground, parsing.words(ground)], [html.lastIndexOf("</div>"), true, "里面 后面的话"]);
+    // Things go into one another as they stand in the file, and each ends where its own closing tag does.
+    for (const el of all.filter(one => one.tag === tag && one !== ground)) assert.equal(html.slice(el.start, el.end).split(`<${tag}>`).length, html.slice(el.start, el.end).split(`</${tag}>`).length);
+    assert.ok(all.length < 600, String(all.length));
+  }
+});

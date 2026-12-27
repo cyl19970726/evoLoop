@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BasisSet, RuntimeRunRecord, TaskRevision } from "@evoloop/contracts";
 import { buildLightweightInput } from "../src/runtime/lightweight-input.js";
-import { acceptorMethodGuidance, parseMethodSkill, taskMethodLines, taskMethodSource } from "../src/task-methods/index.js";
+import { acceptorMethodGuidance, acceptorPrototypeGuidance, parseMethodSkill, prototypePageLines, readsPrototypePage, taskMethodLines, taskMethodSource } from "../src/task-methods/index.js";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const methodSkill = (title: string, maturity?: string) =>
@@ -31,6 +31,24 @@ test("only a skill that declares metadata.kind task-method is a method; maturity
   assert.equal(parseMethodSkill("method-sample", methodSkill("照原型改界面", "approved"))?.maturity, "approved");
   assert.equal(parseMethodSkill("evoloop-workflow", "---\nname: evoloop-workflow\ndescription: business work\n---\n# body\n"), null);
   assert.equal(parseMethodSkill("plain", "# no front matter\n"), null);
+});
+
+test("a page's `parts` line says what a Task of its kind hands in; without the line the fields are not there at all", () => {
+  const page = (line: string) => parseMethodSkill("method-sample", methodSkill("改软件").replace("  title:", `${line}\n  title:`))!;
+  assert.deepEqual(page("  parts: PR"), { name: "method-sample", title: "改软件", maturity: "trial", parts: ["pull_request"] });
+  assert.deepEqual(page('  parts: "PR、文档 , 画稿，链接、PR"').parts, ["pull_request", "document", "prototype", "link"], "each once, in the page's order");
+  assert.deepEqual(page("  parts: PR、截屏、pull_request"), { name: "method-sample", title: "改软件", maturity: "trial", parts: ["pull_request"], unknownParts: ["截屏", "pull_request"] });
+  assert.deepEqual(page("  parts:"), { name: "method-sample", title: "改软件", maturity: "trial" }, "an empty line does not take the next one for its value");
+});
+
+test("every method page in this repository names only pieces the service knows, and 改软件 asks for a PR", () => {
+  const skills = new URL("../../../.agents/skills/", import.meta.url), found = readdirSync(skills).flatMap(name => {
+    try { return parseMethodSkill(name, readFileSync(new URL(`${name}/SKILL.md`, skills), "utf8")) ?? []; } catch { return []; }
+  });
+  assert.ok(found.length >= 3, `method pages were read: ${found.map(page => page.name).join(", ")}`);
+  for (const page of found) assert.equal(page.unknownParts, undefined, `${page.name} names a piece that does not exist: ${page.unknownParts?.join("、")}`);
+  assert.deepEqual(found.find(page => page.name === "method-change-software")?.parts, ["pull_request"]);
+  assert.equal(found.find(page => page.name === "method-prototype-ui")?.parts, undefined);
 });
 
 test("methods are read at the source commit: describe, list, and what a handoff may say", async t => {
@@ -125,6 +143,38 @@ test("the worker is told what the Task hands in, a fixed drawing left out; a Tas
   }
 });
 
+test("a Task with the drawing among its pieces sends both sides to the prototype page too, beside its own method; no other Task does", () => {
+  const drawing = { kind: "prototype" as const, name: "画稿" }, pr = { kind: "pull_request" as const, name: "PR" };
+  assert.equal(readsPrototypePage("method-change-software", true, [pr, drawing]), true);
+  for (const [method, page, parts] of [["method-prototype-ui", true, [pr, drawing]], ["method-change-software", false, [pr, drawing]], ["method-change-software", undefined, [pr, drawing]],
+    ["method-change-software", true, [pr]], ["method-change-software", true, null], ["method-change-software", true, [{ ...drawing, without: "不画了" }]]] as const)
+    assert.equal(readsPrototypePage(method, page, parts as never), false, JSON.stringify([method, page, parts]));
+
+  const at = (name: string, title: string) => ({ state: "skill" as const, method: { name, title, maturity: "trial" as const, path: `.agents/skills/${name}/SKILL.md`, commit: "a".repeat(40), contentHash: "b".repeat(64) } });
+  const own = at("method-change-software", "改软件"), prototype = at("method-prototype-ui", "照原型改界面");
+  const projectId = randomUUID(), taskId = randomUUID(), taskRevisionId = randomUUID(), basisSetId = randomUUID(), documentId = randomUUID(), revisionId = randomUUID(), roleId = randomUUID();
+  const revision = { projectId, taskId, id: taskRevisionId, title: "搜索", content: "让人搜得到。", contentDocumentId: documentId, contentRevisionId: revisionId, acceptance: "搜得到" } as TaskRevision;
+  const basis = { id: basisSetId, taskRevisionId, members: [{ documentId, revisionId }] } as BasisSet;
+  const documents = [{ documentId, revisionId, contentHash: hash(revision.content), format: "markdown", mediaType: "text/markdown", bodyBytes: Buffer.byteLength(revision.content), assetCount: 0, assetBytes: 0 }];
+  const queued = JSON.stringify({ protocol: "evoloop-run-v2", taskId, taskRevisionId, basisSetId, kind: "queue.claim", reason: null,
+    previousRun: null, answers: [], channel: { discussionId: randomUUID(), recipientActorId: "recipient", issuerActorId: "lead" } });
+  for (const input of [queued, "Do the work"]) {
+    const run = { projectId, id: randomUUID(), taskId, taskRevisionId, basisSetId, sessionId: randomUUID(), operationId: randomUUID(), input, inputHash: hash(input) } as RuntimeRunRecord;
+    const text = (...page: [typeof prototype?]) => buildLightweightInput(run, revision, basis, documents as never, { command: "/private/bound-cli", actorId: "recipient" }, { roleId, revisionId: randomUUID(), skills: [] } as never, null, own, ...page).input;
+    const both = text(prototype);
+    assert.match(both, /方法「改软件」（试行）。照它的“怎么做”执行/);
+    assert.match(both, /画稿这一样照「照原型改界面」那一页的“怎么做”/);
+    assert.match(both, /skills\/method-change-software\?commit=/);
+    assert.match(both, /skills\/method-prototype-ui\?commit=/);
+    assert.doesNotMatch(text(), /照原型改界面|prototypePage/);
+  }
+  const acceptor = acceptorPrototypeGuidance(prototype, projectId, roleId);
+  assert.match(acceptor, /那一页的“怎么验”：先读页面，再和画稿并排比/);
+  assert.match(acceptor, new RegExp(`get '/api/projects/${projectId}/roles/${roleId}/skills/method-prototype-ui\\?commit=a{40}&hash=b{64}'`));
+  assert.doesNotMatch(acceptorPrototypeGuidance(prototype, projectId, null), /get '/, "no Role, no read");
+  assert.match(prototypePageLines({ state: "unreadable", name: "method-prototype-ui" }, "executor", null), /现在读不到/);
+});
+
 test("an acceptance handoff names the same commit and hash through the acceptor's own Role, or no read when it has no Role", () => {
   const projectId = randomUUID(), roleId = randomUUID();
   const method = { state: "skill" as const, method: { name: "method-sample", title: "照原型改界面", maturity: "approved" as const,
@@ -132,7 +182,10 @@ test("an acceptance handoff names the same commit and hash through the acceptor'
   const text = acceptorMethodGuidance(method, projectId, roleId);
   assert.match(text, /方法「照原型改界面」（已认可）。照它的“怎么验”验收/);
   assert.match(text, new RegExp(`get '/api/projects/${projectId}/roles/${roleId}/skills/method-sample\\?commit=c{40}&hash=d{64}'`));
-  assert.doesNotMatch(acceptorMethodGuidance(method, projectId, null), /get '/);
-  assert.doesNotMatch(acceptorMethodGuidance(method, projectId, "system"), /get '/);
+  for (const role of [null, "system"]) {
+    assert.doesNotMatch(acceptorMethodGuidance(method, projectId, role), /get '/);
+    for (const say of [acceptorMethodGuidance, acceptorPrototypeGuidance]) assert.match(say(method, projectId, role), /固定版本：method-sample，提交 c{40}，哈希 d{64}/, "which version is told all the same");
+  }
+  assert.doesNotMatch(acceptorMethodGuidance({ state: "unreadable" } as never, projectId, null), /固定版本：/);
   assert.match(acceptorMethodGuidance({ state: "new" }, projectId, roleId), /按三问验收/);
 });

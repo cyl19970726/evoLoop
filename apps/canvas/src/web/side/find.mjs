@@ -5,7 +5,7 @@ import { search } from "../../board/parse.mjs";
 import { fit, fitBoard } from "../wall/camera.mjs";
 import { areaOf, kindOf } from "../wall/notes.mjs";
 import { boxOf, elOf } from "../wall/frames.mjs";
-import { h, icon, iconButton, later, toast } from "../base/ui.mjs";
+import { h, icon, iconButton, later, toast, unlessPressed } from "../base/ui.mjs";
 
 /** @type {HTMLElement | null} */ let box = null;
 export const finding = () => !!box;
@@ -16,6 +16,7 @@ export function openFind(/** @type {HTMLElement} */ stage) {
   if (box) { const field = box.querySelector("input"); field?.focus(); field?.select(); return; }
   let hits = /** @type {Array<{ file?: string, id?: string, start?: number, end?: number, hit?: string, note?: string, name?: string, page?: string, title?: boolean, called?: boolean }>} */ ([]), at = -1, all = false, exact = false;
   const what = h("input", { type: "text", placeholder: "找字，或打第几块", "aria-label": "找什么" }), other = h("input", { type: "text", placeholder: "换成", "aria-label": "换成什么" }), count = h("span.num"), where = h("span.where"), rows = h("div.hits");
+  let drawRows = () => {}; const rowsSoon = unlessPressed(() => [rows], () => drawRows());
   const look = (stay = false, still = false) => {
     const said = what.value; hits = [];
     if (said) {
@@ -35,7 +36,8 @@ export function openFind(/** @type {HTMLElement} */ stage) {
     count.textContent = what.value ? hits.length ? `${at + 1} / ${hits.length}` : "没有" : "";
     // Which boards they are on, to go to one without passing all before it.
     const on_ = /** @type {Map<string, number[]>} */ (new Map()); hits.forEach((one, i) => { const file = one.name ?? one.file; if (file) on_.set(file, [...on_.get(file) ?? [], i]); });
-    rows.hidden = on_.size < 2; rows.replaceChildren(...rows.hidden ? [] : [...on_].map(([file, many]) => h("button.menu-item", { type: "button", class: many.includes(at) ? "on" : "", onclick: () => { at = many[0]; show(); } }, h("span.menu-label", null, numbered(numbers(S.index).get(file), nameOf(S.index, file))), h("span.num", null, many.length > 1 ? `${many.length} 处` : "")))); rows.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+    drawRows = () => { rows.hidden = on_.size < 2; rows.replaceChildren(...rows.hidden ? [] : [...on_].map(([file, many]) => h("button.menu-item", { type: "button", class: many.includes(at) ? "on" : "", onclick: () => { const first = hits.findIndex(one => (one.name ?? one.file) === file); if (first >= 0) { at = first; show(); } } }, h("span.menu-label", null, numbered(numbers(S.index).get(file), nameOf(S.index, file))), h("span.num", null, many.length > 1 ? `${many.length} 处` : "")))); rows.querySelector(".on")?.scrollIntoView({ block: "nearest" }); };
+    rowsSoon();
     const hit = hits[at], on = hit?.name ?? hit?.file;
     where.textContent = on ? numbered(numbers(S.index).get(on), nameOf(S.index, on)) : hit?.note ? S.index.notes[hit.note].name || "墙上" : hit?.page ? "页的名字" : hit?.title ? "画布的名字" : "";
     if (still || !hit || hit.title) return;

@@ -4,9 +4,11 @@ import type { BlobPayload } from "./sources.js";
 import type { Document, DocumentDecision, Operation, OutboxEvent } from "./index.js";
 
 const id = z.uuid();
+/** The number of a resource, always in small letters: the file store and the manifest compare it as text, the database gives it back so. */
+const resourceId = id.toLowerCase();
 const text = z.string().trim().min(1).max(4000);
 const relative = z.string().min(1).max(240);
-const assetSchema = z.strictObject({ path: relative, blobId: id, contentHash: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().nonnegative().max(16 * 1024 * 1024), mediaType: z.string().min(1).max(255) });
+const assetSchema = z.strictObject({ path: relative, blobId: resourceId, contentHash: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().nonnegative().max(16 * 1024 * 1024), mediaType: z.string().min(1).max(255) });
 const common = {
   projectId: id, operationId: id, documentId: id, revisionId: id,
   format: z.enum(["markdown", "html"]), mediaType: z.enum(["text/markdown", "text/html"]),
@@ -14,7 +16,7 @@ const common = {
 };
 const source = z.discriminatedUnion("storage", [
   z.strictObject({ storage: z.literal("inline"), body: z.string().min(1).max(65536) }),
-  z.strictObject({ storage: z.literal("blob"), payloadRef: id, contentHash: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().positive().max(16 * 1024 * 1024), entrypoint: relative.nullable(), assets: z.array(assetSchema).max(50) }),
+  z.strictObject({ storage: z.literal("blob"), payloadRef: resourceId, contentHash: z.string().regex(/^[a-f0-9]{64}$/), size: z.number().int().positive().max(16 * 1024 * 1024), entrypoint: relative.nullable(), assets: z.array(assetSchema).max(50) }),
 ]);
 export const documentPayloadCommandSchema = z.strictObject({
   ...common, mode: z.enum(["create", "revise"]), title: z.string().trim().min(1).max(240).optional(),
@@ -29,7 +31,7 @@ export const documentPayloadCommandSchema = z.strictObject({
 });
 export type DocumentPayloadCommand = z.infer<typeof documentPayloadCommandSchema>;
 
-const documentUploadSchema = z.strictObject({ blobId: id, base64: z.string().max(22_400_000) });
+const documentUploadSchema = z.strictObject({ blobId: resourceId, base64: z.string().max(22_400_000) });
 export const documentImportSchema = z.strictObject({ command: documentPayloadCommandSchema, uploads: z.array(documentUploadSchema).max(51) });
 
 export interface DocumentAsset { path: string; blobId: string; contentHash: string; size: number; mediaType: string }

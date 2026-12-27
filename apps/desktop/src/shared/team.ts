@@ -1,4 +1,5 @@
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ChatTarget } from "./bridge";
 
@@ -16,6 +17,17 @@ export interface TeamMember {
   state: ProjectSessionState | null;
   /** All open Sessions of this row, the one above included. */
   sessionIds: string[];
+  /** What is wrong with how the engine works in the Session above, when it was last read. Absent when nothing is, or from an older service. */
+  troubles?: SessionTrouble[];
+  /** What the Session above runs on. Absent when the service does not say. */
+  runtime?: { provider: "codex" | "claude"; model: string | null };
+  /** The one who gives the others their work. */
+  lead?: true;
+}
+/** Whose model that is. One whose name says nothing here is called by it; without a name the engine's own is meant. */
+export function vendorOf({ provider, model }: NonNullable<TeamMember["runtime"]>): string {
+  const known = ([[/^(gpt|codex|o\d)/i, "ChatGPT"], [/claude|^(opus|sonnet|haiku|fable)/i, "Claude"], [/kimi|moonshot/i, "Kimi"], [/deepseek/i, "DeepSeek"]] as const).find(([name]) => model && name.test(model));
+  return known?.[1] ?? model ?? (provider === "codex" ? "ChatGPT" : "Claude");
 }
 export interface TeamView { members: TeamMember[] }
 

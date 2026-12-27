@@ -1,6 +1,7 @@
 // Parsing the Role template summary (which of the initial Role templates a project has established); the roles page
 // renders it.
-import { initialRoleTemplates } from "@evoloop/contracts/roles";
+import { initialRoleTemplates, type RoleRecord } from "@evoloop/contracts/roles";
+import { takesWork } from "./duties";
 
 type TemplateKey = (typeof initialRoleTemplates)[number]["key"];
 type TemplateState = "established" | "not-established" | "unknown";
@@ -55,7 +56,7 @@ export function parseRoleTemplateSummary(value: unknown, projectId: string): Tem
       if (!role || duplicateRoles.has(id) || role.projectId !== projectId || role.id !== id ||
           !proposal || typeof proposal.title !== "string" || !proposal.title.trim() ||
           proposal.roleClass !== template.roleClass || proposal.templateKey !== template.key ||
-          role.state !== "trial" && role.state !== "active") unresolvedIds.push(id);
+          !takesWork(role as unknown as Pick<RoleRecord, "state" | "trialStartedAtUtc">)) unresolvedIds.push(id);
       else roles.push({ id, title: proposal.title.trim() });
     }
     // A partial Role listing cannot establish absence, even if the response says otherwise.

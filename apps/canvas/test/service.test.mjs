@@ -19,7 +19,7 @@ import { board, fresh, idOf } from "./kit.mjs";
 
 test("what is taken out is kept beside the canvas, and nothing of the same name is lost", async () => {
   const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}");
-  const folder = await Folder.open(dir), out = name => join(folder.side, "out", name);
+  const folder = await Folder.open(dir), out = name => folder.own("out", name);
   assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
   assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
   assert.equal(await folder.takeOut("退款.png", Buffer.from("二")), "退款 2.png");
@@ -34,8 +34,8 @@ test("names and links do not lead out of the folder", async () => {
   const dir = await fresh(), out = await fresh();
   await writeFile(join(out, "secret.html"), "no"); await writeFile(join(dir, "canvas.json"), "{}"); await symlink(out, join(dir, "way"));
   const folder = new Folder(dir);
-  assert.throws(() => folder.at("way/secret.html"), /外面/);
-  await assert.rejects(folder.save({ files: [{ path: "way/new.html", text: "x", base: null }] }), /外面/);
+  assert.throws(() => folder.at("way/secret.html"), /^CanvasError: way：这是个链接|^Error: way：这是个链接/);
+  assert.match((await folder.save({ files: [{ path: "way/new.html", text: "x", base: null }] })).refused["way/new.html"], /^way：这是个链接/);
   assert.equal(existsSync(join(out, "new.html")), false);
 });
 
@@ -125,7 +125,7 @@ test("a board the person has just written on, its file taken away by the agent: 
     await folder.restore(n, ["A.dc.html"], "智能体"); assert.match(await readFile(at, "utf8"), /人写的/); const { title, x, y, w, h } = (await folder.read()).index.boards["A.dc.html"]; assert.deepEqual([title, x, y, w, h], ["甲", 700, 40, 600, 300]);
   }
   // Another name, the same words: moved, not taken away.
-  { const dir = await fresh(), from = board("<p>一句</p>"); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "A.dc.html"), from); const folder = await Folder.open(dir); await folder.save({ files: [{ path: "A.dc.html", text: board("<p>人写的</p>"), base: hash(from), from }] }); await rename(join(dir, "A.dc.html"), join(dir, "B.dc.html")); await folder.guard(); assert.deepEqual([await folder.lost(), await folder.byHand()], [[], []]); }
+  { const dir = await fresh(), from = board("<p>一句</p>"); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(join(dir, "A.dc.html"), from); const folder = await Folder.open(dir); await folder.save({ files: [{ path: "A.dc.html", text: board("<p>人写的</p>"), base: hash(from), from }] }); await rename(join(dir, "A.dc.html"), join(dir, "B.dc.html")); await folder.guard(); assert.deepEqual(await folder.lost(), []); assert.match((await folder.byHand()).join(), /使用者自己改过.*B\.dc\.html.*人写的/); }
   // Gone for a moment only, as some editors write.
   const dir = await fresh(), at = join(dir, "A.dc.html"), from = board("<p>一句</p>"), mine = board("<p>人写的</p>"); await writeFile(join(dir, "canvas.json"), "{}"); await writeFile(at, from); const folder = await Folder.open(dir); await folder.save({ files: [{ path: "A.dc.html", text: mine, base: hash(from), from }] });
   await rm(at); const looked = folder.guard(); setTimeout(() => void writeFile(at, from.replace("12", "13")), 40); await looked; assert.deepEqual(await folder.lost(), []); assert.match(await readFile(at, "utf8"), /人写的/);

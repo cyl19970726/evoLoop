@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { protocol, type Session } from "electron";
+import { webdocScheme } from "./webdoc-source";
 
 /** The application's own pages, from the package on disk, under an origin of their own: `file:` would give every local file the same rights. */
 export const pageScheme = "evoloop-desktop";
@@ -17,7 +18,9 @@ const policy = (nonce: string) => ["default-src 'none'", "script-src 'self'", `s
 
 /** Before the application is ready. */
 export function declareScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: pageScheme, privileges: { standard: true, secure: true, codeCache: true } }]);
+  // Only one call of this is taken: every scheme of ours is named here.
+  protocol.registerSchemesAsPrivileged([{ scheme: pageScheme, privileges: { standard: true, secure: true, codeCache: true } },
+    { scheme: webdocScheme, privileges: { standard: true, secure: true, stream: true } }]);
 }
 export function servePages(session: Session, root: string): void {
   session.protocol.handle(pageScheme, async request => {

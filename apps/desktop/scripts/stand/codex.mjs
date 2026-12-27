@@ -157,6 +157,8 @@ async function special(thread, turnId, text, item) {
       item("item/started", value); spend(thread, turnId, Math.round(size * 0.97), size); spend(thread, turnId, 0, size); item("item/completed", value);
       spend(thread, turnId, Math.round(size * 0.91), size);
       for (let waited = 0; waited < (n < 2 ? 200 : 3000) && !active.stop; waited += 100) await pause(100);
+      // Going in circles already, it asks the person once, and goes on in circles when it is answered.
+      if (n === 2 && text.includes("让我选")) await question(thread.id, turnId);
     }
   } else if (text.includes("让我选")) {
     say("搜索框的位置会影响页头高度，需要你定：", "commentary");
@@ -174,14 +176,15 @@ async function run(thread, turnId, input, clientId) {
   send({ method: "turn/started", params: { threadId, turn: turn({}) } });
   active.say(input, clientId);
   const text = input.map(part => part.text ?? "").join("\n"), slow = text.includes("慢慢说");
-  const scene = sceneOf(text), root = dirname(state);
+  // Asked only to confirm a Task, whose title may hold a keyword: that is for its Run to play.
+  const confirming = text.includes("请先做执行确认"), scene = confirming ? null : sceneOf(text), root = dirname(state);
   // Only a stand made for this has the switches and the programs the scenes use.
   const made = scene && existsSync(join(root, "switch"))
     ? await playScene(scene, { root, thread, turnId, item, pause, stopped: () => active.stop, refuseStop: () => { active.refuses = true; }, note: (method, more) => send({ method, params: { threadId, turnId, ...more } }),
       say: (said, phase = "final_answer") => { const value = { type: "agentMessage", id: `say-${randomUUID()}`, phase, text: said }; item("item/started", value); item("item/completed", value); } })
       // A scene that goes wrong ends its Turn saying why, and the program stays.
       .catch(error => ({ error: { message: `scene ${scene} failed: ${String(error.stderr ?? error.message ?? error).slice(0, 2000)}`, codexErrorInfo: "other" } }))
-    : await special(thread, turnId, text, item);
+    : !confirming && await special(thread, turnId, text, item);
   if (made) {
     thread.active = null;
     const ended = made.error ? { status: "failed", error: made.error } : { status: active.stop ? "interrupted" : "completed" };

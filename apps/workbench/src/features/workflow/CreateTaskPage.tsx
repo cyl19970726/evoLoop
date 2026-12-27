@@ -9,6 +9,7 @@ import { hasPermission, type Document } from "@evoloop/contracts";
 import { ArrowLeft } from "lucide-react";
 import { Button, Checkbox, Field, Input, Notice, Select, Textarea, cn } from "@evoloop/ui";
 import { errorText } from "../../shared/api";
+import { dutyChoiceText } from "../../shared/duties";
 import type { MutationContext } from "../../shared/ActionForm";
 import { acceptanceMemberKind } from "../../shared/memberPresentation";
 import { currentPath, navigate, onNavigate } from "../../shared/navigation";
@@ -168,11 +169,11 @@ export function CreateTaskView({ context, active, pathname, back, embedded = fal
       <Field label="负责职责" {...field("owner")} hint={rolesRead.isPending ? "正在读取可用的职责…" : undefined}>
         {control => <Select {...control} className="w-full" value={draft.owner} disabled={!ownersReady} onChange={event => edit({ owner: event.target.value })}>
           <option value="">{rolesRead.isPending ? "正在读取…" : "请选择"}</option>
-          {roles.map(role => <option key={role.id} value={role.id}>{role.proposal.title} · {role.state === "trial" ? "试行" : "使用中"}</option>)}
+          {roles.map(role => <option key={role.id} value={role.id}>{dutyChoiceText(role)}</option>)}
         </Select>}</Field>
       {rolesRead.error && <Notice tone="error" action={<Button size="compact" onClick={() => void rolesRead.refetch()}>重新读取</Button>}>
         职责没有完整读回：{errorText(rolesRead.error)}。请先重新读取，避免把任务交给错误的职责。</Notice>}
-      {rolesRead.isSuccess && !roles.length && <p className="text-small text-text-secondary">项目里还没有在用或试行的职责，暂时不能新建任务。请先在团队里建立职责。</p>}
+      {rolesRead.isSuccess && !roles.length && <p className="text-small text-text-secondary">项目里还没有正式或试行的职责，暂时不能新建任务。请先在团队里建立职责。</p>}
       <div className="grid grid-cols-1 gap-4 compact:grid-cols-2">
         <Field label="所属里程碑" {...field("stageId")} hint={stagesRead.isPending ? "正在读取推进中的里程碑…" : stagesRead.error ? "里程碑暂不可读取，只能选“不属于里程碑”。" : undefined}>
           {control => <Select {...control} className="w-full" value={draft.stageId} onChange={event => chooseStage(event.target.value)}>

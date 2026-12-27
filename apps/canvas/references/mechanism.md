@@ -25,7 +25,7 @@ A board belongs to the core when all three hold:
 - **Its title could be false.** Put the name of another product into it: if it is still true, it says nothing. "The locker is easy to use" goes; "a parcel nobody fetches blocks a box for good, for nothing ever empties it" stays.
 - After reading it somebody would build or decide something differently.
 
-A figure on a board has to prove its title, and it does so only when it is split the way the title splits. "Of 43 mistakes, search would have saved 13" proves nothing about rules; "of 18 mistakes against a rule it would have saved 2, of 13 about how a thing is done 10" does.
+A figure on a board has to prove its title. Where the title sets one case against another, the figure gives each of them by itself, with its own total. Say the title is "A reminder would empty a box only when the owner has forgotten the parcel". "It would have emptied 19 of the 60 blocked boxes" does not prove that; "19 of the 35 whose owner had forgotten, none of the 25 whose owner had moved away" does.
 
 Screens, lists of features, definitions and history are not core. They come after the core has been agreed on, or not at all.
 

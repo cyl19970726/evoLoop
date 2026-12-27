@@ -1,10 +1,12 @@
 /**
- * One place in a session's working directory, preview or terminal that the person points at while saying something. The service's message has no
+ * One place in a session's working directory, preview or terminal, or one sentence of the conversation, that the person points at while saying
+ * something. The service's message has no
  * field for it: it goes at the head of the words, in lines the agent reads as they are and the chat reads back into a small card. `readPointed`
  * takes only what `writePointed` would write, to the letter; anything else stays the plain words it is, so nothing a person typed is ever lost.
  */
 export interface Pointed {
-  kind: "preview" | "changes" | "terminal" | "file";
+  /** `said`: a sentence of the conversation, or part of one; `where` is when it was said, if known. */
+  kind: "preview" | "changes" | "terminal" | "file" | "said";
   /** Said on the box and on the message, 60 characters at most: “LoginPage.tsx，第 18–20 行”. */
   label: string;
   /** Exactly where, for the agent: file and lines and which side of a change; address, width and element; which terminal and command. */
@@ -13,10 +15,10 @@ export interface Pointed {
   quote: string;
 }
 
-export const pointedKinds: Record<Pointed["kind"], string> = { preview: "预览", changes: "改动", terminal: "终端", file: "文件" };
+export const pointedKinds: Record<Pointed["kind"], string> = { preview: "预览", changes: "改动", terminal: "终端", file: "文件", said: "对话" };
 export const pointedLimits = { label: 60, quote: 4000 };
 const cut = "\n…（后面的没有带上）";
-const top = /^【指着·(预览|改动|终端|文件)】([^\n]*)$/;
+const top = /^【指着·(预览|改动|终端|文件|对话)】([^\n]*)$/;
 const where = "位置：", quoted = "> ", end = "【指着的到此】";
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ");
 const short = (text: string) => text.length > pointedLimits.label ? `${text.slice(0, pointedLimits.label - 1)}…` : text;

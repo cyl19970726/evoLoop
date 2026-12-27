@@ -45,7 +45,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
   const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
   const [file, setFile] = useState<{ path: string | null } | null>(null);
   const openFile = useCallback((path: string | null) => { setFile({ path }); change({ open: true, tab: "changes" }); }, [change]);
-  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity }), [session.id, session.sessionId, session.activity]);
+  const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles }), [session.id, session.sessionId, session.activity, session.troubles]);
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
   const coming = session.state === "preparing" || session.state === "failed";
   const offline = link.state === "offline" || link.state === "stopped";
@@ -85,7 +85,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
       <p role="status" className="min-w-0 flex-1 text-pretty break-keep text-label text-warning [overflow-wrap:anywhere]">{session.problem}</p>
       {/* A pull request that was not made is asked for again, or, where it was on the way to ending, ending is gone on with: what would be
           removed is looked at once more. Anything else was said while ending it, which is looked at again. */}
-      {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>重看</Button>
+      {!prButton(session, false, undefined).again ? mayEnd && !ending && <Button variant="ghost" size="compact" onClick={() => setEnding(true)}>去结束</Button>
         : session.state !== "open" ? null : !committedToEnd.has(session.sessionId) ? <PrAgain session={session} />
           : !ending && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>接着结束</Button>}
     </div>}
@@ -113,7 +113,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", model: session.model.name, whenBusy: "queue", ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
+          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}

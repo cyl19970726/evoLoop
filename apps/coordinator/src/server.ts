@@ -77,7 +77,8 @@ import type { AcceptanceRelayService } from "./acceptance-relay/service.js";
 import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
-import { registerGroupHarnessRoutes, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
+import { registerNumbersRoute, type NumbersRouteDeps } from "./numbers/routes.js";
+import { NOBODY_FINDS, registerGroupHarnessRoutes, type FindAccess, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
 import { registerGroupNoticeRoutes } from "./group-notices/routes.js";
@@ -90,6 +91,7 @@ import type { CapabilityTrialService } from "./capability-trial/service.js";
 import type { Pool } from "pg";
 import { registerEvaluationRoutes, type ReadEvaluationPacket } from "./evaluation/routes.js";
 import { OrchestrationError } from "@evoloop/core/orchestration";
+import { takesNewWork } from "@evoloop/core/roles";
 import { registerOrchestrationDisabledRoutes, registerOrchestrationRoutes, registerPlanningSourcesRoute, registerWorkStatusRoute,
   type WorkStatusesReader, type OrchestrationRouteOptions,
   type PlanningSourcesReader } from "./orchestration/routes.js";
@@ -294,6 +296,8 @@ export async function buildServer(options: {
   taskAttentionPool?: Pool;
   /** 群助手 harness reads (problem cards and the later blocks). */
   groupHarnessPool?: Pool;
+  /** How often something happened before a change and after it (numbers/). */
+  numbers?: NumbersRouteDeps;
   /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
   groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
@@ -304,6 +308,8 @@ export async function buildServer(options: {
   groupHarnessSendGate?: SendGateModeOf;
   /** The send gate's thresholds and each group's owners, from the enabled groupHarness entry. */
   groupHarnessGateSettings?: GateSettingsOf;
+  /** 按词找: who may look for a word in the groups of a project. Absent: nobody. */
+  groupHarnessFind?: FindAccess;
   /** Enables `GET /api/projects/:projectId/jump` (Task 5eb93990). */
   objectJumpPool?: Pool;
   goalMapPool?: Pool;
@@ -396,7 +402,9 @@ export async function buildServer(options: {
     // The caller only gets requestId, so the original code has to be findable by it. The route is its pattern: no IDs, query, body or parameters.
     // A request ID starts over with every service start; the time tells two of them apart.
     (options.faultLine ?? (line => console.error(line)))(`Request unconfirmed: requestId=${request.id} code=${faultCode(error)} route=${request.method} ${request.routeOptions.url ?? "unmatched"} at=${new Date().toISOString()}`);
-    return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
+    // Read, there is no operation to keep and nothing whose outcome is open: asking again does no harm.
+    const read = request.method === "GET" || request.method === "HEAD";
+    return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: read ? "这次没读出来，过一会儿再试。" : "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
   });
   const who = (p: Principal | null) => { if (!p) throw new DomainError("FORBIDDEN", "未认证"); return p; };
   const messageRecoverySession = async (principal:Principal,projectId:string,sessionId:string,
@@ -709,6 +717,7 @@ export async function buildServer(options: {
     if(!hasDecisionAuthority(principal,p.projectId,"session"))throw new DomainError("FORBIDDEN","Session preparation requires Session decision authority");
     await options.service.getProject(principal,p.projectId);
     const role=await options.service.getRole(principal,p.projectId,q.roleId);
+    const roleStands=await takesNewWork(role,{getLastStandingRevision:id=>options.service.getLastStandingRoleRevision(principal,p.projectId,id)});
     let session:RuntimeSessionRecord|null=null;
     try { session=await options.service.getRuntimeSession(principal,p.projectId,p.sessionId); }
     catch(error){ if(!(error instanceof DomainError && error.code==="NOT_FOUND"))throw error; }
@@ -755,7 +764,8 @@ export async function buildServer(options: {
       ...(config.materialCli&&!config.materialCli.exact&&config.roleActorId&&config.materialCli.actorId!==config.roleActorId?["material_cli_actor_mismatch"]:[]),
       ...(config.materialCli?.exact&&config.materialCli.writer===false?["material_cli_actor_not_writer"]:[]),
       ...(!config.skills.length?["role_skill"]:[]),
-      ...(!["trial","active"].includes(role.state)?["role_inactive"]:[]),
+      // A Session it already has goes on by what was accepted last; one more is bound only to a Role with nothing left to decide (role.bindSession).
+      ...(!roleStands||!bound&&role.state!=="trial"&&role.state!=="active"?["role_inactive"]:[]),
       ...(session&&!actualFull?["session_execution_profile_restricted"]:[]),
       ...(session&&!activationReady?[`execution_profile_${executionProfile!.activationState}`]:[]),
       ...(session&&!recoveryReady?[recoveryUnavailable||!recovery?.gate?"recovery_unavailable":
@@ -1002,7 +1012,7 @@ export async function buildServer(options: {
   }, (projectId, sessions) => dispatchOfSessions(options.sessionUsability, projectId, sessions));
   if (options.sessionWork && options.sessionMessages) registerSessionMessageRoutes(app, {
     workflow: options.service, observation: options.sessionWork, messages: options.sessionMessages,
-    ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}),
+    ...(options.senderClassResolver ? { senderClassResolver: options.senderClassResolver } : {}), readOnly: !!options.newerMigrations?.length,
   });
   if (options.directInput) registerDirectInputRoutes(app, options.directInput);
   if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins
@@ -1258,7 +1268,10 @@ export async function buildServer(options: {
   if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
-  if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
+  const ownSessionsOfOthers = async (projectId: string, ids: string[], actorId: string) => await ownSessions?.hidden(projectId, ids, actorId) ?? [];
+  if (options.numbers) registerNumbersRoute(app, options.service, options.numbers, ownSessionsOfOthers);
+  if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
+    { ...options.groupHarnessFind ?? NOBODY_FINDS, ownSessionsOfOthers });
   if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool, options.personsOf, options.projectTimeZone);

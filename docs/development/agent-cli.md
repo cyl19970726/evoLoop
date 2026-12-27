@@ -124,7 +124,7 @@ npm run --silent cli -- context "$TASK_ID" --project "$PROJECT_ID"
 npm run --silent cli -- command schema task.create
 ```
 
-`list documents` 按当前修订时间倒序返回（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或两个关系筛选：`delivery_report`（被某项任务的交付当作产物）、`other_report`（类型为 report 且不是交付产物）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
+`list documents` 按当前修订时间倒序返回（`daily_report` 例外，见下）（每行带 `updatedAt`），翻页用返回的不透明 `nextCursor`（不是文档编号，原样传回 `--cursor`）。`--kind` 取 `task`、`issue`、`spec`、`discussion`、`report`、`organization_review`、`brief`（简报），或三个不是类型的筛选：`daily_report`（写了是哪一天的日报，按那一天从新到旧）、`delivery_report`（被某项任务的交付当作产物，写了日期的日报除外）、`other_report`（类型为 report，两样都不是）；`--status` 取 `draft`、`published`、`archived`、`active`（未归档）；`--search` 是标题包含的文字，覆盖全部文档。写日报：`document.create` 的 `kind` 填 `report`，`reportDay` 填那一天，比如 `"2026-12-25"`；已有的用 `document.reportDay.set` 补。用新类型保存：`document.create` 的 `kind` 填 `brief`；不存在的类型在本地和服务端都被拒绝。
 
 `task UUID --history` 展示已保存的真实修订及当时状态；`document UUID --revision UUID`、`original DOCUMENT_UUID --revision UUID [--out NEW_DIRECTORY]` 指向固定原件。`context` 应带回 Task 的封存依据及可读来源，并明确 `complete` 或逐项 `partial`；总读取预算为 16 MiB，超限时列出未读固定 ID，可按其修订逐项调用 `original`。来源失败时不可把最近版本猜作任务依据。HTML 与资源包导出只进入调用者指定的私有**新目录**，其父目录须已存在；可放在仓库外，或明确被 Git 忽略的本机目录，不公开原件。对于运行、负责人讨论、日程等，按 `list`/`read` 的实际帮助读取。普通 `get /api/...` 保留为同源只读兼容入口。
 
@@ -138,7 +138,7 @@ npm run --silent cli -- command schema task.create
 
 当前 todo Task 尚无 basis 时，`context` 另列 `observedPlanningCandidates`：关联过程文档当时已发布、已采纳的修订、hash、来源 Task 修订与固定原件路径。`planningObservedAtUtc` 记录观察时间；这些指针尚未封存，也不表示本次命令读过候选正文。按指针读取精确 `original`；采纳版改变后旧候选可能失效，应重新观察并说明变化。未发布、归档、超限或不可发现的关联材料会明确列为 partial。历史 `--revision` 与已封存 context 沿用自己的依据，不混入当前候选。此只读发现不启动 Task，也不要求启用自动执行；受管 worker 中仅认知职责可在已授权 Goal/Stage 范围查询。
 
-创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 只能写 `method-prototype-ui`：创建时、把任务改成界面任务时、改方法时都会检查，没写或写别的返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
+创建任务时，`task.create.affectsInterface` 填 `true` 或 `false`，并照常选择任务类型。`task.create.method` 写这一类事的方法 skill 名（`get /api/projects/PROJECT/task-methods` 可列出），没做过写 `new`；写了读不到的名字返回 `TASK_METHOD_UNKNOWN`。申报改变界面时，先导入并发布含 `current/` 当前截图与 `target/` 目标图的文档（目标也可以是入口为 `target.html` 的静态原型），把文档放入 `documentIds`。看到 `TASK_VISUAL_EVIDENCE_REQUIRED` 时按消息补齐相应一侧；普通修订省略材料即可保留当时的固定图。申报改变界面的任务，`method` 写 `method-prototype-ui`；写别的方法，`parts` 里要有画稿（`method-change-software` 会自动带上，由流转接走的任务除外，那种只能写 `method-prototype-ui`）。创建时、把任务改成界面任务时、改方法或 `parts` 时都会检查，两样都没有返回 `TASK_INTERFACE_METHOD_REQUIRED`。创建时被拒，任务没有建出来，不能对它 `task.update`：在原 `task.create` 文件里补上 `method: method-prototype-ui`，换一个新的 `operationId` 重新提交。改成界面任务或换方法时被拒，用 `task.update` 写上这个方法，已开工的先 `task.reopen`。规则之前建的、还没有方法的界面任务，不碰方法和界面申报的修订照常通过；要给它补方法，和别的换方法一样先退回待办（方法属于任务输入，已开工的 Run 换了输入就交不上）。
 
 ## 试一试会不会
 
@@ -228,8 +228,8 @@ evoloop project plan "$DIR" --project "$PROJECT" [--create-operation "$CREATE_OP
 evoloop project apply "$DIR" --project "$PROJECT" --hash "$PROJECT_HASH" [--create-operation "$CREATE_OP"]
 ```
 
-1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
-2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
+1. `project plan` 逐个读文件（同 role、team、flow 的单文件规则，目录里只能有这三种文件和 `.md`），再读项目现状，核对文件之间和文件与项目之间：每个成员的职责在目录或项目里；每个 Flow 步骤是绑了 Session 的成员；没有两份 Flow 认领同一种任务；通知收件人是成员；写了 `channels` 时每个有 Session 的成员都能被找到（在某条通道、组带来的线、某个 Flow 步骤或是通知收件人）。有问题以退出码 2 列出，不写入。
+2. 没问题时返回一份合并的对照（每个职责、职责设定、团队、每份 Flow 是新建、修改还是不变，改了哪些字段）、要执行的步骤和一个 `hash`。团队文件写了 `squads` 时多一项 `squads`，用平常话写出谁带谁、组长能定什么、什么事到谁那里（`team plan` 也有）。`hash` 覆盖所有文件的字节和项目现有的版本：文件改了，或计划之后项目里有人改了职责、设定、团队或 Flow，`apply` 就拒绝，重新 `plan`。
 3. 文件里的 `expectedVersion` 在目录模式下不用：版本取计划时读到的现状。职责已存在且文字有变就 `role.revise`（用文件的 `reason`，没有就写“从项目目录应用”），没变就跳过；设定、团队、Flow 同理，没变不写。Lead 是引导出来的，没有 `firstTaskId`，它的文字改了也照样 `role.revise`，不用补首 Task；单文件 `role plan` 时写当前版本和 `reason` 即可。这种不写 `firstTaskId` 的修订必须保持 `templateKey: lead`、`roleClass: system`，计划时就拒绝。
 4. `project apply` 按依赖顺序执行：职责和它的设定，然后团队，然后 Flow；遇到第一个被拒的步骤就停，告诉你已执行了哪些、停在哪一步、为什么。
 5. 空项目要分几轮，中间几步故意不在 YAML 里：
@@ -393,6 +393,7 @@ npm run --silent cli -- work status "$SESSION_KEY" --project "$PROJECT_ID" --mes
 npm run --silent cli -- work history "$SESSION_KEY" --project "$PROJECT_ID" --limit 20
 npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --source both --limit 25
 npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --source both --cursor "$NATIVE_CURSOR" --messages-cursor "$MESSAGES_CURSOR"
+npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --turn-id "$NATIVE_TURN_ID"
 npm run --silent cli -- work item "$SESSION_KEY" "$NATIVE_ITEM_ID" --project "$PROJECT_ID" --turn-id "$NATIVE_TURN_ID"
 npm run --silent cli -- work updates "$SESSION_KEY" --project "$PROJECT_ID" --after "$LIVE_CURSOR"
 npm run --silent cli -- work updates "$SESSION_KEY" --project "$PROJECT_ID" --after "$LIVE_CURSOR" --wait-ms 10000
@@ -427,7 +428,7 @@ npm run --silent cli -- request work.review.set --project "$PROJECT_ID" --id "$T
 
 Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私有 UTF-8 文件或 stdin 读取，不把正文拼进 shell 参数，也不要用界面自动键入转交正文。CLI 按字节严格解码 UTF-8，按服务端同样规则去掉首尾空白，拒绝空正文、无效 UTF-8、替换字符、超过 16000 字符或没有字母／数字的疑似截断正文，再提交 `session.message.post`。提交后必须回读该消息；只有响应中的 `readbackVerified: true` 且 `message.content` 与发送正文逐字一致才算本命令成功。回读失败或内容不一致分别报 `MESSAGE_READBACK_FAILED`／`MESSAGE_CONTENT_MISMATCH`，保留原 `messageId`、`operationId` 和回执，不能按聊天末句推断已送达。保存仍不等于接收方处理或已读，后续按原消息 ID 核 processing、Turn 和本人 read。
 
-`work timeline` 读取与工作台同一条受权 Session 时间线；`--source` 可选 `both`（默认）、`native` 或 `messages`。响应的 `nextCursor` 与 `messagesCursor` 分别续读原生历史和已保存消息；仅传回实际返回的游标，不把两者合为一个位置。`partial`、`limitations`、`unsupportedKinds`、每条记录的时间与来源都原样保留。`work item` 用返回的 `nativeItemId` 和 `turnId` 选择单条原生记录；公开 Agent 正文和工具原始证据由服务分别按现行权限判断，CLI 不另开原生连接。`work updates` 的 `--after` 使用本服务返回的 `live.cursor`；默认带 `waitMs=0` 即时读取，可用 `--wait-ms 0..10000` 有界等待新更新，默认 CLI 请求期限 15 秒可覆盖最多 10 秒的服务等待与回包。`resetRequired` 表示应重新读时间线，更新流不是跨进程可重放的完整历史。服务拒绝或不可用时，CLI 将其错误正文放在 stderr 的 `error.data`，不改写为“空历史”。
+`work timeline` 读取与工作台同一条受权 Session 时间线；`--source` 可选 `both`（默认）、`native` 或 `messages`。响应的 `nextCursor` 与 `messagesCursor` 分别续读原生历史和已保存消息；仅传回实际返回的游标，不把两者合为一个位置。`partial`、`limitations`、`unsupportedKinds`、每条记录的时间与来源都原样保留。`--turn-id` 只读那一轮的原生记录，配 `--cursor` 往下翻时要一起带上；轮次号从 `group find`、`group ledger --by turn`、`group takeovers` 或时间线里来。`work item` 用返回的 `nativeItemId` 和 `turnId` 选择单条原生记录；公开 Agent 正文和工具原始证据由服务分别按现行权限判断，CLI 不另开原生连接。`work updates` 的 `--after` 使用本服务返回的 `live.cursor`；默认带 `waitMs=0` 即时读取，可用 `--wait-ms 0..10000` 有界等待新更新，默认 CLI 请求期限 15 秒可覆盖最多 10 秒的服务等待与回包。`resetRequired` 表示应重新读时间线，更新流不是跨进程可重放的完整历史。服务拒绝或不可用时，CLI 将其错误正文放在 stderr 的 `error.data`，不改写为“空历史”。
 
 `work leader` 是 Leader 的当前工作入口。它从 Task 四态、assignment、最近 Run、当前 TaskRevision 的 Delivery、声明消费者的使用观察、待复核依据、依赖和队列 hold 派生阶段与下一责任；返回值含当前 Task version/revision、创建／业务变化／实际开始／完成时间和可选的计划开始、截止、优先级。依赖只在其前置 Task 的当前修订有 Task closure 或同修订 accepted release 时视为满足，Run 结束不能替代。计划字段不决定实际排序，结果按风险阶段、截止、显式优先级和稳定对象次序读取。
 
@@ -742,6 +743,8 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 
+**按词找群里的话。** `evoloop group find --project P --has 词 [--group G] [--since T] [--until T] [--limit N] [--after NEXT]` 在看得到的所有群里一起找，群助手发的和群里来的都找，单号也是词。只有私有配置点了名的身份能用，每次找都留一行记录。密钥和密码先遮再找。引擎会截长输出，一次少要几条、分几次翻：还有没给完的，照回答里的 `next`、`since`、`until` 接着找。[找什么、谁能找](../architecture/group-assistant-harness.md#55-发送闸)
+
 **群里作答。** 被问的人在群里直接回了（“A”“可以”“确认”），群助手不要让对方去工作台：用 `evoloop group answer --project P --group G --cursor C` 报那条消息（游标照读群输出里的 `cursor`；Leader 自己经发送闸发进群的答复用 `--outbound OUTBOUND_UUID`）。读群只用单独一条 `wechat.py read`（`python3 -B …/wechat.py read --id … --after … --limit 50` 这样就行，可以加 `2>/dev/null`）：不接管道、不加 `;` 或 `&&`、不存文件、不写注释，`--id` 写这个群自己的会话号；否则读到的消息不能当答复。这时上报留在 `waiting`（`waitingFor: plain_read`）：在这一轮里从这条之前的游标起，用单独一条 `wechat.py read --id <本群会话号>` 再读一次群就行，这一轮结束后服务自己结算并给你发结果消息，不用再报。满 24 小时还没被单纯读到才拒绝为 `MESSAGE_NOT_VERIFIED`，那时按同样的办法重读后可以再报同一条，最多 5 次；重读也找不到这条，才请本人在工作台答复。可以加 `--request 短号` 说明你认为它答哪一条，服务只拿它核对，不拿它挑。服务自己从群记录读发言人、正文和发送时间：发言人要是这个群配置里绑了身份的发言人，按标识认，不按昵称。结果 `claim.state`：`answered` 已关闭（在群里回一句已记下）；`clarify` 对不上唯一一条（包括这个群没收到过那条请求的短号），返回的 `send.text` 是那句“是指哪一条”，命令会经发送闸替你发一次（`--no-send` 时自己用 `send.command` 发，操作号不变），等对方回短号后把那条回复也这样报上来；已经问过时不会再问；`waiting` 这一轮的读群记录还没存下，服务稍后结算并给你发结果消息（你再报同一条拿到结果，就不再另发）；`refused` 带 `refusal.code`，例如 `NOT_AN_ANSWER` / `ANSWER_NOT_AN_OPTION`（不是整句对得上的答复；返回的 `send.text` 是给群里的一句提示，命令替你经发送闸发一次；同一个人、同一条请求一天至多一句）、`QUESTION_NOT_ANSWER`（问话，不发提示）、`SPEAKER_NOT_REGISTERED`、`MESSAGE_TIME_UNKNOWN`（没有发送时间又没点名短号）、`PENDING_ANSWERS_DIFFER`（请对方回“短号 + 答案”）、`NOT_ANSWERABLE_IN_GROUP`（只有标了 `routine` 的请求能在群里答；`spend`、`outbound`、`irreversible`、没标类别的请求和加群批准，请本人在 evoLoop 答）、`ANSWER_NOT_AN_OPTION`、`LETTER_WITHOUT_OPTIONS`。只有请求带选项时，单个字母才算选项。整条消息要恰好是：至多一个短号（开头或结尾），加上没有选项时表里的一个词（可以、可以的、同意、确认、好、好的、行、没问题、就这样、照办，可以连着两个；不行、不可以、不同意、不用、不要、先别、算了，只能一个），或者有选项时的选项字母或原文；中间只能有空白和 ， , 。 . ！ ! ～ ~，句末只能有空白和至多一个 。 . ！ ! ～ ~（“可以……”“好～～～”不收）。称呼、括号、表情、语气字、重复都不认（“好的呢”“可以[OK]”“不用了”“Leader：可以”都不收）。同一条消息再报只读回原来的结果（例外：被拒为 `MESSAGE_NOT_VERIFIED` 的可以再报，见上）。`evoloop group answers --project P [--group G] [--state …]` 读上报记录。请求上会记 `answerRelay`（哪个群、哪条消息、谁代录），不会像本人在工作台答的。
 
 写给日报读者的短文可在创建时用 `readerBrief` 提交。把要决定的事写成一句 `question`（单行，最多 96 字），把影响及可选做法写入最多三个单行 `facts`（每条最多 100 字）。用普通文字写，技术依据和全文留在原 `question`。开放请求缺短稿时，发起人或持有本项目 Task 决定权的人可以用 `decision.request.brief.set` 提交 `requestId`、`expectedVersion` 和 `readerBrief`。读回短稿、原全文及新版本。旧请求缺稿时，日报提示待补并保留全文入口。
@@ -761,6 +764,19 @@ evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=lead
 `coverage.matchedRequests` 给出截至截点、符合两端身份的全部存档件数。`coverage.countKind` 为 `exact` 时可报这个范围内的确数。有主体或时间证据缺口时，它为 `lower_bound`，应说“至少”几项，最久一项限于已核样本。逐条回查 `items` 的 `link`，并用 `nextAfter` 作为 `after` 继续同一截点和身份的证据分页，直到它为空。件数和最长样本覆盖全部匹配记录。
 
 入口沿用单条请求的读取权限，结果含事件时间与回执引用。沿原链接阅读正文仍需具备原有权限。
+
+## 改前改后的数
+
+装了一处改进，想知道有没有用，先问同一件坏事改前改后各出了几次：
+
+```sh
+evoloop numbers platform-rejections --code EXAMPLE_CODE --project PROJECT \
+  --installed 2026-12-09T08:00:00+08:00 --checked 2026-12-12T08:00:00+08:00
+```
+
+`--installed` 是装上的时间，`--checked` 是没参与的人核过“真装上了”的时间，都要带时区。能数的还有 `deliveries-sent-back`、`work-stalled`、`bad-use`、`group-first-reply`（群里对方开口以后，群助手第一句几分钟）；`pull-requests` 只答“库里没有，看账”。先看 `words`，那几句就是结论；`before`、`after` 里有出了几次（`hit`）、一共几回（`of`）和是哪几件（`items`）。`work-stalled` 另有 `unstarted`，是没能开工的几件，跟 `hit` 可能有同一件，别相加。`hit` 是空，就是数不出来，原因在 `state`，别当成 0；“还没碰上”是这段里一回也没有，没法比，不是坏事没再出。
+
+谁能问、每一种怎么数，见[合同](../architecture/contracts.md#改前改后的数)。没给你开的时候，回答跟问一个不存在的地址一样。
 
 ## 群名册
 

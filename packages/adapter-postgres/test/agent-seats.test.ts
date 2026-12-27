@@ -11,17 +11,20 @@ import pg from "pg";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError } from "@evoloop/contracts/ports";
+import { RATE_LIMITED_GATE_WAIT_MS } from "@evoloop/contracts/provider-hold";
 import { inSeatSegment, seatEntryTime } from "@evoloop/contracts/seats";
 import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { projectEventHead, readProjectEvents, seatSessions } from "../src/project-events.ts";
 import { heldSeatProjects, seatMainSession } from "../src/seats.ts";
+import { readRecoveryHold } from "../src/session-recovery.ts";
 import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
 import { SessionMessageService } from "@evoloop/core/session-messages";
 import { missingGrants } from "../../../apps/coordinator/src/seats/grants.ts";
+import { readTeamCompositions } from "../../../apps/coordinator/src/team-composition.ts";
 import { SessionTimelineService } from "../../../apps/coordinator/src/session-timeline/index.ts";
 import { SeatService, type SeatServiceDeps } from "../../../apps/coordinator/src/seats/service.ts";
 
@@ -69,6 +72,8 @@ const deps = { uow, execute: post,
   identities: async () => identities, posted: () => {}, canWrite: () => true, now,
   signer: async (_project: string, sessionId: string) => signs.get(sessionId) ?? null } as unknown as SeatServiceDeps;
 const seats = new SeatService(deps);
+/** The same seats behind a service that can only be read, for its database is newer than it. */
+const readingSeats = () => new SeatService({ ...deps, canWrite: () => false, readOnly: true });
 
 async function session(actorId = "agent") {
   const id = randomUUID();
@@ -246,6 +251,9 @@ test("while the agent is busy the words are interjected, or queued and said to b
   assert.equal(interjected.length, 1);
   capability = { available: false, mode: null, expectedTurnId: null, reasonCode: "DIRECT_GRANT_MISSING", observedAt: now() };
   assert.equal((await send(seatId, "and this")).waiting?.code, "STEER_NOT_GRANTED");
+  // Whether there is a grant is not known while its section is wrong: only that the agent is busy is said.
+  capability = { ...capability, reasonCode: "CONFIGURATION_SECTION_CLOSED" };
+  assert.equal((await send(seatId, "and that")).waiting?.code, "SESSION_BUSY");
 });
 
 test("interjecting goes through the real direct input service, and a refused one is queued once", async () => {
@@ -1052,20 +1060,42 @@ test("words a running recovery Turn cannot take wait at the seat and say it is r
   const kept = await send(seatId, "for later");
   assert.deepEqual([kept.state, kept.held?.code], ["held", "RECOVERY_IN_PROGRESS"]);
   assert.match(kept.held!.reason, /已经放行，正在恢复/);
+  assert.equal(kept.held!.recovers, true);
+  const readingKept = (await readingSeats().message(owner, projectId, seatId, kept.messageId)).held!;
+  assert.match(readingKept.reason, /^已经让它接着做了，还没恢复好。这个服务现在只能看，要等装上新版才会接着恢复。/); assert.equal("recovers" in readingKept, false);
 });
 
 test("a stopped Session says what stopped it: nobody is told to release what releasing would not help", async () => {
   noGrant.clear();
-  const failed = async (sessionId: string, category: string) => {
-    const messageId = await running(sessionId, "will fail");
+  const failed = async (sessionId: string, category: string, meanwhile = async () => {}) => {
+    const messageId = await running(sessionId, "will fail"); await meanwhile();
     await pool.query("UPDATE session_message_processing SET state='failed',failure='boom',failure_category=$2,version=version+1,updated_at=now() WHERE message_id=$1", [messageId, category]);
     await pool.query("UPDATE session_message SET state='failed',version=version+1 WHERE message_id=$1", [messageId]);
   };
   const limited = await session(), limitedSeat = await register("rate limited", limited);
-  await failed(limited, "rate_limited");
+  let behind = ""; await failed(limited, "rate_limited", async () => { behind = (await send(limitedSeat, "behind it", "queue")).messageId; });
   const soon = await send(limitedSeat, "whenever it can");
-  assert.deepEqual([soon.held?.code, soon.held?.canRelease], ["RECOVERY_BLOCKED", false]);
+  assert.deepEqual([soon.held?.code, soon.held?.canRelease, soon.held?.recovers], ["RECOVERY_BLOCKED", false, true]);
   assert.match(soon.held!.reason, /会自动恢复/);
+  const blockOf = async (service: SeatService) => (await service.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!;
+  assert.equal((await blockOf(seats)).recovers, true); assert.equal((await seats.message(owner, projectId, limitedSeat, behind)).waiting!.recovers, true);
+  assert.equal("recovers" in await blockOf(readingSeats()), false); assert.equal("recovers" in (await readingSeats().message(owner, projectId, limitedSeat, behind)).waiting!, false);
+  // Minutes past the time at which it should have opened, a person releases it. Where the service can only be read, nobody can.
+  const soonHold = (await readRecoveryHold(pool, projectId, limited))!, overdue = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000)))!;
+  assert.equal(soonHold.recovers, true); assert.deepEqual([overdue.code, overdue.canRelease, "recovers" in overdue], ["RECOVERY_BLOCKED", true, false]); assert.match(overdue.reason, /要放行/); assert.doesNotMatch(overdue.reason, /自动/);
+  const unread = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000), true))!; assert.equal(unread.canRelease, false); assert.match(unread.reason, /只能看，要等装上新版才会恢复/);
+  // Words kept by an older service say nothing of it: neither does this one, until it looks again and writes down what is so.
+  await pool.query("UPDATE agent_seat_message SET held=held-'recovers',version=version+1 WHERE message_id=$1", [soon.messageId]);
+  assert.equal("recovers" in (await seats.message(owner, projectId, limitedSeat, soon.messageId)).held!, false);
+  await seats.deliverHeld(projectId);
+  assert.deepEqual((await seats.message(owner, projectId, limitedSeat, soon.messageId)).held, soon.held);
+  // A service that can only be read says at the seat, and of what waits in the Session, that another version has to come first.
+  const reading = readingSeats(), waits = /只能看，要等装上新版才会恢复/;
+  const shown = (await reading.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason;
+  assert.match(shown, waits); assert.doesNotMatch(shown, /自动恢复/); assert.match((await seats.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason, /会自动恢复/);
+  assert.match((await reading.message(owner, projectId, limitedSeat, behind)).waiting!.reason, waits);
+  // What was kept at the seat while the service could still write has the words of then.
+  const keptWords = (await reading.message(owner, projectId, limitedSeat, soon.messageId)).held!; assert.match(keptWords.reason, waits); assert.doesNotMatch(keptWords.reason, /自动恢复/); assert.equal("recovers" in keptWords, false); assert.deepEqual({ ...keptWords, reason: "", recovers: true }, { ...soon.held, reason: "" });
   assert.doesNotMatch([soon.held!.reason, ...soon.held!.actions.slice(0, 1)].join(""), /放行/);
 
   const spent = await session(), spentSeat = await register("out of quota", spent);
@@ -1075,14 +1105,24 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
     VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [projectId, holdId, spent]);
   try {
     const kept = await send(spentSeat, "after the quota");
-    assert.deepEqual([kept.held?.code, kept.held?.canRelease], ["PROVIDER_HELD", false]);
+    assert.deepEqual([kept.held?.code, kept.held?.canRelease, "recovers" in kept.held!, kept.held?.pausedFor], ["PROVIDER_HELD", false, false, "quota"]);
     assert.match(kept.held!.reason, /额度用完/);
     assert.doesNotMatch([kept.held!.reason, ...kept.held!.actions].join(""), /放行/);
     assert.match(kept.held!.reason, PLAIN);
     const direct = steering(spent, randomUUID(), async () => ({ turnId: "t", itemId: null }));
     const capability = await direct.capability(owner, projectId, spent);
-    assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease], [false, "PROVIDER_HELD", false]);
+    assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease, "recovers" in capability], [false, "PROVIDER_HELD", false, false]);
     assert.match(capability.detail!, /额度用完/);
+    // Another Session on the same model service: its own gate is open, it waits all the same, and it says for what.
+    const other = await session(), otherSeat = await register("same model service", other), waitsToo = await send(otherSeat, "in line", "queue");
+    await pool.query("UPDATE session_message SET blocked_reason='PROVIDER_HELD: x',version=version+1 WHERE message_id=$1", [waitsToo.sessionMessageId]);
+    assert.deepEqual(await uow.read(projectId, tx => tx.seats!.stop(other)), { held: null, pausedFor: "quota" });
+    for (const service of [seats, readingSeats()]) {
+      const { waiting } = await service.message(owner, projectId, otherSeat, waitsToo.messageId);
+      assert.deepEqual([waiting?.code, waiting?.pausedFor, "canRelease" in waiting!, "recovers" in waiting!], ["PROVIDER_HELD", "quota", false, false]);
+    }
+    const openGate = await steering(other, randomUUID(), async () => ({ turnId: "t", itemId: null })).capability(owner, projectId, other);
+    assert.deepEqual([openGate.available, openGate.reasonCode, openGate.pausedFor], [false, "PROVIDER_HELD", "quota"]);
   } finally {
     await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [holdId]);
   }
@@ -1260,10 +1300,15 @@ test("words behind a message waiting to be sent again say the model service had 
     completedAtUtc: now(), error: { category: "rate_limited", summary: "busy" } } as Parameters<SessionMessageService["settle"]>[2], null);
   const second = await send(seatId, "one more while waiting");
   for (const view of [second, await seats.message(owner, projectId, seatId, first.messageId)]) {
-    assert.deepEqual([view.state, view.waiting?.code, view.waiting?.canRelease], ["sent", "RATE_LIMITED", false]);
+    assert.deepEqual([view.state, view.waiting?.code, view.waiting?.canRelease, view.waiting?.recovers], ["sent", "RATE_LIMITED", false, true]);
     assert.match(view.waiting!.reason, /没有容量，会自动再试/);
     assert.match(view.waiting!.reason, PLAIN);
   }
+  assert.equal((await readingSeats().message(owner, projectId, seatId, first.messageId)).waiting!.reason, "模型服务一时没有容量。这个服务现在只能看，要等装上新版才会再试。话已经排队，轮到时读。");
+  // What is sent again now needs somebody: what waits behind it does not get going by itself either.
+  const recovers = async () => (await seats.message(owner, projectId, seatId, second.messageId)).waiting!.recovers;
+  await pool.query("UPDATE session_message SET blocked_reason='MESSAGE_BUDGET_EXHAUSTED: x',version=version+1 WHERE message_id=$1", [first.sessionMessageId]);
+  assert.equal(await recovers(), undefined);
 });
 
 test("an interrupted Turn still being checked is said as that, not as the agent being busy", async () => {
@@ -1276,8 +1321,11 @@ test("an interrupted Turn still being checked is said as that, not as the agent 
   assert.deepEqual([blocked?.code, blocked?.canRelease], ["TURN_UNSETTLED", false]);
   assert.match(blocked!.reason, /上一轮中断了，正在核对，最多等约 10 分钟.*要你放行/);
   const said = await send(seatId, "during the check", "queue");
-  assert.deepEqual([said.state, said.waiting?.code, said.waiting?.canRelease], ["sent", "TURN_UNSETTLED", false]);
+  assert.deepEqual([said.state, said.waiting?.code, said.waiting?.canRelease, "recovers" in said.waiting!], ["sent", "TURN_UNSETTLED", false, false]);
   assert.match(said.waiting!.reason, /上一轮中断了/);
+  const later = "上一轮中断了，还没核对完。这个服务现在只能看，要等装上新版才会接着核对。", reading = readingSeats();
+  assert.equal((await reading.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked!.reason, later);
+  assert.equal((await reading.message(owner, projectId, seatId, said.messageId)).waiting!.reason, `${later}话已经排队，按先后顺序读。`);
   const direct = steering(a, primary, async () => ({ turnId: "t", itemId: null }));
   const capability = await direct.capability(owner, projectId, a);
   assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease], [false, "TURN_UNSETTLED", false]);
@@ -1357,4 +1405,58 @@ test("the owner's words that cannot be delivered to a stopped seat release nothi
   assert.equal((await send(seatId, "cannot go in")).state, "held");
   assert.deepEqual(await releases(a), []);
   noGrant.clear();
+});
+
+test("a team revision written by a newer version: words still go out, and nothing takes the team before it for the team now", async () => {
+  noGrant.clear();
+  const a = await session("reading-agent"), b = await session("reading-agent");
+  const seatId = await register("reading", a);
+  const latest = async () => (await pool.query("SELECT version FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0] as { version: number } | undefined;
+  const member = (sessionId: string) => ({ name: "reading", roleId, actorId: "reading-agent", sessionId });
+  const configure = (expectedVersion: number, spec: object | null) => workflow.execute(owner, { type: "team.configure", projectId, operationId: randomUUID(),
+    expectedVersion, reason: "reading", spec } as never);
+  const start = await latest() ?? { version: 0 };
+  assert.equal((await configure(start.version, { members: [member(a)], routes: [] })).status, "applied");
+  // What a newer version may write: the member moved to another Session, and a section this version has never heard of.
+  const newer = start.version + 2;
+  await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,$2,$3,'owner','newer',now())",
+    [projectId, newer, { members: [member(b)], routes: [], future: [{ x: 1 }] }]);
+
+  const said = await send(seatId, "words for an agent", "queue");
+  assert.equal(said.state, "sent");
+  assert.deepEqual(await inSession(a), ["words for an agent:queued"]);
+
+  const unreadable = (error: unknown) => error instanceof DomainError && error.code === "TEAM_UNREADABLE" && error.message.includes(`第 ${newer} 版`) && error.message.includes("future");
+  await assert.rejects(workflow.getTeam(owner, projectId), unreadable);
+  await assert.rejects(seats.plan(owner, projectId), unreadable);
+  // By the team before it this seat's member is on Session a, and by no team at all the seat could be moved by hand: neither may be the answer.
+  await assert.rejects(seats.assign(owner, projectId, seatId, { operationId: randomUUID(), sessionId: b, expectedSeq: 1, reason: "x" }), unreadable);
+  await assert.rejects(seats.preview(owner, projectId, seatId, b), unreadable);
+  const compositions: Array<{ projectId: string; version: number; part: string }> = [];
+  assert.ok(!(await readTeamCompositions(pool, compositions)).some(c => c.projectId === projectId));
+  assert.deepEqual(compositions, [{ projectId, version: newer, part: "future" }], "the service can say that it fell back");
+
+  // A revision this version can write replaces it; the past keeps the gap and says so.
+  assert.equal((await configure(start.version, { members: [member(b)], routes: [] })).status, "rejected");
+  assert.equal((await configure(newer, { members: [member(b)], routes: [] })).status, "applied");
+  const plan = await seats.plan(owner, projectId);
+  assert.deepEqual([plan.teamVersion, plan.unreadableTeam], [newer + 1, [{ version: newer, part: "future" }]]);
+  assert.deepEqual(plan.seats.map(seat => [seat.name, seat.tenures.map(tenure => tenure.sessionId)]), [["reading", [a, b]]]);
+});
+
+test("squads are stored as written and read back whole; one with a leader is refused until its notices exist, and leaves no revision", async () => {
+  const lead = await session("squad-lead"), one = await session("squad-one");
+  const team = { members: [{ name: "coordinator", roleId, actorId: "coordinator" }, { name: "first", roleId, actorId: "squad-lead", sessionId: lead },
+    { name: "second", roleId, actorId: "squad-one", sessionId: one }], routes: [] };
+  const version = async () => (await workflow.getTeam(owner, projectId))!.version;
+  const configure = async (spec: object) => workflow.execute(owner, { type: "team.configure", projectId, operationId: randomUUID(), expectedVersion: await version(), reason: "squads", spec } as never);
+  const squads = [{ name: "helpers", title: "帮手", members: ["first", "second"] }];
+  assert.equal((await configure({ ...team, squads })).status, "applied");
+  assert.deepEqual((await workflow.getTeam(owner, projectId))!.spec!.squads, squads);
+
+  const before = await version(), channels = [{ between: ["first", "second"], within: "task" }];
+  const refused = await configure({ members: team.members.map(m => m.name === "coordinator" ? { ...m, sessionId: undefined } : m), routes: [], channels,
+    notices: { to: "second", sender: "notice-bot", level: "all" }, squads: [{ name: "helpers", lead: "first", members: ["coordinator"] }] });
+  assert.ok(refused.status === "rejected" && refused.code === "SQUAD_LEAD_TOO_EARLY" && refused.message.includes("helpers"), JSON.stringify(refused));
+  assert.equal(await version(), before);
 });

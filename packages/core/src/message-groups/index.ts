@@ -27,7 +27,7 @@ export async function applyMessageGroup(tx: Transaction, principal: Principal, c
     const group: MessageGroup = { projectId: command.projectId, id: command.groupId, provider: command.provider, connectionId: command.connectionId,
       conversationId: command.conversationId, label: command.label, conversationKind: command.conversationKind, audience: command.audience,
       ownerActorId: command.ownerActorId, sessionId: command.sessionId, wake: command.wake, reporterActorId: command.reporterActorId,
-      replyLimitMinutes: command.replyLimitMinutes, connectionLabel: command.connectionLabel, state: command.state, trialUntil: command.trialUntil,
+      replyLimitMinutes: command.replyLimitMinutes, connectionLabel: command.connectionLabel, state: command.state, trialUntil: command.trialUntil, heldFrom: null,
       stateNote: null, changedBy: principal.actorId, health: null, healthReportedAt: null, healthReportedBy: null,
       registeredBy: principal.actorId, version: 1, createdAt: now, updatedAt: now };
     await store.insertMessageGroup(group);
@@ -60,6 +60,9 @@ export async function applyMessageGroup(tx: Transaction, principal: Principal, c
   };
   const fields = ["label", "audience", "ownerActorId", "sessionId", "reporterActorId", "replyLimitMinutes", "connectionLabel", "state", "trialUntil"] as const;
   if (fields.every(field => next[field] === group[field])) throw new DomainError("NO_CHANGE", "Nothing in the group would change");
+  // Held is taken over or paused: the state left is kept from the first step into it until the group is out again.
+  const from = group.state === "trial" || group.state === "active" ? group.state : group.heldFrom;
+  next.heldFrom = next.state === "human" || next.state === "paused" ? from : null;
   if (next.sessionId !== group.sessionId) await sessionFree(next.sessionId, group.id);
   const version = group.version + 1;
   await store.updateMessageGroup({ ...next, stateNote: command.note, changedBy: principal.actorId, version, updatedAt: now }, group.version);

@@ -27,7 +27,7 @@ description: 将用户目标或新发现的问题整理成可执行、可验收�
 
 涉及用户可见结果时，先固定**当前基准、选定目标和本轮必须改变的部分**；指出哪些外观或实现差异允许、哪些状态和操作不能漏。登记时用 `affectsInterface` 明确申报是否改动使用者看到的页面、组件或交互，由需求作者核实，界面缺陷也算。申报有改动时，关联同项目已发布的文档，并在正文说明两侧各是什么：当前截图放在 `current/`，目标图放在 `target/`，或提供标明 target 的受限静态 HTML 原型。登记会固定所用修订；缺任一侧先补材料，再登记。尚无目标图时可先安排有界设计。逐条件对照完整用户路径：每项写明样本与状态、动作、预期、验收者和适合的固定证据，标出本 Task 只解决哪段、剩余问题及下一责任。截图能证明呈现，发送、接收或原生 Turn 关联还须相应回执。研究、运维和后端工作按其决定与行为选证据，不统一要求截图或部署。
 
-登记时还要在 `method` 里写这一类事的方法（项目 skill 名），没做过写 `new`；写法和三问见[任务写法](../evoloop-workflow/references/writing.md#目的和方法)。照原型改界面的任务用 [`method-prototype-ui`](../method-prototype-ui/SKILL.md)，并按它列出原型里必须照做的地方。
+登记时还要在 `method` 里写这一类事的方法（项目 skill 名），没做过写 `new`；写法和三问见[任务写法](../evoloop-workflow/references/writing.md#目的和方法)。照原型改界面的任务用 [`method-prototype-ui`](../method-prototype-ui/SKILL.md)，并按它列出原型里必须照做的地方；改代码、交一个 PR 的用 [`method-change-software`](../method-change-software/SKILL.md)，它也改界面时画稿照样要，两页都照做。
 
 ## 登记并交接
 

@@ -4,7 +4,8 @@
  */
 import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
 import { AlertTriangle, Check } from "lucide-react";
-import { stillWaiting, type TeamMember } from "../../shared/team";
+import { askedNow, stillWaiting, type TeamMember } from "../../shared/team";
+import { circling } from "../../shared/troubles";
 import { carded, forThePerson } from "../../shared/waiting";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
 import type { Snapshot } from "../../shared/bridge";
@@ -25,7 +26,7 @@ import { useTaskDetails } from "./today/useTaskDetails";
 import { newest } from "./task/model";
 import { agentOf, answeredHere, forget, remember, seenAnswered, taskKey, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
-import { StopCard, StoppedList } from "./today/Stopped";
+import { StopCard, StoppedList, type Stuck } from "./today/Stopped";
 import { useStops } from "./today/useStops";
 
 /** Redraws once a minute, for how long things have waited. */
@@ -142,6 +143,11 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const holding = asks.pinned().length + releases.pinned().length > 0;
   // Those the person can set going wait for them; the others are only said to stand.
   const ready = stops.filter(stop => stop.member.chat && (stop.state === "ready" || releases.pin(stop.id))), standing = stops.filter(stop => !ready.includes(stop));
+  // Works and gets nowhere: said with those that stand, though it can only be stopped, not set going.
+  const offline = link === "offline" || link === "stopped";
+  // One whose Turn asked the person something waits for them: it stands under 等你 with its question, once.
+  const asking = new Set(open ? askedNow(open).map(question => question.sessionId) : []);
+  const stuck = members.flatMap((member): Stuck[] => { const trouble = member.sessionId && asking.has(member.sessionId) ? null : circling(member, offline); return trouble ? [{ member, since: trouble.since, words: trouble.words, percent: trouble.percent }] : []; });
   // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   // An agent whose Task waits for the person is not also listed as being at something.
@@ -239,9 +245,9 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
           {nothingWaits && teamTrust === "old" && <Missed what="没读到有没有停住的" />}
           {nothingWaits && teamTrust === "fresh" && (
             <div role="status" className="appear flex items-center gap-4 rounded-lg border border-border bg-card px-5 py-6">
-              {standing.length
+              {standing.length || stuck.length
                 ? <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-warning text-warning"><AlertTriangle size={18} /></span>
-                  <p className="text-heading">{standing.length} 个停住了</p></>
+                  <p className="text-heading">{[standing.length && `${standing.length} 个停住了`, stuck.length && `${stuck.length} 个可能卡住`].filter(Boolean).join("，")}</p></>
                 : <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
                   <p className="text-heading">{unread ? "没有等你的决定和提问" : "没有等你的事"}</p></>}
               <dl className="ml-auto flex gap-8">
@@ -263,7 +269,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
           {open && !waiting.length && trust === "unknown" && <p role="status" className="text-text-secondary">正在读</p>}
           {/* Old for both is said once, above. */}
           {unread && !(trust === "old" && mapRead.data) && <Missed what={unread} />}
-          {standing.length > 0 && <Section name="停住了"><StoppedList stops={standing} onOpenAgent={onOpenAgent} /></Section>}
+          {standing.length + stuck.length > 0 && <Section name="停住了"><StoppedList stuck={stuck} stops={standing} onOpenAgent={onOpenAgent} /></Section>}
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
               {shippedSide && <Section name="今天上线的" count={doneWhole ? shipped.length : undefined}>
@@ -272,7 +278,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
               </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}
                 note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={link === "offline" || link === "stopped"} onSeen={onSeen} details={details} map={mapRead.data} others={others} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={mapRead.data} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>

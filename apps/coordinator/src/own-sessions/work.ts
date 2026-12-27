@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { hasPermission, type AcceptanceItem, type CommandResult, type ConsumerObservation, type Principal, type TaskState } from "@evoloop/contracts";
-import { ownSessionIsDoingIt, ownSessionIsStuck, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { SessionMessageRecord, SessionMessageState } from "@evoloop/contracts/session-messages";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -113,6 +113,8 @@ interface Seen {
   /** When what was asked for was asked first, and when the Turns that answer what was said were first seen over, by message. */
   askedAt: number | null; over: Map<string, number>;
   shown: string | null; shownAt: string | null;
+  /** The numbers the clients were told of last. */
+  sized: string | null;
   /** The Leader was told of what it waits for him for, or had been, when it was looked at last. */
   told: boolean;
   /** The Session was at something at the last look that asked. */
@@ -168,7 +170,7 @@ const untried = (last: Handed | undefined, pr: PullRequestDetails | null, same: 
 export function workOf(recorded: OwnSessionPullRequest, session: OwnSessionRecord["state"], task: TaskNow | null, seen: Pick<Seen, "pr" | "same" | "trouble" | "refusedHead" | "byAnother" | "told">): OwnSessionWork | null {
   const { pr, trouble } = seen, state = pr?.state ?? recorded.state, last = task?.round.at(-1), failures = task ? backs(task) : 0;
   const at = (step: OwnSessionWorkStep, why: string | null = null, since: string | null = null): OwnSessionWork =>
-    ({ taskId: task?.id ?? null, step, failures, why: why ?? (state === "open" && seen.byAnother ? BY_ANOTHER : null), since, mergedAt: pr?.mergedAt ?? null });
+    ({ taskId: task?.id ?? null, step, failures, why: why ?? (state === "open" && seen.byAnother ? BY_ANOTHER : null), since, mergedAt: pr?.mergedAt ?? null, size: pr?.size ?? null });
   const unknown = "服务刚起来，还没去查这个 PR。", silent = seen.byAnother ? BY_ANOTHER : unheard[session] ?? "", told = seen.byAnother ? BY_ANOTHER : seen.told ? LEADER_TOLD : "";
   if (state === "closed") return at("closed");
   if (!task && state === "merged") return null;
@@ -207,7 +209,7 @@ export class PullRequestWork {
   private at(record: OwnSessionRecord): Seen {
     const key = `${record.projectId}\u0000${record.id}\u0000${record.pullRequest!.url}`;
     let seen = this.seen.get(key);
-    if (!seen) this.seen.set(key, seen = { pr: null, passed: null, same: null, trouble: null, refusedHead: null, byAnother: false, askedAt: null, over: new Map(), shown: null, shownAt: null, told: false, atWork: false });
+    if (!seen) this.seen.set(key, seen = { pr: null, passed: null, same: null, trouble: null, refusedHead: null, byAnother: false, askedAt: null, over: new Map(), shown: null, shownAt: null, sized: null, told: false, atWork: false });
     return seen;
   }
   private clock() { return Date.parse(this.deps.now()); }
@@ -243,13 +245,15 @@ export class PullRequestWork {
     try { done = await this.step(look); }
     finally {
       seen.trouble = look.trouble; seen.told = look.leaderTold;
-      const work = workOf(record.pullRequest!, record.state, await this.task(record.projectId, record.pullRequest!), seen), shown = shownAs(work);
-      if (shown !== seen.shown) {
+      const work = workOf(record.pullRequest!, record.state, await this.task(record.projectId, record.pullRequest!), seen), shown = shownAs(work), sized = JSON.stringify(work?.size ?? null), changed = shown !== seen.shown, resized = sized !== seen.sized;
+      if (changed) {
         // Not known since when, for what was already so when the service started. That the Leader was told of it is nothing new of the work.
         if (seen.shown === null || shown.replace(LEADER_TOLD, "") !== seen.shown.replace(LEADER_TOLD, "")) seen.shownAt = seen.shown === null ? null : this.deps.now();
         seen.shown = shown;
-        await this.deps.uow.transaction(record.projectId, tx => tx.ownSessions!.announce(record.id));
       }
+      seen.sized = sized;
+      // More was pushed and it is at the same step: nothing new since when, but other numbers to be shown.
+      if (changed || resized) await this.deps.uow.transaction(record.projectId, tx => tx.ownSessions!.announce(record.id));
     }
     return done;
   }
@@ -265,6 +269,11 @@ export class PullRequestWork {
       this.standIn(projectId, await this.deps.speaker(projectId), "发话身份")]);
     const no = [leader, author, speaker].find(value => typeof value === "string") ?? null;
     if (!task) {
+      // Found on a branch that was there before the Session: somebody else's, until the owner asks for it here. It is shown, and nothing is done with it.
+      if (pr.createdAt && Date.parse(pr.createdAt) < Date.parse(record.createdAt) && !await this.deps.uow.read(projectId, reader => reader.ownSessions!.askedForPullRequest(record.id))) {
+        look.trouble = { step: "not_registered", why: "这个 PR 在会话开始以前就开着，在这里按过提 PR 才登记。" };
+        return true;
+      }
       if (no || !leader || !author || typeof leader === "string" || typeof author === "string") { look.trouble = { step: "not_registered", why: no ?? (leader ? "配置里的收话身份不对，登记不了。" : "项目没有配组长，没有人能登记任务。") }; return true; }
       if (!await this.register(look, leader)) return true;
       task = await this.task(projectId, record.pullRequest!);
@@ -499,8 +508,10 @@ export class PullRequestWork {
       const last = task.round.at(-1);
       if (last?.answer === "right" && pr.headRefOid) await this.sameWork(look, last.head, pr.headRefOid);
       const why = untried(last, pr, look.seen.same);
-      // It is not looked at again once it is written that it was merged, so the Leader hears of it first.
-      return !why || await this.toLeader(look, `own-pr-merged:${task.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）的 PR ${url}：${why}任务还开着，请定怎么收。`) !== "later";
+      if (!why) return true;
+      // It is not looked at again once it is written that it was merged, so the Leader hears of it first, and then nobody is said to be at it.
+      return await this.toLeader(look, `own-pr-merged:${task.id}`, `任务「${pr.title.slice(0, 200)}」（${task.id}）的 PR ${url}：${why}任务还开着，请定怎么收。`) !== "later"
+        && await this.sayWhoHasIt(leader, record.projectId, task, ownSessionWasMerged);
     }
     const done = await this.act(look, leader, task, { type: "task.cancel", taskId: task.id, expectedVersion: task.version, reason: CLOSED_REASON });
     // Refused: the Leader was told, and the pull request is closed all the same.
@@ -510,20 +521,24 @@ export class PullRequestWork {
   /**
    * Until it is handed in, the Task reads as one that waits to be given to somebody, and the Leader is reminded of it: say on it that
    * somebody has it, or that the Session is stuck and the Leader was told. It stands for this revision of the Task only, and handing in makes
-   * another. What anybody else wrote on it stays.
+   * another. What anybody else wrote on it stays. That it was merged only takes the place of one of the other two: where neither stands,
+   * nobody is said to be at it. False when another writer was first, and it is to be said at the next look.
    */
-  private async sayWhoHasIt(leader: Principal, projectId: string, task: TaskNow, words: typeof ownSessionIsDoingIt | typeof ownSessionIsStuck): Promise<void> {
-    const done = `${task.revisionId}:${words}`, stuck = words === ownSessionIsStuck;
-    if (!hasPermission(leader, projectId, "management") || this.doing.get(task.id) === done) return;
+  private async sayWhoHasIt(leader: Principal, projectId: string, task: TaskNow, words: typeof ownSessionIsDoingIt | typeof ownSessionIsStuck | typeof ownSessionWasMerged): Promise<boolean> {
+    const done = `${task.revisionId}:${words}`, leaders = words !== ownSessionIsDoingIt;
+    if (!hasPermission(leader, projectId, "management") || this.doing.get(task.id) === done) return true;
     const now = await this.deps.uow.transaction(projectId, async tx => tx.attention?.getFollowUp(task.id)), version = now?.version ?? 0;
-    const theirs = now?.taskRevisionId === task.revisionId && (now.actionTaken === words || ![ownSessionIsDoingIt, ownSessionIsStuck].includes(now.actionTaken ?? ""));
-    const result = theirs ? null : await this.deps.execute(leader, { type: "task.attention.followUp.set", projectId,
+    const stands = now?.taskRevisionId === task.revisionId ? now.actionTaken : null;
+    const stays = stands === null ? words === ownSessionWasMerged : stands === words || ![ownSessionIsDoingIt, ownSessionIsStuck, ownSessionWasMerged].includes(stands);
+    const result = stays ? null : await this.deps.execute(leader, { type: "task.attention.followUp.set", projectId,
       operationId: fixedId("own-pr-doing", this.start, task.id, done, String(version)), taskId: task.id, expectedTaskVersion: task.version, expectedTaskRevisionId: task.revisionId,
-      expectedVersion: version, waitingOn: { kind: stuck ? "leader" : "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null,
-      nextCheckAt: new Date(this.clock() + (stuck ? 1 : 3) * DAY).toISOString(), releaseHandoff: null, reason: "服务照 PR 登记的任务，服务记的。" })
-      // Only words on the work list: nothing waits for them, and the next look says them again.
-      .catch((error: unknown) => { if (error instanceof DomainError) return { status: "rejected" as const }; throw error; });
-    if (result?.status !== "rejected") this.doing.set(task.id, done);
+      expectedVersion: version, waitingOn: { kind: leaders ? "leader" : "session", id: null }, decision: "waiting", actionTaken: words, evidenceRef: null,
+      nextCheckAt: new Date(this.clock() + (leaders ? 1 : 3) * DAY).toISOString(), releaseHandoff: null, reason: "服务照 PR 登记的任务，服务记的。" })
+      // Only words on the work list: no step waits for them, and the next look says them again.
+      .catch((error: unknown) => { if (error instanceof DomainError) return { status: "rejected" as const, code: error.code }; throw error; });
+    if (result?.status === "rejected") return !PASSING.has(result.code);
+    this.doing.set(task.id, done);
+    return true;
   }
 
   // ---- the rest ----
