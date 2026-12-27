@@ -278,14 +278,28 @@ test("improvementTasks: a project that is not listed has nothing settled; a list
 test("somebody named for 按词找 whom nobody can be, or who may not open a Session, is said by /health, without the name", async () => {
   const people = [{ actorId: "reviewer", projectIds: [projectId], permissions: ["session"] }, { actorId: "mute", projectIds: [projectId], permissions: ["task"] },
     { actorId: "elsewhere", projectIds: [randomUUID()], permissions: ["session"] }] as Principal[];
-  const entry = (...findReaderActorIds: string[]) => load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds }] });
-  for (const names of [[], ["reviewer"]]) { const loaded = await entry(...names); assert.equal(loaded.groupHarness?.length, 1, loaded.groupHarnessError ?? ""); assert.deepEqual(findReaderProblems(loaded, people), []); }
-  assert.deepEqual(findReaderProblems(await load({}), people), []);
+  const nobody = async () => [], entry = (...findReaderActorIds: string[]) => load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds }] });
+  for (const names of [[], ["reviewer"]]) { const loaded = await entry(...names); assert.equal(loaded.groupHarness?.length, 1, loaded.groupHarnessError ?? ""); assert.deepEqual(await findReaderProblems(loaded, people, nobody), []); }
+  assert.deepEqual(await findReaderProblems(await load({}), people, nobody), []);
   for (const name of ["reviewre", "mute", "elsewhere"]) {
-    const problems = findReaderProblems(await entry("reviewer", name), people), health = await configurationReport([], async () => ({ problems }), () => {})();
+    const problems = await findReaderProblems(await entry("reviewer", name), people, nobody), health = await configurationReport([], async () => ({ problems }), () => {})();
     assert.deepEqual(health, { state: "partly", sections: [{ section: "groupHarness", state: "partly" }] });
     assert.match(problems[0]!.detail, /^0\.findReaderActorIds\.1: /); assert.doesNotMatch(JSON.stringify(problems), new RegExp(name));
   }
   const wrong = await load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds: "reviewer" }] });
   assert.deepEqual([wrong.groupHarness, wrong.problems.map(({ section }) => section)], [undefined, ["groupHarness"]]);
+});
+
+test("somebody named for 按词找 who may speak for several groups is said by /health too, with how many groups and no name", async () => {
+  const people = [{ actorId: "reviewer", projectIds: [projectId], permissions: ["session"] }, { actorId: "assistant", projectIds: [projectId], permissions: ["session"] }] as Principal[];
+  const said = async (signers: Array<string | null> | Error, enabled = true) => {
+    const loaded = await load({ groupHarness: [{ projectId, enabled, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds: ["reviewer", "assistant"] }] });
+    return (await findReaderProblems(loaded, people, async asked => { assert.equal(asked, projectId); if (signers instanceof Error) throw signers; return signers; })).map(({ section, state, detail }) => [section, state, detail]);
+  };
+  const out = (n: number, own: number, untold: number) => `0.findReaderActorIds.${n}: shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs`;
+  assert.deepEqual([await said([]), await said(["assistant", "other", "other"]), await said([null, "other"])], [[], [], []], "one group is its own");
+  assert.deepEqual(await said([null, "other", null]), [["groupHarness", "partly", `${out(0, 0, 2)}; ${out(1, 0, 2)}`]]);
+  assert.deepEqual(await said([null, "assistant"]), [["groupHarness", "partly", out(1, 1, 1)]]);
+  assert.deepEqual(await said(["assistant", "assistant"]), [["groupHarness", "partly", out(1, 2, 0)]]);
+  assert.deepEqual([await said([null, null], false), await said(new Error("the database is away"))], [[], []], "turned off, nobody is let in anyway; what cannot be asked is not guessed");
 });

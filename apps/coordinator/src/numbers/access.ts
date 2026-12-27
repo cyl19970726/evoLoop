@@ -28,14 +28,18 @@ export const whoStopped = (deps: Pick<NumbersAccessDeps, "configuration" | "iden
   return kind === "user" || kind === "leader" ? "hand" : kind === "session" || kind === "requirements" ? "agent" : "unknown";
 };
 
+/** Who signs in the Session of each group; null: it cannot be told now. */
+export async function signersOf(groupSessions: readonly string[], signer: (sessionId: string) => Promise<string | null>): Promise<Array<string | null>> {
+  const signers: Array<string | null> = [];
+  for (const sessionId of groupSessions) signers.push(await signer(sessionId).catch(() => null));
+  return signers;
+}
 /**
  * How many groups `actorId` signs for. Whoever reserved a Session is not who signs in it. A Session whose signer cannot be told now may be anybody's, so it
  * counts for everybody.
  */
 export async function groupsSignedBy(groupSessions: readonly string[], signer: (sessionId: string) => Promise<string | null>, actorId: string): Promise<number> {
-  let groups = 0;
-  for (const sessionId of groupSessions) { const signs = await signer(sessionId).catch(() => null); if (signs === null || signs === actorId) groups++; }
-  return groups;
+  return (await signersOf(groupSessions, signer)).filter(signs => signs === null || signs === actorId).length;
 }
 
 /**
