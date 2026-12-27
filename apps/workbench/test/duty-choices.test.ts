@@ -23,7 +23,7 @@ test("the duty pickers offer a duty with a revision waiting over approved text, 
 
   const read = await readOwnerRoles(projectId);
   assert.deepEqual(ownerOptions(roles[0]!.id, { data: read }).map(item => item.label),
-    ["试着的 · 试行", "定下的 · 使用中", "定下后又改的 · 使用中", "试行中又放一放的 · 试行"]);
+    ["试着的 · 试行", "定下的 · 正式", "定下后又改的 · 正式", "试行中又放一放的 · 试行"]);
   // Only the two waiting over approved text have their versions read.
   assert.deepEqual(asked.filter(path => path.endsWith("/revisions")).sort(), [roles[2]!, roles[3]!].map(role => `/api/projects/${projectId}/roles/${role.id}/revisions`));
 });

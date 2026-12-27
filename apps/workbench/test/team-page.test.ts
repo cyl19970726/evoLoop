@@ -234,3 +234,12 @@ test("团队页: a closed Session is not a person of the team: the old 统筹 cl
     kindOf: () => "lifecycle", isLeader: () => true, nameOf: () => "c" });
   assert.equal(closing[0]!.people[0]!.state, "stopped");
 });
+
+test("团队页: a duty with a revision waiting over approved text keeps its row with nobody on it; one never approved has none", () => {
+  const role = (id: string, title: string, state: string, trialStartedAtUtc: string | null) =>
+    ({ id, state, trialStartedAtUtc, createdAtUtc: `2026-11-0${id}T00:00:00Z`, proposal: { title, roleClass: "business" } });
+  const roles = [role("1", "改着的", "candidate", "2026-11-02T00:00:00Z"), role("2", "放一放的", "deferred", "2026-11-02T00:00:00Z"), role("3", "还没批过的", "candidate", null)];
+  const groups = groupPeople({ sessions: [], roles: roles as never, tasksOf: () => [], usedToday: new Map(), now: Date.now(), kindOf: () => "idle" as never,
+    isLeader: () => false, nameOf: () => "", unassigned: [{ taskId: "t1", owner: "1", taskState: "todo" }] as never });
+  assert.deepEqual(groups.map(group => [group.name, group.unheld.length]), [["改着的", 1], ["放一放的", 0]]);
+});

@@ -74,7 +74,7 @@ function conditionResultFields(conditions: readonly string[], deliveryId: string
 export function ownerOptions(owner: string, read: { data?: OwnerDuty[] | undefined; error?: unknown; isPending?: boolean }) {
   if (!read.data || read.error) return [{ value: owner, label: "当前负责者（职责目录待核对）" }];
   const roles = read.data.map(role => ({ value: role.id, label: dutyChoiceText(role) }));
-  return roles.some(role => role.value === owner) ? roles : [{ value: owner, label: "当前负责者（未核为使用中的职责）" }, ...roles];
+  return roles.some(role => role.value === owner) ? roles : [{ value: owner, label: "当前负责者（未核为正式或试行的职责）" }, ...roles];
 }
 
 export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, missingOpinionQuestion = false, handledByFollowUp = false, humanReviewBlock, open }: {
