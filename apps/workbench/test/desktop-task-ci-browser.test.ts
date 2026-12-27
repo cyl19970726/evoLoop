@@ -218,11 +218,14 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     await table.getByRole("columnheader", { name: "上线前" }).waitFor({ timeout: 5_000 });
     await table.getByRole("columnheader", { name: "上线后" }).waitFor({ timeout: 5_000 });
     await table.getByText("线上也对").waitFor({ timeout: 5_000 });
+    const shot = async (name: string) => { if (process.env.EVOLOOP_TASK_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_TASK_SHOTS}/${name}.png` }); };
+    await shot("task-before-and-after");
     await table.getByRole("button", { name: "上线前，过了，看看到了什么" }).first().click();
     await table.getByText("合并前就对").waitFor({ timeout: 5_000 });
     await main.getByRole("tab", { name: "交来的" }).click();
     await main.getByText("按钮跟着屏幕宽度走").waitFor({ timeout: 5_000 });
     await main.getByText("已合并").waitFor({ timeout: 5_000 });
+    await shot("task-pull-request");
   });
 
   await t.test("a linked pull request that the delivery does not name is not shown as what was handed in", async t => {
