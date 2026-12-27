@@ -292,7 +292,8 @@ export class PgPullRequests {
   constructor(private readonly pool: Pool) {}
   async get(projectId: string, number: number): Promise<{ snapshot: PullRequestSnapshot | null; fetchedAt: string; error: string | null } | null> {
     const r = await this.pool.query("SELECT snapshot,fetched_at,error FROM pull_request_status WHERE project_id=$1 AND pr_number=$2", [projectId, number]);
-    return r.rows[0] ? { snapshot: r.rows[0].snapshot, fetchedAt: iso(r.rows[0].fetched_at), error: r.rows[0].error } : null;
+    // One that was kept before `mergedAt` was read has none.
+    return r.rows[0] ? { snapshot: r.rows[0].snapshot && { mergedAt: null, ...r.rows[0].snapshot }, fetchedAt: iso(r.rows[0].fetched_at), error: r.rows[0].error } : null;
   }
   /** Artifact references of the newest deliveries of the project: the pull requests the service is willing to look up. */
   async refsForProject(projectId: string): Promise<string[]> {

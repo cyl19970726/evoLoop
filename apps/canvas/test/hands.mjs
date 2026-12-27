@@ -47,6 +47,11 @@ export async function onPage(work, { files = { "A.dc.html": board() }, index = {
         key: async (key, more = {}) => { for (const type of ["keyDown", "keyUp"]) await given(page, "Input.dispatchKeyEvent", { type, key, code: key, ...more }); await pause(150); },
         /** The wall has come to rest, however long this machine takes for the way there. */
         rest: async () => { await pause(250); let was = "", same = 0; await till(async () => { const now = await page.run(`JSON.stringify(document.querySelector(".world").getBoundingClientRect())`); same = now === was ? same + 1 : 0; was = now; return same > 3; }, "the wall to come to rest"); },
+        /** The page is gone at once, nobody has asked it, and the canvas is opened in another. */
+        lose: async () => {
+          const url = await page.run("location.href"), { targetInfo } = await page.send("Target.getTargetInfo"), next = await made.line.send("Target.createTarget", { url: "about:blank" }), { sessionId } = await made.line.send("Target.attachToTarget", { targetId: next.targetId, flatten: true });
+          await made.line.send("Target.closeTarget", { targetId: targetInfo.targetId }); page.session = sessionId; page.busy.clear(); await page.begin(size); await page.open(url); await page.run("window.canvasReady");
+        },
         /** Another run of the service at the same address, as when a newer program has taken over; waits till the page has found it. */
         again: async () => { const { port } = service; await service.close(); await till(() => page.run(`document.body.innerText.includes("画布关了")`), "the page to miss its service"); folder = await Folder.open(dir); service = await serve(folder, { port }); await till(() => page.run(`document.body.innerText.includes("又连上了") || !window.first`), "the page to find it again"); },
       });

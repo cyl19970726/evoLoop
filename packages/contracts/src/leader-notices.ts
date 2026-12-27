@@ -17,7 +17,7 @@ export const leaderNoticeRecoveryRequestSchema = z.union([leaderNoticeRecoverySc
 export const leaderNoticeKinds = ["task_todo", "delivery", "observation", "observation_used", "observation_failed", "task_question", "task_blocker",
   "run_without_submission", "run_submission_blocked", "task_attention", "acceptance_blocked", "line_entry_suspended", "line_confirmation_returned",
   "direct_dispatch_blocked", "direct_circuit_open", "schedule_skips_escalated", "session_repeated_failure", "check_not_started",
-  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner", "close_ready", "check_not_recorded"] as const;
+  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner", "close_ready", "check_not_recorded", "squad_raised"] as const;
 export type LeaderNoticeKind = (typeof leaderNoticeKinds)[number];
 
 /**
@@ -29,7 +29,7 @@ export type LeaderNoticeKind = (typeof leaderNoticeKinds)[number];
 export type LeaderNoticeLevel = "immediate" | "digest";
 const immediateKinds: ReadonlySet<LeaderNoticeKind> = new Set<LeaderNoticeKind>(["acceptance_blocked", "run_submission_blocked", "run_without_submission",
   "task_question", "task_blocker", "observation_failed", "line_entry_suspended", "direct_dispatch_blocked", "direct_circuit_open", "session_repeated_failure", "check_not_started",
-  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner", "check_not_recorded"]);
+  "condition_failed_repeatedly", "rework_not_converging", "review_needs_owner", "check_not_recorded", "squad_raised"]);
 export const noticeLevelOf = (kind: LeaderNoticeKind): LeaderNoticeLevel => immediateKinds.has(kind) ? "immediate" : "digest";
 
 /** An event that only gets recorded: it wakes no one. Read from the `leader_event_record` view (`GET /api/projects/:id/leader-records`). */
@@ -78,7 +78,7 @@ export interface LeaderNoticePacketStatus {
   packetId: string; packetState: string; itemState: string; readBefore: boolean; disposition: "handled" | "deferred" | null;
   deferUntil: string | null; withdrawnReason: string | null; itemVersion: number;
 }
-export interface LeaderNoticePage { items: LeaderNotice[]; nextCursor: string | null }
+export interface LeaderNoticePage { items: LeaderNotice[]; nextCursor: string | null; /** Whether new notices travel in packets; without that no squad's leader gets any. */ packets?: boolean }
 
 /** Exact saved message intent, shared by the pump and rejection-journal verification. */
 export function leaderNoticePostCommand(notice: Pick<LeaderNotice,"projectId"|"kind"|"sourceEventId"|
@@ -101,6 +101,7 @@ export function leaderNoticePostCommand(notice: Pick<LeaderNotice,"projectId"|"k
     condition_failed_repeatedly:"The same acceptance condition failed again (Flow escalate.sameConditionFailed)",
     rework_not_converging:"Author and checkers went back and forth without converging (Flow escalate.roundTrips)",
     review_needs_owner:"A Flow reviewer's verdict on a Delivery is 要使用者定: someone must decide before the Task can close",
+    squad_raised:"A squad's leader left a notice lying, passed it on, or could not be reached",
     close_ready:"A Task has met every condition task.close checks and is still open: judge the acceptance and close it",
     schedule_skips_escalated:"A schedule skipped two triggers in a row because its previous Task is still open",
     task_attention:"A current Task attention item needs a Leader follow-up",

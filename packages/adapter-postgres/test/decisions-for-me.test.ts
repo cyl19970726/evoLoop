@@ -90,6 +90,8 @@ test("a decision request is listed only for the identity it names, can be answer
   const answered = await send(user, { type: "decision.request.answer", requestId, expectedVersion: 1, answer: "确认派发", reason: "reviewed the Role" });
   assert.equal(answered.status, "applied", JSON.stringify(answered));
   assert.ok(!(await mine()).items.some(i => i.id === requestId), "decided: gone from the list");
+  const closed = (await mine()).recentlyAnswered?.find(i => i.id === requestId);
+  assert.equal(closed?.askedAt, item.at, "it still says when it was asked"); assert.ok(closed!.at > item.at, "which is not when it was answered");
   const row = (await pool.query("SELECT state,answer,answered_by FROM decision_request WHERE request_id=$1", [requestId])).rows[0];
   assert.deepEqual(row, { state: "answered", answer: "确认派发", answered_by: user.actorId });
   // The asker can withdraw an open request; a request cannot be addressed to oneself.

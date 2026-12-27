@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { CapabilityTrial } from "@evoloop/contracts/capabilities";
+import { abilitiesOf, asksStanding, type RoleFacts, type RoleStanding } from "../src/shared/abilities";
+
+const came = (capability: string, outcome: string, day: string, reason = "") => ({ capability, outcome, code: "", reason, at: `2026-01-${day}T00:00:00.000Z` }) as CapabilityTrial["results"][number];
+const opus = { provider: "claude", model: "opus" } as const;
+const trial = (...results: CapabilityTrial["results"]) => ({ ...opus, results });
+const skill = (name: string, description: string | null = null) => ({ name, description });
+const now = Date.parse("2026-01-02T12:00:00.000Z");
+/** What the service still holds that it cannot do, with what it runs on. */
+const stands = (...lacks: string[]): RoleStanding => ({ ...opus, lacks: lacks.map(capability => ({ capability, until: null })) as RoleStanding["lacks"] });
+const facts = (more: Partial<RoleFacts> = {}): RoleFacts => ({ trials: [], skills: { skills: [], missing: [] }, needs: [], standing: stands(), ...more });
+const table = (roles: Record<string, RoleFacts>, runtime: object | undefined = opus) =>
+  abilitiesOf(Object.keys(roles).map(id => ({ id, roleId: id, ...runtime && { runtime: runtime as typeof opus } })), id => roles[id]!, now);
+/** What stands in each column for one of them, by the name of the column. */
+const marks = (of: ReturnType<typeof abilitiesOf>, id: string) => Object.fromEntries(of.columns.map((column, n) => [column.name, of.rows.find(row => row.id === id)!.cells[n]?.mark ?? null]));
+
+test("what was tried and came out counts; what is wanted and is not there is told apart from what nobody wants of it", () => {
+  const of = table({
+    a: facts({ trials: [trial(came("see-images", "has", "02"), came("open-pages", "lacks", "02", "没有浏览器"))], needs: ["see-images", "open-pages"], standing: stands("open-pages") }),
+    b: facts({ trials: [trial(came("open-pages", "lacks", "01", "没有浏览器"))], standing: stands("open-pages") }),
+    c: facts({ needs: ["see-images"] }),
+  });
+  assert.deepEqual(of.columns.map(column => [column.name, column.kind, column.can]), [["看图", "general", 1], ["打开页面", "general", 0]], "only what somebody was tried at, or has to be able to do");
+  assert.deepEqual(marks(of, "a"), { 看图: "can", 打开页面: "missing" });
+  assert.deepEqual(marks(of, "b"), { 看图: null, 打开页面: "cannot" });
+  assert.deepEqual(marks(of, "c"), { 看图: "untried", 打开页面: null });
+  assert.deepEqual(of.rows.map(row => row.lacks), [["打开页面"], null, null], "nothing is said of one whose needs were not written, or not all tried");
+  assert.deepEqual(of.rows[0]!.cells.map(cell => [cell?.at?.slice(8, 10), cell?.why]), [["02", undefined], ["02", "没有浏览器"]]);
+});
+
+test("one that has all it needs lacks nothing; tried with another model it is not tried", () => {
+  const all = { trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"] as RoleFacts["needs"] };
+  assert.deepEqual(table({ a: facts(all) }).rows[0]!.lacks, []);
+  const other = table({ a: facts(all) }, { provider: "claude", model: "kimi-k2" });
+  assert.deepEqual(marks(other, "a"), { 看图: "untried" }); assert.equal(other.columns[0]!.can, null, "nobody was tried at it: that is not that nobody can"); assert.equal(other.rows[0]!.lacks, null);
+  // Could not be tried just now: that says nothing of it.
+  assert.deepEqual(marks(table({ a: facts({ trials: [trial(came("see-images", "unsure", "02"))], needs: ["see-images"] }) }), "a"), { 看图: "untried" });
+});
+
+test("a skill is a column of its own: with one that has it nobody has tried it, and one that names it without its being there lacks it", () => {
+  const of = table({
+    a: facts({ skills: { skills: [skill("shop-lookup", "查演示商店"), skill("reply")], missing: ["gone"] } }),
+    b: facts({ skills: { skills: [skill("shop-lookup")], missing: ["refund"] } }),
+    c: facts(),
+  });
+  // Those that more of them have come first; then by name.
+  assert.deepEqual(of.columns.map(({ name, kind, can, about }) => [name, kind, can, about]), [["shop-lookup", "skill", null, "查演示商店"], ["reply", "skill", null, null], ["gone", "skill", null, null], ["refund", "skill", null, null]]);
+  assert.deepEqual(marks(of, "a"), { "shop-lookup": "untried", gone: "missing", refund: null, reply: "untried" });
+  assert.deepEqual(marks(of, "b"), { "shop-lookup": "untried", gone: null, refund: "missing", reply: null });
+  assert.deepEqual(of.rows.map(row => row.lacks), [["gone"], ["refund"], null]);
+});
+
+test("what could not be read is not said to be missing, and nothing is counted as if it were known", () => {
+  const of = table({
+    a: facts({ trials: null, needs: ["see-images"] }), b: facts({ trials: [trial(came("see-images", "has", "02"))], skills: null }),
+    c: facts({ skills: { skills: [skill("refund")], missing: [] } }), d: facts({ needs: null, trials: [trial(came("see-images", "lacks", "02"))], standing: stands("see-images") }),
+  });
+  assert.deepEqual(of.rows.map(row => row.unread), [["general"], ["skill"], [], []]);
+  assert.deepEqual(marks(of, "a"), { 看图: null, refund: null }); assert.deepEqual(marks(of, "b"), { 看图: "can", refund: null });
+  assert.equal(marks(of, "d").看图, "cannot", "whether it needs it is not known: it is not said that it does");
+  assert.deepEqual(of.rows.map(row => row.lacks), [null, null, null, null]);
+  assert.equal(of.columns[0]!.can, null, "one of them was not read: the number would be too small");
+});
+
+test("with nothing tried, nothing needed and no skill there is no column", () => assert.deepEqual(table({ a: facts() }).columns, []));
+
+test("that it cannot is said of now: once the service holds it no longer, it is to be tried again and nothing is lacking", () => {
+  const trials = [trial(came("open-pages", "lacks", "01", "没有浏览器"), came("see-images", "has", "01"))], needs = ["open-pages"] as RoleFacts["needs"];
+  const of = (standing: RoleFacts["standing"]) => { const { columns, rows } = table({ a: facts({ trials, needs, standing }) }); return [rows[0]!.cells[1]!.mark, rows[0]!.lacks, columns[1]!.can]; };
+  assert.deepEqual(of(stands("open-pages")), ["missing", ["打开页面"], 0]);
+  assert.deepEqual(of(stands()), ["untried", null, null], "a browser was given to it since");
+  const until = (at: string): RoleStanding => ({ ...opus, lacks: [{ capability: "open-pages", until: at }] });
+  assert.deepEqual([of(until("2026-01-02T13:00:00.000Z"))[0], of(until("2026-01-02T11:00:00.000Z"))[0]], ["missing", "untried"], "an engine that answered wrongly is tried again after a while");
+  // Not known whether it still holds, or held of another model than this one runs on: that it did not come out then is all there is to say.
+  assert.deepEqual([of(null), of({ ...stands(), model: "sonnet" })], [["cannot", null, 0], ["cannot", null, 0]]);
+  assert.equal(table({ a: facts({ trials, needs }) }).rows[0]!.cells[0]!.mark, "can", "what it was seen to do is told with its day, whatever holds now");
+});
+
+test("one with no Session open is judged by what the service would run it on; where that is not known, nothing is said of it", () => {
+  const seen = { trials: [trial(came("see-images", "has", "02"))] }, two = (standing: RoleFacts["standing"]) => abilitiesOf([{ id: "a", roleId: "a", runtime: opus }, { id: "b", roleId: "b" }], () => facts({ ...seen, standing }), now);
+  assert.deepEqual([two(stands()).columns[0]!.can, two(stands()).rows[1]!.cells[0]!.mark], [2, "can"]);
+  assert.deepEqual([two(null).columns[0]!.can, two(null).rows.map(row => row.unread)], [null, [[], ["general"]]]);
+  assert.deepEqual(abilitiesOf([{ id: "b", roleId: "b" }], () => facts({ standing: null }), now).rows[0]!.unread, [], "it was never tried: that is known");
+});
+
+test("the service is asked only of whom it matters: something did not come out, or it is not known what it runs on", () => {
+  const good = [trial(came("see-images", "has", "02"))], bad = [trial(came("see-images", "lacks", "02"))];
+  assert.deepEqual([asksStanding({ runtime: opus }, good), asksStanding({ runtime: opus }, bad), asksStanding({}, good), asksStanding({}, []), asksStanding({}, null)], [false, true, true, false, false]);
+});
+
+test("a service that cannot tell of skills has not said that none is given", () => {
+  const all = { trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"] as RoleFacts["needs"], skills: undefined }, [row] = table({ a: facts(all) }).rows;
+  assert.deepEqual([row!.unread, row!.lacks], [[], null], "nor that nothing is lacking");
+});

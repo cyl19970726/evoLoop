@@ -372,6 +372,9 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       const { page } = await open(t, dist, stoppedDay(recovery));
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+      // Stopped is red on the bar at the top too, not the yellow of what may be going in circles.
+      assert.equal(await page.getByRole("status").filter({ hasText: "1 个停住了" }).locator("span[aria-hidden]").first().evaluate((element: Element) => getComputedStyle(element).color),
+        await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
       await page.getByText(said).waitFor({ timeout: 3_000 });
       assert.equal(await page.getByText("没有等你的事").count(), 0);
       assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
@@ -411,7 +414,10 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     // Its row in the list of open work says it was sent back and not handed over again.
     const row = { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress", at: { step: "做", waits: "work", since: at(7), by: sessionId, from: null, back: true } };
     const day = stoppedDay({ gate: gate("open"), hold: null }, [row]);
-    const { page } = await open(t, dist, { ...day, chat: chatOf([], []), resources: { ...day.resources, "resource:goalMap": map,
+    // 正在做 says where it stands once the Task itself has been read.
+    const detail = read({ task: { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null,
+      deliveries: [], observations: [], closures: [], personalHandoff: null });
+    const { page } = await open(t, dist, { ...day, chat: chatOf([], []), resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail,
       "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }] }) } });
     await toToday(page);
     const doing = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
