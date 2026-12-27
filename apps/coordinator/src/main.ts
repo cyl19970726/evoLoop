@@ -32,6 +32,7 @@ import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, personsWhereReadable, readIdentities } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
+import { boardWithSquads } from "./work-board/squads.js";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
@@ -97,7 +98,7 @@ import { TimelineEnricher } from "./chat-media/enrich.js";
 import { setupManagedLoops } from "./orchestration/setup.js";
 import type { WorkerCredentialBroker } from "./workers/credentials.js";
 import { readWorkStatuses } from "./orchestration/work-status.js";
-import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoard, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
+import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
 import { schedEventRetentionDays } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "./work-board/hub.js";
 import { projectEventHead, purgeProjectEvents, readProjectEvents, repeatSessionState, seatSessions } from "@evoloop/adapter-postgres/project-events";
@@ -953,7 +954,7 @@ acceptanceTimer.unref();
 // The work board (DEC-045 Q2): reads over the event table the database triggers fill, one shared hub for every stream subscriber, and the
 // 30-day retention. Retention runs on the writer only and once a day at most; nothing here reads while nobody is subscribed.
 const workBoardReads = {
-  board: (projectId: string) => readWorkBoard(pool, projectId),
+  board: (projectId: string) => boardWithSquads(pool, uow, projectId),
   events: (projectId: string, query: Parameters<typeof readSchedEvents>[2]) => readSchedEvents(pool, projectId, query),
   waitingMessages: (projectId: string, cutoffAt: string) => readWorkBoardWaitingMessages(pool, projectId, cutoffAt),
   firstProcessedMessages: (projectId: string, from: string, through: string) => readWorkBoardFirstProcessedMessages(pool, projectId, from, through),

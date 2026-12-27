@@ -24,7 +24,7 @@ import { OpsAlertPump } from "../ops-alerts/pump.js";
 import { WorkWatch } from "../work-health.js";
 import { readWorkingSessions } from "@evoloop/adapter-postgres/work-health";
 import type { AlertOutletConfig } from "../ops-alerts/outlet.js";
-import { explainSessionStall, refreshSessionStalls } from "@evoloop/adapter-postgres/session-attention";
+import { explainSessionStall, refreshSessionStalls, sessionAttentionGiven, sessionIsShut } from "@evoloop/adapter-postgres/session-attention";
 import { SupersededMessagesPump } from "../superseded-messages/pump.js";
 import { LeaderResultNoticePump } from "../leader-results/pump.js";
 import { TaskAttentionPump } from "../task-attention/pump.js";
@@ -198,7 +198,9 @@ export function attentionPumps({ pool, uow, lease, service, integrations, curren
     standIn: async item => {
       const explained = await explainSessionStall(pool, item.projectId, item.attentionId, new Date(), integrations.sessionStallMinutes);
       const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities = await currentIdentity();
-      return uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained));
+      return uow.read(item.projectId, reader => standInAttentionRecipient(reader, config, identities, item, explained, {
+        shut: sessionId => sessionIsShut(pool, item.projectId, sessionId, nativeObservation.currentConnectionId() !== null),
+        given: sessionId => sessionAttentionGiven(pool, item.projectId, item.attentionId, sessionId) }));
     },
     post: attentionPostCheckedBy(requireAttentionRecipient),
     onSkipped: (item, reason) => console.error(`Session attention ${item.attentionId} has nobody to tell: ${reason.slice(0, 80)}`),
