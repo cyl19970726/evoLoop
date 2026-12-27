@@ -70,7 +70,7 @@ test("why a turn stopped is said in words, and going on is offered only when it 
   assert.deepEqual([why("quota_exhausted").title, why("quota_exhausted").retry], ["模型额度用完了", false]);
   assert.equal(why("a_new_category").title, "运行它的程序出错了");
   // Broken off and nothing says who or why: an engine that died is written down so too, so it is not said that somebody stopped it.
-  assert.equal(stoppedWords({ state: "interrupted", failure: null }).title, "这一轮中途断了");
+  assert.equal(stoppedWords({ state: "interrupted", failure: null }).title, "这一轮没做完就中断了");
   // What holds the Session says somebody asked for the stop, here or elsewhere: then it was stopped.
   assert.equal(stoppedWords({ state: "interrupted", failure: null }, false, true).title, "这一轮被停掉了");
   // Where only what closed the Session is read, and that somebody asked for it to stop, it is said that it was stopped. How it ended is not known of every one: then nothing is said.

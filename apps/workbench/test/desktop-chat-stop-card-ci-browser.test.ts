@@ -112,7 +112,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
   });
 
   await t.test("somebody else asked for the stop: the card says it was stopped; where nobody did, that it broke off", async t => {
-    for (const [halted, title] of [[true, "这一轮被停掉了"], [false, "这一轮中途断了"]] as const) {
+    for (const [halted, title] of [[true, "这一轮被停掉了"], [false, "这一轮没做完就中断了"]] as const) {
       const chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" });
       const { page } = await open(t, dist, { chat, recovery: { gate: { ...gate("blocked"), causeState: "interrupted", failureCategory: null }, halted, causeTaskId: null, hold: null } });
       await card(page).getByRole("heading", { name: title }).waitFor({ timeout: 5_000 });
