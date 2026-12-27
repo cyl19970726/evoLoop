@@ -74,18 +74,18 @@ export class PgLiveUse implements LiveUseStore {
         AND NOT EXISTS(SELECT 1 FROM task_handover h WHERE h.project_id=t.project_id AND h.delivery_id=d.delivery_id)
       ORDER BY t.task_id LIMIT $3`, [this.projectId, after, limit])).rows.map(r => r.task_id as string);
   }
-  async onTrial(method: string, except: string, waiting: boolean): Promise<{ taskId: string; title: string; started: boolean } | null> {
-    const r = (await this.client.query(`SELECT t.task_id,t.title,t.state='in_progress' AS started FROM task t
+  async onTrial(method: string): Promise<{ taskId: string; title: string; content: string; started: boolean }[]> {
+    return (await this.client.query(`SELECT t.task_id,t.title,b.body,t.state='in_progress' AS started FROM task t
       JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id AND r.method=$2
-      WHERE t.project_id=$1 AND t.task_id<>$3 AND (
+      JOIN document_revision b ON b.project_id=r.project_id AND b.document_id=r.content_document_id AND b.revision_id=r.content_revision_id
+      WHERE t.project_id=$1 AND (
         t.state='in_progress' AND NOT EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.result='good'
           AND u.delivery_id=task_handed_over_delivery(t.project_id,t.task_id))
-        OR $4 AND t.state='todo' AND EXISTS(SELECT 1 FROM session_line_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id
+        OR t.state='todo' AND EXISTS(SELECT 1 FROM session_line_entry e WHERE e.project_id=t.project_id AND e.task_id=t.task_id
           AND e.state IN ('queued','suspended','starting')))
-      ORDER BY started DESC,t.task_id LIMIT 1`, [this.projectId, method, except, waiting])).rows[0];
-    return r ? { taskId: r.task_id, title: r.title, started: r.started } : null;
+      ORDER BY started DESC,t.task_id`, [this.projectId, method])).rows.map(r => ({ taskId: r.task_id, title: r.title, content: r.body, started: r.started }));
   }
-  async improvements(method: string): Promise<{ open: OpenImprovement[]; freedAt: string | null }> {
+  async improvements(method: string): Promise<Awaited<ReturnType<LiveUseStore["improvements"]>>> {
     const open = (await this.client.query(`SELECT t.task_id,first.created_at,line.entries,line.left_at,d.delivery_id,d.created_at AS delivered_at,bad.live_use_id AS bad_id,bad.created_at AS bad_at,
         EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.delivery_id=d.delivery_id AND u.result='good') AS good,
         CASE WHEN d.delivery_id=task_handed_over_delivery(t.project_id,t.task_id) THEN 'handed_over'
@@ -102,17 +102,28 @@ export class PgLiveUse implements LiveUseStore {
       LEFT JOIN LATERAL (SELECT live_use_id,created_at FROM task_live_use
         WHERE project_id=t.project_id AND delivery_id=d.delivery_id AND result='bad' ORDER BY sequence LIMIT 1) bad ON true
       WHERE t.project_id=$1 AND t.state IN ('todo','in_progress') ORDER BY first.created_at,t.task_id LIMIT 200`, [this.projectId, method])).rows;
-    // The place is given up by the first good record, or by a cancellation after somebody had started. Closing it later changes nothing.
-    const freed = (await this.client.query(`SELECT max(at) AS at FROM (
-        SELECT min(u.created_at) AS at FROM task_live_use u JOIN task_revision r ON r.project_id=u.project_id AND r.task_id=u.task_id AND r.revision_id=u.task_revision_id
-          WHERE u.project_id=$1 AND r.method=$2 AND u.result='good' GROUP BY u.task_id,u.delivery_id
+    // The place is given up by the first good record, or by a cancellation after somebody had started: then it is the place it had when it was last started,
+    // for it may have been put back and written anew since. Closing it later changes nothing.
+    const freed = open.length ? (await this.client.query(`SELECT ended.task_id,ended.at,b.body,
+        (SELECT v.spec->'members' FROM team_revision v WHERE v.project_id=$1 AND v.at<=ended.at ORDER BY v.version DESC LIMIT 1) AS members FROM (
+        SELECT u.task_id,u.task_revision_id AS revision_id,min(u.created_at) AS at FROM task_live_use u JOIN task_revision r ON r.project_id=u.project_id AND r.task_id=u.task_id AND r.revision_id=u.task_revision_id
+          WHERE u.project_id=$1 AND r.method=$2 AND u.result='good' GROUP BY u.task_id,u.delivery_id,u.task_revision_id
         UNION ALL
-        SELECT r.created_at FROM task t JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id
+        SELECT t.task_id,had.revision_id,r.created_at FROM task t JOIN task_revision r ON r.project_id=t.project_id AND r.task_id=t.task_id AND r.revision_id=t.current_revision_id
+          JOIN LATERAL (SELECT s.revision_id FROM task_revision s WHERE s.project_id=t.project_id AND s.task_id=t.task_id AND s.state='in_progress' ORDER BY s.version DESC LIMIT 1) had ON true
           WHERE t.project_id=$1 AND r.method=$2 AND t.state='cancelled'
-            AND EXISTS(SELECT 1 FROM task_revision s WHERE s.project_id=t.project_id AND s.task_id=t.task_id AND s.state='in_progress')
-            AND NOT EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.task_id=t.task_id AND u.result='good')) ended`,
-      [this.projectId, method])).rows[0];
-    return { freedAt: freed.at ? iso(freed.at) : null, open: open.map(r => ({ taskId: r.task_id, createdAt: iso(r.created_at),
+            AND NOT EXISTS(SELECT 1 FROM task_live_use u WHERE u.project_id=t.project_id AND u.task_id=t.task_id AND u.result='good')) ended
+      JOIN task_revision r ON r.project_id=$1 AND r.task_id=ended.task_id AND r.revision_id=ended.revision_id
+      JOIN document_revision b ON b.project_id=r.project_id AND b.document_id=r.content_document_id AND b.revision_id=r.content_revision_id
+      WHERE ended.at>$3 ORDER BY ended.at`, [this.projectId, method, open[0]!.created_at])).rows : [];
+    const moved = open.length ? (await this.client.query(`SELECT was.task_id,first.created_at AS registered_at,next.created_at AS at,b.body FROM task_revision was
+      JOIN task_revision next ON next.project_id=was.project_id AND next.task_id=was.task_id AND next.version=was.version+1
+      JOIN LATERAL (SELECT min(created_at) AS created_at FROM task_revision WHERE project_id=was.project_id AND task_id=was.task_id) first ON true
+      JOIN document_revision b ON b.project_id=was.project_id AND b.document_id=was.content_document_id AND b.revision_id=was.content_revision_id
+      WHERE was.project_id=$1 AND was.method=$2 AND was.state='todo' AND next.state IN ('todo','cancelled') AND next.created_at>$3 ORDER BY next.created_at`,
+      [this.projectId, method, open[0]!.created_at])).rows : [];
+    return { freed: freed.map(r => ({ taskId: r.task_id, content: r.body, at: iso(r.at), members: r.members })),
+      moved: moved.map(r => ({ taskId: r.task_id, createdAt: iso(r.registered_at), content: r.body, at: iso(r.at) })), open: open.map(r => ({ taskId: r.task_id, createdAt: iso(r.created_at),
       line: { entries: r.entries, leftAt: r.left_at ? iso(r.left_at) : null },
       delivery: r.delivery_id ? { id: r.delivery_id, createdAt: iso(r.delivered_at), now: r.now, concluded: r.good,
         bad: r.bad_id ? { id: r.bad_id, createdAt: iso(r.bad_at) } : null } : null })) };

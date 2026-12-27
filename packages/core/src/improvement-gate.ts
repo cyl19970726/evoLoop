@@ -5,20 +5,22 @@
 import type { ImprovementSettings, LiveUseRecord, Task } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { DecisionRequest } from "@evoloop/contracts/decision-requests";
-import { agreedTo, improvementGaps, readImprovement, seatKind, whoAgrees, type Improvement, type Seat } from "./improvement-tasks.js";
-import { liveUseStore, stripAcceptanceBlock } from "./live-use.js";
+import { agreedTo, dayHasCome, improvementGaps, meets, placeOf, readImprovement, seatKind, whoAgrees, type Improvement, type Place, type Seat } from "./improvement-tasks.js";
+import { assertAcceptanceComplete, liveUseStore, stripAcceptanceBlock } from "./live-use.js";
 import { standingOf } from "./roles/index.js";
 import { wantedParts } from "./task-parts.js";
 
 export const IMPROVEMENT_METHOD = "method-improve-one-thing";
 
+export interface ImprovementTeam { seats: Seat[]; leaders: string[]; leaderNames: string[] }
 /** Everyone in the team file by name, and every name the Leader goes by. A Task may be on them, or raised by the Leader. */
-export async function improvementTeam(tx: Reader, settings: ImprovementSettings): Promise<{ seats: Seat[]; leaders: string[]; leaderNames: string[] }> {
+export async function improvementTeam(tx: Reader, settings: ImprovementSettings): Promise<ImprovementTeam> {
   const members = (await tx.team?.current())?.spec?.members ?? [], seats: Seat[] = [];
-  for (const { name, roleId } of members) {
+  for (const { name, roleId, sessionId } of members) {
     // By what was accepted of the Role last: one that never was, or is on its way out, says nothing about whose seat it is.
     const proposal = (await standingOf(await tx.getRole(roleId), tx))?.proposal;
-    seats.push({ name, kind: seatKind({ templateKey: proposal?.templateKey, roleClass: proposal?.roleClass, takesNotices: roleId === settings.leaderRoleId }) });
+    seats.push({ name, kind: seatKind({ templateKey: proposal?.templateKey, roleClass: proposal?.roleClass, takesNotices: roleId === settings.leaderRoleId }),
+      group: !!sessionId && !!await tx.messageGroups?.findMessageGroupBySession(sessionId) });
   }
   const lead = members.filter((_, index) => seats[index]!.kind === "lead"), leaders = lead.map(member => member.actorId);
   const shown = (await tx.listMemberNames?.() ?? []).flatMap(member => leaders.includes(member.memberId) && member.displayName ? [member.displayName] : []);
@@ -89,6 +91,50 @@ async function givenOutBy(tx: Transaction, task: Task, operationId: string): Pro
   return { actorId: entry.sourceActorId, fromLine: true };
 }
 
+export interface OnTrial { taskId: string; title: string; started: boolean; place: Place }
+/** Every one that takes up its place now, by what its text says and who is in the team today. */
+export const onTrial = async (tx: Reader, seats: readonly Seat[]): Promise<OnTrial[]> =>
+  (await liveUseStore(tx).onTrial(IMPROVEMENT_METHOD)).map(({ content, ...one }) => ({ ...one, place: placeOf(readImprovement(content).members, seats) }));
+/**
+ * As the team was when one gave up its place, and as it is now: who served a group then did, whatever became of that seat. Judged by today alone, another Session
+ * for one group would make what was tried there long ago stand in the way of every other group. Without a team then, nobody was known: it took up everything.
+ */
+export async function seatsThen(reader: Reader, seats: readonly Seat[], members: readonly { name: string; sessionId?: string }[] | null): Promise<Seat[]> {
+  if (!members) return [];
+  const then: Seat[] = [];
+  for (const { name, sessionId } of members) {
+    const seat = seats.find(item => item.name === name) ?? { name, kind: null };
+    if (!seat.group && sessionId && await reader.messageGroups?.findMessageGroupBySession(sessionId)) then.push({ ...seat, group: true });
+  }
+  return [...then, ...seats];
+}
+/**
+ * Whether it could start but for what is on trial, and its day has come. While something keeps such a one, those registered after it let it go first: without
+ * this, one for more than one group would wait for ever, for there is always one of them that tries something. What is the Leader's to agree to is agreed to by
+ * giving it out, so nothing says yet whether they will; where it is the user's, they said yes.
+ */
+export async function isReady(tx: Reader, task: Task, change: Improvement, settings: ImprovementSettings, { seats, leaders, leaderNames }: ImprovementTeam, now: string, hash: Hash): Promise<boolean> {
+  if (!dayHasCome(change, now, settings.timeZone) || (await improvementLacks(tx, task, change, settings)).length) return false;
+  // Refused for that as well, whatever is on trial.
+  if (!await assertAcceptanceComplete(tx, task.id).then(() => true, error => { if (error instanceof DomainError) return false; throw error; })) return false;
+  return whoAgrees(change, { seats, leaderNames }).by === "leader" || (await userSaid(tx, task, settings, leaders, hash)).said === "agreed";
+}
+/** The one it has to let go first, if there is one: registered before it, and in no line, for there it is on trial already. */
+async function letsFirst(tx: Transaction, task: Task, place: Place, trial: readonly OnTrial[], settings: ImprovementSettings, team: ImprovementTeam) {
+  for (const { taskId } of (await liveUseStore(tx).improvements(IMPROVEMENT_METHOD)).open) {
+    if (taskId === task.id) return null;
+    const other = await tx.getTask(taskId);
+    if (other?.state !== "todo") continue;
+    const change = readImprovement(other.content), its = placeOf(change.members, team.seats);
+    if (meets(its, place) && trial.some(one => meets(one.place, its)) && await isReady(tx, other, change, settings, team, tx.improvement!.now, tx.improvement!.hash))
+      return { title: other.title, taskId, place: its, installBy: change.installBy! };
+  }
+  return null;
+}
+/** In whose way it is, in words: `mine` is the place of the one that has to wait. */
+const inTheWay = (title: string, place: Place, mine: Place): string => !mine.groups ? `这件占全部（${mine.why}），「${title}」` : !place.groups ? `「${title}」占全部（${place.why}），`
+  : `「${title}」也改到${place.groups.filter(name => mine.groups!.includes(name)).map(name => `「${name}」`).join("")}，`;
+
 /** For a Task that is still todo, at each of the ways to give it out. A Task of another method, or a project that has not turned this on, passes. */
 export async function assertImprovementAgreed(tx: Transaction, task: Task, operationId: string): Promise<void> {
   if (!tx.improvement || task.state !== "todo") return;
@@ -99,7 +145,7 @@ export async function assertImprovementAgreed(tx: Transaction, task: Task, opera
   const change = readImprovement(task.content), gaps = await improvementLacks(tx, task, change, settings);
   if (gaps.length) throw new DomainError("IMPROVEMENT_INCOMPLETE", `这件改进任务还不能开工，要补 ${gaps.length} 处：${gaps.join("；")}。写法见方法页 ${IMPROVEMENT_METHOD}。`);
 
-  const { seats, leaders, leaderNames } = await improvementTeam(tx, settings), giver = await givenOutBy(tx, task, operationId);
+  const team = await improvementTeam(tx, settings), { seats, leaders, leaderNames } = team, giver = await givenOutBy(tx, task, operationId);
   const { by, why } = whoAgrees(change, { seats, leaderNames });
   if (giver.actorId !== settings.owner) {
     if (!leaders.includes(giver.actorId) && by === "leader") throw new DomainError("IMPROVEMENT_NOT_AGREED", "谁派就是谁点头，所以这件改进任务只能由统筹或者使用者本人来派。");
@@ -113,7 +159,11 @@ export async function assertImprovementAgreed(tx: Transaction, task: Task, opera
     }
   }
   // One whose turn has come waits only for those that started: two that both waited would hold each other up.
-  const other = await liveUseStore(tx).onTrial(IMPROVEMENT_METHOD, task.id, !giver.fromLine);
-  if (other) throw new DomainError("IMPROVEMENT_ON_TRIAL", `一次只试一处，「${other.title}」${other.started ? "还没有结论" : "已经排在队伍里，还没开工"}（${other.taskId}）。` +
-    (other.started ? "等它记了好用，或者撤掉并取消了，再派这件。" : "等它先试完，或者把它拿出队伍（line.remove），再派这件。"));
+  const place = placeOf(change.members, seats), trial = (await onTrial(tx, seats)).filter(one => one.taskId !== task.id);
+  const others = trial.filter(one => (one.started || !giver.fromLine) && meets(one.place, place)), other = others[0];
+  if (other) throw new DomainError("IMPROVEMENT_ON_TRIAL", `同一个群一次只试一处，${inTheWay(other.title, other.place, place)}${other.started ? "还没有结论" : "已经排在队伍里，还没开工"}（${other.taskId}）。` +
+    (others.length > 1 ? `前面一共 ${others.length} 件，都要等。` : "") + (other.started ? "等它记了好用，或者撤掉并取消了，再派这件。" : "等它先试完，或者把它拿出队伍（line.remove），再派这件。"));
+  const first = giver.fromLine ? null : await letsFirst(tx, task, place, trial, settings, team);
+  if (first) throw new DomainError("IMPROVEMENT_ON_TRIAL", `先让「${first.title}」（${first.taskId}）：${inTheWay(first.title, first.place, place)}登记得早，说好 ${first.installBy} 装，在等前面的试完。` +
+    "要先派这件，就把那件的“哪天装”往后挪，或者取消那件。");
 }

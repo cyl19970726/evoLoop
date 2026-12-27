@@ -93,6 +93,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
         }
       }
       else if (url.pathname.endsWith("/messages") && url.pathname.includes("/session-work/")) value = { items: [], nextCursor: null, metadata };
+      // /sessions opens 团队, which reads the queues as a list.
+      else if (url.pathname === `${root}/resident-queues`) value = [];
       else if (url.pathname === "/api/session") value = { principal: { actorId: "reader", projectIds: [projectId], permissions: ["task", "document", "session"] }, capabilities: {} };
       else if (url.pathname === root) value = { id: projectId, title: "测试项目", createdAt: stamp };
       else if (url.pathname === `${root}/session-work`) {
@@ -274,12 +276,12 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await page.goto(`${base}/p/${projectId}/sessions`);
   await page.getByLabel("访问令牌").fill("fixture-token");
   await page.getByRole("button", { name: "进入", exact: true }).click();
-  // Without a selected agent the Sessions space opens the directory page (统筹安排 is under 团队, Task 0f8c7a15).
-  // /sessions without a selected agent is 统筹安排, the team space's home (docs/frontend/pages/team.md); the directory is in the inner rail.
-  await page.getByRole("heading", { name: "统筹安排", exact: true }).waitFor();
+  // /sessions without a selected agent opens 团队 (docs/frontend/pages/team.md); its sidebar lists every agent, and that is
+  // the way from there to an agent's page.
+  await page.getByRole("heading", { name: "团队", exact: true }).waitFor();
+  assert.equal(new URL(page.url()).pathname, `/p/${projectId}/team`);
   if (await page.locator("[data-shell=frame]").getAttribute("data-rail") !== "shown") await page.getByRole("button", { name: "展开项目导航" }).click();
-  const directory = page.locator("aside[aria-label=项目导航] .session-navigation");
-  await directory.locator(".session-nav-item").filter({ hasText: "时间线分页会话" }).click();
+  await page.locator("aside[aria-label=项目导航] [data-team-rail-person]").filter({ hasText: "时间线分页会话" }).click();
   await page.getByRole("heading", { name: "时间线分页会话" }).waitFor();
   const shellLayout = async () => page.locator("[data-shell=frame]").evaluate(element => ({
     rail: element.getAttribute("data-rail"),
@@ -453,7 +455,7 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await timeline.getByRole("button", { name: "加载更早的消息与活动" }).waitFor({ timeout: 5000 });
   const staleLiveAnswer = timeline.locator('[data-workspace-entry="live-answer"]');
   await staleLiveAnswer.getByText("最终回复已完成", { exact: true }).waitFor();
-  await staleLiveAnswer.getByText("上次观察", { exact: true }).waitFor();
+  await staleLiveAnswer.getByText("上次读到的", { exact: true }).waitFor();
   await timeline.getByRole("button", { name: "加载更早的消息与活动" }).click();
   await timeline.getByText("重置后补齐的原生历史", { exact: true }).waitFor();
   await timeline.getByText("重置后补齐的已保存消息", { exact: true }).waitFor();
@@ -490,6 +492,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   await textarea.fill(Array.from({ length: 9 }, (_, index) => `手机输入行 ${index + 1}`).join("\n"));
   await page.waitForFunction(height => document.querySelector<HTMLTextAreaElement>(".session-composer-host textarea")!.getBoundingClientRect().height > height + 20,
     mobileBefore.inputHeight);
+  // The page measures itself again after the composer grew; only then has the conversation its floor back.
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight >= 260);
   const mobileAfter = await page.evaluate(() => {
     const messages = document.querySelector<HTMLElement>(".workspace-timeline-scroll")!;
     const composer = document.querySelector<HTMLElement>(".session-composer-host")!;
@@ -501,12 +505,24 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   });
   assert.ok(mobileAfter.inputHeight > mobileBefore.inputHeight && mobileAfter.composerHeight > mobileBefore.composerHeight,
     "a multiline draft grows the composer");
-  assert.ok(mobileAfter.messageHeight < mobileBefore.messageHeight,
-    `the message viewport gives space to the growing composer (${mobileBefore.messageHeight} -> ${mobileAfter.messageHeight})`);
+  // Below 1100 the page scrolls as one and the conversation keeps at least 260px: once it is that short, the page grows instead.
+  assert.ok(mobileAfter.messageHeight >= 260 && mobileAfter.messageHeight <= mobileBefore.messageHeight,
+    `the conversation keeps its floor as the composer grows (${mobileBefore.messageHeight} -> ${mobileAfter.messageHeight})`);
   assert.ok(mobileAfter.messageScrollHeight > mobileAfter.messageHeight, "long history remains scrollable after the composer grows");
   assert.ok(mobileAfter.messageBottom <= mobileAfter.composerTop + 1, "the grown composer still does not cover history");
   assert.ok(mobileAfter.composerBottom <= mobileAfter.viewportHeight + 1 && mobileAfter.pageWidth <= 390,
     `the grown composer stays in the viewport without horizontal overflow: ${JSON.stringify(mobileAfter)}`);
+  // On a taller phone there is room above that floor, and it is the message viewport that gives it up.
+  const messageHeight = () => page.evaluate(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight);
+  const nineLines = await textarea.inputValue();
+  await textarea.fill("");
+  await page.setViewportSize({ width: 390, height: 1800 });
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight > 500);
+  const tallBefore = await messageHeight();
+  await textarea.fill(nineLines);
+  await page.waitForFunction(height => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight < height, tallBefore);
+  assert.ok(await messageHeight() >= 260, "the floor holds on the taller phone too");
+  await page.setViewportSize({ width: 390, height: 844 });
   if (await toolGroup.locator(".workspace-tools-toggle").getAttribute("aria-expanded") !== "true") await toolGroup.locator(".workspace-tools-toggle").click();
   const toolDetailTrigger = toolGroup.getByRole("button", { name: "查看工具详情：实时命令" });
   await toolDetailTrigger.focus();
@@ -735,7 +751,8 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   assert.ok((await directPage.locator(".session-direct-receipt").innerText()).includes(originalInputId));
   await directPage.getByText("只按原输入核对，不会重发", { exact: false }).waitFor();
   await directPage.getByRole("button", { name: "核对结果（不会重发）" }).click();
-  await directPage.locator("[data-receipt-phase]").waitFor();   // the checked receipt is now the composer's one receipt line, not a second notice
+  // The check finds the input received: the notice that asked for the check goes, and nothing else takes its place.
+  await directPage.locator(".session-direct-receipt").waitFor({ state: "detached" });
   assert.equal(await directPage.locator(".session-direct-receipt").count(), 0, "an accepted receipt does not repeat itself in a second block");
   assert.equal(await directPage.getByRole("combobox", { name: "消息" }).inputValue(), "", "a received input leaves nothing to send again");
   await directPage.getByRole("combobox", { name: "消息" }).fill("核对之后的新一条");
@@ -1046,8 +1063,9 @@ test("revocation invalidates a held homepage, inspector and cache until an expli
   assert.ok((await dispatch.getByRole("link", { name: "查看任务与指令" }).getAttribute("href"))?.includes(taskId));
   assert.equal(await page.getByRole("article", { name: "我发出的消息", exact: true }).count(), 1, "only the ordinary saved message is mine");
   if (await page.locator(".workspace-tools-toggle").getAttribute("aria-expanded") !== "true") await page.locator(".workspace-tools-toggle").click();
+  // Opening a step reads its original by itself. 读取原始输入与输出 is on screen only until that read starts, or after it
+  // failed, so there is nothing to press here: the output appearing is the read having happened.
   await page.getByRole("button", { name: "查看工具详情：执行命令", exact: true }).click();
-  await page.getByRole("button", { name: "读取原始输入与输出", exact: true }).click();
   await page.getByText("PRIVATE_DETAIL_OUTPUT", { exact: true }).waitFor();
   holdHomepage = true;
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -1071,7 +1089,9 @@ test("revocation invalidates a held homepage, inspector and cache until an expli
   assert.equal(latestReads, revokedReads, "remount and visibility cannot refill a revoked cache");
   assert.equal(await page.locator("[data-workspace-entry]").count(), 0);
   denied = false; holdHomepage = false;
-  await page.getByRole("button", { name: "重新读取", exact: true }).click();
+  // The page-level reread is in the ··· menu.
+  await page.locator("[data-agent-menu]").filter({ visible: true }).click();
+  await page.getByRole("menuitem", { name: /^重新读取/ }).click();
   await page.getByText("CURRENT_AUTHORIZED_BODY", { exact: true }).waitFor();
   assert.equal(await page.getByText("STALE_AUTHORIZED_A", { exact: true }).count(), 0);
   assert.ok(latestReads > revokedReads, "explicit top-level reread reauthorizes a new request");

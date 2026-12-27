@@ -86,6 +86,7 @@
     "./work-board": "./dist/work-board.js",
     "./project-events": "./dist/project-events.js",
     "./leader-notices": "./dist/leader-notices.js",
+    "./squad-day": "./dist/squad-day.js",
     "./session-timeline": "./dist/session-timeline.js",
     "./project-configuration": "./dist/project-configuration.js",
     "./machine": "./dist/machine.js"

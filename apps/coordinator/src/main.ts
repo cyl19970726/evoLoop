@@ -2,25 +2,25 @@ import { leaderAttentionRecipient } from "./session-attention/recipient.js";
 import { groupPumps, groupReading, groupRoutes, groupSearchSigners } from "./parts/groups.js";
 import { groupAddRoutes } from "./parts/group-add.js";
 import { attentionPumps, noticePumps, noticeRoutes } from "./parts/notices.js";
+import { configurationRoutes } from "./parts/configuration.js";
+import { messageRoutes } from "./parts/messages.js";
+import { roleRoutes } from "./parts/roles.js";
+import { taskRoutes } from "./parts/tasks.js";
 import { ownSessionParts } from "./parts/own-sessions.js";
 import { ownerTerminals } from "./parts/terminals.js";
 import { observedPolicy } from "./message-connectors/observed-config.js";
 import { withObservedSources } from "./knowledge/observed-repository.js";
 import { readExternalMaterials } from "./references/materials.js";
 import { createReferenceDependencies } from "./references/routes.js";
-import { GitDocumentSource, repositoryRegistrationProblem } from "@evoloop/adapter-git-documents";
+import { GitDocumentSource } from "@evoloop/adapter-git-documents";
 import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFixedSkill, readRoleSkillSource, roleSkillReferences, roleSkillSourceReferences } from "./session-preparation/skills.js";
+import { roleSkillReferences } from "./session-preparation/skills.js";
 import { taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
-import { mergeReviewFacts } from "./merge-review.js";
-import { effectiveRoleRevisionId, roleDescriptionDeliveries } from "./session-preparation/role-notices.js";
-import { roleRuntimeView } from "./session-preparation/role-runtime-view.js";
-import { teamSkills } from "./session-preparation/team-skills.js";
-import { roleStanding } from "./session-preparation/role-standing.js";
+import { effectiveRoleRevisionId } from "./session-preparation/role-notices.js";
 import { defaultRoleSkillSelection, type RoleSkillSelection } from "@evoloop/contracts/role-skills";
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
@@ -30,8 +30,11 @@ import { PostgresUnitOfWork, PgConnectorRoutes, PgConnectorMessageLinks, PgConne
 import { ScheduleDirectDispatcher } from "./scheduling/direct-dispatch.js";
 import { sessionDenial } from "./scheduling/direct-authorization.js";
 import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, personsWhereReadable, readIdentities } from "./auth.js";
-import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
+import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
+import { boardWithSquads } from "./work-board/squads.js";
+import { squadDayFacts } from "@evoloop/adapter-postgres/squad-day";
+import { taskPlaces } from "@evoloop/adapter-postgres/squad-notices";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
@@ -59,7 +62,7 @@ import { RuntimeRunner, type ManagedRuntime } from "./runtime/runner.js";
 import { ProviderRoutedRuntime } from "./runtime/routed.js";
 import { sessionProvider, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import { CompactionMaintenance } from "./runtime/compaction.js";
-import { supportsFixedHandoff, supportsMaterialCli } from "./runtime/material-cli-capability.js";
+import { supportsMaterialCli } from "./runtime/material-cli-capability.js";
 import { PreflightError } from "./runtime/preflight-report.js";
 import { parseQueueHandoff } from "@evoloop/contracts/runtime-handoff";
 import { NativeInputBridge } from "./runtime/native-input.js";
@@ -75,7 +78,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, findReaderProblems, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, findReaderProblems, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, unreadableProjects, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -96,16 +99,13 @@ import { PublishedPagesService, buildPagesServer } from "./chat-media/pages.js";
 import { TimelineEnricher } from "./chat-media/enrich.js";
 import { setupManagedLoops } from "./orchestration/setup.js";
 import type { WorkerCredentialBroker } from "./workers/credentials.js";
-import { readWorkStatuses } from "./orchestration/work-status.js";
-import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoard, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
+import { headSeq, purgeSchedEvents, readSchedEvents, readWorkBoardFirstProcessedMessages, readWorkBoardRecovery, readWorkBoardRecoveryDecision, readWorkBoardWaitingMessages } from "@evoloop/adapter-postgres/work-board";
 import { schedEventRetentionDays } from "@evoloop/contracts/work-board";
 import { SchedEventHub } from "./work-board/hub.js";
 import { projectEventHead, purgeProjectEvents, readProjectEvents, repeatSessionState, seatSessions } from "@evoloop/adapter-postgres/project-events";
 import { projectEventRetentionDays } from "@evoloop/contracts/project-events";
 import { ProjectEventHub } from "./project-events/hub.js";
 import { LiveChatFeed } from "./project-events/live.js";
-import { createLeaderWorkIndexReader } from "./work-management/work-index.js";
-import { readPlanningSources } from "./orchestration/planning-sources.js";
 import { managedRuntimeAdmission } from "./orchestration/admission.js";
 import { workerGuardFacts } from "./workers/facts.js";
 import { boundDynamicSessionIds, currentSessionGrant, dynamicRuntimeAdmission, isBoundDynamicSession } from "./orchestration/dynamic-admission.js";
@@ -113,8 +113,6 @@ import { assertStaffingAllows, staffingReadOptions, type StaffingGateDeps } from
 import { reviewGrants, reviewTaskExists, TrialReviewPump } from "./staffing/review-pump.js";
 import { PgGroupLedger, PgGroupOrders, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { onceToLeader } from "./leader-word.js";
-import { PgTaskOrigins } from "@evoloop/adapter-postgres/task-origin";
-import { recordCommandOrigin } from "./group-harness/origin-routes.js";
 import { bypassLines } from "./group-harness/ledger.js";
 import { reminderLines } from "./group-harness/orders.js";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
@@ -136,13 +134,11 @@ import { createClientErrorStore } from "./client-errors/index.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { AllocationRelationsService } from "@evoloop/core/allocation-relations";
 import { SessionMessageService } from "@evoloop/core/session-messages";
-import type { SessionMessageManualStopPreflight } from "@evoloop/contracts/session-messages";
 import { SessionMessagePump, defaultResumeRefusalPolicy } from "./session-messages/pump.js";
 import { ordinaryTurnAdmission } from "./session-messages/ordinary-turn-admission.js";
 import { PgDirectInputs } from "@evoloop/adapter-postgres/direct-input";
 import { createDirectInputService } from "./direct-input/integration.js";
 import { requireDirectInputRuntime } from "./direct-input/service.js";
-import { previewManualStop, verifyManualStop } from "./session-messages/manual-stop.js";
 import { SessionTimelineService } from "./session-timeline/index.js";
 import { OrdinaryRunSubmissionService, leaseCheckedUnitOfWork } from "./ordinary-run-submission/service.js";
 import { createOrdinaryRunSealer } from "./ordinary-run-submission/seal.js";
@@ -150,7 +146,6 @@ import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { nominatorClass, senderClassesFrom, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientConfig, resolveLineRecipient } from "./session-line/recipient.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
-import { besideConfiguration, OutsideSchedules } from "./outside-schedules/service.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -163,7 +158,6 @@ import { keyedThrottledLog, messageErrorEntry } from "./session-messages/error-l
 import { throttledLog } from "./log-throttle.js";
 import { projectFaultLog } from "./fault-log.js";
 import { materialCliRecipientMatches, createReserveRecipientCheck, requireOrdinaryRecipient } from "./runtime/recipient-preflight.js";
-import { createMessageExecutionReader } from "./session-messages/execution-capability.js";
 import { sessionMessageCanStart } from "./session-messages/scheduling.js";
 import { fixedId } from "./task-attention/recheck.js";
 import { admitAutomaticAcceptance, tickAcceptanceQueue } from "./acceptance-relay/automatic.js";
@@ -177,7 +171,6 @@ import { currentConnectorBusinessActor } from "./message-connectors/business-act
 import { qualifyStandardConnectorRoute } from "./message-connectors/qualification.js";
 import { bindingOf } from "./runtime/runner.js";
 import { SessionSteerLock } from "./runtime/session-steer-lock.js";
-import { localProjectConfiguration } from "./project-configuration/local.js";
 
 const reconciliationLog = throttledLog(line => console.error(line));
 /** The message pump's errors: one line per message and error code a minute, whatever the error text says. */
@@ -953,7 +946,7 @@ acceptanceTimer.unref();
 // The work board (DEC-045 Q2): reads over the event table the database triggers fill, one shared hub for every stream subscriber, and the
 // 30-day retention. Retention runs on the writer only and once a day at most; nothing here reads while nobody is subscribed.
 const workBoardReads = {
-  board: (projectId: string) => readWorkBoard(pool, projectId),
+  board: (projectId: string) => boardWithSquads(pool, uow, projectId),
   events: (projectId: string, query: Parameters<typeof readSchedEvents>[2]) => readSchedEvents(pool, projectId, query),
   waitingMessages: (projectId: string, cutoffAt: string) => readWorkBoardWaitingMessages(pool, projectId, cutoffAt),
   firstProcessedMessages: (projectId: string, from: string, through: string) => readWorkBoardFirstProcessedMessages(pool, projectId, from, through),
@@ -975,7 +968,7 @@ const schedRetentionStart = setTimeout(runSchedRetention, 60_000);
 schedRetentionStart.unref();
 const schedRetention = setInterval(runSchedRetention, 6 * 3600 * 1000);
 schedRetention.unref();
-const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, opsAlertPump } =
+const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, opsAlertPump } =
   noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings: () => unreadableSettings });
 improvementProblems = () => improvementPump.problems();
 const businessBeforeMessage = sessionMessageCanStart({ workflow: service, service: messageService, principals: currentIdentity,
@@ -1393,18 +1386,17 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   terminals,
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
-  outsideSchedules: new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), log: line => console.warn(line) }),
+  outsideSchedules,
   capabilityTrials,
-  workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
-  workIndex: createLeaderWorkIndexReader(pool, personsOf),
+  ...taskRoutes({ pool, clock, service, personsOf }),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
+  squadDay: { read: (projectId, work) => uow.read(projectId, work), facts: (projectId, input) => squadDayFacts(pool, projectId, input), places: (projectId, taskIds) => taskPlaces(pool, projectId, taskIds),
+    owner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null },
   projectEvents: { reads: projectEventReads, hub: projectEventHub, live: liveChat, scene, readCredentials: currentIdentity, writer: lease,
     openerOf: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) },
   scene,
   clientErrors: createClientErrorStore(pool),
   // A posted message starts its delivery now, not at the next poll; the decision answer does the same for its delivery.
-  recordCommandOrigin: (command, principal, headers) => recordCommandOrigin(principal, command as never, headers, projectId => new PgTaskOrigins(pool, projectId), clock.now()),
-  taskOrigins: projectId => new PgTaskOrigins(pool, projectId),
   onCommandApplied: command => {
     if (command.type === "decision.request.answer") decisionDeliveryPump.nudge();
     // An assignment writes its notice as a Session message in the same transaction.
@@ -1421,60 +1413,14 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   moreHealth: moreHealth({ loops, gateway: gatewayHealth, work: () => work.health(), backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
   usage, usageBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.dailyBudget ?? null,
   contextBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.contextBudget ?? null,
-  ...(runner ? {manualStop: {
-    execute: (principal:Principal,command:Extract<import("@evoloop/contracts").Command,{type:"session.message.manualStop"}>) =>
-      manualStopWorkflow.execute(principal,command),
-    preview: (session:RuntimeSessionRecord,turnId:string) =>
-      previewManualStop(runner.nativeAdapter(),session,turnId),
-    verify: (command:Extract<import("@evoloop/contracts").Command,{type:"session.message.manualStop"}>,
-      session:RuntimeSessionRecord,preview:import("./session-messages/manual-stop.js").ManualStopPreview,
-      preflight:SessionMessageManualStopPreflight) =>
-      verifyManualStop(command,session,preview,preflight,`${homedir()}/.local/share/evoloop-pilot`,lease.canWrite),
-  }} : {}),
-  messageExecution: createMessageExecutionReader({
-    loadConfiguration: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE),
-    runtimeAvailable: () => runner?.status().available === true,
-    ordinaryGrant: sessionCommunicationGrant,
-    isProjectWriter: currentProjectWriter,
-    isSenderWriter: currentSenderWriter,
-    canExecuteSession: currentSessionExecutionAuthority,
-    readSession: (projectId, sessionId) => uow.read(projectId, reader => reader.getRuntimeSession(sessionId)),
-    turnsUsed: (projectId, sessionId, senderActorId) => uow.read(projectId, async reader => {
-      if (!reader.sessionMessages) throw new Error("Message persistence is unavailable");
-      return reader.sessionMessages.countSessionMessageTurns(sessionId, senderActorId);
-    }),
-    cwdIsCurrent: async cwd => { try { return await realpath(cwd) === cwd; } catch { return false; } },
-  }),
-  planningSources: (principal, projectId, taskId, revisionId, loopId) =>
-    readPlanningSources(pool, principal, projectId, taskId, revisionId, loopId),
-  sourceConfiguration: principal => ({
-    // gitForPrincipal refuses the whole list on one bad entry, so then no fixed Git source is readable anywhere.
-    git: !repositoryRegistrationProblem(integrations.repositories) && integrations.repositories.some(repository => !principal || principal.projectIds.includes(repository.projectId)),
-    wiki: !!knowledge?.enabled && knowledge.projectIds.some(projectId => !principal || principal.projectIds.includes(projectId)),
-  }),
-  // Hub mode (#219) will supply members from Hub accounts; this coordinator answers from its own identity file.
-  projectConfiguration: localProjectConfiguration({
-    memberNames: (projectId, members) => uow.read(projectId, async reader => {
-      const names = new Map((await reader.listMemberNames!()).map(name => [name.memberId, name]));
-      return Promise.all(members.map(async member => {
-        const binding = member.displayBinding;
-        const roleId = binding?.kind === "role" ? binding.id : binding && idSchema.safeParse(binding.id).success && (await reader.getRuntimeSession(binding.id))?.roleId;
-        const role = roleId && idSchema.safeParse(roleId).success && await reader.getRole(roleId);
-        const name = names.get(member.actorId);
-        return { ...member, displayName: name?.displayName ?? null, nameVersion: name?.version ?? 0,
-          roleTitle: role ? role.proposal.title : null };
-      }));
-    }), loaded: loadedAtStart, identities: credentials,
-    current: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), currentIdentities: currentIdentity,
-    // `documents` is always passed to this server below.
-    facts: () => ({ runtimeAvailable: runner?.status().available === true, documents: true }), now: clock.now }),
+  ...messageRoutes({ uow, lease, runner, manualStopWorkflow, sessionCommunicationGrant, currentProjectWriter, currentSenderWriter, currentSessionExecutionAuthority }),
+  ...configurationRoutes({ uow, clock, runner, integrations, loadedAtStart, knowledge, credentials, currentIdentity }),
   ...(managed ? {orchestration: managed.routes, workers: managed.workers} : {}),
   ...(runner ? { runtime: runner, readEvaluationPacket: (principal, projectId, runId) =>
     runner.readEvaluationPacket(principal, projectId, runId),
     listRuntimeModels: async provider => await runner.listModelsFor(provider ?? runtimeConfig!.provider) ??
       { status: "unavailable" as const, models: [], options: [], error: "This runtime does not list models", observedAtUtc: new Date().toISOString() } } : {}), allowedRuntimeCwd: sessionCwdAllowed,
   allowedRuntimeCwds: integrations.allowedRuntimeCwds,
-  hasRuntimeGrant: async scope => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).hasRuntimeGrant(scope),
   isDynamicSession: sessionOrigin.isDynamicSession,
   staffingGate: (principal, command, isReplay) => assertStaffingAllows(staffingDeps, principal, command, isReplay),
   staffingRead: { options: staffingReadOptions(staffingDeps) },
@@ -1491,62 +1437,9 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
     mayAccessSession(principal,session.projectId,session.id) &&
     await dynamicAdmission?.canStartConversation(session) === true,
   configurationState,
-  runtimeGrants: (projectId, actorId) => loadedAtStart.team.runtime?.enabled ? loadedAtStart.team.runtime.grants.filter(g => g.projectId === projectId && g.actorId === actorId) : [],
-  mergeReviewFacts: async (projectId, repository, pr) => {
-    const config = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-    const target = config.leaderResultNotices?.targets.find(item => item.projectId === projectId);
-    return mergeReviewFacts(pool, projectId, repository, pr, target?.receiverActorId ?? null);
-  },
-  roleStanding: (principal, projectId, roleId, days) => roleStanding({ pool, service }, principal, projectId, roleId, days),
-  roleRuntimeView: (principal, projectId, roleId) => roleRuntimeView({ service, deliveries: (project, role) => roleDescriptionDeliveries(pool, project, role), runtime: runner ?? undefined,
-    roleGrants: (project, role) => runtimeConfig?.enabled ? runtimeConfig.grants.filter(g => g.projectId === project && g.roleId === role)
-      .map(g => ({ actorId: g.actorId, cwd: g.cwd })) : [],
-    skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }),
-    claudeContextMode: runtimeConfig?.claude?.contextMode ?? null }, principal, projectId, roleId),
-  teamSkills: (principal, projectId) => teamSkills({ service, fresh: refreshTeams, home: homedir(), skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }) }, principal, projectId),
-  sessionPreparation: async input => {
-    const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
-    const cli=current.runtime?.enabled ? await prepareMaterialCli(current.runtime.materialCli,input,
-      {ready:value=>supportsFixedHandoff(value.command,value.cliActorId,input.projectId),projectWriter:currentProjectWriter}) : null;
-    // The Role's entry as configured, whether or not it can be used: `session prepare` says which of the three reasons applies.
-    const configuredRoleActor=current.residentQueue?.roleActors.find(value=>
-      value.projectId===input.projectId&&value.roleId===input.roleId)??null;
-    const roleActor=current.residentQueue?.enabled ? configuredRoleActor : null;
-    const roleActorWriter=!!roleActor&&await currentProjectWriter(input.projectId,roleActor.actorId);
-    const configured=current.runtime?.roleSkills.find(value=>value.projectId===input.projectId&&value.roleId===input.roleId);
-    const paths=configured?.paths??[".agents/skills/evoloop-workflow/SKILL.md"];
-    const skills=await roleSkillReferences(skillSourceRoot,paths).catch(()=>[]);
-    return {runtimeAvailable:!!runner?.status().available,
-      grantReady:!!current.runtime?.enabled&&current.hasRuntimeGrant({projectId:input.projectId,actorId:input.sessionActorId,
-        roleId:input.roleId,authorizationScope:input.authorizationScope,cwd:input.cwd,sandbox:"danger-full-access",
-        model:input.model,approvalPolicy:"never"}),
-      cwdReady:await current.allowedRuntimeCwd(input.projectId,input.cwd),
-      materialCli:cli,
-      roleActorId:roleActor&&roleActorWriter?roleActor.actorId:null,
-      roleActorState:(!current.residentQueue?.enabled?"queue_disabled":!roleActor?"no_entry":roleActorWriter?"ready":"actor_not_project_writer") as
-        "ready"|"queue_disabled"|"no_entry"|"actor_not_project_writer",
-      roleActorConfiguredId:configuredRoleActor?.actorId??null,
-      skills:skills.map(value=>({...value,readSubcommand:`get '/api/projects/${input.projectId}/roles/${input.roleId}/skills/${value.path.split("/")[2]}?commit=${value.commit}&hash=${value.contentHash}'`}))};
-  },
-  taskMethods: () => methodSource.list(),
-  readRoleSkill: async (projectId,roleId,name,commit,hash) => {
-    // A Role may change its current skill list; an earlier fixed handoff remains readable.
-    const path=`.agents/skills/${name}/SKILL.md`;
-    const skill=await readFixedSkill(skillSourceRoot,path,commit,hash);
-    const references=await roleSkillSourceReferences(skillSourceRoot,path,commit);
-    return {...skill,references:references.map(value=>({...value,
-      readSubcommand:`get '/api/projects/${projectId}/roles/${roleId}/skills/${name}/source?path=${encodeURIComponent(value.path)}&via=${encodeURIComponent(path)}&commit=${commit}&hash=${value.contentHash}'`}))};
-  },
-  readRoleSkillSource: async (projectId,roleId,name,path,via,commit,hash) => {
-    const skillPath=`.agents/skills/${name}/SKILL.md`;
-    const trail=via.split("|");
-    const source=await readRoleSkillSource(skillSourceRoot,skillPath,path,commit,hash,trail);
-    return {...source,references:source.references.map(value=>({...value,
-      readSubcommand:`get '/api/projects/${projectId}/roles/${roleId}/skills/${name}/source?path=${encodeURIComponent(value.path)}&via=${encodeURIComponent([...trail,path].join("|"))}&commit=${commit}&hash=${value.contentHash}'`}))};
-  },
+  ...roleRoutes({ pool, service, runner, runtimeConfig, currentProjectWriter, refreshTeams, skillSourceRoot, methodSource, roleBusinessSkillPaths }),
   references: {uow, gitForPrincipal, knowledgeForPrincipal: (principal, projectId) => repositoryForPrincipal(principal, projectId), runSessionAvailable},
   scheduling,
-  schedulingGrants: (projectId, actorId) => schedulingGrantsFor(loadedAtStart.scheduling, projectId, actorId),
   collaboration: { runner: collaboration, store: deliveryStore, consumerId: "feishu", hasGrant: hasFeishuGrant },
   documents: { uow, blobsForPrincipal },
   knowledge: { repositoryForPrincipal, blobsForPrincipal },
