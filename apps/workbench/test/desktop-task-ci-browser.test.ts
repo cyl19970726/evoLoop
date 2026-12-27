@@ -1979,3 +1979,31 @@ test("the Task page's 记录 says who it was given to, who took it back and that
   assert.match(lines.join("\n"), /统筹 退回待办.*\n统筹 收回了.*\n.*开工.*\n统筹 交给开发甲/s);
   assert.doesNotMatch(lines.join("\n"), /改了任务/);
 });
+
+test("the Task page's 记录 says all a Session was given and lost, names no one where seats share an identity, and writes a hand-in by hand once", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
+  const handed = { ...delivery, technicalEvidence: "照样张跑过了" };
+  const version = (n: number, state: string, minute: number, reason: string) => ({ projectId: uuid(1), taskId, taskRevisionId: "rev", version: n, target: { kind: "owned", sessionId }, recipientActorId: uuid(100),
+    state, ack: null, actorId: uuid(101), reason, updatedAt: at(minute) });
+  const step = (n: number, state: string, minute: number, more: Record<string, unknown> = {}) => ({ projectId: uuid(1), taskId, taskRevisionId: "rev", version: n, teamVersion: 1, recipientActorId: uuid(100),
+    assignedBy: uuid(101), actorId: uuid(101), at: at(minute), note: "", state, ...more });
+  const made = scene(detail({ deliveries: [handed] }));
+  const seat = (id: string, name: string, role: string, session: string) => ({ id, name, roleId: role, chat: { sessionKey: `owned:${id}` }, sessionId: session, state: "idle", sessionIds: [session] });
+  made.resources!["resource:team"] = read({ members: [seat("m1", "开发甲", uuid(100), sessionId), seat("m3", "开发乙", uuid(100), uuid(202)), seat("m2", "统筹", uuid(101), uuid(201))] });
+  made.resources![`resource:taskAssignmentHistory:${taskId}`] = read({ items: [version(4, "released", 7, "先做别的"), version(3, "assigned", 5, "Session line: assigned on the started revision (entry e1)"),
+    version(2, "accepted", 4, "接了"), version(1, "assigned", 3, "派给它")], nextCursor: null });
+  made.resources![`resource:taskHandoffs:${taskId}`] = read({ items: [step(1, "submitted", 8), step(2, "reviewed", 9, { deliveryId: handed.id })] });
+  const { page } = await open(t, dist, made);
+  await toTask(page);
+  await page.getByRole("tab", { name: "记录" }).click();
+  const list = page.getByRole("list", { name: "记录" });
+  await list.getByText("收回了").waitFor({ timeout: 5_000 });
+  const lines = (await list.getByRole("listitem").allInnerTexts()).map(line => line.replace(/\s+/g, " ")).join("\n");
+  assert.match(lines, /统筹 核对过了.*照样张跑过了/);
+  assert.match(lines, /别人 交回来了/);
+  assert.match(lines, /统筹 收回了.*先做别的/);
+  assert.match(lines, /开发甲 接了/);
+  assert.match(lines, /统筹 交给开发甲/);
+  assert.doesNotMatch(lines, /交付了|开工了/);
+});
