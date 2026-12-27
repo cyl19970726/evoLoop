@@ -49,19 +49,20 @@ export const asksInNameOf = (settings: ImprovementSettings, leaders: readonly st
 /**
  * What the user said to exactly this text. Only a request the service raised itself, to the user, about this Task counts: an id can be worked out,
  * so somebody else may hold it. Nobody but the one it asks can answer a request; what they read first can be rewritten by others, and then it is asked
- * again. `ask`: nothing was said, and under which id it is asked. `bad`: the last time it was found bad; what they said before that is over.
+ * again. `ask`: nothing was said, and under which id it is asked. What they said before it was last found bad is over; `bad` is that finding, while it is
+ * still the last thing found: once it was found good after that, nobody is told that it did not work.
  */
 export async function userSaid(tx: Reader, task: Task, settings: ImprovementSettings, leaders: readonly string[], hash: Hash):
   Promise<{ said: "ask" | "open" | "agreed" | "refused" | "unasked"; requestId: string | null; at: string | null; bad: LiveUseRecord | null }> {
   const sender = asksInNameOf(settings, leaders), store = tx.decisionRequests;
-  const bad = (await liveUseStore(tx).listLiveUses(task.id)).filter(use => use.result === "bad").at(-1) ?? null, none = { said: "unasked" as const, requestId: null, at: null, bad };
+  const uses = await liveUseStore(tx).listLiveUses(task.id), over = uses.filter(use => use.result === "bad").at(-1), bad = over && over === uses.at(-1) ? over : null, none = { said: "unasked" as const, requestId: null, at: null, bad };
   if (!sender || !store) return none;
   // Raised is version 1 and the answer the next one: in between nobody touched it.
   const ours = (request: DecisionRequest) => request.requestedBy === sender && request.requestedFrom === settings.owner && request.taskId === task.id &&
     (request.state === "withdrawn" || request.version === (request.state === "answered" ? 2 : 1));
   // It ends: every turn has an id of its own, and there are only so many requests.
   for (let turn = 0; ; turn++) {
-    const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedTo(task)), ...bad ? [bad.id] : [], turn), request = await store.getDecisionRequest(requestId);
+    const requestId = idOf(hash, "improvement-agree", task.projectId, task.id, hash(agreedTo(task)), ...over ? [over.id] : [], turn), request = await store.getDecisionRequest(requestId);
     if (!request) return { said: "ask", requestId, at: null, bad };
     // The text went away and came back, or the id was taken: the next one.
     if (!ours(request) || request.state === "withdrawn" && request.withdrawnReason === MOVED_ON) continue;

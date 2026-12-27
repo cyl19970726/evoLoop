@@ -6,7 +6,7 @@ import type { ImprovementSettings, LiveUsePlan, LiveUseRecord, OpenImprovement, 
 import type { Reader } from "@evoloop/contracts/ports";
 import { chaseFrom, DAY_MS, type ChaseStage } from "./improvement-chase.js";
 import { asksInNameOf, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, userSaid } from "./improvement-gate.js";
-import { readImprovement, whoAgrees } from "./improvement-tasks.js";
+import { readImprovement, sameChange, whoAgrees } from "./improvement-tasks.js";
 import { liveUseStore } from "./live-use.js";
 
 export interface ImprovementChase {
@@ -18,13 +18,13 @@ export interface ImprovementChase {
   /** Not given out; given to a Session and not started, which only the Leader or the user can do; on somebody not written down; checked by nobody named. */
   nobody: "not_given_out" | "not_started" | "no_holder" | "no_checker" | null;
   installBy: string | null;
-  /** It says that it is in place and waits to be checked there. */
-  handedIn: string | null;
+  /** It says that it is in place and waits to be checked there; and the day it said so. */
+  handedIn: string | null; handedInAt: string | null;
   /** The Delivery to look at, and what was agreed about looking. */
   look: { deliveryId: string; plan: LiveUsePlan; planVersion: number } | null;
 }
 /** What came of it the last time, as the user is told: names, and in the words of whoever wrote them. */
-export interface LastTry { handedIn: string | null; foundBy: string; seen: string; reopened: { by: string; reason: string } | null; /** It was started again after that, and nobody concluded. */ since: boolean }
+export interface LastTry { /** When it was said to be in place. */ handedInAt: string | null; foundBy: string; seen: string; reopened: { by: string; reason: string } | null; /** It was started again after that, and nobody concluded. */ since: boolean; /** What was tried then is, word for word, what is asked about now. */ sameChange: boolean }
 export interface ImprovementWatch {
   sender: string; owner: string; everyMs: number;
   /** `last`: it was given out before and found bad. */
@@ -60,10 +60,10 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
 
   const nameOf = (id: string) => id === settings.owner ? "你" : leaders.includes(id) ? "统筹" : named(id).name;
   /** Nothing records whether it was put back as it was. What was written when it was last reopened is all there is. */
-  const lastTry = async (bad: LiveUseRecord): Promise<LastTry> => {
+  const lastTry = async (bad: LiveUseRecord, content: string): Promise<LastTry> => {
     const revisions = [...await reader.listTaskRevisions(bad.taskId)].sort((a, b) => a.version - b.version), then = revisions.findIndex(revision => revision.id === bad.taskRevisionId);
     const back = revisions.filter((revision, at) => at > then && revision.state === "todo" && revisions[at - 1]?.state !== "todo"), out = back[0] ? revisions.slice(revisions.indexOf(back[0])) : [];
-    return { handedIn: (await reader.getDelivery(bad.deliveryId))?.createdAt ?? null, foundBy: nameOf(bad.actorId), seen: bad.seen, reopened: back.length ? { by: nameOf(back.at(-1)!.actorId), reason: back.at(-1)!.reason } : null, since: out.some(revision => revision.state === "in_progress") };
+    return { sameChange: then >= 0 && sameChange(revisions[then]!.content, content), handedInAt: (await reader.getDelivery(bad.deliveryId))?.createdAt ?? null, foundBy: nameOf(bad.actorId), seen: bad.seen, reopened: back.length ? { by: nameOf(back.at(-1)!.actorId), reason: back.at(-1)!.reason } : null, since: out.some(revision => revision.state === "in_progress") };
   };
 
   for (const item of open) {
@@ -76,7 +76,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
       if (!from) return;
       const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-", ...since.map(value => value ?? "-")] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
         : [task.id, "install", task.currentRevisionId, delivery?.now ?? "-", delivery?.id ?? "-", first?.id ?? "-", ...since.map(value => value ?? "-")];
-      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, handedIn: delivery?.now === "handed_in" ? delivery.id : null,
+      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null },
         look: from.stage === "look" ? { deliveryId: delivery!.id, plan: { by: plan!.by, dueAt: plan!.dueAt, where: plan!.where }, planVersion: plan!.version } : null });
     };
 
@@ -98,7 +98,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const lacks = (await improvementLacks(reader, task, change, settings)).length > 0, entry = await reader.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
     const { by, why } = whoAgrees(change, { seats, leaderNames }), byUser = !lacks && by === "user" && !(entry?.source === "leader" && entry.sourceActorId === settings.owner);
     const answer = byUser ? await userSaid(reader, task, settings, leaders, hash) : null;
-    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance, last: answer.bad && await lastTry(answer.bad) });
+    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance, last: answer.bad && await lastTry(answer.bad, task.content) });
     if (answer?.said === "open") watch.standing.push(answer.requestId!);
     // With the user, or turned down by them: nobody else has to move, and the Leader was told what they said.
     if (answer && ["ask", "open", "refused"].includes(answer.said)) continue;

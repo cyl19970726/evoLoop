@@ -37,7 +37,7 @@ type Leader = { id: string; ready: boolean } | null;
 interface Under { id: string; sentAt: string | null }
 interface Raised { id: string; version: number; by: string }
 const messageId = (projectId: string, chase: ImprovementChase, step: string) => fixedId("improvement-message", projectId, ...chase.key, step);
-const OURS = [JSON.stringify(AGREE_OPTIONS), JSON.stringify(STUCK_OPTIONS)];
+const OURS = [AGREE_OPTIONS, ...STUCK_OPTIONS].map(options => JSON.stringify(options));
 const operationAt = (at: string, id: string, ...what: string[]) => fixedId("improvement-operation", id, at.slice(0, 13), ...what);
 /** The ids one and the same thing is asked under: the next one each time it was taken back because it had moved. */
 const requestIds = (projectId: string, chase: ImprovementChase, from: number, count = 20) => Array.from({ length: count }, (_, at) => messageId(projectId, chase, from + at ? `user-${from + at}` : "user"));
@@ -64,7 +64,7 @@ export class ImprovementPump {
     if (!this.deps.canWrite()) return;
     const writing = await this.deps.projects(), left = new Map<string, number>();
     // Also where this was turned off since: what it asked before is not left standing there.
-    const asking = (await this.deps.pool.query("SELECT DISTINCT project_id FROM decision_request WHERE state='open' AND options IN ($1::jsonb,$2::jsonb)", OURS)).rows;
+    const asking = (await this.deps.pool.query("SELECT DISTINCT project_id FROM decision_request WHERE state='open' AND options=ANY($1::jsonb[])", [OURS])).rows;
     for (const projectId of new Set([...writing, ...asking.map(row => row.project_id as string)])) {
       try {
         const watch = await this.deps.watch(projectId);
@@ -89,7 +89,7 @@ export class ImprovementPump {
     const standing = [...watch.standing, ...watch.ask.map(item => item.requestId), ...[...asked.values()].map(request => request.id)];
     // One that cannot be told or asked does not hold up the others.
     const each = async (work: () => Promise<void>) => { try { await work(); } catch (error) { this.deps.onError(error); } };
-    for (const item of watch.ask) await each(() => this.ask(projectId, watch, leader, item.requestId, item.taskId, agreeQuestion(item, leader), AGREE_OPTIONS));
+    for (const item of watch.ask) await each(() => this.ask(projectId, watch, leader, item.requestId, item.taskId, agreeQuestion(item, leader, this.deps.now())));
     const { turn } = watch;
     if (turn && leader?.ready) await each(async () => {
       const id = fixedId("improvement-turn", projectId, turn.taskId, turn.freedAt);
@@ -112,7 +112,7 @@ export class ImprovementPump {
       const next = nextChase(chase.from, steps, this.deps.now(), watch.everyMs);
       if (!next) return;
       if (next.to === USER)
-        return this.ask(projectId, watch, leader, next.id, chase.taskId, next.step === "first" ? userFirst(chase, leader) : userQuestion(chase, reached, leader), STUCK_OPTIONS);
+        return this.ask(projectId, watch, leader, next.id, chase.taskId, next.step === "first" ? userFirst(chase, leader, this.deps.now()) : userQuestion(chase, reached, leader, this.deps.now()));
       if (await this.post(projectId, watch, next.to!, next.step === "first" ? firstText(projectId, chase) : leaderText(projectId, chase, first, !!user.sentAt), next.id)) return;
       next.to = null; // It took nothing in: whoever is next hears it in this same round.
     }
@@ -147,9 +147,9 @@ export class ImprovementPump {
     if (!result.ok && !result.definitelyRejected) throw new Error(`improvement message not sent: ${result.reason}`);
     return result.ok;
   }
-  private async ask(projectId: string, watch: ImprovementWatch, leader: Leader, requestId: string, taskId: string, words: Question, options: string[]): Promise<void> {
+  private async ask(projectId: string, watch: ImprovementWatch, leader: Leader, requestId: string, taskId: string, words: Question): Promise<void> {
     // Raised from the Leader's Session: that is where the answer is delivered, at once or when that Session is there again.
-    const result = await this.deps.ask(projectId, watch.sender, { type: "decision.request.create", requestId, requestedFrom: watch.owner, taskId, ...words, options,
+    const result = await this.deps.ask(projectId, watch.sender, { type: "decision.request.create", requestId, requestedFrom: watch.owner, taskId, ...words,
       ...(leader && { sessionId: leader.id }) }, this.operation(requestId, leader?.id ?? "-", words.subject, words.question));
     if (result.status === "rejected") throw new Error(`improvement request not raised: ${result.code}`);
   }
@@ -159,7 +159,7 @@ export class ImprovementPump {
    */
   private async raised(projectId: string): Promise<Raised[]> {
     const rows = (await this.deps.pool.query(`SELECT request_id,version,requested_by,session_id,subject,question,created_at FROM decision_request
-      WHERE project_id=$1 AND state='open' AND options IN ($2::jsonb,$3::jsonb)`, [projectId, ...OURS])).rows;
+      WHERE project_id=$1 AND state='open' AND options=ANY($2::jsonb[])`, [projectId, OURS])).rows;
     const under = rows.map(row => [0, 3_600_000].flatMap(before => [row.session_id as string | null ?? "-", "-"].map(session =>
       operationAt(new Date(new Date(row.created_at).getTime() - before).toISOString(), row.request_id, session, row.subject, row.question))));
     const done = new Set((await this.deps.pool.query("SELECT operation_id FROM operation_journal WHERE project_id=$1 AND command_type='decision.request.create' AND result->>'status'='applied' AND operation_id=ANY($2::uuid[])",

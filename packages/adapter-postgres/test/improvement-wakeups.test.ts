@@ -234,9 +234,9 @@ test("not in place: whoever has it, a day later the Leader, a day later the user
   assert.equal(leader!.to, "lead"); assert.match(leader!.text, /已经叫过 night。/); assert.match(leader!.text, /一直没动，系统会去问使用者/); assert.match(leader!.text, /换个人、改日子，还是收掉/); assert.deepEqual(nobody, []);
   pass(DAY);
   const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.deepEqual(asked!.options, ["换个人", "先放下", "再等几天"]);
+  assert.equal(asked!.to, "user"); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
   const stored = await request(asked!.id);
-  assert.match(stored.reader_brief.question, /^改进任务没动：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /说好.*装上.*已经叫过 night。也告诉过统筹。.*会转给统筹去办/);
+  assert.match(stored.reader_brief.question, /^没装上：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /^说好 (?:\d+年)?\d+月\d+日 装上，到现在还没装。,叫过night，也告诉过统筹，都没动。,你选了，统筹去办。不选，它就一直停着，下一件改进也开始不了。$/);
   assert.equal(stored.session_id, seats.lead, "the answer goes to the Leader"); assert.equal(stored.task_id, taskId); assert.equal(stored.expires_at, null); assert.equal(stored.default_answer, null);
   pass(20 * DAY); assert.deepEqual(await told(), [], "nobody is told a second time");
   await cancel(taskId); await round();
@@ -324,7 +324,7 @@ test("the Leader has it: told once, then the user, who is not told that nothing 
   assert.equal(first!.to, "lead"); assert.match(first!.text, /过了装上的日子/);
   pass(DAY);
   const [asked, ...more] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /已经叫过 leader。/); assert.doesNotMatch(asked!.text, /叫不到|告诉过统筹/); assert.deepEqual(more, []);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /叫过leader，没动。/); assert.doesNotMatch(asked!.text, /叫不到|告诉过统筹/); assert.deepEqual(more, []);
   await cancel(taskId); await round();
 });
 
@@ -379,7 +379,7 @@ test("the day to look: whoever agreed to is told on the Task itself, then the Le
   pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
   pass(DAY);
   const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /也告诉过统筹/);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /^没人看结果：/); assert.match(asked!.text, /也告诉过统筹/); assert.deepEqual(asked!.options, ["换个人看", "先撤掉", "再等几天"]);
   await conclude(taskId, "good"); await round();
   assert.equal((await request(asked!.id)).state, "withdrawn");
   pass(5 * DAY); assert.deepEqual(await told(), []);
@@ -398,7 +398,7 @@ test("nobody wakes for the look: the Leader hears it the same moment; and one th
   await apply(await start(mine)); await handIn(mine); await check(mine);
   pass(9 * DAY);
   const [asked, ...more] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /约的是你看/); assert.deepEqual(more, []);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /^该你看了：[^]*约的是你看/); assert.deepEqual(more, []);
   pass(DAY);
   const [then, ...last] = await told();
   assert.equal(then!.to, "lead"); assert.match(then!.text, /使用者那里已经问过/); assert.doesNotMatch(then!.text, /会去问使用者/); assert.deepEqual(last, []);
@@ -429,7 +429,7 @@ const triedAndBad = async (taskId: string) => { await apply(await start(taskId))
 test("found bad and reopened: what the user said before is over; they are asked again, with what came of it, each time", async () => {
   const taskId = await create(text({ kind: "规矩" })), [first] = await told();
   assert.doesNotMatch(first!.text, /上次|换回去/); await answer(first!.id, "可以改");
-  const installed = new Date(clock + 8 * HOUR).toISOString().slice(0, 10); await triedAndBad(taskId);
+  const installed = new Date(clock + 8 * HOUR); await triedAndBad(taskId);
   // Taking it out again asks nobody: it is still with whoever has it.
   pass(DAY); const [undo, ...others] = await told();
   assert.equal(undo!.to, "night"); assert.match(undo!.text, /换回原样/); assert.deepEqual(others, []);
@@ -437,9 +437,10 @@ test("found bad and reopened: what the user said before is over; they are asked 
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /上次试过判了不好，那以前答的“可以改”不算了。系统几分钟内会去问使用者/);
   const [again, ...more] = await told();
   assert.equal(again!.to, "user"); assert.notEqual(again!.id, first!.id); assert.deepEqual(more, []); assert.deepEqual(again!.options, ["可以改", "先不改"]);
-  for (const words of [`上次 ${installed} 交的装上凭据，retro判了不好：这一周重复问了 2 次`, "换回去没有：换回去了，交接页还是原来那样", "以前答过“可以改”的，也不算了", "改成：交接先写已经问过什么。"]) assert.ok(again!.text.includes(words), words);
+  assert.match(again!.text, new RegExp(`上次 (?:\\d+年)?${installed.getUTCMonth() + 1}月${installed.getUTCDate()}日 说装上了，retro说不好：这一周重复问了 2 次。`));
+  for (const words of ["换回去没有：换回去了，交接页还是原来那样。", "以前答过“可以改”的，也不算了", "改成：交接先写已经问过什么。"]) assert.ok(again!.text.includes(words), words);
   const { facts } = (await request(again!.id)).reader_brief;
-  assert.match(facts[0], /^上次 .*retro判了不好：/); assert.match(facts[1], /^换回去没有：换回去了/); assert.match(facts[2], /^改成：/);
+  assert.match(facts[0], /^上次 .*retro说不好：/); assert.match(facts[1], /^换回去没有：换回去了/); assert.match(facts[2], /^这回改成：交接先写已经问过什么。跟上次一样。$/);
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /不算了。已经在使用者的“等你处理”里问了/);
   await answer(again!.id, "可以改"); assert.deepEqual(await told(), [], "and once they said so it is theirs no more");
 
@@ -452,7 +453,8 @@ test("found bad and reopened: what the user said before is over; they are asked 
   // Started once more and put back before anybody concluded: what was written then is what holds now, and that it had been out again is said.
   await apply(await start(taskId)); await reopen(taskId, "卡住了\n换回去没有：还没换回去"); await update(taskId, text({ kind: "规矩", change: "只写问过什么。" }));
   const [fourth] = await told();
-  assert.match(fourth!.text, /retro判了不好（后来又开过工，没有结论）：/); assert.match(fourth!.text, /换回去没有：还没换回去/); assert.doesNotMatch(fourth!.text, /先放回来/);
+  assert.match((await request(fourth!.id)).reader_brief.facts[2], /^这回改成：只写问过什么。$/);
+  assert.match(fourth!.text, /retro说不好（后来又开过工，没有结论）：/); assert.match(fourth!.text, /换回去没有：还没换回去/); assert.doesNotMatch(fourth!.text, /先放回来/);
   await answer(fourth!.id, "先不改"); assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /答了“先不改”/);
 });
 
@@ -464,12 +466,12 @@ test("found bad after it had been put back once: what was written before it was 
 });
 
 test("found bad by the user themselves, which puts it back into the line, and reopened: they are asked all the same", async () => {
-  const taskId = await create(text({ kind: "规矩" })), [first] = await told(); await answer(first!.id, "可以改"); await triedAndBad(taskId);
+  const taskId = await create(text({ kind: "规矩" })), [first] = await told(); await answer(first!.id, "可以改"); await append(taskId); await takeOut(taskId); await triedAndBad(taskId);
   await reopen(taskId, "再试一次");
   // As the service does when a use found it bad: into the line of whoever made it, in the name of whoever found that.
   await uow.transaction(projectId, async tx => { await tx.sessionLines!.insertSessionLineEntry({ projectId, id: randomUUID(), sessionId: seats.night, taskId, state: "queued", step: null, attempt: 0, stepTry: 0, assignOperationId: null,
     startOperationId: null, reassignOperationId: null, reserveOperationId: null, messageId: null, suspendReason: null, withdrawnReason: null, source: "rework", sourceActorId: "person", reworkObservationId: null,
-    reworkDeliveryId: await deliveryOf(taskId), scheduleId: null, releaseRule: "run_end", version: 1, appendedAt: now(), updatedAt: now() } as never); });
+    reworkLiveUseId: (await tx.liveUse!.listLiveUses(taskId)).at(-1)!.id, reworkDeliveryId: await deliveryOf(taskId), scheduleId: null, releaseRule: "run_end", version: 1, appendedAt: now(), updatedAt: now() } as never); });
   const got = await told(); assert.deepEqual(names(got), ["user"]); assert.match(got[0]!.text, /换回去没有/);
   await takeOut(taskId); await answer(got[0]!.id, "可以改"); await append(taskId);
 });
@@ -479,6 +481,16 @@ test("found good and reopened: what the user said still counts", async () => {
   await apply(await start(taskId)); await handIn(taskId); await check(taskId); pass(HOUR); await conclude(taskId, "good");
   await reopen(taskId, "还要再装一处"); assert.deepEqual((await told()).filter(item => item.to === "user"), []);
   await apply(await start(taskId));
+});
+
+test("found bad, tried again and found good: asked about another text they are not told that it did not work", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [first] = await told(); await answer(first!.id, "可以改"); await triedAndBad(taskId);
+  await reopen(taskId, "再试一次"); const [again] = await told(); await answer(again!.id, "可以改");
+  await apply(await start(taskId)); await handIn(taskId); await check(taskId); pass(HOUR); await conclude(taskId, "good"); await reopen(taskId, "还要再装一处");
+  assert.deepEqual((await told()).filter(item => item.to === "user"), [], "their second yes was to this text, and nothing was found bad after it");
+  await update(taskId, text({ kind: "规矩", change: "再加一处。" }));
+  assert.doesNotMatch(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /上次/);
+  const got = (await told()).filter(item => item.to === "user"); assert.equal(got.length, 1); assert.match(got[0]!.text, /^要不要改：/); assert.doesNotMatch(got[0]!.text, /上次|没试好/);
 });
 
 test("found bad and reopened, and the Leader's to agree to: nobody is asked", async () => {
@@ -513,7 +525,7 @@ test("what is the user's to agree to is asked for by the service, word for word;
   assert.equal(asked!.to, "user"); assert.deepEqual(more, []); assert.deepEqual(asked!.options, ["可以改", "先不改"]);
   assert.match(asked!.text, /改的是规矩/); assert.match(asked!.text, /改成：交接先写已经问过什么。/);
   const stored = await request(asked!.id);
-  assert.match(stored.reader_brief.question, /^改进任务要你点头：/); assert.match(stored.reader_brief.facts[0], /^改成：交接先写已经问过什么。$/); assert.match(stored.reader_brief.facts[1], /改的是规矩/);
+  assert.match(stored.reader_brief.question, /^要不要改：/); assert.match(stored.reader_brief.facts[0], /^毛病：/); assert.match(stored.reader_brief.facts[1], /^改成：交接先写已经问过什么。$/); assert.match(stored.question, /^为什么要问你：改的是规矩。\n/);
   assert.equal(stored.expires_at, null); assert.equal(stored.default_answer, null); assert.equal(stored.session_id, seats.lead);
   assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /已经在使用者的“等你处理”里问了/);
   pass(20 * DAY); assert.deepEqual(await told(), [], "it waits for the user, and nobody is told that it is late");
@@ -563,7 +575,7 @@ test("the user was asked, it was given out and it came back: a new wait from its
   toMorning(2); assert.deepEqual(names(await told()), ["lead"]);
   pass(DAY);
   const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /还没有派出去。告诉过统筹。/);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /还没有交给谁去做。告诉过统筹，没动。/);
   await append(taskId); assert.deepEqual(await told(), []);
   assert.equal((await request(asked!.id)).state, "withdrawn");
   await takeOut(taskId);
@@ -696,7 +708,7 @@ test("the user is the one who checks: they are asked to check, and nobody says t
   await apply(await start(taskId)); await handIn(taskId);
   toMorning(2);
   const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /改进任务等你核/); assert.match(asked!.text, /约的是你核/); assert.doesNotMatch(asked!.text, /叫不到|告诉过统筹/);
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /^该你核对了：/); assert.match(asked!.text, /约的是你核对/); assert.deepEqual(asked!.options, ["换个人核", "先撤掉", "再等几天"]); assert.doesNotMatch(asked!.text, /叫不到|告诉过统筹/);
   pass(DAY);
   const [leader] = await told();
   assert.equal(leader!.to, "lead"); assert.match(leader!.text, /已经叫过 person。/); assert.match(leader!.text, /使用者那里已经问过/);
@@ -759,7 +771,7 @@ test("the acceptance is part of what the user says yes to: they see it, another 
 
 test("accepted by a paragraph beside the text: the user sees that too, and another one is asked about", async () => {
   const taskId = await create(text({ kind: "规矩" })), [asked] = await told();
-  assert.match(asked!.text, /## 怎样算完成\n\n装的地方看得到新写法/);
+  assert.match(asked!.text, /【怎样算完成】\n\n装的地方看得到新写法/);
   await answer(asked!.id, "可以改");
   const it = await task(taskId);
   await apply({ type: "task.update", taskId, expectedVersion: it.version, title: it.title, content: it.content, owner: it.owner, reason: "改验收", acceptance: "随便写一行就行" });
