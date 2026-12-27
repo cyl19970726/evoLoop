@@ -16,7 +16,7 @@ import { board, fresh, idOf } from "./kit.mjs";
 
 test("what is taken out is kept beside the canvas, and nothing of the same name is lost", async () => {
   const dir = await fresh(); await writeFile(join(dir, "canvas.json"), "{}");
-  const folder = await Folder.open(dir), out = name => join(folder.side, "out", name);
+  const folder = await Folder.open(dir), out = name => folder.own("out", name);
   assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
   assert.equal(await folder.takeOut("退款.png", Buffer.from("一")), "退款.png");
   assert.equal(await folder.takeOut("退款.png", Buffer.from("二")), "退款 2.png");
@@ -31,8 +31,8 @@ test("names and links do not lead out of the folder", async () => {
   const dir = await fresh(), out = await fresh();
   await writeFile(join(out, "secret.html"), "no"); await writeFile(join(dir, "canvas.json"), "{}"); await symlink(out, join(dir, "way"));
   const folder = new Folder(dir);
-  assert.throws(() => folder.at("way/secret.html"), /外面/);
-  await assert.rejects(folder.save({ files: [{ path: "way/new.html", text: "x", base: null }] }), /外面/);
+  assert.throws(() => folder.at("way/secret.html"), /^CanvasError: way：这是个链接|^Error: way：这是个链接/);
+  assert.match((await folder.save({ files: [{ path: "way/new.html", text: "x", base: null }] })).refused["way/new.html"], /^way：这是个链接/);
   assert.equal(existsSync(join(out, "new.html")), false);
 });
 
