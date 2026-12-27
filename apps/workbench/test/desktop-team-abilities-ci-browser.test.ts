@@ -110,6 +110,9 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await push(page, standing, read(held)); await row(page, "开发甲").getByText("打开页面").waitFor({ timeout: 3_000 });
     await push(page, standing, read({ ...held, lacks: [] })); await row(page, "开发甲").getByText("打开页面").waitFor({ state: "detached", timeout: 3_000 });
     assert.equal((await said(page, "开发甲"))[3], "还没试：12-24 试过，不会，现在不算数了"); assert.equal(await lacks(), "");
+    // The one opened beside it says the same.
+    await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("region", { name: "会什么" }).getByText("还没试，以前的不算数了").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "会什么" }).getByText("不行").count(), 0); await page.keyboard.press("Escape");
     await push(page, standing, failed); await row(page, "开发甲").getByRole("img", { name: "试过，不会：12-24 试的，没有配浏览器" }).waitFor({ timeout: 3_000 }); assert.equal(await lacks(), "");
   });
 

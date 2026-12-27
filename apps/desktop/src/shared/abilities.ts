@@ -7,7 +7,7 @@
 import type { Capability, CapabilityTrial } from "@evoloop/contracts/capabilities";
 import { capabilityName } from "@evoloop/contracts/capability-names";
 import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
-import { sameRuntime, triedOf } from "./person";
+import { sameRuntime, triedOf, type Tried } from "./person";
 import type { TeamMember } from "./team";
 
 /**
@@ -32,6 +32,15 @@ export const asksStanding = (member: Pick<TeamMember, "runtime">, trials: Trials
   !!trials?.length && (!member.runtime || triedOf(trials, member.runtime).some(({ can }) => !can));
 
 /**
+ * What came out of what it was tried at, with what it runs on now, and of what did not (`can` false) whether the service holds that `still`; undefined:
+ * not known. Null: it was tried, and nobody knows whether with what it runs on.
+ */
+export function judgedOf(member: Pick<TeamMember, "runtime">, trials: Trials, standing: RoleStanding | null, now: number): Array<Tried & { still: boolean | undefined }> | null {
+  const runs = member.runtime ?? standing ?? undefined, held = standing && runs && sameRuntime(standing, runs) ? standing.lacks : undefined;
+  return trials.length && !runs ? null : triedOf(trials, runs).map(one => ({ ...one, still: held?.some(({ capability, until }) => capability === one.capability && (!until || Date.parse(until) > now)) }));
+}
+
+/**
  * `missing`: needed and not there. `cannot`: tried, and it did not come out; nobody said it is needed, or it is not known whether that still holds.
  * `untried`: it has the skill, or needs to be able to, and nobody has seen it do it. With a day (`at`): it did not come out then, which counts no more.
  */
@@ -43,14 +52,10 @@ export interface AbilityRow { id: string; /** One for each column. */ cells: Arr
 
 export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "runtime">>, factsOf: (roleId: string) => RoleFacts, now: number): { columns: Column[]; rows: AbilityRow[] } {
   const each = members.map(member => {
-    const given = factsOf(member.roleId), { needs, skills, standing } = given, runs = member.runtime ?? standing ?? undefined, cells = new Map<string, Cell>();
-    // Tried, and nobody knows whether with what it runs on now.
-    const facts = { ...given, trials: given.trials?.length && !runs ? null : given.trials }, held = standing && runs && sameRuntime(standing, runs) ? standing.lacks : null;
-    if (facts.trials) {
-      for (const { capability, can, at, reason } of triedOf(facts.trials, runs)) {
-        const still = held?.some(one => one.capability === capability && (!one.until || Date.parse(one.until) > now));
+    const given = factsOf(member.roleId), { needs, skills } = given, judged = given.trials && judgedOf(member, given.trials, given.standing, now), facts = { ...given, trials: judged && given.trials }, cells = new Map<string, Cell>();
+    if (judged) {
+      for (const { capability, can, at, reason, still } of judged)
         cells.set(`general:${capability}`, can ? { mark: "can", at } : still === false ? { mark: "untried", at } : { mark: still && needs?.includes(capability) ? "missing" : "cannot", at, ...reason && { why: reason } });
-      }
       for (const capability of needs ?? []) if (capability in capabilityName && !cells.has(`general:${capability}`)) cells.set(`general:${capability}`, { mark: "untried" });
     }
     if (skills) {
