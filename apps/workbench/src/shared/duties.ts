@@ -55,7 +55,7 @@ export async function ownerDuties(projectId: string, roles: readonly RoleRecord[
 }
 
 /** A duty as a picker names it: by the name every page gives it, with the state approved last. */
-export const dutyChoiceText = (role: OwnerDuty): string => `${readerName(role.proposal.title)} · ${role.standing === "trial" ? "试行" : "使用中"}`;
+export const dutyChoiceText = (role: OwnerDuty): string => `${readerName(role.proposal.title)} · ${role.standing === "trial" ? "试行" : "正式"}`;
 
 const createdOrder = (a: RoleRecord, b: RoleRecord) => a.createdAtUtc.localeCompare(b.createdAtUtc) || a.id.localeCompare(b.id);
 
