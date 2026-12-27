@@ -76,3 +76,20 @@ export function itsTask(): ReturnType<typeof itsWork> {
   const pull = { number: 12, stale: false, error: null, fetchedAt: at("14:41"), snapshot: { number: 12, title: "修交接报错", url, state: "open", headBranch: "a", baseBranch: "main", headSha: sha, commitCount: 1, checks: [{ name: "单测", status: "success", detailsUrl: null }, { name: "页面", status: "pending", detailsUrl: null }] } };
   return { ...day, resources: { ...day.resources, [`resource:task:${id}`]: read(task), [`resource:taskAssignment:${id}`]: read({ assignment: given(410, 5, "agent-dev", "9:20") }), [`resource:taskAssignment:${uuid(405)}`]: read({ assignment: given(405, 3, "agent-group-b", "12:50") }), [`resource:taskPullRequests:${id}`]: { ...read({ projectId: uuid(1), items: [pull], note: null }), readAt: at("14:41") } } };
 }
+
+/** What eight of them can do (board 64): most were tried, two need what they have not, one names a skill that is not there, and one skill is had by two. */
+export function itsAbilities(): ReturnType<typeof aDay> {
+  const day = aDay(), { members } = (day.resources["resource:team"] as { data: { members: Array<{ roleId: string; runtime: { provider: string; model: string } }> } }).data, eight = members.slice(0, 8), role = (n: number) => uuid(100 + n);
+  const has: Record<number, string[]> = { 0: ["see-images", "run-commands", "ask-in-turn"], 2: ["see-images"], 3: ["see-images"], 4: ["see-images"], 5: ["edit-code", "run-commands", "see-images"], 6: ["edit-code", "run-commands", "see-images"], 7: ["see-images", "open-pages", "run-commands"] };
+  const lacks: Record<number, string[]> = { 5: ["open-pages"], 6: ["open-pages"], 1: ["see-images"] };
+  const carries: Record<number, string[]> = { 0: ["evoloop-workflow"], 1: ["evoloop-workflow"], 2: ["evoloop-workflow", "shop-lookup"], 3: ["evoloop-workflow", "shop-lookup", "shop-refund"], 4: ["evoloop-workflow", "shop-lookup"], 5: ["evoloop-workflow"], 6: ["evoloop-workflow"], 7: ["evoloop-workflow", "seat-browser"] };
+  const said: Record<string, string> = { "evoloop-workflow": "领任务、交东西、写下一步", "shop-lookup": "给一个单号，说出这一单现在的状态", "shop-refund": "登记一笔退款", "seat-browser": "打开自己在做的页面，亲眼看" };
+  const settings = [{ roleId: role(5), spec: { needs: ["edit-code", "run-commands", "open-pages"] } }, { roleId: role(6), spec: { needs: ["edit-code", "run-commands", "open-pages"] } }, { roleId: role(7), spec: { needs: ["see-images", "open-pages"] } },
+    { roleId: role(4), spec: { skills: ["evoloop-workflow", "shop-lookup", "shop-refund"], needs: ["ask-in-turn"] } }, { roleId: role(1), spec: null }];
+  const skills = eight.map((_, n) => ({ roleId: role(n), skills: (carries[n] ?? []).map(name => ({ name, source: "evoloop", description: said[name], contentHash: "b".repeat(64) })), missing: n === 4 ? ["shop-refund"] : [] }));
+  const each = Object.fromEntries(eight.flatMap(({ runtime }, n) => [
+    [`resource:roleTrials:${role(n)}`, read({ items: [{ ...runtime, results: [...(has[n] ?? []).map(name => tried(name, "has", -7)), ...(lacks[n] ?? []).map(name => tried(name, "lacks", -7, "没有配浏览器"))] }] })],
+    ...lacks[n] ? [[`resource:roleStanding:${role(n)}`, read({ ...runtime, lacks: lacks[n]!.map(capability => ({ capability, until: null })) })] as const] : [],
+  ]));
+  return { ...day, resources: { ...day.resources, "resource:team": read({ members: eight }), "resource:roleSettings": read({ items: settings }), "resource:roleSkills": read({ commit: "a".repeat(40), items: skills }), ...each } };
+}

@@ -1,4 +1,5 @@
 import { hasDecisionAuthority, hasPermission, type Goal, type Page, type Principal } from "@evoloop/contracts";
+import type { CapabilityView } from "@evoloop/contracts/capabilities";
 import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
@@ -169,6 +170,13 @@ export const sources: Record<ResourceName, Source> = {
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   roleTrials: { read: from(id => `/capability-trials?roleId=${id}&limit=100`) },
+  roleStanding: { read: async (api, projectId, id): Promise<ResourceTypes["roleStanding"]> => {
+    const { target, items } = await api.read<Pick<CapabilityView, "target" | "items">>(projectPath(projectId, `/capability-check?roleId=${id}`));
+    // One that is being tried again still holds as it came out the last time: until that is over the service gives out no work by it.
+    return { provider: target.provider, model: target.model, lacks: items.flatMap(({ capability, state, result }) => state === "lacks" || state === "trying" && result?.outcome === "lacks" ? [{ capability, until: result?.countsUntil ?? null }] : []) };
+  } },
+  roleSkills: { read: from(() => "/role-skills") },
+  roleSettings: { read: from(() => "/role-settings") },
   discussion: { read: from(id => `/discussions/${id}`) },
   session: { read: from(id => `/session-work/${encodeURIComponent(`owned:${id}`)}`) },
 };
@@ -202,7 +210,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
     // A trial is asked for, begins and ends without a version of the role's own.
-    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "roleTrials", id }, { name: "team" }, { name: "decisions" }, { name: "goalMap" })];
+    case "role": return [{ ref: { name: "role", id }, version }, ...stale({ name: "roleTrials", id }, { name: "roleStanding", id }, { name: "roleSkills" }, { name: "roleSettings" }, { name: "team" }, { name: "decisions" }, { name: "goalMap" })];
     case "discussion": return stale({ name: "discussion", id }, { name: "decisions" }, { name: "goalMap" });
     case "seat": return stale({ name: "seat", id }, { name: "team" });
     case "session": return [...session(id), ...stale({ name: "team" })];

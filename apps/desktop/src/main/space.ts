@@ -99,9 +99,11 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "roleSkills" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ResourceRef[] = [{ name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "routines", "schedules"]);
+/** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, and a skill is put there or taken away, while nobody does. */
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "routines", "schedules"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const untoldEveryMs = 300_000;
@@ -194,7 +196,7 @@ export class Space {
   }
   /** The window can be seen again. */
   now(): void { this.chats.now(); this.readUntold(); }
-  private readUntold(): void { for (const ref of untold) this.refresh(ref); }
+  private readUntold(): void { for (const { ref } of this.open.values()) if (untold.has(ref.name)) this.refresh(ref); }
   start(token: string): void { if (this.authorized) return; this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
   /** No token could be had. */
   halt(error: Failure): void { this.link.halt(error); }
@@ -253,7 +255,7 @@ export class Space {
         const team = this.held<TeamView>("team"), own = this.held<OwnSession[]>("ownSessions"), troubled = !!team?.members.some(member => member.troubles);
         if (troubled) this.patch({ name: "team" }, { ...team, members: withoutTroubles(team!.members) });
         if (own?.some(session => session.troubles)) this.patch({ name: "ownSessions" }, withoutTroubles(own));
-        for (const ref of [...afresh, ...troubled ? [{ name: "team" } as const] : []]) {
+        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
         this.heardWrites(frame.writable);
@@ -330,9 +332,8 @@ export class Space {
       found.unsaved = false;
     }
     found.listeners.add(listener);
-    // The disk fills while nobody looks: whoever begins to look has it read, whatever the copy here says of itself.
-    const looks = (ref.name === "health" || ref.name === "routines" || ref.name === "schedules") && found.listeners.size === 1;
-    if (this.mayRead() && (!found.held || found.held.stale || looks || this.link.view.state === "stopped")) this.schedule(found, 0);
+    const begins = looks.has(ref.name) && found.listeners.size === 1;
+    if (this.mayRead() && (!found.held || found.held.stale || begins || this.link.view.state === "stopped")) this.schedule(found, 0);
     listener(this.snapshot(found));
     return () => {
       found.listeners.delete(listener);
