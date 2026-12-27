@@ -23,6 +23,7 @@ import { addressIn, linkedOf, repository } from "../task/side";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { Face, Named, type Who } from "./Face";
+import { GoOn } from "./GoOn";
 import { followWords, longWords } from "./handed";
 import { StopWords } from "./StopWords";
 import { Tell } from "./Tell";
@@ -169,7 +170,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
             <ol className="grid grid-cols-[auto_9px_minmax(0,1fr)] gap-x-3">
               {marks.map(mark => <Step key={mark.key} at={mark.at} look={mark.look} zone={zone} now={now}>{mark.look === "yours"
                 ? <button type="button" onClick={onToday} className="flex items-center gap-1 rounded-sm text-warning hover:underline">{mark.text}<ChevronRight size={14} aria-hidden="true" /></button> : mark.text}</Step>)}
-              {stops.map(stop => <Step key={stop.id} at={stop.since} look="bad" zone={zone} now={now}><StopWords loud stop={stop} members={members} zone={zone} now={now} /></Step>)}
+              {stops.map(stop => <Step key={stop.id} at={stop.since} look="bad" zone={zone} now={now}><div className="flex flex-col items-start gap-2"><p><StopWords loud stop={stop} members={members} zone={zone} now={now} /></p><GoOn stop={stop} /></div></Step>)}
             </ol>
           </Part>
         )}

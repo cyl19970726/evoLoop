@@ -6,30 +6,27 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { dayOf, everyMinute, midnightOf, turned } from "../../../shared/day";
-import type { GoalMapTask } from "../../../shared/goal-map";
-import { atNow, flowOf, isSeatOf, LEAD, longWait, toTakeUp, type Flow, type Item, type StepName } from "../../../shared/steps";
-import { seenTo, withPast } from "../../../shared/team-day";
-import { stillWaiting, type TeamMember } from "../../../shared/team";
-import { carded } from "../../../shared/waiting";
-import { useLink, useResource, useResources, useSpace, useZone } from "../../data/hooks";
+import { LEAD, longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type StepName } from "../../../shared/steps";
+import { seenTo } from "../../../shared/team-day";
+import type { TeamMember } from "../../../shared/team";
+import { useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
 import { Age, NothingYet } from "../ReadState";
-import { knownName, named } from "../task/side";
-import { useStops, type Stop } from "../today/useStops";
+import { knownName } from "../task/side";
+import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { Named, type Who } from "./Face";
-import { waitedFor, waitedMs, waitWords } from "./handed";
+import { againWords, waitedFor, waitedMs, waitWords } from "./handed";
 import { One } from "./One";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
+import { asked as shownAtFirst, useFlow } from "./useFlow";
 import { useOfToday } from "./useOfToday";
 
 const minute = 60_000;
 /** How long the bar is: from here on it is full, and only the words say how long. */
 const barMs = 180 * minute;
-/** As many of a list at first. */
-const shownAtFirst = 20;
 
 function Step({ name, count, line, worst, used, at, dim, onPress }: { name: string; count: string | null; line: string; worst?: boolean; used?: boolean; at: boolean; dim: boolean; onPress: (() => void) | null }) {
   const ink = worst ? "text-destructive" : "", look = `flex min-w-0 flex-col justify-center rounded-md border px-2.5 py-2 text-left leading-normal @[860px]:px-3.5 ${used ? "border-(--role-green)" : worst ? "border-destructive" : at ? "border-foreground" : "border-line-strong"} ${
@@ -51,10 +48,10 @@ function Steps({ flow, came, used, more, now, at, red, onStep }: { flow: Flow; /
     <section aria-label="活停在哪一步" className="@container rounded-lg border border-line-strong bg-card px-4 py-5">
       <div className="grid grid-cols-[repeat(4,minmax(0,1fr)_12px)_minmax(0,1fr)] gap-x-1 @[860px]:grid-cols-[84px_repeat(5,30px_minmax(0,1fr))]">
         <p className="col-span-full mb-3 flex items-baseline gap-2.5 @[860px]:col-span-1 @[860px]:mb-0 @[860px]:flex-col @[860px]:justify-center @[860px]:gap-0">{came !== null && <><span className="text-text-secondary">今天进来</span><b className="text-[17px] font-semibold tabular-nums">{came}</b></>}</p>
-        {flow.steps.map(({ name, count, since, unasked, worst }, index) => (
+        {flow.steps.map(({ name, count, since, unasked: free, worst }, index) => (
           <Cell key={name} first={index === 0}>
             <Step name={name} count={counted(count, more)} worst={red && worst} at={at === name} dim={at !== null && at !== name} onPress={count ? press(name) : null}
-              line={[since && `最久 ${waitedFor(Math.max(0, now - Date.parse(since)))}`, unasked && `${unasked} 件还没派人`].filter(Boolean).join("，")} />
+              line={[since && `最久 ${waitedFor(Math.max(0, now - Date.parse(since)))}`, free && (free === count && !more ? "都还没派人" : `${counted(free, more)}还没派人`)].filter(Boolean).join("，")} />
           </Cell>
         ))}
         <Cell first={false}>
@@ -76,20 +73,20 @@ const Cell = ({ first, children }: { first: boolean; children: ReactNode }) => <
 
 /** How long, against the half hour in which it is to be taken up. */
 function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
-  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, late = long && !item.stop, ink = !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
+  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, late = long && !item.stop, ink = item.stop && !item.again ? "bg-destructive" : !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
   return (
-    <span aria-hidden="true" className="relative h-[22px]">
+    <span aria-hidden="true" className="relative block h-[22px]">
       <span className="absolute inset-x-0 top-[7px] h-2 overflow-hidden rounded-[3px] bg-border">
         <span className={`absolute inset-y-0 left-0 ${late ? "bg-text-secondary/40" : ink}`} style={{ width: part(late ? longWait : ms) }} />
         {late && <span className={`absolute inset-y-0 ${ink}`} style={{ left: part(longWait), right: `calc(100% - ${part(ms)})` }} />}
       </span>
-      {toTakeUp(item) && <span title={item.waits === "hand" ? "该在 30 分钟内交" : "该在 30 分钟内接"} className="absolute top-0.5 h-[18px] w-0.5 bg-text-secondary" style={{ left: part(longWait) }} />}
+      {toTakeUp(item) && !unasked(item) && <span title={item.waits === "hand" ? "该在 30 分钟内交" : "该在 30 分钟内接"} className="absolute top-0.5 h-[18px] w-0.5 bg-text-secondary" style={{ left: part(longWait) }} />}
     </span>
   );
 }
 
-function Line({ item, title, from, to, words, long, worst, now, seen, opened, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits; that it was not read, where it was not. */ seen: string | null;
-  /** It stands beside the list. */ opened: boolean; onOpen: (() => void) | null; onStop: () => void; onToday: () => void }) {
+function Line({ item, title, from, to, words, long, worst, now, seen, opened, brief, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits, or when it is looked at again; that it was not read, where it was not. */ seen: string | null;
+  /** It stands beside the list. */ opened: boolean; /** One does: with less room, what is being done about it is said there alone. */ brief: boolean; onOpen: (() => void) | null; onStop: () => void; onToday: () => void }) {
   const ms = waitedMs(item, long, now), ink = !long ? "" : item.yours ? "text-warning" : "text-destructive";
   return (
     <li className={`relative grid min-h-[50px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-border px-4 py-1.5 first:border-t-0 has-[button:hover]:bg-selected ${opened ? "bg-selected" : ""} @[700px]:grid-cols-[226px_minmax(0,1fr)_44px_132px_96px] @[1000px]:grid-cols-[238px_minmax(0,1fr)_44px_132px_180px_96px_176px]`}>
@@ -98,15 +95,15 @@ function Line({ item, title, from, to, words, long, worst, now, seen, opened, on
         : <span className="block truncate" title={title}>{title}</span>}</span>
       <span className="order-3 col-span-2 flex min-w-0 items-center gap-3 @[700px]:contents">
         <span className="flex min-w-0 items-center gap-2 @[700px]:order-1 @[700px]:grid @[700px]:grid-cols-[minmax(0,1fr)_14px_minmax(0,1fr)]">
-          {from ? <Named who={from} /> : <span className="hidden @[700px]:block" />}{from && to ? <ChevronRight size={14} aria-label="交给" className="flex-none text-muted-foreground" /> : <span className="hidden @[700px]:block" />}{to && <Named who={to} />}
+          {(from ?? to) && <Named who={(from ?? to)!} />}{from && to && <><ChevronRight size={14} aria-label="交给" className="flex-none text-muted-foreground" /><Named who={to} /></>}
         </span>
         <span className={`flex-none @[700px]:order-3 ${worst ? "text-destructive" : "text-text-secondary"}`}>{item.step}</span>
         <span className="min-w-0 truncate text-text-secondary @[700px]:order-4" title={words}>{words}</span>
       </span>
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>
-      <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${item.stop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
-        {item.stop ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
+      <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
+        {item.stop && !seen ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
           : item.yours ? <button type="button" onClick={onToday} className="relative flex items-center gap-1 rounded-sm text-warning hover:underline">在“今天”等你<ChevronRight size={14} aria-hidden="true" /></button>
           : seen && <span className="block truncate text-text-secondary" title={seen}>{seen}</span>}
       </span>
@@ -115,50 +112,29 @@ function Line({ item, title, from, to, words, long, worst, now, seen, opened, on
 }
 
 function List({ title, items, partial, action, whole, onWhole, children }: { title: string; items: readonly Item[]; /** Who took them up was not all read. */ partial: boolean; action?: ReactNode; /** All of them were asked for. */ whole: ReadonlySet<string>; onWhole: (title: string) => void; children: (item: Item) => ReactNode }) {
-  const shown = whole.has(title) ? items : items.slice(0, shownAtFirst);
+  const shown = whole.has(title) ? items : items.slice(0, shownAtFirst), count = tasksIn(items);
   if (!items.length) return null;
   return (
     <section aria-label={title}>
-      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2><span className="text-label tabular-nums text-text-secondary">{items.length} 件</span>{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
+      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2>{count > 0 && <span className="text-label tabular-nums text-text-secondary">{count} 件</span>}{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
       <div className="@container overflow-hidden rounded-lg border border-line-strong bg-card">
         <ul>{shown.map(children)}</ul>
-        {shown.length < items.length && <button type="button" onClick={() => onWhole(title)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">看全部 {items.length} 件</button>}
+        {shown.length < items.length && <button type="button" onClick={() => onWhole(title)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">看全部 {count} 件</button>}
       </div>
     </section>
   );
 }
 
 export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToday }: { /** Which Task's column is open. */ task: string | null; onSide: (side: Side) => void; onTask: (taskId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
-  const { actorId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
+  const { actorId } = useSpace(), zone = useZone();
   const [clock, setClock] = useState(Date.now), [step, setStep] = useState<StepName | null>(null);
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   useEffect(() => everyMinute(setClock), []);
-  const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
-  const { read: dayRead, past } = useOfToday("teamDay", clock), { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const work = workRead.data, team = teamRead.data, map = mapRead.data, workNew = useTrust(workRead) === "fresh";
-  // Read some time ago and not since, it is known up to then how things stand: no wait has grown longer than that.
-  const readAt = workRead.readAt ? Date.parse(workRead.readAt) : 0, now = (offline || !workNew) && readAt ? readAt : Math.max(clock, readAt), today = zone ? dayOf(now, zone) : "";
-  const turns = zone && !turned(dayRead.data, now, zone) && dayRead.data?.whole ? dayRead.data.turns : null;
-  // Who took it up, and whether it is the person's, is in three more readings. Until they are there nothing is said to wait too long; one that could
-  // not be read is said to be missing, for what it would have told may be taken up already.
-  const rest = [{ read: mapRead, here: !!map, trust: useTrust(mapRead) }, { read: askedRead, here: !!askedRead.data, trust: useTrust(askedRead) }, { read: dayRead, here: !!turns, trust: useTrust(dayRead) }];
-  const settled = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = settled && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
-
-  const places = new Map(map?.tasks.map(task => [task.id, task])), members = withPast(team?.members ?? [], dayRead.data?.owners), lead = members.find(member => member.lead);
-  const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
-  /** An agent goes by an identity of its own in what it is asked to try, which the team does not list: by its name it is known again. */
-  const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
-  const seated = (work?.tasks ?? []).map(task => {
-    const { by, waits } = task.at, seat = waits === "try" && by && by !== actorId && !members.some(each => isSeatOf(each, by)) ? calledSo(heardOf(places.get(task.id))) : null;
-    return seat?.sessionId ? { ...task, at: { ...task.at, by: seat.sessionId } } : task;
-  });
-  const flow = flowOf(work?.tasks ?? [], stops.map(({ id, member, since, taskId }) => ({ id, memberId: member.id, since, ...taskId !== undefined && { taskId } })),
-    { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
+  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo } = useFlow(clock);
+  const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
-  // Of those that wait too long, as many as are listed at first: each is one more thing to ask for.
-  const follows = useResources("taskFollowUp", flow.long.flatMap(item => item.taskId && !item.stop && !item.yours ? [item.taskId] : []).slice(0, shownAtFirst));
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
   const tabs = <Tabs at="work" onGo={onSide} />;
   if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
@@ -181,17 +157,26 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
   /** What there is to say of one, in its line and beside the list. */
   const told = (item: Item) => {
     const place = item.taskId ? places.get(item.taskId) : undefined, stop = stopOf(item), done = ["try", "release", "close", "use"].includes(item.waits), long = late.has(item.key);
-    // Asked for by name, and the service has it that they cannot do it: it is not theirs.
-    const to = stop ? agent(stop.member) : item.yours ? you : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place));
+    // Asked for by name, and the service has it that they cannot do it: it is not theirs. Nobody was asked to try it: the map has the one that made it there.
+    const to = stop ? agent(stop.member) : item.yours ? you : item.waits === "try" && !item.by ? null : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place));
     // What the person is asked on the way is asked by who has the work.
     const from = stop ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
-    const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : stop?.why || "任务名没读到");
-    return { item, title, from: from?.id === to?.id ? null : from, to, long, words: waitWords(item, to?.it ?? "对方", titleOf, long), stop };
+    const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
+    return { item, title, from: from?.id === to?.id ? null : from, to, long, words: waitWords(item, to, titleOf, long), stop };
+  };
+  /** What is being done about one that waits too long, or when it is looked at again. Of one that stands still the rest is said beside the list. */
+  const seenOf = (item: Item, long: boolean): string | null => {
+    if (item.again) return zone && [knownName(item.again.by, actorId, members), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
+    if (!item.taskId || !long || item.yours) return null;
+    const read = follows.get(item.taskId);
+    if (!read?.data) return item.stop ? null : "没读";
+    const seen = seenTo(read.data.followUp, item.since);
+    return seen?.again && zone ? againWords(seen.again, zone, now, read.freshness === "current") : item.stop ? null : seen?.what ?? null;
   };
   const line = (item: Item) => {
-    const { stop, words, ...rest } = told(item), followUp = item.taskId ? follows.get(item.taskId) : undefined, { taskId } = item;
-    return <Line key={item.key} {...rest} worst={rest.long && flow.steps.some(each => each.worst && each.name === item.step)} now={now} opened={!!taskId && taskId === task}
-      words={stop?.cause ? `停住了：${stop.cause}` : words} seen={!rest.long || item.stop || item.yours ? null : followUp?.data ? seenTo(followUp.data.followUp, item.since)?.what ?? null : "没读"}
+    const { stop, ...rest } = told(item), { taskId } = item;
+    return <Line key={item.key} {...rest} worst={rest.long && flow.steps.some(each => each.worst && each.name === item.step)} now={now} opened={!!taskId && taskId === task} brief={!!task && beside}
+      seen={seenOf(item, rest.long)}
       onOpen={taskId ? () => taskId === task ? shut() : onTask(taskId) : null} onStop={() => onOpenAgent((lead ?? stop?.member)!.id)} onToday={onToday} />;
   };
   const opened = () => {
@@ -220,7 +205,7 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
                 <Steps flow={flow} came={closings && (offline || !closingsOld) ? counted(closings.came, closings.more) : null} used={usedToday === null ? null : counted(usedToday, map!.truncated)} more={work.more} now={now} at={at} red={settled} onStep={setStep} />
               </div>
               {settled && (chosen
-                ? <List {...lists} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} partial={missing} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看全部 {listed.length} 件</button>}>{line}</List>
+                ? <List {...lists} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} partial={missing} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看全部 {tasksIn(listed)} 件</button>}>{line}</List>
                 : <><List {...lists} title="等太久了" items={flow.long} partial={missing}>{line}</List><List {...lists} title="正常等着" items={flow.fine} partial={missing && !flow.long.length}>{line}</List></>)}
             </div>
           </div>

@@ -6,7 +6,8 @@ import { acceptanceConditions, sendsNothingBack, taskOpinionReason, type Consume
 import { capabilityName } from "@evoloop/contracts/capability-names";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
-import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
+import { placeNames, type GoalMap, type GoalMapTask } from "../../../shared/goal-map";
+import { undone, type OfRow } from "../../../shared/steps";
 import { shortDay, type Zone } from "../../../shared/day";
 
 export type Phase = "draft" | "doing" | "review" | "done" | "cancelled";
@@ -65,6 +66,10 @@ export function sentBackNow(detail: Pick<Facts, "revision" | "deliveries" | "obs
   const use = newest(detail.completion?.liveUse?.records.filter(record => record.deliveryId === delivery?.id));
   return use?.result === "bad" || sentBack(onDelivery(detail, delivery), detail.proposal?.flowName);
 }
+
+/** What is said of one the map has as its rework. That is 返工 only where somebody sent it back. `row`: what its row says; null: not read. */
+export const reworkWords = (detail: Parameters<typeof sentBackNow>[0], row: Pick<OfRow, "undone"> | null): string =>
+  sentBackNow(detail) ? placeNames.rework : row?.undone ?? undone(currentDelivery(detail)?.technicalResult === "failed" ? "unsound" : null);
 
 /** The one asked to accept it is the person here. */
 export const asksMe = (detail: Facts, me: string): boolean =>
@@ -237,23 +242,26 @@ export function tryWords(plan: { dueAt?: string; where?: string }, standing: Pic
 }
 
 export function stepsOf(detail: Facts, me: string, name: (id: string) => string, waiting: string | null = null, standing: GoalMapTask | null = null,
-  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone): Step[] {
+  revisions: ReadonlyArray<{ state: string; createdAt: string }> | null, zone: Zone, /** What its row in the list says; null: not read. */ row: OfRow | null = null): Step[] {
   const { task, proposal, completion } = detail, phase = phaseOf(detail, me, standing);
-  const delivery = currentDelivery(detail), seen = onDelivery(detail, delivery);
+  const delivery = currentDelivery(detail);
   const steps: Step[] = [];
   const add = (step: Step["name"], state: Step["state"], note = "", tone: Step["tone"] = "idle", since: string | null = null) =>
     steps.push({ name: step, state, note, tone, since });
   const missing = unwritten(detail).length, owner = task.owner ? name(task.owner) : "";
 
+  const back = sentBackNow(detail), returned = standing?.place === "rework" || back, made = !!delivery && delivery.technicalResult === "passed" && !returned;
+  const unasked = phase === "doing" && !made && !back && !!row?.unasked;
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
+  // Begun, and nobody has it any more: it is to be given to somebody first, as the list has it.
+  else if (unasked) add("写清", "now", "还没派人");
   // The wording is written anew by many things, so the current one's time is not when this step ended: the first one under way is. Not
   // read, or never under way: no time rather than a wrong one.
   else add("写清", "done", "", "idle", revisions?.find(item => item.state === "in_progress")?.createdAt ?? null);
 
-  const returned = standing?.place === "rework" || sentBack(seen, proposal?.flowName), made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const pull = completion?.pullRequest ?? null;
   if (made || phase === "done") add("做", "done", pull ? `PR ${pull}` : "", "idle", pull ? null : delivery?.createdAt ?? null);
-  else if (phase === "doing") add("做", "now", returned ? `${owner}返工` : delivery ? `${owner}，检查没过` : owner, "working");
+  else if (phase === "doing" && !unasked) add("做", "now", back ? `${owner}返工` : returned ? reworkWords(detail, row) : delivery ? `${owner}，检查没过` : owner, "working");
   else add("做", "ahead", owner);
 
   const tried = acceptedNow(detail, standing);

@@ -8,7 +8,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { GoalMapTask } from "./goal-map";
 import type { TeamMember } from "./team";
 import type { DayTurn } from "./team-day";
-import { forThePerson } from "./waiting";
+import { forThePerson, stopWords } from "./waiting";
 
 export type StepName = "写清" | "做" | "试" | "上线" | "真用过";
 /** The steps work can stand at. What was used for real stands nowhere any more. */
@@ -34,13 +34,15 @@ export interface StandsAt {
   from: string | null;
   /** Who tried it, or used it, sent it back, and it was not handed over again yet. */
   back: boolean;
+  /** Of `写清`: work on it was begun, and nobody has it any more. */
+  begun?: true;
   /** Of `task`: the one it waits for. `over`: that one ended without what is waited for, so by itself this never goes on. */
   task?: { id: string; title: string | null; over: "cancelled" | "done" | null };
   /** Of `use`: when it was agreed for. Absent: agreed with nobody. */
   dueAt?: string;
   /**
    * Of `held`: why. `ended`: it was to wait for another Task before it was tried, and that one is over; the last are what has to be done before it
-   * can be tried. Of `again`: `unsound`, found good though its check had failed. Of `turn`: which in the line it is.
+   * can be tried. Of `again`: `unsound`, its check failed. Of `turn`: which in the line it is.
    */
   why?: "unsound" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
   place?: number;
@@ -53,16 +55,16 @@ type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "o
 
 /** Null where either is not told. */
 const later = (a: string | null, b: string | null): string | null => a && b ? Date.parse(a) > Date.parse(b) ? a : b : null;
-/** Who does it, or did it last. `person`: it was given to them by hand; whatever Session had it before gave it back first. */
-function holderOf(row: Row): { holder: string | null; person: boolean } {
+/** Who does it, or did it last. `person`: it was given to them by hand; whatever Session had it before gave it back first. `had`: somebody has it, also where it is not told who. */
+function holderOf(row: Row): { holder: string | null; person: boolean; had: boolean } {
   const { assignment, personalHandoff, sessionLine } = row;
-  if (assignment && assignment.state !== "released") return { holder: assignment.targetKind === "owned" ? assignment.targetId : assignment.recipientActorId, person: false };
-  if (personalHandoff && ["assigned", "accepted"].includes(personalHandoff.state)) return { holder: personalHandoff.recipientActorId ?? null, person: true };
-  return { holder: sessionLine?.sessionId ?? null, person: false };
+  if (assignment && assignment.state !== "released") return { holder: assignment.targetKind === "owned" ? assignment.targetId : assignment.recipientActorId, person: false, had: true };
+  if (personalHandoff && ["assigned", "accepted"].includes(personalHandoff.state)) return { holder: personalHandoff.recipientActorId ?? null, person: true, had: true };
+  return { holder: sessionLine?.sessionId ?? null, person: false, had: !!sessionLine };
 }
 
 export function standsAt(row: Row): StandsAt {
-  const { phase, delivery, responsible, taskState, timing } = row, { holder, person } = holderOf(row), owner = row.owner ?? null;
+  const { phase, delivery, responsible, taskState, timing } = row, { holder, person, had } = holderOf(row), owner = row.owner ?? null;
   const named = responsible.id ?? (responsible.kind === "leader" ? LEAD : null);
   // Handed over as the Task is written now, and what was said of it. An older one says nothing about it.
   const current = delivery?.taskRevisionId === row.currentRevisionId ? delivery : null, answer = current?.observationResult ?? null;
@@ -90,9 +92,11 @@ export function standsAt(row: Row): StandsAt {
     // The service has the lead there, without a name, once the Task it was to wait for is over: done or dropped, and since when, it does not say.
     const ended = wait?.waitingFor.kind === "leader" && wait.waitingFor.id === null, marked = convention?.preconditionMark?.markedAt;
     if (ended && !next.id) return at("试", "held", LEAD, from, { since: null, why: "ended" });
+    // Where nobody needs to try it the service names the role that made it, which is not asked to try its own: it is for who was written down, or nobody was.
+    const who = next.id !== null && (next.id === owner || next.id === holder) ? asked : next.id;
     // A step of a Flow also says in which Session it is waited for.
-    const session = flow.find(each => each.state === "waiting" && each.actorId === next.id)?.sessionId;
-    return at("试", "try", session ?? next.id, from, { since: ended ? null : marked ? later(since, marked) : since });
+    const session = flow.find(each => each.state === "waiting" && each.actorId === who)?.sessionId;
+    return at("试", "try", session ?? who, from, { since: ended ? null : marked ? later(since, marked) : since });
   };
   switch (phase) {
     case "awaiting_acceptance": return toTry(timing.current, { kind: responsible.kind, id: named });
@@ -107,7 +111,7 @@ export function standsAt(row: Row): StandsAt {
     case "rework": {
       // Real use is not on the time line: it still stands where it was accepted then. What was said by who was asked is there, also under what others said later.
       const since = timing.current.stage === "rework" ? timing.current.startedAt : row.consumerAnswer ? intervals.findLast(part => part.stage === "rework")?.startedAt ?? null : null;
-      return at("做", "again", holder ?? named, returned ? sender : null, { since });
+      return at("做", "again", holder ?? named, returned ? sender : null, { since, ...!returned && !broke && current?.technicalResult === "failed" && { why: "unsound" } });
     }
   }
 
@@ -115,38 +119,57 @@ export function standsAt(row: Row): StandsAt {
   const passed = current?.technicalResult === "passed" && !returned;
   const accepted = flow.length ? flow.every(each => each.state === "passed") : answer === "used" && (!asked || last === asked);
   const step: StepName = passed ? accepted ? "上线" : "试" : taskState === "todo" ? "写清" : "做", before = returned ? sender : null;
+  // Begun or not, what nobody has is still to be given to somebody. What was sent back stays where it is to be done again: that is where it was sent.
+  const free = step === "做" && !returned, given: StepName = free ? "写清" : step, begun = { ...free && { begun: true as const } };
   if (row.personalHandoff?.reviewBy !== undefined && phase !== "running" && phase !== "unknown") return at(step, "check", named, row.personalHandoff.recipientActorId ?? null);
   if (phase === "blocked") {
     const unmet = row.dependencies.filter(each => !each.acceptanceSatisfied), ended = (each: { state: string }) => each.state === "cancelled" || each.state === "done" ? each.state : null;
     const on = unmet.find(ended) ?? unmet[0];
-    if (on) return at(step, "task", ended(on) && LEAD, before ?? holder, { task: { id: on.taskId, title: on.title, over: ended(on) } });
+    if (on) return at(had ? step : given, "task", ended(on) && LEAD, before ?? holder, { task: { id: on.taskId, title: on.title, over: ended(on) }, ...!had && begun });
     const reworded = [row.personalHandoff, row.assignment].some(each => each?.taskRevisionId && each.taskRevisionId !== row.currentRevisionId && each.state !== "released");
-    return at(step, "held", named, before ?? holder, { why: row.pendingImpactCount ? "basis" : row.queueHold === "budget_exhausted" ? "quota" : reworded ? "reworded" : null });
+    return at(had ? step : given, "held", named, before ?? holder, { ...!had && begun, why: row.pendingImpactCount ? "basis" : row.queueHold === "budget_exhausted" ? "quota" : reworded ? "reworded" : null });
   }
   if (step === "试") {
     const wait = timing.current.stage === "awaiting_acceptance" ? timing.current : tried;
-    return toTry(wait, { kind: "consumer", id: wait?.waitingFor.id ?? asked ?? owner });
+    return toTry(wait, { kind: "consumer", id: wait?.waitingFor.id ?? asked });
   }
   if (step === "上线") return at(step, "close", LEAD, by);
   switch (phase) {
-    case "unassigned": return at(step, "assign", LEAD, before);
+    case "unassigned": return at(given, "assign", LEAD, before, begun);
     case "awaiting_assignment": return at(step, "take", holder ?? named, before);
     case "awaiting_delivery": return at(step, "hand", holder ?? named, before);
     case "running": return at(step, "work", holder ?? named, before);
     case "ready": {
       const line = row.sessionLine;
       // Nobody has it: begun, and given back since. Taken, it is for whoever took it to begin.
-      return holder ? at(step, "turn", holder, before, line?.state === "queued" && line.position ? { place: line.position } : {}) : at(step, "assign", LEAD, before);
+      return had ? at(step, "turn", holder, before, line?.state === "queued" && line.position ? { place: line.position } : {}) : at(given, "assign", LEAD, before, begun);
     }
     default: return at(step, "unsure", holder ?? named, before);
   }
 }
 
+/** What nobody has is no Task still to be given out while somebody is at it all the same, as a Session of a person's own, or stands still in it. */
+const stepOf = ({ step, begun }: Pick<StandsAt, "step" | "begun">, held: boolean): StepName => begun && held ? "做" : step;
+/** It came to nothing, and nobody sent it back. */
+export const undone = (why: StandsAt["why"]): string => why === "unsound" ? "检查没过，等重交" : "没做成，等重做";
+
+/** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; and, of what came to nothing without being sent back, how that is said. */
+export interface OfRow { unasked: boolean; undone: string }
+/** `stop`: who stands still in it. */
+export function rowOf(row: Row, place: Pick<GoalMapTask, "working"> | null, stop: Pick<Stopped, "cause"> | null): OfRow {
+  const at = standsAt(row);
+  return { unasked: (at.waits === "assign" || !!at.begun) && stepOf(at, !!stop || place?.working === true) === "写清", undone: stop ? stopWords(stop.cause) : undone(at.why) };
+}
+
 /** Half an hour to take up what is handed on: the one line for every place that says something waits too long. */
 export const longWait = 30 * 60_000;
+/** Who stands still may go on by itself in a moment, or be set going: only from here on it is too long. */
+export const longStop = 10 * 60_000;
 
-/** One that stands still (`useStops`). `taskId` null: it was at none; undefined: not read. */
-export interface Stopped { id: string; memberId: string; since: string | null; taskId?: string | null }
+/** One that stands still (`useStops`). `cause`: what stopped it, in a few words. `taskId` null: it was at none; undefined: not read. `reading`: what is known of it is still on its way. */
+export interface Stopped { id: string; memberId: string; since: string | null; cause?: string | null; taskId?: string | null; reading?: true }
+/** When it is looked at again, and who said so. */
+export interface Again { at: string; by: string }
 export interface Known {
   /** What the goal map says of each Task. */
   map: ReadonlyMap<string, GoalMapTask>;
@@ -157,6 +180,8 @@ export interface Known {
   made: ReadonlySet<string>;
   /** Whether that Session is known to rest, or to be at another Task. */
   away: (id: string) => boolean;
+  /** What was written of that Task since then: when it is looked at again. Absent: nobody asks for it yet. */
+  again?: (taskId: string, since: string | null) => Again | "reading" | null;
   today: string;
   dayOf: (at: string) => string;
 }
@@ -177,20 +202,22 @@ export interface Item extends Omit<StandsAt, "step" | "waits"> {
   /** What it waits for will never come by itself. */
   over: boolean;
   stop?: Stopped;
+  /** It would wait too long, and is to be looked at again at a time that has not come. */
+  again?: Again;
 }
 export interface StepCount {
   name: (typeof stopsAt)[number];
   count: number;
   /** Since when the one longest there is there. Without those nobody was asked for. */
   since: string | null;
-  /** Of `count`: not begun, and nobody was asked. */
+  /** Of `count`: still to be given to somebody, begun or not. */
   unasked: number;
   /** The longest of what waits too long is here. */
   worst: boolean;
 }
 export interface Flow {
   steps: StepCount[]; long: Item[]; fine: Item[];
-  /** Handed on to nobody yet, or to be used on a day that has not come: only counted, and listed where its step is asked for. */
+  /** To be used on a day that has not come: only counted, and listed where its step is asked for. */
   rest: Item[];
   /** Sent back by who tried it. */ back: number;
   /** Handed over, and not used for real yet. */ toUse: number;
@@ -202,13 +229,18 @@ const takenUp: ReadonlySet<Item["waits"]> = new Set(["assign", "take", "hand", "
 /** The half hour counts for it. */
 export const toTakeUp = (item: Item): boolean => !item.stop && !item.going && (item.yours || takenUp.has(item.waits));
 
+/** Begun by nobody and given to nobody: it is no handing on yet, and never waits too long. */
+export const unasked = (item: Item): boolean => item.waits === "assign" && item.step === "写清" && !item.begun && !item.yours && !item.going;
+/** How many Tasks these lines are of. Who stands still at none, or as the second one at the same, has a line of its own and is no Task more. */
+export const tasksIn = (items: readonly Item[]): number => items.filter(item => item.key === item.taskId).length;
+
 /** All open work, step by step, and what of it is handed on: what waited too long, then the rest, the longest first. */
 export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: StandsAt }>, stops: readonly Stopped[], known: Known, now: number): Flow {
   // The one longest at a stand is on the line of its Task; another at the same Task has a line of its own.
   const stopped = new Map<string, Stopped>(), besides: Stopped[] = [];
   for (const stop of [...stops].sort(byAge)) if (!stop.taskId || stopped.has(stop.taskId)) besides.push(stop); else stopped.set(stop.taskId, stop);
   const items = tasks.map(({ id, title, at: row }): Item => {
-    const place = known.map.get(id), stop = stopped.get(id), at = row;
+    const place = known.map.get(id), stop = stopped.get(id), at = { ...row, step: stepOf(row, !!stop || place?.working === true) };
     // `working` is of who makes it, and was read when the Task last changed: a Turn begins and ends without that. Whether somebody is bringing it out
     // or closing it is told by nothing. The map has a Run whose end is not known down as at work, too.
     const made = at.step === "写清" || at.step === "做", told = at.waits === "work" || made && place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by));
@@ -232,19 +264,30 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     return { key: stop.id, taskId: stop.taskId ?? null, title: same?.title ?? null, step: same?.step ?? null, waits: "held", since: stop.since, by: null, from: null, back: false, yours: false, going: false, over: false, stop };
   });
   const past = (item: Item): boolean => !!item.since && now - Date.parse(item.since) > longWait;
-  const late = (item: Item): boolean => !!item.stop || item.over || (item.waits === "use" && !item.yours ? !!item.since && known.dayOf(item.since) < known.today : past(item) && toTakeUp(item) && !unasked(item));
-  const unasked = (item: Item): boolean => item.waits === "assign" && item.step === "写清" && !item.yours && !item.going;
+  const overdue = (item: Item): boolean => item.stop ? !item.stop.reading && (!item.since || now - Date.parse(item.since) >= longStop)
+    : item.over || (item.waits === "use" && !item.yours ? !!item.since && known.dayOf(item.since) < known.today : past(item) && toTakeUp(item) && !unasked(item));
+  // Somebody sees to it, and said until when it is left alone. Before it is read what was written, it is not put where it may be taken away from again.
+  const late = new Set<Item>(), put = (item: Item): Item => {
+    if (!overdue(item)) return item;
+    const again = item.taskId && !item.yours ? known.again?.(item.taskId, item.since) : null;
+    if (again === "reading") return item;
+    if (again && Date.parse(again.at) > now) return { ...item, again };
+    late.add(item);
+    return item;
+  };
+  const lined = items.map(put), alone = elsewhere.map(put), isLate = (item: Item): boolean => late.has(item);
 
-  const long = [...items.filter(late), ...elsewhere.filter(item => item.step)].sort((a, b) => Number(!!b.over && !b.since) - Number(!!a.over && !a.since) || byAge(a, b));
+  const long = [...lined, ...alone.filter(item => item.step)].filter(isLate).sort((a, b) => Number(!!b.over && !b.since) - Number(!!a.over && !a.since) || byAge(a, b));
   const worst = long.find(item => !item.yours && item.since && item.step !== "真用过")?.step;
-  const others = items.filter(item => !late(item)).sort(byAge), listed = (item: Item): boolean => !unasked(item) && (item.waits !== "use" || item.yours);
+  const others = [...lined, ...alone.filter(item => item.step)].filter(item => !isLate(item)).sort((a, b) => Number(unasked(a)) - Number(unasked(b)) || byAge(a, b)), listed = (item: Item): boolean => item.waits !== "use" || item.yours;
+  const nowhere = alone.filter(item => !item.step).sort(byAge);
   return {
     steps: stopsAt.map(name => {
       const here = items.filter(item => item.step === name), asked = here.filter(item => !unasked(item));
-      return { name, count: here.length, since: asked.filter(item => item.since).sort(byAge)[0]?.since ?? null, unasked: here.length - asked.length, worst: name === worst };
+      return { name, count: here.length, since: asked.filter(item => item.since).sort(byAge)[0]?.since ?? null, unasked: name === "写清" ? here.filter(item => item.waits === "assign" && !item.yours && !item.going && !item.stop).length : 0, worst: name === worst };
     }),
-    long: [...elsewhere.filter(item => !item.step).sort(byAge), ...long],
-    fine: others.filter(listed), rest: others.filter(item => !listed(item)),
+    long: [...nowhere.filter(isLate), ...long],
+    fine: [...nowhere.filter(item => !isLate(item)), ...others.filter(listed)], rest: others.filter(item => !listed(item)),
     back: items.filter(item => item.back).length,
     toUse: items.filter(item => item.waits === "use").length,
   };

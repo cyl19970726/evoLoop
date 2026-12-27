@@ -64,9 +64,9 @@ const daysShown = 7, weekdays = [..."日一二三四五六"];
 const workOf = (map: Pick<GoalMap, "tasks" | "truncated">, sessions: ReadonlySet<string>): GoalMapTask[] | null =>
   !map.truncated && map.tasks.some(task => task.workSessionId !== undefined) ? map.tasks.filter(task => task.workSessionId && sessions.has(task.workSessionId)) : null;
 
-export interface Week { days: Array<{ day: string; name: string; used: number; handed: number }>; used: number; handed: number; /** Being redone now, since whenever. */ rework: number }
-/** What came of its Tasks in the last seven days, today the last. Handed over is not used: they are never added up in words. */
-export function weekOf(map: Pick<GoalMap, "tasks" | "truncated">, sessions: ReadonlySet<string>, now: number, zone: string): Week | null {
+export interface Week { days: Array<{ day: string; name: string; used: number; handed: number }>; used: number; handed: number; /** Sent back by somebody and being redone now, since whenever. Null: not read which of them were. */ rework: number | null }
+/** What came of its Tasks in the last seven days, today the last. Handed over is not used: they are never added up in words. `back`: the open Tasks somebody sent back; the map's rework is wider, taking in a Run that broke off and a check that failed. */
+export function weekOf(map: Pick<GoalMap, "tasks" | "truncated">, sessions: ReadonlySet<string>, now: number, zone: string, back: ReadonlySet<string> | null): Week | null {
   const tasks = workOf(map, sessions);
   if (!tasks) return null;
   const today = Date.parse(`${dayOf(now, zone)}T00:00:00Z`);
@@ -77,7 +77,7 @@ export function weekOf(map: Pick<GoalMap, "tasks" | "truncated">, sessions: Read
     if (day) day[place === "used" ? "used" : "handed"] += 1;
   }
   const sum = (what: "used" | "handed") => days.reduce((all, day) => all + day[what], 0);
-  return { days, used: sum("used"), handed: sum("handed"), rework: tasks.filter(task => task.place === "rework").length };
+  return { days, used: sum("used"), handed: sum("handed"), rework: back && tasks.filter(task => task.place === "rework" && back.has(task.id)).length };
 }
 /** Who looked at a delivery of its Tasks last, whatever they said of it. */
 export function checkedLast(map: Pick<GoalMap, "tasks" | "truncated">, sessions: ReadonlySet<string>): NonNullable<GoalMapTask["checkedBy"]> | null {

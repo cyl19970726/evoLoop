@@ -1,8 +1,9 @@
 /** The Task's page says where a Task stands as 目标与任务 does: the service's place decides. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { phaseOf, standingOf, stepsOf, type Facts } from "../src/renderer/pages/task/model";
+import { phaseOf, reworkWords, standingOf, stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import type { GoalMap, TaskPlace } from "../src/shared/goal-map";
+import type { OfRow } from "../src/shared/steps";
 import { goalMap } from "./fixture/goal-map";
 
 const at = (minute: number) => `2026-10-01T08:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -24,9 +25,18 @@ const seen = (facts: Facts, list: GoalMap | null) => {
   return [phaseOf(facts, "我", standing), ...stepsOf(facts, "我", id => id, null, standing, null, "Asia/Shanghai").map(step => `${step.name}:${step.state}${step.note ? `:${step.note}` : ""}`)];
 };
 
+test("the map has as rework also what nobody sent back: a Run that broke off, a check that failed, one who stands still in it. That is not called 返工", () => {
+  const failed = { ...detail(), deliveries: [{ ...detail().deliveries![0]!, technicalResult: "failed" }] } as unknown as Facts, sent = { ...detail(), observations: [{ id: "o1", deliveryId: "d1", observer: "我", result: "notUsed", createdAt: at(1) }] } as unknown as Facts;
+  const says = (facts: Facts, row: OfRow | null = null) => [stepsOf(facts, "我", id => id, null, standingOf(map("rework"), facts), null, "Asia/Shanghai", row).find(step => step.state === "now")!.note, reworkWords(facts, row)];
+  assert.deepEqual(says(detail()), ["没做成，等重做", "没做成，等重做"]);
+  assert.deepEqual(says(failed), ["检查没过，等重交", "检查没过，等重交"]);
+  assert.deepEqual(says(failed, { unasked: false, undone: "停住了：连不上模型" }), ["停住了：连不上模型", "停住了：连不上模型"]);
+  assert.deepEqual(says(sent, { unasked: false, undone: "停住了：连不上模型" }), ["开发甲返工", "返工"], "somebody did send it back");
+});
+
 test("the service's place decides which time it is, and what the step it stands at says", () => {
   assert.deepEqual(seen(detail(), map("waiting_you")), ["review", "写清:done", "做:done", "试:now:等你看", "真用过:ahead:我"].slice(0, 4));
-  assert.deepEqual(seen(detail(), map("rework")), ["doing", "写清:done", "做:now:开发甲返工", "试:ahead:我"]);
+  assert.deepEqual(seen({ ...detail(), observations: [{ id: "o1", deliveryId: "d1", observer: "我", result: "failed", createdAt: at(1) }] } as unknown as Facts, map("rework")), ["doing", "写清:done", "做:now:开发甲返工", "试:ahead:我"]);
   assert.deepEqual(seen(detail(), map("waiting_other", "开发乙")), ["doing", "写清:done", "做:done", "试:now:等开发乙"]);
   // Waiting for what has to happen before it can be tried: the page still says what that is.
   assert.equal(phaseOf(detail({ precondition: "published" }), "我", standingOf(map("waiting_other", "开发乙"), detail())), "review");

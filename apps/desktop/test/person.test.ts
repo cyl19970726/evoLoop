@@ -69,20 +69,23 @@ test("the last seven days: what was really used and what was handed over, each o
   const week = weekOf(mapOf([task("1", "used", "2026-01-07T03:00:00.000Z"), task("2", "used", "2026-01-05T16:00:00.000Z"), task("3", "used", "2026-01-05T15:59:00.000Z", { workSessionId: "before" }),
     task("4", "handed_over", "2026-01-05T17:00:00.000Z"), task("5", "used", "2025-12-31T16:00:00.000Z"), task("6", "used", "2025-12-31T15:59:00.000Z"), task("7", "handed_over", null),
     task("8", "rework", "2025-11-01T00:00:00.000Z"), task("9", "used", "2026-01-07T03:00:00.000Z", { workSessionId: "somebody" }), task("10", "used", "2026-01-07T03:00:00.000Z", { workSessionId: null }),
-    task("11", "doing", "2026-01-07T03:00:00.000Z")]), mine, now, zone)!;
+    task("11", "doing", "2026-01-07T03:00:00.000Z")]), mine, now, zone, new Set(["8", "11"]))!;
   assert.deepEqual(week.days, [["2026-01-01", "四", 1, 0], ["2026-01-02", "五", 0, 0], ["2026-01-03", "六", 0, 0], ["2026-01-04", "日", 0, 0], ["2026-01-05", "一", 1, 0], ["2026-01-06", "二", 1, 1], ["2026-01-07", "三", 1, 0]]
     .map(([day, name, used, handed]) => ({ day, name, used, handed })));
   assert.deepEqual([week.used, week.handed, week.rework], [4, 1, 1]);
+  // One whose Run broke off is on the map as one that was sent back, which nobody did.
+  const redone = (back: ReadonlySet<string> | null) => weekOf(mapOf([task("1", "rework", null), task("2", "rework", null)]), mine, now, zone, back)!.rework;
+  assert.deepEqual([redone(new Set(["2"])), redone(new Set()), redone(null)], [1, 0, null], "not read which were sent back, there is no number");
 });
 
 test("a service that does not say whom a Task was given to: nothing is counted, and it is not said that nobody did anything or looked", () => {
   const old = mapOf([task("1", "used", "2026-01-07T03:00:00.000Z")].map(({ workSessionId: _, ...rest }) => rest as GoalMapTask)), now = Date.parse("2026-01-07T04:00:00.000Z");
-  assert.equal(weekOf(old, new Set(["a"]), now, "UTC"), null); assert.equal(checkedLast(old, new Set(["a"])), null);
+  assert.equal(weekOf(old, new Set(["a"]), now, "UTC", new Set()), null); assert.equal(checkedLast(old, new Set(["a"])), null);
 });
 
 test("not all Tasks were read: neither a number nor who looked last, for the rest may say otherwise", () => {
   const cut = mapOf([task("1", "used", "2026-01-07T03:00:00.000Z", { checkedBy: { id: "p", name: "甲", at: "2026-01-02T00:00:00.000Z" } })], true), now = Date.parse("2026-01-07T04:00:00.000Z");
-  assert.equal(weekOf(cut, new Set(["a"]), now, "UTC"), null); assert.equal(checkedLast(cut, new Set(["a"])), null);
+  assert.equal(weekOf(cut, new Set(["a"]), now, "UTC", new Set()), null); assert.equal(checkedLast(cut, new Set(["a"])), null);
 });
 
 test("who looked at its work last, over all its Tasks, whatever became of them", () => {

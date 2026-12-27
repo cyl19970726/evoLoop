@@ -102,7 +102,8 @@ export function useSceneRead<N extends keyof SceneReads>(sessionId: string, read
 }
 
 /**
- * One kind of object for several ids: what was last read of each, by id, those never read left out; one no longer asked for stays.
+ * One kind of object for several ids: what was last read of each, by id; one no longer asked for stays. Those still on their way for the first time are
+ * left out, and one that could not be read, or not without a connection, is there without `data`.
  * All are one store. A component for each, handing what it read up from an effect, makes every message an update inside an update to React,
  * which gives up past 50 in a row: as many as arrive at once when the client is opened after the service went on.
  */
@@ -117,7 +118,7 @@ export function useResources<N extends ObjectName>(name: N, ids: readonly string
   return useSyncExternalStore(subscribe, () => {
     for (const { id, topic } of topics) {
       const read = topicValue(topic) as Snapshot<ResourceTypes[N]> | undefined;
-      if (read?.data && held.reads.get(id) !== read) held.reads = new Map(held.reads).set(id, read);
+      if (read && (read.data || read.freshness !== "checking") && held.reads.get(id) !== read) held.reads = new Map(held.reads).set(id, read);
     }
     return held.reads;
   });

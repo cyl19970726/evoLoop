@@ -7,12 +7,13 @@ import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ChevronRight, FileText, GitBranch, History } from "lucide-react";
 import type { GoalMapTask } from "../../../shared/goal-map";
+import type { OfRow } from "../../../shared/steps";
 import { ask, useResource, useSpace } from "../../data/hooks";
 import { ink, mark, placeOf } from "../goals/look";
 import { repository, type Neighbours, type Turn } from "./side";
 import { referenceOf, type Piece } from "./pieces";
 import { PieceList, states } from "./PieceList";
-import type { Step } from "./model";
+import { reworkWords, type Step } from "./model";
 import { OtherPictures } from "./Pictures";
 import { Acceptance, Story } from "./Spec";
 import { Track } from "./Track";
@@ -52,8 +53,8 @@ function useKeptScroll(key: string) {
   };
 }
 
-export function Full({ detail, standing, steps, now, day, name, turn, people, handed, pull, pieces, linked, pulls, complaint, around, mapAge, onTwo, onOpenTask }: {
-  detail: TaskDetail; standing: GoalMapTask | null; steps: Step[]; now: number; day: (at: string) => string; name: (id: string) => string;
+export function Full({ detail, standing, listed, steps, now, day, name, turn, people, handed, pull, pieces, linked, pulls, complaint, around, mapAge, onTwo, onOpenTask }: {
+  detail: TaskDetail; standing: GoalMapTask | null; /** What its row in the list says. */ listed: OfRow | null; steps: Step[]; now: number; day: (at: string) => string; name: (id: string) => string;
   turn: Turn | null; people: ReadonlyArray<readonly [string, string]>; handed: Delivery | null;
   /** The pull request the hand-in names, the Task's linked ones where it names none, and how each stands where that was read. */
   pull: Pull | null; linked: readonly Pull[]; pulls: PullRequestsView | null | undefined;
@@ -73,7 +74,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="select-text text-[22px] font-semibold [overflow-wrap:anywhere]">{detail.task.title}</h2>
             {standing && <span className={`flex items-center gap-1.5 text-label ${ink[standing.place]}`}>
-              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[standing.place]}`} />{placeOf(standing)}</span>}
+              <span aria-hidden="true" className={`size-2 rounded-full border ${mark[standing.place]}`} />{standing.place === "rework" ? reworkWords(detail, listed) : placeOf(standing)}</span>}
           </div>
           {complaint}
           <Story detail={detail} big />
