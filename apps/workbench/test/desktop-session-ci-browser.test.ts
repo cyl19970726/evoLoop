@@ -225,6 +225,64 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByText("搜索框放哪里").first().waitFor({ timeout: 5_000 });
   });
 
+  // What is read on the right has to be inside the window, however narrow that is.
+  const notes = "docs/notes.md", step = "第一步：先停掉定时任务，再换版本。";
+  const noted = { changes: { range: "uncommitted", base: "main", branch: "fix/x", files: [{ path: notes, change: "update", added: 1, removed: 0, patch: "@@ -0,0 +1,1 @@\n+x\n", patchTruncated: false }],
+    truncated: false, asOf: at(2), tree: "t", unavailable: null, undo: { available: false, reason: "" } },
+    tree: { items: [{ name: "docs", kind: "directory", change: null }], truncated: false }, file: { kind: "text", path: notes, byteSize: 90, text: `# 装法说明\n\n${step}\n`, truncated: false } };
+  const reading = async (t: any, width: number) => {
+    const { page } = await open(t, dist, { chat: chat(), resources: own, sceneReads: noted });
+    await enter(page, "核对口径");
+    await page.setViewportSize({ width, height: 700 });
+    const side = page.getByRole("region", { name: "现场" });
+    await side.getByRole("tab", { name: "文件" }).click();
+    const body = side.getByRole("region", { name: notes });
+    await body.getByText(step).waitFor({ timeout: 5_000 });
+    await stood(page);
+    return { page, side, body, list: side.getByRole("navigation", { name: "文件" }), back: side.getByRole("button", { name: "目录" }) };
+  };
+  const inside = async (what: any, width: number, said: string) => {
+    const box = (await what.boundingBox())!;
+    assert.ok(box.x >= 0 && box.x + box.width <= width, `${said}: from ${box.x} to ${box.x + box.width} in a window ${width} wide`);
+  };
+
+  await t.test("a narrow window shows the list of files or the file, and the file is inside the window", async t => {
+    // The right side has less than the list and 360 for the file at 760, 900 and 1000, and both at 1440.
+    for (const [width, narrow] of [[760, true], [900, true], [1000, true], [1440, false]] as const) {
+      const { page, body, list, back } = await reading(t, width);
+      await inside(body.getByText(step), width, `at ${width} the words`);
+      assert.ok((await body.boundingBox())!.width >= 150, `at ${width} the file has no room`);
+      for (const button of await body.getByRole("button").all()) await inside(button, width, `at ${width} a button of the file`);
+      assert.equal(await list.isVisible(), !narrow, `at ${width} the list`);
+      assert.equal(await back.isVisible(), narrow, `at ${width} the way back to the list`);
+      if (!narrow) continue;
+      await back.click();
+      await list.waitFor({ timeout: 5_000 });
+      await inside(list, width, `at ${width} the list`);
+      assert.equal(await body.isVisible(), false, `at ${width} both at once`);
+      await list.getByRole("button", { name: /notes\.md/ }).click();
+      await body.getByText(step).waitFor({ timeout: 5_000 });
+      assert.equal(await list.isVisible(), false);
+    }
+  });
+
+  await t.test("放大 widens the right side in a narrow window too: the conversation makes way for it", async t => {
+    const { page, side, body, list, back } = await reading(t, 760);
+    const box = page.getByRole("textbox", { name: "给它发消息" }), before = (await side.boundingBox())!.width;
+    await side.getByRole("button", { name: "放大右半边" }).click();
+    await box.waitFor({ state: "hidden", timeout: 5_000 });
+    assert.ok((await side.boundingBox())!.width >= before + 300, "no wider than it was");
+    await inside(side, 760, "the right side");
+    await inside(body.getByText(step), 760, "the words");
+    // Wider still, there is room for both beside each other.
+    await page.setViewportSize({ width: 900, height: 700 });
+    await list.waitFor({ timeout: 5_000 });
+    assert.equal(await body.isVisible(), true);
+    assert.equal(await back.isVisible(), false);
+    await side.getByRole("button", { name: "缩回右半边" }).click();
+    await box.waitFor({ timeout: 5_000 });
+  });
+
   // The box of a session of one's own while it works: 核对口径 is run by Claude Code, whose model the recovery reading gives. The readings are of
   // the Session the conversation reaches.
   const working = chatOf([words("q", "看一下")], [turn()], { session: "working" });
