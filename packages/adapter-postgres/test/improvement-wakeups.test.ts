@@ -390,10 +390,48 @@ test("said to be in place and put back, and given to nobody since: it may stand 
   await cancel(taskId); await round();
 });
 
-test("the text is changed after it was said to be in place: nobody put it back, and that is not said", async () => {
-  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await update(taskId, text({ change: "交接先写已经问过什么，一行一件。" })); await round();
-  toMorning(2); await told(); pass(DAY); await told(); pass(DAY); const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.match(asked!.text, /说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
+/** All three steps, and what the user is shown at the end. */
+const toUser = async () => { toMorning(2); await told(); pass(DAY); await told(); pass(DAY); const [asked] = await told(); assert.equal(asked!.to, "user"); return asked!; };
+
+test("the title is changed after it was said to be in place: that counts no more, nobody put it back, and that is not said", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); const it = await task(taskId);
+  await apply({ type: "task.update", taskId, expectedVersion: it.version, title: `${it.title}，一行一件`, content: it.content, owner: it.owner, reason: "标题说清楚" }); await round();
+  const asked = await toUser();
+  assert.match(asked.text, /说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("said to be in place, and then handed in as not done: it may stand there all the same", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); pass(MINUTE); await handIn(taskId, "failed"); await round();
+  const asked = await toUser();
+  assert.match(asked.text, /说装上过，后来又说没装成，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("said to be in place, put back, and then handed in as not done: the first is not forgotten, given out or not", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await reopen(taskId, "换个人装"); await apply(await start(taskId)); await handIn(taskId, "failed"); await round();
+  const asked = await toUser();
+  assert.match(asked.text, /说装上过，后来又说没装成/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await reopen(taskId, "先放回来"); await round(); pass(DAY); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [loose] = await told();
+  assert.match(loose!.text, /说装上过，后来又说没装成/); assert.doesNotMatch(loose!.text, /还没装/); assert.deepEqual(loose!.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("found not to be right, put back, and then handed in as not done: what was found stays", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId);
+  await apply({ type: "observation.record", taskId, deliveryId: await deliveryOf(taskId), observer: "retro-actor", observerKind: "agent", result: "failed", evidence: "去交接页看过", reason: "还是旧写法",
+    conditionResults: [{ number: 1, result: "failed", seen: "第一行还是做到哪", reason: "还是旧写法" }] }, retro);
+  await reopen(taskId, "换个人装"); await apply(await start(taskId)); await handIn(taskId, "failed"); await round();
+  const asked = await toUser(); assert.match(asked.text, /核过说没装对，到现在还没人说改好了。/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("found bad, and then handed in as not done: it still has to be taken out, and nobody is told that a second time", async () => {
+  const taskId = await create(); await triedAndBad(taskId);
+  pass(DAY); const [undo] = await told(); assert.match(undo!.text, /换回原样/);
+  await handIn(taskId, "failed"); assert.deepEqual(await told(), []);
+  pass(DAY); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [asked] = await told();
+  assert.match(asked!.text, /^没撤掉：/); assert.deepEqual(asked!.options, ["换个人撤", "再等几天"]);
   await cancel(taskId); await round();
 });
 

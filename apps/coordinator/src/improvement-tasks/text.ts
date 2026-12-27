@@ -61,7 +61,7 @@ const late = (chase: ImprovementChase) => chase.stage !== "install" ? chase.stag
 /** What was given to nobody, or not begun: it holds no place, and unless it was in place before it is certainly not now. Anything else may be done and only not said. */
 const notBegun = (chase: ImprovementChase): boolean => chase.nobody === "not_given_out" || chase.nobody === "not_started";
 const happened = (chase: ImprovementChase, now: string): string => ({ install: () => `说好 ${dayOf(chase.installBy!, now)} 装上，`, again: () => `说好 ${dayOf(chase.installBy!, now)} 装上，核过说没装对，`,
-  once: () => `${dayOf(chase.installedOnce!.at, now)} 说装上过，后来${!chase.installedOnce!.putBack ? "又改动过" : chase.nobody === "not_given_out" ? "退回了" : "退回重做"}，`, check: () => `${dayOf(chase.handedInAt!, now)} 说装上了，`,
+  once: () => `${dayOf(chase.installedOnce!.at, now)} 说装上过，后来${{ changed: "又改动过", not_done: "又说没装成", put_back: chase.nobody === "not_given_out" ? "退回了" : "退回重做" }[chase.installedOnce!.since]}，`, check: () => `${dayOf(chase.handedInAt!, now)} 说装上了，`,
   look: () => `约好 ${dayOf(chase.look!.plan.dueAt, now)} 看有没有变好，`, undo: () => "试下来不好，说了要撤，到现在还没办完" })[late(chase)]();
 /** Whether the Leader hears the answer now. */
 const heard = (leader: Leader, you = ""): string => leader?.ready ? "统筹去办。" : leader ? `统筹现在没开，${you}等它开了再告诉它。` : `系统叫不到统筹，${you}要自己去告诉它。`;

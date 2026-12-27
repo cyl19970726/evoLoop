@@ -27,13 +27,14 @@ test("checked and found not to be right: somebody did say that it was in place, 
 });
 
 test("said to be in place before, and not handed in again since: it may stand there, so it is neither said to be missing nor just dropped", () => {
-  const once = (putBack: boolean) => ({ installedOnce: { at: "2026-11-01T23:30:00.000Z", putBack } }), stuck = ["换个人装", "先撤掉", "再等几天"];
-  assert.deepEqual(card(userQuestion(chase(once(true)), told, ready, now)), [`没装好：${title}`, "11月2日 说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。", "叫过夜班，也告诉过统筹，都没动。", stays, stuck]);
-  const loose = userQuestion(chase({ ...once(true), first: null, nobody: "not_given_out" }), told, ready, now);
+  const once = (since: "put_back" | "changed" | "not_done") => ({ installedOnce: { at: "2026-11-01T23:30:00.000Z", since } }), stuck = ["换个人装", "先撤掉", "再等几天"];
+  assert.deepEqual(card(userQuestion(chase(once("put_back")), told, ready, now)), [`没装好：${title}`, "11月2日 说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。", "叫过夜班，也告诉过统筹，都没动。", stays, stuck]);
+  const loose = userQuestion(chase({ ...once("put_back"), first: null, nobody: "not_given_out" }), told, ready, now);
   assert.equal(loose.readerBrief.facts[0], "11月2日 说装上过，后来退回了，到现在没人说装好了没有。东西可能还装在那里。"); assert.equal(loose.readerBrief.facts[1], "还没有交给谁去做。告诉过统筹，没动。"); assert.deepEqual(loose.options, stuck);
-  assert.equal(userQuestion(chase({ ...once(true), first: null, nobody: "not_started" }), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。");
-  assert.equal(userQuestion(chase(once(false)), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。");
-  assert.equal(userFirst(chase(once(true)), ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重做，还等着你说装好了没有。东西可能还装在那里。");
+  assert.equal(userQuestion(chase({ ...once("put_back"), first: null, nobody: "not_started" }), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。");
+  assert.equal(userQuestion(chase(once("not_done")), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又说没装成，到现在没人说装好了没有。东西可能还装在那里。");
+  assert.equal(userQuestion(chase(once("changed")), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。");
+  assert.equal(userFirst(chase(once("put_back")), ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重做，还等着你说装好了没有。东西可能还装在那里。");
 });
 
 test("who could not be reached is not said to have been told", () => {
