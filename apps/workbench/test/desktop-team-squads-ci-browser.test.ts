@@ -16,8 +16,9 @@ const toSquads = async (page: any) => {
 const mates = (page: any, name: string) => squad(page, name).getByRole("button").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("aria-label")));
 /** Laid out anew after the window changed, which takes a frame or more: nothing runs over once that holds for ten in a row. */
 const runsOver = (page: any): Promise<boolean> => page.evaluate(async () => {
-  const over = () => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll("section")].some(one => one.scrollWidth > one.clientWidth + 1);
-  for (let calm = 0, until = performance.now() + 3_000; performance.now() < until;) { await new Promise(requestAnimationFrame); calm = over() ? 0 : calm + 1; if (calm === 10) return false; }
+  for (let calm = 0, until = performance.now() + 3_000; performance.now() < until;) {
+    await new Promise(requestAnimationFrame); if (document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll("section")].some(one => one.scrollWidth > one.clientWidth + 1)) calm = 0; else if (++calm === 10) return false;
+  }
   return true;
 });
 const failed = { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
