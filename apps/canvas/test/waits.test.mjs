@@ -43,12 +43,21 @@ test("a board taken away goes, but not when somebody has written on it since", a
   { const { opens, at } = await shut(t, takes, false), page = await opens(); assert.equal(page.S.files.has(A), false); assert.equal(await page.flush(), true); await assert.rejects(rm(at(A)), /ENOENT/); }
   const { opens, at, text, index } = await shut(t, takes, false); await writeFile(at(A), its); const page = await opens(); assert.equal(page.S.files.get(A)?.text, its); assert.equal(await page.flush(), true); assert.equal(await text(A), its); assert.ok((await index()).boards[A]);
 });
+test("a note taken away goes, but not when its words are others by now", async t => {
+  for (const [then, stands] of [["先问仓库", undefined], ["先问仓库，周日不开", "先问仓库，周日不开"]]) {
+    const note = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: "先问仓库" }, { opens, index, at } = await shut(t, async page => { page.commit("写一张", { index: draft => { draft.notes.n1 = note; } }); assert.equal(await page.flush(), true); gone(page); page.commit("拿掉", { index: draft => { delete draft.notes.n1; } }); }, false);
+    await writeFile(at(LIST), JSON.stringify({ ...await index(), notes: { n1: { ...note, text: then } } })); const page = await opens(); await page.flush(); assert.equal((await index()).notes.n1?.text, stands); assert.equal(page.S.index.notes.n1?.text, stands);
+  }
+});
 test("a page that is still open keeps its own: another one neither takes it nor clears it away; and two that were closed are both taken up", async t => {
   const { opens, index, mends } = await shut(t, async () => undefined), writes = (page, id) => page.commit("写一张", { index: draft => { draft.notes[id] = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: `我是 ${id}` }; } });
   const first = await opens(); writes(first, "n1"); await pause(300); assert.equal(kept.size, 1); const second = await opens(); assert.equal(second.S.index.notes.n1, undefined); writes(second, "n2"); await pause(300); assert.equal(kept.size, 2);
   await opens(); await pause(300); assert.equal(kept.size, 2); first.close(); second.close(); await mends(); const page = await opens(); await till(() => !page.S.saving, "saved"); const { notes } = await index(); assert.deepEqual([notes.n1?.text, notes.n2?.text], ["我是 n1", "我是 n2"]); await pause(300); assert.equal(kept.size, 0);
 });
 test("where the browser keeps nothing, or has no room, the page saves as ever; and what cannot be read is let be", async t => {
-  const { opens, text } = await shut(t, async () => undefined, false), page = await opens(); page.full = true; page.commit("改字", { files: { [A]: hers } }); assert.equal(await page.flush(), true); assert.equal(await text(A), hers);
+  const { opens, text } = await shut(t, async () => undefined, false), page = await opens();
+  // Not an older state of it either: what was taken back since would come again.
+  page.sending = () => { throw new Error("gone"); }; page.commit("改字", { files: { [A]: its } }); await pause(400); assert.equal(kept.size, 1); page.full = true; page.commit("改字", { files: { [A]: put } }); page.commit("改字", { files: { [A]: hers } }); await pause(400); assert.equal(kept.size, 0); page.sending = null;
+  page.commit("改字", { files: { [A]: hers } }); assert.equal(await page.flush(), true); assert.equal(await text(A), hers);
   page.close(); kept.set(`canvas-waits:${page.S.root}:x`, "{ 写了一半"); const next = await opens(); assert.equal(next.S.files.get(A).text, hers); assert.equal(next.S.saving, false); assert.equal(kept.size, 0);
 });
