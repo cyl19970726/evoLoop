@@ -74,6 +74,8 @@ test("the outlet never throws, never copies the address or the answer into its r
 test("a pause told as a spent quota that turns out to need a login says what to do now, with the provider's words redacted and never as a new pause", () => {
   const said = (more: object) => buildAlert({ projectId: "p", key: "hold:1:login", kind: "provider_hold", event: "opened", openedAt: "2026-12-01T00:00:00.000Z", resolvedAt: null,
     details: { provider: "codex", category: "authentication_failed", reason: "401 Unauthorized", heldAt: "2026-12-01T00:00:00.000Z", sessions: [], pending: { ready: 1, queued: 0, awaitingAcceptance: 0 }, ...more } }).text;
-  assert.match(said({ loginFoundLate: true }), /Codex 提供方还停着：先前说的是额度用完，后来试出登录也失效了，要先重新登录/); assert.doesNotMatch(said({ loginFoundLate: true }), /已暂停/);
+  assert.match(said({ loginFoundLate: true }), /Codex 提供方还停着：打开时是额度用完，后来试出登录也失效了，要先重新登录/);
+  assert.doesNotMatch(said({ loginFoundLate: true }), /已暂停|先前说|恢复消息/, "the message before it may never have got through, and then none says when it is over");
+  assert.doesNotMatch(said({ loginFoundLate: true, reason: "401 Bearer abcdef0123456789abcdef" }), /abcdef0123456789/);
   assert.match(said({}), /Codex 提供方已暂停（认证失败）/);
 });

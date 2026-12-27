@@ -155,7 +155,7 @@ const postedSql = (h: string, id: string) => `EXISTS(SELECT 1 FROM session_messa
 const holdNotice = (row: Record<string, any>): HoldNotice =>
   ({ holdId: row.hold_id, provider: row.provider, messageId: row.notice_message_id, operationId: row.notice_operation_id });
 
-/** What every notice to the Leader says where the login has ended: that is how it is known whether it was told. */
+/** What the notice of a long stop says where the login has ended: that is how it is known whether it was told. */
 export const LOGIN_ENDED = "登录失效了";
 
 /** The pauses open for an hour that the Leader was not told of, whoever has the alert: that it got through is not yet somebody who looked at it. */

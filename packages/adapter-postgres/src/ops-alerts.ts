@@ -24,10 +24,20 @@ export async function openProviderHoldAlert(db: Queryable, value: { projectId: s
     [value.projectId, value.alertKey, value.provider, value.openedAt, JSON.stringify(value.details)]);
 }
 
-/** What the alerts of these pauses said they are for, by key; one that has none is not in it. */
-export async function providerHoldAlertsSaid(db: Queryable, projectId: string, keys: string[]): Promise<Map<string, string | null>> {
-  const rows = (await db.query("SELECT alert_key,details->>'category' AS category FROM ops_alert WHERE project_id=$1 AND alert_key=ANY($2)", [projectId, keys])).rows;
-  return new Map(rows.map(row => [row.alert_key, row.category]));
+/** What the alerts of these pauses say they are for, by key, and whether their opening message got through or, after `tries`, was given up on; one that has none is not in it. */
+export async function providerHoldAlertsSaid(db: Queryable, projectId: string, keys: string[], tries: number): Promise<Map<string, { category: string | null; settled: boolean }>> {
+  const rows = (await db.query(`SELECT alert_key,details->>'category' AS category,open_delivered_at IS NOT NULL OR open_attempts>=$3 AS settled
+    FROM ops_alert WHERE project_id=$1 AND alert_key=ANY($2)`, [projectId, keys, tries])).rows;
+  return new Map(rows.map(row => [row.alert_key, { category: row.category, settled: row.settled }]));
+}
+
+/**
+ * Takes back the messages of `recordProviderHoldLogin` that did not get through and are no longer so: the pause is over, or a later try found the login in
+ * order. Sent late, such a message would tell somebody to log in for nothing. It is removed, not marked: it was never told, and may have to be again.
+ */
+export async function dropProviderHoldLogins(db: Queryable, projectId: string): Promise<void> {
+  await db.query(`DELETE FROM ops_alert a WHERE a.project_id=$1 AND a.kind='provider_hold' AND a.alert_key LIKE 'hold:%:login' AND a.open_delivered_at IS NULL
+    AND NOT EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=a.project_id AND a.alert_key='hold:'||h.hold_id||':login' AND h.state='held' AND h.category='authentication_failed')`, [projectId]);
 }
 
 /**
