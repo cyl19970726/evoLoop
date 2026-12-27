@@ -371,6 +371,17 @@ test("not what was agreed, says the one who checks: whoever has it has it again,
   await cancel(taskId); await round();
 });
 
+test("not checked yet is not found wrong: put back and begun again, nobody says that it was", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId);
+  await apply({ type: "observation.record", taskId, deliveryId: await deliveryOf(taskId), observer: "retro-actor", observerKind: "agent", result: "notUsed", evidence: "还没去看", reason: "这两天没有夜班",
+    conditionResults: [{ number: 1, result: "notChecked", reason: "这两天没有夜班" }] }, retro);
+  await reopen(taskId, "换个人核"); await apply(await start(taskId)); await round();
+  toMorning(2); assert.deepEqual(names(await told()), ["night"]); pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
+  pass(DAY); const [asked] = await told();
+  assert.equal(asked!.to, "user"); assert.doesNotMatch(asked!.text, /没装对/); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
 test("the day to look: whoever agreed to is told on the Task itself, then the Leader, then the user; another day begins again", async () => {
   const taskId = await create();
   await apply(await start(taskId)); await handIn(taskId); await check(taskId);

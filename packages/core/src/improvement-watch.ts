@@ -7,7 +7,7 @@ import type { Reader } from "@evoloop/contracts/ports";
 import { chaseFrom, DAY_MS, type ChaseStage } from "./improvement-chase.js";
 import { asksInNameOf, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, userSaid } from "./improvement-gate.js";
 import { readImprovement, sameChange, whoAgrees } from "./improvement-tasks.js";
-import { liveUseStore } from "./live-use.js";
+import { judgingObservation, liveUseStore } from "./live-use.js";
 
 export interface ImprovementChase {
   taskId: string; title: string; stage: ChaseStage; from: string;
@@ -75,8 +75,8 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     // Put back after it was found bad, it is another try, and nobody has to take it out. Taking it out writes a version as well: only one that is todo says so.
     const { bad } = item.delivery ?? {}, over = !!bad && (await reader.listTaskRevisions(task.id)).some(version => version.state === "todo" && Date.parse(version.createdAt) >= Date.parse(bad.createdAt));
     const delivery = item.delivery && { ...item.delivery, bad: over ? null : item.delivery.bad };
-    // It stays so for whoever gets it next: nothing was handed in since.
-    const checked = delivery && (await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id).at(-1), turnedDown = !!checked && checked.result !== "used";
+    // It stays so for whoever gets it next: nothing was handed in since. That it was not looked at yet says nothing.
+    const checked = delivery && judgingObservation((await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id), (await reader.getTaskProposal(task.id))?.flowName), turnedDown = !!checked && checked.result !== "used";
     const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
         dueAt: plan?.dueAt ?? null, badAt: delivery?.bad?.createdAt ?? null }, everyMs);
