@@ -526,6 +526,10 @@ test("a day: what got done, what failed and how often, what was raised and why, 
   zone = null;
   try { assert.deepEqual([(await dayOf()).timeZone, (await dayOf()).squads[0]!.notices, (await dayOf("2026-11-30")).squads[0]!.notices.waiting], ["UTC", { kept: 1, coordinator: 2, waiting: 2 }, 1]); }
   finally { zone = "Asia/Shanghai"; }
+  await setTeam([{ ...squads[0], members: ["dev2"] }, { ...squads[1], members: ["writer", "dev"] }]);
+  assert.deepEqual((await dayOf()).squads.map(s => [s.name, only(s.done, used).length, s.raised.length, s.notices]),
+    [["dev", 0, 1, { kept: 1, coordinator: 1, waiting: 0 }], ["product", 1, 0, { kept: 1, coordinator: 1, waiting: 1 }]],
+    "whoever does it is in another squad now: what was sent or raised stays with the squad it came from, the rest goes with the Task");
   await setTeam([{ ...squads[0], name: "build" }]);
   assert.deepEqual((await dayOf()).squads.map(s => [s.name, s.raised.length, s.notices]), [["build", 1, { kept: 1, coordinator: 2, waiting: 1 }]], "a squad that is gone hands it to whoever has the Task now");
   await setTeam(null);
@@ -576,7 +580,7 @@ test("a day is the project's own: a night whose clock skips midnight, and a zone
 test("what stands still now: since the first notice nothing came of, with whom, and whether the coordinator knows; whatever came of it ends it", async () => {
   await setTeam(squads);
   const on = async () => { const taskId = await newTask("dev"); await assign(boss, taskId, "dev"); return { taskId, id: await notice("task_blocker", taskId) }; };
-  const plain = await on(), handled = await on(), passed = await on(), answered = await on(), delivered = await on(), again = await on(), ended = await on(), own = await newTask("arch"), idle = await newTask("mixed");
+  const plain = await on(), handled = await on(), passed = await on(), answered = await on(), delivered = await on(), again = await on(), ended = await on(), over = await newTask("dev"), own = await newTask("arch"), idle = await newTask("mixed");
   const second = await notice("task_question", plain.taskId), direct = await notice("task_blocker", own);
   await assign(boss, idle, "dev2"); const nobodys = await notice("task_question", idle); await release(boss, idle);
   await round();
@@ -586,8 +590,9 @@ test("what stands still now: since the first notice nothing came of, with whom, 
   await does(boss, "handle", "boss", (await raised(answered.id))[0].notice_id);
   await deliver(delivered.taskId, "dev");
   await release(boss, again.taskId); await assign(boss, again.taskId, "dev");
-  await apply(boss, { type: "task.cancel", taskId: ended.taskId, expectedVersion: (await task(ended.taskId)).version, reason: "不做了" });
-  const { squads: [dev] } = await dayOf(), all = [plain, handled, passed, answered, delivered, again, ended].map(x => x.taskId);
+  for (const taskId of [ended.taskId, over]) await apply(boss, { type: "task.cancel", taskId, expectedVersion: (await task(taskId)).version, reason: "不做了" });
+  await notice("task_blocker", over); // told of a Task that had ended by then
+  const { squads: [dev] } = await dayOf(), all = [...[plain, handled, passed, answered, delivered, again, ended].map(x => x.taskId), over];
   const rows = only(dev!.stuck, ...all, own, idle), of = (id: string) => rows.find(row => row.taskId === id);
   assert.deepEqual(rows.map(row => row.taskId).sort(), [plain.taskId, passed.taskId, own].sort());
   const first = (await pool.query("SELECT occurred_at FROM leader_result_notice WHERE notice_id=$1", [plain.id])).rows[0].occurred_at.toISOString();
