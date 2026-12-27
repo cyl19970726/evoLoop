@@ -22,6 +22,8 @@ export interface ImprovementChase {
   handedIn: string | null; handedInAt: string | null;
   /** Whoever checked it found that it is not right. It may stand there all the same. */
   turnedDown: boolean;
+  /** It was said to be in place, nobody found it wrong, and that counts no more: it stands there all the same. `putBack`: by being reopened. */
+  installedOnce: { at: string; putBack: boolean } | null;
   /** The Delivery to look at, and what was agreed about looking. */
   look: { deliveryId: string; plan: LiveUsePlan; planVersion: number } | null;
 }
@@ -73,17 +75,20 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     if (!task) continue;
     const change = readImprovement(task.content), plan = await liveUse.getLiveUsePlan(task.id), revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
     // Put back after it was found bad, it is another try, and nobody has to take it out. Taking it out writes a version as well: only one that is todo says so.
-    const { bad } = item.delivery ?? {}, over = !!bad && (await reader.listTaskRevisions(task.id)).some(version => version.state === "todo" && Date.parse(version.createdAt) >= Date.parse(bad.createdAt));
+    const { bad } = item.delivery ?? {}, putBackSince = async (at: string) => (await reader.listTaskRevisions(task.id)).some(version => version.state === "todo" && Date.parse(version.createdAt) >= Date.parse(at));
+    const over = !!bad && await putBackSince(bad.createdAt);
     const delivery = item.delivery && { ...item.delivery, bad: over ? null : item.delivery.bad };
     // It stays so for whoever gets it next: nothing was handed in since. That it was not looked at yet says nothing.
     const checked = delivery && judgingObservation((await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id), (await reader.getTaskProposal(task.id))?.flowName), turnedDown = !!checked && checked.result !== "used";
+    const before = delivery?.now === "none" && !bad && !turnedDown ? await reader.getDelivery(delivery.id) : null;
+    const installedOnce = before?.technicalResult === "passed" ? { at: before.createdAt, putBack: await putBackSince(before.createdAt) } : null;
     const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
         dueAt: plan?.dueAt ?? null, badAt: delivery?.bad?.createdAt ?? null }, everyMs);
       if (!from) return;
       const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-", ...since.map(value => value ?? "-")] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
         : [task.id, "install", task.currentRevisionId, delivery?.now ?? "-", delivery?.id ?? "-", first?.id ?? "-", ...since.map(value => value ?? "-")];
-      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null }, turnedDown,
+      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null }, turnedDown, installedOnce,
         look: from.stage === "look" ? { deliveryId: delivery!.id, plan: { by: plan!.by, dueAt: plan!.dueAt, where: plan!.where }, planVersion: plan!.version } : null });
     };
 

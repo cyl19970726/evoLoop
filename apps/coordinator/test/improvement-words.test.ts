@@ -7,7 +7,7 @@ import { agreeQuestion, STUCK_OPTIONS, userFirst, userQuestion, type Question } 
 
 const now = "2026-11-20T01:00:00.000Z", title = "交接先写已经问过什么", ready = { ready: true };
 const night = { id: "night-actor", name: "夜班" }, checker = { id: "check-actor", name: "质检" }, reader = { id: "read-actor", name: "看结果的" };
-const chase = (more: Partial<ImprovementChase>): ImprovementChase => ({ taskId: randomUUID(), title, stage: "install", from: now, key: [], first: night, nobody: null, installBy: "2026-11-02", handedIn: null, handedInAt: null, turnedDown: false, look: null, ...more });
+const chase = (more: Partial<ImprovementChase>): ImprovementChase => ({ taskId: randomUUID(), title, stage: "install", from: now, key: [], first: night, nobody: null, installBy: "2026-11-02", handedIn: null, handedInAt: null, turnedDown: false, installedOnce: null, look: null, ...more });
 const handedIn = { handedIn: randomUUID(), handedInAt: "2026-11-01T23:30:00.000Z", first: checker };
 const look = (where = "交接记录里，数一数重复问了几次") => ({ stage: "look" as const, first: reader, look: { deliveryId: randomUUID(), planVersion: 1, plan: { by: "read-actor", dueAt: "2026-11-09T02:00:00.000Z", where } } });
 const told = { first: true, leader: true, same: false }, away = { ...told, first: false };
@@ -24,6 +24,16 @@ test("what stands still says in its title what happened, then who was told, then
 test("checked and found not to be right: somebody did say that it was in place, and it may stand there, so it is not just dropped", () => {
   assert.deepEqual(card(userQuestion(chase({ turnedDown: true }), told, ready, now)), [`没装上：${title}`, "说好 11月2日 装上，核过说没装对，到现在还没人说改好了。", "叫过夜班，也告诉过统筹，都没动。", stays, ["换个人装", "先撤掉", "再等几天"]]);
   assert.equal(userFirst(chase({ turnedDown: true }), ready, now).readerBrief.facts[0], "说好 11月2日 装上，核过说没装对，还等着你说改好了。");
+});
+
+test("said to be in place before, and not handed in again since: it may stand there, so it is neither said to be missing nor just dropped", () => {
+  const once = (putBack: boolean) => ({ installedOnce: { at: "2026-11-01T23:30:00.000Z", putBack } }), stuck = ["换个人装", "先撤掉", "再等几天"];
+  assert.deepEqual(card(userQuestion(chase(once(true)), told, ready, now)), [`没装好：${title}`, "11月2日 说装上过，后来退回重派了，到现在还没重新交。", "叫过夜班，也告诉过统筹，都没动。", stays, stuck]);
+  const loose = userQuestion(chase({ ...once(true), first: null, nobody: "not_given_out" }), told, ready, now);
+  assert.equal(loose.readerBrief.facts[0], "11月2日 说装上过，后来退回了，到现在还没重新交。"); assert.equal(loose.readerBrief.facts[1], "还没有交给谁去做。告诉过统筹，没动。"); assert.deepEqual(loose.options, stuck);
+  assert.equal(userQuestion(chase({ ...once(true), first: null, nobody: "not_started" }), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重派了，到现在还没重新交。");
+  assert.equal(userQuestion(chase(once(false)), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又动过，到现在还没重新交。");
+  assert.equal(userFirst(chase(once(true)), ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重派了，还等着你说装好了。");
 });
 
 test("who could not be reached is not said to have been told", () => {
