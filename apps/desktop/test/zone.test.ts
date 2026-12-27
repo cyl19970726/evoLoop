@@ -11,7 +11,7 @@ type Zone = ResourceTypes["zone"];
 type Fake = Awaited<ReturnType<typeof service>>;
 /** What the service says is written for the project from now on. */
 const written = (from: Fake, timeZone: string | null) => { from.routes = (method, path) => method === "GET" && path === "" ? { status: 200, body: { id: projectId, title: from.title, createdAt: "2026-01-01T00:00:00Z", timeZone } } : null; };
-const tuned = (zoneMs: number) => ({ tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, zoneMs, link: { firstWaitMs: 20, silenceMs: 2000 } } });
+const tuned = (untoldMs: number) => ({ tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, untoldMs, link: { firstWaitMs: 20, silenceMs: 2000 } } });
 const asked = (from: Fake, zone: string) => from.requests.filter(path => path.includes("/goal-map?") && path.includes(`timeZone=${encodeURIComponent(zone)}`)).length;
 const until = async (fits: () => boolean, what: string, within = 4000) => { for (const limit = Date.now() + within; !fits();) { assert.ok(Date.now() < limit, what); await new Promise(done => setTimeout(done, 3)); } };
 

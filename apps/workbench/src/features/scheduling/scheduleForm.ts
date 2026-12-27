@@ -21,7 +21,7 @@ const grantOf = (key: string | undefined): { scopeId: string; roleId: string } |
   catch { return null; }
 };
 
-/** Role names the form speaks in. `roles` are the roles a task can be given to (in use or on trial), by title. */
+/** Role names the form speaks in. `roles` are the roles a task can be given to (see `takesWork`), by title. */
 export interface ScheduleRoleNames {
   roles: { id: string; title: string }[] | null;
   /** Why `roles` is null: still reading, or the read failed. */

@@ -2,13 +2,25 @@ import { hasDecisionAuthority, hasPermission, type Principal } from "@evoloop/co
 import { roleCommandSchema } from "@evoloop/contracts/roles";
 import { defaultRoleSkillSelection } from "@evoloop/contracts/role-skills";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
-import type { RoleCommand, RoleDecision, StoredRoleProposal, RoleHandoff, RoleHandoffEvent, RoleProposal, RoleRecord, RoleRevision, RoleSessionBinding, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
+import type { RoleCommand, RoleDecision, RoleReader, StoredRoleProposal, RoleHandoff, RoleHandoffEvent, RoleProposal, RoleRecord, RoleRevision, RoleSessionBinding, RoleTransaction, RoleTrialReview } from "@evoloop/contracts/roles";
 
 export class RoleRuleError extends Error {
   constructor(public readonly code: string, message: string, public readonly currentVersion?: number) { super(message); this.name = "RoleRuleError"; }
 }
 export interface RoleApplyContext { nowUtc: string; nextId(): string }
 export interface RoleApplied { entityId: string; version: number; revisionId: string }
+
+/**
+ * The state and text a Role stands by. A revision that is not accepted yet (candidate or deferred) changes nothing: it is what was
+ * accepted last. Null for a Role that was never accepted, is on its way out, or is closed. `standingRevisionSql` is the same in SQL.
+ */
+export async function standingOf<T extends Pick<RoleRecord, "id" | "state">>(role: T | null, reader: Pick<RoleReader, "getLastStandingRevision">): Promise<T | RoleRevision | null> {
+  if (role?.state === "candidate" || role?.state === "deferred") return reader.getLastStandingRevision(role.id);
+  return role?.state === "trial" || role?.state === "active" ? role : null;
+}
+/** Whether a Role may be given new work, and those named for it act for it: it stands. */
+export const takesNewWork = async (role: Pick<RoleRecord, "id" | "state"> | null, reader: Pick<RoleReader, "getLastStandingRevision">): Promise<boolean> =>
+  await standingOf(role, reader) !== null;
 const fail = (code: string, message: string, version?: number): never => { throw new RoleRuleError(code, message, version); };
 const date = (value: string) => Date.parse(value);
 

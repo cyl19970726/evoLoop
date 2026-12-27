@@ -25,7 +25,10 @@ export interface Handoff {
   deliveryId?: string;
 }
 export interface TeamReader {
+  /** The latest revision. Throws `TEAM_UNREADABLE` when a newer version wrote it in a way this one cannot read: never answered as a cleared team. */
   current(): Promise<TeamRevision | null>;
+  /** Only the latest revision's number, whether or not this version can read what it says. */
+  version(): Promise<number | null>;
   handoff(taskId: string): Promise<Handoff | null>;
   history(taskId: string, before: number | null, limit: number): Promise<Handoff[]>;
   inbox(actorId: string, after: string | null, limit: number): Promise<Array<Handoff & { title: string; stale: boolean }>>;
