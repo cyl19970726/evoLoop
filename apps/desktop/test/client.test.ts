@@ -73,6 +73,21 @@ test("opened again: signed in, the saved content is there before any answer, and
   assert.ok(!from.requests.some(path => path.includes("/roles")), "the team did not change and is not read again");
 });
 
+test("a team list saved by the rule before is read again, though the service told of nothing", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  const saw = see<TeamView>(first, spaceId, { name: "team" });
+  const { data } = await saw.until(item => item.freshness === "current");
+  await quiet(from);
+  first.opened(spaceId)!.store.putResource("team", "", { body: data, version: 2, stale: false });
+  first.stop();
+  const before = from.requests.length;
+
+  const again = client(t, dir), team = see<TeamView>(again, spaceId, { name: "team" });
+  await again.start();
+  await team.until(item => item.freshness === "current");
+  assert.ok(from.requests.slice(before).some(path => path.includes("/roles")), "read again");
+});
+
 test("opened without a network: the content is shown as saved, and catches up when the service is back", async t => {
   const dir = tempDir(t), from = await service(t), port = Number(new URL(from.origin).port);
   const first = client(t, dir), spaceId = await signedIn(first, from);

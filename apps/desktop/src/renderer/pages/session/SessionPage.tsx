@@ -113,7 +113,7 @@ function Open({ session, back, onOpenAgent, onNew }: Props & { session: OwnSessi
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", model: session.model.name, whenBusy: "queue", ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
+          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}

@@ -26,6 +26,11 @@ export class Session {
   notice(words: string): this { return this.user(words, { origin: { kind: "task-notification" } }); }
   queued(words: string, kind = "human"): this { const at = `${this.day}T00:${String(this.minute).padStart(2, "0")}:30.000Z`; return this.push({ type: "attachment", attachment: { type: "queued_command", prompt: words, commandMode: "prompt", origin: { kind }, timestamp: at } }); }
   says(words: string): this { return this.push({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: words }] } }); }
+  /** The last words of a turn that came to its end. */
+  ends(words: string): this { return this.push({ type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: words }] } }); }
+  /** Sends a job off, and what the host says when that job is done. */
+  sends(job: string): this { return this.push({ type: "assistant", message: { role: "assistant", stop_reason: "tool_use", content: [{ type: "tool_use", id: job, name: "Agent", input: { prompt: "去看" } }] } }); }
+  back(job: string): this { return this.notice(`<task-notification>\n<tool-use-id>${job}</tool-use-id>\n<status>completed</status>\n</task-notification>`); }
   runs(command: string, more: Row = {}): this { return this.tool("Bash", { command }, more); }
   tool(name: string, input: unknown, more: Row = {}): this { return this.push({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name, input }] }, ...more }); }
   gives(content: unknown, error = false): this { return this.push({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content, ...(error ? { is_error: true } : {}) }] } }); }
