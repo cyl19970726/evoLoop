@@ -1368,6 +1368,16 @@ test("the desktop chat: a picture it sent opens large, to be zoomed, gone throug
   await page.keyboard.press("Escape");
   await over.waitFor({ state: "detached" });
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "放大 窄屏");
+  // The box takes the focus back a moment after a press. Where Esc gets in first, as on a busy machine, the picture keeps it.
+  await thumb.click();
+  await over.locator("[data-picture-stage] img").waitFor();
+  assert.equal(await over.getByRole("button", { name: "放大" }).evaluate(async (button: HTMLElement) => {
+    button.focus();
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await new Promise(done => setTimeout(done));
+    return document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName;
+  }), "放大 窄屏");
   // A press beside the picture closes too.
   await thumb.click();
   await over.locator("[data-picture-stage] img").waitFor();
