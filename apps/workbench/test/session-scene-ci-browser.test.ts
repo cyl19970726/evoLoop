@@ -1980,3 +1980,12 @@ test("files: a vector picture opens drawn, nothing in it runs, and turns to its 
   for (const name of ["放大", "缩小", "复制"]) assert.equal(await view("icons/bad.svg").getByRole("button", { name }).count(), 0, name);
   assert.equal(await view("icons/bad.svg").getByRole("button", { name: "存一份" }).count(), 1);
 });
+
+test("changes: in the narrowest window both buttons under the files are whole and can be pressed", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: offered }) }));
+  // The window is no narrower than 760, which leaves this half 191.
+  await page.setViewportSize({ width: 420 + 191, height: 640 });
+  for (const name of ["撤销本轮", "提交并创建 PR"]) {
+    await until(async () => { const at = await page.getByRole("button", { name }).boundingBox(); return !!at && at.x >= 420 && at.x + at.width <= 420 + 191; }, `${name} is cut off`);
+  }
+});
