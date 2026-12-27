@@ -161,6 +161,27 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.equal(await table(page).getByRole("button", { name: "打开页面", exact: true }).evaluate((button: Element) => button === document.activeElement), true);
   });
 
+  await t.test("with somebody not read, how many can is not told as if that were all; nor as sure as the table is not", async t => {
+    const scene = itsAbilities(), trials = `resource:roleTrials:${uuid(100)}`;
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [trials]: { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } } } });
+    await toAbilities(page); await table(page).getByRole("button", { name: "看图", exact: true }).click();
+    const who = page.getByRole("region", { name: "谁会", exact: true }), heading = () => who.getByRole("heading").innerText().then((text: string) => text.replace(/\s+/g, " "));
+    await who.waitFor({ timeout: 5_000 }); assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个没读到");
+    await push(page, trials, { data: null, readAt: null, freshness: "checking", error: null }); await who.getByText("；1 个正在读").waitFor({ timeout: 3_000 }).catch(async () => assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个正在读"));
+  });
+
+  await t.test("in a narrow window somebody takes its place: shut again, the keyboard is at their line; and back in the table at the column, in sight", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }); await page.setViewportSize({ width: 900, height: 760 });
+    await toAbilities(page); const columns = table(page).locator("[data-ability]"), last = await columns.last().innerText();
+    await columns.last().click(); const one = page.getByRole("region", { name: `${last}这项能力` }), back = one.getByRole("button", { name: "能力", exact: true });
+    await one.waitFor({ timeout: 5_000 }); assert.equal(await back.evaluate((button: Element) => button === document.activeElement), true, "it begins at the way back");
+    const line = one.getByRole("listitem").getByRole("button").last(), name = await line.getAttribute("data-opens"); await line.click(); await one.waitFor({ state: "detached", timeout: 3_000 });
+    await page.keyboard.press("Escape"); await one.waitFor({ timeout: 3_000 }); assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.opens), name);
+    await back.click(); await table(page).waitFor({ timeout: 3_000 }); assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).innerText), last);
+    // Not under what stays in sight at the left of the table, nor past its end.
+    const seen = await columns.last().evaluate((button: Element) => { const at = button.getBoundingClientRect(), box = button.closest("section")!.getBoundingClientRect(); return at.left >= box.left + 200 && at.right <= box.right + 1; }); assert.equal(seen, true);
+  });
+
   await t.test("a skill is opened: what it is for, the whole of it when asked for, and who has it, of whom nobody is said to be able to", async t => {
     const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
     await toAbilities(page); await table(page).getByRole("button", { name: "shop-refund", exact: true }).click();

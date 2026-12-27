@@ -2,7 +2,7 @@
  * 能力 · one of them opened (canvas board 65): how it is done or how it is tried, who has it, and a box for what should be different about it. Which tools
  * it uses, how far it may go, its versions and what work uses it are told by nothing yet, and not drawn.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { BookOpen, Check, ChevronRight, type LucideIcon } from "lucide-react";
 import { capabilityTried } from "@evoloop/contracts/capability-names";
 import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
@@ -26,7 +26,7 @@ export function skillRef(view: TeamSkillsView | null, name: string): SkillRef | 
 /** Of somebody in the column: `cell` null is one whose reading did not come, or has yet to. */
 export interface Has { member: TeamMember; cell: Cell | null; reading: boolean }
 const order: Mark[] = ["can", "missing", "cannot", "untried"];
-const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" } };
+const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" } };
 
 function Card({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
   return (
@@ -49,7 +49,7 @@ function Whole({ skill }: { skill: SkillRef }) {
   return (
     <>
       {open && (words !== null ? <div className="max-h-[52vh] select-text overflow-y-auto border-t border-border pt-3 [overflow-wrap:anywhere]"><Markdown source={words} /></div>
-        : trouble ? <p role="alert">{trouble.code === "OFFLINE" ? "离线，全文读不了" : "全文没读到"}</p> : <p role="status" className="text-text-secondary">正在读</p>)}
+        : trouble ? <p role="alert">{trouble.code === "OFFLINE" ? "离线，全文读不了" : trouble.code === "FORBIDDEN" ? "没有权限看全文" : "全文没读到"}</p> : <p role="status" className="text-text-secondary">正在读</p>)}
       <button type="button" aria-expanded={open && words !== null} onClick={() => open && !trouble ? setOpen(false) : void read()} className="-mx-1.5 w-fit rounded-sm px-1.5 text-label text-text-secondary hover:text-foreground">
         {trouble && open ? "再读一次" : open ? "收起" : "看全文"}</button>
     </>
@@ -57,17 +57,18 @@ function Whole({ skill }: { skill: SkillRef }) {
 }
 
 export function Ability({ column, all, skill, opened, zone, now, onBack, onPerson }: { column: Column; all: Has[]; skill: SkillRef | null; /** TeamMember.id of the one beside it. */ opened: string | null; zone: Zone; now: number; onBack: () => void; onPerson: (memberId: string) => void }) {
-  const back = useRef<HTMLButtonElement>(null), general = generalOf(column.key);
-  useEffect(() => { if (document.activeElement === document.body) back.current?.focus({ preventScroll: true }); }, []);
+  const general = generalOf(column.key);
   const rows = [...all].sort((a, b) => (a.cell ? order.indexOf(a.cell.mark) : order.length) - (b.cell ? order.indexOf(b.cell.mark) : order.length));
-  const many = (mark: Mark) => all.filter(({ cell }) => cell?.mark === mark).length;
-  const counts = [many("can") && `${many("can")} 个会`, many("missing") && `${many("missing")} 个要用，没有`, many("cannot") && `${many("cannot")} 个不会`, many("untried") && `${many("untried")} 个还没试`].filter(Boolean).join("；");
+  const many = (mark: Mark) => all.filter(({ cell }) => cell?.mark === mark).length, coming = all.filter(({ cell, reading }) => !cell && reading).length, unread = all.filter(({ cell, reading }) => !cell && !reading).length;
+  const counts = [many("can") && `${many("can")} 个会`, many("missing") && `${many("missing")} 个要用，没有`, many("cannot") && `${many("cannot")} 个试过，不会`, many("untried") && `${many("untried")} 个还没试`,
+    // Without them the others would be taken for all there are.
+    coming && `${coming} 个正在读`, unread && `${unread} 个没读到`].filter(Boolean).join("；");
   const how = general ? <Card icon={Check} name="怎么试"><ol className="flex flex-col gap-1.5">{capabilityTried[general].map(step => <li key={step}>{step}</li>)}</ol></Card>
-    : (column.about || skill) && <Card icon={BookOpen} name="怎么做">{column.about && <p className="text-pretty">{column.about}</p>}{skill && <Whole key={`${skill.commit}:${skill.hash}`} skill={skill} />}</Card>;
+    : (column.about || skill) && <Card icon={BookOpen} name="怎么做">{column.about && <p className="text-pretty">{column.about}</p>}{skill && <Whole key={skill.hash} skill={skill} />}</Card>;
   return (
     <section aria-label={`${column.name}这项能力`} className="flex flex-col gap-4">
       <h2 className="flex min-w-0 items-center gap-2 text-[17px] font-semibold">
-        <button ref={back} type="button" onClick={onBack} className="flex-none rounded-sm text-body font-normal text-text-secondary hover:text-foreground">能力</button>
+        <button data-back type="button" onClick={onBack} className="flex-none rounded-sm text-body font-normal text-text-secondary hover:text-foreground">能力</button>
         <ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="truncate">{column.name}</span>
       </h2>
       <div className={`grid items-start gap-3.5 ${how ? "grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))]" : ""}`}>

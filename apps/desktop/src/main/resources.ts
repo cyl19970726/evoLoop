@@ -171,7 +171,8 @@ export const sources: Record<ResourceName, Source> = {
   roleTrials: { read: from(id => `/capability-trials?roleId=${id}&limit=100`) },
   roleStanding: { read: async (api, projectId, id): Promise<ResourceTypes["roleStanding"]> => {
     const { target, items } = await api.read<Pick<CapabilityView, "target" | "items">>(projectPath(projectId, `/capability-check?roleId=${id}`));
-    return { provider: target.provider, model: target.model, lacks: items.flatMap(({ capability, state, result }) => state === "lacks" ? [{ capability, until: result?.countsUntil ?? null }] : []) };
+    // One that is being tried again still holds as it came out the last time: until that is over the service gives out no work by it.
+    return { provider: target.provider, model: target.model, lacks: items.flatMap(({ capability, state, result }) => state === "lacks" || state === "trying" && result?.outcome === "lacks" ? [{ capability, until: result?.countsUntil ?? null }] : []) };
   } },
   roleSkills: { read: from(() => "/role-skills") },
   roleSettings: { read: from(() => "/role-settings") },

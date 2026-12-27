@@ -65,11 +65,14 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   }, []);
 
   const me = useResource("me").data, left = useRef<string | null>(null);
-  // Back from one of them, the keyboard is at its column again.
+  // Back from one of them, the keyboard is at its column again, which may be far to the side of a table drawn anew.
   useEffect(() => {
-    if (!ability && left.current && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-ability="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true });
+    const column = !ability && left.current && document.activeElement === document.body ? document.querySelector<HTMLElement>(`[data-ability="${CSS.escape(left.current)}"]`) : null;
+    column?.focus({ preventScroll: true }); column?.scrollIntoView({ block: "nearest", inline: "center" });
     left.current = ability;
   }, [ability]);
+  // In one of them it begins at the way back. Not where that is drawn anew, after somebody who stood in its place: then it is at their line (useColumn).
+  useEffect(() => { if (ability && opened && document.activeElement === document.body) document.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true }); }, [ability, opened]);
   // Any of them may be the one that was read before and not again: it is said once, of the one from longest ago.
   const each = (kind: string, reads: ReadonlyMap<string, Snapshot<unknown>>, ids: readonly string[]) => ids.flatMap(id => reads.has(id) ? [[`${kind}:${id}`, reads.get(id)!] as const] : []);
   const reads = [["team", teamRead] as const, ["settings", settingsRead] as const, ["skills", skillsRead] as const, ...each("trials", trials, roles), ...each("standing", standings, asked)]
