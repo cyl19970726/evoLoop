@@ -457,8 +457,20 @@ export async function readMerged(db: Database, projectId: string, rows: readonly
   return schema.ownSessions ? mergedPullRequestTasks(db, projectId, rows.filter(row => row.state === "in_progress").map(row => row.task_id as string)) : new Map();
 }
 export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => !wasMerged(row, phase) && ownSessionSays(row, phase) === ownSessionIsDoingIt;
-/** Somebody else has it since, or it is in the line of a Session: it is not for the lead. */
-const givenSince = (row: QueryResultRow): boolean => ["assigned", "accepted"].includes(row.assignment_state) || !!row.line_session_id;
+/** Somebody else has it since, or it is in the line of a Session, or what a person answered is to be looked at: it is not for the lead. */
+const givenSince = (row: QueryResultRow): boolean => [row.assignment_state, row.personal_state].some(state => state === "assigned" || state === "accepted") || !!row.personal_review || !!row.line_session_id;
+/**
+ * With nobody at it, when the Task last came back to the lead: from whoever was given it or ran it, or begun again after it was closed or put back.
+ * Null: it never was anybody's, and was begun once. Not the current stage of `taskTiming`, which begins anew when a Task that was given back is reworded.
+ */
+function cameBackAt(row: QueryResultRow): string | null {
+  const events = ((row.timing_events ?? []) as TimingEvent[]).flatMap(event => { const at = validTime(event.at); return at ? [{ ...event, at }] : []; })
+    .sort((a, b) => a.at.localeCompare(b.at) || Number(a.taskVersion ?? 0) - Number(b.taskVersion ?? 0));
+  const theirs = events.findLast(event => ["assignment", "personal_handoff", "run_terminal"].includes(event.kind))?.at;
+  const begun = (event: TimingEvent) => event.kind === "task" && event.state === "in_progress", ended = events.findLastIndex(event => event.kind === "closure" || event.kind === "task" && !begun(event));
+  const again = events.slice(0, Math.max(0, ended)).some(begun) ? events.slice(ended + 1).find(begun)?.at : undefined;
+  return [theirs, again].filter((at): at is string => !!at).sort().at(-1) ?? null;
+}
 /** An own Session had it, and the lead is to say what becomes of it: its pull request was merged, or the service wrote that it cannot go on. */
 function ownSessionLeft(row: QueryResultRow, phase: LeaderWorkPhase): NonNullable<LeaderWorkTask["ownSessionLeft"]> | null {
   const merged = wasMerged(row, phase);
@@ -1068,9 +1080,9 @@ function taskReaderState(row: QueryResultRow, phase: LeaderWorkPhase): TaskReade
 export function leaderWorkTaskFromRow(read: QueryResultRow, observedAt: string): LeaderWorkTask {
   const phase = taskPhase(read);
   const timing = taskTiming(read, observedAt);
-  // Merged long ago, given to somebody and given back, or closed and begun again: it is for the lead since then, not all the while.
-  const began = timing.current.startedAt, merged = read.own_merged?.at as string | null | undefined;
-  const row = merged && began && Date.parse(began) > Date.parse(merged) ? { ...read, own_merged: { at: began } } : read;
+  // Merged long ago, given to somebody and given back, or closed and begun again: it is for the lead since then, not all the while. So it is where nothing says when it was merged.
+  const back = read.own_merged ? cameBackAt(read) : null, merged = read.own_merged?.at as string | null | undefined;
+  const row = back && (!merged || Date.parse(back) > Date.parse(merged)) ? { ...read, own_merged: { at: back } } : read;
   const reader = taskReaderState(row, phase);
   const personal = ["assigned", "accepted"].includes(row.personal_state);
   const review = row.personal_review;
