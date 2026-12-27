@@ -2,10 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
-import { client, see, service, signedIn, tempDir } from "./fixture/setup";
+import type { RoleStanding } from "../src/shared/abilities";
+import { client, see, service, signedIn, tempDir, testCipher } from "./fixture/setup";
 
 const ref = { name: "roleSkills" } as const, roleId = "00000000-0000-4000-8000-000000000101";
 const has = (...names: string[]): TeamSkillsView => ({ commit: "a".repeat(40), items: [{ roleId, skills: names.map(name => ({ name, source: "evoloop", description: null, contentHash: "b".repeat(64) })), missing: [] }] });
+/** With the usual tuning the silence of the stand-in is taken for a broken connection after a while, and everything is read again by that. */
+const patient = { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, untoldMs: 3_600_000, link: { firstWaitMs: 20, silenceMs: 60_000 } } };
 const names = (item: { data?: TeamSkillsView | null }) => item.data?.items[0]?.skills.map(skill => skill.name).join(",");
 
 test("all of them in one reading, and again each time the page is opened, though nothing said that they changed", async t => {
@@ -21,4 +24,22 @@ test("an answer that is no such list is not taken for one, and a service without
   const spaceId = await signedIn(app, from), read = see<TeamSkillsView>(app, spaceId, ref);
   assert.equal((await read.until(item => item.freshness === "failed")).data, null); read.leave(); from.routes = null;
   assert.equal((await see<TeamSkillsView>(app, spaceId, ref).until(item => item.error?.code === "HTTP_404")).data, null);
+});
+
+test("while the page stays open: read again when the window is seen again, and when the connection was gone", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, patient); let now = has("evoloop-workflow");
+  from.routes = (method, path) => method === "GET" && path === "/role-skills" ? { status: 200, body: now } : null;
+  const read = see<TeamSkillsView>(app, await signedIn(app, from), ref); await read.until(item => names(item) === "evoloop-workflow" && item.freshness === "current");
+  now = has("shop-lookup"); app.setVisible(false); app.setVisible(true); await read.until(item => names(item) === "shop-lookup" && item.freshness === "current");
+  now = has("shop-refund"); from.drop(); await read.until(item => names(item) === "shop-refund" && item.freshness === "current");
+});
+
+test("what the service still holds that a role cannot do, and what it runs it on; read again as the skills are", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, patient), standing = { name: "roleStanding", id: roleId } as const;
+  const view = (state: string, countsUntil: string | null) => ({ target: { roleId, provider: "codex", model: null, setupHash: "h" }, items: [{ capability: "open-pages", state, result: { reason: "x", countsUntil } }, { capability: "see-images", state: "has", result: null }], others: [], note: "" });
+  let now = view("lacks", "2026-01-01T03:00:00.000Z"); from.routes = (method, path, _body, query) => method === "GET" && path === "/capability-check" && query?.get("roleId") === roleId ? { status: 200, body: now } : null;
+  const read = see<RoleStanding>(app, await signedIn(app, from), standing);
+  assert.deepEqual((await read.until(item => !!item.data && item.freshness === "current")).data, { provider: "codex", model: null, lacks: [{ capability: "open-pages", until: "2026-01-01T03:00:00.000Z" }] });
+  now = view("untried", null); app.setVisible(false); app.setVisible(true); await read.until(item => item.data?.lacks.length === 0);
+  now = view("lacks", null); from.drop(); await read.until(item => item.data?.lacks.length === 1 && item.freshness === "current");
 });

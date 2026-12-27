@@ -89,6 +89,7 @@ export function itsAbilities(): ReturnType<typeof aDay> {
   const skills = eight.map((_, n) => ({ roleId: role(n), skills: (carries[n] ?? []).map(name => ({ name, source: "evoloop", description: said[name], contentHash: "b".repeat(64) })), missing: n === 4 ? ["shop-refund"] : [] }));
   const each = Object.fromEntries(eight.flatMap(({ runtime }, n) => [
     [`resource:roleTrials:${role(n)}`, read({ items: [{ ...runtime, results: [...(has[n] ?? []).map(name => tried(name, "has", -7)), ...(lacks[n] ?? []).map(name => tried(name, "lacks", -7, "没有配浏览器"))] }] })],
+    ...lacks[n] ? [[`resource:roleStanding:${role(n)}`, read({ ...runtime, lacks: lacks[n]!.map(capability => ({ capability, until: null })) })] as const] : [],
   ]));
   return { ...day, resources: { ...day.resources, "resource:team": read({ members: eight }), "resource:roleSettings": read({ items: settings }), "resource:roleSkills": read({ commit: "a".repeat(40), items: skills }), ...each } };
 }
