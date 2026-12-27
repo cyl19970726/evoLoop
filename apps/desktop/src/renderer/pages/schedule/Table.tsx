@@ -2,7 +2,7 @@
 import { midnightOf, clockTime, type Zone } from "../../../shared/day";
 import { runsSaid, type Row } from "../../../shared/schedules";
 import { Face } from "../team/Face";
-import { dotLook, dotText, saidOf, saidOutside, squareLook, wentWrong } from "./look";
+import { dotLook, dotText, saidOf, saidOutside, squareLook, stretchWords, wentWrong } from "./look";
 
 export interface Who { id: string; name: string }
 
@@ -20,11 +20,17 @@ function Times({ row, zone, now }: { row: Row; zone: Zone; now: number }) {
   const from = midnightOf(now, zone).getTime(), { band, ticks } = row, said = row.outside ? saidOutside : saidOf;
   // One time of a day is named where it stands; several are read off the hours above.
   const named = ticks.length === 1;
+  const stretch = ([first, last]: [number, number]) => ({ left: along(first, from), width: `${(last - first) / day * 100}%` });
+  const between = ([first, last]: [number, number]) => stretchWords(clockTime(first, zone), clockTime(last, zone));
   return (
     <span className="relative block h-full min-h-10 w-full" aria-hidden="true">
       {band && <>
-        <span className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full bg-idle" style={{ left: 0, width: along(now, from) }} />
-        <span className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full border border-line-strong" style={{ left: along(now, from), right: 0 }} />
+        {/* Solid only where there are records; a thin line where it is not known; nothing where nothing was. */}
+        {band.unknown && <span title={`${between(band.unknown)} 不知道`} className="absolute top-1/2 border-t border-line-strong" style={stretch(band.unknown)} />}
+        {band.ran.map(one => <span key={one[0]} title={`${between(one)} 有记录`} className="absolute top-1/2 h-2 min-w-1 -translate-y-1/2 rounded-full bg-idle" style={stretch(one)} />)}
+        {band.missed && <span title={`${clockTime(band.missed[0], zone)} 起该跑，没有记录`} className="absolute top-1/2 min-w-1 -translate-y-1/2 border-t-2 border-dashed border-destructive" style={stretch(band.missed)} />}
+        {band.skipped.map(at => <span key={at} title={`${clockTime(at, zone)} 跳过了`} className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 bg-destructive" style={{ left: along(at, from) }} />)}
+        {band.ahead && <span className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full border border-line-strong" style={{ left: along(now, from), right: 0 }} />}
       </>}
       {ticks.map(tick => {
         const wrong = wentWrong(tick.look), words = `${clockTime(tick.at, zone)} ${tick.said ?? said[tick.look]}`, beside = dotText(tick.look, { often: row.often, named });

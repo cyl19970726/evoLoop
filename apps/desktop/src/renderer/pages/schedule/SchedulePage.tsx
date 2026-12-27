@@ -14,19 +14,13 @@ import { Age, NothingYet } from "../ReadState";
 import { Tell } from "../team/Tell";
 import { useColumn } from "../team/useColumn";
 import { useTrack } from "../team/Track";
+import { room } from "./look";
 import { One } from "./One";
 import { Outside } from "./Outside";
 import { Table, type Who } from "./Table";
 import { Week } from "./Week";
 
 export interface ScheduleAt { one?: string | undefined; /** The box for a new one. */ adding?: boolean | undefined }
-
-/** With less than this for the list, the day is not drawn along the rows; the seven days stand one under another. */
-const hoursFrom = 640;
-/** With less, the last times are left to the one that is opened. */
-const recentFrom = 480;
-/** With less, only every sixth hour is named above the day. */
-const everyThirdHourFrom = 900;
 
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -43,7 +37,7 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
   const outside = read.data?.outside, others = outside?.items ?? [], theirs = others.find(item => `outside:${item.id}` === at.one);
   const open = at.adding ? "adding" : opened || theirs ? at.one! : null;
   const shut = useCallback(() => onGo({}), [onGo]), { body, beside, shut: close } = useColumn(open, shut);
-  const [list, width] = useTrack();
+  const [list, width] = useTrack(), fits = room(width);
 
   /** Who does it, by the name the team has for them; what the service calls them where the team does not. */
   const who = (item: RoutineHealthItem): Who | null => {
@@ -84,11 +78,11 @@ export function SchedulePage({ at, onGo, onOpenAgent, onOpenTask }: { at: Schedu
                 ))}
               </ul>
             </div>}
-            {rows.length > 0 ? <Table rows={rows} zone={zone} now={now} chosen={open} hoursShown={!width || width >= hoursFrom} recentShown={!width || width >= recentFrom} step={width && width < everyThirdHourFrom ? 6 : 3} onOpen={id => onGo({ one: id })} />
+            {rows.length > 0 ? <Table rows={rows} zone={zone} now={now} chosen={open} hoursShown={fits.hours} recentShown={fits.recent} step={fits.step} onOpen={id => onGo({ one: id })} />
               : saysNothing(read.data.complete, rows.length, outside) && <p role="status" className="rounded-lg border border-border px-4 py-8 text-center text-text-secondary">还没有定时重复的事。</p>}
             {!read.data.complete && <p role="status" className="text-label text-warning">定时的任务太多，这里没列全。</p>}
             {listNotes(outside).map(note => <p key={note} role="status" className="text-label text-warning">{note}</p>)}
-            {zone && (whole || week.count > 0) && <Week week={week} across={!width || width >= hoursFrom} onOpenTask={onOpenTask} />}
+            {zone && (whole || week.count > 0) && <Week week={week} across={fits.across} onOpenTask={onOpenTask} />}
             {work?.more && <p role="status" className="text-label text-warning">任务太多，七天里排的这里没列全。</p>}
           </div>
         </div>}
