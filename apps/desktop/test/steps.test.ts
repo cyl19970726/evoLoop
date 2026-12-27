@@ -148,6 +148,8 @@ test("being made is what a Turn of who has it says; the map, read before, does n
   const item = task("a", row("rework", { since: ago(60), delivery: sentBack })), stale = new Map([place("a", { working: true })]);
   const seen = (more: Partial<Known>) => { const { long, fine } = flowOf([item], [], { ...known, ...more }, now); return [long.length, [...long, ...fine][0]!.going]; };
   assert.deepEqual(seen({ made: new Set(["a"]) }), [0, true]);
+  const byTurns = (more: Partial<Known>, at = item) => flowOf([at], [], { ...known, ...more }, now).fine[0]?.byTurns, trying = task("a", row("awaiting_acceptance", { delivery: handed() }));
+  assert.deepEqual([byTurns({ made: new Set(["a"]) }), byTurns({ map: stale }), byTurns({ map: stale, made: new Set(["a"]) }), byTurns({ tried: new Set(["a"]) }, trying), byTurns({}, trying)], [true, undefined, undefined, true, undefined], "what only the Turns of the day tell");
   assert.deepEqual(seen({ map: stale }), [0, true], "nothing says otherwise");
   assert.deepEqual(seen({ map: stale, away: id => id === "s-dev" }), [1, false], "that Session rests");
   // The map has a Run whose end is not known down as at work: it is not said that somebody is at it.

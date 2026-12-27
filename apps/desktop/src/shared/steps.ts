@@ -171,8 +171,9 @@ export interface Item extends Omit<StandsAt, "step" | "waits"> {
   /** It waits for the one signed in. `asked`: something was put to them on the way, whatever it waits for besides. */
   yours: boolean;
   asked?: true;
-  /** Somebody is at it. */
+  /** Somebody is at it. `byTurns`: that is told by the Turns of the day alone, and by no Run and not by the goal map. */
   going: boolean;
+  byTurns?: true;
   /** What it waits for will never come by itself. */
   over: boolean;
   stop?: Stopped;
@@ -210,10 +211,10 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     const place = known.map.get(id), stop = stopped.get(id), at = row;
     // `working` is of who makes it, and was read when the Task last changed: a Turn begins and ends without that. Whether somebody is bringing it out
     // or closing it is told by nothing. The map has a Run whose end is not known down as at work, too.
-    const making = (at.step === "写清" || at.step === "做") && (known.made.has(id) || place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by)));
-    const going = at.waits === "work" || making || at.waits === "try" && known.tried.has(id);
+    const made = at.step === "写清" || at.step === "做", told = at.waits === "work" || made && place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by));
+    const byTurns = !told && (made && known.made.has(id) || at.waits === "try" && known.tried.has(id)), going = told || byTurns;
     // Given to nobody, and at work: a Session of a person's own took it.
-    const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, over: !!at.task?.over || at.why === "ended" };
+    const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, over: !!at.task?.over || at.why === "ended" };
     if (stop) return { ...item, stop, since: stop.since, going: false };
     if (known.carded.has(id) || place && forThePerson(place)) {
       // The map counts from when it was handed over: what is to be used is the person's from the day agreed, what is to be tried from when it could be.

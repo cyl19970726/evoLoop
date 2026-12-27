@@ -201,8 +201,8 @@ function standing({ item, late, words, day }: Known, going: boolean): Mark | nul
   if (!item || item.stop) return null;
   const as = (text: string, look: Look): Mark => ({ key: "now", at: null, text, look });
   if (item.yours) return as("在“今天”等你", "yours");
-  // That a Run is under way the list tells; that somebody is at it otherwise, only what the team was at, and that is not read again.
-  if (item.going) return going || day && !day.whole && item.waits !== "work" ? null : as(words, "now");
+  // That somebody is at it a Run or the goal map tells; what only the Turns of the day tell, and those not read again, is not said.
+  if (item.going) return going || item.byTurns && day && !day.whole ? null : as(words, "now");
   // Whom that waits for, and how long, stands over the lines.
   if (nothingSaid[item.waits] && !item.over) return null;
   return item.waits === "turn" && item.place === 1 ? as("下一件就是这件", "now") : as(words, late ? "late" : "quiet");

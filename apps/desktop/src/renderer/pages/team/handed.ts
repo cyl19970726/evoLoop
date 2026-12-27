@@ -15,10 +15,10 @@ export function waitedFor(ms: number): string {
 export const waitedMs = (item: Item, long: boolean, now: number): number | null => item.since && (long || item.yours || item.waits !== "use") ? Math.max(0, now - Date.parse(item.since)) : null;
 /**
  * Over the opened one: that it waits, or what is done with it, and how long. Of what others are at it is told since when it lay there, not since when they
- * are at it. `day`: what tells that somebody is at it, where that is no Run. Not read to its end or not again, it is not said, as in the lines under it (`standing`).
+ * are at it. `day`: not read to its end or not again, what only its Turns tell is not said, as in the lines under it (`standing`).
  */
 export function longWords(item: Item, words: string, ms: number | null, day: { whole: boolean } | null): string {
-  if (item.going && !item.stop && item.waits !== "work") return day && !day.whole ? "" : words;
+  if (item.going && !item.stop && item.waits !== "work") return item.byTurns && day && !day.whole ? "" : words;
   const what = item.stop ? "停了" : item.going ? words : item.waits === "use" && !item.yours ? "过了" : "等了";
   if (ms === null) return item.stop ? "停住了" : item.going ? words : "";
   const long = waitedFor(ms);
