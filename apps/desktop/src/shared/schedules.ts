@@ -91,7 +91,12 @@ export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { ba
   const came: Look = last?.outcome === "skipped" ? "skipped" : state === "done" ? "done" : state && state !== "cancelled" ? "doing" : "past";
   for (const at of slots(item, from, to)) {
     if (ran && near(recorded, at)) ticks.push({ at, look: came });
-    else if (item.state === "active") ticks.push({ at, look: item.overdue && near(Date.parse(item.overdue.expectedAtUtc), at) ? "missed" : at <= now ? "past" : "ahead" });
+    else if (item.state === "active") {
+      const missed = !!item.overdue && near(Date.parse(item.overdue.expectedAtUtc), at);
+      // A series makes its next Task only when it is due, and the last one made is on record: nothing there at a passed time means nothing ran (its first may be another day).
+      if (at <= now && !missed && item.kind === "timed_series") continue;
+      ticks.push({ at, look: missed ? "missed" : at <= now ? "past" : "ahead" });
+    }
   }
   // It ran today at a time it no longer has: it stays where it ran.
   if (ran && !ticks.some(tick => near(tick.at, recorded))) ticks.push({ at: recorded, look: came });
