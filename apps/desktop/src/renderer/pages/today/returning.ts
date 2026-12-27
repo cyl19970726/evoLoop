@@ -11,6 +11,8 @@ export interface Left {
   keyboard: boolean;
   /** Set when it was opened from 今天上线的 and not from among what waits: whether that list was opened to its whole length. */
   shipped?: { all: boolean };
+  /** The same for a row of 正在做. */
+  doing?: { all: boolean };
 }
 const left = new Map<string, Left>();
 export const leaveFor = (spaceId: string, at: Left): void => { left.set(spaceId, at); };

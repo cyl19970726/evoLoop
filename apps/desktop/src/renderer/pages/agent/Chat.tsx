@@ -144,7 +144,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined });
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
-  const mayDecide = useResource("me").data?.mayRelease === true, refused = useResourceIf("recovery", sessionId).data?.mayInterrupt === false;
+  const mayDecide = useResource("me").data?.mayRelease === true, recovery = useResourceIf("recovery", sessionId).data, refused = recovery?.mayInterrupt === false;
   // One press with two buttons, under the head and in the box: only while the conversation is read, which says what there is to stop.
   const stops = busy && mayDecide && !refused && !offline ? stopping : undefined;
   const stoppedIds = [...byYou].join();
@@ -171,7 +171,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     const reply = await ask("chat.send", { spaceId, target, content });
     return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
-  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id));
+  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted);
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };

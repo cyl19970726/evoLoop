@@ -115,13 +115,13 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const shipped: ShippedItem[] = [...live, ...(closed?.tasks ?? []).filter(task => !liveIds.has(task.id))
     .map(task => ({ id: task.id, title: task.title, standing: closedStanding(task.id), used: false }))];
   const underWay = inProgress.filter(task => !yours.has(task.id) && !liveIds.has(task.id));
-  const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(() => leftAt(spaceId)?.shipped?.all ?? false), [allSaid, setAllSaid] = useState(false);
+  const [allDoing, setAllDoing] = useState(() => leftAt(spaceId)?.doing?.all ?? false), [allDone, setAllDone] = useState(() => leftAt(spaceId)?.shipped?.all ?? false), [allSaid, setAllSaid] = useState(false);
   const shippedShown = allDone ? shipped : shipped.slice(0, doneShown);
   const details = useTaskDetails([...new Set([...underWay.slice(0, doingShown).map(task => task.id), ...seen])]);
   const mapTrust = useTrust(mapRead), unread = tasksUnread(mapRead, mapTrust === "old");
   // Come back from a Task opened here: the page as far down as it was, and that Task's row where it was, even if it no longer waits.
   const [left, setLeft] = useState(() => leftAt(spaceId)), scroll = useRef<HTMLDivElement>(null), restored = useRef(false);
-  const departed = !!left && !left.shipped && !!asked && !!mapRead.data && !askedIds.includes(left.taskId);
+  const departed = !!left && !left.shipped && !left.doing && !!asked && !!mapRead.data && !askedIds.includes(left.taskId);
   const rowIds = departed ? [...askedIds.slice(0, left.index), left.taskId, ...askedIds.slice(left.index)] : askedIds;
   useEffect(() => cameBack(spaceId), [spaceId]);
   // A number is given only when everything it counts was read.
@@ -184,6 +184,23 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   useLayoutEffect(() => {
     const page = scroll.current;
     if (restored.current || !left || !page) return;
+    if (left.doing) {
+      // What stands above these rows comes with the decisions and the map and pushes them down: waited for, as the rows themselves are.
+      if ([decisions, mapRead, workRead].some(read => !read.data && read.freshness === "checking")) return;
+      // Behind 还有 by now: the list is opened.
+      if (!allDoing && underWay.findIndex(task => task.id === left.taskId) >= doingShown) { setAllDoing(true); return; }
+      const row = page.querySelector<HTMLElement>(`[data-doing="${left.taskId}"]`);
+      if (!row) {
+        // Found not to be there once what lists it has been read again, nothing is moved.
+        if (workRead.freshness !== "checking" && mapRead.freshness !== "checking") restored.current = true;
+        return;
+      }
+      restored.current = true;
+      page.scrollTop = left.top;
+      row.scrollIntoView({ block: "nearest" });
+      if (left.keyboard) row.focus({ preventScroll: true });
+      return;
+    }
     if (!left.shipped) {
       if (!open || !mapRead.data) return;
       restored.current = true;
@@ -218,6 +235,10 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const openTask = (key: string, keyboard: boolean) => {
     const id = key.slice("task:".length);
     leaveFor(spaceId, { taskId: id, index: Math.max(0, rowIds.indexOf(id)), top: scroll.current?.scrollTop ?? 0, keyboard });
+    onOpenTask(id);
+  };
+  const openDoing = (id: string, keyboard: boolean) => {
+    leaveFor(spaceId, { taskId: id, index: -1, top: scroll.current?.scrollTop ?? 0, keyboard, doing: { all: allDoing } });
     onOpenTask(id);
   };
   const openShipped = (id: string, keyboard: boolean) => {
@@ -281,7 +302,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>

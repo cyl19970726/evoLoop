@@ -47,10 +47,10 @@ export interface Latest {
 }
 
 /** What the card of the latest stop says. Null: there is no stop to say anything of. */
-export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean): Card | null {
+export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false): Card | null {
   if (!failure && !hold) return null;
   const turn = failure?.turn ?? null, own = hold?.state === "words" || !!turn && !turn.failure && byYou;
-  const words = turn ? stoppedWords(turn, own) : null, last = failure?.last ?? null;
+  const words = turn ? stoppedWords(turn, own, asked) : null, last = failure?.last ?? null;
   const status = last?.kind === "tool" ? last.state : null;
   return stopCard({
     state: hold?.state ?? null, reading: hold?.reading ?? "read", cause: words?.title ?? hold?.cause ?? null, service: hold?.service ?? null,

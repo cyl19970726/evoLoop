@@ -254,6 +254,33 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.equal(await again.getByText("个还没提交").count(), 0);
   });
 
+  await t.test("where the right half's tabs do not all fit, it says on which side there are more", async t => {
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] })));
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    const list = page.getByRole("tablist", { name: "现场页签" }), right = page.getByRole("button", { name: "右边还有" }), left = page.getByRole("button", { name: "左边还有" });
+    // Whether a tab is wholly inside what is seen of the row.
+    const seen = (name: RegExp) => list.getByRole("tab", { name }).evaluate((tab: Element) => { const box = tab.parentElement!.parentElement!.getBoundingClientRect(), own = tab.getBoundingClientRect(); return own.left >= box.left - 1 && own.right <= box.right + 1; });
+    // Pressed until there is no more on that side.
+    const toEnd = async (button: typeof right) => { for (let pressed = 0; pressed < 6 && await button.count(); pressed++) { await button.click({ timeout: 1_000 }).catch(() => {}); await page.waitForTimeout(150); } };
+    await list.getByRole("tab", { name: /^预览/ }).click();
+    await right.waitFor({ timeout: 5_000 });
+    assert.equal(await left.count(), 0);
+    assert.equal(await seen(/^任务$/), false, "the last tab is out of sight to begin with");
+    await toEnd(right);
+    await left.waitFor({ timeout: 5_000 });
+    assert.equal(await seen(/^任务$/), true);
+    // The one turned to is brought into sight, however far along it is.
+    await toEnd(left);
+    await list.getByRole("tab", { name: "任务" }).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => { const tab = document.querySelector('[role="tab"][aria-selected="true"]')!, box = tab.parentElement!.parentElement!.getBoundingClientRect(); return tab.getBoundingClientRect().right <= box.right + 1; }, undefined, { timeout: 5_000 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await right.waitFor({ state: "detached", timeout: 5_000 });
+    await left.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
   await t.test("in the smallest window the words of what is not committed have a place, and the menu keeps its own on one line", async t => {
     const { page } = await open(t, dist, scene(session({ work: work("to_merge"), changes: { files: 2 } }), task({ deliveries: [delivery(1)] })));
     await page.setViewportSize({ width: 760, height: 480 });

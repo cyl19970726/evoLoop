@@ -48,7 +48,7 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
     </li>
   );
   if (tile.kind === "image") return (
-    <li className={frame} {...waiting ? { "aria-busy": true } : {}}>
+    <li title={tile.name} className={frame} {...waiting ? { "aria-busy": true } : {}}>
       <Picture tile={tile} faded={waiting} />
       {turning && <span role="status" aria-label={`正在传 ${tile.name}`} className="absolute inset-0 m-auto flex size-4">{ring}</span>}
       <button type="button" aria-label={`移除 ${tile.name}`} onClick={() => remove(id)}
@@ -65,14 +65,23 @@ function Item({ tile, turning, remove }: { tile: Tile; turning: boolean; remove:
   );
 }
 
-/** From its bytes while they are here; after a restart from the service, which has it. */
+/** From its bytes while they are here; after a restart from the service, which has it. Where neither gives it, its name stands in its place. */
 function Picture({ tile, faded }: { tile: Tile; faded: boolean }) {
   if (tile.kind !== "image") return null;
   const look = `size-full object-cover ${faded ? "opacity-40" : ""}`;
-  if (tile.url) return <img src={tile.url} alt={tile.name} className={look} />;
-  return tile.sent ? <FromService sessionId={tile.sent.sessionId} mediaId={tile.sent.mediaId} name={tile.name} className={look} /> : null;
+  if (tile.url) return <Drawn key={tile.url} url={tile.url} name={tile.name} className={look} />;
+  return tile.sent ? <FromService sessionId={tile.sent.sessionId} mediaId={tile.sent.mediaId} name={tile.name} className={look} /> : <Named name={tile.name} />;
 }
 function FromService({ sessionId, mediaId, name, className }: { sessionId: string; mediaId: string; name: string; className: string }) {
   const picture = useMediaUrl(`owned:${sessionId}`, mediaId, "thumb");
-  return picture.url ? <img src={picture.url} alt={name} className={className} /> : null;
+  // Nothing while it is being read: the name is for one that will not be drawn.
+  return picture.url ? <Drawn key={picture.url} url={picture.url} name={name} className={className} /> : picture.failed ? <Named name={name} /> : null;
+}
+function Drawn({ url, name, className }: { url: string; name: string; className: string }) {
+  const [broken, setBroken] = useState(false);
+  return broken ? <Named name={name} /> : <img src={url} alt={name} className={className} onError={() => setBroken(true)} />;
+}
+function Named({ name }: { name: string }) {
+  // In the lower part of the square: the button that takes it off is in the upper corner.
+  return <span className="flex size-full items-end px-0.5 pb-1"><span className="line-clamp-2 w-full text-center text-caption leading-[14px] text-text-secondary [overflow-wrap:anywhere]">{name}</span></span>;
 }

@@ -394,17 +394,18 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
   });
 
-  await t.test("today: one that was sent back reads 返工 whether who does it goes on or has stopped, as its own page and 目标与任务 say it", async t => {
+  // Theirs to go on with and they stand still: that comes before 返工, which the Task's own page and 目标与任务 go on saying.
+  await t.test("today: one that was sent back reads 停住了 once who does it has stopped", async t => {
     const day = stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } });
     const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
       stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
     const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map } });
     await toToday(page);
     const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
-    await row.getByText("返工").waitFor({ timeout: 3_000 });
-    assert.match(await row.innerText(), /开发甲 · 返工/);
-    assert.doesNotMatch(await row.innerText(), /停住/);
-    // That they have stopped is said of them.
+    await row.getByText("停住了").waitFor({ timeout: 3_000 });
+    assert.match(await row.innerText(), /开发甲 · 停住了/);
+    assert.doesNotMatch(await row.innerText(), /返工/);
+    // And they are listed as stopped.
     await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
   });
 
