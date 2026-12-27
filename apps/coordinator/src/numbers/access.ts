@@ -3,8 +3,10 @@ import type { AuthConfig, Principal } from "@evoloop/contracts";
 import type { loadIntegrations } from "../configuration.js";
 import { ConfigurationRefused, orWithout } from "../configuration-sections.js";
 import { resolveSenderClass, type SenderKind } from "../session-messages/sender.js";
+import type { OwnPeople } from "./first-reply.js";
 
-export type NumbersSettings = Pick<Awaited<ReturnType<typeof loadIntegrations>>, "numbers" | "projectOwners" | "leaderResultNotices">;
+type Settings = Awaited<ReturnType<typeof loadIntegrations>>;
+export type NumbersSettings = Pick<Settings, "numbers" | "projectOwners" | "leaderResultNotices">;
 export interface NumbersAccessDeps {
   configuration(): Promise<NumbersSettings>;
   identities(): Promise<AuthConfig>;
@@ -26,6 +28,13 @@ export const whoStopped = (deps: Pick<NumbersAccessDeps, "configuration" | "iden
   if (owns(settings, projectId, actorId)) return "hand";
   const kind = await classIn(settings, deps, projectId, actorId);
   return kind === "user" || kind === "leader" ? "hand" : kind === "session" || kind === "requirements" ? "agent" : "unknown";
+};
+
+/** Our own people in each group, as the harness of the groups has them; null: that part of the configuration is written wrongly. */
+export const ownPeople = (configuration: () => Promise<Pick<Settings, "groupHarness" | "groupHarnessError">>) => async (projectId: string): Promise<OwnPeople | null> => {
+  const settings = await configuration();
+  if (settings.groupHarnessError) return null;
+  return new Map((settings.groupHarness ?? []).filter(entry => entry.projectId === projectId).flatMap(entry => entry.groups.map(group => [group.groupId, group.owners] as const)));
 };
 
 /** Who signs in the Session of each group; null: it cannot be told now. */
