@@ -48,11 +48,11 @@ function merge() {
   }
   const pr = find(given[0]), any = (...names) => names.some(name => rest.includes(name));
   if (!pr) fail("no such pull request");
-  // Some tests put this `gh` beside a repository of their own. With none of the stand's own there is nothing to merge in: it is only noted.
-  if (!existsSync(at("remote.git"))) return save(all().map(row => row.number === pr.number ? { ...row, state: "MERGED", mergedAt: new Date().toISOString() } : row));
   if (pr.state !== "OPEN") fail(`pull request #${pr.number} is ${pr.state.toLowerCase()}, not open`);
   const identity = { GIT_AUTHOR_NAME: "试场", GIT_AUTHOR_EMAIL: "stand@example.invalid", GIT_COMMITTER_NAME: "试场", GIT_COMMITTER_EMAIL: "stand@example.invalid" };
-  const remote = (...command) => execFileSync("git", ["--git-dir", at("remote.git"), ...command], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...identity } }).toString().trim();
+  // The remote of the directory it is asked in, as `shown` and `find` read it: some tests put this `gh` beside a repository of their own.
+  const origin = git("remote", "get-url", "origin");
+  const remote = (...command) => execFileSync("git", ["--git-dir", origin, ...command], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...identity } }).toString().trim();
   const base = remote("rev-parse", "--verify", `refs/heads/${pr.baseRefName}`), head = remote("rev-parse", "--verify", `refs/heads/${pr.headRefName}`);
   const expected = value("--match-head-commit");
   if (expected && expected !== head) fail("Head branch was modified. Review and try the merge again.");

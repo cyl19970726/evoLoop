@@ -23,7 +23,7 @@ import { claudeEngine, makeClaudeEngine, rounds } from "./claude.ts";
 import { directoryOf, end, inside, marker, survey } from "./sweep.ts";
 
 const repository = fileURLToPath(new URL("../../../..", import.meta.url)), [, , action, where, ...options] = process.argv;
-const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own [--real --gateway <url> [--model <name>] [--codex <path>]] | --claude <config directory> [--model <name>] [--seats a,b,c] [--edit <name>] | --hard | name=value | merged|closed <number>]";
+const usage = "stand.ts up|stop|start|down|info|set|pr <directory outside the repository> [--own [--real --gateway <url> [--model <name>] [--codex <path>]] | --claude <config directory> [--model <name>] [--closed <port,port>] [--seats a,b,c] [--edit <name>] | --hard | name=value | merged|closed <number>]";
 if (!action || !where || resolve(where).startsWith(resolve(repository) + sep)) throw new Error(usage);
 /** The nearest part that exists, resolved, and the rest. */
 function resolved(path: string): string {
@@ -97,7 +97,7 @@ const proposal = (title: string, firstTaskId: string, projectId: string, workflo
 async function up(asked: boolean, options: string[]): Promise<void> {
   if (existsSync(at("stand.json"))) throw new Error(`${root} is in use: stop it with "down" first`);
   if (options.includes("--claude") && options.includes("--real")) throw new Error("--claude and --real are two engines: give one");
-  if (!options.includes("--claude") && (options.includes("--seats") || options.includes("--edit"))) throw new Error("--seats and --edit go with --claude");
+  if (!options.includes("--claude") && ["--seats", "--edit", "--closed"].some(name => options.includes(name))) throw new Error("--seats, --edit and --closed go with --claude");
   const claude = options.includes("--claude") ? claudeEngine(repository, root, options) : null;
   const real = options.includes("--real") ? await realEngine(options) : null, own = asked || !!real || !!claude, used = claude?.model ?? real?.model ?? model;
   const seated = claude?.names ?? ["统筹", "开发甲", "开发乙"], leader = seated[0]!;
