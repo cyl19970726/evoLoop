@@ -503,12 +503,24 @@ test("dual-source history keeps the reader anchor, exhausts cursors, merges live
   });
   assert.ok(mobileAfter.inputHeight > mobileBefore.inputHeight && mobileAfter.composerHeight > mobileBefore.composerHeight,
     "a multiline draft grows the composer");
-  assert.ok(mobileAfter.messageHeight < mobileBefore.messageHeight,
-    `the message viewport gives space to the growing composer (${mobileBefore.messageHeight} -> ${mobileAfter.messageHeight})`);
+  // Below 1100 the page scrolls as one and the conversation keeps at least 260px: once it is that short, the page grows instead.
+  assert.ok(mobileAfter.messageHeight >= 260 && mobileAfter.messageHeight <= mobileBefore.messageHeight,
+    `the conversation keeps its floor as the composer grows (${mobileBefore.messageHeight} -> ${mobileAfter.messageHeight})`);
   assert.ok(mobileAfter.messageScrollHeight > mobileAfter.messageHeight, "long history remains scrollable after the composer grows");
   assert.ok(mobileAfter.messageBottom <= mobileAfter.composerTop + 1, "the grown composer still does not cover history");
   assert.ok(mobileAfter.composerBottom <= mobileAfter.viewportHeight + 1 && mobileAfter.pageWidth <= 390,
     `the grown composer stays in the viewport without horizontal overflow: ${JSON.stringify(mobileAfter)}`);
+  // On a taller phone there is room above that floor, and it is the message viewport that gives it up.
+  const messageHeight = () => page.evaluate(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight);
+  const nineLines = await textarea.inputValue();
+  await textarea.fill("");
+  await page.setViewportSize({ width: 390, height: 1200 });
+  await page.waitForFunction(() => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight > 320);
+  const tallBefore = await messageHeight();
+  await textarea.fill(nineLines);
+  await page.waitForFunction(height => document.querySelector<HTMLElement>(".workspace-timeline-scroll")!.clientHeight < height, tallBefore);
+  assert.ok(await messageHeight() >= 260, "the floor holds on the taller phone too");
+  await page.setViewportSize({ width: 390, height: 844 });
   if (await toolGroup.locator(".workspace-tools-toggle").getAttribute("aria-expanded") !== "true") await toolGroup.locator(".workspace-tools-toggle").click();
   const toolDetailTrigger = toolGroup.getByRole("button", { name: "查看工具详情：实时命令" });
   await toolDetailTrigger.focus();
