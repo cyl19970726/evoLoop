@@ -1,6 +1,7 @@
 /** The Tasks that are one agent's work: the goal map, and the Sessions its seat had (shared/person.ts). */
 import { sessionsOf } from "../../../shared/person";
 import { useResource, useResourceIf } from "../../data/hooks";
+import { useStops, type Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 
 export function useGiven(id: string) {
@@ -11,3 +12,6 @@ export function useGiven(id: string) {
     /** Something of it could not be read, and there is no older copy either. Of one without a seat nothing is ever drawn. */
     missed: own && (old[0] && !seat.data || old[1] && !map.data && !notThere(map)) };
 }
+
+/** Those it stands still in, by Task. */
+export const useStoppedIn = (id: string): ReadonlyMap<string, Stop> => new Map(useStops().stops.flatMap(stop => stop.member.id === id && stop.taskId ? [[stop.taskId, stop] as const] : []));

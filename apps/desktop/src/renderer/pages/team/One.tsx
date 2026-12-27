@@ -23,6 +23,7 @@ import { addressIn, linkedOf, repository } from "../task/side";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { Face, Named, type Who } from "./Face";
+import { GoOn } from "./GoOn";
 import { followWords, longWords } from "./handed";
 import { StopWords } from "./StopWords";
 import { Tell } from "./Tell";
@@ -146,7 +147,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
   };
   const began = detail && beganAt(detail, handoffs, assignment), follow = began ? followRead.data?.followUp : undefined, seen = began ? seenTo(follow, began) : null;
   const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, stops: stops.length, now: dayAt, who: whoever, me: actorId,
-    followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, whoever(seen.by)?.name ?? null, zone, now, followRead.freshness === "current") } : null, clock: at => clockTime(at, zone) });
+    followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, whoever(seen.by)?.name ?? null, zone, now, followRead.freshness === "current"), ...seen.noted && { noted: true as const } } : null, clock: at => clockTime(at, zone) });
   const said = detail && began ? saidOf(detail, handoffs, began) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
   const spent = item ? longWords(item, words, ms, day) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
   return (
@@ -169,7 +170,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
             <ol className="grid grid-cols-[auto_9px_minmax(0,1fr)] gap-x-3">
               {marks.map(mark => <Step key={mark.key} at={mark.at} look={mark.look} zone={zone} now={now}>{mark.look === "yours"
                 ? <button type="button" onClick={onToday} className="flex items-center gap-1 rounded-sm text-warning hover:underline">{mark.text}<ChevronRight size={14} aria-hidden="true" /></button> : mark.text}</Step>)}
-              {stops.map(stop => <Step key={stop.id} at={stop.since} look="bad" zone={zone} now={now}><StopWords loud stop={stop} members={members} zone={zone} now={now} /></Step>)}
+              {stops.map(stop => <Step key={stop.id} at={stop.since} look="bad" zone={zone} now={now}><div className="flex flex-col items-start gap-2"><p><StopWords loud stop={stop} members={members} zone={zone} now={now} /></p><GoOn stop={stop} /></div></Step>)}
             </ol>
           </Part>
         )}

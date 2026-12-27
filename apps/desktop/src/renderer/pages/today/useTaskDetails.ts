@@ -5,5 +5,5 @@ import { useResources } from "../../data/hooks";
 
 export function useTaskDetails(ids: readonly string[]): ReadonlyMap<string, TaskDetail> {
   const reads = useResources("task", ids);
-  return useMemo(() => new Map([...reads].map(([id, read]) => [id, read.data!])), [reads]);
+  return useMemo(() => new Map([...reads].flatMap(([id, read]) => read.data ? [[id, read.data] as const] : [])), [reads]);
 }

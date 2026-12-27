@@ -11,6 +11,7 @@ import { isSeatOf, type Item } from "../../../shared/steps";
 import type { TeamMember } from "../../../shared/team";
 import { stretchesOf, turnsOfEach, type DayTurn, type Stretch, type TeamDay } from "../../../shared/team-day";
 import { deliveryOf, returns, toldByService, wordsOf } from "../task/model";
+import { nobodyTries } from "./handed";
 
 /** `now`: goes on. `yours`: for the person. `bad`: it went wrong, or back. `late`: that is where it lies, and too long. */
 export type Look = "done" | "now" | "quiet" | "yours" | "bad" | "late";
@@ -24,7 +25,8 @@ export interface Known {
   assignment: TaskSessionAssignment | null;
   /** Every wording, oldest first; null: not read. Only asked for while nothing was handed over. */
   revisions: readonly TaskRevision[] | null;
-  followUp: { at: string; text: string } | null;
+  /** `noted`: written by the service itself. */
+  followUp: { at: string; text: string; noted?: true } | null;
   /** `beganAt`. */
   began: string;
   /** Its line in the list. Null: it is not there any more. */
@@ -84,7 +86,7 @@ function verdict(item: ConsumerObservation, flowName: string | null | undefined)
 }
 
 /** What the records say, whenever it was. */
-function recorded({ detail, handoffs, assignment, revisions, followUp, who: known }: Known): Array<Mark & { at: string }> {
+function recorded({ detail, handoffs, assignment, revisions, followUp, item: now, who: known }: Known): Array<Mark & { at: string }> {
   const who = (id: string): string => known(id)?.name ?? "有人", flow = detail.proposal?.flowName, use = detail.completion?.liveUse;
   const handed: Record<Handoff["state"], (step: Handoff) => [text: string, look: Look]> = {
     assigned: step => [`${who(step.assignedBy)}交给${who(step.recipientActorId)}`, "done"], accepted: step => [`${who(step.recipientActorId)}接了`, "done"],
@@ -109,7 +111,8 @@ function recorded({ detail, handoffs, assignment, revisions, followUp, who: know
         : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}${item.state === "todo" && before.state !== "todo" ? "重开了" : "改了任务"}`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
-    ...followUp ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
+    // Left to the lead, the service's own note of it is what is said last of all; not where the person is asked.
+    ...followUp && !(followUp.noted && now?.waits === "lead" && !now.yours) ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
   ];
 }
 
@@ -203,8 +206,8 @@ function standing({ item, late, words, day }: Known, going: boolean): Mark | nul
   if (item.yours) return as("在“今天”等你", "yours");
   // That somebody is at it a Run or the goal map tells; what only the Turns of the day tell, and those not read again, is not said.
   if (item.going) return going || item.byTurns && day && !day.whole ? null : as(words, "now");
-  // Whom that waits for, and how long, stands over the lines.
-  if (nothingSaid[item.waits] && !item.over) return null;
+  // Whom that waits for, and how long, stands over the lines; but not that it is for nobody.
+  if (nothingSaid[item.waits] && !item.over && words !== nobodyTries) return null;
   return item.waits === "turn" && item.place === 1 ? as("下一件就是这件", "now") : as(words, late ? "late" : "quiet");
 }
 
