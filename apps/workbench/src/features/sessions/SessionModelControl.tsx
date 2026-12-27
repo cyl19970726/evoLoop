@@ -22,7 +22,7 @@ const alert = 'rounded-md bg-warning-soft px-3 py-2 text-caption text-foreground
 export interface ModelControl {
   /** “调整模型与强度” / “收起调整”. */
   button: ReactNode;
-  /** Why the button cannot be used now, in one short line with where to fix it; null when it can, or while reading. */
+  /** Why the button cannot be used now, in one short line with where to fix it; null when it can, or before the first read. */
   blocked: AdjustBlocked | null;
   /** Facts that need checking (a failed read, an unknown or refused activation, a turn still on the old target). */
   alerts: ReactNode[];
@@ -32,17 +32,23 @@ export interface ModelControl {
   identifiers: IdentifierRow[];
 }
 
+/** The two reads the card's button and its “不能调整” line rest on. They are made when the card is drawn; what stands under it waits for them. */
+export function useModelReads(projectId:string,enabled=true){
+  const sessions=useProjectQuery(projectId,['runtime','sessions'],async signal=>{
+    const items=await sessionClient('',projectId).runtimeSessions(signal);
+    if(!Array.isArray(items))throw new Error('智能体列表响应不完整');
+    return items.filter(item=>item.projectId===projectId);
+  },{enabled});
+  const catalog=useProjectQuery(projectId,['runtime','models'],signal=>sessionClient('',projectId).models(signal),{enabled});
+  return {sessions,catalog};
+}
+
 /** One agent's configured target and native activation, as pieces for the 运行环境 card. */
 export function useModelControl({context,sessionId,recovery,busy,onApplied}:{
   context:MutationContext;sessionId:string;recovery:SessionRecoveryView|null;busy:boolean;onApplied():void;
 }):ModelControl{
   const {projectId}=context;
-  const sessions=useProjectQuery(projectId,['runtime','sessions'],async signal=>{
-    const items=await sessionClient('',projectId).runtimeSessions(signal);
-    if(!Array.isArray(items))throw new Error('智能体列表响应不完整');
-    return items.filter(item=>item.projectId===projectId);
-  });
-  const catalog=useProjectQuery(projectId,['runtime','models'],signal=>sessionClient('',projectId).models(signal));
+  const {sessions,catalog}=useModelReads(projectId);
   const [editing,setEditing]=useState(false);
   const [selectedModel,setSelectedModel]=useState('');
   // A recovery read can learn a newer revision or activation outcome after CLI/native writes: read the editor's
@@ -58,8 +64,13 @@ export function useModelControl({context,sessionId,recovery,busy,onApplied}:{
     void sessions.refetch();void catalog.refetch();
   },[recoveryKey]);
   const matches=(sessions.data??[]).filter(item=>item.id===sessionId);
-  const readError=sessions.error?errorText(sessions.error):catalog.error?errorText(catalog.error)
+  const answer=sessions.error?errorText(sessions.error):catalog.error?errorText(catalog.error)
     :sessions.data&&matches.length!==1?'受管智能体不在当前项目的唯一列表中':'';
+  // A read that failed with nothing to show forgets its error while it is read again: the warning stays until the new answer is in.
+  const unread=sessions.isPending||catalog.isPending;
+  const [lastError,setLastError]=useState('');
+  if(!unread&&lastError!==answer)setLastError(answer);
+  const readError=unread?lastError:answer;
   const runtime=!sessions.isError&&matches.length===1?matches[0]!:null;
   const models=catalog.isError?null:catalog.data??null;
   const profile=runtime?.executionProfile;
@@ -78,10 +89,11 @@ export function useModelControl({context,sessionId,recovery,busy,onApplied}:{
     :sessions.isPending?'正在读取受管配置':'未读到受管配置';
   const active=observedProfile?.activeRevisionId?
     `${observedProfile.activeModel??'未确认'} / ${observedProfile.activeReasoningEffort??'未记录'}`:'未确认';
-  // One reason, the first that applies, and only when the button is off for a reason a person can act on or should know.
-  const blocked=canEdit||reading||readError?null:adjustBlocked({permitted,pendingOperation:context.blocked,
+  // One reason, the first that applies, and only when the button is off for a reason a person can act on or should know. It stays while the two are
+  // read again (only the first read has nothing to say): a line that left and came back would move everything under the card twice.
+  const blocked=canEdit||sessions.isPending||catalog.isPending||readError?null:adjustBlocked({permitted,pendingOperation:context.blocked,
     runtimeReady:runtime?runtime.state==='ready':null,fullAccess:runtime?fullAccess:null,
-    catalog:models?models.status:null,viewMismatch});
+    catalog:models?models.status:null,viewMismatch:viewMismatch&&!reading});
   const alerts:ReactNode[]=[
     observedProfile?.activationState==='pending'&&busy&&<p key="busy" className={note} role="status">当前这一轮沿用旧配置；这一轮结束后在原对话线程应用新目标，新的任务启动会等待确认。</p>,
     observedProfile?.activationState==='unknown'&&<p key="unknown" className={alert} role="alert">原操作结果未知。请按“配置记录”里的修订与操作核对。</p>,
