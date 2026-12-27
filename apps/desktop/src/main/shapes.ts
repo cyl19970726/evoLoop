@@ -33,7 +33,7 @@ const resources: Record<ResourceName, Check> = {
   seat: body => Array.isArray(at(at(body, "detail"), "segments")) && lists("held", "unconfirmed")(body),
   ownOptions: body => typeof at(body, "allowed") === "boolean" && lists("repositories", "models")(body),
   ownSessions: body => Array.isArray(body) && body.every(sessionFits),
-  roleSkills: lists("items"), roleSettings: lists("items"), roleStanding: lists("lacks"), teamFile: body => lists("members", "squads")(body) && at(body, "lines") !== undefined, messageWords: body => typeof at(body, "words") === "string",
+  roleSkills: lists("items"), roleSettings: lists("items"), roleStanding: lists("lacks"), teamFile: body => lists("members", "squads")(body) && at(body, "lines") !== undefined && at(body, "leadersHear") !== undefined, messageWords: body => typeof at(body, "words") === "string",
   goal: object, role: object, discussion: object, session: object, taskPullRequests: object, taskWork: object,
   taskFollowUp: body => at(body, "followUp") === null || typeof at(at(body, "followUp"), "actionTaken") === "string",
   teamDay: body => lists("turns")(body) && object(at(body, "owners")) && object(at(body, "after")),

@@ -99,7 +99,7 @@ type Written = Array<{ name: string; title: string; lead: string | null; members
 /** What the client keeps of the squads and of who may write to whom, by the rules of the contract. */
 const filed = (into: Written, channels: Channel[] = []) => {
   const squads = into.map(({ lead, ...one }): Squad => ({ ...one, ...lead !== null && { lead } }));
-  return { squads: into.map((one, n) => ({ ...one, decides: squadDecides(squads[n]!), up: squadUp(squads[n]!) })),
+  return { leadersHear: into.some(one => one.lead !== null) ? true : null, squads: into.map((one, n) => ({ ...one, decides: squadDecides(squads[n]!), up: squadUp(squads[n]!) })),
     lines: teamChannels({ squads, channels, notices: { to: "统筹", sender: "as-service", level: "all" } }).map(line => "between" in line ? { between: line.between, always: line.within === "project" } : { from: line.from, to: line.to }) };
 };
 /** What eight of them said to each other today (board 83), and what they asked the person. `squads`: whether it is written who belongs together. */

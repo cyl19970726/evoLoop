@@ -47,6 +47,13 @@ test("the desktop pages: one squad", { skip, timeout: 180_000 }, async t => {
     await page.keyboard.press("Escape"); await beside.waitFor({ state: "detached", timeout: 3_000 }); await page.getByRole("heading", { name: "开发组", level: 1 }).waitFor({ timeout: 1_000 });
   });
 
+  await t.test("while notices do not travel in packets its leader hears of nothing: that is said, and no table of what does not happen", async t => {
+    const day = itsSquads(four), file = day.resources["resource:teamFile"] as { data: object }, { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquad(page, "开发组");
+    const rules = region(page, "什么事，到谁那里"); await rules.getByRole("table").waitFor({ timeout: 3_000 });
+    for (const [leadersHear, said] of [[false, "通知包没开，组长收不到：什么事都还是先到统筹"], [null, "什么事先到谁那里没读到"]] as const) { await push(page, "resource:teamFile", { ...file, data: { ...file.data, leadersHear } }); await rules.getByText(said, { exact: true }).waitFor({ timeout: 3_000 }); assert.equal(await rules.getByRole("table").count(), 0); }
+    await region(page, "组长自己能定").waitFor({ timeout: 1_000 });
+  });
+
   await t.test("without a leader: no rules of whom things go to, for there are none; who is in it, and what is written of who may write to whom", async t => {
     const day = itsSquads(none), { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquad(page, "开发组");
     assert.deepEqual(await each(region(page, "谁能找谁").getByRole("listitem")), ["开发甲 运行中", "开发乙 停住了", "统筹 跟全组，随时"]); for (const name of ["什么事，到谁那里", "组长自己能定"]) assert.equal(await region(page, name).count(), 0);

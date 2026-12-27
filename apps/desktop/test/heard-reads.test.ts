@@ -13,11 +13,19 @@ test("who signs with what and who belongs together; read again when looked at, w
   const from = await service(t), app = client(t, tempDir(t), testCipher, patient); let now: unknown = written();
   from.routes = (method, path) => method === "GET" && path === "/team" ? { status: 200, body: now } : null;
   const spaceId = await signedIn(app, from), ref = { name: "teamFile" } as const, first = see<TeamFile>(app, spaceId, ref), squads = (count: number) => (item: { data?: TeamFile | null; freshness: string }) => item.data?.squads.length === count && item.freshness === "current";
-  assert.deepEqual((await first.until(squads(0))).data, { members: [{ name: "dev-a", roleId: role, actorId: "as-1", sessionId: session }, { name: "dev-b", roleId: role, actorId: "as-2", sessionId: null }], sender: "as-service", squads: [], lines: [] });
+  assert.deepEqual((await first.until(squads(0))).data, { members: [{ name: "dev-a", roleId: role, actorId: "as-1", sessionId: session }, { name: "dev-b", roleId: role, actorId: "as-2", sessionId: null }], sender: "as-service", squads: [], lines: null, leadersHear: null });
   first.leave(); now = written("dev"); const read = see<TeamFile>(app, spaceId, ref);
   assert.deepEqual((await read.until(squads(1))).data!.squads, [{ name: "dev", title: "dev", lead: null, members: ["dev-b"], decides: [], up: null }]);
   now = written("dev", "reception"); app.setVisible(false); app.setVisible(true); await read.until(squads(2));
-  now = null; from.drop(); assert.deepEqual((await read.until(squads(0))).data, { members: [], sender: null, squads: [], lines: [] }, "nothing was ever written of the team");
+  now = null; from.drop(); assert.deepEqual((await read.until(squads(0))).data, { members: [], sender: null, squads: [], lines: null, leadersHear: null }, "nothing was ever written of the team");
+});
+
+test("whether the leaders hear of anything first is asked only where a squad has one; not read is neither yes nor no", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, patient), plain = written("dev"), led = { ...plain, spec: { ...plain.spec, channels: [], squads: [{ name: "dev", lead: "dev-b", members: ["dev-b"] }] } }; let now: object = plain, answer: object | null = { items: [], packets: true }, asked = 0;
+  from.routes = (method, path) => method !== "GET" ? null : path === "/team" ? { status: 200, body: now } : path.startsWith("/work-management/notices") ? (asked += 1, answer ? { status: 200, body: answer } : { status: 500, body: {} }) : null;
+  const spaceId = await signedIn(app, from), ref = { name: "teamFile" } as const, look = async () => { const read = see<TeamFile>(app, spaceId, ref), { data } = await read.until(item => item.freshness === "current" && item.data?.squads[0]?.lead === ("channels" in (now as typeof led).spec ? "dev-b" : null) && item.data.leadersHear === expected); read.leave(); return data!; };
+  let expected: boolean | null = null; await look(); assert.equal(asked, 0);
+  now = led; expected = true; await look(); assert.equal(asked > 0, true); answer = { items: [], packets: false }; expected = false; await look(); answer = null; expected = null; assert.equal((await look()).squads.length, 1, "the rest is there without it");
 });
 
 test("the first line of a message, and none of the rest of it; one that is gone says so", async t => {

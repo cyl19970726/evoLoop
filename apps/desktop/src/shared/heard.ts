@@ -32,6 +32,8 @@ export interface TeamFile {
   squads: Array<{ name: string; title: string; lead: string | null; members: string[]; /** What its leader may decide of its own Tasks. */ decides: SquadRight[]; /** When the one above hears of what the leader has; null: nobody leads it. */ up: { stuck: string; again: string; done: "now" | "daily" } | null }>;
   /** Who may write to whom, the lines a squad brings among them: by name, a sender by its name or by what it signs with. `always`: not only inside a Task they share. Null: nothing is written of it. */
   lines: Array<{ between: string[]; always: boolean } | { from: string[]; to: string }> | null;
+  /** Whether what a squad is told goes to its leader first, as it does only while the notices travel in packets. Null: nobody leads one, or it was not read. */
+  leadersHear: boolean | null;
 }
 
 const most = 200;

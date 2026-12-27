@@ -10,7 +10,7 @@ import type { TeamMember } from "../src/shared/team";
 
 const member = (id: string, more: Partial<TeamMember> = {}): TeamMember => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: `s-${id}`, state: null, sessionIds: [`s-${id}`], ...more }) as TeamMember;
 const names = ["lead", "a1", "a2", "a3", "b1", "b2", "solo"], members = names.map(name => member(name, name === "lead" ? { lead: true } : {}));
-const file = (spec: object) => teamFileOf({ spec: { routes: [], members: names.map(name => ({ name, roleId: `role-${name}`, actorId: `as-${name}`, sessionId: `s-${name}` })), notices: { to: "lead", sender: "as-service", level: "all" }, channels: [], ...spec } } as unknown as TeamRevision);
+const file = (spec: object) => teamFileOf({ spec: { routes: [], members: names.map(name => ({ name, roleId: `role-${name}`, actorId: `as-${name}`, sessionId: `s-${name}` })), notices: { to: "lead", sender: "as-service", level: "all" }, channels: [], ...spec } } as unknown as TeamRevision, true);
 const led = { name: "a", title: "甲组", lead: "a1", members: ["a2", "a3"] }, other = { name: "b", title: "乙组", members: ["b1", "b2"] };
 const told = ({ who, at, way, always }: Line) => [who.kind === "lead" ? "统筹" : who.name, at.join("、"), way, always];
 const reach = (spec: object, name = "a") => { const all = file(spec), found = reachOf(all.squads.find(one => one.name === name)!, members, all)!; return { among: found.among, outside: found.outside.map(told) }; };
@@ -58,7 +58,7 @@ test("said twice it is drawn once, at the more of the two", () => {
 test("the one above who is written into a squad is outside of it; with no word of who may write to whom, none is said", () => {
   assert.deepEqual(reach({ squads: [{ name: "a", members: ["lead", "a1", "a2"] }], channels: [{ between: ["lead", "a1"], within: "task" }] }), { among: [], outside: [["统筹", "a1、a2", "both", true]] });
   const silent = file({ squads: [plain], channels: undefined }); assert.equal(silent.lines, null); assert.equal(reachOf(silent.squads[0]!, members, silent), null);
-  const { lines, ...before } = silent; assert.deepEqual([resourceFits("teamFile", silent), resourceFits("teamFile", before)], [true, false], "one kept from before is read again");
+  const { lines, ...before } = silent; assert.deepEqual([resourceFits("teamFile", silent), resourceFits("teamFile", before), resourceFits("teamFile", { ...silent, leadersHear: undefined })], [true, false, false], "one kept from before is read again");
 });
 
 /** Not the drawing, but what it must never do: two lines that are not one share no piece of the way and no end, and each end stands at whom it is of. */

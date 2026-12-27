@@ -12,7 +12,7 @@ const members = [member("lead", { lead: true }), member("a1"), member("a2"), mem
 const signed = (id: string, more: object = {}) => ({ name: id, roleId: `role-${id}`, actorId: `as-${id}`, sessionId: null, ...more });
 const squad = (name: string, title: string, lead: string | null, members: string[]): TeamFile["squads"][number] => ({ name, title, lead, members, decides: [], up: null });
 const squads = [squad("a", "甲组", "a1", ["a1", "a2", "a3"]), squad("b", "乙组", null, ["b1"])];
-const file = (more: Partial<TeamFile> = {}): TeamFile => ({ members: members.map(({ id }) => signed(id)), sender: "as-service", lines: [], squads, ...more });
+const file = (more: Partial<TeamFile> = {}): TeamFile => ({ members: members.map(({ id }) => signed(id)), sender: "as-service", lines: [], leadersHear: null, squads, ...more });
 const item = (id: string, more: Partial<Item>): Item => ({ key: id, taskId: id, title: id, step: "做", waits: "take", since: null, by: null, from: null, back: false, yours: false, going: false, over: false, ...more });
 
 test("each squad with who leads it first and once; the lead and who is in none stand above them", () => {
@@ -38,8 +38,8 @@ test("who belongs together goes by role and Session, not by what they sign with:
   const { rows, shared } = heardToday({ day: { owners: {}, said: [{ id: "m1", at: "2026-01-15T01:00:00.000Z", from: "as-a1", sessionId: "s-a2" }, { id: "m2", at: "2026-01-15T01:00:00.000Z", from: "both", sessionId: "s-a1" }] }, members, file: alike, decisions: null, me: "me", since: "2026-01-15T00:00:00.000Z" });
   assert.deepEqual(rows.map(({ id, own, others }) => [id, own, others]), [["squad:a", 1, 0], ["squad:b", 0, 0]]); assert.equal(shared, 1, "whose words those were cannot be told");
   const seats = [member("x", { roleId: "r", sessionIds: ["sx"] }), member("y", { roleId: "r", sessionIds: ["sy"] })], line = (name: string, sessionId: string | null) => ({ name, roleId: "r", actorId: name, sessionId });
-  assert.deepEqual([...squadOf(seats, { members: [line("y", "sy")], sender: null, lines: [], squads: [squad("a", "甲组", null, ["y"])] })], [["y", "a"]]);
-  assert.deepEqual([...squadOf(seats, { members: [line("y", null)], sender: null, lines: [], squads: [squad("a", "甲组", null, ["y"])] })], [], "which of two seats is not said");
+  assert.deepEqual([...squadOf(seats, { members: [line("y", "sy")], sender: null, lines: [], leadersHear: null, squads: [squad("a", "甲组", null, ["y"])] })], [["y", "a"]]);
+  assert.deepEqual([...squadOf(seats, { members: [line("y", null)], sender: null, lines: [], leadersHear: null, squads: [squad("a", "甲组", null, ["y"])] })], [], "which of two seats is not said");
 });
 
 test("what is said from one squad to another, each way by itself, and what is told the lead; the rest is between nobody", () => {
@@ -55,7 +55,7 @@ test("what lies between two squads: handed on by one, for the other to take up",
   assert.deepEqual(halfway(long, at).map(({ item, from, to }) => [item.key, from, to]), [["over", "a", "b"], ["signed", "b", "a"]]);
   // Two seats of one role, both in the squad: which of them is not told, and need not be.
   const two = [member("x", { roleId: "r" }), member("y", { roleId: "r" }), member("b1")], line = (name: string, roleId: string) => ({ name, roleId, actorId: name, sessionId: `s-${name}` });
-  const written: TeamFile = { sender: null, lines: [], members: [line("x", "r"), line("y", "r"), line("b1", "role-b1")], squads: [squad("a", "甲组", null, ["x", "y"]), squad("b", "乙组", null, ["b1"])] };
+  const written: TeamFile = { sender: null, lines: [], leadersHear: null, members: [line("x", "r"), line("y", "r"), line("b1", "role-b1")], squads: [squad("a", "甲组", null, ["x", "y"]), squad("b", "乙组", null, ["b1"])] };
   assert.equal(squadsAt(two, written)("r"), "a"); assert.equal(squadsAt(two, { ...written, squads: [squad("a", "甲组", null, ["x"])] })("r"), null, "one of them is in none");
 });
 

@@ -56,7 +56,8 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
         {leader && squad.up && (
           <section aria-label="什么事，到谁那里">
             <Title>什么事，到谁那里</Title>
-            <div className="overflow-x-auto rounded-lg border border-line-strong bg-card">
+            {/* Only in packets do its things go to its leader first: without them the table would be of what does not happen. */}
+            {file.leadersHear !== true ? <p role="status" className="rounded-lg border border-line-strong bg-card px-4 py-3.5">{file.leadersHear === false ? <>通知包没开，组长收不到：什么事都还是先到{above}</> : "什么事先到谁那里没读到"}</p> : <div className="overflow-x-auto rounded-lg border border-line-strong bg-card">
               <table className="w-full border-collapse text-left">
                 <thead><tr className="h-9 text-label text-text-secondary"><th scope="col" className="px-4 font-normal">什么事</th>{["组长", above, "你"].map(name => <th key={name} scope="col" className="px-3 font-normal">{name}</th>)}</tr></thead>
                 <tbody>{rulesOf(squad.up).map(rule => (
@@ -66,7 +67,7 @@ export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFac
                   </tr>
                 ))}</tbody>
               </table>
-            </div>
+            </div>}
           </section>
         )}
         {(leader || most > 0) && (
