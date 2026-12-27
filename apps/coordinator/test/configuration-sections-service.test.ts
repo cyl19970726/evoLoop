@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { at, connect, mine, ok, origin, projectId, restart, service, serviceLog, tell, tokens, until, working } from "./own-session-harness.js";
+import { at, connect, databaseAway, leader, mine, ok, origin, projectId, restart, service, serviceLog, tell, tokens, until, working } from "./own-session-harness.js";
 
 const file = (name: string) => JSON.parse(readFileSync(at(name), "utf8")), right = () => file("right.json");
 const put = (content: unknown) => writeFileSync(at("integrations.json"), JSON.stringify(content), { mode: 0o600 });
@@ -66,4 +66,27 @@ test("where a mistake cannot be kept to its section the file is refused as befor
   put({ ...right(), runtime: { ...right().runtime, materialCli: "not this" } });
   assert.deepEqual(await configuration(), { state: "refused", sections: [{ section: "runtime.materialCli", state: "wrong" }] });
   put(right()); assert.deepEqual(await configuration(), { state: "ok", sections: [] }); await own();
+});
+
+test("somebody named for 按词找, and two groups of which nobody can tell who signs: /health says so by itself, and goes on saying it at once while the database is away", async () => {
+  const client = await connect();
+  try {
+    await client.query("SET session_replication_role=replica"); // the groups alone: their Sessions belong to no Role that anybody signs for
+    for (const [n, sessionId] of [randomUUID(), randomUUID()].entries()) {
+      await client.query(`INSERT INTO runtime_session(project_id,session_id,role_id,cwd,authorization_scope,sandbox,approval_policy,state,version,native_thread_id,native_session_id,operation_id,actor_id,created_at,updated_at)
+        VALUES($1,$2,$3,'/tmp/group','project','danger-full-access','never','ready',1,$4,$5,$6,'nobody',now(),now())`, [projectId, sessionId, randomUUID(), `thread-${n}`, `native-${n}`, randomUUID()]);
+      await client.query(`INSERT INTO message_group(project_id,group_id,provider,connection_id,conversation_id,label,conversation_kind,audience,owner_actor_id,session_id,wake,reply_limit_minutes,state,changed_by,registered_by,version,created_at,updated_at)
+        VALUES($1,$2,'wechat','wx',$3,$4,'group','agency',$5,$6,'doorbell',30,'paused',$5,$5,1,now(),now())`, [projectId, randomUUID(), `group-${n}@chatroom`, `${n + 1} 号群`, leader, sessionId]);
+    }
+  } finally { await client.end(); }
+  put({ ...right(), groupHarness: [{ projectId, enabled: true, actorId: "requirements", defect: { owner: "dev" }, findReaderActorIds: [leader] }] }); await restart();
+  const partly = { state: "partly", sections: [{ section: "groupHarness", state: "partly" }] };
+  assert.deepEqual(await until("it was asked who signs", configuration, found => (found as { state: string }).state !== "ok"), partly);
+  assert.match(serviceLog(), /groupHarness: 0\.findReaderActorIds\.0: shut out, as it may speak for several groups: it signs for 0, and for 2 nobody can tell who signs/);
+  await databaseAway(0, async () => {
+    // It may not write then, which is another matter and its status says so.
+    const began = Date.now(), { configuration } = await (await fetch(`${origin}/health`)).json() as { configuration: unknown };
+    assert.deepEqual(configuration, partly); assert.ok(Date.now() - began < 2000, "it does not wait for the database");
+  });
+  assert.doesNotMatch(serviceLog().slice(serviceLog().lastIndexOf("shut out")), /every section is right again/);
 });

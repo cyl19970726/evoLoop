@@ -424,18 +424,20 @@ test("the first word in a group: what they said, what its assistant sent through
   await pool.query("UPDATE pgmigrations SET run_on='2026-11-10T00:00:00Z' WHERE name LIKE '215%'");
   try { assert.equal((await ask("group-first-reply")).before!.state, "unread"); } finally { await pool.query("UPDATE pgmigrations SET run_on='2026-10-20T00:00:00Z' WHERE name LIKE '215%'"); }
   // The assistant of the other group sends with a script of its own: whether that was noted is up to what the configuration takes for a send command.
-  const items = [{ type: "commandExecution", command: "python3 tools/example.py say --id 1 --text 好了", aggregatedOutput: "", exitCode: 0, status: "completed", startedAt: at(15, 404) }];
-  const looked = async (turnId: string, sendCommand: string) => {
+  const looked = async (turnId: string, sendCommand: string, exitCode = 0) => {
+    const items = [{ type: "commandExecution", command: "python3 tools/example.py say --id 1 --text 好了", aggregatedOutput: "", exitCode, status: "completed", startedAt: at(15, 404) }];
     const facts = recognizeTurn(items, [], { readCommand: "example\\.py read", sendCommand });
     await turn(turnId, at(15, 402), at(15, 410), facts.directSends, facts.directSentAt, otherGroupSession, groups[1]);
     const { of, hit, words } = (await ask("group-first-reply")).after!;
     return [of, hit, /另有 (\d+) 个群这段里一句发话都没记到，先核发送命令认不认得/.exec(words)?.[1]];
   };
+  const never = (from: string, to: string) => new PgNumbers(pool, projectId).at(reads => reads.groupsNeverPastGate({ from, to }));
   assert.deepEqual(await looked("first-8", "another\\.py say"), [9, 4, "1"], "it takes something else for one: that is no reply, and it is said that this is to be looked at first");
-  assert.deepEqual(await looked("first-9", "example\\.py say"), [9, 3, undefined]);
-  assert.deepEqual((await new PgNumbers(pool, projectId).at(reads => reads.groupsLookedAt({ from: at(15, 410), to: at(15, 500) }))), [groups[1]], "a Turn that was over just then");
-  await harness.recordObservation({ turn: { groupId: groups[1], sessionId: otherGroupSession, turnId: "first-10", messageId: randomUUID(), startedAt: at(15, 440), settledAt: at(15, 450), conversationId: null }, readState: "unreadable", itemCount: 0, platformResults: 0, rejections: [], observedAt: at(15, 450) }, 99);
-  assert.deepEqual((await new PgNumbers(pool, projectId).at(reads => reads.groupsLookedAt({ from: at(15, 411), to: at(15, 500) }))), [], "it was looked at, and could not be read");
+  assert.deepEqual([await never(at(15, 410), at(15, 500)), await never(at(15, 300), at(15, 402)), await never(at(15, 300), at(15, 403))], [[groups[1]], [], [groups[1]]], "a Turn that ran at some time in it");
+  await harness.recordObservation({ turn: { groupId: groups[1], sessionId: otherGroupSession, turnId: "first-9", messageId: randomUUID(), startedAt: at(15, 440), settledAt: at(15, 450), conversationId: null }, readState: "unreadable", itemCount: 0, platformResults: 0, rejections: [], observedAt: at(15, 450) }, 99);
+  assert.deepEqual(await never(at(15, 411), at(15, 500)), [], "it was looked at, and could not be read");
+  assert.deepEqual(await looked("first-10", "example\\.py say", 1), [9, 4, undefined], "it knows the command, which did not send");
+  assert.deepEqual(await looked("first-11", "example\\.py say"), [9, 3, undefined]);
 });
 
 test("real use that went badly, by when it was used; before there was such a record, none is no answer", async () => {

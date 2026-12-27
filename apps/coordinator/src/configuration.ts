@@ -398,13 +398,12 @@ export function improvementSenderProblems(loaded: Pick<Awaited<ReturnType<typeof
 }
 /**
  * Somebody named for 按词找 whom nobody can be, who may not open a Session, or who may speak for several groups, as a Session whose signer cannot be told may be
- * anybody's: to whoever comes as that name nothing is there, and the answer does not say why. `signers`: who signs in the Session of each group (`signersOf`).
+ * anybody's: to whoever comes as that name nothing is there, and the answer does not say why. `signers`: who signs in the Session of each group (`GroupSigners`).
  */
-export async function findReaderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "groupHarness">, people: readonly Principal[], signers: (projectId: string) => Promise<ReadonlyArray<string | null>>): Promise<SectionProblem[]> {
+export function findReaderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "groupHarness">, people: readonly Principal[], signers: (projectId: string) => ReadonlyArray<string | null>): SectionProblem[] {
   const wrong: string[] = [];
   for (const [at, { projectId, enabled, findReaderActorIds }] of (loaded.groupHarness ?? []).entries()) {
-    // What cannot be asked of the database now is said elsewhere.
-    const signs = enabled && findReaderActorIds.length ? await signers(projectId).catch(() => []) : [], untold = signs.filter(actorId => actorId === null).length;
+    const signs = enabled ? signers(projectId) : [], untold = signs.filter(actorId => actorId === null).length;
     for (const [n, actorId] of findReaderActorIds.entries()) {
       const own = signs.filter(one => one === actorId).length;
       if (!people.some(person => person.actorId === actorId && hasPermission(person, projectId, "session"))) wrong.push(`${at}.findReaderActorIds.${n}: not in the identity file for this project with session`);

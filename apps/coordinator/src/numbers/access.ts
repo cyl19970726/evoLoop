@@ -37,18 +37,38 @@ export const ownPeople = (configuration: () => Promise<Pick<Settings, "groupHarn
   return new Map((settings.groupHarness ?? []).filter(entry => entry.projectId === projectId).flatMap(entry => entry.groups.map(group => [group.groupId, group.owners] as const)));
 };
 
-/** Who signs in the Session of each group; null: it cannot be told now. */
-export async function signersOf(groupSessions: readonly string[], signer: (sessionId: string) => Promise<string | null>): Promise<Array<string | null>> {
-  const signers: Array<string | null> = [];
-  for (const sessionId of groupSessions) signers.push(await signer(sessionId).catch(() => null));
-  return signers;
-}
 /**
  * How many groups `actorId` signs for. Whoever reserved a Session is not who signs in it. A Session whose signer cannot be told now may be anybody's, so it
  * counts for everybody.
  */
 export async function groupsSignedBy(groupSessions: readonly string[], signer: (sessionId: string) => Promise<string | null>, actorId: string): Promise<number> {
-  return (await signersOf(groupSessions, signer)).filter(signs => signs === null || signs === actorId).length;
+  let groups = 0;
+  for (const sessionId of groupSessions) { const signs = await signer(sessionId).catch(() => null); if (signs === null || signs === actorId) groups++; }
+  return groups;
+}
+/**
+ * Who signs in the Session of each group (null: nobody can tell), for what /health says of the configuration: asked now and then and kept here, so that asking
+ * /health asks no database and never waits for one. What cannot be asked now stays as it was last.
+ */
+export class GroupSigners {
+  private readonly kept = new Map<string, ReadonlyArray<string | null>>();
+  private looking = false;
+  constructor(private readonly deps: { projects(): Promise<readonly string[]>; groupSessions(projectId: string): Promise<readonly string[]>; signer(projectId: string, sessionId: string): Promise<string | null> }) {}
+  /** Nothing, as long as it was never answered. */
+  readonly of = (projectId: string): ReadonlyArray<string | null> => this.kept.get(projectId) ?? [];
+  /** One round; none while the one before still waits for its answer. */
+  async look(): Promise<void> {
+    if (this.looking) return;
+    this.looking = true;
+    try {
+      for (const projectId of await this.deps.projects().catch(() => [])) await this.ask(projectId).then(signers => { this.kept.set(projectId, signers); }, () => { /* The next round asks again. */ });
+    } finally { this.looking = false; }
+  }
+  private async ask(projectId: string): Promise<Array<string | null>> {
+    const signers: Array<string | null> = [];
+    for (const sessionId of await this.deps.groupSessions(projectId)) signers.push(await this.deps.signer(projectId, sessionId));
+    return signers;
+  }
 }
 
 /**

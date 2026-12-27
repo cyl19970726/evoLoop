@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { findReaderProblems, improvementSenderProblems, improvementSettings, loadIntegrations, templatesAtStart } from "../src/configuration.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
+import { GroupSigners } from "../src/numbers/access.js";
 import { buildServer } from "../src/server.js";
 import { nominatorClass, senderClassesFrom } from "../src/session-messages/sender.js";
 import type { WorkflowService } from "@evoloop/core";
@@ -278,11 +279,11 @@ test("improvementTasks: a project that is not listed has nothing settled; a list
 test("somebody named for 按词找 whom nobody can be, or who may not open a Session, is said by /health, without the name", async () => {
   const people = [{ actorId: "reviewer", projectIds: [projectId], permissions: ["session"] }, { actorId: "mute", projectIds: [projectId], permissions: ["task"] },
     { actorId: "elsewhere", projectIds: [randomUUID()], permissions: ["session"] }] as Principal[];
-  const nobody = async () => [], entry = (...findReaderActorIds: string[]) => load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds }] });
-  for (const names of [[], ["reviewer"]]) { const loaded = await entry(...names); assert.equal(loaded.groupHarness?.length, 1, loaded.groupHarnessError ?? ""); assert.deepEqual(await findReaderProblems(loaded, people, nobody), []); }
-  assert.deepEqual(await findReaderProblems(await load({}), people, nobody), []);
+  const nobody = () => [], entry = (...findReaderActorIds: string[]) => load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds }] });
+  for (const names of [[], ["reviewer"]]) { const loaded = await entry(...names); assert.equal(loaded.groupHarness?.length, 1, loaded.groupHarnessError ?? ""); assert.deepEqual(findReaderProblems(loaded, people, nobody), []); }
+  assert.deepEqual(findReaderProblems(await load({}), people, nobody), []);
   for (const name of ["reviewre", "mute", "elsewhere"]) {
-    const problems = await findReaderProblems(await entry("reviewer", name), people, nobody), health = await configurationReport([], async () => ({ problems }), () => {})();
+    const problems = findReaderProblems(await entry("reviewer", name), people, nobody), health = await configurationReport([], async () => ({ problems }), () => {})();
     assert.deepEqual(health, { state: "partly", sections: [{ section: "groupHarness", state: "partly" }] });
     assert.match(problems[0]!.detail, /^0\.findReaderActorIds\.1: /); assert.doesNotMatch(JSON.stringify(problems), new RegExp(name));
   }
@@ -292,24 +293,46 @@ test("somebody named for 按词找 whom nobody can be, or who may not open a Ses
 
 test("somebody named for 按词找 who may speak for several groups is said by /health too, with how many groups and no name", async () => {
   const people = [{ actorId: "reviewer", projectIds: [projectId], permissions: ["session"] }, { actorId: "assistant", projectIds: [projectId], permissions: ["session"] }] as Principal[];
-  const said = async (signers: Array<string | null> | Error, enabled = true) => {
+  const said = async (signers: Array<string | null>, enabled = true) => {
     const loaded = await load({ groupHarness: [{ projectId, enabled, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds: ["reviewer", "assistant"] }] });
-    return (await findReaderProblems(loaded, people, async asked => { assert.equal(asked, projectId); if (signers instanceof Error) throw signers; return signers; })).map(({ section, state, detail }) => [section, state, detail]);
+    return (findReaderProblems(loaded, people, asked => { assert.equal(asked, projectId); return signers; })).map(({ section, state, detail }) => [section, state, detail]);
   };
   const out = (n: number, own: number, untold: number) => `0.findReaderActorIds.${n}: shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs`;
   assert.deepEqual([await said([]), await said(["assistant", "other", "other"]), await said([null, "other"])], [[], [], []], "one group is its own");
   assert.deepEqual(await said([null, "other", null]), [["groupHarness", "partly", `${out(0, 0, 2)}; ${out(1, 0, 2)}`]]);
   assert.deepEqual(await said([null, "assistant"]), [["groupHarness", "partly", out(1, 1, 1)]]);
   assert.deepEqual(await said(["assistant", "assistant"]), [["groupHarness", "partly", out(1, 2, 0)]]);
-  assert.deepEqual([await said([null, null], false), await said(new Error("the database is away"))], [[], []], "turned off, nobody is let in anyway; what cannot be asked is not guessed");
+  assert.deepEqual(await said([null, null], false), [], "turned off, nobody is let in anyway");
   // Asked again each time, and the log has each reason once: first the name, then the groups, then fewer of them, and nothing once it is known who signs.
   const lines: string[] = [], loaded = await load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds: ["reviewer"] }] });
   let known: Principal[] = [], signers: Array<string | null> = [null, null, null];
-  const report = configurationReport([], async () => ({ problems: await findReaderProblems(loaded, known, async () => signers) }), line => lines.push(line));
+  const report = configurationReport([], async () => ({ problems: findReaderProblems(loaded, known, () => signers) }), line => lines.push(line));
   const told = async () => { const { state, sections } = await report(); assert.deepEqual(await report(), { state, sections }); return [state, sections.map(one => `${one.section} ${one.state}`), lines.splice(0)]; };
   const partly = (detail: string) => ["partly", ["groupHarness partly"], [`Private configuration partly: groupHarness partly. groupHarness: ${detail}`]];
   assert.deepEqual(await told(), partly("0.findReaderActorIds.0: not in the identity file for this project with session"));
   known = people; assert.deepEqual(await told(), partly(out(0, 0, 3)));
   signers = [null, null, "assistant"]; assert.deepEqual(await told(), partly(out(0, 0, 2)));
   signers = [null, "other", "assistant"]; assert.deepEqual(await told(), ["ok", [], ["Private configuration: every section is right again."]]);
+});
+
+test("who signs for the groups is asked apart from /health, which never waits for it and keeps what was answered last", async () => {
+  const other = randomUUID(), asked: string[] = [], lines: string[] = [], loaded = await load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds: ["reviewer"] }] });
+  let projects = async () => [other, projectId], sessions: (id: string) => Promise<string[]> = async () => ["one", "two"], signer: (id: string) => Promise<string | null> = async () => null;
+  const signers = new GroupSigners({ projects: () => projects(), groupSessions: id => { asked.push(id); return sessions(id); }, signer: (id, sessionId) => { asked.push(`${id} ${sessionId}`); return signer(sessionId); } });
+  const people = [{ actorId: "reviewer", projectIds: [projectId], permissions: ["session"] }] as Principal[], report = configurationReport([], async () => ({ problems: findReaderProblems(loaded, people, signers.of) }), line => lines.push(line));
+  const said = async () => [(await report()).state, lines.splice(0).length], away = async () => { throw new Error("the database is away"); };
+  assert.deepEqual([await said(), asked], [["ok", 0], []], "not asked so far, and /health does not ask");
+  await signers.look(); assert.deepEqual([signers.of(projectId), asked], [[null, null], [other, `${other} one`, `${other} two`, projectId, `${projectId} one`, `${projectId} two`]]);
+  assert.deepEqual([await said(), await said()], [["partly", 1], ["partly", 0]]);
+  // Whatever cannot be asked: it stays as it was, and the log is not told that all is right.
+  sessions = away; await signers.look(); assert.deepEqual(await said(), ["partly", 0]);
+  sessions = async () => ["one", "two"]; signer = async id => id === "two" ? away() : "somebody"; await signers.look(); assert.deepEqual([signers.of(projectId), await said()], [[null, null], ["partly", 0]], "half of an answer is none");
+  signer = async () => null; projects = away; await signers.look(); assert.deepEqual(await said(), ["partly", 0]);
+  projects = async () => [other, projectId]; signer = async () => "somebody"; sessions = async id => id === other ? away() : ["one", "two"];
+  await signers.look(); assert.deepEqual([signers.of(other), signers.of(projectId), await said()], [[null, null], ["somebody", "somebody"], ["ok", 1]], "one project is not kept from its answer by another");
+  // An answer that does not come: /health does not wait, and no second question is put after the first.
+  let answer = (_sessions: string[]) => {}; sessions = () => new Promise(done => { answer = done; }); asked.length = 0;
+  const waiting = signers.look(); await signers.look(); await new Promise(setImmediate); assert.deepEqual([asked, await said()], [[other], ["ok", 0]]);
+  sessions = async () => []; answer([]); await waiting; assert.deepEqual([asked, signers.of(other)], [[other, projectId], []]);
+  await signers.look(); assert.equal(asked.length, 4, "and the next round asks again");
 });
