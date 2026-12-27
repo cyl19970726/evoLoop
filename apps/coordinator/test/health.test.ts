@@ -88,11 +88,12 @@ test("the last good backup: only its time, none when nobody said where, and neve
 
 test("a disk that does not answer keeps nobody waiting and is asked once, and what is not known is null", async () => {
   const hang = later(); let asked = 0;
-  const base = { loops: new Loops(clock()), gateway: () => ({ state: "off" as const, at: null }), backupStatusFile: undefined, minimumFreeGib: "2" };
+  const work = { state: "unknown" as const, why: [], since: null, lastFinishedAt: null, checkedAt: null };
+  const base = { loops: new Loops(clock()), gateway: () => ({ state: "off" as const, at: null }), work: () => work, backupStatusFile: undefined, minimumFreeGib: "2" };
   const read = moreHealth({ ...base, waitMs: 20, freeBytes: async () => { asked++; await hang.promise; return 7; }, lastGoodBackup: () => { throw new Error("no"); } } as never);
   const started = Date.now(), answers = await Promise.all([read(), read(), read()]);
   assert.ok(Date.now() - started < 1000);
-  assert.deepEqual(answers[0], { loops: {}, disk: { freeBytes: null, minimumBytes: 2 * 1024 ** 3 }, backup: { state: "unknown", lastGoodAt: null }, gateway: { state: "off", at: null } });
+  assert.deepEqual(answers[0], { loops: {}, disk: { freeBytes: null, minimumBytes: 2 * 1024 ** 3 }, backup: { state: "unknown", lastGoodAt: null }, gateway: { state: "off", at: null }, work });
   await read(); assert.equal(asked, 1, "each who asks holds up one more thread");
   hang.end(); await settled(); await read(); assert.equal(asked, 2, "asked again once it has answered");
   const real = await moreHealth({ ...base, minimumFreeGib: "a lot" })();

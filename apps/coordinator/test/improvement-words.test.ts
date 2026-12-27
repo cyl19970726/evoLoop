@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { ImprovementChase, LastTry } from "@evoloop/core";
-import { agreeQuestion, STUCK_OPTIONS, userFirst, userQuestion, type Question } from "../src/improvement-tasks/text.js";
+import { agreeQuestion, leaderText, STUCK_OPTIONS, userFirst, userQuestion, type Question } from "../src/improvement-tasks/text.js";
 
 const now = "2026-11-20T01:00:00.000Z", title = "交接先写已经问过什么", ready = { ready: true };
 const night = { id: "night-actor", name: "夜班" }, checker = { id: "check-actor", name: "质检" }, reader = { id: "read-actor", name: "看结果的" };
-const chase = (more: Partial<ImprovementChase>): ImprovementChase => ({ taskId: randomUUID(), title, stage: "install", from: now, key: [], first: night, nobody: null, installBy: "2026-11-02", handedIn: null, handedInAt: null, turnedDown: false, look: null, ...more });
+const chase = (more: Partial<ImprovementChase>): ImprovementChase => ({ taskId: randomUUID(), title, stage: "install", from: now, key: [], first: night, nobody: null, installBy: "2026-11-02", handedIn: null, handedInAt: null, turnedDown: false, installedOnce: null, look: null, ...more });
 const handedIn = { handedIn: randomUUID(), handedInAt: "2026-11-01T23:30:00.000Z", first: checker };
 const look = (where = "交接记录里，数一数重复问了几次") => ({ stage: "look" as const, first: reader, look: { deliveryId: randomUUID(), planVersion: 1, plan: { by: "read-actor", dueAt: "2026-11-09T02:00:00.000Z", where } } });
 const told = { first: true, leader: true, same: false }, away = { ...told, first: false };
@@ -24,6 +24,26 @@ test("what stands still says in its title what happened, then who was told, then
 test("checked and found not to be right: somebody did say that it was in place, and it may stand there, so it is not just dropped", () => {
   assert.deepEqual(card(userQuestion(chase({ turnedDown: true }), told, ready, now)), [`没装上：${title}`, "说好 11月2日 装上，核过说没装对，到现在还没人说改好了。", "叫过夜班，也告诉过统筹，都没动。", stays, ["换个人装", "先撤掉", "再等几天"]]);
   assert.equal(userFirst(chase({ turnedDown: true }), ready, now).readerBrief.facts[0], "说好 11月2日 装上，核过说没装对，还等着你说改好了。");
+});
+
+test("said to be in place before, and not handed in again since: it may stand there, so it is neither said to be missing nor just dropped", () => {
+  const once = (since: "put_back" | "changed" | "not_done") => ({ installedOnce: { at: "2026-11-01T23:30:00.000Z", since } }), stuck = ["换个人装", "先撤掉", "再等几天"];
+  assert.deepEqual(card(userQuestion(chase(once("put_back")), told, ready, now)), [`没装好：${title}`, "11月2日 说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。", "叫过夜班，也告诉过统筹，都没动。", stays, stuck]);
+  const loose = userQuestion(chase({ ...once("put_back"), first: null, nobody: "not_given_out" }), told, ready, now);
+  assert.equal(loose.readerBrief.facts[0], "11月2日 说装上过，后来退回了，到现在没人说装好了没有。东西可能还装在那里。"); assert.equal(loose.readerBrief.facts[1], "还没有交给谁去做。告诉过统筹，没动。"); assert.deepEqual(loose.options, stuck);
+  assert.equal(userQuestion(chase({ ...once("put_back"), first: null, nobody: "not_started" }), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。");
+  assert.equal(userQuestion(chase(once("not_done")), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又说没装成，到现在没人说装好了没有。东西可能还装在那里。");
+  assert.equal(userQuestion(chase(once("changed")), told, ready, now).readerBrief.facts[0], "11月2日 说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。");
+  assert.equal(userFirst(chase(once("put_back")), ready, now).readerBrief.facts[0], "11月2日 说装上过，后来退回重做，还等着你说装好了没有。东西可能还装在那里。");
+});
+
+test("before it is cancelled the Leader is told to look at it: when told, and again with what the user answered; not on the card", () => {
+  const look = "以前说装上过，取消以前先看一眼装的地方，还在就先换回去。", once = { installedOnce: { at: "2026-11-01T23:30:00.000Z", since: "put_back" as const } };
+  for (const more of [once, { ...once, turnedDown: true }]) {
+    assert.ok(leaderText("p", chase(more), true, false).split("\n").includes(look));
+    for (const asked of [userQuestion(chase(more), told, ready, now), userFirst(chase(more), ready, now)]) { assert.equal(asked.question.split("\n").at(-1), look); assert.ok(!asked.readerBrief.facts.some(fact => fact.includes("取消以前"))); }
+  }
+  for (const more of [{}, handedIn, { stage: "undo" as const }]) assert.doesNotMatch(leaderText("p", chase(more), true, false) + userQuestion(chase(more), told, ready, now).question, /取消以前先看一眼/);
 });
 
 test("who could not be reached is not said to have been told", () => {

@@ -15,6 +15,9 @@ const ON_CALL_ALONE = "interval '30 minutes'";
 /** SQL: the opening message of the alert `alert` got through, and less than half an hour before `now`. */
 export const onCallAloneSql = (alert: string, now: string) => `${alert}.open_delivered_at > ${now} - ${ON_CALL_ALONE}`;
 
+/** SQL: the model services of the project whose pause is open. */
+export const heldProvidersSql = (project: string, column: "provider" | "opened_at" = "provider") => `SELECT ${column} FROM runtime_provider_hold WHERE project_id=${project} AND state='held'`;
+
 /** Opens the alert of a provider pause (kind `provider_hold`, subject the provider); an existing alert with the key is left as it is. */
 export async function openProviderHoldAlert(db: Queryable, value: { projectId: string; alertKey: string; provider: string; openedAt: string | null; details: unknown }): Promise<void> {
   await db.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,'provider_hold',$3,'open',$4,$5::jsonb) ON CONFLICT DO NOTHING`,
@@ -83,7 +86,7 @@ export interface QuotaBlockedSession {
 }
 
 /** The gate's blocked-since, to the millisecond (what an ISO string keeps), so a block and the alert that names it compare equal. */
-const blockedSinceSql = (g: string) => `date_trunc('milliseconds',COALESCE(${g}.blocked_since,${g}.updated_at))`;
+export const blockedSinceSql = (g: string) => `date_trunc('milliseconds',COALESCE(${g}.blocked_since,${g}.updated_at))`;
 
 /**
  * Team Sessions whose recovery gate a quota failure closed (`quotaClosedGateSql`) and that no open pause of their provider explains: while

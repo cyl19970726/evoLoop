@@ -9,7 +9,7 @@ import { Button, Meter, cn } from "@evoloop/ui";
 import { useCommand, type MutationContext } from "../../shared/command";
 import { pageLink } from "../../shared/ui/pageBlocks";
 import { AudienceChip, ChannelMark, GroupState, ownerText } from "./GroupParts";
-import { clock, dayKey, flagSentence, minutesText, monthDay, readGroup, type GroupReading } from "./groupModel";
+import { clock, flagSentence, handBackState, minutesText, monthDay, readGroup, type GroupReading } from "./groupModel";
 import { canSendAgain, noticeId, noticeStatus, noticeWords, told } from "./groupNotice";
 import { useNotice, useRoster } from "./groupReads";
 import { rosterHref } from "./TeamGroups";
@@ -45,7 +45,7 @@ export function GroupSessionBanner({ context, sessionId }: { context: MutationCo
     void update.submit(version => ({ type: "message.group.update", groupId: group.id, expectedVersion: Number(version), state, note }),
       result => tell(message, after, noticeId(group.id, result.version ?? group.version + 1, 0)));
   };
-  const handBack = group.trialUntil && group.trialUntil >= dayKey(now) ? "trial" : "active";
+  const handBack = handBackState(group);
   const sentence = flagSentence(reading, now, context.principal.actorId);
   const problem = (update.outcome && !update.outcome.applied ? update.outcome.message : "") || (post.outcome && !post.outcome.applied ? post.outcome.message : "");
   const held = word === "take" || word === "pause";
