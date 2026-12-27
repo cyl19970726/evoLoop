@@ -150,7 +150,9 @@ core 是一个包。产品的三部分（见[总览](overview.md#2-系统由什�
 
 ### coordinator 里的装配目录
 
-`apps/coordinator/src/` 按入口和泵分目录：`main.ts` 装配全部端口实现，`server.ts` 是 Fastify 服务，`lease.ts` 持有咨询锁，`migrate.ts` 执行迁移。其余目录各管一类路由或后台循环，例如 `runtime/`（含双运行时路由与托管压缩）、`scheduling/`、`session-messages/`、`session-preparation/`、`direct-input/`、`leader-results/`、`acceptance-relay/`、`task-attention/`、`message-connectors/`、`orchestration/`、`documents/`、`references/`、`knowledge/`、`hub/`（机器长连接与转发）、`drain/`（发布排空）、`ops-alerts/`。
+`apps/coordinator/src/` 按入口和泵分目录：`main.ts` 开库、读配置，按次序造每一块、起、停，`server.ts` 是 Fastify 服务，`lease.ts` 持有咨询锁，`migrate.ts` 执行迁移。其余目录各管一类路由或后台循环，例如 `runtime/`（含双运行时路由与托管压缩）、`scheduling/`、`session-messages/`、`session-preparation/`、`direct-input/`、`leader-results/`、`acceptance-relay/`、`task-attention/`、`message-connectors/`、`orchestration/`、`documents/`、`references/`、`knowledge/`、`hub/`（机器长连接与转发）、`drain/`（发布排空）、`ops-alerts/`。
+
+`parts/` 一块一个文件。循环怎么造、给网页接口哪几格，写进它那一块的文件；新循环还要在 `main.ts` 登记、起、停各加一处：漏了起，它从来不跑；漏了登记，`/health` 里看不到它；漏了停，停服务时它还在跑。编译都不报。两块别给同一格：后展开的会盖住先展开的，编译不报。几块共用的东西叫什么、是什么类型，在 `parts/shared.ts`。现在搬过来的有微信群（`groups.ts`、`group-add.ts`），自己开的会话和席位（`own-sessions.ts`），终端（`terminals.ts`），其余的还在 `main.ts`。
 
 ### 什么时候新建一个包
 
