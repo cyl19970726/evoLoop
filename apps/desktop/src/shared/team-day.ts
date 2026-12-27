@@ -115,6 +115,12 @@ export function stretchesOf(turns: readonly DayTurn[], { start, at, whole, works
   return bars;
 }
 
+/** The team, each with the Sessions the day tells were theirs, too: what one handed over from the Session before is still theirs. */
+export function withPast<T extends Pick<TeamMember, "id" | "sessionIds">>(members: readonly T[], owners: TeamDay["owners"] | undefined): readonly T[] {
+  if (!owners) return members;
+  const listed = new Set(members.flatMap(member => member.sessionIds));
+  return members.map(member => { const past = Object.keys(owners).filter(id => owners[id] === member.id && !listed.has(id)); return past.length ? { ...member, sessionIds: [...member.sessionIds, ...past] } : member; });
+}
 /** The turns of each, by `TeamMember.id`. What cannot be told whose it was is nobody's. */
 export function turnsOfEach({ turns, owners }: Pick<TeamDay, "turns" | "owners">, members: ReadonlyArray<Pick<TeamMember, "id" | "sessionIds">>): Map<string, DayTurn[]> {
   const now = new Map(members.flatMap(member => member.sessionIds.map(session => [session, member.id] as const))), each = new Map<string, DayTurn[]>();

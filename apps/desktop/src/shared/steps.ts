@@ -155,8 +155,8 @@ export interface Known {
   /** The Tasks who is to try them is at now, and those who has them is at (`atNow`). */
   tried: ReadonlySet<string>;
   made: ReadonlySet<string>;
-  /** Whether that Session is known to rest. */
-  idle: (id: string) => boolean;
+  /** Whether that Session is known to rest, or to be at another Task. */
+  away: (id: string) => boolean;
   today: string;
   dayOf: (at: string) => string;
 }
@@ -210,7 +210,7 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     const place = known.map.get(id), stop = stopped.get(id), at = row;
     // `working` is of who makes it, and was read when the Task last changed: a Turn begins and ends without that. Whether somebody is bringing it out
     // or closing it is told by nothing. The map has a Run whose end is not known down as at work, too.
-    const making = (at.step === "写清" || at.step === "做") && (known.made.has(id) || place?.working === true && at.waits !== "unsure" && !(at.by && known.idle(at.by)));
+    const making = (at.step === "写清" || at.step === "做") && (known.made.has(id) || place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by)));
     const going = at.waits === "work" || making || at.waits === "try" && known.tried.has(id);
     // Given to nobody, and at work: a Session of a person's own took it.
     const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, over: !!at.task?.over || at.why === "ended" };
@@ -253,13 +253,15 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
 export const isSeatOf = (member: Pick<TeamMember, "roleId" | "sessionIds">, id: string | null | undefined): boolean => !!id && (member.roleId === id || member.sessionIds.includes(id));
 
 /** Who is at what, by the Turns that have no end, whenever they began: the Tasks who has them is at, and those that are being tried. */
-export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state" | "lead">>): Pick<Known, "tried" | "made" | "idle"> {
+export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state" | "lead">>): Pick<Known, "tried" | "made" | "away"> {
   const memberOf = (id: string | null) => members.find(member => id !== null && member.sessionIds.includes(id)), at = new Map(tasks.map(task => [task.id, task.at]));
-  const tried = new Set<string>(), made = new Set<string>();
+  const tried = new Set<string>(), made = new Set<string>(), busy = new Set<string>();
   for (const { taskId, sessionId, to, waits } of turns) {
     const task = taskId ? at.get(taskId) : undefined, who = memberOf(sessionId);
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
-    if (!taskId || !task || to !== null || waits || who && who.sessionId === sessionId && who.state !== "working") continue;
+    if (!taskId || to !== null || waits || who && who.sessionId === sessionId && who.state !== "working") continue;
+    busy.add(sessionId);
+    if (!task) continue;
     const of = (id: string | null) => id === sessionId || !!who && isSeatOf(who, id);
     if (task.waits !== "try") { if (of(task.by)) made.add(taskId); }
     // Who made it is not trying it, and the others speak about it as well, the lead first of all. Where who is to try it is told as one of the team,
@@ -268,5 +270,6 @@ export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns:
     else if (of(task.from)) continue;
     else if (task.by !== (memberOf(task.from)?.roleId ?? task.from) && members.some(member => isSeatOf(member, task.by)) ? of(task.by) : who ? !who.lead : !!memberOf(task.from)) tried.add(taskId);
   }
-  return { tried, made, idle: id => { const who = memberOf(id); return !!who && who.sessionId === id && who.state === "idle"; } };
+  // A Session is at one Task at a time: at this one, it is in `made`.
+  return { tried, made, away: id => { const who = memberOf(id); return busy.has(id) || !!who && who.sessionId === id && who.state === "idle"; } };
 }

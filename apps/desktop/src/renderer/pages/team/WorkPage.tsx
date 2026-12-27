@@ -8,7 +8,7 @@ import { ChevronRight, LoaderCircle } from "lucide-react";
 import { dayOf, everyMinute, midnightOf, turned } from "../../../shared/day";
 import type { GoalMapTask } from "../../../shared/goal-map";
 import { atNow, flowOf, isSeatOf, LEAD, longWait, toTakeUp, type Flow, type Item, type StepName } from "../../../shared/steps";
-import { seenTo } from "../../../shared/team-day";
+import { seenTo, withPast } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { carded } from "../../../shared/waiting";
 import { useLink, useResource, useResources, useSpace, useZone } from "../../data/hooks";
@@ -143,7 +143,7 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
   const rest = [{ read: mapRead, here: !!map, trust: useTrust(mapRead) }, { read: askedRead, here: !!askedRead.data, trust: useTrust(askedRead) }, { read: dayRead, here: !!turns, trust: useTrust(dayRead) }];
   const settled = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = settled && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
 
-  const places = new Map(map?.tasks.map(task => [task.id, task])), members = team?.members ?? [], lead = members.find(member => member.lead);
+  const places = new Map(map?.tasks.map(task => [task.id, task])), members = withPast(team?.members ?? [], dayRead.data?.owners), lead = members.find(member => member.lead);
   const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
   /** An agent goes by an identity of its own in what it is asked to try, which the team does not list: by its name it is known again. */
   const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
