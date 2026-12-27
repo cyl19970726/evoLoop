@@ -369,7 +369,7 @@ test("what nobody has is still to be given to somebody, begun or not; but not wh
   assert.deepEqual([step(flow, "写清"), step(flow, "做")], [[3, 3], [3, 0]]);
   assert.deepEqual(flow.long.map(item => [item.taskId, item.step]), [["c", "写清"]], "begun, it is to be taken up in the half hour; not begun, it never waits too long");
   assert.deepEqual([flow.steps[0]!.since, flow.steps[0]!.worst], [ago(40), true]);
-  assert.deepEqual(flow.fine.map(item => [item.taskId, waitWords(item, null, () => undefined, false)]), [["e", "正在做"], ["b", "还没派人"], ["f", "等派人"], ["d", "停住了"], ["a", "还没派人"]], "what nobody was ever asked for comes last");
+  assert.deepEqual(flow.fine.map(item => [item.taskId, waitWords(item, null, () => undefined, false)]), [["e", "正在做"], ["b", "还没派人"], ["f", "返工"], ["d", "停住了"], ["a", "还没派人"]], "what nobody was ever asked for comes last");
   assert.equal(flow.back, 1);
   // It is given to somebody outside, who is not named: they have it.
   assert.deepEqual([standsAt(row("ready", { assignment: { state: "accepted", targetKind: "external", targetId: "x", recipientActorId: null } }))].map(at => [at.step, at.waits, at.by]), [["做", "turn", null]]);
@@ -451,7 +451,7 @@ test("who changed the Session they are talked to in is known by the one before, 
 });
 
 test("a line says what is waited for, in words", () => {
-  const words = (item: LeaderWorkTask, more: Partial<Known> = {}) => { const flow = flowOf([task("a", item)], [], { ...known, ...more }, now); return waitWords([...flow.long, ...flow.fine, ...flow.rest][0]!, it, id => id === "t9" ? "测试库" : undefined, flow.long.length > 0); };
+  const words = (item: LeaderWorkTask, more: Partial<Known> = {}, stops: Stopped[] = []) => { const flow = flowOf([task("a", item)], stops, { ...known, ...more }, now); return waitWords([...flow.long, ...flow.fine, ...flow.rest][0]!, it, id => id === "t9" ? "测试库" : undefined, flow.long.length > 0); };
   const on = (state: string, title: string | null = "测试库") => row("blocked", { dependencies: [{ taskId: "t9", title, state, acceptanceSatisfied: false }] });
   assert.deepEqual([on("todo"), on("cancelled"), on("done")].map(item => words(item)), ["等“测试库”", "“测试库”取消了", "“测试库”关了，没办成"]);
   assert.equal(words(row("awaiting_prerequisite", { waitingTask: { taskId: "t9", state: "todo" } })), "等“测试库”");
@@ -465,7 +465,20 @@ test("a line says what is waited for, in words", () => {
   assert.equal(words(first, { map: new Map([place("a", { place: "waiting_you", forYou: true })]) }), "等你试", "theirs to try: there is nothing to decide");
   const before = (acceptancePrecondition: string) => words(row("awaiting_acceptance", { delivery: handed(), acceptanceConvention: { acceptancePrecondition, readiness: "waiting_precondition" } }));
   assert.deepEqual(["release", "migration", "config_restart", "refresh"].map(before), ["等发布", "等迁移", "等改配置并重启", "等刷新"]);
-  assert.deepEqual([words(row("rework", { sentBack: true, delivery: sentBack })), words(row("rework", { latestRun: { runId: "x", state: "failed" } }))], ["退回重改", "没做成，等重做"]);
+  assert.deepEqual([words(row("rework", { sentBack: true, delivery: sentBack })), words(row("rework", { latestRun: { runId: "x", state: "failed" } }))], ["返工", "没做成，等重做"]);
+  // Whoever is to make it again may stand still meanwhile: that is said of them, not of the work. What was not sent back says it itself.
+  const stands = (item: LeaderWorkTask) => words(item, {}, [{ id: "x", memberId: "dev", since: ago(20), cause: "连不上模型", taskId: "a" }]);
+  assert.deepEqual([stands(row("rework", { sentBack: true, delivery: sentBack })), stands(row("running", { sentBack: true, delivery: sentBack })), words(row("running", { sentBack: true, delivery: sentBack })), stands(row("running"))], ["返工", "返工", "返工", "停住了：连不上模型"]);
+  // Until it is handed over anew it is so whatever became of it since: given out again, taken, lined up, taken back, run and not handed over. What it waits for besides that comes first, as on the goal map.
+  const since = { sentBack: true, delivery: sentBack }, taken = (state: string) => ({ ...since, assignment: { state, targetKind: "owned", targetId: "s-dev", recipientActorId: null } });
+  assert.deepEqual([row("awaiting_assignment", taken("assigned")), row("ready", taken("accepted")), row("ready", { ...taken("accepted"), sessionLine: { sessionId: "s-dev", position: 3, state: "queued" } }), row("unassigned", { ...since, assignment: null }), row("awaiting_delivery", since)].map(item => [words(item), stands(item)]), Array(5).fill(["返工", "返工"]));
+  assert.deepEqual([words(row("blocked", { ...since, pendingImpactCount: 1 })), words(row("rework", since), { carded: new Set(["a"]) })], ["等依据复核", "等你定"]);
+  // Whether it is being made just now nobody can say, or a person was given it by hand: that is not said to be left lying. So too where who has it stands still.
+  const held = (waits: Item["waits"], more: Partial<Item> = {}) => waitWords({ key: "k", taskId: "a", title: "活", step: "做", since: null, by: null, from: null, back: true, yours: false, going: false, over: false, waits, ...more } as Item, { name: "小周", it: "它" }, () => undefined, false), stop = { stop: { id: "x", memberId: "dev", since: null, cause: "连不上模型" } } as Partial<Item>;
+  assert.deepEqual([held("unsure"), held("unsure", stop), held("take", { person: true }), held("turn", { person: true }), held("again", { person: true }), held("answer"), held("check"), held("again", { ...stop, task: { id: "b", title: "另一件", over: null } as never }), held("again", stop)],
+    ["说不准做没做完", "说不准做没做完", "等它接", "在它手上", "返工", "等它回答", "等它核对", "等“另一件”", "返工"]);
+  // Somebody at it, whoever and as what: it is being made again, and that is what is said.
+  assert.deepEqual([held("unsure", { going: true }), held("take", { person: true, going: true }), held("turn", { person: true, going: true }), held("held", { going: true, byTurns: true }), held("check", { going: true })], ["返工", "返工", "返工", "返工", "返工"]);
   assert.deepEqual([row("blocked", { pendingImpactCount: 1 }), row("blocked", { queueHold: "budget_exhausted" }), row("blocked", { queueHold: "occupied" })].map(item => words(item)), ["等依据复核", "额度用完了", "停在队里"]);
   assert.equal(words(row("ready", { taskState: "todo", sessionLine: { sessionId: "s-dev", position: 3, state: "queued" } })), "排在第 3 个");
   // In a line before it is assigned: the service still has it as given to nobody, or as given out before it was written anew.
