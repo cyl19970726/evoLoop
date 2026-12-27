@@ -156,6 +156,11 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await nameless.getByText("对账单截图.png").waitFor({ timeout: 5_000 });
     assert.equal(await nameless.getAttribute("title"), "对账单截图.png");
     assert.equal(await tray(page).locator("li").nth(0).getByText("发票.png").count(), 0, "one that is drawn needs no name on it");
+    // As it is offline: the bytes are asked for again and not given.
+    await page.evaluate("window.fails = { 'chat.media': { code: 'OFFLINE', message: '现在连不上服务。' } }");
+    await toToday(page);
+    await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
+    await tray(page).locator("li").nth(0).getByText("发票.png").waitFor({ timeout: 5_000 });
   });
 
   await t.test("a service from before pictures: the paperclip goes, and is back once the connection has been away", async t => {

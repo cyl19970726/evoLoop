@@ -1290,3 +1290,27 @@ test("today: that who does it stands still is said before 返工, always with a 
   await nobody.click();
   await page.locator("main header h1", { hasText: titles[2]! }).waitFor({ timeout: 5_000 });
 });
+
+test("today: back from a Task opened in 正在做, its row is in sight, the list opened where it has gone behind 还有", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  // Nine Tasks nobody here does, the first of which comes in only later.
+  const tasks = Array.from({ length: 9 }, (_, n) => ({ id: uuid(600 + n), title: `第 ${n} 件活`, owner: uuid(101), state: "in_progress" }));
+  const work = (listed: typeof tasks) => read({ tasks: listed, more: false }), last = uuid(608);
+  const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null, stageId: null, since: at(n),
+    place: "waiting_other", waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) });
+  const detail = read({ task: { ...tasks[8]!, content: "", currentRevisionId: "rev", version: 3 }, revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null },
+    basis: null, proposal: null, deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null });
+  const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:goalMap": goalMap, "resource:openWork": work(tasks.slice(1)), [`resource:task:${last}`]: detail,
+    "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }), "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }) } });
+  await toToday(page);
+  const row = page.getByRole("region", { name: "正在做" }).locator(`[data-doing="${last}"]`);
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await page.locator("main header h1", { hasText: "第 8 件活" }).waitFor({ timeout: 5_000 });
+  // One more has come in above it meanwhile: it is the ninth now.
+  await push(page, "resource:openWork", work(tasks));
+  await toToday(page);
+  await row.waitFor({ timeout: 5_000 });
+  await page.waitForFunction((id: string) => document.activeElement?.getAttribute("data-doing") === id, last, { timeout: 5_000 });
+});
