@@ -98,6 +98,8 @@ export class HangingBox {
   private change(id: string, next: Partial<Tile>): void { this.set({ tiles: this.value.tiles.map(tile => tile.id === id ? { ...tile, ...next } : tile) }); }
   private has(id: string): boolean { return this.value.tiles.some(tile => tile.id === id); }
   say(trouble: string | null): void { if (this.value.trouble !== trouble) this.set({ trouble }); }
+  /** One that cannot go holds the words until it is taken off; one that never went on leaves by itself and holds nothing. */
+  held(): boolean { return this.value.tiles.some(tile => tile.bad && !tile.bad.passing); }
   /** Whether one message takes all that hangs here; if not, that is said. */
   fits(): boolean {
     const over = counted(this.value.tiles) > MEDIA_LIMITS.attachmentsPerInput;

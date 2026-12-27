@@ -120,8 +120,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
     const say = async (words: string, later = false) => {
       const complain = (why: string | null) => { setTrouble(why); hanging.say(later ? why : null); };
       const place = later ? hanging.above : now, pointed = place?.pointed ?? null;
-      // Words turned back while these waited may have hung more on the box.
-      if (!words || sending.current || seatId && !hanging.fits()) return;
+      // Looked at again as they really go: what was turned back while these waited may hang here marked, or make one too many.
+      if (!words || sending.current || seatId && (hanging.held() || !hanging.fits())) return;
       const content = pointed ? writePointed(pointed, words) : words;
       if (content.length > most) { complain("太长了，连选中的一起超过了一句话能带的。删短一点，或拿掉选中的。"); return; }
       const attachments = seatId ? hanging.carried() : [];
