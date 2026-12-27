@@ -13,7 +13,7 @@ A canvas is a folder: `canvas.json` says where each board is, and each board is 
 C=<the folder of this SKILL.md>/bin/canvas.mjs   # needs Node 24; pictures and the check also need Chrome
 D=<the canvas folder>                            # anywhere; if `new` says it will go along into git and you do not want that, put it where git does not look
 node $C new $D --title "what this canvas is about"
-node $C add $D Main.dc.html --title "what this board finds" --w 1440 --h 900
+node $C add $D Main.dc.html --title "its name in two or three words" --w 1440 --h 900
 node $C open $D                                  # prints an address, http://127.0.0.1:…, for the person
 ```
 

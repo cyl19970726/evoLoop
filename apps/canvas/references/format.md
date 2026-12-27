@@ -18,14 +18,14 @@ File names take letters, digits, Chinese characters, `-` and `_`. A canvas holds
   "v": 3,
   "title": "退款改版",
   "pages": [{ "id": "p1", "name": "讲清楚" }, { "id": "p2", "name": "原型" }],
-  "boards": { "Main.dc.html": { "x": 0, "y": 0, "w": 1280, "h": 720, "title": "退款要走三步", "page": "p1" } },
+  "boards": { "Main.dc.html": { "x": 0, "y": 0, "w": 1440, "h": 900, "title": "退款三步", "page": "p1" } },
   "order": ["Main.dc.html"],
-  "notes": { "t1": { "kind": "title1", "x": 0, "y": -150, "text": "现在怎么走", "size": 44 } },
+  "notes": { "t1": { "kind": "title1", "x": 0, "y": -360, "text": "现在怎么走", "size": 120 } },
   "launch": { "view": "canvas", "file": "Main.dc.html" }
 }
 ```
 
-- `boards`, each: `x y w h` is place and size on the wall. Draw the board for exactly `w × h`; what goes past it is not seen. `title` is required. Optional: `page`; `is_interactive: true` (puts “在这里用” beside the name, so that people can click through it); `radius`; `frameless: true` (no edge, no ground); `locked: true`; `print: "a4"` or `"a4-wide"` (cut into sheets as a PDF, the wall shows where); `guides: [{ "kind": "columns", "count": 12, "gutter": 24, "margin": 48 }]`, also `rows` and `grid`.
+- `boards`, each: `x y w h` is place and size on the wall. Draw the board for exactly `w × h`; what goes past it is not seen. `title` is required: a short name, not the finding. Optional: `page`; `is_interactive: true` (puts “在这里用” beside the name, so that people can click through it); `radius`; `frameless: true` (no edge, no ground); `locked: true`; `print: "a4"` or `"a4-wide"` (cut into sheets as a PDF, the wall shows where); `guides: [{ "kind": "columns", "count": 12, "gutter": 24, "margin": 48 }]`, also `rows` and `grid`.
 - `order`: later ones lie on top. `launch.file` is the board looked at first.
 - `pages` may be left out. A board without `page` is on the first one.
 - `notes` lie on the wall itself. By `kind`:
@@ -53,8 +53,8 @@ At its simplest a plain HTML file with inline styles. **People can change by han
 <head><meta charset="utf-8"><title>退款要走三步</title>
 <style>body{margin:0} .step{border:1px solid #d6d9df;border-radius:10px;padding:16px}</style></head>
 <body>
-<div style="width:1280px;height:720px;box-sizing:border-box;padding:48px;background:#fff;color:#1a1d24;font:16px/1.6 Inter,'PingFang SC','Noto Sans SC',sans-serif">
-  <h1 style="margin:0 0 24px;font-size:36px">退款要走三步，第二步常卡住</h1>
+<div style="width:1440px;height:900px;box-sizing:border-box;padding:56px;background:#fff;color:#1a1d24;font:24px/1.5 Inter,'PingFang SC','Noto Sans SC',sans-serif">
+  <h1 style="margin:0 0 24px;font-size:46px">退款要走三步，第二步常卡住</h1>
   …
 </div>
 </body></html>

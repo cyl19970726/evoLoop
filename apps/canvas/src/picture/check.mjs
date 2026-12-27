@@ -127,21 +127,24 @@ export function lookAtPage({ w, h, small }) {
     if (ratio < need) add("看不清", `“${short(text)}” 对比只有 ${ratio.toFixed(1)}，要 ${need}`, el, { like: `${hex(ink)} 的字在 ${hex(ground)} 上，对比只有 ${ratio.toFixed(1)}，要 ${need}`, at: short(text) });
   }
   // How near the letters come to the edges of the card they are seen on, whoever it belongs to: words are often laid over a box that is no parent of theirs.
-  const rooms = /** @type {Map<Element, Record<string, { room: number, el: Element, text: string, size: number }>>} */ (new Map());
+  const rooms = /** @type {Map<Element, Record<string, { room: number, line: number, el: Element, text: string, size: number }>>} */ (new Map());
+  /** Measured as shown: what is drawn to a smaller scale has smaller letters, and less room. @param {Element} el */
+  const scale = el => { const box = el.getBoundingClientRect(), own = el instanceof SVGGraphicsElement ? el.getBBox() : { width: /** @type {HTMLElement} */ (el).offsetWidth, height: /** @type {HTMLElement} */ (el).offsetHeight }; return Math.sqrt(box.width * box.height / (own.width * own.height)) || 1; };
   for (const { el, text, size, boxes } of texts) {
     if (el.closest("[data-scrolled]")) continue;
-    const first = boxes[0], { above, below } = bare(el, text, first.height), card = document.elementsFromPoint(first.left + first.width / 2, first.top + first.height / 2).find(at => {
+    const first = boxes[0], shrunk = scale(el), { above, below } = bare(el, text, first.height / shrunk), card = document.elementsFromPoint(first.left + first.width / 2, first.top + first.height / 2).find(at => {
       const look = getComputedStyle(at), drawn = at instanceof SVGElement; if (drawn && at.localName !== "rect") return false;
       return (parts(drawn ? look.fill : look.backgroundColor)?.[3] ?? 0) > 0.05 || (drawn ? look.stroke !== "none" : parseFloat(look.borderTopWidth) && parseFloat(look.borderBottomWidth) && parseFloat(look.borderLeftWidth));
     }), edge = card?.getBoundingClientRect();
     if (!card || !edge || edge.width > w * 0.95 && edge.height > h * 0.95 || /^(button|td|th|a)$/.test(card.localName)) continue;
-    const near = rooms.get(card) ?? {}; rooms.set(card, near);
-    for (const [side, room] of Object.entries({ 上边: Math.min(...boxes.map(box => box.top)) + above - edge.top, 下边: edge.bottom - Math.max(...boxes.map(box => box.bottom)) + below, 左边: Math.min(...boxes.map(box => box.left)) - edge.left, 右边: edge.right - Math.max(...boxes.map(box => box.right)) })) if (room < (near[side]?.room ?? Infinity)) near[side] = { room, el, text, size };
+    const near = rooms.get(card) ?? {}, top = Math.min(...boxes.map(box => box.top)) - edge.top, bottom = edge.bottom - Math.max(...boxes.map(box => box.bottom)), left = Math.min(...boxes.map(box => box.left)) - edge.left, right = edge.right - Math.max(...boxes.map(box => box.right)); rooms.set(card, near);
+    // `room` to the letters, `line` to the lines they stand in.
+    for (const [side, line, room] of /** @type {Array<[string, number, number]>} */ ([["上边", top, top + above * shrunk], ["下边", bottom, bottom + below * shrunk], ["左边", left, left], ["右边", right, right]])) if (room < (near[side]?.room ?? Infinity)) near[side] = { room, line, el, text, size: size * shrunk };
   }
-  // Close to one edge with more room at the other: filled too full, or slipped. The same all round is a label, and meant so.
+  // Close to one edge with more room at the other: filled too full, or slipped. The same all round is a label, and meant so, also where its letters hang low.
   for (const near of rooms.values()) for (const [one, other] of [["上边", "下边"], ["左边", "右边"]]) {
     const [tight, wide] = near[one].room < near[other].room ? [one, other] : [other, one], { room, el, text, size } = near[tight];
-    if (size >= 14 && room > -size / 2 && room < Math.min(10, size * 0.4) && near[wide].room > Math.max(room, 0) * 2 + 4) { add("贴边", `“${short(text)}” 离它那张卡片的${tight}只有 ${Math.max(0, Math.round(room))}px，对面有 ${Math.round(near[wide].room)}px`, el); break; }
+    if (size >= 14 && room > -size / 2 && room < Math.min(10, size * 0.4) && near[wide].room > Math.max(room, 0) * 2 + 4 && near[wide].line > near[tight].line + 4) { add("贴边", `“${short(text)}” 离它那张卡片的${tight}只有 ${Math.max(0, Math.round(room))}px，对面有 ${Math.round(near[wide].room)}px`, el); break; }
   }
   // A line whose whole length lies under something filled: drawn, and never seen.
   reach.textContent += "svg path,svg line,svg polyline{pointer-events:stroke!important}";

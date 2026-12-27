@@ -115,6 +115,9 @@ test("what was spoken of is followed also when it says something else now; what 
   // Several that say the same: the second is the second, also when only it was written anew; with one left nobody can tell which it was.
   const same = page("甲", "打开", "打开", "乙"); assert.deepEqual([went(same, page("加一", "甲", "打开", "打开", "乙"), 2), went(same, page("加一", "甲", "打开", "点这里", "乙"), 2), went(same, page("加一", "甲", "点这里", "打开", "乙"), 2), went(same, page("甲", "打开", "乙"), 2)], ["3", "3 changed", "3", "gone"]);
   // A picture says how it is written.
+  // Figures taken anew say nothing alike; in a table the column tells which is which, as long as the row is the same one and has as many cells.
+  const table = (...cells) => `<table><tr><th>店</th><th>单</th><th>人</th></tr><tr>${cells.map(cell => `<td>${cell}</td>`).join("")}</tr></table>`, cell = (now, n) => { const all = html => [...parsing.parse(html).byId.values()].filter(el => el.tag === "td"), was = table("东门店", "12", "34"), there = follower(was, now)(all(was)[n].id); return there ? `${all(now).findIndex(el => el.id === there.id)}${there.changed ? " changed" : ""}` : "gone"; };
+  assert.deepEqual([cell(table("东门店", "15", "58"), 1), cell(table("东门店", "15", "58"), 2), cell(table("东门店", "7", "15", "58"), 1)], ["1 changed", "2 changed", "gone"]);
   const drawn = extra => `<div>${extra}<svg><rect x="1" y="2" width="30"/><circle r="4"/></svg></div>`, id = [...parsing.parse(drawn("")).byId.values()].find(el => el.tag === "circle").id; assert.deepEqual(follower(drawn(""), drawn("<p>加</p><svg><circle r=\"9\"/></svg>"))(id)?.changed, false);
 });
 
@@ -145,6 +148,9 @@ test("where headings stand side by side, the boards under one are read before th
   assert.deepEqual(format.reading(index), wanted);
   assert.deepEqual([...format.numbers(index)], wanted.map((file, i) => [file, i + 1]), "and so they are numbered");
   assert.deepEqual(format.reading({ ...index, notes: { a: head(0, 0), c: head(0, 350) } }).slice(0, 5), ["top.html", "left1.html", "left2.html", "right1.html", "right2.html"], "with one heading to a row it is row by row, as ever");
+  // The right group is the shorter one and has another below it: that heading says nothing of what lies left of it.
+  const short = { a1: at(0, 50), a2: at(120, 50), a3: at(0, 200), a4: at(120, 200), b1: at(300, 50), b2: at(420, 50), c1: at(300, 220), c2: at(420, 220) };
+  assert.deepEqual(format.reading({ pages: [], order: Object.keys(short), boards: short, notes: { a: head(0, 0), b: head(300, 0), c: head(300, 170) } }), ["a1", "a2", "a3", "a4", "b1", "b2", "c1", "c2"]);
 });
 
 test("a board is called by the number its title starts with, and no two by the same", () => {

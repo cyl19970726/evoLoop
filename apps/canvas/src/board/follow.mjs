@@ -43,7 +43,9 @@ export function follower(was, now) {
       const n = cut.text.split("<").length - 1;
       if (cut.end <= at) { by += n - (cut.end - cut.start); continue; }
       const kin = mine.slice(cut.start, cut.end).filter(kid => kid.tag === el.tag), next = theirs.slice(cut.start + by, cut.start + by + n).filter(kid => kid.tag === el.tag);
-      return next.length ? among(kin, next, kin.indexOf(el)) : null;
+      const found = next.length ? among(kin, next, kin.indexOf(el)) : null;
+      // Figures taken anew say nothing alike: in a row of a table that has as many cells as it had, the column tells.
+      return found ?? (/^t[dh]$/.test(el.tag) && mine.length === theirs.length && theirs[at].tag === el.tag ? theirs[at] : null);
     }
     return theirs[at + by] ?? null;
   };

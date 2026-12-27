@@ -54,9 +54,12 @@ test("words close to one edge of the card they are seen on are told, and columns
     // The card is no parent of the words; the same with one drawn as a picture.
     "Low.dc.html": page(card + words(157)), "Drawn.dc.html": page(`<svg width="800" height="500" style="position:absolute;inset:0"><rect x="100" y="100" width="300" height="120" fill="#fbe3d3"/><text x="330" y="165" font-size="24">甲乙丙</text></svg>`),
     "Middle.dc.html": page(card + words(128)), "Label.dc.html": page('<b style="position:absolute;left:100px;top:100px;padding:2px 6px;background:#fbe3d3">甲乙</b>'),
+    // The same room all round, though the letters hang low; and a drawing shown at half its size, which has its room at half as well.
+    "Hang.dc.html": page('<b style="position:absolute;left:100px;top:100px;padding:2px 8px;background:#fbe3d3">page</b>'),
+    "Half.dc.html": page('<div style="position:absolute;left:100px;top:100px;width:300px;height:400px;padding:16px;box-sizing:border-box;background:#fbe3d3;transform:scale(.5);transform-origin:0 0;font-size:32px;line-height:36px">甲乙丙</div><svg viewBox="0 0 600 240" width="300" height="120" style="position:absolute;left:400px;top:100px"><rect width="600" height="240" fill="#fbe3d3"/><text x="16" y="130" font-size="32">甲乙丙</text></svg>'),
   };
   for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
-  const boards = { "Low.dc.html": [0, 0], "Drawn.dc.html": [900, 0], "Middle.dc.html": [0, 700], "Label.dc.html": [960, 700] };
+  const boards = { "Low.dc.html": [0, 0], "Drawn.dc.html": [900, 0], "Middle.dc.html": [0, 700], "Label.dc.html": [960, 700], "Hang.dc.html": [0, 1400], "Half.dc.html": [900, 1400] };
   await writeFile(join(dir, "canvas.json"), JSON.stringify({ v: 3, title: "查", pages: [], notes: {}, order: Object.keys(files), boards: Object.fromEntries(Object.entries(boards).map(([name, [x, y]]) => [name, { x, y, w: 800, h: 500, title: name }])) }));
   const service = await serve(await Folder.open(dir));
   try {

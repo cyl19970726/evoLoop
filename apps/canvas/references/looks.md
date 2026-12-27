@@ -4,7 +4,7 @@ People have made up their mind about a wall before they read a word of it. Two t
 
 ## Settle these first, in writing
 
-Write them down in ten lines, where you keep the code that draws the boards. Everything after that follows from them.
+Write them down in ten lines, in a text file beside the canvas folder, not on the wall. Everything after that follows from them.
 
 ### 1. What each colour stands for
 
@@ -21,7 +21,7 @@ Write them down in ten lines, where you keep the code that draws the boards. Eve
 
 Then a person who has seen two boards can read the third by its colours alone.
 
-**A large field in a strong colour is the thing itself, never the floor.** The locker drawn as one band through the middle, the couriers above it and the tenants below, is the best use there is. The same colour as a bar at the foot, as half the page, as the frame of a phone, as the option you recommend, means nothing any more, and over a dozen boards it is heavy. Where the subject is small, the board stays light. One board on the wall may be dark from edge to edge: the one where the person has to stop and decide.
+**A large field in a strong colour is the thing itself, never the floor.** The locker drawn as one band through the middle, the couriers above it and the tenants below, is the best use there is. The same colour as a bar at the foot, as half the page, as the frame of a phone, as the option you recommend, means nothing any more, and over a dozen boards it is heavy. (One band may be: the one that states the finding itself, see [diagrams.md](diagrams.md).) Where the subject is small, the board stays light. One board on the wall may be dark from edge to edge: the one where the person has to stop and decide.
 
 ### 2. What all boards share
 
@@ -43,7 +43,7 @@ Then a person who has seen two boards can read the third by its colours alone.
 ## Every board
 
 1. **One thing is seen first**, and it is what the title says: a figure at 88 to 150px, the one broken place, the one thing in the subject's colour. If the title says that one half is easy and the other hard, the hard half is the large one, however fine the figures of the easy half are.
-2. **Letters are large.** On 1440: title 42 to 52, names 26 to 32, text 22 to 26, nothing below 20. If it does not fit, there are too many words, or it is two boards. Three weights are enough.
+2. **Letters are large.** On 1440: title 42 to 52, names 26 to 32, text 22 to 26, nothing below 20, but for the words in a screen of an app that exists. If it does not fit, there are too many words, or it is two boards. Three weights are enough.
 3. **Few words.** A card holds a name and one short line. Break the lines yourself where the sense breaks, so that no word stands alone in the last line.
 4. **Room.** 48 to 64px clear at the edges, 24px or more inside a card, at its lower edge too: when a line more does not fit, take words out, not room. 40px or more between groups.
 5. **The same thing on the same line.** Cards of a row start and end together; a line that leads from one to the other is level.

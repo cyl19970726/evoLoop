@@ -158,9 +158,9 @@ export function reading(index, page) {
   const heads = byRows(Object.values(index.notes).filter(note => note.kind === "title1" && !note.rotate && onPage(index, note, page)).map(note => ({ ...noteBox(note), under: /** @type {typeof items} */ ([]) })));
   const beside = heads.some((one, i) => heads.some((other, k) => k > i && Math.abs(one.y - other.y) < Math.min(one.h, other.h) / 2));
   if (!beside) return byRows(items).map(item => item.id);
-  // A board belongs to the lowest row of headings above it, and there to the last one that begins no further right than it does.
+  // Of the headings above a board that begin no further right than it does, it belongs to those that stand lowest, and there to the last one.
   const loose = items.filter(item => {
-    const above = heads.filter(head => head.y < item.y + item.h / 2), low = Math.max(...above.map(head => head.y)), home = above.filter(head => low - head.y < head.h / 2 && head.x <= item.x + item.w / 2).sort((a, b) => b.x - a.x)[0];
+    const above = heads.filter(head => head.y < item.y + item.h / 2 && head.x <= item.x + item.w / 2), low = Math.max(...above.map(head => head.y)), home = above.filter(head => low - head.y < head.h / 2).sort((a, b) => b.x - a.x)[0];
     home?.under.push(item); return !home;
   });
   return [...byRows(loose), ...heads.flatMap(head => byRows(head.under))].map(item => item.id);
