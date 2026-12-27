@@ -148,7 +148,7 @@ export class Folder {
   /** The folder in this one that is a canvas by itself and holds this path: its boards are that one's, not this one's. @param {string} path @returns {string | null} */
   another(path) { const parts = path.split("/"); for (let n = 1; n < parts.length; n++) { const sub = parts.slice(0, n).join("/"); if (this.holds(sub)) return sub; } return null; }
   /** Whether another canvas lies in this folder. By its own list: one that is a link says nothing, and is named like any other. @param {string} sub */
-  holds(sub) { return !this.link(`${sub}/${INDEX}`) && !!ownCanvas(join(this.root, sub)); }
+  holds(sub) { const own = this.link(`${sub}/${INDEX}`) ? null : ownCanvas(join(this.root, sub)); return !!own && !linkIn(own, INDEX); }
   /** Every file but the side folder and what is another canvas's. @returns {Promise<string[]>} */
   /** @param {string[]} [odd] gets the boards whose name will not do @param {string[]} [links] */
   async list(odd = [], links = []) {

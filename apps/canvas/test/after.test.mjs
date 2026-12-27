@@ -261,10 +261,10 @@ test("two canvases put together where one has a link: that board and that pictur
 });
 test("a sent folder whose canvas is a link opens nothing elsewhere; in a canvas such a one is named, and its boards are no other canvas's", async () => {
   for (const [name, page_] of [["canvas", true], ["project", false]]) { const my = await canvas(), before = whole(my.dir), sent = await fresh(); if (page_) await writeFile(join(sent, "index.html"), "x"); await symlink(my.dir, join(sent, name)); await assert.rejects(Folder.open(sent), { code: "LINK", message: new RegExp(`/${name}：这是个链接`) }); assert.deepEqual(whole(my.dir), before); }
-  for (const [link, to] of [["sub/project", "."], ["sub/canvas.json", "canvas.json"]]) {
+  for (const [link, to] of [["sub/project", "."], ["sub/canvas.json", "canvas.json"], ["sub/project/canvas.json", "canvas.json"], ["sub/canvas/canvas.json", "canvas.json"], ["sub/project/canvas.json", "weg.json"]]) {
     const C = "sub/C.dc.html", my = await canvas(); await mkdir(my.at("sub")); await writeFile(my.at(C), was); await my.folder.changeIndex(({ index }) => { index.boards[C] = { x: 0, y: 900, w: 600, h: 300, title: "丙" }; });
     const sent = await fresh(); await mkdir(join(sent, "sub")); for (const path of [LIST, A, B, C]) await writeFile(join(sent, path), await readFile(my.at(path))); for (const { path, body } of await goesAlong(my.folder)) { await mkdir(join(sent, path, ".."), { recursive: true }); await writeFile(join(sent, path), body); }
-    const outside = await canvas(), before = whole(outside.dir); await symlink(join(outside.dir, to), join(sent, link)); await writeFile(join(sent, A), theirs);
+    const outside = await canvas(), before = whole(outside.dir); if (link.split("/").length > 2) await mkdir(join(sent, link, "..")); if (/^sub\/canvas\//.test(link)) await writeFile(join(sent, "sub", "index.html"), "x"); await symlink(join(outside.dir, to), join(sent, link)); await writeFile(join(sent, A), theirs);
     const other = await Folder.open(sent), { files, trouble } = await other.read(); assert.ok(files[C], link); assert.ok(trouble.some(say => say.startsWith(`${link}：`) && LINKED.test(say)), trouble.join()); assert.equal((await other.save({ files: [{ path: C, text: was, base: hash(was), from: was }] })).ok, true);
     await takeIn(my.folder, other, "对方"); assert.equal(await my.text(C), was, link); assert.equal(await my.text(A), theirs); assert.ok((await my.index()).boards[C]); assert.deepEqual(whole(outside.dir), before);
   }
