@@ -21,13 +21,18 @@ test("each Turn's observation carries its platform writes and its sends around t
         `EVOLOOP-PLATFORM {"op":"order.mark_failed","ok":false,"code":"FORBIDDEN","order":"A-1","write":true}`,
         `EVOLOOP-PLATFORM {"op":"order.create","ok":true,"order":"A-2","write":true}`,
         `EVOLOOP-PLATFORM {"op":"account.check","ok":true}`].join("\n") },
-      { type: "commandExecution", command: "python3 wechat.py send --id g --text hi", exitCode: 0, aggregatedOutput: "ok" },
+      { type: "commandExecution", command: "python3 wechat.py send --id g --text hi", exitCode: 0, startedAtMs: Date.parse("2026-12-21T02:00:03.000Z"), completedAtMs: Date.parse("2026-12-21T02:00:09.000Z"), aggregatedOutput: "ok" },
       { type: "commandExecution", command: "python3 wechat.py send --id g --text again", exitCode: 0, aggregatedOutput: "ok" },
+      { type: "commandExecution", command: "python3 wechat.py send --id g --text late", exitCode: 0, completedAtMs: Date.parse("2026-12-21T02:01:00.000Z"), aggregatedOutput: "ok" },
+      // One that went wrong, and one nobody saw the end of.
+      { type: "commandExecution", command: "python3 wechat.py send --id g --text lost", exitCode: 1, startedAtMs: Date.parse("2026-12-21T02:02:00.000Z"), aggregatedOutput: "no window" },
+      { type: "commandExecution", command: "python3 wechat.py send --id g --text cut", startedAtMs: Date.parse("2026-12-21T02:03:00.000Z"), aggregatedOutput: "" },
     ],
     principal: async () => null, taskVersion: async () => null, teamVersion: async () => null, execute: async () => ({ status: "applied" }),
   };
   await new GroupHarnessPump(deps).observe(entry);
-  assert.deepEqual(observations.map(o => [o.platformResults, o.platformWrites, o.rejections.length, o.bypassSends]), [[3, 2, 1, 2]]);
+  assert.deepEqual(observations.map(o => [o.platformResults, o.platformWrites, o.rejections.length, o.bypassSends]), [[3, 2, 1, 5]]);
+  assert.deepEqual(observations[0]!.bypassSentAt, ["2026-12-21T02:00:03.000Z", null, "2026-12-21T02:01:00.000Z"], "when each began, else ended, else nobody knows; only of those that went well");
 });
 
 test("the ledger window defaults to 7 days and refuses a reversed or too long one; zones are checked", () => {
