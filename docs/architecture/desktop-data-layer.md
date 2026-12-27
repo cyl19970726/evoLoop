@@ -108,7 +108,7 @@ const team = useResource("team");             // 团队里的智能体
 
 服务给出 `outside`（电脑自己定时在跑的那些，见 [服务外面定时的活](outside-schedules.md)）时，它们跟例行排在同一张表里，判断在 `shared/outside-schedules.ts`：按间隔跑的只画看见的那一次和下一次，今天更早的时刻没人说得出，不画；每天的画服务给的那几次；只看得到有动静的写“有动静”，不写跑成了；清单读不懂、写错、没跟上的在表下面说。旧服务没有这一段，什么都不说。
 
-`taskAssignment` 是任务派给了哪个会话，没派时 `assignment` 为空。`taskPullRequests` 是交付里写明的合并请求。`taskRevisions` 是这件任务写过的每一版（什么时候开工只在这里），也随 `task` 事件过期。前两个随 `task` 事件过期；合并请求在代码托管那边合并了、检查变了没有事件，页面开着时自己用 `resource.refresh` 重读，服务最多 15 秒去读一次。
+`taskAssignment` 是任务派给了哪个会话，没派时 `assignment` 为空。`taskPullRequests` 是交付里写明的合并请求。`taskRevisions` 是这件任务写过的每一版（什么时候开工只在这里），也随 `task` 事件过期。前两个随 `task` 事件过期；合并请求在代码托管那边合并了、检查变了没有事件，所以本机那份不当最新的：打开页面、窗口再看见、重连都重读，页面开着时每分钟用 `resource.refresh` 要一次（`pages/task/usePulls.ts`，任务页和团队页共用），服务没读成的过一会儿再要；它和 `ownSessions` 一处看出变了，另一处也重读。服务最多 15 秒去读一次。
 
 `me` 里的 `mayAccept`：能不能记“看到了什么”。为空是服务没说这个身份是人还是智能体，不显示按钮。能不能验某一件，还要看任务的 `consumer` 是不是 `actorId`，写了要真人的还要 `identityKind` 是 `human`。
 
