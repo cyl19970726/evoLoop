@@ -2,12 +2,14 @@
 import type { FastifyInstance } from "fastify";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { hasPermission, isProjectMember, type Principal } from "@evoloop/contracts";
+import { hasPermission, isProjectMember, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { WorkflowService } from "@evoloop/core";
 import { PgGroupNotices } from "@evoloop/adapter-postgres/group-notice";
+import { findPlace, PgGroupFind } from "@evoloop/adapter-postgres/group-find";
 import { GroupHarnessConflict, PgGroupHarness, PgGroupLedger, PgGroupOrders, PgGroupOutbound, PgGroupTakeovers } from "@evoloop/adapter-postgres/group-harness";
 import { DEFAULT_GATE_SETTINGS, OutboundRefusal, readSendGate, recordLateOutbound, SendGateUnavailable, submitOutbound, type GateSettings, type LateOutboundStore, type SendGateMode } from "./outbound.js";
+import { FIND_DAYS, findWords, type FindSettings } from "./find.js";
 import { isTimeZone, ledgerWindow } from "./ledger.js";
 import { answerProblem } from "./takeovers.js";
 
@@ -69,8 +71,14 @@ export function registerLateOutboundRoute(app: FastifyInstance, deps: LateOutbou
   });
 }
 
+/** Who may look for words: what the private configuration says of the project, and how many groups an identity signs for. */
+export interface FindAccess { settings(projectId: string): Promise<FindSettings | null>; groupsServedBy(projectId: string, actorId: string): Promise<number> }
+export const NOBODY_FINDS: FindAccess = { settings: async () => null, groupsServedBy: async () => 0 };
+
 export function registerGroupHarnessRoutes(app: FastifyInstance, service: WorkflowService, pool: Pool, clock: { now(): string } = { now: () => new Date().toISOString() },
-  sendGateMode: SendGateModeOf = async () => "observe", gateSettings: GateSettingsOf = async () => DEFAULT_GATE_SETTINGS): void {
+  sendGateMode: SendGateModeOf = async () => "observe", gateSettings: GateSettingsOf = async () => DEFAULT_GATE_SETTINGS,
+  /** `ownSessionsOfOthers`: of these Sessions, those somebody opened for themselves and this reader is not that person. */
+  find: FindAccess & { ownSessionsOfOthers(projectId: string, sessionIds: string[], actorId: string): Promise<readonly string[]> } = { ...NOBODY_FINDS, ownSessionsOfOthers: async () => [] }): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
   /** Who reads what was said in a group: whoever may write there. Of all groups at once: a project manager. */
   const readsWords = async (who: Principal, projectId: string, groupId: string | undefined): Promise<void> => {
@@ -249,6 +257,30 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
       limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(request.query);
     await readsWords(who, p.projectId, q.groupId);
     return { items: await new PgGroupOutbound(pool, p.projectId).list(q) };
+  });
+
+  /** An account of the Hub may carry the same name and is another. An identity several groups share speaks for each of them, whoever wrote its name down. */
+  const mayFind = async ({ params, principal: who }: { params: unknown; principal: Principal | null }): Promise<boolean> => {
+    const projectId = z.object({ projectId: uuid }).safeParse(params).data?.projectId;
+    return !!projectId && !!who && who.origin !== "hub" && hasPermission(who, projectId, "session") && !!(await find.settings(projectId))?.readers.includes(who.actorId) && await find.groupsServedBy(projectId, who.actorId) < 2;
+  };
+  // 按词找, for whom the private configuration names. A POST: each time is written down first, and the word stays out of the address.
+  void app.register(async at => {
+    // To everybody else nothing is at this address, whatever they send there: an unknown address takes a body of any kind, or of none, and leaves it.
+    at.addContentTypeParser("*", (_request, _body, done) => done(null));
+    at.post("/api/projects/:projectId/group-harness/find", { preValidation: async (request, reply) => { if (!await mayFind(request)) { reply.callNotFound(); return reply; } } }, async (request, reply) => {
+      const { projectId } = project(request.params), who = await groupHarnessReader(service, request.principal, projectId), settings = await find.settings(projectId);
+      if (!settings) { reply.callNotFound(); return reply; }
+      const q = z.strictObject({ has: z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/), groupId: uuid.optional(), since: z.iso.datetime({ offset: true }).optional(), until: z.iso.datetime({ offset: true }).optional(),
+        after: z.string().max(600).refine(findPlace, "写上一次回答里给的 next").optional(), limit: z.number().int().min(1).max(50).default(20) }).parse(request.body);
+      const window = ledgerWindow(clock.now(), q.since, q.until, FIND_DAYS);
+      if (!window) throw new DomainError("INVALID_INPUT", `开始要早于结束，一次最多找 ${FIND_DAYS} 天。`);
+      const mayRead = async (ids: string[]) => {
+        const mine = ids.filter(id => mayAccessSession(who, projectId, id)), others = new Set(mine.length ? await find.ownSessionsOfOthers(projectId, mine, who.actorId) : []);
+        return new Set(mine.filter(id => !others.has(id)));
+      };
+      return { has: q.has, ...window, ...await findWords(new PgGroupFind(pool, projectId), mayRead, settings, { actorId: who.actorId, now: () => clock.now(), word: q.has, groupId: q.groupId, ...window, after: q.after, limit: q.limit }) };
+    });
   });
 
   // The per-turn ledger (§5.6): per group and local day, or per Turn. The review and the daily report read this instead of the chat.

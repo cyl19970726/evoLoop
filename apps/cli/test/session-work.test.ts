@@ -200,6 +200,16 @@ test('timeline, selected Item and live update paths encode independent positions
   assert.equal(waited.searchParams.get('after'),'live ?&=');
 });
 
+test('timeline --turn-id asks the native record of that one Turn, and nothing that is not told apart by Turn', () => {
+  const asked=(options:Array<[string,string]>)=>Object.fromEntries(new URL(sessionWorkPath(['timeline',key],new Map(options)),'http://local').searchParams);
+  assert.deepEqual(asked([['turn-id','turn/1 ?#']]),{source:'native',turnId:'turn/1 ?#'});
+  assert.deepEqual(asked([['turn-id','turn-1'],['source','native'],['cursor','next'],['limit','10']]),{source:'native',turnId:'turn-1',cursor:'next',limit:'10'});
+  assert.deepEqual(asked([['limit','10']]),{limit:'10'},'as before without it');
+  for(const other of [['source','both'],['source','messages'],['messages-cursor','next']] as Array<[string,string]>)
+    assert.throws(()=>asked([['turn-id','turn-1'],other]),/that Turn only/);
+  assert.throws(()=>sessionWorkPath(['updates',key],new Map([['turn-id','turn-1']])));
+});
+
 test('timeline options reject invalid source, misplaced cursors and ambiguous item paths', () => {
   assert.throws(()=>sessionWorkPath(['timeline',key],new Map([['source','all']])));
   assert.throws(()=>sessionWorkPath(['timeline',key],new Map([['limit','51']])));
