@@ -1,35 +1,56 @@
 /**
  * Who of the team can do what (canvas board 64), put together from what the service has: what each role was really tried at (`roleTrials`), which
  * skills were given to it and whether they are there (`roleSkills`), and what it says it needs (`roleSettings`). An agent's own word is in none of them.
+ * That one can is told with the day it was seen to. That one cannot is said of now, so only while the service itself still holds it (`roleStanding`).
  * A skill is had or not; nobody tries one yet, so it is never said that an agent can do it.
  */
 import type { Capability, CapabilityTrial } from "@evoloop/contracts/capabilities";
 import { capabilityName } from "@evoloop/contracts/capability-names";
 import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
-import { triedOf } from "./person";
+import { sameRuntime, triedOf } from "./person";
 import type { TeamMember } from "./team";
+
+/**
+ * What the service would run a role on now, and what it holds that it cannot do there. It lets go of that by itself: when the role is set up
+ * otherwise, with another version of the engine or of the service, and after a while of what an engine answered wrongly (`until`).
+ */
+export interface RoleStanding extends NonNullable<TeamMember["runtime"]> { lacks: Array<{ capability: Capability; until: string | null }> }
 
 /** Null: could not be read. */
 export interface RoleFacts {
   trials: ReadonlyArray<Pick<CapabilityTrial, "provider" | "model" | "results">> | null;
-  skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }> } | null;
+  skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }> } | null | /** This service has no word on them. */ undefined;
   /** What it needs, as its settings say; none where none is written. */
   needs: readonly Capability[] | null;
+  /** Read only where `asksStanding`. */
+  standing: RoleStanding | null;
 }
+export type Trials = NonNullable<RoleFacts["trials"]>;
 
-/** `missing`: needed and not there. `cannot`: tried, and it did not come out; nobody said it is needed. `untried`: it has the skill, or needs to be able to, and nobody has seen it do it. */
+/** Whether the table hangs on what the service holds of a role now: something did not come out, or nothing here says what it runs on. */
+export const asksStanding = (member: Pick<TeamMember, "runtime">, trials: Trials | null): boolean =>
+  !!trials?.length && (!member.runtime || triedOf(trials, member.runtime).some(({ can }) => !can));
+
+/**
+ * `missing`: needed and not there. `cannot`: tried, and it did not come out; nobody said it is needed, or it is not known whether that still holds.
+ * `untried`: it has the skill, or needs to be able to, and nobody has seen it do it. With a day (`at`): it did not come out then, which counts no more.
+ */
 export type Mark = "can" | "missing" | "cannot" | "untried";
 export interface Cell { mark: Mark; at?: string; /** Why not, in the service's words. */ why?: string }
 export type Kind = "general" | "skill";
 export interface Column { key: string; name: string; kind: Kind; about: string | null; /** How many were seen to do it. Null: not known of all, or nobody was tried at it, which is not that nobody can. */ can: number | null }
 export interface AbilityRow { id: string; /** One for each column. */ cells: Array<Cell | null>; unread: Kind[]; /** What it needs and has not. Null: it does not say what it needs, or that is not all known. */ lacks: string[] | null }
 
-export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "runtime">>, factsOf: (roleId: string) => RoleFacts): { columns: Column[]; rows: AbilityRow[] } {
+export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "runtime">>, factsOf: (roleId: string) => RoleFacts, now: number): { columns: Column[]; rows: AbilityRow[] } {
   const each = members.map(member => {
-    const facts = factsOf(member.roleId), { needs, skills } = facts, cells = new Map<string, Cell>();
+    const given = factsOf(member.roleId), { needs, skills, standing } = given, runs = member.runtime ?? standing ?? undefined, cells = new Map<string, Cell>();
+    // Tried, and nobody knows whether with what it runs on now.
+    const facts = { ...given, trials: given.trials?.length && !runs ? null : given.trials }, held = standing && runs && sameRuntime(standing, runs) ? standing.lacks : null;
     if (facts.trials) {
-      for (const { capability, can, at, reason } of triedOf(facts.trials, member.runtime))
-        cells.set(`general:${capability}`, can ? { mark: "can", at } : { mark: needs?.includes(capability) ? "missing" : "cannot", at, ...reason && { why: reason } });
+      for (const { capability, can, at, reason } of triedOf(facts.trials, runs)) {
+        const still = held?.some(one => one.capability === capability && (!one.until || Date.parse(one.until) > now));
+        cells.set(`general:${capability}`, can ? { mark: "can", at } : still === false ? { mark: "untried", at } : { mark: still && needs?.includes(capability) ? "missing" : "cannot", at, ...reason && { why: reason } });
+      }
       for (const capability of needs ?? []) if (capability in capabilityName && !cells.has(`general:${capability}`)) cells.set(`general:${capability}`, { mark: "untried" });
     }
     if (skills) {
@@ -46,12 +67,12 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
   const whole = each.every(({ facts }) => facts.trials);
   const columns: Column[] = [
     ...(Object.keys(capabilityName) as Capability[]).map(capability => `general:${capability}`).filter(key => each.some(({ cells }) => cells.has(key)))
-      .map((key): Column => ({ key, name: capabilityName[key.slice("general:".length) as Capability], kind: "general", about: null, can: whole && each.some(({ cells }) => cells.get(key)?.at) ? each.filter(({ cells }) => cells.get(key)?.mark === "can").length : null })),
+      .map((key): Column => ({ key, name: capabilityName[key.slice("general:".length) as Capability], kind: "general", about: null, can: whole && each.some(({ cells }) => ["can", "cannot", "missing"].includes(cells.get(key)?.mark ?? "")) ? each.filter(({ cells }) => cells.get(key)?.mark === "can").length : null })),
     ...names.map((name): Column => ({ key: `skill:${name}`, name, kind: "skill", about: about.get(name) ?? null, can: null })),
   ];
   return { columns, rows: each.map(({ id, facts, cells }) => {
     const missing = columns.filter(({ key }) => cells.get(key)?.mark === "missing").map(({ name }) => name), { needs } = facts;
-    return { id, cells: columns.map(({ key }) => cells.get(key) ?? null), unread: [...facts.trials ? [] : ["general" as const], ...facts.skills ? [] : ["skill" as const]],
+    return { id, cells: columns.map(({ key }) => cells.get(key) ?? null), unread: [...facts.trials ? [] : ["general" as const], ...facts.skills === null ? ["skill" as const] : []],
       // That it lacks nothing is said only of one that says what it needs, and was seen to do all of it.
       lacks: missing.length ? missing : needs?.length && facts.trials && facts.skills && needs.every(capability => cells.get(`general:${capability}`)?.mark === "can") ? [] : null };
   }) };

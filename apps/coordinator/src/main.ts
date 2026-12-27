@@ -1390,7 +1390,8 @@ const providerRecoveryPump = runner ? new ProviderRecoveryPump({ pool,
 const capabilityTrials = runner && runtimeConfig ? new CapabilityTrialService({ pool, service, now: clock.now,
   engineVersion: provider => runner.engineVersionFor(provider),
   instanceVersion: async () => (await readBuildInfo(fileURLToPath(new URL("../../..", import.meta.url)))).commit ?? "unversioned",
-  setup: async (projectId, roleId, provider, cwd) => capabilitySetup(await capabilityRoots(projectId, roleId, cwd), await roleSkillSelection(projectId, roleId), provider,
+  // By the settings as they are now: what was tried counts for these, and nothing says it again when those held are renewed.
+  setup: async (projectId, roleId, provider, cwd) => capabilitySetup(await refreshTeams().then(() => capabilityRoots(projectId, roleId, cwd)), await roleSkillSelection(projectId, roleId), provider,
     provider === "codex" && runtimeConfig.nativeUserInput && runtimeConfig.nativeUserInputRoles.some(item => item.projectId === projectId && item.roleId === roleId)),
   place: async (projectId, target, cwd) => {
     const made = await prepareTrialPlace(join(tmpdir(), `evoloop-capability-trial-${port}`), await capabilityRoots(projectId, target.roleId, cwd),
@@ -1715,7 +1716,7 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
       .map(g => ({ actorId: g.actorId, cwd: g.cwd })) : [],
     skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }),
     claudeContextMode: runtimeConfig?.claude?.contextMode ?? null }, principal, projectId, roleId),
-  teamSkills: (principal, projectId) => teamSkills({ service, home: homedir(), skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }) }, principal, projectId),
+  teamSkills: (principal, projectId) => teamSkills({ service, fresh: refreshTeams, home: homedir(), skillRoots: async (project, role) => ({ businessRoot: skillSourceRoot, businessPaths: await roleBusinessSkillPaths(project, role) }) }, principal, projectId),
   sessionPreparation: async input => {
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     const cli=current.runtime?.enabled ? await prepareMaterialCli(current.runtime.materialCli,input,
