@@ -281,6 +281,8 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
     const list = (await page.getByRole("region", { name: "对话" }).boundingBox())!;
     await page.mouse.click(list.x + 4, list.y + 4);
     await marked(page).waitFor({ state: "detached", timeout: 3_000 });
+    // And the words are let go: a drag that began on words still marked would not mark anew.
+    assert.equal(await page.evaluate(() => window.getSelection()!.toString()), "");
     await mark(page, "手机上", "手机上");
     await marked(page).waitFor({ timeout: 3_000 });
     // A letter with a key of its own: the driver types Chinese without any key, which a person's input method does not.

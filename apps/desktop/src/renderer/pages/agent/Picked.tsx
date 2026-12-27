@@ -22,6 +22,15 @@ interface Marked {
 }
 
 const list = '[role=region][aria-label="对话"]';
+/** The strip at the right of the chat where its scrollbar lies. */
+const scrollbar = 16;
+
+/** A press on the blank of the chat: nothing can be marked there, and nothing is done by it. */
+function onBlank(event: PointerEvent): boolean {
+  const on = event.target instanceof Element ? event.target : null, region = on?.closest(list);
+  return !!region && event.button === 0 && !event.shiftKey && !event.ctrlKey && event.clientX < region.getBoundingClientRect().right - scrollbar
+    && getComputedStyle(on!).userSelect === "none" && !on!.closest("button,a,summary,label,input,textarea,[role=button]");
+}
 
 /** The part of the marked words that is within an element; null: none of them are. */
 function within(marked: Range, element: Element): Range | null {
@@ -89,7 +98,12 @@ export function Picked() {
     const onBar = (target: EventTarget | null) => target instanceof Element && !!target.closest("[data-picked]");
     // Read once the marking is done, not while it is being dragged.
     const done = (event: Event) => { if (!onBar(event.target)) setTimeout(() => { if (changed) setMarked(look()); }); };
-    const begun = (event: Event) => { if (!onBar(event.target)) { changed = false; none(); } };
+    const begun = (event: PointerEvent) => {
+      if (onBar(event.target)) return;
+      changed = false; none();
+      // Such a press leaves what was marked still marked, and a drag that then begins on those words marks nothing anew: they are let go here.
+      if (onBlank(event)) window.getSelection()?.removeAllRanges();
+    };
     const moved = () => { changed = true; const selection = window.getSelection(); if (!selection || selection.isCollapsed) none(); };
     const keyed = (event: KeyboardEvent) => {
       if (event.key === "Escape") none();
