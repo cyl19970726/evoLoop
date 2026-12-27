@@ -1221,8 +1221,9 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
         const { list, carried } = listMove(node, noted.seen), moved = list - carried;
         if (moved < -.5 || moved > .5 && viewportSize.current.height !== node.clientHeight) {
           const from = putBack.current ?? noted.top, was = node.scrollTop;
-          // Grown at its end, the list may have taken the reader up part of that way by itself: only the rest is left to make up.
-          const taken = moved < 0 && was < from && node.scrollHeight - was - node.clientHeight < 1 ? Math.max(moved, was - from) : 0;
+          // Grown at its end, the list may have taken the reader up part of that way by itself: only the rest is left to make up. A reader who came
+          // down to the end in this very frame is at it, and nothing is made up for: it would take them off the end again.
+          const taken = moved < 0 && node.scrollHeight - was - node.clientHeight < 1 ? was < from ? Math.max(moved, was - from) : was - from > .5 ? moved : 0 : 0;
           node.scrollTop = was + moved - taken;
           // Where the page would have them without a move of their own: what is measured from below.
           putBack.current = from + taken + node.scrollTop - was; followedTo.current = null;

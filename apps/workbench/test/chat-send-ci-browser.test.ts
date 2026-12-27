@@ -120,7 +120,6 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       if (viewport.width < 760) { const talk = page.getByRole("tab", { name: "对话" }); if (await talk.isVisible().catch(() => false)) await talk.click(); }
     };
     const shot = async (name: string) => { if (shots) await page.screenshot({ path: join(shots, `chat-${name}-${viewport.width}.png`) }); };
-    // At rest: the list has stood and measured the same for six frames, so nothing is folding and no move is still to be drawn.
     // On a phone the conversation moves up the page as the card folds and down as it opens, so a resting pointer ends up off it, and a wheel there
     // scrolls the page: the pointer is put over the conversation before each wheel.
     const wheel = async (down: number) => {
@@ -137,6 +136,7 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
         fromEnd: Math.round(node.scrollHeight - node.scrollTop - node.clientHeight), card: card && `${card.getAttribute("data-now-fold")} ${Math.round(card.getBoundingClientRect().height)}`,
         offeredLatest: [...document.querySelectorAll("button")].some(button => button.textContent?.includes("回到最新内容")) });
     });
+    // At rest: the list has stood and measured the same for six frames, so nothing is folding and no move is still to be drawn.
     const atRest = async () => {
       await page.evaluate(() => { (window as unknown as { still: unknown }).still = null; });
       await page.waitForFunction(() => {
