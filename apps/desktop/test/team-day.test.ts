@@ -120,7 +120,9 @@ test("waiting for the person and standing still are drawn from when they began",
 
 test("what is being done about a stop is what was written on its Task since it stopped", () => {
   const wrote = { actionTaken: "已让它先清旧的测试库。清完再起。\n细节另写。", nextCheckAt: at("15:00"), publication: null, actorId: "lead", updatedAt: at("12:40") };
-  assert.deepEqual(seenTo(wrote, at("12:36")), { by: "lead", what: "已让它先清旧的测试库", again: at("15:00") });
+  assert.deepEqual(seenTo(wrote, at("12:36")), { by: "lead", what: "已让它先清旧的测试库", again: at("15:00"), whole: wrote.actionTaken });
+  assert.deepEqual(["先清旧的测试库。", "先清旧的测试库", " 先清旧的测试库。\n", "先别放行！等我确认磁盘。", "处理办法：\n1. 先看日志"].map(actionTaken => { const seen = seenTo({ ...wrote, actionTaken }, at("12:36"))!; return [seen.what, seen.whole]; }),
+    [["先清旧的测试库", undefined], ["先清旧的测试库", undefined], ["先清旧的测试库", undefined], ["先别放行！", "先别放行！等我确认磁盘。"], ["处理办法：", "处理办法：\n1. 先看日志"]], "all of it only where the first sentence is not all");
   assert.equal(seenTo({ ...wrote, updatedAt: at("12:30") }, at("12:36")), null, "written before it stopped");
   assert.equal(seenTo(wrote, null), null, "it is not known when it stopped");
   assert.equal(seenTo({ ...wrote, publication: { publishedAt: at("12:39"), publicationRef: "x" } }, at("12:36")), null, "the words are from before the publication");

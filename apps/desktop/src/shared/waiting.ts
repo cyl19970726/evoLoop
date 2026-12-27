@@ -15,9 +15,12 @@ type Missing = { code: string } | null | undefined;
 /** The goal map says it waits for the person, or is for them now. */
 export const forThePerson = (task: Pick<GoalMapTask, "place" | "forYou">): boolean => task.place === "waiting_you" || task.forYou;
 
-/** The Tasks a decision or a question is listed for: each stands there as the card of it. */
-export const carded = (decisions: DecisionsForMe | null | undefined): Set<string> =>
-  new Set((decisions?.items ?? []).flatMap(item => (item.kind === "task_question" || item.kind === "decision_request") && item.taskId ? [item.taskId] : []));
+/** The Tasks a decision or a question is listed for, each with when the first of them was asked: it stands there as the card of it. */
+export function carded(decisions: DecisionsForMe | null | undefined): Map<string, string> {
+  const asked = new Map<string, string>();
+  for (const item of decisions?.items ?? []) if ((item.kind === "task_question" || item.kind === "decision_request") && item.taskId && !(asked.get(item.taskId)! <= item.at)) asked.set(item.taskId, item.at);
+  return asked;
+}
 
 /**
  * The Tasks that wait for the person and are not already on the list: those the goal map says wait for them or are for them now (real use
