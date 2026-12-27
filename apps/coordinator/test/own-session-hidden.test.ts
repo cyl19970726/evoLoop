@@ -111,7 +111,8 @@ async function walk(real: Real, state: string): Promise<void> {
         const answer = await ask(tokens[who], method, fill(url, () => roleId));
         for (const secret of secrets) if (answer.text.includes(secret)) fail(`${state}: ${who} ${method} ${url} of role ${roleId === real.role ? "own" : "team"} lists ${secret === SECRET ? "the words" : secret}`);
       }
-      for (const kind of Object.keys(real) as Array<keyof Real>) {
+      // Not the message the question became: that one is the team's, and anybody of the project reads it (below, without a way back in it).
+      for (const kind of (Object.keys(real) as Array<keyof Real>).filter(name => name !== "sent")) {
         // The parameter named after it gets this ID; where none is, every parameter does, whatever it is called.
         const named = params.filter(name => name === `${kind}Id` || kind === "word" && name === "messageId" || kind === "attachment" && name === "mediaId" || name === "key" && kind === "session" || name === "id" && kind === "question" && /session-inputs/.test(url));
         const target = named.length ? named : params, fake = randomUUID(), sent = real[kind]!;
@@ -121,6 +122,15 @@ async function walk(real: Real, state: string): Promise<void> {
         // With the real one in the other places, both addresses name the own Session, so both must be told there is none.
         await compare(who, method, path(sent), path(fake), sent, fake, body);
       }
+    }
+    // Words in full: with less the request is refused for its shape, before anybody asks who may.
+    for (const [path, words, sent] of [
+      [of => `/seats/${of}/messages`, () => ({ operationId: randomUUID(), messageId: randomUUID(), content: "插一句" }), real.seat],
+      [of => `/sessions/${of}/direct-inputs`, () => ({ inputId: randomUUID(), operationId: randomUUID(), content: "插一句", expectedTurnId: null }), real.session],
+    ] as Array<[(of: string) => string, () => unknown, string]>) {
+      const fake = randomUUID(), at_ = (of: string) => `/api/projects/${projectId}${path(of)}`;
+      const got = await compare(who, "POST", at_(sent), at_(fake), sent, fake, words);
+      if (got.status < 401) fail(`${state}: ${who} POST ${path(":id")} was not refused for who it is: ${got.status} ${got.text.slice(0, 200)}`);
     }
     for (const [what, command, sent] of commands) {
       const fake = randomUUID(), operationId = randomUUID();
@@ -260,5 +270,7 @@ test("nobody else finds an own Session: not by any address, not in any list, not
   assert.deepEqual((await answered()).map(value => [value.id, value.state]), [[askedId, "answered"]]);
   const after = await rows<{ content: string }>("SELECT content FROM session_message WHERE project_id=$1 AND session_id=$2", [projectId, sessionId]);
   assert.deepEqual(after.filter(value => !value.content.includes(SECRET)), [], "nobody wrote a word into it");
+  assert.deepEqual(await rows("SELECT actor_id FROM session_direct_input WHERE project_id=$1 AND session_id=$2 AND actor_id<>$3", [projectId, sessionId, owner]), [], "nor straight into a Turn");
+  assert.deepEqual(await rows("SELECT sender_actor_id FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2 AND sender_actor_id<>$3", [projectId, seatId, owner]), [], "nor to its seat");
   assert.equal((await rows("SELECT 1 FROM session_media WHERE project_id=$1 AND session_id=$2 AND actor_id<>'项目所有者' AND actor_id IS NOT NULL", [projectId, sessionId]).catch(() => [])).length, 0, serviceLog().slice(-500));
 });

@@ -26,7 +26,10 @@ export interface OwnSessionQuestion {
   state: OwnSessionQuestionState;
   /** Why it is not on its way, in words for the owner; null when there is nothing to say. */
   reason: string | null;
-  /** The owner can let that seat go on now (`runtime.session.recovery.resume` on `team.sessionId`). */
+  /**
+   * The owner can let that seat go on now: `runtime.session.recovery.resume` on `team.sessionId`, with `expectedVersion`, `expectedCauseId` and
+   * `resumeMessageId` as that Session's recovery gate has them; it is refused with one of them missing or out of date.
+   */
   canRelease: boolean;
   /** Other things that wait at that seat: they are done as well once it goes on. */
   alsoWaiting: number;

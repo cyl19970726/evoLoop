@@ -586,4 +586,6 @@ test("a Session put aside is taken up by asking; one that is over asks nothing",
   // The answer to what was asked before still comes.
   await ends(them.sessionId, "结束以后回的"); await service.settleDown();
   assert.equal((await asked(mine))[0]!.end!.text, "结束以后回的");
+  // Written down as well: what the page shows is worked out from that Turn each time, and would look the same without it.
+  assert.deepEqual((await pool.query("SELECT outcome,answer FROM own_session_question WHERE own_session_id=$1", [mine.id])).rows, [{ outcome: "answered", answer: "结束以后回的" }]);
 });
