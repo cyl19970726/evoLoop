@@ -161,7 +161,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const startKey = `${segments.length}:${segments[0]?.sessionKey}:${segments[0]?.entries[0]?.id}`;
   const stop = lastStop(rows), latestFailure = !busy ? stop?.id ?? null : null, failure = !busy ? stop : null;
   // After a failed Turn the service holds the Session until a person releases it: only a queued message is taken meanwhile.
-  const hold = useHold(target, sessionId, view?.session === "blocked", stoppedWork(rows, stop, !!view && view.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
+  const halted = stoppedWork(rows, stop, !!view && view.older !== "end");
+  const hold = useHold(target, sessionId, view?.session === "blocked", halted, waitingWords(rows, view?.outgoing ?? []), !!halted && byYou.has(halted.turnId));
   // What a button says in this chat, as if typed. Either button of a stopped Turn's card takes the place of the go on still owed after a release.
   const say = useCallback((content: string) => {
     if (sessionId) saidGoOn(spaceId, sessionId);

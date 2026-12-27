@@ -219,6 +219,9 @@ test("a stop of one's own waits for words and not for a release", () => {
   assert.equal(stateOfStop({ ...known, gate: { phase: "message_pending" } as never }, true), "ready");
   // What the button does there is say something, never release.
   assert.equal(stopCard(facts({ state: "words", own: true })).button, "say");
+  // Stopped from here, before why it is held is read: the card does not turn into a mark that spins and back.
+  assert.deepEqual(stopCard(facts({ state: "unread", own: true, reading: "reading" })), stopCard(facts({ state: "words", own: true })));
+  assert.equal(stopCard(facts({ state: "unread", own: false, reading: "reading" })).mark, "spin");
 });
 
 test("the card names nobody: the service's sentence stands as written, with nothing put before it or after it", () => {

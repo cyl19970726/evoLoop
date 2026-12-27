@@ -17,7 +17,7 @@ export interface Card {
 
 export interface Facts {
   /** Null: nothing holds the Session, and the Turn did not get done. */
-  state: StopState | "released" | "resuming" | null;
+  state: StopState | "released" | "resuming" | "unread" | null;
   /** How far the reading of why has got. `late`: not read after a while, and it is said from what is known. */
   reading: "reading" | "late" | "read";
   /** What stopped it in a few words: of the Turn's failure, or of what closed the gate. */
@@ -44,8 +44,10 @@ export function stopCard({ state, reading, cause, service, pausedFor, after, hal
   const title = cause ?? "停住了", halfLine = halfDone ? half : null;
   if (state === "released") return { mark: "red", title, button: null, line: "可以接着做了，正在按顺序送出。" };
   if (state === "resuming") return { mark: "spin", title: "正在接上", button: null, line: null };
-  if (state !== null && reading === "reading") return { mark: "spin", title: "", button: null, line: null };
-  if (state === "words" || state === null && own) return { mark: "amber", title: after ? `停在 ${after} 之后` : "停下了", button: "say", line: halfLine };
+  // Their own stop: the card stays as it was while why it is held is read.
+  const theirs = state === "words" || own && (state === null || state === "unread");
+  if (state !== null && !theirs && reading === "reading") return { mark: "spin", title: "", button: null, line: null };
+  if (theirs) return { mark: "amber", title: after ? `停在 ${after} 之后` : "停下了", button: "say", line: halfLine };
   // Nothing is known of what holds it: only why it stopped.
   if (reading === "late") return { mark: "red", title, button: null, line: null };
   if (state === null) return { mark: "red", title, button: retry ? "say" : null, line: halfLine ?? (retry ? null : next) };
