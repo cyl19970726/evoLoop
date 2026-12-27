@@ -4,7 +4,7 @@
 
 你和智能体共用的一面墙。智能体把一件事画成几块画板，你在浏览器里看、拖、改字、圈着说话；它读到你说的话，接着改。
 
-![示例画布：一次退款改版。上面一排是改前改后的对比、网页和手机上的退款页，下面一排是钱怎么走、退好以后的样子、三种原因各多少人](examples/refund.png)
+![示例画布：一家由智能体干活的公司。上面一排讲怎么运转：做业务和改进自己两个圈，发现问题到修好上线，缺能力怎么补；下面一排是用起来的样子：正在做的一件任务，两类活的任务页，一个组里谁找谁](examples/evoloop.png)
 
 不用注册，不用装别的包，不挑模型：能写文件的智能体都能用。不用智能体，自己打开看也行。
 
@@ -15,7 +15,7 @@
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/cyl19970726/evoLoop
 cd evoLoop && git sparse-checkout set apps/canvas && cd apps/canvas
-node bin/canvas.mjs open examples/refund --show
+node bin/canvas.mjs open examples/evoloop --show
 ```
 
 只下载画布这一个文件夹，2 MB 多一点。
@@ -35,9 +35,11 @@ mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 
 ## 一张画布是什么
 
-一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。你在页面上改、智能体同时写同一个文件，两边的都在；放不到一起的，当场说一句，那份留在 `.canvas/` 里。只有一种看不见：一个程序把文件开着超过十分钟才写。能放进 git，能打包发给人。给智能体读的说明用英文写，它画出来的字跟着你说的话走。写法见[文件怎么写](references/format.md)，要讲架构、讲原理先看[怎么找出机制](references/mechanism.md)，画法见[怎么画，人才看得懂](references/drawing.md)、[怎么画得好看](references/looks.md)和[画结构、画流程](references/diagrams.md)，里面有五块样板，只看怎么摆，颜色按你要讲的事来定：
+一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。你在页面上改、智能体同时写同一个文件，两边的都在；放不到一起的，当场说一句，那份留在 `.canvas/` 里。只有一种看不见：一个程序把文件开着超过十分钟才写。能放进 git，能打包发给人。给智能体读的说明用英文写，它画出来的字跟着你说的话走。写法见[文件怎么写](references/format.md)，要讲架构、讲原理先看[怎么找出机制](references/mechanism.md)，画法见[怎么画，人才看得懂](references/drawing.md)、[怎么画得好看](references/looks.md)和[画结构、画流程](references/diagrams.md)，里面有[五块样板](references/looks/all.png)，只看怎么摆，颜色按你要讲的事来定。
 
-![五种样子：讲谁做什么的全图，讲缺哪样的图纸，选方案的蓝黄，看进度的夜台，讲数字的账本](references/looks/all.png)
+讲原理的一面墙是这样的，打开它用 `open examples/knowledge --show`：
+
+![示例画布：一个知识库怎么转。上面一排讲分几层：五层各管一件事，资料来的时候就想清楚，每句话指到原文的那一段；下面一排讲怎么转起来：写进去要过门，研究一件事排成一张表，用完记回去](examples/knowledge.png)
 
 | 要做的事 | 命令 |
 | --- | --- |
@@ -73,7 +75,7 @@ src/service/       画布的文件夹，和只给本机开的网页服务
 src/picture/       用 Chrome 截图、自查、导出
 src/web/           墙：base 状态和小件，wall 墙面，edit 改东西，side 旁边的面板
 references/        给智能体读的画法和文件写法
-examples/          示例，内容是编的
+examples/          两面示例墙，里面的公司、数字和事都是编的
 test/              node --test test/*.test.mjs
 ```
 
