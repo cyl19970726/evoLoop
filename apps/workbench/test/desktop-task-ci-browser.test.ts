@@ -210,7 +210,7 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     const card = main.getByRole("tabpanel", { name: "交来的" });
     await card.getByText("按钮跟着屏幕宽度走", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await card.getByText("已合并", { exact: true }).count(), 1);
-    await shot(page, "task-pull-request");
+    if (process.env.EVOLOOP_TASK_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_TASK_SHOTS}/task-pull-request.png` });
   });
 
   await t.test("a linked pull request that the delivery does not name is not shown as what was handed in", async t => {
