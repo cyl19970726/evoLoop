@@ -1080,9 +1080,10 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   const blockOf = async (service: SeatService) => (await service.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!;
   assert.equal((await blockOf(seats)).recovers, true); assert.equal((await seats.message(owner, projectId, limitedSeat, behind)).waiting!.recovers, true);
   assert.equal("recovers" in await blockOf(readingSeats()), false); assert.equal("recovers" in (await readingSeats().message(owner, projectId, limitedSeat, behind)).waiting!, false);
-  // Minutes past the time at which it should have opened, it no longer says so; the words stay, and there is still nothing to release.
+  // Minutes past the time at which it should have opened, a person releases it. Where the service can only be read, nobody can.
   const soonHold = (await readRecoveryHold(pool, projectId, limited))!, overdue = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000)))!;
-  assert.equal(soonHold.recovers, true); assert.equal("recovers" in overdue, false); assert.deepEqual({ ...overdue, recovers: true }, soonHold);
+  assert.equal(soonHold.recovers, true); assert.deepEqual([overdue.code, overdue.canRelease, "recovers" in overdue], ["RECOVERY_BLOCKED", true, false]); assert.match(overdue.reason, /要放行/); assert.doesNotMatch(overdue.reason, /自动/);
+  const unread = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000), true))!; assert.equal(unread.canRelease, false); assert.match(unread.reason, /只能看，要等装上新版才会恢复/);
   // Words kept by an older service say nothing of it: neither does this one, until it looks again and writes down what is so.
   await pool.query("UPDATE agent_seat_message SET held=held-'recovers',version=version+1 WHERE message_id=$1", [soon.messageId]);
   assert.equal("recovers" in (await seats.message(owner, projectId, limitedSeat, soon.messageId)).held!, false);
