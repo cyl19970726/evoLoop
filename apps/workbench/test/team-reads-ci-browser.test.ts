@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { projectId, serve } from "./arrangement-fixture.ts";
+import { projectId, serve, tasks } from "./arrangement-fixture.ts";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const required = process.env.EVOLOOP_BROWSER_TEST_REQUIRED === "1";
@@ -43,7 +43,9 @@ test("团队 does not conclude from a Task read that is missing, failed, or kept
   await person("前端实现").getByText("新版任务页").waitFor({ timeout: 30000 });
   assert.match(await team.locator("[data-team-sentence]").innerText(), /个手上有活/);
   assert.match(await person("文档整理").innerText(), /手上没有任务。/);
-  assert.match(await team.locator("[data-team-flag]").filter({ hasText: "没人接" }).innerText(), /没人接/, "the Tasks nobody holds come up");
+  // The queues are still not read: a task no one is assigned to may be waiting in a line, so it is not said that nobody takes it.
+  await team.locator("[data-team-queues-unread]").waitFor({ timeout: 30000 });
+  assert.equal(await team.locator('[data-team-flag="none"]').count(), 0);
   assert.equal(await team.getByText("任务这次没有读到", { exact: true }).count(), 0);
 
   // A reread that fails keeps the earlier Tasks and says so, without calling them missing.
@@ -52,5 +54,35 @@ test("团队 does not conclude from a Task read that is missing, failed, or kept
   await team.locator("[data-team-tasks-kept]").waitFor({ timeout: 30000 });
   assert.equal(await team.getByText("任务这次没有读到", { exact: true }).count(), 0, "a kept answer is not described as missing");
   assert.ok(await person("前端实现").getByText("新版任务页").isVisible(), "the earlier Tasks stay");
+  assert.deepEqual(errors, []);
+});
+
+test("团队 calls no task 没人接 while the queues are not read, and splits them once they are", { skip }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  // A task of a duty that has nobody assigned to it: the duty's own row lists it.
+  Object.assign(tasks.find(task => task.title === "整理旧文档")!, { owner: "文档整理-role" });
+  const { base, fail } = await serve(t, { tasks: false, queues: true });
+  const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+  await page.goto(`${base}/p/${projectId}/team`);
+  await page.getByLabel("访问令牌").fill("fixture-token");
+  await page.getByRole("button", { name: "进入", exact: true }).click();
+  const team = page.locator("[data-team-page]");
+  const unheld = team.locator("[data-team-unheld]");
+
+  // The sentence comes only after the queue read has failed for good.
+  await team.locator("[data-team-queues-unread]").waitFor({ timeout: 30000 });
+  await unheld.getByText("整理旧文档").waitFor({ timeout: 30000 });
+  assert.match(await unheld.innerText(), /排队没读到/);
+  assert.doesNotMatch(await team.innerText(), /没人接|指定人|没有出状况的/);
+
+  // The queues back, read again from that sentence: the same task is now said to have nobody.
+  fail.queues = false;
+  await team.locator("[data-team-queues-unread]").getByRole("button", { name: "重读" }).click();
+  await team.locator('[data-team-flag="none"]').waitFor({ timeout: 30000 });
+  assert.match(await unheld.innerText(), /还没人接[\s\S]*没人接[\s\S]*等统筹指定人/);
+  assert.equal(await team.locator("[data-team-queues-unread]").count(), 0);
   assert.deepEqual(errors, []);
 });

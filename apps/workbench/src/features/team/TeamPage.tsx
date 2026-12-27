@@ -79,7 +79,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const groups = groupPeople({
     sessions: agents, kindOf: session => status.statusOf(session).kind, now, roles: duties.roles, usedToday: today, isLeader: isLeaderSession,
     tasksOf: session => { const row = rowOf.get(session.key); return row ? [...row.running, ...row.assigned] : []; },
-    unassigned: board.unassigned, nameOf: session => agentDisplayName(session), usedUntil: usage.data ? usedUntil(usage.data) : undefined,
+    unassigned: board.unassigned, queuesRead: !!queues.data, nameOf: session => agentDisplayName(session), usedUntil: usage.data ? usedUntil(usage.data) : undefined,
   });
   // The next look agreed for the tasks the exceptions speak of (nobody holds them, or their one holder has been free for a day): said where they are named.
   const later = useLaterLooks(projectId, tasks.data ? tasksToAskLater(groups, board.unassigned) : []);
@@ -91,7 +91,9 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const people = groups.flatMap(group => group.people);
   const asked = teamDecisions(decisions.data?.items ?? []);
   const askedTasks = new Set((decisions.data?.items ?? []).flatMap(item => item.kind === "decision_request" && item.taskId ? [item.taskId] : []));
-  const flagRows = tasks.data ? flags(groups, board.unassigned, [...board.stale.keys()], now, asked.some(item => /试行/u.test(item.title)), laterAt) : [];
+  const flagRows = tasks.data ? flags(groups, board.unassigned, [...board.stale.keys()], now, asked.some(item => /试行/u.test(item.title)), laterAt, !!queues.data) : [];
+  // With the queues not read (still reading, or the read failed), a task no one is assigned to may be waiting in a line: it is not 没人接.
+  const unplaced = new Set(queues.data ? [] : board.unassigned.filter(task => task.taskState === "todo" || task.taskState === "in_progress").map(task => task.taskId));
   const doing = people.filter(person => person.state === "doing").length;
   const idle = people.filter(person => person.state === "idle").length;
   const stopped = people.filter(person => person.state === "stopped").length;
@@ -110,12 +112,13 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
   const attentionNote = decisions.isError && attentionRead ? "会话提醒这次重读没成功，下面沿用上次读到的提醒。"
     : decisions.isError || (decisions.data && !attentionRead) ? "会话提醒这次没有读到。" : null;
   const ctx: RowContext = { projectId, duties, now, askedTasks, tasksRead: !!tasks.data, laterAt, usageRead: !!usage.data,
-    leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(board.unassigned.map(task => task.taskId)),
+    leaderKey: leader?.key ?? null, leaderNote: notes?.find(note => note.author === "leader") ?? null, unheldIds: new Set(queues.data ? board.unassigned.map(task => task.taskId) : []), unplaced,
     readerId: principal.actorId, groups: teamGroups,
     sessionAttention: new Map(attentionRead ? sessionAttention.map(item => [`owned:${item.sessionId}`, item]) : []),
     sessionStateText: session => status.rowStatusOf(session).text };
   const groupFlags = teamGroups.flagged.length;
   const groupsUnread = teamGroups.unread ? "群名册没读到" : "";
+  const queuesUnread = unplaced.size && queues.isError ? "排队情况没读到" : "";
   // A count of nothing is not said while the roster, which it would count from, was not read.
   const countText = (count: number) => !count && groupsUnread ? "—" : String(count);
   // A group whose customer waited past its limit waits on its owner: when that is the reader, it is one of the things that wait on them.
@@ -145,14 +148,14 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
           ? [...asked.slice(0, 2).map(item => shortQuestion(item.title)), ...groupsAsking.slice(0, 2).map(label => `${label} 没回`)].slice(0, 2).join(" · ") : groupsUnread ? "" : "没有要你定的", groupsUnread].filter(Boolean).join(" · ")} />
       <Tile label="现在" figure={String(doing)} unit="个正在做" to="#team-people" sub={`${idle} 个闲着${stopped ? ` · ${stopped} 个停住了` : ""}${tasks.data ? ` · ${holding} 个手上有活` : ""}`}
         figureArt={people.length ? <StackedBar label={`${people.length} 个智能体`} segments={[...people].sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).map(person => ({ value: 1, tone: personStateTone[person.state], label: `${person.name}：${personStateWord[person.state]}` }))} /> : null} />
-      <Tile label="出了状况" figure={tasks.data ? countText(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
-        sub={!tasks.data ? "任务还没读到" : [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : "", groupsUnread].filter(Boolean).join(" · ") || "没有出状况的"} />
+      <Tile label="出了状况" figure={tasks.data && !(unplaced.size && !(flagRows.length + groupFlags)) ? countText(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
+        sub={!tasks.data ? "任务还没读到" : [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : "", groupsUnread].filter(Boolean).join(" · ") || (unplaced.size ? queuesUnread || "排队情况还没读到" : "没有出状况的")} />
       <Tile label="今天用了" figure={spend?.today != null ? amountText(spend.today).split(" ")[0]! : "—"} unit={spend?.today != null ? amountText(spend.today).split(" ")[1] ?? "" : ""} to="#team-spend-block"
         sub={spend ? [usualText ?? `近 7 天 ${amountText(spend.week)}`, limitText].filter(Boolean).join(" · ") : usage.isError ? "用量这次没有读到" : "正在读用量"}
         figureArt={spend ? <DayBars height={26} label="近 7 天每天的用量，今天在最右" values={spend.days.map(entry => entry.total)} /> : null} />
     </div>
     <MyHandoffs projectId={projectId} readerId={principal.actorId} rows={handoffs.data} failed={handoffs.isError} />
-    <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data}
+    <FlaggedSection ctx={ctx} asked={asked} groups={groups} rows={flagRows} tasksRead={!!tasks.data} queuesUnread={queuesUnread} rereadQueues={() => void queues.refetch()}
       tasksError={tasks.isError ? errorText(tasks.error) : null} attentionNote={attentionNote} />
     <PeopleSection ctx={ctx} groups={groups} people={people} tasksRead={!!tasks.data} />
     <ChangesSection projectId={projectId} histories={histories.data ?? null} failed={histories.isError && !histories.data} reviews={notes}
@@ -209,6 +212,8 @@ interface RowContext { projectId: string; duties: Duties; now: number; askedTask
   laterAt: ReadonlyMap<string, string>; usageRead: boolean; leaderKey: string | null; leaderNote: ReviewNote | null;
   /** The open tasks nobody holds. */
   unheldIds: ReadonlySet<string>;
+  /** Tasks no one is assigned to whose line is not known, because the queues are not read. */
+  unplaced: ReadonlySet<string>;
   readerId: string; groups: TeamGroups;
   sessionAttention: ReadonlyMap<string, SessionStallAttention>;
   sessionStateText(session: Person["session"]): string;
@@ -276,8 +281,8 @@ function flagHref(projectId: string, to: FlagTarget): string {
 const exceptionGrid = "grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 py-3.5 compact:grid-cols-[132px_200px_minmax(0,1fr)_auto]";
 const exceptionRow = `${exceptionGrid} border-t first:border-t-0`;
 
-function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, attentionNote }: {
-  ctx: RowContext; asked: DecisionItem[]; groups: DutyGroup[]; rows: Flag[]; tasksRead: boolean; tasksError: string | null; attentionNote: string | null;
+function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, attentionNote, queuesUnread, rereadQueues }: {
+  ctx: RowContext; asked: DecisionItem[]; groups: DutyGroup[]; rows: Flag[]; tasksRead: boolean; tasksError: string | null; attentionNote: string | null; queuesUnread: string; rereadQueues: () => void;
 }) {
   const shownAsked = asked.slice(0, flagRowLimit);
   const shown = rows.slice(0, flagRowLimit);
@@ -288,10 +293,12 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
   const groupAsked = groupFlags.filter(reading => reading.word === "you").length;
   const total = asked.length + rows.length + groupFlags.length;
   return <section aria-labelledby="team-flagged" id="team-flagged-block" className={pageSection}>
-    <Heading id="team-flagged" text="出了状况的" count={tasksRead && (total || !ctx.groups.unread) ? String(total) : undefined} warn={total > 0} />
+    <Heading id="team-flagged" text="出了状况的" count={tasksRead && (total || !ctx.groups.unread && !ctx.unplaced.size) ? String(total) : undefined} warn={total > 0} />
     {attentionNote && <p className="m-0 text-small text-text-secondary" role="status">{attentionNote}</p>}
     {tasksError && !tasksRead && <Notice tone="error" title="任务这次没有读到">{tasksError}。谁手上有什么、哪些没人接，现在都说不准。</Notice>}
     {tasksError && tasksRead && <p className="m-0 text-small text-warning" data-team-tasks-kept="">任务这次重读没成功，下面沿用上次读到的，可能已经变了。</p>}
+    {queuesUnread && <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-foreground" role="status" data-team-queues-unread="">
+      {queuesUnread}，{ctx.unplaced.size} 项任务有没有人接说不准。<Button variant="link" size="inline" onClick={rereadQueues}>重读</Button></p>}
     {ctx.groups.unread && <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-small text-warning" role="alert" data-team-groups-unread="">
       群名册没读到，有没有群在等你、停住了，现在说不准。<Button variant="link" size="inline" onClick={ctx.groups.reread}>重读</Button></p>}
     {(shownAsked.length > 0 || groupAsked > 0) && <div className="rounded-lg border border-warning/40 bg-warning-soft px-4 compact:px-4.5" data-team-asked="">
@@ -323,7 +330,7 @@ function FlaggedSection({ ctx, asked, groups, rows, tasksRead, tasksError, atten
         </div>; })}
     </div>}
     {hidden.length > 0 && <a href="#team-people" className={cn(pageLink, "text-label")}>还有 {hidden.length} 条（{flagSummary(hidden)}）</a>}
-    {tasksRead && !total && !ctx.groups.unread && <p className="m-0 text-small text-text-secondary">没有出状况的。</p>}
+    {tasksRead && !total && !ctx.groups.unread && !ctx.unplaced.size && <p className="m-0 text-small text-text-secondary">没有出状况的。</p>}
   </section>;
 }
 
@@ -420,10 +427,12 @@ function DutyRow({ ctx, group, expanded, toggle, top, tasksRead, line }: { ctx: 
 function TaskLine({ ctx, task, unheld = false, as }: { ctx: RowContext; task: LeaderWorkTask; unheld?: boolean; as?: "back" | "none" | undefined }) {
   const asked = ctx.askedTasks.has(task.taskId);
   const word = as ? as === "none" && task.phase === "rework" ? "back" : as : taskWord(task, asked);
+  // Its line not read: neither 没人接 nor 等接手 can be said of it. The row it is listed in says 排队没读到.
+  const unsaid = ctx.unplaced.has(task.taskId) && (word === "none" || word === "take");
   const tail = [taskTail(task, word, { unheld, laterAt: ctx.laterAt.get(task.taskId), now: ctx.now }), as && asked ? "有一件事等你定" : ""].filter(Boolean).join("，");
   return <span className="block min-w-0" data-team-task={word}>
     <span className="block text-small [overflow-wrap:anywhere]">
-      {word === "you" ? <span className="mr-2 inline-flex rounded-full bg-warning/20 px-2 align-[1px] text-caption font-semibold text-warning">等你</span>
+      {unsaid ? null : word === "you" ? <span className="mr-2 inline-flex rounded-full bg-warning/20 px-2 align-[1px] text-caption font-semibold text-warning">等你</span>
         : <span className="mr-2 inline-flex items-center gap-1.5 align-[1px] text-caption"><StatusDot tone={dotTone(taskWordTone[word])} live={word === "doing"} />
           <span className={stateTextFor(taskWordTone[word])}>{taskWordText[word]}</span></span>}
       <a href={href(ctx.projectId, "task", task.taskId)} className={pageLink}>{task.title}</a>
@@ -481,12 +490,13 @@ function PersonRow({ ctx, person, top }: { ctx: RowContext; person: Person; top:
 }
 
 function UnheldRow({ ctx, tasks }: { ctx: RowContext; tasks: LeaderWorkTask[] }) {
+  const unread = tasks.some(task => ctx.unplaced.has(task.taskId));
   return <div className={personRow} data-team-unheld="">
-    <span className="flex items-center gap-2.5 text-muted-foreground"><span aria-hidden="true" className="size-7 shrink-0 rounded-md border-[1.5px] border-dashed border-line-strong" />还没人接</span>
-    <div className="flex min-w-0 flex-col gap-1.5">{tasks.slice(0, 5).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} unheld />)}
+    <span className="flex items-center gap-2.5 text-muted-foreground"><span aria-hidden="true" className="size-7 shrink-0 rounded-md border-[1.5px] border-dashed border-line-strong" />{unread ? "排队没读到" : "还没人接"}</span>
+    <div className="flex min-w-0 flex-col gap-1.5">{tasks.slice(0, 5).map(task => <TaskLine key={task.taskId} ctx={ctx} task={task} unheld={!unread} />)}
       {tasks.length > 5 && <a href={href(ctx.projectId, "work")} className={cn(pageLink, "text-caption")}>另有 {tasks.length - 5} 项</a>}</div>
     <span />
-    <span className="pt-0.5 text-caption text-muted-foreground">等统筹指定人</span>
+    {!unread && <span className="pt-0.5 text-caption text-muted-foreground">等统筹指定人</span>}
   </div>;
 }
 
