@@ -87,6 +87,38 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   });
 
+  await t.test("one of those that are tried is opened: how it is tried, who can and who cannot and why, and a box that goes to the lead", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
+    await toAbilities(page); await table(page).getByRole("button", { name: "打开页面", exact: true }).click();
+    const one = page.getByRole("region", { name: "打开页面这项能力" }); await one.waitFor({ timeout: 5_000 }); assert.equal(await table(page).count(), 0);
+    assert.deepEqual(await one.getByRole("region", { name: "怎么试" }).getByRole("listitem").allInnerTexts(), ["给它一个网址，口令要页面打开以后才出来", "它用浏览器打开", "真打开过，口令又对，才算会"]);
+    const who = one.getByRole("region", { name: "谁会" });
+    assert.equal(await who.getByRole("heading").innerText().then((text: string) => text.replace(/\s+/g, " ")), "谁会 1 个会；2 个要用，没有");
+    assert.deepEqual((await who.getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["独立体验｜12-24 试的｜会", "开发甲｜没有配浏览器｜12-24 试的｜要用，没有", "开发乙｜没有配浏览器｜12-24 试的｜要用，没有"]);
+    await page.getByRole("textbox", { name: "打开页面要怎么改" }).fill("给开发甲也配上"); await page.keyboard.press("Enter");
+    await page.getByText("放进跟统筹的对话里了").waitFor({ timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map((input: { content: string }) => input.content), ["关于“打开页面这项能力”：给开发甲也配上"]);
+    // Somebody in it opens beside it, and stays when one goes back to the table.
+    await who.getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ timeout: 3_000 });
+    await page.keyboard.press("Escape"); await page.getByRole("complementary").waitFor({ state: "detached", timeout: 3_000 });
+    await one.getByRole("button", { name: "能力", exact: true }).click(); await table(page).waitFor({ timeout: 3_000 });
+    assert.equal(await table(page).getByRole("button", { name: "打开页面", exact: true }).evaluate((button: Element) => button === document.activeElement), true);
+  });
+
+  await t.test("a skill is opened: what it is for, the whole of it when asked for, and who has it, of whom nobody is said to be able to", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
+    await toAbilities(page); await table(page).getByRole("button", { name: "shop-refund", exact: true }).click();
+    const one = page.getByRole("region", { name: "shop-refund这项能力" }), how = one.getByRole("region", { name: "怎么做" }); await how.waitFor({ timeout: 5_000 });
+    assert.match(await how.innerText(), /登记一笔退款/); assert.deepEqual(await sent("skill.words"), [], "not read before it is asked for");
+    await page.evaluate(() => { (window as any).fails = { "skill.words": { code: "FIXED_SOURCE_UNAVAILABLE", message: "x" } }; });
+    await how.getByRole("button", { name: "看全文" }).click(); await how.getByText("全文没读到").waitFor({ timeout: 3_000 });
+    await page.evaluate(() => { (window as any).fails = {}; });
+    await how.getByRole("button", { name: "再读一次" }).click(); await how.getByText("先查有没有同一单，再登记。").waitFor({ timeout: 3_000 });
+    const { spaceId: _, ...asked } = (await sent("skill.words")).at(-1); assert.deepEqual(asked, { roleId: uuid(103), name: "shop-refund", commit: "a".repeat(40), hash: "b".repeat(64) });
+    await how.getByRole("button", { name: "收起" }).click(); assert.equal(await how.getByText("先查有没有同一单").count(), 0);
+    assert.deepEqual((await one.getByRole("region", { name: "谁带着" }).getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["C 群助手｜要用，没有", "B 群助手｜还没试"]);
+  });
+
   await t.test("nobody tried and no skill given: that, and no empty table", async t => {
     const scene = itsAbilities(), empty = Object.fromEntries(Array.from({ length: 8 }, (_, n) => [`resource:roleTrials:${uuid(100 + n)}`, read({ items: [] })]));
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, ...empty, "resource:roleSkills": read({ commit: null, items: [] }), "resource:roleSettings": read({ items: [] }) } });

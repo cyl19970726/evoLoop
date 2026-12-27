@@ -655,6 +655,14 @@ export class Space {
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
+  /** The whole of a skill, without what stands above it for the engine: its name and what it is for are said elsewhere. */
+  async skillWords({ roleId, name, commit, hash }: { roleId: string; name: string; commit: string; hash: string }): Promise<Reply<{ words: string }>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份 Skill 没有存在这台电脑上。" } };
+    try {
+      const { body } = await this.deps.api.read<{ body: string }>(projectPath(this.deps.info.projectId, `/roles/${roleId}/skills/${name}?commit=${commit}&hash=${hash}`));
+      return { ok: true, value: { words: body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim() } };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
   /** A web-format Document, read for a view of its own (main/webdoc.ts). */
   webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {
     const online = () => !this.closed && this.mayRead();

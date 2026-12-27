@@ -40,11 +40,12 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const onSide = useCallback((side: Side) => inTeam({ side: side === "work" ? side : undefined }), [inTeam]);
   const onPart = useCallback((part: Part) => inTeam({ part: part === "abilities" ? part : undefined }), [inTeam]);
   const onPerson = useCallback((id: string | null) => inTeam({ person: id ?? undefined }), [inTeam]);
+  const onAbility = useCallback((key: string | null) => inTeam({ ability: key ?? undefined }), [inTeam]);
   const onTeamTask = useCallback((id: string | null) => inTeam({ task: id ?? undefined }), [inTeam]);
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
     if (place.kind === "team" && place.side === "work") return <WorkPage task={place.task ?? null} onSide={onSide} onTask={onTeamTask} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
-    if (place.kind === "team" && place.part) return <AbilityPage person={place.person ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onOpenAgent={openAgent} />;
+    if (place.kind === "team" && place.part) return <AbilityPage person={place.person ?? null} ability={place.ability ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onAbility={onAbility} onOpenAgent={openAgent} />;
     if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
     if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask} onNew={() => setPlace({ kind: "new-session" })} />;

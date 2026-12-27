@@ -3,7 +3,7 @@
  * A column nobody has anything in is not drawn, nor are the groups of agents and the versions of a skill, for nothing says them yet. It is there to
  * be looked at: a name opens that agent beside the table.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 import type { Snapshot } from "../../../shared/bridge";
 import { abilitiesOf, type Cell, type Column, type Kind, type Mark } from "../../../shared/abilities";
@@ -13,10 +13,12 @@ import { useResource, useResources, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
 import { notThere } from "../trust";
+import { Ability, skillRef } from "./Ability";
 import { Face } from "./Face";
 import { Parts, type Part } from "./Parts";
 import { Person } from "./Person";
 import { Tabs, type Side } from "./Tabs";
+import { Tell } from "./Tell";
 import { useColumn } from "./useColumn";
 
 const kinds: Record<Kind, string> = { general: "通用", skill: "业务" };
@@ -40,8 +42,8 @@ function At({ cell, column, zone, now }: { cell: Cell | null; column: Column; zo
   return <span role="img" aria-label={said} title={said} className="mx-auto flex w-fit items-center justify-center"><Sign mark={cell.mark} /></span>;
 }
 
-export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
-  onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void }) {
+export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbility, onOpenAgent }: { /** Whose column is open. */ person: string | null; /** The key of the one that is opened in the place of the table. */ ability: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
+  onPerson: (memberId: string | null) => void; onAbility: (key: string | null) => void; onOpenAgent: (memberId: string) => void }) {
   const zone = useZone(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useResource("roleSettings"), settings = settingsRead.data?.items, skillsRead = useResource("roleSkills"), skills = skillsRead.data?.items;
   const [now, setNow] = useState(Date.now);
   useEffect(() => everyMinute(setNow), []);
@@ -51,6 +53,12 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
   const [opened, setOpened] = useState(false), here = [settingsRead, skillsRead].every(answered) && roles.every(id => trials.has(id));
   if (team && here && !opened) setOpened(true);
 
+  const me = useResource("me").data, left = useRef<string | null>(null);
+  // Back from one of them, the keyboard is at its column again.
+  useEffect(() => {
+    if (!ability && left.current && document.activeElement === document.body) document.querySelector<HTMLElement>(`[data-ability="${CSS.escape(left.current)}"]`)?.focus({ preventScroll: true });
+    left.current = ability;
+  }, [ability]);
   // Any of them may be the one that was read before and not again: it is said once.
   const reads = [["team", teamRead], ["settings", settingsRead], ["skills", skillsRead], ...trials] as const;
   const head = <PageHead title="团队"><Tabs at="members" onGo={onSide} /><span className="[&>*+*]:hidden">{reads.map(([key, read]) => <Age key={key} read={read} />)}</span></PageHead>;
@@ -79,7 +87,7 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
           </tr>
           <tr className="h-9">
             <td className={`${pinned} bg-card`} />
-            {columns.map(column => <th key={column.key} scope="col" title={column.about ?? undefined} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]`}>{column.name}</th>)}
+            {columns.map(column => <th key={column.key} scope="col" title={column.about ?? undefined} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]`}><button type="button" data-ability={column.key} onClick={() => onAbility(column.key)} className="rounded-sm hover:underline">{column.name}</button></th>)}
             {lacking ? <th scope="col" className="whitespace-nowrap px-6 text-left text-label font-normal text-muted-foreground">干活缺什么</th> : null}
           </tr>
         </thead>
@@ -115,13 +123,21 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
     </section>
   );
 
+  const at = columns.findIndex(column => column.key === ability), column = columns[at], lead = team.members.find(member => member.lead);
+  const all = column ? rows.flatMap((row, n) => row.cells[at] || row.unread.includes(column.kind) ? [{ member: team.members[n]!, cell: row.cells[at] ?? null }] : []) : [];
+
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       {head}
       <div ref={body} className="flex min-h-0 flex-1">
         {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /> : (
-          <div className="min-w-0 flex-1 overflow-y-auto">
-            <div className="flex flex-col gap-3.5 px-7 py-4">
+          <div className="flex min-w-0 flex-1 flex-col">
+            {column ? <>
+              <div className="min-h-0 flex-1 overflow-y-auto px-7 py-4">
+                <Ability key={column.key} column={column} all={all} skill={column.kind === "skill" ? skillRef(skillsRead.data, column.name) : null} opened={one} zone={zone} now={now} onBack={() => onAbility(null)} onPerson={id => id === one ? close() : onPerson(id)} />
+              </div>
+              {lead?.chat && me?.mayMessage !== false && <div className="px-2"><Tell key={column.key} about={{ key: `ability:${column.key}`, name: `${column.name}这项能力`, label: `${column.name}要怎么改`, asks: "这项能力要怎么改，直接说" }} lead={lead} onOpenAgent={onOpenAgent} /></div>}
+            </> : <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-7 py-4">
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
                 <Parts at="abilities" onGo={onPart} />
                 <ul aria-label="记号" className="ml-auto flex flex-wrap items-center gap-x-3.5 gap-y-1 text-label text-text-secondary">
@@ -131,7 +147,7 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
               {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? "谁试过什么没读到" : "谁带着哪些 Skill 没读到"}</p>)}
               {!settings && !without(settingsRead) && <p role="status">谁要用什么没读到</p>}
               {columns.length > 0 ? table : !unread && <p>还没有一个人试过，也没有给谁配 Skill。</p>}
-            </div>
+            </div>}
           </div>
         )}
         {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border"><Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /></aside>}
