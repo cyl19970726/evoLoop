@@ -29,6 +29,8 @@ import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-r
 import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, personsWhereReadable, readIdentities } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
+import { numbersAccess } from "./numbers/access.js";
+import { PgNumbers } from "@evoloop/adapter-postgres/numbers";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
 import { HubConnector } from "./hub/connector.js";
@@ -1737,6 +1739,9 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
+  numbers: { store: projectId => new PgNumbers(pool, projectId), now: clock.now,
+    mayAsk: numbersAccess({ configuration: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities: currentIdentity,
+      groupsServedBy: (projectId, actorId) => new PgNumbers(pool, projectId).groupsServedBy(actorId) }) },
   groupAnswers: groupAnswerDeps,
   terminals,
   groupNotices: { store: projectId => new PgGroupNotices(pool, projectId),

@@ -25,6 +25,7 @@ import { prepareSession } from "./session-preparation.js";
 import { MachineCommandError, machineCommand } from "./machine.js";
 import { MessageBodyError, parseSessionTarget, readMessageBody } from "./message-send.js";
 import { directInputOutcome, missingForInsert, queuedMessageOutcome } from "./session-input.js";
+import { numbersHelp, numbersPath, numbersValueOptions } from "./numbers.js";
 import { GroupSendError, GroupUsageError, groupCommand, groupHelp, groupSwitches, groupValueOptions } from "./group-harness.js";
 import { FileGroupSendJournal, runGroupSendCommand } from "./group-send.js";
 import { seatCommand, seatHelp } from "./seats.js";
@@ -33,7 +34,7 @@ type Environment = Record<string, string | undefined>;
 interface IO { stdout(text: string): void; stderr(text: string): void; stdin?(): AsyncIterable<Uint8Array> }
 class UsageError extends Error { readonly code = "INVALID_INPUT"; }
 interface Args { words: string[]; options: Map<string, string | true> }
-const values = new Set(["hub", "actor", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions]);
+const values = new Set(["hub", "actor", "code", "workspace-root", "project", "revision", "limit", "cursor", "turn-cursor", "messages-cursor", "source", "turn-id", "after", "wait-ms", "out", "file", "title", "width", "theme", "height", "expires-days", "id", "receipt", "attempt", "task", "state", "phase", "signal", "waiting-on-kind", "waiting-on-id", "stage", "knowledge", "loop", "search", "membership", "importance", "role", "session", "discussion", "message", "kind", "status", "hash", "asset-hash", "model", "effort", "color", "mark", "reason", "evidence-ref", "operation", "provider", "project-skills", "personal", "builtin", "add", "remove", "context-task", "context-revision", "reply-to", "message-id","mode","content","input", "wait", "from", "to", "category", "team-version", "task-version", "version", "condition", "create-operation", "name", "before", "seq", "expected", "seat", "when", "for-message", ...groupValueOptions, ...numbersValueOptions]);
 const longPollTimeout = (configured: number, waitMs: number) => Math.max(configured, Math.min(300_000, waitMs + 5_000));
 const switches = ["yes", "finish", "local-only", "help", "history", "graph", "events", "revisions", "result", "trace", "occurrences", "dispatch", "dispatches", "direct-list", "reviews", "handoffs", "bindings", "route", "hosts", "attempts", "recovery", "inputs", "observation", "documents", "closed", "brief", "due", "stdin", "confirm-review-as-management", "settings-only", "until-done", ...groupSwitches];
 function uuid(value: string | undefined, label: string): string {
@@ -124,6 +125,7 @@ const help = {
     "work attention item ITEM_UUID --project UUID (one attention item and its events)",
     "work attention thresholds --project UUID [--stage STAGE_UUID --phase PHASE]",
     ...groupHelp,
+    ...numbersHelp,
     "staffing check --project UUID (分工检查: the team in two layers, trial Roles past their review date, whether the last added business Session has an accepted delivery, ready Sessions idle for days, and why a new business Session would be refused now)",
     "work board --project UUID [--brief] (every Session's current work, line, health; ready Tasks in no line; what waits for the Leader; --brief: arranging fields only, at most 6 KB, what the Leader reads each round)",
     "work events --project UUID [--after SEQ --limit 1..500 --wait 0..30 | --from ISO --to ISO] [--category notice|task|message|acceptance] (scheduling events by sequence; --wait long-polls for the next one; resetRequired:true means read work board again; the browser stream is GET /api/projects/UUID/work-board/stream)",
@@ -856,6 +858,12 @@ async function dispatch(args: Args, env: Environment, io: IO): Promise<unknown> 
       if (error instanceof GroupSendError) throw new MachineCommandError(error.code, error.message, error.data);
       throw error;
     }
+  }
+  if (action === "numbers") {
+    check(args, 2, ["project", "installed", "checked", "code"]);
+    const measure = args.words[1], installed = option(args, "installed"), checked = option(args, "checked");
+    if (!measure || !installed || !checked) throw new UsageError(`Use: ${numbersHelp[0]}`);
+    return client.get(numbersPath(projectId, measure, { installed, checked, code: option(args, "code") }));
   }
   if (action === "staffing") {
     if (args.words[1] !== "check") throw new UsageError("Use: staffing check --project UUID");
