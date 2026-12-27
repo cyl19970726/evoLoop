@@ -27,6 +27,8 @@ test("a message is taken from where it is sent, once, whatever becomes of it lat
 test("what one says straight into another's work is said as well: its words are kept elsewhere, unless it began a Turn or had to wait after all", () => {
   const all = withSaid([], [input("message.inserted", "i"), input("message.started", "s"), input("message.inserted", "w"), event("message.queued", "w", { from: "as-b1" })]);
   assert.deepEqual(all.map(({ id, inserted }) => [id, inserted ?? false]), [["i", true], ["s", false], ["w", false]]);
+  // It waited and was then put in before its turn came: the same one, read together or one after the other.
+  const waits = event("message.queued", "q", { from: "as-b1" }), early = input("message.inserted", "q"); assert.equal(withSaid([], [waits, early]).length, 1); assert.equal(withSaid(withSaid([], [waits]), [early]).length, 1);
 });
 
 test("taken back before it was read, or sent on under another name, it is not said twice nor at all", () => {
@@ -95,4 +97,16 @@ test("whatever waits for this person came to them, however it was asked; by whom
     sessionQuestions: [{ id: "m", title: "选哪种", detail: "", proposedBy: "as-service", at, sessionId: "s-b1", turnId: null, version: 1, questions: [{}] }, { id: "n", title: "没有要答的", proposedBy: "as-b1", at, sessionId: "s-b1", questions: [] }] } as unknown as Parameters<typeof heardToday>[0]["decisions"];
   const today = heard([], { decisions });
   assert.deepEqual(today.rows.map(({ id, you, waits }) => [id, you, waits]), [["a1", 1, 1], ["b1", 1, 1]]); assert.equal(today.outside, 1);
+});
+
+test("what one of them asks in the middle of a Turn is its question, whoever began the Turn: this person, another of them, or nobody known", () => {
+  const ask = (id: string, proposedBy: string, sessionId: string) => ({ id, title: id, detail: "", proposedBy, at: "2026-01-15T03:00:00.000Z", sessionId, turnId: null, version: 1, questions: [{}] });
+  const today = heard([], { decisions: { items: [], sessionQuestions: [ask("我开的", "as-me", "s-a1"), ask("别人开的", "as-b1", "s-a2"), ask("我自己的会话", "as-me", "s-mine"), ask("不认得的会话", "as-b1", "s-nobody")] } as unknown as Parameters<typeof heardToday>[0]["decisions"] });
+  assert.deepEqual(today.all.map(one => [one.from, one.asked?.words]).sort(), [["a1", "我开的"], ["a2", "别人开的"]]); assert.deepEqual([today.outside, today.shared], [1, 0], "one's own session is no word of the team, and who began a Turn did not ask");
+});
+
+test("a Session read before its seat was there is found by the list as it is now", () => {
+  const list = members.map(one => one.id === "a1" ? { ...one, sessionIds: [...one.sessionIds, "s-new"] } : one);
+  const today = heardToday({ day: { said: [{ ...said("b1", "a1"), sessionId: "s-new" }], owners: { "s-new": "a role, not one of the list" } }, members: list, file: file(), decisions: null, me: "as-me", since: "2026-01-14T16:00:00.000Z" });
+  assert.deepEqual([today.all.map(one => one.to), today.outside], [["a1"], 0]);
 });
