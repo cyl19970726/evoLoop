@@ -18,8 +18,8 @@ if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) thr
 const schema = `numbers_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
 const uow = new PostgresUnitOfWork(pool), projectId = randomUUID(), roleId = randomUUID();
-/** Two Sessions of the team that work, one the owner opened for themself, two of group assistants. */
-const [sessionId, second, own, groupSession, otherGroupSession] = Array.from({ length: 5 }, () => randomUUID()) as [string, string, string, string, string];
+/** Three Sessions of the team that work, one the owner opened for themself, two of group assistants. */
+const [sessionId, second, third, own, groupSession, otherGroupSession] = Array.from({ length: 6 }, () => randomUUID()) as [string, string, string, string, string, string];
 const groups = [randomUUID(), randomUUID()] as [string, string];
 
 const day = (n: number, hour = 0) => `2026-11-${String(n).padStart(2, "0")}T${String(hour).padStart(2, "0")}:00:00.000Z`;
@@ -27,7 +27,7 @@ const day = (n: number, hour = 0) => `2026-11-${String(n).padStart(2, "0")}T${St
 const asked = { installed: day(9), checked: day(12) }, today = day(20);
 let clock = day(1);
 const deps = { uow, clock: { now: () => clock }, ids: { next: randomUUID }, hasher: { hash: (text: string) => createHash("sha256").update(text).digest("hex") },
-  sessionLineBusinessActor: async (_project: string, id: string) => id === sessionId || id === second ? worker.actorId : null };
+  sessionLineBusinessActor: async (_project: string, id: string) => [sessionId, second, third].includes(id) ? worker.actorId : null };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
 const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
 const worker: Principal = { actorId: "worker", projectIds: [projectId], permissions: ["task", "document", "session"], decisions: true };
@@ -59,15 +59,21 @@ async function assign(taskId: string, to: string, at: string) {
   const now = await uow.read(projectId, reader => reader.sessionAssignments!.getTaskSessionAssignment(taskId));
   await apply({ type: "task.assignment.set", taskId, expectedTaskVersion: await version(taskId), target: { kind: "owned", sessionId: to }, recipientActorId: worker.actorId, expectedVersion: now?.version ?? 0, reason: "做它" });
 }
-/** A Run, and what it delivered. */
-async function deliver(taskId: string, at: string): Promise<string> {
+/** A Run that began, as the service writes it down. */
+async function runs(taskId: string, session: string, at: string): Promise<{ runId: string; ends: (at: string, how: "completed" | "failed", failureCategory?: string) => Promise<unknown>; lost: (at: string) => Promise<unknown> }> {
   clock = at;
   const runId = randomUUID();
-  await apply({ type: "runtime.run.reserve", runId, taskId, sessionId, expectedVersion: await version(taskId), input: "Do it." });
+  await apply({ type: "runtime.run.reserve", runId, taskId, sessionId: session, expectedVersion: await version(taskId), input: "Do it." });
   await runtime.beginDispatch(projectId, runId);
   const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
   await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
-  await runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "Fixed result", { completedAtUtc: at });
+  return { runId, ends: (at, how, failureCategory) => { clock = at; return runtime.recordTurn(projectId, runId, `turn-${runId}`, how, "Fixed result", { completedAtUtc: at, ...(failureCategory ? { failureCategory } : {}) }); },
+    lost: at => { clock = at; return runtime.markRunUnknown(projectId, runId, "nobody knows"); } };
+}
+/** A Run, and what it delivered. */
+async function deliver(taskId: string, at: string, session = sessionId): Promise<string> {
+  const run = await runs(taskId, session, at), { runId } = run;
+  await run.ends(at, "completed");
   const expectedVersion = await version(taskId), operationId = randomUUID();
   const intent = { artifactRef: `result-${runId}`, artifactRevision: runId, contentHash: deps.hasher.hash(runId), technicalResult: "passed" as const, technicalEvidence: "ran", reason: "Delivered" };
   await seedSealingWorkerSubmission(pool, projectId, taskId, runId, worker.actorId, operationId, expectedVersion, intent);
@@ -77,28 +83,39 @@ const observe = (taskId: string, deliveryId: string, result: "used" | "failed", 
   return apply({ type: "observation.record", taskId, deliveryId, observer: checker.actorId, observerKind: "agent", result, evidence: "opened it", reason,
     ...(result === "used" ? { conditionResults: [{ number: 1, result: "passed", seen: "打开后看到了要的那一格" }] } : {}) }, checker); };
 /** A Session that stood still, as the service writes it down: `source` is the Run or message it stood at. */
-const stall = async (session: string, cause: string, from: string, to: string | null, source: string = randomUUID(), entry: string | null = null) => {
+const stall = async (session: string, cause: string, from: string, to: string | null, source: string = randomUUID(), queued: { message?: string; entry?: string } = {}) => {
   const attentionId = randomUUID();
   await row("session_attention", { project_id: projectId, attention_id: attentionId, session_id: session, cause, event_id: randomUUID(), created_at: from });
-  await row("session_stall_incident", { project_id: projectId, session_id: session, attention_id: attentionId, cause, source_id: source, started_at: from, resolved_at: to, cause_queue_entry_id: entry });
+  await row("session_stall_incident", { project_id: projectId, session_id: session, attention_id: attentionId, cause, source_id: source, started_at: from, resolved_at: to, cause_queue_entry_id: queued.entry ?? null, cause_message_id: queued.message ?? null });
 };
-/** A Run that failed. */
+/** The journal of a Run or a message Turn, by the function that writes it for every change of either. */
+async function journal(table: "runtime_run" | "session_message_processing", of: Record<string, unknown>, states: Array<[state: string, at: string]>) {
+  let previous: string | null = null;
+  for (const [state, updated_at] of states) { await pool.query("SELECT append_session_observation_row($1,$2::jsonb,$3)", [table, JSON.stringify({ project_id: projectId, ...of, state, updated_at }), previous]); previous = state; }
+}
+/** A Run that ran and failed. */
 async function fails(taskId: string, session: string, from: string, until: string, more: Record<string, unknown> = {}): Promise<string> {
-  const runId = randomUUID();
+  const runId = randomUUID(), state = String(more.state ?? "failed");
   await row("runtime_run", { project_id: projectId, run_id: runId, task_id: taskId, task_revision_id: randomUUID(), basis_set_id: randomUUID(), session_id: session, operation_id: randomUUID(), input: "x", input_hash: "a".repeat(64),
-    state: "failed", version: 2, interrupt_requested: false, actor_id: "worker", execution_profile_snapshot: "{}", created_at: from, updated_at: until, ...more });
+    state, version: 2, interrupt_requested: false, actor_id: "worker", execution_profile_snapshot: "{}", created_at: from, updated_at: until, ...more });
+  await journal("runtime_run", { run_id: runId, session_id: session, task_id: taskId }, [["requested", from], ["dispatching", from], ["running", from], [state, until]]);
   return runId;
 }
-/** The Turn of a message, for a Task or for none. */
-async function turn(taskId: string | null, session: string, from: string, until: string, more: Record<string, unknown> = {}): Promise<string> {
+const message = async (taskId: string | null, session: string, at: string, state = "queued"): Promise<string> => {
   const messageId = randomUUID();
   await row("session_message", { project_id: projectId, message_id: messageId, operation_id: randomUUID(), target_kind: "owned", session_id: session, sender_actor_id: "lead", content: "x", context_task_id: taskId, context_task_revision_id: taskId && randomUUID(),
-    state: "failed", version: 2, created_at: from, updated_at: until });
-  await row("session_message_processing", { project_id: projectId, processing_id: randomUUID(), message_id: messageId, session_id: session, operation_id: randomUUID(), receiver_actor_id: "worker", state: "failed", read_only_policy_fingerprint: "a".repeat(64),
+    state, version: 2, created_at: at, updated_at: at });
+  return messageId;
+};
+/** The Turn of a message, for a Task or for none. */
+async function turn(taskId: string | null, session: string, from: string, until: string, more: Record<string, unknown> = {}): Promise<string> {
+  const messageId = await message(taskId, session, from, "failed"), processingId = randomUUID(), state = String(more.state ?? "failed");
+  await row("session_message_processing", { project_id: projectId, processing_id: processingId, message_id: messageId, session_id: session, operation_id: randomUUID(), receiver_actor_id: "worker", state, read_only_policy_fingerprint: "a".repeat(64),
     version: 2, started_at: from, updated_at: until, ...more });
+  await journal("session_message_processing", { processing_id: processingId, message_id: messageId, session_id: session }, [["dispatching", from], ["running", from], [state, until]]);
   return messageId;
 }
-const ask = (measure: NumbersQuery["measure"], more: Partial<NumbersQuery> = {}) => numbers({ store: project => new PgNumbers(pool, project), mayOpenTask: async () => true, mayOpenSession: async () => true, ownerOrLeader: async (_project, actorId) => actorId === "owner" || actorId === "lead",
+const ask = (measure: NumbersQuery["measure"], more: Partial<NumbersQuery> = {}) => numbers({ store: project => new PgNumbers(pool, project), mayOpenTask: async () => true, mayOpenSession: async () => true, whoStopped: async (_project, actorId) => actorId === "owner" || actorId === "lead" ? "hand" : "unknown",
   now: () => today }, lead, projectId, { ...asked, measure, ...more });
 
 before(async () => {
@@ -116,7 +133,7 @@ before(async () => {
       VALUES($1,$2,$3,1,'trial','{}'::jsonb,'lead','trial',$4,'2027-01-01')`, [projectId, roleId, revisionId, day(1)]);
     await client.query("COMMIT");
   } finally { client.release(); }
-  for (const id of [sessionId, second]) {
+  for (const id of [sessionId, second, third]) {
     await apply({ type: "runtime.session.reserve", sessionId: id, roleId, cwd: `/tmp/numbers-${id}`, authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" }, worker);
     await runtime.beginSessionCreate(projectId, id);
     const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(id)))!;
@@ -150,13 +167,27 @@ test("Deliveries sent back, by when they were delivered", async () => {
   for (const type of ["task.reopen", "task.start"]) await apply({ type, taskId: redone, expectedVersion: await version(redone), reason: "Once more" });
   await assign(redone, sessionId, day(13, 3));
   const again = await deliver(redone, day(14));
+  const sent = await ask("work-stalled");
+  assert.deepEqual([sent.before!.of, sent.after!.of], [1, 0]);
   const back = await ask("deliveries-sent-back");
   assert.equal(back.state, "answered");
   assert.deepEqual([back.before!.of, back.before!.hit, back.before!.items], [1, 1, [{ at: day(3), taskId: redone, title: "重做过的", deliveryId: first, reasons: ["打不开", "还是打不开"] }]]);
   assert.deepEqual([back.after!.state, back.after!.of, back.after!.hit], ["unjudged", 1, null]);
   await observe(redone, again, "used", "看到了", day(15));
   assert.deepEqual([(await ask("deliveries-sent-back")).after!.state, (await ask("deliveries-sent-back")).after!.hit], ["counted", 0]);
+});
 
+test("sent back to a Session that has a line, the service puts it there by itself, in the same moment: still the same sending", async () => {
+  const taskId = randomUUID(), other = randomUUID(), was = await ask("work-stalled");
+  clock = day(1);
+  await create(taskId, "自动返工的"); await create(other, "先排着的");
+  await assign(taskId, third, day(2));
+  const deliveryId = await deliver(taskId, day(3), third);
+  clock = day(4); await apply({ type: "line.append", sessionId: third, taskId: other, expectedTaskVersion: await version(other), reason: "排队" });
+  await observe(taskId, deliveryId, "failed", "打不开", day(13));
+  assert.deepEqual((await pool.query("SELECT source,appended_at FROM session_line_entry WHERE task_id=$1", [taskId])).rows, [{ source: "rework", appended_at: new Date(day(13)) }]);
+  const now = await ask("work-stalled");
+  assert.deepEqual([now.before!.of! - was.before!.of!, now.after!.of! - was.after!.of!], [2, 0]);
 });
 
 test("a Task without an assignment is sent out by its Run", async () => {
@@ -168,7 +199,7 @@ test("a Task without an assignment is sent out by its Run", async () => {
 });
 
 test("work that stood still: by when it was sent out, at the Task the Turn was for, and not where somebody stopped it", async () => {
-  const names = ["quota", "waits", "behind", "stopped", "unstarted", "outside", "person", "message"] as const;
+  const names = ["quota", "waits", "behind", "stopped", "asked", "unstarted", "refused", "outside", "person", "message", "returned", "back", "let go"] as const;
   const ids = Object.fromEntries(names.map(name => [name, randomUUID()])) as Record<typeof names[number], string>;
   const was = (await ask("work-stalled")).after!;
   clock = day(12);
@@ -178,27 +209,33 @@ test("work that stood still: by when it was sent out, at the Task the Turn was f
   const line = async (taskId: string, at: string) => { clock = at;
     return (await apply({ type: "line.append", sessionId: second, taskId, expectedTaskVersion: await version(taskId), reason: "排队" }) as unknown as { entityId: string }).entityId; };
   const first = await line(ids.waits, day(13, 1)); await line(ids.behind, day(13, 2));
-  await assign(ids.stopped, sessionId, day(13, 3));
-  await assign(ids.unstarted, sessionId, day(13, 4));
-  await assign(ids.message, sessionId, day(13, 5));
+  for (const [i, name] of (["stopped", "asked", "unstarted", "message", "returned"] as const).entries()) await assign(ids[name], sessionId, day(13, 3 + i));
   await row("task_session_assignment_revision", { project_id: projectId, task_id: ids.outside, version: 1, target_kind: "external", target_id: randomUUID(), state: "assigned", task_revision_id: randomUUID(), actor_id: "lead", reason: "x", updated_at: day(13) });
-  await row("task_handoff_revision", { project_id: projectId, task_id: ids.person, task_revision_id: randomUUID(), version: 1, team_version: 1, recipient_actor_id: "somebody", assigned_by: "lead", actor_id: "lead", state: "assigned", note: "x", at: day(13) });
+  let version_ = 0;
+  const hand = (taskId: string, state: string, at: string) => row("task_handoff_revision", { project_id: projectId, task_id: taskId, task_revision_id: randomUUID(), version: ++version_, team_version: 1, recipient_actor_id: "somebody", assigned_by: "lead", actor_id: "lead",
+    state, note: "x", at });
+  await hand(ids.person, "assigned", day(13));
+  // Given back and given out once more, to the same person.
+  for (const [taskId, state] of [[ids.back, "returned"], [ids["let go"], "released"]] as const) { await hand(taskId, "assigned", day(2)); await hand(taskId, state, day(3)); await hand(taskId, "assigned", day(13)); }
   const sent = (await ask("work-stalled")).after!;
-  assert.deepEqual([sent.of! - was.of!, sent.state, sent.hit], [6, "counted", 0]);
-  assert.match(sent.words, /另有 2 件派给真人或外面的，没算$/);
+  assert.deepEqual([sent.of! - was.of!, sent.state, sent.hit], [8, "counted", 0]);
+  assert.match(sent.words, /另有 4 件派给真人或外面的，没算$/);
 
   await stall(sessionId, "recovery_blocked", day(14, 1), day(14, 3), await fails(ids.quota, sessionId, day(14), day(14, 1), { failure_category: "quota_exhausted" }));
-  await stall(second, "idle_queue", day(14, 1), null, second, first);
+  await stall(second, "idle_queue", day(14, 1), null, second, { entry: first });
   // A Run the owner interrupted; that is an event of the Run. And one that was asked to stop.
   const pressed = await fails(ids.stopped, sessionId, day(15), day(15, 1), { state: "interrupted", native_turn_id: "turn-x", interrupt_requested: true });
   await row("runtime_record_event", { project_id: projectId, event_id: randomUUID(), run_id: pressed, session_id: sessionId, kind: "run.interruptRequested", detail: "x", actor_id: "owner", created_at: day(15) });
   await stall(sessionId, "recovery_blocked", day(15, 1), day(15, 5), pressed);
-  await fails(ids.stopped, sessionId, day(15, 6), day(15, 7), { stop_requested_at: day(15, 6), stop_reason: "x", stop_requested_by: "lead" });
+  await stall(sessionId, "recovery_blocked", day(15, 7), day(15, 8), await fails(ids.asked, sessionId, day(15, 6), day(15, 7), { state: "interrupted", native_turn_id: "turn-z", stop_requested_at: day(15, 6), stop_reason: "x", stop_requested_by: "lead" }));
   // A start that failed twice before one did not.
-  for (const hour of [1, 2]) await row("session_start_event", { project_id: projectId, session_id: sessionId, cause: "BUSINESS_IDENTITY_UNBOUND", source: "refusal", task_id: ids.unstarted, task_revision_id: randomUUID(), occurred_at: day(16, hour) });
+  const refuse = (taskId: string, at: string) => row("session_start_event", { project_id: projectId, session_id: sessionId, cause: "BUSINESS_IDENTITY_UNBOUND", source: "refusal", task_id: taskId, task_revision_id: randomUUID(), occurred_at: at });
+  for (const hour of [1, 2]) await refuse(ids.unstarted, day(16, hour));
   const again = await fails(ids.unstarted, sessionId, day(16, 3), day(16, 4));
   await row("session_start_event", { project_id: projectId, session_id: sessionId, cause: "THREAD_UNAVAILABLE", source: "run", run_id: again, task_id: ids.unstarted, task_revision_id: randomUUID(), occurred_at: day(16, 4) });
   await fails(ids.unstarted, sessionId, day(16, 5), day(16, 6), { state: "completed", native_turn_id: "turn-y" });
+  // Assigned to nobody, and refused before there was a Run: that is all there is of it.
+  await refuse(ids.refused, day(16, 7));
   // A message about a Task whose end nobody knows; one of nothing in hand; one the owner stopped; and one that only waited behind work.
   await stall(sessionId, "message_unknown", day(17, 1), day(17, 2), await turn(ids.message, sessionId, day(17), day(17, 1), { state: "unknown" }));
   await stall(sessionId, "recovery_blocked", day(17, 4), day(17, 5), await turn(null, sessionId, day(17, 3), day(17, 4), { failure: "x" }));
@@ -206,22 +243,72 @@ test("work that stood still: by when it was sent out, at the Task the Turn was f
   await turn(null, sessionId, day(18), day(18, 5), { state: "completed", response: "x" });
   await stall(sessionId, "queue_overdue", day(18, 1), day(18, 5));
   await stall(own, "recovery_blocked", day(18), null);
+  // The Session gave it back out of its line; what it stood at after that was not in its hands.
+  await row("session_line_entry", { project_id: projectId, entry_id: randomUUID(), session_id: sessionId, task_id: ids.returned, position: 9, state: "withdrawn", withdrawn_reason: "returned: x", source: "leader", source_actor_id: "lead", attempt: 0, step_try: 0, release_rule: "run_end",
+    version: 2, appended_at: day(13, 7), updated_at: day(13, 9) });
+  await stall(sessionId, "recovery_blocked", day(13, 11), day(13, 12), await fails(ids.returned, sessionId, day(13, 10), day(13, 11)));
   const still = (await ask("work-stalled")).after!;
   const title = new Map<string, string>(names.map(name => [ids[name], name]));
-  assert.deepEqual(still.items.map(item => [title.get(item.taskId!), item.causes, item.times, item.stillStalled]), [["message", ["outcome_unknown"], 1, false], ["unstarted", ["BUSINESS_IDENTITY_UNBOUND", "THREAD_UNAVAILABLE"], 1, false],
-    ["waits", ["not_started"], 1, true], ["quota", ["quota_exhausted"], 1, false]]);
-  assert.deepEqual([still.of, still.hit], [sent.of, 4]);
-  assert.match(still.words, /4 件停住过，共 4 回（.*额度用完 1 件.*），1 件还没解开；另有 1 件是人按停的；另有 1 回停住时没挂在活上；另有 2 件派给真人或外面的，没算$/);
+  assert.deepEqual(still.items.map(item => [title.get(item.taskId!), item.causes, item.times, item.stillStalled]), [["refused", ["BUSINESS_IDENTITY_UNBOUND"], 1, true], ["returned", ["unread"], 1, false], ["message", ["outcome_unknown"], 1, false],
+    ["unstarted", ["BUSINESS_IDENTITY_UNBOUND", "THREAD_UNAVAILABLE"], 1, false], ["waits", ["not_started"], 1, true], ["quota", ["quota_exhausted"], 1, false]]);
+  assert.deepEqual(still.items.filter(item => item.taskId === ids.returned).map(item => item.at), [day(13, 10)], "sent out once more by the Run that followed");
+  assert.deepEqual([still.of, still.hit], [sent.of! + 1, 6]);
+  assert.match(still.words, /6 件停住过，共 6 回（.*额度用完 1 件.*），2 件还没解开；另有 2 件是人按停的；另有 1 回停住时没挂在活上；另有 4 件派给真人或外面的，没算$/);
 
   // Taken out of the line, it is in nobody's hands, and no longer stands.
   clock = day(19);
   const entry = (await uow.read(projectId, reader => reader.sessionLines!.getSessionLineEntry(first)))!;
   await apply({ type: "line.remove", entryId: first, expectedVersion: entry.version, reason: "先不做" });
-  assert.deepEqual((await ask("work-stalled")).after!.items.filter(item => item.stillStalled), []);
+  assert.deepEqual((await ask("work-stalled")).after!.items.filter(item => item.stillStalled).map(item => item.taskId), [ids.refused]);
+});
+
+test("why nothing began: by the journal the service writes, whoever asks and whenever", async () => {
+  const names = ["lost", "older", "asks", "held", "tried", "reserved"] as const, ids = Object.fromEntries(names.map(name => [name, randomUUID()])) as Record<typeof names[number], string>;
+  clock = day(12);
+  for (const name of names) await create(ids[name], name);
+  const found = async () => { const { items, words } = (await ask("work-stalled")).after!; return [names.flatMap(name => items.filter(item => item.taskId === ids[name]).map(item => [name, ...item.causes!, item.times])), Number(/另有 (\d+) 回停住时/.exec(words)?.[1] ?? 0)] as const; };
+  const [, idle] = await found();
+  // Its end was lost at 2 and found at 5; the row says 5.
+  await assign(ids.lost, third, day(13));
+  const run = await runs(ids.lost, third, day(13, 1));
+  await run.lost(day(13, 2));
+  await stall(third, "queue_overdue", day(13, 1), day(13, 6), randomUUID());
+  assert.deepEqual(await found(), [[["lost", "outcome_unknown", 1]], idle]);
+  await run.ends(day(13, 5), "completed");
+  assert.deepEqual(await found(), [[["lost", "outcome_unknown", 1]], idle], "the same when it is known");
+  // Of a message and work in the line, the older goes first.
+  clock = day(14);
+  const entry = (await apply({ type: "line.append", sessionId: third, taskId: ids.older, expectedTaskVersion: await version(ids.older), reason: "排队" }) as unknown as { entityId: string }).entityId;
+  await stall(third, "idle_queue", day(14, 1), day(14, 2), third, { entry, message: await message(null, third, day(13, 23)) });
+  assert.deepEqual(await found(), [[["lost", "outcome_unknown", 1]], idle + 1], "the message is about no Task");
+  await stall(third, "idle_queue", day(14, 3), day(14, 4), third, { entry, message: await message(null, third, day(14, 1)) });
+  assert.deepEqual(await found(), [[["lost", "outcome_unknown", 1], ["older", "not_started", 1]], idle + 1]);
+  // What waits is a message about a Task; what it waits for is the quota of the provider, which another Session had used up.
+  for (const name of ["asks", "held", "tried", "reserved"] as const) await assign(ids[name], third, day(15));
+  const asks = await message(ids.asks, third, day(15, 1)), held = await message(ids.held, third, day(15, 3));
+  await stall(third, "queue_overdue", day(15, 1), day(15, 2), asks, { message: asks });
+  await row("runtime_provider_hold", { project_id: projectId, hold_id: randomUUID(), provider: "codex", state: "released", category: "quota_exhausted", reason: "x", version: 2, opened_at: day(15, 3), released_at: day(15, 4), released_by: "owner" });
+  await stall(third, "queue_overdue", day(15, 3), day(15, 4), held, { message: held });
+  // A message put back in the queue after a rate limit: its row is gone, what it ran is kept.
+  const tried = await message(ids.tried, third, day(16)), processingId = randomUUID();
+  await journal("session_message_processing", { processing_id: processingId, message_id: tried, session_id: third }, [["dispatching", day(16)], ["running", day(16)], ["removed", day(16)]]);
+  await row("session_message_rate_limited_attempt", { project_id: projectId, message_id: tried, attempt: 1, message_version: 1, processing_id: processingId, operation_id: randomUUID(), session_id: third, native_turn_id: "turn-t", failure_category: "rate_limited", failure: "x",
+    started_at: day(16), failed_at: day(16, 1), retry_at: day(16, 2), processing: "{}" });
+  await stall(third, "queue_overdue", day(16), day(16, 1), tried, { message: tried });
+  assert.deepEqual(await found(), [[["lost", "outcome_unknown", 1], ["older", "not_started", 1], ["asks", "not_started", 1], ["held", "quota_exhausted", 1]], idle + 1], "an hour of work is not an hour of standing");
+  await stall(third, "queue_overdue", day(16), day(16, 2), tried, { message: tried });
+  assert.deepEqual((await found())[0].at(-1), ["tried", "rate_limited", 1]);
+  // Reserved, and nothing dispatches it: it stands at that one, whatever waits behind.
+  const runId = randomUUID();
+  await row("runtime_run", { project_id: projectId, run_id: runId, task_id: ids.reserved, task_revision_id: randomUUID(), basis_set_id: randomUUID(), session_id: third, operation_id: randomUUID(), input: "x", input_hash: "a".repeat(64),
+    state: "requested", version: 1, interrupt_requested: false, actor_id: "worker", execution_profile_snapshot: "{}", created_at: day(17), updated_at: day(17) });
+  await journal("runtime_run", { run_id: runId, session_id: third, task_id: ids.reserved }, [["requested", day(17)]]);
+  await stall(third, "queue_overdue", day(17, 1), day(17, 2), asks, { message: asks });
+  assert.deepEqual((await found())[0].slice(2), [["asks", "not_started", 1], ["held", "quota_exhausted", 1], ["tried", "rate_limited", 1], ["reserved", "not_started", 1]]);
 });
 
 test("platform rejections: Turns that asked the platform, by when they started", async () => {
-  const store = new PgGroupHarness(pool, projectId), code = "ORDER_LOCKED";
+  const store = new PgGroupHarness(pool, projectId), code = "EXAMPLE_CODE";
   const reject = (errorCode: string, orderRef: string): PlatformRejection => ({ code: errorCode, orderRef, accountRef: null, operation: "order.lock", httpStatus: 409, source: "envelope" });
   let n = 0;
   const turn = async (at: string, rejections: PlatformRejection[], asked = 3, readState: "read" | "unreadable" | null = "read", group = 0) => {
@@ -247,7 +334,7 @@ test("platform rejections: Turns that asked the platform, by when they started",
   assert.deepEqual([found.before!.of, found.before!.hit, found.before!.items], [3, 1, [{ sessionId: groupSession, turnId: twice, at: day(2), times: 2 }]], "one order in one Turn is once, and a Turn that asked nothing is not in the share");
   assert.deepEqual([found.after!.of, found.after!.hit, found.after!.items.map(item => [item.sessionId, item.turnId])], [2, 1, [[otherGroupSession, last]]]);
   assert.equal(found.after!.words, "2 轮跟平台打过交道，1 轮退过，一共退了 1 次；另有 1 轮读不出来；另有 1 轮没看过");
-  assert.equal((await ask("platform-rejections", { code: "order_locked" })).before!.hit, 0, "another code");
+  assert.equal((await ask("platform-rejections", { code: code.toLowerCase() })).before!.hit, 0, "another code");
 });
 
 test("real use that went badly, by when it was used; before there was such a record, none is no answer", async () => {
@@ -263,7 +350,7 @@ test("real use that went badly, by when it was used; before there was such a rec
   const found = await ask("bad-use");
   assert.deepEqual([found.after!.of, found.after!.hit, found.after!.items], [3, 1, [{ at: day(15), taskId: tasks.get(bad), title: "用起来", deliveryId: bad }]]);
   assert.equal(found.after!.words, "真用记了 3 次，1 次不好；另有 1 件交了还没人用");
-  assert.equal(found.before!.words, "还没碰上", "what was handed over before has been used since");
+  assert.equal(found.before!.words, "还没碰上，这段里一回也没有，没法比", "what was handed over before has been used since");
   await pool.query("UPDATE pgmigrations SET run_on=$1 WHERE name='200_live_use'", [day(10)]);
   const younger = await ask("bad-use");
   assert.deepEqual([younger.before!.state, younger.after!.state, younger.words.length], ["unread", "counted", 3]);

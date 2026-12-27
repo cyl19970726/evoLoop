@@ -3,6 +3,7 @@ import { beijing, sendsBack } from "@evoloop/core";
 import type { ConsumerObservation, Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { NumbersTooSlow, type JudgedStep, type NumbersReads, type NumbersWindow, type PgNumbers } from "@evoloop/adapter-postgres/numbers";
+import type { StoppedBy } from "./access.js";
 import { stalledWork } from "./work.js";
 
 export const MEASURES = ["platform-rejections", "deliveries-sent-back", "work-stalled", "bad-use", "pull-requests"] as const;
@@ -46,8 +47,7 @@ export interface NumbersDeps {
   /** Whether this identity may open the Task, or the Session. Its own rules, asked again for every line. */
   mayOpenTask(principal: Principal, projectId: string, taskId: string): Promise<boolean>;
   mayOpenSession(principal: Principal, projectId: string, sessionId: string): Promise<boolean>;
-  /** Whether what this identity stopped was stopped by hand. */
-  ownerOrLeader(projectId: string, actorId: string): Promise<boolean>;
+  whoStopped(projectId: string, actorId: string): Promise<StoppedBy>;
   now(): string;
 }
 
@@ -57,7 +57,7 @@ export const MOST_DAYS = 90, FEW_DAYS = 7, SHOWN = 50;
 /** Why a Turn ended, a start failed or nothing began; anything else is said by its own code. */
 const CAUSES: Record<string, string> = { quota_exhausted: "额度用完", authentication_failed: "登录失效", unsupported_model: "模型用不了", rate_limited: "被限流", provider_rejected: "被模型服务拒绝",
   provider_unavailable: "模型服务没有容量", connection_lost: "连接断了", context_window_exceeded: "上下文太长", budget_exceeded: "超出预算", native_failure: "引擎出错", never_started: "没跑起来", refused_at_start: "没跑起来",
-  outcome_unknown: "结果不明", not_started: "轮到了没开始", stopped: "被别的智能体叫停", unread: "原因没读到" };
+  outcome_unknown: "结果不明", not_started: "轮到了没开始", connection_unavailable: "引擎连不上", stopped: "被别的智能体叫停", unread: "原因没读到" };
 const COUNTS: Record<Measure, string> = {
   "platform-rejections": "群助手真跟平台打过交道的几轮里，有几轮退过这个码。按那一轮开始的时间分。",
   "deliveries-sent-back": "交的几份里，有几份被打回。一份被几个人各判一次只算一份。按交付的时间分。",
@@ -78,7 +78,7 @@ export function windowsOf({ installed, checked }: Pick<NumbersQuery, "installed"
 /** What one side counted, before anybody asks who may see which. */
 interface Counted { of: number; hits: NumberItem[]; causes?: NumberSide["causes"]; state?: "unjudged" | "unread"; said: string; beside: Array<[number, string]> }
 
-async function count(reads: NumbersReads, query: NumbersQuery, windows: { before: NumbersWindow; after: NumbersWindow }, now: string, byHand: (actorId: string) => Promise<boolean>): Promise<{ since: string | null; before: Counted; after: Counted }> {
+async function count(reads: NumbersReads, query: NumbersQuery, windows: { before: NumbersWindow; after: NumbersWindow }, now: string, who: (actorId: string) => Promise<StoppedBy>): Promise<{ since: string | null; before: Counted; after: Counted }> {
   const both = async (one: (window: NumbersWindow) => Promise<Counted>) => ({ before: await one(windows.before), after: await one(windows.after) });
   if (query.measure === "platform-rejections") return { since: await reads.platformSince(), ...await both(async window => {
     const { of, hits, unreadable, unseen } = await reads.platformTurns(window, query.code!);
@@ -99,10 +99,10 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
   }) };
   if (query.measure === "work-stalled") {
     const work = await reads.work({ from: windows.before.from, to: windows.after.to }, step => sendsBack(judgedOf(step), step.flowName));
-    const hands = new Set<string>();
-    for (const actorId of new Set(work.turns.flatMap(turn => turn.stopped ? [turn.stopped.by] : []))) if (await byHand(actorId)) hands.add(actorId);
+    const stoppers = new Map<string, StoppedBy>();
+    for (const actorId of new Set(work.stops.map(stop => stop.by))) stoppers.set(actorId, await who(actorId));
     const one = (window: NumbersWindow): Counted => {
-      const { of, hits, stopped, idle, outside } = stalledWork(work, window, now, actorId => hands.has(actorId));
+      const { of, hits, stopped, idle, outside } = stalledWork(work, window, now, actorId => stoppers.get(actorId)!);
       const causes = [...new Set(hits.flatMap(hit => hit.causes))].map(cause => ({ cause, words: CAUSES[cause] ?? cause, hit: hits.filter(hit => hit.causes.includes(cause)).length }))
         .toSorted((a, b) => b.hit - a.hit || (a.cause < b.cause ? -1 : 1));
       return { of, causes, hits: hits.map(hit => ({ at: hit.at, taskId: hit.taskId, title: work.titles.get(hit.taskId) ?? "", sessionId: hit.sessionId, causes: hit.causes, times: hit.times, stillStalled: hit.open })),
@@ -120,7 +120,7 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
 const judgedOf = (said: Pick<JudgedStep, "result" | "reviewVerdict" | "conditionReview">): Parameters<typeof sendsBack>[0] =>
   ({ result: said.result, ...(said.reviewVerdict ? { reviewVerdict: said.reviewVerdict } : {}), ...(said.conditionReview ? { conditionReview: said.conditionReview as ConditionReview } : {}) });
 
-const NOT_COUNTED = { notMet: "还没碰上", unjudged: "没人看过", unread: "读不到" } as const;
+const NOT_COUNTED = { notMet: "还没碰上，这段里一回也没有，没法比", unjudged: "没人看过", unread: "读不到" } as const;
 
 export async function numbers(deps: NumbersDeps, principal: Principal, projectId: string, query: NumbersQuery): Promise<NumbersAnswer> {
   const { measure } = query, head = { measure, ...(query.code === undefined ? {} : { code: query.code }), counts: COUNTS[measure] };
@@ -129,7 +129,7 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
     throw new DomainError("INVALID_INPUT", measure === "platform-rejections" ? "数平台退回要写是哪个码（code）。" : "只有数平台退回才写码（code）。");
   const now = deps.now(), windows = windowsOf(query, now);
   let counted: Awaited<ReturnType<typeof count>>;
-  try { counted = await deps.store(projectId).at(reads => count(reads, query, windows, now, actorId => deps.ownerOrLeader(projectId, actorId))); }
+  try { counted = await deps.store(projectId).at(reads => count(reads, query, windows, now, actorId => deps.whoStopped(projectId, actorId))); }
   catch (error) { if (error instanceof NumbersTooSlow) return { ...head, state: "tooSlow", before: null, after: null, words: ["太慢，没数完。"] }; throw error; }
 
   const tasks = new Map<string, Promise<boolean>>(), sessions = new Map<string, Promise<boolean>>();

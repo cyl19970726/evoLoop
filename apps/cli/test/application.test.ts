@@ -959,11 +959,11 @@ test("numbers asks one question over two stretches of time and prints the answer
   const timers = mock.method(globalThis, "setTimeout"), waited = () => timers.mock.calls.map(call => Number(call.arguments[1])).filter(ms => ms >= 2000);
   const env = { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: project }, times = ["--installed", "2026-12-09T08:00:00+08:00", "--checked", "2026-12-12T08:00:00+08:00"];
   try {
-    const read = await run(["numbers", "platform-rejections", "--code", "ORDER_LOCKED", ...times], env);
+    const read = await run(["numbers", "platform-rejections", "--code", "EXAMPLE_CODE", ...times], env);
     assert.equal(read.code, 0, read.stderr);
     assert.deepEqual(JSON.parse(read.stdout), answer);
     assert.equal(urls[0]!.pathname, `/api/projects/${project}/numbers/platform-rejections`);
-    assert.deepEqual(Object.fromEntries(urls[0]!.searchParams), { installed: "2026-12-09T08:00:00+08:00", checked: "2026-12-12T08:00:00+08:00", code: "ORDER_LOCKED" });
+    assert.deepEqual(Object.fromEntries(urls[0]!.searchParams), { installed: "2026-12-09T08:00:00+08:00", checked: "2026-12-12T08:00:00+08:00", code: "EXAMPLE_CODE" });
     assert.equal((await run(["numbers", "bad-use", ...times], env)).code, 0);
     assert.equal(urls[1]!.searchParams.has("code"), false);
     assert.deepEqual(waited(), [60_000, 60_000], "longer than for other commands");

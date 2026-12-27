@@ -27,17 +27,22 @@ export interface DeliveryJudged {
 export interface UseRecorded { taskId: string; title: string; deliveryId: string; at: string; result: "good" | "bad" }
 /** What happened to a Task, as far as it says in whose hands it was. `to`: a Session (`session`), or a person or somebody outside. */
 export type WorkStep = { taskId: string; at: string } & (
-  | { kind: "lined" | "dispatched" | "unlined" | "released"; to: string; session: boolean } | { kind: "delivered" } | { kind: "sentBack" } | { kind: "closed" });
+  | { kind: "lined" | "dispatched" | "refused" | "unlined" | "released"; to: string; session: boolean } | { kind: "delivered" } | { kind: "sentBack" } | { kind: "closed" });
 /** One Session that was written down as standing still, from when until when; null: it still is. `sourceId`: the Run or message it stands at. */
 export interface SessionStall { sessionId: string; cause: string; from: string; until: string | null; sourceId: string;
-  /** The Task whose turn it was in the Session's line. */
+  /** The Task of what waits and would have come next. */
   nextTaskId: string | null }
-/** A Run, or the Turn of a message; `taskId`: the Task it is for. `until`: when it ended, or its end was lost; null: it runs. */
-export interface SessionTurn { id: string; sessionId: string; taskId: string | null; from: string; until: string | null; state: string; category: string | null;
-  stopped: { by: string; at: string } | null }
+/**
+ * One stretch of a Run, or of the Turn of a message: `taskId`: the Task it is for. `until`: when it ended, or its end was lost; null: it goes on. `state`: what it
+ * was from then on. `begun`: it ran; else it was reserved, and waited.
+ */
+export interface TurnSpan { id: string; sessionId: string; taskId: string | null; from: string; until: string | null; state: string; category: string | null; begun: boolean }
+export interface TurnStop { turnId: string; sessionId: string; taskId: string | null; by: string; at: string }
+/** Nothing of this Session's provider began: its quota was used up, or its login was refused. */
+export interface ProviderHeld { sessionId: string; category: string; from: string; until: string | null }
 /** A start of this Task that failed; `until`: when the next one did not. */
 export interface StartFailure { sessionId: string; taskId: string; cause: string; from: string; until: string | null }
-export interface WorkRecorded { steps: WorkStep[]; stalls: SessionStall[]; turns: SessionTurn[]; startFailures: StartFailure[]; titles: Map<string, string> }
+export interface WorkRecorded { steps: WorkStep[]; stalls: SessionStall[]; turns: TurnSpan[]; stops: TurnStop[]; holds: ProviderHeld[]; startFailures: StartFailure[]; titles: Map<string, string> }
 /** The observations of a Task's Deliveries, for the caller to say which of them send back. */
 export interface JudgedStep { taskId: string; at: string; flowName: string | null; result: "used" | "failed" | "notUsed"; reviewVerdict: "pass" | "changes" | "reject" | "owner" | null; conditionReview: unknown }
 
@@ -131,27 +136,41 @@ export class NumbersReads {
   }
 
   /**
-   * What `stalledWork` needs of the windows: every step of each Task sent out in one of them, and of each one a Session stood still at since `from`; the Turns
-   * those Sessions had meanwhile, and the ones somebody stopped. `sentBack` says which observations send back. The owner's own Sessions are left out: nobody is
+   * What `stalledWork` needs of the windows: every step of each Task sent out in one of them, and of each one a Session stood still at since `from`; what
+   * those Sessions had meanwhile, and the Turns somebody stopped. `sentBack` says which observations send back. The owner's own Sessions are left out: nobody is
    * told of them.
    */
   async work({ from, to }: NumbersWindow, sentBack: (step: JudgedStep) => boolean): Promise<WorkRecorded> {
-    const stalls = await this.rows(`SELECT i.session_id,i.cause,i.started_at,i.resolved_at,i.source_id,CASE WHEN i.cause='idle_queue' THEN e.task_id END AS next_task_id
+    // Of a message and work in the line, the older goes first (`hasOlderQueuedMessage`).
+    const stalls = await this.rows(`SELECT i.session_id,i.cause,i.started_at,i.resolved_at,i.source_id,
+        CASE WHEN e.entry_id IS NULL OR i.cause<>'idle_queue' OR m.created_at<e.appended_at THEN m.context_task_id ELSE e.task_id END AS next_task_id
       FROM session_stall_incident i LEFT JOIN session_line_entry e ON e.project_id=i.project_id AND e.entry_id=i.cause_queue_entry_id
+        LEFT JOIN session_message m ON m.project_id=i.project_id AND m.message_id=i.cause_message_id
       WHERE ${stalledSince("i")} ORDER BY i.started_at,i.attention_id`, from);
-    const turns = await this.rows(`WITH stalled AS MATERIALIZED (SELECT i.session_id,i.source_id,i.started_at,COALESCE(i.resolved_at,'infinity') AS until FROM session_stall_incident i WHERE ${stalledSince("i")}),
-      ran AS (
-        SELECT r.run_id AS id,r.session_id,r.task_id,r.created_at AS started,CASE WHEN r.state NOT IN ('requested','dispatching','running') THEN r.updated_at END AS ended,r.state,r.failure_category,
-          COALESCE(r.stop_requested_by,e.actor_id) AS stopped_by,COALESCE(r.stop_requested_at,e.created_at) AS stopped_at
-        FROM runtime_run r LEFT JOIN LATERAL (SELECT v.actor_id,v.created_at FROM runtime_record_event v WHERE v.project_id=r.project_id AND v.run_id=r.run_id AND v.kind='run.interruptRequested'
-          ORDER BY v.sequence LIMIT 1) e ON r.interrupt_requested
-        WHERE r.project_id=$1 AND (r.updated_at>=$2 OR r.state IN ('requested','dispatching','running'))
-        UNION ALL
-        SELECT p.message_id,p.session_id,m.context_task_id,p.started_at,CASE WHEN p.state NOT IN ('dispatching','running') THEN p.updated_at END,p.state,p.failure_category,p.interrupt_actor_id,p.interrupt_requested_at
-        FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
-        WHERE p.project_id=$1 AND (p.updated_at>=$2 OR p.state IN ('dispatching','running')))
-      SELECT * FROM ran WHERE stopped_at>=$2 AND task_id IS NOT NULL
-      UNION SELECT ran.* FROM ran JOIN stalled s ON s.session_id=ran.session_id AND (s.source_id=ran.id OR ran.started<s.until AND (ran.ended IS NULL OR ran.ended>s.started_at))`, from);
+    // By the journal: the row itself says when it was last written, which is later than when the end of a Turn was lost.
+    const turns = await this.rows(`WITH stalled AS MATERIALIZED (SELECT i.session_id,i.source_id,tstzrange(i.started_at,GREATEST(i.started_at,COALESCE(i.resolved_at,'infinity'))) AS span
+          FROM session_stall_incident i WHERE ${stalledSince("i")}),
+      spans AS MATERIALIZED (SELECT session_id,range_agg(span) AS spans FROM stalled GROUP BY session_id),
+      changed AS (SELECT c.session_id,c.entity_id,c.run_id,c.message_id,c.detail->>'state' AS state,c.occurred_at AS began,lead(c.detail->>'state') OVER told AS ended_as,lead(c.occurred_at) OVER told AS ended
+        FROM session_observation_change c WHERE c.project_id=$1 AND c.session_id IN (SELECT session_id FROM spans) AND c.source_table IN ('runtime_run','session_message_processing')
+          AND c.detail->>'state' IS DISTINCT FROM c.detail->>'previousState' WINDOW told AS (PARTITION BY c.source_table,c.entity_id ORDER BY c.sequence)),
+      -- A message put back in the queue after a rate limit loses its row; what it had is kept as an attempt.
+      had AS (SELECT COALESCE(c.run_id,c.message_id) AS id,c.session_id,COALESCE(r.task_id,m.context_task_id) AS task_id,c.began,CASE c.ended_as WHEN 'removed' THEN COALESCE(a.failed_at,c.ended) ELSE c.ended END AS ended,
+          CASE c.ended_as WHEN 'removed' THEN 'failed' ELSE COALESCE(c.ended_as,c.state) END AS state,
+          CASE c.ended_as WHEN 'removed' THEN a.failure_category WHEN 'failed' THEN COALESCE(r.failure_category,p.failure_category) END AS category,c.state<>'requested' AS begun
+        FROM changed c LEFT JOIN runtime_run r ON r.project_id=$1 AND r.run_id=c.run_id LEFT JOIN session_message m ON m.project_id=$1 AND m.message_id=c.message_id
+          LEFT JOIN session_message_processing p ON p.project_id=$1 AND p.processing_id=c.entity_id LEFT JOIN session_message_rate_limited_attempt a ON a.project_id=$1 AND a.processing_id=c.entity_id
+        WHERE c.state IN ('requested','dispatching','running'))
+      SELECT had.* FROM had JOIN spans USING(session_id) WHERE (had.ended IS NULL OR had.ended>$2)
+        AND (had.id IN (SELECT source_id FROM stalled) OR spans.spans && tstzrange(had.began,GREATEST(had.began,COALESCE(had.ended,'infinity')))) ORDER BY had.began,had.ended`, from);
+    const stops = await this.rows(`SELECT r.run_id AS id,r.session_id,r.task_id,COALESCE(r.stop_requested_by,e.actor_id) AS stopped_by,COALESCE(r.stop_requested_at,e.created_at) AS at
+      FROM runtime_run r LEFT JOIN LATERAL (SELECT v.actor_id,v.created_at FROM runtime_record_event v WHERE v.project_id=r.project_id AND v.run_id=r.run_id AND v.kind='run.interruptRequested'
+        ORDER BY v.sequence LIMIT 1) e ON r.interrupt_requested
+      WHERE r.project_id=$1 AND (r.stop_requested_at>=$2 OR e.created_at>=$2)
+      UNION ALL SELECT p.message_id,p.session_id,m.context_task_id,p.interrupt_actor_id,p.interrupt_requested_at
+      FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id WHERE p.project_id=$1 AND p.interrupt_requested_at>=$2 AND p.interrupt_actor_id IS NOT NULL`, from);
+    const holds = await this.rows(`SELECT s.session_id,h.category,h.opened_at,h.released_at FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider
+      WHERE h.project_id=$1 AND (h.released_at IS NULL OR h.released_at>$2) AND s.session_id=ANY($3::uuid[]) ORDER BY h.opened_at`, from, [...new Set(stalls.map(x => x.session_id))]);
     const failures = await this.rows(`SELECT e.session_id,e.task_id,e.cause,e.occurred_at,(SELECT min(r.created_at) FROM runtime_run r WHERE r.project_id=e.project_id AND r.task_id=e.task_id
           AND r.created_at>e.occurred_at AND NOT EXISTS (SELECT 1 FROM session_start_event f WHERE f.project_id=r.project_id AND f.run_id=r.run_id AND f.cause<>'OK')) AS started
       FROM session_start_event e WHERE e.project_id=$1 AND e.cause<>'OK' AND e.occurred_at>=$2 ORDER BY e.seq`, from);
@@ -159,7 +178,8 @@ export class NumbersReads {
       UNION SELECT task_id FROM session_line_entry WHERE project_id=$1 AND appended_at>=$2 AND appended_at<$3
       UNION SELECT task_id FROM task_handoff_revision WHERE project_id=$1 AND state='assigned' AND at>=$2 AND at<$3
       UNION SELECT task_id FROM runtime_run WHERE project_id=$1 AND created_at>=$2 AND created_at<$3
-      UNION SELECT unnest($4::uuid[])`, from, to, [...new Set([...stalls.map(x => x.next_task_id), ...turns.map(x => x.task_id)].filter(Boolean))])).map(x => x.task_id);
+      UNION SELECT task_id FROM session_start_event WHERE project_id=$1 AND source='refusal' AND occurred_at>=$2 AND occurred_at<$3
+      UNION SELECT unnest($4::uuid[])`, from, to, [...new Set([...stalls.map(x => x.next_task_id), ...turns.map(x => x.task_id), ...stops.map(x => x.task_id)].filter(Boolean))])).map(x => x.task_id);
     const steps = await this.rows(`SELECT task_id,updated_at AS at,CASE state WHEN 'released' THEN 'released' ELSE 'dispatched' END AS kind,CASE target_kind WHEN 'owned' THEN '' ELSE 'outside:' END||target_id AS holder,
           target_kind='owned' AS session FROM task_session_assignment_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('assigned','released')
       UNION ALL SELECT task_id,appended_at,'lined',session_id::text,true FROM session_line_entry WHERE project_id=$1 AND task_id=ANY($2::uuid[])
@@ -169,6 +189,8 @@ export class NumbersReads {
       UNION ALL SELECT task_id,at,CASE state WHEN 'assigned' THEN 'dispatched' ELSE 'released' END,'person:'||recipient_actor_id,false
         FROM task_handoff_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('assigned','returned','released')
       UNION ALL SELECT task_id,created_at,'dispatched',session_id::text,true FROM runtime_run WHERE project_id=$1 AND task_id=ANY($2::uuid[])
+      -- Refused before there was a Run.
+      UNION ALL SELECT task_id,occurred_at,'refused',session_id::text,true FROM session_start_event WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND source='refusal'
       UNION ALL SELECT task_id,created_at,'delivered',NULL,NULL FROM delivery WHERE project_id=$1 AND task_id=ANY($2::uuid[])
       UNION ALL SELECT task_id,created_at,'sentBack',NULL,NULL FROM task_live_use WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND result='bad'
       UNION ALL SELECT task_id,created_at,'closed',NULL,NULL FROM task_revision WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND state IN ('done','cancelled')`, tasks);
@@ -177,8 +199,9 @@ export class NumbersReads {
     const titles = await this.rows("SELECT task_id,title FROM task WHERE project_id=$1 AND task_id=ANY($2::uuid[])", tasks);
     const ended = (at: Date | null) => at ? iso(at) : null;
     return { stalls: stalls.map(x => ({ sessionId: x.session_id, cause: x.cause, from: iso(x.started_at), until: ended(x.resolved_at), sourceId: x.source_id, nextTaskId: x.next_task_id })),
-      turns: turns.map(x => ({ id: x.id, sessionId: x.session_id, taskId: x.task_id, from: iso(x.started), until: ended(x.ended), state: x.state, category: x.failure_category,
-        stopped: x.stopped_by && x.stopped_at ? { by: x.stopped_by, at: iso(x.stopped_at) } : null })),
+      turns: turns.map(x => ({ id: x.id, sessionId: x.session_id, taskId: x.task_id, from: iso(x.began), until: ended(x.ended), state: x.state, category: x.category, begun: x.begun })),
+      stops: stops.map(x => ({ turnId: x.id, sessionId: x.session_id, taskId: x.task_id, by: x.stopped_by, at: iso(x.at) })),
+      holds: holds.map(x => ({ sessionId: x.session_id, category: x.category, from: iso(x.opened_at), until: ended(x.released_at) })),
       startFailures: failures.map(x => ({ sessionId: x.session_id, taskId: x.task_id, cause: x.cause, from: iso(x.occurred_at), until: ended(x.started) })),
       titles: new Map(titles.map(x => [x.task_id, x.title])),
       steps: [...steps.map(x => ({ taskId: x.task_id, at: iso(x.at), kind: x.kind, ...(x.holder === null ? {} : { to: x.holder, session: x.session }) }) as WorkStep),
