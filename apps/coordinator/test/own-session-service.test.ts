@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { at, connect, mine, ok, rows, theirs, until, wait } from "./own-session-harness.js";
+import { at, connect, mine, ok, projectId, rows, theirs, until, wait } from "./own-session-harness.js";
 
 test("the owner reads the own Session, undoes and restores its changes, and ends it; everybody else is told there is none", async () => {
   const id = randomUUID();
@@ -88,17 +88,18 @@ test("the owner reads the own Session, undoes and restores its changes, and ends
 });
 
 test("a Session that was just made is starting until its first words begin a Turn; it is idle only after that", async t => {
-  // No Turn can be written down while this is held: the words get as far as the Session's queue and stay there. Reading goes on.
+  // While this is held the first words, and only they, get as far as the Session's queue and stay there: the pump passes them over and waits for nothing.
   const client = await connect(); t.after(() => client.end().catch(() => {}));
-  await client.query("BEGIN"); await client.query("LOCK TABLE session_message_processing IN SHARE ROW EXCLUSIVE MODE");
-  const id = randomUUID(), seen: string[] = [];
+  const id = randomUUID(), messageId = randomUUID(), seen: string[] = [];
+  // The key of its dispatch: `messageDispatchKey` in packages/adapter-postgres/src/session-messages.ts.
+  await client.query("SELECT pg_advisory_lock(hashtextextended('session-message-dispatch:' || $1::text || ':' || $2::text, 0))", [projectId, messageId]);
   const read = async () => { const view = await ok(`/own-sessions/${id}`); if (seen.at(-1) !== view.activity) seen.push(view.activity); return view; };
-  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "改三个文件", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
+  await ok("/own-sessions", { operationId: randomUUID(), id, messageId, text: "改三个文件", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
   const { sessionId } = await until("open", read, view => view.state === "open");
-  await until("the words are with the Session", async () => { await read(); return rows("SELECT 1 FROM session_message WHERE session_id=$1 AND state='queued'", [sessionId]); }, found => found.length === 1);
+  await until("the words are with the Session", async () => { await read(); return rows("SELECT 1 FROM session_message WHERE message_id=$1 AND state='queued'", [messageId]); }, found => found.length === 1);
   for (let more = 0; more < 10; more++) { await read(); await wait(100); }
   assert.deepEqual(seen, ["starting"]);
-  await client.query("COMMIT");
+  await client.end();
   await until("idle", read, view => view.activity === "idle");
   assert.deepEqual(seen.filter(state => state !== "working"), ["starting", "idle"]);
   assert.deepEqual((await rows("SELECT state FROM session_message_processing WHERE session_id=$1", [sessionId])).map(row => row.state), ["completed"]);
