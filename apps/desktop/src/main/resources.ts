@@ -146,6 +146,7 @@ export const sources: Record<ResourceName, Source> = {
   // Deliveries, reviews and assignments of a Task are reported as `task` without raising its version: always read again.
   task: { read: from(id => `/tasks/${id}`) },
   taskAssignment: { read: async (api, projectId, id) => ({ assignment: await api.read(projectPath(projectId, `/tasks/${id}/assignment`)) }) },
+  taskAssignmentHistory: { read: from(id => `/tasks/${id}/assignment/history?limit=50`) },
   taskLine: { read: async (api, projectId, id) => ({ entry: (await api.read<{ lines: Array<{ entries: SessionLineEntry[] }> }>(projectPath(projectId, "/session-lines")))
     .lines.flatMap(line => line.entries).find(entry => entry.taskId === id && ["queued", "suspended", "starting"].includes(entry.state)) ?? null }) },
   // One the service did not get to read is asked again, as much as one not answered.
@@ -219,7 +220,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     // Giving it to a Session, taking it over and delivering it are reported as the Task's too.
     // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
     // And where the pull request of one's own session has got to goes by its Task: the service works it out as that list is read.
-    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "taskFollowUp", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" }, { name: "ownSessions" });
+    case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskAssignmentHistory", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "taskFollowUp", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" }, { name: "ownSessions" });
     case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" }, { name: "docShelf" })];
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });

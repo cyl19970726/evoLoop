@@ -271,6 +271,17 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     await said.waitFor({ timeout: 5_000 });
     await push(page, history, read([]));
     await said.waitFor({ state: "detached", timeout: 5_000 });
+    // Who it was handed to and taken from is read apart: not read, or not read to the end, is said just so.
+    for (const name of ["taskHandoffs", "taskAssignmentHistory"]) {
+      await push(page, `resource:${name}:${taskId}`, { ...unread, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } });
+      await said.waitFor({ timeout: 5_000 });
+      await push(page, `resource:${name}:${taskId}`, read({ items: [], nextCursor: null }));
+      await said.waitFor({ state: "detached", timeout: 5_000 });
+      await push(page, `resource:${name}:${taskId}`, read({ items: [], nextCursor: 5 }));
+      await said.waitFor({ timeout: 5_000 });
+      await push(page, `resource:${name}:${taskId}`, read({ items: [], nextCursor: null }));
+      await said.waitFor({ state: "detached", timeout: 5_000 });
+    }
   });
 
   await t.test("the Document handed in is read on the right; a long title unfolds; Esc goes to the box first, then back", async t => {
@@ -1986,4 +1997,55 @@ test("the Task page's pull request: a merge tells no event, so it is asked again
   await card.getByText("已合并", { exact: true }).waitFor({ timeout: 5_000 });
   await push(page, reading, { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } });
   await card.getByText("没读到", { exact: true }).waitFor({ timeout: 5_000 });
+});
+
+test("the Task page's 记录 says who it was given to, who took it back and that it was put back to be done later, in 协作's words", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, scene, toTask } = taskKit();
+  const wording = (id: string, state: string, minute: number) => ({ revision: { id, state, createdAt: at(minute), actorId: uuid(101), reason: "" }, basis: null });
+  const given = { projectId: uuid(1), taskId, taskRevisionId: "rev", version: 1, teamVersion: 1, recipientActorId: uuid(100), assignedBy: uuid(101), actorId: uuid(101), at: at(2), note: "", state: "assigned" };
+  const made = scene(detail());
+  made.resources![`resource:taskHandoffs:${taskId}`] = read({ items: [given, { ...given, version: 2, at: at(4), state: "released" }] });
+  made.resources![`resource:taskRevisions:${taskId}`] = read([wording("r0", "todo", 1), wording("r1", "in_progress", 3), wording("rev", "todo", 5)]);
+  const { page } = await open(t, dist, made);
+  await toTask(page);
+  await page.getByRole("tab", { name: "记录" }).click();
+  const list = page.getByRole("list", { name: "记录" });
+  await list.getByText("收回了").waitFor({ timeout: 5_000 });
+  const lines = (await list.getByRole("listitem").allInnerTexts()).map(line => line.replace(/\s+/g, " "));
+  assert.match(lines.join("\n"), /统筹 退回待办.*\n统筹 收回了.*\n.*开工.*\n统筹 交给开发甲/s);
+  assert.doesNotMatch(lines.join("\n"), /改了任务/);
+});
+
+test("the Task page's 记录 says all a Session was given and lost, names no one where seats share an identity, and writes a hand-in by hand once", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), { detail, delivery, scene, toTask } = taskKit();
+  const handed = { ...delivery, technicalEvidence: "照样张跑过了" };
+  const version = (n: number, state: string, minute: number, reason: string) => ({ projectId: uuid(1), taskId, taskRevisionId: "rev", version: n, target: { kind: "owned", sessionId }, recipientActorId: uuid(100),
+    state, ack: null, actorId: uuid(101), reason, updatedAt: at(minute) });
+  const step = (n: number, state: string, minute: number, more: Record<string, unknown> = {}) => ({ projectId: uuid(1), taskId, taskRevisionId: "rev", version: n, teamVersion: 1, recipientActorId: uuid(100),
+    assignedBy: uuid(101), actorId: uuid(101), at: at(minute), note: "", state, ...more });
+  const task = detail({ deliveries: [handed], closures: [{ id: uuid(303), createdAt: at(12), actorId: uuid(101), reason: "做完了", acceptanceEvidence: "" }] }), made = scene({ ...task, revision: { ...task.revision, actorId: uuid(101), reason: "" } });
+  const seat =(id: string, name: string, role: string, session: string) => ({ id, name, roleId: role, chat: { sessionKey: `owned:${id}` }, sessionId: session, state: "idle", sessionIds: [session] });
+  made.resources!["resource:team"] = read({ members: [seat("m1", "开发甲", uuid(100), sessionId), seat("m3", "开发乙", uuid(100), uuid(202)), seat("m2", "统筹", uuid(101), uuid(201))] });
+  made.resources![`resource:taskAssignmentHistory:${taskId}`] = read({ items: [version(4, "released", 7, "先做别的"), version(3, "assigned", 5, "Session line: assigned on the started revision (entry e1)"),
+    version(2, "accepted", 4, "接了"), version(1, "assigned", 3, "派给它")], nextCursor: null });
+  made.resources![`resource:taskHandoffs:${taskId}`] = read({ items: [step(6, "released", 12, { note: "做完了" }), step(5, "assigned", 10, { note: "再理一下" }), step(4, "reviewed", 9, { deliveryId: handed.id, note: "看过，可以" }),
+    step(3, "submitted", 8, { note: "照样张跑过了" }), step(2, "accepted", 2, { note: "接手了" })], nextCursor: null });
+  const { page } = await open(t, dist, made);
+  await toTask(page);
+  await page.getByRole("tab", { name: "记录" }).click();
+  const list = page.getByRole("list", { name: "记录" });
+  await list.getByText("收回了").waitFor({ timeout: 5_000 });
+  const lines = (await list.getByRole("listitem").allInnerTexts()).map(line => line.replace(/\s+/g, " ")).join("\n");
+  assert.match(lines, /统筹 核对过了.*看过，可以/);
+  assert.match(lines, /别人 交回来了.*照样张跑过了/);
+  assert.match(lines, /统筹 交给别人.*再理一下/);
+  assert.match(lines, /统筹 办完了.*做完了/);
+  assert.equal(lines.match(/收回了/g)!.length, 1, "closing lets go of the hand-off by itself");
+  assert.doesNotMatch(lines, /接手了/, "what a button writes by itself is not said");
+  assert.match(lines, /统筹 收回了.*先做别的/);
+  assert.match(lines, /开发甲 接了/);
+  assert.match(lines, /统筹 交给开发甲/);
+  assert.doesNotMatch(lines, /交付了|开工了/);
 });
