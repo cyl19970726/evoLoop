@@ -13,6 +13,8 @@ import { takesNewWork } from "../roles/index.js";
 type AssignmentTx = Transaction & { sessionAssignments?: SessionAssignmentTransaction };
 export interface SessionAssignmentContext {
   tx: AssignmentTx; command: SessionAssignmentCommand; principal: Principal; now: string;
+  /** The team file lets this identity decide it, as the leader of the Task's squad; requireSquadLead looked in this transaction. */
+  squadLead?: boolean;
 }
 const fail = (code: string, message: string, version?: number): never => { throw new DomainError(code, message, version); };
 const requireRecord = <T>(value: T | null, name: string): T => value ?? fail("NOT_FOUND", `${name} not found`);
@@ -59,7 +61,7 @@ async function acknowledgedRevision(tx: Transaction, task: Task,
   return current.id;
 }
 /** The WorkflowService owns operation-journal idempotence and transaction boundaries. */
-export async function applySessionAssignment({ tx, command, principal, now }: SessionAssignmentContext): Promise<AppliedResult> {
+export async function applySessionAssignment({ tx, command, principal, now, squadLead = false }: SessionAssignmentContext): Promise<AppliedResult> {
   if (!hasPermission(principal, command.projectId, "task"))
     fail("FORBIDDEN", "Actual project principal with Task access required");
   const store = tx.sessionAssignments ?? fail("CAPABILITY_UNAVAILABLE", "Session assignment storage is unavailable");
@@ -96,7 +98,7 @@ export async function applySessionAssignment({ tx, command, principal, now }: Se
   if (command.type === "task.assignment.release")
     await tx.sessionLines?.assertNotQueuedInLine(task.id, command.operationId);
   if (command.type === "task.assignment.set") {
-    if (!hasDecisionAuthority(principal, command.projectId, "task")) fail("FORBIDDEN", "Assignment requires Task decision authority");
+    if (!squadLead && !hasDecisionAuthority(principal, command.projectId, "task")) fail("FORBIDDEN", "Assignment requires Task decision authority");
     // Ending releases an unconfirmed assignment; assigning the ended Task again would leave it unconfirmed, and told, once more.
     if (task.state === "done" || task.state === "cancelled") fail("TASK_NOT_OPEN", "已结束的任务不能再派；要再做，先 task.reopen。");
     const roleId = await targetRole(tx, command.projectId, command.target);
@@ -118,7 +120,7 @@ export async function applySessionAssignment({ tx, command, principal, now }: Se
   }
   if (!previous || previous.state === "released") throw new DomainError("ASSIGNMENT_INACTIVE", "Task has no active assignment");
   if (command.type === "task.assignment.release") {
-    if (!hasDecisionAuthority(principal, command.projectId, "task")) fail("FORBIDDEN", "Release requires Task decision authority");
+    if (!squadLead && !hasDecisionAuthority(principal, command.projectId, "task")) fail("FORBIDDEN", "Release requires Task decision authority");
     await store.assertTaskAssignmentMovable(task.id);
     const record: TaskSessionAssignment = { ...previous, version: previous.version + 1, state: "released",
       actorId: principal.actorId, reason: command.reason, updatedAt: now };
