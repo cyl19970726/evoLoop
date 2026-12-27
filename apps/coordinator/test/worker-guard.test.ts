@@ -226,6 +226,8 @@ test("worker issue provenance is bound to its own Run; cognition reads and adopt
   assert.equal(await authorizeWorkerCommand(worker, command("document.adopt", { documentId: issueId, revisionId: issueRevisionId }), sourceFacts), false);
   for (const who of [thinker, worker])
     assert.equal(await authorizeWorkerCommand(who, command("document.reportDay.set", { documentId: issueId, expectedVersion: 1, reportDay: "2026-10-30", reason: "补上" }), sourceFacts), false);
+  for (const who of [thinker, worker]) for (const [type, more] of [["goal.measure.set", { what: "订单", target: 1, better: "higher" }], ["goal.reading.record", { readingId: u(), value: 1, readOn: "2026-10-30", source: "后台" }]] as const)
+    assert.equal(await authorizeWorkerCommand(who, command(type, { goalId: u(), measureId: u(), ...more }), sourceFacts), false, type);
   const create = command("task.create", { taskId: u(), owner: "builder", stageId, documentIds: [issueId] });
   const update = command("task.update", { taskId, owner: "builder", documentIds: [issueId] });
   assert.equal(await authorizeWorkerCommand(thinker, create, sourceFacts), true);

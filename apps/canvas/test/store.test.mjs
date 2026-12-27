@@ -2,6 +2,7 @@
 // the file by itself. All of it by the page's own way of saving.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { Folder, hash } from "../src/service/folder.mjs";
 import { serve } from "../src/service/server.mjs";
@@ -173,6 +174,33 @@ test("a board that waits to be taken away and is written anew meanwhile stays, w
   page.commit("改字", { files: { [A]: more } }); await till(async () => await text(A) === more, "it is saved"); await rename(at(A), at(N)); await till(() => page.S.files.get(N)?.text === more, "the page has it"); assert.equal(page.says().includes(WAITS), false);
   await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400); assert.deepEqual([await text(N), page.S.files.get(N).text, page.S.index.boards[N].y, (await index()).boards[N].y, await texts()], [more, more, 400, 400, [put]]);
   await breaks(); await rm(at(N)); const { held } = await folder.save({ files: [{ path: N, text: null, base: hash(more), from: more }] }); assert.deepEqual(held, {});
+});
+test("a board that waits to be taken away does not come back because the canvas puts a word of the person's into it first, once the list is good", async t => {
+  // By the service, or by a command of the canvas that comes first.
+  for (const [heard, other] of [[true, false], [false, false], [true, true]]) {
+    const { page, at, text, texts, folder, breaks, mends, writes } = await begun(t), typed = put.replace("三号柜", "三号柜小间"), older = put.replace("</body>", "<p>智能体加的一句</p></body>"); writes(typed); assert.equal(await page.flush(), true);
+    await breaks(); await till(() => page.S.broken, "the page has heard of the list"); await writeFile(at(N), older); if (heard) await till(() => page.S.files.get(N).text === older, "and of the older copy");
+    page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300); if (other) { const { guard } = folder, command = await Folder.open(folder.root); folder.guard = async () => { folder.guard = guard; await command.guard(); }; } await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400);
+    assert.deepEqual([existsSync(at(N)), page.S.files.has(N)], [false, false], "with one press"); const kept = (await texts()).join(); assert.ok(kept.includes("三号柜小间") && kept.includes("智能体加的一句"), kept);
+    assert.ok(page.says().includes("放回来"), page.says().join()); page.undo(); assert.equal(await page.flush(), true); assert.match(await text(N), /智能体加的一句/); page.close();
+  }
+});
+test("but what an agent has written anew on it since then stays, with a word of the person's put back into it or not", async t => {
+  const typed = put.replace("三号柜", "三号柜小间"), older = put.replace("</body>", "<p>智能体加的一句</p></body>"), fuller = older.replace("</body>", "<p>又写了整整一段</p></body>");
+  // Written before the list is good, or right after the word was put back and before the page heard of that.
+  for (const [anew, late] of [[its, false], [fuller, false], [its, true]]) {
+    const { page, at, text, folder, index, breaks, mends, writes } = await begun(t); writes(typed); assert.equal(await page.flush(), true);
+    await breaks(); await writeFile(at(N), older); await till(() => page.S.broken && page.S.files.get(N).text === older, "the page has heard of both");
+    page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300); if (late) { const { guard } = folder; folder.guard = async () => { folder.guard = guard; await folder.guard(); assert.match(await text(N), /三号柜小间/); await writeFile(at(N), anew); }; } else await writeFile(at(N), anew); await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400);
+    const now = await text(N); assert.ok(now.includes(anew === its ? "先登记再领走" : "又写了整整一段"), now); assert.equal(page.S.files.get(N)?.text, now); assert.ok((await index()).boards[N]); page.close();
+  }
+});
+test("and so does what it writes anew when the page has just heard that the list is good, and has not sent yet that the board goes", async t => {
+  const typed = put.replace("三号柜", "三号柜小间"), older = put.replace("</body>", "<p>智能体加的一句</p></body>"), { page, at, text, index, breaks, mends, writes } = await begun(t); writes(typed); assert.equal(await page.flush(), true);
+  await breaks(); await writeFile(at(N), older); await till(() => page.S.broken && page.S.files.get(N).text === older, "the page has heard of both"); page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300);
+  // The next news right behind the one that says so.
+  const push = page.news.push.bind(page.news); let behind = false; page.news.push = one => { if (!behind && !one.broken && one.files[N]) { behind = true; writeFileSync(at(N), its); queueMicrotask(() => page.take({ ...one, files: { [N]: { text: its, hash: hash(its) } } })); } return push(one); };
+  await mends(); await till(() => behind && !page.S.saving && !page.S.broken, "it is settled"); await pause(400); assert.deepEqual([await text(N), page.S.files.get(N)?.text, !!(await index()).boards[N]], [its, its, true]);
 });
 test("with the only thing that waited there anew, nothing is left to save, and the page says so while the list is still wrong", async t => {
   const { page, at, breaks } = await begun(t); await breaks(); await writeFile(at(N), its); await till(() => page.S.broken && page.S.files.get(N).text === its, "the page has heard of both");

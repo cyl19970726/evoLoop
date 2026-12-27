@@ -12,7 +12,8 @@ import type { Snapshot } from "../../shared/bridge";
 import { ask, useLink, useListIf, useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
-import { placeOf } from "./goals/look";
+import { colourOf, placeOf } from "./goals/look";
+import { useStands } from "./goals/useStands";
 import { useTrust } from "./trust";
 import { useElsewhere } from "./agent/elsewhere";
 import { useHeld } from "./today/held";
@@ -60,7 +61,7 @@ const ownCard = "own:";
 export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onOpenSession: (sessionId: string) => void }) {
   const { id: spaceId, actorId } = useSpace();
   const decisions = useResource("decisions"), teamRead = useResource("team"), workRead = useResource("openWork"), closingsRead = useResource("closings");
-  const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones"), mapRead = useResource("goalMap");
+  const goalsRead = useResource("goals"), stagesRead = useResource("stages"), milestonesRead = useResource("milestones"), mapRead = useResource("goalMap"), map = useStands(mapRead.data);
   const team = teamRead.data, work = workRead.data, closings = closingsRead.data, goals = goalsRead.data, stages = stagesRead.data, milestones = milestonesRead.data;
   // With no zone heard of, no day is called today.
   const now = useNow(), zone = useZone(), today = zone ? dayOf(now, zone) : null;
@@ -207,11 +208,11 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     if (left.keyboard) row.focus({ preventScroll: true });
   });
   const taskRow = (key: string): TaskRow | null => {
-    const id = key.slice("task:".length), task = mapRead.data?.tasks.find(item => item.id === id), detail = details.get(id);
+    const id = key.slice("task:".length), task = map?.tasks.find(item => item.id === id), detail = details.get(id);
     if (!task) return { title: cards.titles.get(key) ?? "任务", asked: null, waited: "", gone: { place: null, words: "已经不在了" } };
     cards.titles.set(key, task.title);
     // Still waiting but not listed here: a decision about it is, and nothing more is said of it.
-    const gone = askedIds.includes(id) ? null : forThePerson(task) ? { place: null, words: "" } : { place: task.place, words: placeOf(task) };
+    const gone = askedIds.includes(id) ? null : forThePerson(task) ? { place: null, words: "" } : { place: colourOf(task), words: placeOf(task) };
     return { title: task.title, asked: detail ? askedOf(detail, actorId, task) : null, waited: task.since ? since(task.since, now) : "", gone };
   };
   const openTask = (key: string, keyboard: boolean) => {
@@ -278,7 +279,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
               </Section>}
               {busy && <Section name="正在做" count={workWhole ? doing : undefined}
                 note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={mapRead.data} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>

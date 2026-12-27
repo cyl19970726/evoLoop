@@ -174,7 +174,7 @@ function loose(/** @type {string} */ html) {
   return bad;
 }
 /** Where two runs of tokens differ (Myers), as cuts in the first. @param {string[]} from @param {string[]} to @returns {Hunk[]} */
-function hunks(from, to) {
+export function hunks(from, to) {
   let head = 0, tail = 0;
   const most = Math.min(from.length, to.length);
   while (head < most && from[head] === to[head]) head++;

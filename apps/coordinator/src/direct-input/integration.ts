@@ -96,6 +96,8 @@ export function createDirectInputService(deps:{
   holdNewStarts?():Promise<boolean>;
   /** Who is sending, for the opening line of an idle start. */
   senderClass?(principal:Principal,projectId:string,sessionId?:string):Promise<SenderClass>;
+  /** What the team answered the owner of an own Session, for the words that go to it next. */
+  answers?(projectId:string,sessionId:string,actorId:string,inputId:string):Promise<string>;
   /** Attachments (images and files) an input may carry. */
   attachments?:DirectInputAttachments;
 }):DirectInputService{
@@ -104,6 +106,7 @@ export function createDirectInputService(deps:{
     store:new PgDirectInputs(deps.pool),runtime:deps.runtime,canWrite:deps.canWrite,
     ...(deps.lock?{lock:deps.lock}:{}),
     ...(deps.senderClass?{senderClass:deps.senderClass}:{}),
+    ...(deps.answers?{answers:deps.answers}:{}),
     ...(deps.attachments?{attachments:deps.attachments}:{}),
     bindingFor:async(projectId,sessionId)=>bindingOf(await session(projectId,sessionId)),
     observeEffort:async(projectId,sessionId,inputId,turn,requested)=>{

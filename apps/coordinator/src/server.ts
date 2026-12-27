@@ -46,6 +46,7 @@ import { registerSessionMessageRoutes } from "./session-messages/routes.js";
 import { registerDirectInputRoutes } from "./direct-input/routes.js";
 import { registerSeatRoutes } from "./seats/routes.js";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
+import type { OwnSessionQuestionService } from "./own-sessions/questions.js";
 import { registerOwnSessionRoutes } from "./own-sessions/routes.js";
 import type { OwnSessionService } from "./own-sessions/service.js";
 import type { SeatService } from "./seats/service.js";
@@ -177,6 +178,7 @@ export async function buildServer(options: {
   directInput?: DirectInputService;
   seats?: SeatService;
   ownSessions?: OwnSessionService;
+  ownSessionQuestions?: OwnSessionQuestionService;
   /** Images, uploads, file read, per-Turn diffs, PR status and published pages (docs/architecture/chat-media-diff-preview.md). */
   chatMedia?: ChatMediaRoutes;
   scene?: SceneService;
@@ -317,6 +319,8 @@ export async function buildServer(options: {
   personsOf?: import("./auth.js").PersonsOf;
   /** The time zone a project lives by; null when none is written for it. */
   projectTimeZone?: import("./project-time-zone.js").ProjectTimeZone;
+  /** What runs on a timer of the computer (docs/architecture/outside-schedules.md); without it `routine-health` says nothing of it. */
+  outsideSchedules?: Pick<import("./outside-schedules/service.js").OutsideSchedules, "read">;
   /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
   capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
@@ -402,7 +406,9 @@ export async function buildServer(options: {
     // The caller only gets requestId, so the original code has to be findable by it. The route is its pattern: no IDs, query, body or parameters.
     // A request ID starts over with every service start; the time tells two of them apart.
     (options.faultLine ?? (line => console.error(line)))(`Request unconfirmed: requestId=${request.id} code=${faultCode(error)} route=${request.method} ${request.routeOptions.url ?? "unmatched"} at=${new Date().toISOString()}`);
-    return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
+    // Read, there is no operation to keep and nothing whose outcome is open: asking again does no harm.
+    const read = request.method === "GET" || request.method === "HEAD";
+    return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: read ? "这次没读出来，过一会儿再试。" : "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
   });
   const who = (p: Principal | null) => { if (!p) throw new DomainError("FORBIDDEN", "未认证"); return p; };
   const messageRecoverySession = async (principal:Principal,projectId:string,sessionId:string,
@@ -1016,7 +1022,7 @@ export async function buildServer(options: {
   if (options.seats) registerSeatRoutes(app, options.seats, options.taskOrigins
     ? (principal, projectId, messageId, headers) => recordSeatSender(principal, projectId, messageId, headers, options.taskOrigins!(projectId), new Date().toISOString())
     : undefined);
-  if (options.ownSessions) registerOwnSessionRoutes(app, options.ownSessions);
+  if (options.ownSessions) registerOwnSessionRoutes(app, options.ownSessions, options.ownSessionQuestions);
   if (options.chatMedia) registerChatMediaRoutes(app, options.chatMedia);
   if (options.scene) registerSceneRoutes(app, options.scene);
   if (options.connectorRoutes) registerConnectorRouteReads(app, options.service, options.connectorRoutes,
@@ -1254,7 +1260,7 @@ export async function buildServer(options: {
   if (workStatuses) registerWorkStatusRoute(app, workStatuses);
   if (options.planningSources) registerPlanningSourcesRoute(app, options.planningSources);
   if (options.collaboration) registerCollaborationRoutes(app, { ...options.collaboration, workflow: options.service });
-  await registerWorkManagementRoutes(app, options.service, options.workIndex, options.staffingRead);
+  await registerWorkManagementRoutes(app, options.service, options.workIndex, options.staffingRead, options.outsideSchedules);
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
   if (options.projectEvents) registerProjectEventRoutes(app, { service: options.service, ...options.projectEvents });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });

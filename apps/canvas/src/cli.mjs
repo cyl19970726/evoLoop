@@ -11,7 +11,7 @@ import { parseArgs } from "node:util";
 import { after, areaCalled, areasOf, carry, closeAfter, inTheWay, placeIn } from "./board/areas.mjs";
 import { LINK } from "./service/files.mjs";
 import { CanvasError, Folder, changedBetween, hash, ownCanvas, tellThread } from "./service/folder.mjs";
-import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, tidy, writeIndex } from "./board/format.mjs";
+import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, ringNow, stands, tidy, writeIndex } from "./board/format.mjs";
 import { tellDifferences } from "./board/differ.mjs";
 import { search } from "./board/parse.mjs";
 import { stillPage } from "./board/page.mjs";
@@ -27,7 +27,7 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
 
   new DIR --title 名字                    新开一张（已经有 canvas.json 就只是用它）
   tidy DIR [--page 页]                    照现在的行列排整齐
-  add DIR 文件 --title 结论 --w 1280 --h 720 [--page 页] [--in 哪一片 | --after 第几块 | --under 文件]   空出一个位置，文件不在就先写个空的
+  add DIR 文件 --title 名字 --w 1440 --h 900 [--page 页] [--in 哪一片 | --after 第几块 | --under 文件]   空出一个位置，文件不在就先写个空的
   add DIR 已有的文件 --title 新标题           改标题，别的不动；改大小用 --w --h
   list DIR [字]                           有哪几片、哪几块；给了字，就说在哪几块里
   move DIR 第几块… --in 哪一片 | --after 第几块 [--close]   挪过去，头上的字跟着走；--close 把空出来的补上
@@ -35,7 +35,7 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
   open DIR [--show]                       开给人看，回一个地址；--show 顺手在默认浏览器里打开
   status DIR | stop DIR [--now]           开着没有 | 关上；人还开着看，就等他关了页面再停，--now 是立刻
   check DIR [文件…]                       程序先挑毛病；有“必须改”的就退出 1
-  shot DIR [文件…] [--wall] [--in 哪一片] [--version 第几版] [--scale 2] [--out 文件夹]   截图，回图片路径，再截会换掉旧的；--wall 是整面墙，--in 是墙上的一片
+  shot DIR [文件…] [--wall] [--in 哪一片] [--said 第几条] [--version 第几版] [--scale 2] [--out 文件夹]   截图，回图片路径，再截会换掉旧的；--wall 是整面墙，--in 是墙上的一片，--said 是那一条话圈着的地方
   said DIR [--all]                        人说了什么
   wait DIR [--seconds 600]                等人说话，说了就回来；没人说，到时候退出 3
   answer DIR 第几条 "回一句" [--done]      回在原处
@@ -56,7 +56,7 @@ const commands = {
     const at = await folder.changeIndex(async ({ index, files, unplaced }) => {
       // Boards that lie there and were not put anywhere yet are shown where there is room: they are in nobody's way, and are given a place each in its turn.
       const loose = unplaced.includes(file) ? index.boards[file] : null; for (const path of unplaced) delete index.boards[path]; index.order = index.order.filter(path => index.boards[path]);
-      const w = whole(flags.w, loose?.w ?? 1280), h = whole(flags.h, loose?.h ?? 720), had = index.boards[file], beside = flags.after ? picked(index, [flags.after])[0] : null, area = flags.in ? called(index, flags.in) : null;
+      const w = whole(flags.w, loose?.w ?? 1440), h = whole(flags.h, loose?.h ?? 900), had = index.boards[file], beside = flags.after ? picked(index, [flags.after])[0] : null, area = flags.in ? called(index, flags.in) : null;
       const page = beside ? index.boards[beside].page : area ? index.notes[area.id].page : flags.page ? index.pages.find(one => one.id === flags.page || one.name === flags.page)?.id ?? addPage(index, flags.page) : flags.under ? index.boards[flags.under]?.page : undefined;
       const under = flags.under ? index.boards[flags.under] : null;
       if (flags.under && !under) throw new CanvasError(`没有 ${flags.under} 这一块`, "GONE");
@@ -175,10 +175,18 @@ const commands = {
     return must.length ? 1 : 0;
   },
   async shot(folder, words, flags) {
-    if (flags.version) return await asOf(folder, Number(flags.version), then => commands.shot(then, words, { ...flags, version: undefined, own: (/** @type {string} */ name) => folder.own("shots", `第 ${flags.version} 版`, name) }));
+    /** @type {import("./service/folder.mjs").Thread | undefined} */ const about = flags.about ?? (flags.said ? (await folder.comments()).threads.find(thread => thread.id === Number(flags.said)) : undefined);
+    if (flags.said && !about) throw new CanvasError(`没有第 ${flags.said} 条`, "GONE");
+    if (flags.version) return await asOf(folder, Number(flags.version), then => commands.shot(then, words, { ...flags, about, version: undefined, own: (/** @type {string} */ name) => folder.own("shots", `第 ${flags.version} 版`, name) }));
     const own = flags.own ?? ((/** @type {string} */ name) => folder.own("shots", name)), to = (/** @type {string} */ name) => flags.out ? join(resolve(flags.out), name) : own(name), dir = dirname(to("x")), only = await chosen(folder, words), { index } = await folder.read(), many = numbers(index);
     await folder.ownSide(); await mkdir(dir, { recursive: true }); if (!flags.out && !flags.own) await oldAway(folder, dir, many);
     await with_(folder, async studio => {
+      if (about) {
+        const { ring, file, things } = about, at = to(`说-${about.id}.png`);
+        if (file && !index.boards[file]) throw new CanvasError(`第 ${about.id} 条说的那一块已经不在了：${file}。看当时的：shot --said ${about.id} --version ${about.version}`, "GONE");
+        const now = !file && ring ? ringNow(ring, things, thing => stands(index, thing)) : null, later = file ? await folder.since(about) : null, { body, lost } = file && later ? await studio.shot(file, Number(flags.scale) || 1, { about: later.thread }) : { body: await studio.overview(about.page, now ?? ring, !!ring), lost: !!ring && !now };
+        await writeFile(at, body); return say(`${at}${lost ? "　当时指着的已经找不到了，图上是原来的位置，不一定还是它" : later?.changed ? "　当时指着的后来改过，图上是现在在那儿的" : ""}`);
+      }
       if (flags.wall || !only.length && !words.length && flags.page) { const at = to("墙.png"); await writeFile(at, await studio.overview(flags.page)); say(at); if (!only.length) return; }
       if (flags.in) { const area = called(index, flags.in), at = to(`${area.name.replace(/[/\\:]/g, "_")}.png`); await writeFile(at, await studio.overview(index.notes[area.id].page, area.box)); say(at); if (!only.length) return; }
       const files = only.length ? only : [...many.keys()];
@@ -347,7 +355,7 @@ export const main = args => run(args).catch(error => { const known = error insta
 // Read by something that has seen enough, such as `head`.
 process.stdout.on("error", error => { if (/** @type {any} */ (error).code === "EPIPE") process.exit(); throw error; });
 async function run(/** @type {string[]} */ args) {
-  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true, options: { ...Object.fromEntries(["title", "w", "h", "page", "under", "port", "scale", "el", "out", "seconds", "by", "format", "in", "after", "version"].map(name => [name, { type: /** @type {const} */ ("string") }])), ...Object.fromEntries(["show", "wall", "all", "done", "or-any", "now", "close", "words", "help"].map(name => [name, { type: /** @type {const} */ ("boolean") }])) } });
+  const { positionals, values } = parseArgs({ args, allowPositionals: true, strict: true, options: { ...Object.fromEntries(["title", "w", "h", "page", "under", "port", "scale", "el", "out", "seconds", "by", "format", "in", "after", "version", "said"].map(name => [name, { type: /** @type {const} */ ("string") }])), ...Object.fromEntries(["show", "wall", "all", "done", "or-any", "now", "close", "words", "help"].map(name => [name, { type: /** @type {const} */ ("boolean") }])) } });
   const [name, dir, ...words] = positionals;
   if (!name || values.help || name === "help") { process.stdout.write(HELP); return name || values.help ? 0 : 2; }
   if (name === "new") {

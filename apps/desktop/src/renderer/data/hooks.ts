@@ -11,6 +11,8 @@ import { marksElsewhere, marksIn, onlyOf, taskCheckKey, withMark, withoutMarks, 
 import { DraftBox } from "./draft";
 import { partOf, type SceneRead, type SceneReads } from "../../shared/scene";
 import { ask, topicValue, watchTopic } from "./store";
+import { turnedBack } from "../../shared/attach";
+import { HangingBox, markOld } from "./tray";
 
 export { ask } from "./store";
 export { chatDraftKey };
@@ -114,7 +116,8 @@ export function useSceneRead<N extends keyof SceneReads>(sessionId: string, read
 }
 
 /**
- * One kind of object for several ids: what was last read of each, by id, those never read left out; one no longer asked for stays.
+ * One kind of object for several ids: what was last read of each, by id; one no longer asked for stays. Those still on their way for the first time are
+ * left out, and one that could not be read, or not without a connection, is there without `data`.
  * All are one store. A component for each, handing what it read up from an effect, makes every message an update inside an update to React,
  * which gives up past 50 in a row: as many as arrive at once when the client is opened after the service went on.
  */
@@ -129,7 +132,7 @@ export function useResources<N extends ObjectName>(name: N, ids: readonly string
   return useSyncExternalStore(subscribe, () => {
     for (const { id, topic } of topics) {
       const read = topicValue(topic) as Snapshot<ResourceTypes[N]> | undefined;
-      if (read?.data && held.reads.get(id) !== read) held.reads = new Map(held.reads).set(id, read);
+      if (read && (read.data || read.freshness !== "checking") && held.reads.get(id) !== read) held.reads = new Map(held.reads).set(id, read);
     }
     return held.reads;
   });
@@ -167,10 +170,18 @@ export function useOperations(): PendingOperation[] {
 }
 
 /** Takes a message that was not sent back into the box, before what is written there. False: it was not taken back. */
-export async function editMessage(spaceId: string, target: ChatTarget, operationId: string): Promise<boolean> {
+export async function editMessage(spaceId: string, target: ChatTarget, operationId: string, /** Why the service turned them back. */ error?: { code: string; message: string }): Promise<boolean> {
   const reply = await ask("chat.edit", { spaceId, operationId, into: target });
-  if (reply.ok) DraftBox.shown(spaceId, chatDraftKey(target))?.show(reply.value.text);
-  return reply.ok;
+  if (!reply.ok) return false;
+  DraftBox.shown(spaceId, chatDraftKey(target))?.show(reply.value.text);
+  // What the words carried hangs on the box again, the bad ones marked.
+  const carried = reply.value.attachments;
+  if (carried && "seatId" in target) {
+    const why = error ? turnedBack(error, carried) : null;
+    if (why?.said === "这个服务收不了图") markOld(spaceId);
+    void HangingBox.of(spaceId, chatDraftKey(target), target.seatId).back(carried, why && { said: why.said, why: error!.message, ids: why.bad });
+  }
+  return true;
 }
 
 /** Words not sent yet. The main process has every keystroke, so nothing is lost when the application is quit; still there after a restart, offline too. */

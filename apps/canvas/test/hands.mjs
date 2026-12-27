@@ -35,6 +35,8 @@ export async function onPage(work, { files = { "A.dc.html": board() }, index = {
       await work({
         page, dir, folder: () => folder, same: () => page.run("window.first === true"),
         click: async (tag, times = 1, file) => { const spot = Array.isArray(tag) ? tag : await at(tag, file); await mouse("mouseMoved", spot, 0); for (let n = 1; n <= times; n++) { await mouse("mousePressed", spot, n); await mouse("mouseReleased", spot, n); } await pause(200); },
+        /** Pressed at one place, let go at another; `half` is done while it is still held. */
+        pull: async (from, to, half) => { await mouse("mouseMoved", from, 0); await mouse("mousePressed", from, 1); for (let i = 1; i <= 6; i++) { await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from[0] + (to[0] - from[0]) * i / 6, y: from[1] + (to[1] - from[1]) * i / 6, button: "left", buttons: 1 }); await pause(20); } await half?.(); await mouse("mouseReleased", to, 1); await pause(200); },
         /** A press on something of the page itself. */
         press: async (what, { nth = 0, right = false } = {}) => { const spot = await where(what, nth); await mouse("mouseMoved", spot, 0); for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: spot[0], y: spot[1], button: right ? "right" : "left", buttons: type === "mousePressed" ? right ? 2 : 1 : 0, clickCount: 1 }); await pause(200); },
         /** The same, but the finger stays down till `then` is through. */

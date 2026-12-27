@@ -29,11 +29,19 @@ export function lookAtPage({ w, h, small }) {
   }
   const shown = (/** @type {Element} */ el) => { let seen = 1; for (let at = /** @type {Element | null} */ (el); at; at = at.parentElement) seen *= Number(getComputedStyle(at).opacity); return seen; };
 
+  // The letters themselves: a line is as high as its fonts want it, above a large figure there is nothing in it.
+  const pen = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
+  const bare = (/** @type {Element} */ el, /** @type {string} */ text, /** @type {number} */ high) => {
+    const look = getComputedStyle(el); pen.font = `${look.fontStyle} ${look.fontWeight} ${look.fontSize} ${look.fontFamily}`; pen.fontVariantCaps = /** @type {CanvasFontVariantCaps} */ (look.fontVariantCaps);
+    // As it is written on the board, where a look may have made capitals of it, large or small.
+    const seen = { uppercase: text.toUpperCase(), lowercase: text.toLowerCase(), capitalize: text + text.toUpperCase() }[look.textTransform] ?? text, ink = pen.measureText(seen.trim()), up = ink.fontBoundingBoxAscent, down = ink.fontBoundingBoxDescent, times = high / (up + down);
+    return times > 0.5 && times < 2 ? { above: Math.max(0, up - ink.actualBoundingBoxAscent) * times, below: Math.max(0, down - ink.actualBoundingBoxDescent) * times } : { above: 0, below: 0 };
+  };
   const away = /** @type {Map<Element, { el: Element, text: string, side: string, n: number }>} */ (new Map());
   const over = /** @type {Map<Element, { el: Element, text: string, side: string, far: number }>} */ (new Map());
-  for (const { el, boxes, text, node, size } of texts) {
+  for (const { el, boxes, text, node } of texts) {
     if (/\{\{[^}]*\}\}/.test(text)) add("没填上", `“${short(text)}” 还是空位的写法`, el);
-    const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right)), top = Math.min(...boxes.map(box => box.top)), bottom = Math.max(...boxes.map(box => box.bottom));
+    const left = Math.min(...boxes.map(box => box.left)), right = Math.max(...boxes.map(box => box.right)), { above, below } = bare(el, text, boxes[0].height), top = Math.min(...boxes.map(box => box.top)) + above, bottom = Math.max(...boxes.map(box => box.bottom)) - below;
     if (el.closest("[data-scrolled]")) continue;
     // Which way it goes too far, and how far: “cut off” alone sends one looking at the wrong thing.
     const past = (/** @type {{ left: number, top: number, right: number, bottom: number }} */ edge) => /** @type {Array<[string, number]>} */ ([["右边", right - edge.right], ["左边", edge.left - left], ["下边", bottom - edge.bottom], ["上边", edge.top - top]]).sort((a, b) => b[1] - a[1])[0];
@@ -52,11 +60,11 @@ export function lookAtPage({ w, h, small }) {
     // Words that run out of the box they stand in, onto what is beside it.
     const holder = /** @type {HTMLElement} */ (node.parentElement), box = holder.getBoundingClientRect();
     if (getComputedStyle(holder).display !== "inline" && right > box.right + 2 && getComputedStyle(holder).overflowX === "visible" && box.width > 0) { add("撑破", `“${short(text)}” 比它的框宽 ${Math.round(right - box.right)}`, el); continue; }
-    // And out of the card it stands on, by any edge: the letters, not the line they stand in. What is placed on an edge by its own position is meant so.
+    // And out of the card it stands on, by any edge. What is placed on an edge by its own position is meant so.
     for (let at = /** @type {HTMLElement | null} */ (el); at && at !== document.body; at = at.parentElement) {
       const look = getComputedStyle(at), card = at.getBoundingClientRect(); if (card.width > w - 2 && card.height > h - 2) break;
       if (look.backgroundImage !== "none" || !/rgba\(.*, 0\)|transparent/.test(look.backgroundColor) || parseFloat(look.borderTopWidth) && parseFloat(look.borderBottomWidth) && parseFloat(look.borderLeftWidth)) {
-        const spare = Math.max(0, boxes[0].height - size) / 2, [side, far] = [/** @type {[string, number]} */ (["下边", bottom - spare - card.bottom]), /** @type {[string, number]} */ (["上边", card.top - top - spare]), /** @type {[string, number]} */ (["右边", right - card.right]), /** @type {[string, number]} */ (["左边", card.left - left])].sort((a, b) => b[1] - a[1])[0];
+        const [side, far] = past(card);
         if (far > Math.max(2, over.get(at)?.far ?? 0)) over.set(at, { el, text, side, far });
         break;
       }
@@ -118,6 +126,26 @@ export function lookAtPage({ w, h, small }) {
     const a = light(ink), b = light(ground), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), need = size >= 24 || size >= 18.5 && Number(getComputedStyle(el).fontWeight) >= 700 ? 3 : 4.5;
     if (ratio < need) add("看不清", `“${short(text)}” 对比只有 ${ratio.toFixed(1)}，要 ${need}`, el, { like: `${hex(ink)} 的字在 ${hex(ground)} 上，对比只有 ${ratio.toFixed(1)}，要 ${need}`, at: short(text) });
   }
+  // How near the letters come to the edges of the card they are seen on, whoever it belongs to: words are often laid over a box that is no parent of theirs.
+  const rooms = /** @type {Map<Element, Record<string, { room: number, line: number, el: Element, text: string, size: number }>>} */ (new Map());
+  /** Measured as shown: what is drawn to a smaller scale has smaller letters, and less room. @param {Element} el */
+  const scale = el => { const box = el.getBoundingClientRect(), own = el instanceof SVGGraphicsElement ? el.getBBox() : { width: /** @type {HTMLElement} */ (el).offsetWidth, height: /** @type {HTMLElement} */ (el).offsetHeight }; return Math.sqrt(box.width * box.height / (own.width * own.height)) || 1; };
+  for (const { el, text, size, boxes } of texts) {
+    if (el.closest("[data-scrolled]")) continue;
+    const first = boxes[0], shrunk = scale(el), { above, below } = bare(el, text, first.height / shrunk), card = document.elementsFromPoint(first.left + first.width / 2, first.top + first.height / 2).find(at => {
+      const look = getComputedStyle(at), drawn = at instanceof SVGElement; if (drawn && at.localName !== "rect") return false;
+      return (parts(drawn ? look.fill : look.backgroundColor)?.[3] ?? 0) > 0.05 || (drawn ? look.stroke !== "none" : parseFloat(look.borderTopWidth) && parseFloat(look.borderBottomWidth) && parseFloat(look.borderLeftWidth));
+    }), edge = card?.getBoundingClientRect();
+    if (!card || !edge || edge.width > w * 0.95 && edge.height > h * 0.95 || /^(button|td|th|a)$/.test(card.localName)) continue;
+    const near = rooms.get(card) ?? {}, top = Math.min(...boxes.map(box => box.top)) - edge.top, bottom = edge.bottom - Math.max(...boxes.map(box => box.bottom)), left = Math.min(...boxes.map(box => box.left)) - edge.left, right = edge.right - Math.max(...boxes.map(box => box.right)); rooms.set(card, near);
+    // `room` to the letters, `line` to the lines they stand in.
+    for (const [side, line, room] of /** @type {Array<[string, number, number]>} */ ([["上边", top, top + above * shrunk], ["下边", bottom, bottom + below * shrunk], ["左边", left, left], ["右边", right, right]])) if (room < (near[side]?.room ?? Infinity)) near[side] = { room, line, el, text, size: size * shrunk };
+  }
+  // Close to one edge with more room at the other: filled too full, or slipped. The same all round is a label, and meant so, also where its letters hang low.
+  for (const near of rooms.values()) for (const [one, other] of [["上边", "下边"], ["左边", "右边"]]) {
+    const [tight, wide] = near[one].room < near[other].room ? [one, other] : [other, one], { room, el, text, size } = near[tight];
+    if (size >= 14 && room > -size / 2 && room < Math.min(10, size * 0.4) && near[wide].room > Math.max(room, 0) * 2 + 4 && near[wide].line > near[tight].line + 4) { add("贴边", `“${short(text)}” 离它那张卡片的${tight}只有 ${Math.max(0, Math.round(room))}px，对面有 ${Math.round(near[wide].room)}px`, el); break; }
+  }
   // A line whose whole length lies under something filled: drawn, and never seen.
   reach.textContent += "svg path,svg line,svg polyline{pointer-events:stroke!important}";
   for (const line of /** @type {NodeListOf<SVGGeometryElement>} */ (document.querySelectorAll("svg path, svg line, svg polyline"))) {
@@ -176,6 +204,12 @@ export function lookAtFiles({ index, files, trouble }) {
       for (const other of list.slice(i + 1)) if (overlap(index.boards[list[i]], index.boards[other])) out.push({ file: list[i], kind: "压住", say: `${label(list[i])}和${label(other)}压在一起` });
       // The name stands above a board: a title there must leave it free.
       for (const [id, note] of notes) if (overlap({ ...noteBox(note), w: Math.min(noteBox(note).w, [...(note.text ?? "")].length * noteSize(note)) }, { ...index.boards[list[i]], y: index.boards[list[i]].y - 44, h: index.boards[list[i]].h + 44 })) out.push({ file: list[i], kind: "压住", say: `标题“${(note.text ?? id).slice(0, 16)}”压到${label(list[i])}` });
+    }
+    // Columns that miss each other by a little look like a slip; by much, like two groups.
+    const lefts = [...new Set(list.map(path => index.boards[path].x))].sort((a, b) => a - b);
+    for (let i = 1; i < lefts.length; i++) {
+      const [one, other] = [lefts[i - 1], lefts[i]].map(x => /** @type {string} */ (list.find(path => index.boards[path].x === x))), off = lefts[i] - lefts[i - 1];
+      if (off < Math.min(index.boards[one].w, index.boards[other].w) * 0.2) out.push({ file: other, kind: "没对齐", say: `${label(other)}的左边和${label(one)}差 ${off}：上下两排对到同一条线上` });
     }
   }
   for (const [path, file] of Object.entries(files)) {

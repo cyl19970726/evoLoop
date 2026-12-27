@@ -21,13 +21,19 @@ const none = { data: null, error: null, reading: false, again: () => undefined }
 /** Whether the agent has a Turn under way, as the test says. */
 let working = !!given.working;
 
+/** Every reading asked for, once: what was never asked for was never read. */
+const asked = new Set<string>();
 const keyOf = (name: string, input: any) => name === "scene.changes" ? `changes:${input.range}` : name === "scene.tree" ? `tree:${input.path}` : name === "scene.file" ? `file:${input.path}` : "processes";
 const io: SceneIO = {
   useRead: ((name: string, input: unknown) => {
     const key = input === null ? "" : keyOf(name, input);
+    if (key) asked.add(key);
     const value = useSyncExternalStore(subscribe, () => reads.get(key));
     const again = () => note("again", key);
-    return input === null ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
+    // One the test refuses says so with the code the service would.
+    return input === null ? none : value === undefined ? { ...none, error: "读不到。", again }
+      // `was`: what had been read before the refusal; the page's own reading keeps it beside the reason.
+      : value.refused ? { ...none, data: value.was ?? null, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
   useWorking: () => useSyncExternalStore(subscribe, () => working),
   useTell: () => async words => { note("tell", words); return (window as any).h.refuse ?? null; },
@@ -42,6 +48,18 @@ const io: SceneIO = {
   restore: async input => { note("restore", input); return null; },
   pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
   openExternal: url => note("openExternal", url),
+  // Bytes are given as base64 by the mediaId they stand for; one that is refused carries its code.
+  media: async (mediaId, variant) => {
+    note("media", mediaId, variant);
+    const found = (window as any).h.media?.[mediaId] ?? given.media?.[mediaId];
+    return !found ? { code: "NOT_FOUND", message: "读不到。" } : found.code ? { code: found.code, message: found.message ?? "" }
+      : { bytes: Uint8Array.from(atob(found.base64), letter => letter.charCodeAt(0)), mediaType: found.mediaType ?? "image/png" };
+  },
+  keep: {
+    copy: async png => { note("copy", png.length, [...png.slice(0, 4)]); return (window as any).h.copyFails ?? null; },
+    save: async (name, bytes) => { note("save", name, bytes.length); return (window as any).h.saveFails ? { message: (window as any).h.saveFails } : { id: "saved-1", name }; },
+    reveal: id => note("reveal", id),
+  },
   useKept: key => [useSyncExternalStore(subscribe, () => kept.get(key) ?? ""), text => { kept.set(key, text); tell(); }],
   terminals: given.noTerminals ? null : {
     list: async () => {
@@ -96,7 +114,7 @@ function App() {
 }
 
 (window as any).h = {
-  calls, set: (key: string, value: unknown) => { reads.set(key, value); tell(); }, refuse: null,
+  calls, asked: () => [...asked], set: (key: string, value: unknown) => { reads.set(key, value); tell(); }, refuse: null,
   work: (value: boolean) => { working = value; tell(); },
   cover: async () => { (window as any).h.release = await coverPreview(); note("covered"); },
   preview: (state: PreviewState) => previewState?.(state),

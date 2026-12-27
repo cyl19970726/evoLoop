@@ -3,8 +3,10 @@
 import type { Goal, Stage, StageMilestone, StageReview } from "@evoloop/contracts";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
+import type { GoalMeasure } from "@evoloop/contracts/goal-map";
+import { readGoalMeasures } from "./goal-measure.js";
 import { PgReader } from "./index.js";
-import { leaderWorkTaskFromRow, ownSessionHasIt, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
+import { leaderWorkTaskFromRow, ownSessionHasIt, readMerged, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
 
 export interface GoalMapTaskFacts {
   task: LeaderWorkTask;
@@ -33,6 +35,8 @@ export interface GoalMapFacts {
   tasks: GoalMapTaskFacts[];
   truncated: boolean;
   goals: Goal[];
+  /** By goal id; `setBy` and `by` are member ids here. */
+  measures: Map<string, Omit<GoalMeasure, "unreadDays">>;
   stages: Stage[];
   milestones: Map<string, StageMilestone>;
   reviews: Map<string, StageReview[]>;
@@ -49,7 +53,8 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
     const client = db as PoolClient;
     const schema = await readSchema(client);
     const page = await client.query(taskPageSql(true, schema), [projectId, limit + 1, 0]);
-    const rows: QueryResultRow[] = page.rows.slice(0, limit);
+    const shown: QueryResultRow[] = page.rows.slice(0, limit), merged = await readMerged(client, projectId, shown, schema);
+    const rows = shown.map((row): QueryResultRow => ({ ...row, own_merged: merged.get(row.task_id) }));
     const ids = rows.map(row => row.task_id as string);
     const events = await readTimingEvents(client, projectId, ids);
     const observedAt = new Date().toISOString();
@@ -119,6 +124,7 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
       if (!next.nextCursor) break;
       cursor = next.nextCursor;
     }
+    const measures = await readGoalMeasures(client, projectId);
     const stages = await project.listStages();
     const reviews = new Map<string, StageReview[]>();
     // Only a reviewed stage's status reads its reviews; there are a few dozen stages at most.
@@ -133,6 +139,6 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
     const sessionRoles = new Map((await query("SELECT session_id::text,role_id::text FROM runtime_session WHERE project_id=$1 AND session_id::text=ANY($2::text[])",
       [projectId, sessions])).map(row => [row.session_id as string, row.role_id as string]));
 
-    return { tasks, truncated: page.rows.length > limit, goals, stages, milestones, reviews, names, roleTitles, sessionRoles };
+    return { tasks, truncated: page.rows.length > limit, goals, measures, stages, milestones, reviews, names, roleTitles, sessionRoles };
   });
 }
