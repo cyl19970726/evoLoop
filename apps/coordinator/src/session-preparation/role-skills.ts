@@ -40,7 +40,8 @@ export interface SkillRoots {
   businessPaths: readonly string[];
   /** Work directory of the Role's Sessions; null reads no project skills. */
   cwd: string | null;
-  home: string;
+  /** Null reads no personal skills. */
+  home: string | null;
 }
 
 const businessPath = /^\.agents\/skills\/([A-Za-z0-9_-]+)\/SKILL\.md$/;
@@ -153,9 +154,10 @@ export async function discoverSkills(roots: SkillRoots): Promise<{ skills: Disco
       }
     }
   }
-  for (const folder of [".agents/skills", ".claude/skills"]) {
-    const directory = join(roots.home, folder);
-    await scan("personal", directory, name => `~${sep}${relative(roots.home, join(directory, name))}`, false);
+  const { home } = roots;
+  if (home !== null) for (const folder of [".agents/skills", ".claude/skills"]) {
+    const directory = join(home, folder);
+    await scan("personal", directory, name => `~${sep}${relative(home, join(directory, name))}`, false);
   }
   return { skills, notes };
 }

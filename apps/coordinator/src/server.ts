@@ -222,6 +222,8 @@ export async function buildServer(options: {
   runtimeGrants?: (projectId: string, actorId: string) => RuntimeGrant[];
   /** Live runtime binding and skills of a Role; absent when this coordinator cannot read them. */
   roleRuntimeView?: (principal: Principal, projectId: string, roleId: string) => Promise<import("@evoloop/contracts/role-skills").RoleRuntimeView>;
+  /** The skills given to each Role, from the files. */
+  teamSkills?: (principal: Principal, projectId: string) => Promise<import("@evoloop/contracts/role-skills").TeamSkillsView>;
   mergeReviewFacts?: (projectId: string, repository: string, pr: number) => ReturnType<typeof import("./merge-review.js").mergeReviewFacts>;
   roleStanding?: (principal: Principal, projectId: string, roleId: string, days: number) => Promise<import("@evoloop/contracts/role-skills").RoleStanding>;
   /** Model choices of one driven runtime; absent provider means the default runtime. */
@@ -805,6 +807,11 @@ export async function buildServer(options: {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid()}).parse(request.params);
     if(!options.roleRuntimeView)throw new DomainError("CAPABILITY_UNAVAILABLE","Role runtime view is unavailable");
     return options.roleRuntimeView(who(request.principal),p.projectId,p.roleId.toLowerCase());
+  });
+  app.get("/api/projects/:projectId/role-skills", async request => {
+    const { projectId } = z.strictObject({ projectId: z.uuid() }).parse(request.params);
+    if (!options.teamSkills) throw new DomainError("CAPABILITY_UNAVAILABLE", "Role skills are unavailable");
+    return options.teamSkills(who(request.principal), projectId);
   });
   app.get("/api/projects/:projectId/merge-review", async request => {
     const { projectId } = z.strictObject({ projectId:z.uuid() }).parse(request.params);

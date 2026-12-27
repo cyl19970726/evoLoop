@@ -16,7 +16,7 @@ const definition = (title: string, extra: Partial<ScheduleDefinition> = {}, rule
       template: { title, content: "c", acceptance: "a", owner: "role" }, authorization: { scopeId: "s", roleId: "role", authorizedBy: "h", expiresAtUtc: null },
       reason: "r", actorId: "h", createdAtUtc: "2026-11-01T00:00:00.000Z" } };
 };
-const fact = (scheduleId: string, extra: Partial<ScheduleHealthFacts> = {}): ScheduleHealthFacts => ({ scheduleId, last: null, lastTask: null, consecutiveSkips: 0, ...extra });
+const fact = (scheduleId: string, extra: Partial<ScheduleHealthFacts> = {}): ScheduleHealthFacts => ({ scheduleId, last: null, lastTask: null, consecutiveSkips: 0, recent: [], ...extra });
 const task = (state: string) => ({ taskId: randomUUID(), title: "任务", state });
 const created = (state: string): Pick<ScheduleHealthFacts, "last" | "lastTask"> => { const made = task(state);
   return { last: { plannedAtUtc: hours(2), observedAtUtc: hours(2), state: "created", reason: "due", task: made }, lastTask: made }; };
@@ -38,6 +38,14 @@ test("overdue means the watermark lags by more than a period plus 30 minutes; on
   assert.equal(new Date(overdueExpectedAt(lag(2), Date.parse(now))!).toISOString(), "2026-11-23T07:00:00.000Z", "the first instant after the watermark");
   assert.equal(overdueExpectedAt(lag(2, { state: "paused" }), Date.parse(now)), null);
   assert.equal(overdueExpectedAt(lag(2, { state: "stopped" }), Date.parse(now)), null);
+});
+
+test("the last triggers of a schedule go with it; one without records has none, and a timed series says nothing of them", () => {
+  const often = definition("常跑的"), fresh = definition("从未触发"), recent = [{ plannedAtUtc: hours(3), observedAtUtc: hours(3), state: "skipped" as const, task: null }, { plannedAtUtc: hours(2), observedAtUtc: hours(2), state: "created" as const, task: { taskId: randomUUID(), state: "done" } }];
+  const series = { seriesId: randomUUID(), rootTaskId: randomUUID(), title: "系列", seriesState: "active", timezone: "UTC", repeat: "daily", nextAtUtc: null, skippedCount: 0, latestTask: { taskId: randomUUID(), title: "系列", state: "done", plannedAtUtc: hours(2) } } as unknown as TaskTimingSeriesSummary;
+  const { items } = buildRoutineHealth({ projectId: randomUUID(), now, complete: true, series: [series], schedules: [often, fresh], facts: [fact(often.id, { ...created("done"), recent })] });
+  const of = (title: string) => items.find(item => item.title === title)!;
+  assert.deepEqual([of("常跑的").recent, of("从未触发").recent, "recent" in of("系列")], [recent, [], false]);
 });
 
 test("order: overdue, two skips in a row, the last Task still open, the rest by next time; a stopped routine is last; each row's own facts", () => {

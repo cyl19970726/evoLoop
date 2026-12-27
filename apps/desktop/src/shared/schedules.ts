@@ -3,7 +3,7 @@
  * Times are said in the project's zone, whatever zone a routine was registered in. Nothing is drawn that the service has not said: a time that
  * passed with no record is only said to have passed, and a Task that was opened is not a thing done.
  */
-import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
+import { routineOverdueGraceMinutes, type RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { dailyRuleInstant, scheduleWallClock, scheduleZoneFormat, type MisfirePolicy, type Occurrence } from "@evoloop/contracts/scheduling";
 import { clockTime, dayOf, midnightOf, type Zone } from "./day";
 
@@ -195,6 +195,31 @@ export function outcomeWords(outcome: Occurrence["state"], taskState: string | u
   if (outcome === "skipped") return "跳过了";
   if (outcome === "queued") return "排着，还没开任务";
   return taskState === undefined ? "开了任务" : taskState === "done" ? "办完了" : taskState === "cancelled" ? "开的任务取消了" : "开了任务，还没办完";
+}
+
+/** One of the last times a routine came round, as the service lists them (`recent`). An older service and a timed series list none. */
+export interface Recent { plannedAtUtc: string; observedAtUtc: string; state: "created" | "queued" | "skipped"; task: { taskId: string; state: string } | null }
+export type Ran = "done" | "late" | "open" | "cancelled" | "skipped" | "queued" | "unknown";
+/** `said`: what became of it; `words`: the same after its day and time. */
+export interface Run { at: number; ran: Ran; said: string; words: string }
+
+/** The last seven of them, oldest first. Late: opened longer after its time than the service waits before it calls one overdue. */
+export function recentRuns(item: RoutineHealthItem, zone: Zone): Run[] {
+  const listed = (item as RoutineHealthItem & { recent?: Recent[] }).recent;
+  if (!zone || !listed) return [];
+  return listed.slice(-7).map(({ plannedAtUtc, observedAtUtc, state, task }) => {
+    const at = Date.parse(plannedAtUtc), late = state === "created" && Date.parse(observedAtUtc) - at > routineOverdueGraceMinutes * MINUTE;
+    const ran: Ran = state !== "created" ? state : !task ? "unknown" : task.state === "done" ? (late ? "late" : "done") : task.state === "cancelled" ? "cancelled" : "open";
+    const said = ran === "late" ? "晚了才开，办完了" : ran === "open" && late ? "晚了才开，还没办完" : ran === "unknown" ? "开了任务，结果没读到" : outcomeWords(state, task?.state);
+    return { at, ran, said, words: `${dateWords(dayOf(at, zone))} ${clockTime(at, zone)} ${said}` };
+  });
+}
+
+/** The squares of a row, said for who cannot see them: everything a square or its words tell apart is told apart here. */
+export function runsSaid(runs: readonly Run[]): string {
+  const many = new Map<string, number>();
+  for (const run of runs) many.set(run.said, (many.get(run.said) ?? 0) + 1);
+  return runs.length ? `最近 ${runs.length} 次：${[...many].map(([said, times]) => `${said} ${times} 次`).join("；")}` : "";
 }
 
 export const misfireWords = (policy: MisfirePolicy): string =>
