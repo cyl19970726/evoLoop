@@ -93,11 +93,24 @@ test("saved, but the page was gone before it heard so: it is not done once more 
 });
 test("while a save is on its way the browser has it still; and another canvas in the same browser does not get it", async t => {
   const { opens, page } = await shut(t, async page => { page.held = new Promise(() => undefined); page.commit("改", { files: { [A]: hers }, index: draft => { draft.boards[A].x = 100; } }); await pause(400); page.commit("再改", { index: draft => { draft.boards[B].x = 900; } }); }, false);
-  const [[name, left]] = kept; assert.deepEqual([left.files.map(one => one.path), left.index.filter(one => one.own).map(one => one.key).sort()], [[A], [`boards:${A}`, `boards:${B}`]]);
+  const [[name, left]] = kept; assert.deepEqual([left.files.map(one => one.path), left.index.map(one => one.key).sort()], [[A], [`boards:${A}`, `boards:${B}`]]);
   kept.delete(name); kept.set(name.replace(page.S.root, `${page.S.root}别的`), left); const next = await opens(); assert.equal(next.S.index.boards[B].x, 700); assert.equal(kept.size, 1); kept.clear();
 });
 test("two were closed while the list was wrong: each waits with the browser till it can be saved, none is thrown away", async t => {
   const { opens, mends, index } = await shut(t, async () => undefined), writes = async id => { const page = await opens(); page.commit("写一张", { index: draft => { draft.notes[id] = { kind: "sticky", x: 5, y: 6, w: 200, h: 120, text: `我是 ${id}` }; } }); return page; };
   const first = await writes("n1"), second = await writes("n2"); await pause(300); first.close(); second.close(); const page = await opens(); await pause(300); assert.equal(kept.size, 2); assert.equal(Object.keys(page.S.index.notes).length, 1); page.close(); assert.equal(kept.size, 2);
   await mends(); const last = await opens(); await till(() => !last.S.saving, "saved"); const { notes } = await index(); assert.deepEqual([notes.n1?.text, notes.n2?.text], ["我是 n1", "我是 n2"]);
+});
+test("opened anew while the list is wrong still: nothing is told of it, or thrown away, till it can be read; then what an agent did meanwhile stands, and all else is as the person left it", async t => {
+  const note = (text, x = 5) => ({ kind: "sticky", x, y: 6, w: 200, h: 120, text });
+  for (const theirs of [null, had => { had.notes.n1.text = "钥匙在三号柜"; had.notes.n1.x = 900; had.boards[B].x = 5000; }]) for (const twice of [false, true]) {
+    kept.clear(); const one = await canvas(), service = await serve(one.folder), good = { ...await one.index(), notes: { n1: note("先问仓库"), n2: note("不要了", 300) } }; await writeFile(one.at(LIST), JSON.stringify(good)); await writeFile(one.at("C.dc.html"), put);
+    const first = await leaf(service.url); await writeFile(one.at(LIST), "{"); await till(() => first.S.broken, "it hears that the list is wrong");
+    first.commit("改", { files: { "C.dc.html": null }, index: draft => { draft.notes.n1.text = "先问前台"; delete draft.notes.n2; draft.boards[B].x = 800; draft.title = "我起的名字"; delete draft.boards["C.dc.html"]; } }); await pause(400); first.close();
+    let page = await leaf(service.url); if (twice) { await pause(300); page.close(); page = await leaf(service.url); }
+    assert.deepEqual([page.S.index.notes.n1.text, page.S.index.boards[B].x, page.S.index.title, page.S.saving, page.says()], ["先问前台", 800, "我起的名字", true, []]);
+    good.boards["C.dc.html"] = { x: 0, y: 900, w: 600, h: 300, title: "丙" }; good.order.push("C.dc.html"); theirs?.(good); await writeFile(one.at(LIST), JSON.stringify(good)); await till(() => !page.S.broken && !page.S.saving, "it saves itself"); const now = await one.index();
+    assert.deepEqual([now.notes.n1.text, now.notes.n1.x, now.notes.n2, now.boards[B].x, now.boards[B].title, now.boards["C.dc.html"], now.title], [theirs ? "钥匙在三号柜" : "先问前台", theirs ? 900 : 5, undefined, theirs ? 5000 : 800, "乙", undefined, "我起的名字"]);
+    assert.equal(page.says().some(say => /上次没存上的，有 2 处.*先问前台/.test(say)), !!theirs); assert.equal(page.says().some(say => /上次没存上/.test(say)), !!theirs); await pause(300); assert.equal(kept.size, 0); page.close(); await service.close();
+  }
 });

@@ -389,6 +389,8 @@ export function take(news) {
   const lost = follow(was);
   let turned = false, moved = false;
   if (news.index && !news.broken) {
+    // The list can be read again: only now it can be told what became of what had waited for it.
+    if (stale.size) { const waits = [...stale].map(([key, base]) => ({ key, base, mine: pick(S.index, key) })); stale.clear(); moved = true; for (const { key } of waits) lay(S.indexBase, key, pick(news.index, key)); settle(waits, news.index); }
     const base = S.indexBase, next = copy(news.index);
     for (const key of new Set([...dirtyIndex, ...sendingIndex])) {
       const [kind, id] = /^(boards|notes):/.test(key) ? [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)] : [key, ""];
@@ -433,13 +435,14 @@ export async function load() {
 
 /** Where this page keeps its own. The name is held for as long as the page is there, so that no other takes it for one that was left. */ let shelf = "", keeping = 0, turn = 0, lies = false;
 const nowhere = () => undefined;
+/** What was taken up while the list could not be read, as it was before the person changed it: what stands in for the list then is made up, and tells nothing. @type {Map<string, any>} */ const stale = new Map();
 /** Just as it waits, or not at all: what was taken back since is not to come again. */
 export function keepHere() {
   clearTimeout(keeping); keeping = 0;
   if (!shelf) return;
-  const own = new Set([...dirtyIndex, ...sendingIndex]), files = [...new Set([...dirtyFiles, ...sendingFiles.keys()])].map(path => ({ path, ...S.files.get(path) ?? { ...gone.get(path), text: null } }));
+  const files = [...new Set([...dirtyFiles, ...sendingFiles.keys()])].map(path => ({ path, ...S.files.get(path) ?? { ...gone.get(path), text: null } }));
   // The place of a board goes along: the board may have been taken away by the time.
-  const index = [...new Set([...own, ...files.map(({ path }) => `boards:${path}`)])].map(key => ({ key, own: own.has(key), mine: pick(S.index, key), base: pick(S.indexBase, key) }));
+  const index = [...new Set([...dirtyIndex, ...sendingIndex, ...files.map(({ path }) => `boards:${path}`)])].map(key => ({ key, mine: pick(S.index, key), base: stale.has(key) ? stale.get(key) : pick(S.indexBase, key) }));
   const now = ++turn;
   if (files.length || index.length) { lies = true; keep(shelf, { files, index }).catch(() => { if (now === turn) return drop(shelf); }).catch(nowhere); }
   else if (lies) { lies = false; drop(shelf).catch(nowhere); }
@@ -448,7 +451,7 @@ export function keepHere() {
 export async function waited() {
   try {
     await openShelf();
-    const mine = `${S.root}\0`, own = mine + crypto.randomUUID(), lost = /** @type {Lost} */ ([]);
+    const mine = `${S.root}\0`, own = mine + crypto.randomUUID();
     void navigator.locks.request(own, () => new Promise(() => undefined)).catch(() => { shelf = ""; }); shelf = own;
     // What came while it was opening is kept as well.
     if (S.saving) keepHere();
@@ -459,43 +462,59 @@ export async function waited() {
       // One after the other: they may be of the same board.
       if (S.saving && !await flush()) return;
       const left = await look(name);
-      if (Array.isArray(left?.files) && Array.isArray(left.index)) { lost.push(...goOn(left)); offerLeft(lost); }
+      if (Array.isArray(left?.files) && Array.isArray(left.index)) goOn(left);
       keepHere(); await drop(name);
     }
   } catch { /* shown where nothing may be kept */ }
 }
-/** What was moved or written on notes and has been done otherwise since. @typedef {Array<{ key: string, base: any, mine: any }>} Lost */
-/** Puts the page where the other one was, and then takes in what the folder has by now, as if that were news. Says what gave way.
- * @param {{ files: Array<{ path: string, text: string | null, base: string, hash: string | null, unseen?: boolean }>, index: Array<{ key: string, own: boolean, mine?: any, base?: any }> }} left */
+/** Puts the page where the other one was, and then takes in what the folder has by now, as if that were news.
+ * @param {{ files: Array<{ path: string, text: string | null, base: string, hash: string | null, unseen?: boolean }>, index: Waits }} left */
 function goOn({ files, index }) {
-  const there = copy(S.index), news = /** @type {Record<string, { text: string, hash: string } | null>} */ ({}), was = new Map(), lost = /** @type {Lost} */ ([]);
+  const there = copy(S.index), news = /** @type {Record<string, { text: string, hash: string } | null>} */ ({}), was = new Map();
   for (const { path, text, base, hash, unseen } of files) {
     const now = S.files.get(path);
     if (text !== null) { if (now) was.set(path, now.text); news[path] = now ? { text: now.text, hash: /** @type {string} */ (now.hash) } : null; S.files.set(path, { text, base, hash }); dirtyFiles.add(path); held.set(path, { hash: "", ready: true }); }
     // Taking away is another thing by now, when somebody has written on it since: then it stays, and its place with it.
     else if (now?.hash === hash) { S.files.delete(path); gone.set(path, { hash, base, unseen }); dirtyFiles.add(path); }
   }
-  for (const { key, own, mine, base } of index) {
-    const now = pick(there, key);
-    if (mine === undefined) { if (!own || now === undefined || (key.startsWith("boards:") ? S.files.has(key.slice(7)) : !same(now, base))) continue; }
-    else if (now !== undefined) {
-      // Of the same thing, changed by both: what was done later stands, and that is not this. A new board whose place never got there has been given one meanwhile, by nobody.
-      const both = !own ? now : same(now, base) || base === undefined && key.startsWith("boards:") ? mine : rejoin(key, base, mine, now), stands = both ?? joinEntry(base, now, mine);
-      if (both === null && !same(joinEntry(base, mine, now), stands)) lost.push({ key, base, mine });
-      if (!same(stands, now)) { lay(S.index, key, stands); dirtyIndex.add(key); }
-      continue;
+  if (!S.broken) settle(index, there);
+  else {
+    for (const { key, base, mine } of index) {
+      if (key.startsWith("boards:") && S.files.has(key.slice(7)) === (mine === undefined)) continue;
+      stale.set(key, base); lay(S.index, key, mine); if (!same(mine, base)) dirtyIndex.add(key);
     }
-    lay(S.index, key, mine); dirtyIndex.add(key);
+    setRight();
   }
   take({ files: news, index: there, indexHash: S.indexHash, broken: S.broken });
   emit("index"); emit("texts", { files: files.map(({ path }) => path), drawn: false, was });
-  return lost;
 }
-/** @param {Lost} lost */
-function offerLeft(lost) {
-  if (!lost.length) return;
+/** What was changed in the index and not saved, with what it was before. @typedef {Array<{ key: string, base?: any, mine?: any }>} Waits */
+/** Puts what waited together with what is there by now. Of what both have changed the later stands, and that is not what waited. @param {Waits} waits @param {Index} there */
+function settle(waits, there) {
+  const lost = /** @type {Waits} */ ([]);
+  for (const { key, base, mine } of waits) {
+    const now = pick(there, key), board = key.startsWith("boards:"), has = board && S.files.has(key.slice(7)); let stands;
+    if (mine === undefined) stands = (board ? has : !same(now, base)) ? now : undefined;
+    else if (now === undefined) stands = (board ? has : !same(mine, base)) ? mine : undefined;
+    // A new board whose place never got there has been given one meanwhile, by nobody.
+    else if (same(now, base) || board && base === undefined) stands = mine;
+    else {
+      const both = rejoin(key, base, mine, now); stands = both ?? joinEntry(base, now, mine);
+      if (both === null && !same(joinEntry(base, mine, now), stands)) lost.push({ key, base, mine });
+    }
+    lay(S.index, key, stands);
+    // The list may name a board still that is gone: here it has only those there are.
+    if (same(stands, pick(S.indexBase, key)) && !(board && !has && mine === undefined)) dirtyIndex.delete(key); else dirtyIndex.add(key);
+  }
+  offerLeft(lost);
+}
+/** What gave way and is on offer. */ let left = /** @type {Waits} */ ([]);
+/** @type {HTMLElement | null} */ let leftLine = null;
+function offerLeft(/** @type {Waits} */ more) {
+  if (!more.length) return;
+  const lost = left = [...leftLine?.isConnected ? left : [], ...more];
   const wrote = (/** @type {any} */ one) => typeof one === "string" ? one : one?.text ?? "", [said] = lost.filter(({ base, mine }) => wrote(mine) !== wrote(base)).map(({ mine }) => wrote(mine).replace(/\s+/g, " ").trim());
-  toast(`上次没存上的，有 ${lost.length} 处后来又有人改过，留下的是后来的${said ? `。你写的是“${[...said].slice(0, 30).join("")}”` : ""}`, { label: "用我的", run: () => {
+  leftLine = toast(`上次没存上的，有 ${lost.length} 处后来又有人改过，留下的是后来的${said ? `。你写的是“${[...said].slice(0, 30).join("")}”` : ""}`, { label: "用我的", run: () => {
     // A board that is gone does not come back by its place.
     commit("用我的", { index: draft => { for (const { key, base, mine } of lost) { const now = pick(draft, key); if (now !== undefined || !key.startsWith("boards:")) lay(draft, key, now === undefined ? mine : joinEntry(base, mine, now)); } } });
   } }, 600_000, "left");
