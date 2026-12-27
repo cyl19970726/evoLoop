@@ -5,6 +5,8 @@
 import type { HarnessContextStore, ExtraLines } from "./context.js";
 import { withHarnessContext } from "./context.js";
 import type { GroupHarnessEntry } from "./configuration.js";
+import { ConfigurationRefused } from "../configuration-sections.js";
+import type { FindSettings } from "./find.js";
 import { gateSettingsOf, sendGateModeOf, type GateSettings, type SendGateMode } from "./outbound.js";
 
 /** The pump's longest wait between rounds: each enabled entry may ask for a shorter one. */
@@ -19,6 +21,8 @@ export interface HarnessWiring {
   sendGate(projectId: string): Promise<SendGateMode>;
   /** The send gate's thresholds and the group's owners; throws as sendGate does. */
   gateSettings(projectId: string, groupId: string): Promise<GateSettings>;
+  /** 按词找: what the enabled entry of the project says of it. Null without one, and when the section or the whole file cannot be read: then nobody may look. */
+  find(projectId: string): Promise<FindSettings | null>;
   /**
    * The Role context of an owned Session's Turn with the harness part after it. Anything but an owned Session is left alone without reading
    * the configuration; with no enabled entry for the project the store is never asked.
@@ -66,6 +70,10 @@ export function harnessWiring(load: () => Promise<HarnessConfiguration>): Harnes
     },
     sendGate: async projectId => sendGateModeOf(await valid(), projectId),
     gateSettings: async (projectId, groupId) => gateSettingsOf(await valid(), projectId, groupId),
+    find: async projectId => {
+      const entry = (await all().catch(error => { if (error instanceof ConfigurationRefused) return []; throw error; })).find(entry => entry.enabled && entry.projectId === projectId);
+      return entry ? { readers: entry.findReaderActorIds, days: entry.incomingRetentionDays, groups: entry.groups } : null;
+    },
     roleContext: async (message, base, store, extra) => {
       if (message.target.kind !== "owned" || !message.target.sessionId) return base;
       const sessionId = message.target.sessionId;
