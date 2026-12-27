@@ -160,6 +160,8 @@ import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNoti
 import { notifyRequirementsOfAmbiguity } from "./ops-alerts/requirements.js";
 import type { SessionAttentionDeps } from "./session-attention/pump.js";
 import { OpsAlertPump } from "./ops-alerts/pump.js";
+import { WorkWatch } from "./work-health.js";
+import { readWorkingSessions } from "@evoloop/adapter-postgres/work-health";
 import type { AlertOutletConfig } from "./ops-alerts/outlet.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { AllocationRelationsService } from "@evoloop/core/allocation-relations";
@@ -1133,7 +1135,10 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
   },
   post: attentionPostCheckedBy(requireRequirementsAttentionRecipient),
 };
-const opsAlertPump = new OpsAlertPump({ pool, engineTroubles,
+const serviceStartedAt = new Date();
+const work = new WorkWatch({ read: now => readWorkingSessions(pool, { now, startedAt: serviceStartedAt }), able: () => !!runner && lease.canWrite(),
+  onError: () => console.error("Whether the instance can work could not be read; /health says that it is not known.") });
+const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,
   notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
   settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },
   projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
@@ -1852,7 +1857,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   pagesOrigin: pagesOriginOf(process.env.EVOLOOP_PAGES_BASE_URL),
   allocationRelations: new AllocationRelationsService({ uow }),
   sessionMessages: messageService, senderClassResolver, nativeInputs, nativeObservation, ...(runner ? { engineTroubles } : {}),
-  moreHealth: moreHealth({ loops, gateway: gatewayHealth, backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
+  moreHealth: moreHealth({ loops, gateway: gatewayHealth, work: () => work.health(), backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
   usage, usageBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.dailyBudget ?? null,
   contextBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.contextBudget ?? null,
   ...(runner ? {manualStop: {
