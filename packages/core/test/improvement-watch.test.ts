@@ -13,7 +13,7 @@ interface World {
   members?: { name: string; roleId: keyof typeof roles; actorId: string; sessionId?: string; primary?: boolean }[];
   /** What the Sessions are called, and the seats there are. */
   called?: Record<string, string>; seats?: { name: string; currentSessionId: string; kind?: "own" }[];
-  assigned?: { kind: "owned"; sessionId: string } | null; uses?: { result: "good" | "bad"; deliveryId: string; actorId?: string }[]; state?: "todo" | "in_progress";
+  assigned?: { kind: "owned"; sessionId: string } | { kind: "external"; linkId: string } | null; uses?: { result: "good" | "bad"; deliveryId: string; actorId?: string }[]; state?: "todo" | "in_progress";
   /** Whoever checked the one that was handed in found that it was not done. */
   turnedDown?: boolean;
 }
@@ -80,6 +80,7 @@ test("asked for a yes, they read the same names: in the text, and in why it is t
 test("where one identity stands there twice, it is the one that is written to; by a name or a Session, that one; of a record, the Role", async () => {
   const members = [{ ...night, name: "check-a", sessionId: "s-a" }, { ...night, name: "check-b", sessionId: "s-b", primary: true }], called = { "s-a": "核对一号", "s-b": "核对二号" };
   const handed = await late({ members, called, assigned: { kind: "owned", sessionId: "s-a" } }); assert.deepEqual([handed.first!.name, handed.first!.shown], ["check-a", "核对一号"]);
+  const byName = await late({ members: members.map(member => ({ ...member, actorId: "early-actor" })), called, assigned: { kind: "external", linkId: "link" } }); assert.deepEqual([byName.first!.name, byName.first!.shown], ["check-b", "核对二号"]);
   const { ask } = await round({ members, called, state: "todo", uses: [{ result: "bad", deliveryId: "d1", actorId: "night-actor" }] }, whole.replace("改到谁：night", "改到谁：check-a").replace("哪一类：做法", "哪一类：规矩"));
   assert.match(ask[0]!.content, /改到谁：核对一号\n/); assert.equal(ask[0]!.last!.foundBy, "值班助理", "the record does not say which of them it was");
   const alone = await round({ called: { "s-night": "夜班二号" }, state: "todo", uses: [{ result: "bad", deliveryId: "d1", actorId: "night-actor" }] }, whole.replace("哪一类：做法", "哪一类：规矩"));
