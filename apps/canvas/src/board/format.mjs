@@ -140,14 +140,30 @@ export function tidy(items) {
   return out;
 }
 
-/** The boards as a reader goes through them: row by row, left to right. This order also numbers those whose title has no number. @param {Index} index @param {string} [page] */
-export function reading(index, page) {
-  const items = boardsOn(index, page).map(path => ({ id: path, ...index.boards[path] })), rows = /** @type {Array<typeof items>} */ ([]);
-  for (const item of items.sort((a, b) => a.y - b.y || a.x - b.x)) {
+/** Row by row, left to right. @template {{ x: number, y: number, h: number }} T @param {T[]} items @returns {T[]} */
+function byRows(items) {
+  const rows = /** @type {T[][]} */ ([]);
+  for (const item of [...items].sort((a, b) => a.y - b.y || a.x - b.x)) {
     const row = rows.find(list => Math.abs(list[0].y - item.y) < Math.min(list[0].h, item.h) / 2);
     if (row) row.push(item); else rows.push([item]);
   }
-  return rows.flatMap(row => row.sort((a, b) => a.x - b.x).map(item => item.id));
+  return rows.flatMap(row => row.sort((a, b) => a.x - b.x));
+}
+/**
+ * The boards as a reader goes through them: row by row, left to right, and where headings stand side by side, all that is under one before the next.
+ * This order also numbers those whose title has no number. @param {Index} index @param {string} [page]
+ */
+export function reading(index, page) {
+  const items = boardsOn(index, page).map(path => ({ id: path, ...index.boards[path] }));
+  const heads = byRows(Object.values(index.notes).filter(note => note.kind === "title1" && !note.rotate && onPage(index, note, page)).map(note => ({ ...noteBox(note), under: /** @type {typeof items} */ ([]) })));
+  const beside = heads.some((one, i) => heads.some((other, k) => k > i && Math.abs(one.y - other.y) < Math.min(one.h, other.h) / 2));
+  if (!beside) return byRows(items).map(item => item.id);
+  // Of the headings above a board that begin no further right than it does, it belongs to those that stand lowest, and there to the last one.
+  const loose = items.filter(item => {
+    const above = heads.filter(head => head.y < item.y + item.h / 2 && head.x <= item.x + item.w / 2), low = Math.max(...above.map(head => head.y)), home = above.filter(head => low - head.y < head.h / 2).sort((a, b) => b.x - a.x)[0];
+    home?.under.push(item); return !home;
+  });
+  return [...byRows(loose), ...heads.flatMap(head => byRows(head.under))].map(item => item.id);
 }
 /** The number a title starts with, “67 · 谁来做”; “3 步退款”, “2.5 倍” and “24-小时客服” have none. @param {string} title */
 export const titleNumber = title => Number(/^\s*(\d{1,3})(?:\s*[·•.、:：|)）]|\s+[-–—]+(?=\s))(?!\s*\d)/.exec(title)?.[1] ?? 0) || null;
