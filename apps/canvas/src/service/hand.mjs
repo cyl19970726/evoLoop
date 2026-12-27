@@ -138,7 +138,7 @@ export class Hand {
       if (back.length) all.said.push(`你写${name}用的是旧稿，盖掉了使用者自己改的，已经替你放回去：${(path === INDEX ? back.map(one => withNames(one, places)) : back).join("；")}。${told ? "是他让你换掉的，就再写一次，这回算数。" : "接着改之前，先读现在的文件。"}`);
       if (told) all.files[path].over = 0;
       // What it is told from now on is the agent's own text.
-      delete all.files[path].first; delete all.files[path].up; all.files[path].back = { hash: hash(text), over: hash(now) }; if (kept || !broken) all.files[path].kept = true;
+      delete all.files[path].first; all.files[path].back = { hash: hash(text), over: hash(now) }; if (kept || !broken) all.files[path].kept = true;
       await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), text), rm(this.file(path, "steps"), { force: true })]);
     }
     if (any) await this.put(all);

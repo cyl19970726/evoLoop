@@ -361,7 +361,8 @@ test("words the person changed on the agent's board, taken up by the agent and d
 test("while the list is wrong the person goes on writing on a board that has their words in it, and takes it away: nothing of theirs is written over, so nothing waits", async () => {
   const hers = was.replace("第一段", "我改的一段"), up = hers.replace("预览怎么开", "预览这样开"), more = up.replace("我改的一段", "我改的一段，又加一句"), wrong = async () => { const one = await canvas(), whole = await one.text(LIST); assert.equal((await one.save(hers, was)).ok, true); await writeFile(one.at(LIST), "{ 写了一半"); await writeFile(one.at(A), up); await one.folder.guard(); return { ...one, mends: () => writeFile(one.at(LIST), whole) }; };
   { const one = await wrong(), said = await one.save(more, up); assert.deepEqual([said.ok, said.held, await one.text(A)], [true, {}, more]); await one.folder.guard(); assert.equal(await one.text(A), more);
-    await one.mends(); assert.deepEqual((await came(one, page("全新的", "一张"), A)).kept.filter(Boolean).slice(0, 1), [more]); }
+    // What the agent hears of it is the person's alone.
+    await one.mends(); const heard = (await one.folder.byHand()).join(); assert.ok(heard.includes("又加一句") && !heard.includes("这样开"), heard); assert.deepEqual((await came(one, page("全新的", "一张"), A)).kept.filter(Boolean).slice(0, 1), [more]); }
   { const one = await wrong(), said = await one.save(null, up); assert.deepEqual([said.ok, said.held, existsSync(one.at(A))], [true, {}, false]); }
   // Where the agent has written over them it waits, as it did.
   { const one = await wrong(), other = page("全新的", "一张"); await writeFile(one.at(A), other); const { held } = await one.save(other.replace("全新的", "我又写的"), other); assert.deepEqual([Object.keys(held), await one.text(A)], [[A], other]); }
