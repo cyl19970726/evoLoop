@@ -382,11 +382,13 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
           const frames: FrameRequestCallback[] = [];
           let last = height;
           seen.moved = false;
-          // The list grows as the card folds.
+          // The list grows as the card folds. The move comes with its wheel, as a reader's does: without one the page takes a move for its own once
+          // 0.6 s are past since the last wheel, and at a tenth of the speed the list takes about that long to have grown by this much.
           frames.push(() => {
             const now = node.clientHeight, still = now === last;
             last = now;
             if (now - height < 20 || still) { requestAnimationFrame(frames[0]!); return; }
+            node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 120 }));
             node.scrollTop = node.scrollHeight;
             node.dispatchEvent(new Event("scroll")); seen.moved = true;
           });
@@ -467,7 +469,6 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
     await box7.fill("这条的回执会丢");
     await box7.press("Enter");
     const unknown = page.locator("[data-local-send=unknown]");
-    if (process.env.DEBUG_QUEUED) { await page.waitForTimeout(2000); console.log("STATES", await page.evaluate(() => JSON.stringify([...document.querySelectorAll("[data-local-send]")].map(n => [n.getAttribute("data-local-send"), n.textContent])))); await page.screenshot({ path: "/private/tmp/claude-501/s/170484143911/scratchpad/shots/dbg.png" }); }
     await unknown.waitFor();
     assert.equal(await box7.isDisabled(), false, "an unknown result does not lock the box");
     await box7.fill("这条排在后面");
