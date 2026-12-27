@@ -105,7 +105,7 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const pendingRevision = revisions.find(revision => revision.id === force.pending?.revisionId) ?? null;
   const settled = !reads.revisions.isLoading && !reads.reviews.isLoading && !reads.standing.isLoading;
   // Versions that could not be read are not versions that do not exist: nothing is then worked out from an empty list.
-  const unread = settled && !Array.isArray(reads.revisions.data);
+  const unread = !reads.revisions.isLoading && !Array.isArray(reads.revisions.data);
   const textRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
   // A revision left half-written is what the person comes back to.
