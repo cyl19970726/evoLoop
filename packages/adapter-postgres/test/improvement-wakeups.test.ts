@@ -450,6 +450,13 @@ test("found bad and reopened: what the user said before is over; they are asked 
   await answer(third!.id, "先不改"); assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /答了“先不改”/);
 });
 
+test("found good and reopened: what the user said still counts", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [asked] = await told(); await answer(asked!.id, "可以改");
+  await apply(await start(taskId)); await handIn(taskId); await check(taskId); pass(HOUR); await conclude(taskId, "good");
+  await reopen(taskId, "还要再装一处"); assert.deepEqual(await told(), []);
+  await apply(await start(taskId));
+});
+
 test("found bad and reopened, and the Leader's to agree to: nobody is asked", async () => {
   const taskId = await create(); await triedAndBad(taskId); await reopen(taskId, "再试一次");
   assert.deepEqual((await told()).filter(item => item.to === "user"), []);
@@ -591,6 +598,13 @@ test("written as somebody else from now on: the one before takes back what was a
   assert.deepEqual(await doneAs("herald", since), ["decision.request.create", "decision.request.withdraw", "decision.request.withdraw"], "the first is their own");
   assert.deepEqual(logged, [`Improvement tasks: took back 2 open request(s) raised as herald in project ${projectId}`]);
   await apply({ type: "decision.request.withdraw", requestId: own, expectedVersion: 1, reason: "不问了" }, herald);
+});
+
+test("asked as the hour turned, and with no Session of the Leader to ask from: known as the service's own all the same", async () => {
+  await create(text({ kind: "规矩" })); clock = Math.ceil(clock / HOUR) * HOUR + 500;
+  await new ImprovementPump({ ...pumpDeps(), leaderSession: async () => null, now: () => new Date(clock - 1000).toISOString() }).tick();
+  const [asked] = await news(); assert.equal(asked!.to, "user");
+  settings = async () => null; await told(); assert.deepEqual(await states([asked!.id]), ["withdrawn"]);
 });
 
 test("nobody named to write as any more, or all of it turned off: what was asked is taken back, and that is all", async () => {
