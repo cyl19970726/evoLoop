@@ -58,10 +58,12 @@ export interface Load { going: number; waiting: number; held: number }
 export function loadOf(items: readonly Item[], at: (id: string | null) => string | null): Map<string, Load> {
   const loads = new Map<string, Load>();
   for (const item of items) {
-    // What is to be used waits for its day; who asked somebody still has what it asked for.
-    const squad = item.stop || item.yours || !item.going && item.waits === "use" ? null : at(item.waits === "answer" ? item.from : item.by);
+    if (item.stop) continue;
+    const counts = item.going ? "going" : !item.yours && untaken(item) ? "waiting" : "held", making = item.step === "写清" || item.step === "做";
+    // Who asked somebody, or the person, still has what it asked for. Handed over, it is with nobody of them: it waits for the person, or for its day to be used.
+    const whose = counts !== "held" ? item.by : making ? item.waits === "answer" ? item.from : item.has ?? item.by : item.yours || item.waits === "use" ? null : item.by, squad = at(whose);
     if (!squad) continue;
-    const load = loads.get(squad) ?? { going: 0, waiting: 0, held: 0 }; load[item.going ? "going" : untaken(item) ? "waiting" : "held"] += 1; loads.set(squad, load);
+    const load = loads.get(squad) ?? { going: 0, waiting: 0, held: 0 }; load[counts] += 1; loads.set(squad, load);
   }
   return loads;
 }
