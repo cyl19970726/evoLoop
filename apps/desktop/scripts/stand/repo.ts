@@ -12,6 +12,7 @@ export interface Repository {
   remote: string; path: string; defaultBranch: string;
   worktrees: { seat: string; look: string; elsewhere: string };
   branches: { seat: string; free: string; checkedOut: string; remoteOnly: string };
+  online: string;
 }
 
 const here = (name: string) => fileURLToPath(new URL(name, import.meta.url));
@@ -40,7 +41,8 @@ const files: Record<string, string> = {
   "组件/金额行.js": "export const 金额行 = (名称, 分) => `${名称}：${(分 / 100).toFixed(2)}`;\n",
 };
 
-export function makeRepository(root: string): Repository {
+/** `more` are files the first commit holds besides, so that every branch and working tree has them. */
+export function makeRepository(root: string, more: Record<string, string> = {}): Repository {
   const remote = join(root, "remote.git"), path = join(root, "repo"), trees = join(root, "worktrees");
   const at = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
   const write = (base: string, name: string, content: string | Buffer) => { mkdirSync(dirname(join(base, name)), { recursive: true }); writeFileSync(join(base, name), content); };
@@ -48,7 +50,7 @@ export function makeRepository(root: string): Repository {
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
   execFileSync("git", ["clone", "-q", remote, path], { stdio: "ignore" });
   identify(path);
-  for (const [name, content] of Object.entries(files)) write(path, name, content);
+  for (const [name, content] of Object.entries({ ...files, ...more })) write(path, name, content);
   write(path, "server.mjs", execFileSync("cat", [here("server.mjs")]));
   write(path, "assets/logo.png", png(40, 90, 200));
   for (let n = 1; n <= 180; n += 1) write(path, `src/items/item-${String(n).padStart(3, "0")}.js`, `export const item${n} = {\n  id: ${n},\n  price: ${n * 100},\n  label: "item ${n}",\n};\n`);
@@ -69,16 +71,27 @@ export function makeRepository(root: string): Repository {
   execFileSync("git", ["clone", "-q", remote, other], { stdio: "ignore" });
   identify(other);
   write(other, "docs/别人刚推的.md", "新分支应该看得到这个文件。\n"); at(other, "add", "-A"); at(other, "commit", "-qm", "别人刚推到主分支的一笔"); at(other, "push", "-q", "origin", "main");
-  return { remote, path, defaultBranch: "main", worktrees, branches };
+  // What is "online": a copy of the remote's `main` that only `bin/deploy` moves, apart from every working tree.
+  const online = join(root, "online");
+  execFileSync("git", ["clone", "-q", remote, online], { stdio: "ignore" });
+  return { remote, path, defaultBranch: "main", worktrees, branches, online };
 }
 
-/** The switches a tester turns (`stand.ts set`): the push refused, what runs after a new working tree is made, and so on. */
+/** Another working tree that only looks: a detached checkout of `main`. */
+export function makeLookTree(root: string, path: string, name: string): string {
+  const tree = join(root, "worktrees", name);
+  execFileSync("git", ["-C", path, "worktree", "add", "-q", "--detach", tree, "main"], { stdio: "ignore" });
+  return tree;
+}
+
+/** The stand's programs (`gh`, `prepare`, `deploy`) and the switches a tester turns (`stand.ts set`): the push refused, a slow `prepare`, and so on. */
 export function makePrograms(root: string): void {
   const bin = join(root, "bin"), program = (name: string, body: string) => { writeFileSync(join(bin, name), body, { mode: 0o755 }); chmodSync(join(bin, name), 0o755); };
   mkdirSync(bin, { recursive: true }); mkdirSync(join(root, "switch"), { recursive: true }); mkdirSync(join(root, "gh"), { recursive: true });
   program("gh", `#!/bin/sh\nexport EVOLOOP_STAND_ROOT='${root}'\nexec '${process.execPath}' '${here("gh.mjs")}' "$@"\n`);
   // What an owner would list as `prepare` for the repository: it puts a dependency in, or takes its time, or fails.
   program("prepare", `#!/bin/sh\ncase "$(cat '${root}/switch/prepare' 2>/dev/null)" in\n  slow) sleep 30 ;;\n  fail) echo "prepare: 装依赖失败" >&2; exit 1 ;;\nesac\nmkdir -p node_modules/demo && echo '{"name":"demo"}' > node_modules/demo/package.json\n`);
+  program("deploy", `#!/bin/sh\nset -e\ncd '${root}/online'\ngit fetch -q origin\ngit reset -q --hard origin/main\necho "已上线 main 的 $(git rev-parse --short HEAD)，线上目录 ${root}/online"\n`);
   // A push is refused for real while the switch says so.
   writeFileSync(join(root, "remote.git", "hooks", "pre-receive"), `#!/bin/sh\n[ "$(cat '${root}/switch/push' 2>/dev/null)" = fail ] && { echo "试场：远端拒绝了这次推送" >&2; exit 1; }\nexit 0\n`, { mode: 0o755 });
 }
