@@ -160,6 +160,8 @@ import { currentLeaderRecipientAlert, leaderReadyPeriods, hasAmbiguousLegacyNoti
 import { notifyRequirementsOfAmbiguity } from "./ops-alerts/requirements.js";
 import type { SessionAttentionDeps } from "./session-attention/pump.js";
 import { OpsAlertPump } from "./ops-alerts/pump.js";
+import { WorkWatch } from "./work-health.js";
+import { readWorkingSessions } from "@evoloop/adapter-postgres/work-health";
 import type { AlertOutletConfig } from "./ops-alerts/outlet.js";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { AllocationRelationsService } from "@evoloop/core/allocation-relations";
@@ -281,11 +283,13 @@ const loadedAtStart = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FI
 /** What is set up once, here, goes without the sections that are wrong now: corrected, they are there after a restart. */
 const integrations = whatStands(loadedAtStart);
 const closedAtStart = (section: string) => loadedAtStart.problems.some(problem => problem.section === section && problem.state === "closed");
+/** What the rounds of the 改进任务 found, once they go. */
+let improvementProblems: () => import("./configuration-sections.js").SectionProblem[] = () => [];
 const configurationState = configurationReport(loadedAtStart.problems, async () => {
   const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   // Without the identity file nobody gets in at all: that is not said of this configuration.
   const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
-  return { problems: [...loaded.problems, ...people ? improvementSenderProblems(loaded, people) : []] };
+  return { problems: [...loaded.problems, ...people ? improvementSenderProblems(loaded, people) : [], ...improvementProblems()] };
 }, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
@@ -1052,7 +1056,7 @@ const leaderNoticeSession = {
   target: async (projectId: string) => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).leaderResultNotices?.targets.find(t => t.projectId === projectId),
   ready: (projectId: string, sessionId: string) => PgGroupNotices.sessionReady(pool, projectId, sessionId),
 };
-const liveUseReminder = new LiveUseReminder({ waiting: projectId => service.liveUseReminders(projectId),
+const liveUseReminder = new LiveUseReminder({ waiting: (projectId, unread) => service.liveUseReminders(projectId, unread), log: line => console.error(line),
   session: (projectId, actorId) => managedSessionOf(reminderSession, projectId, actorId), post: postReminder });
 const handoverPump = new HandoverPump({
   projects: async () => (await pool.query<{ project_id: string }>("SELECT project_id FROM project ORDER BY project_id")).rows.map(row => row.project_id),
@@ -1073,11 +1077,15 @@ const improvementPump = new ImprovementPump({ pool,
     return id ? { id, ready: await leaderNoticeSession.ready(projectId, id) } : null; },
   post: async (projectId, sender, sessionId, content, messageId, operationId) =>
     postAttentionMessage(service, await improvementSender(sender), projectId, sessionId, content, messageId, operationId),
-  command: async (projectId, sender, command, operationId) => { const who = await improvementSender(sender);
+  ask: async (projectId, sender, command, operationId) => { const who = await improvementSender(sender);
     if (!who) throw new Error("improvementTasks names a senderActorId that is not in the identity file");
     return service.execute(localDecisionPrincipal(who), { ...command, projectId, operationId } as import("@evoloop/contracts").Command); },
+  takeBack: async (projectId, raisedBy, command, operationId) => { const who = await improvementSender(raisedBy);
+    return who && hasPermission(who, projectId, "task") ? service.execute(localDecisionPrincipal(who), { ...command, projectId, operationId } as import("@evoloop/contracts").Command) : null; },
+  log: line => console.log(line),
   now: clock.now, canWrite: lease.canWrite, pollIntervalMs: 300_000,
   onError: error => console.error(`Improvement tasks round: ${error instanceof Error ? error.message : "unknown error"}`) });
+improvementProblems = () => improvementPump.problems();
 let postingRoleNotices = false;
 async function deliverRoleDescriptions() {
   if (postingRoleNotices || !lease.canWrite()) return;
@@ -1133,7 +1141,11 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
   },
   post: attentionPostCheckedBy(requireRequirementsAttentionRecipient),
 };
-const opsAlertPump = new OpsAlertPump({ pool, engineTroubles,
+const serviceStartedAt = new Date();
+const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince, runsNotStarted: runner?.runsNotStarted() ?? [] }),
+  able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available,
+  onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
+const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,
   notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
   settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },
   projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
@@ -1852,7 +1864,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   pagesOrigin: pagesOriginOf(process.env.EVOLOOP_PAGES_BASE_URL),
   allocationRelations: new AllocationRelationsService({ uow }),
   sessionMessages: messageService, senderClassResolver, nativeInputs, nativeObservation, ...(runner ? { engineTroubles } : {}),
-  moreHealth: moreHealth({ loops, gateway: gatewayHealth, backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
+  moreHealth: moreHealth({ loops, gateway: gatewayHealth, work: () => work.health(), backupStatusFile: process.env.EVOLOOP_BACKUP_STATUS_FILE, minimumFreeGib: process.env.EVOLOOP_MIN_FREE_GIB }),
   usage, usageBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.dailyBudget ?? null,
   contextBudget: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).runtime?.contextBudget ?? null,
   ...(runner ? {manualStop: {

@@ -82,7 +82,9 @@
     ::before,
     ::after {
       animation-duration: 0.01ms !important;
-      transition-duration: 0.01ms !important;
+      /* Not the 0.01ms of the line above: every element takes `all` as what it transitions, so any change of any size would be put off a frame, and
+         what reads it back at once (the long list) would read the old one. */
+      transition-duration: 0s !important;
       scroll-behavior: auto !important;
     }
   }

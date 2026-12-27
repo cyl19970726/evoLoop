@@ -1,17 +1,20 @@
 // Asking the catalogue and opening the originals. Everything returned here is `Masked`, a number, or a fixed code.
 import { createHash } from "node:crypto";
 import { join as joinPath } from "node:path";
+import { Turn, ownWords, speaks, type Answer } from "./answers.js";
 import { Catalog, LIMITS, SOURCE, asKept, code, isGone, openRecord, rowOf, walkLines, type Coverage, type Entry, type Limits, type Stretch } from "./catalog.js";
 import { TraceError, type TraceConfig, type TraceScope } from "./config.js";
-import { COVER, IMAGE, count, coverTogether, cut, fixed, join, knownIn, mask, maskAfter, maskValue, pagesOf, trimmed, vouched, type Masked, type Part } from "./mask.js";
-import { blocks, openingOf, partsOf, record, text, wordsOf, type Row, type Speaker } from "./rows.js";
+import { COVER, IMAGE, UNSHOWN, count, coverTogether, cut, fixed, join, knownIn, mask, maskAfter, maskPart, maskValue, pagesOf, quotedIn, trimmed, vouched, type Masked, type Part } from "./mask.js";
+import { blocks, contentOf, openingOf, partsOf, record, sameWords, text, wordsOf, type Row, type Speaker } from "./rows.js";
 
 export interface FindQuery {
   /** `7` in any repository, or `owner/name#7`. */
   pr?: string; branch?: string; task?: string; who?: string; from?: string; to?: string; saidBy?: Speaker;
   /** Also give the first words of each, read from the original now. */
   words?: boolean;
-  /** Only those whose opening words, typed or pasted, hold this; gives the words too. Looked for in what may be seen, never in the original. */
+  /** Also how each was answered; only for what the owner said. */
+  answers?: boolean;
+  /** Only those whose opening words, typed, quoted or pasted, hold this; gives the words too. Looked for in what may be seen, never in the original. */
   has?: string;
   page?: number; perPage?: number;
   /** Everything found, on one page. */
@@ -23,9 +26,11 @@ export interface Hit {
   /** `worked`: on that branch or changing that pull request. `named`: someone only mentioned it. Null when no job was asked for. */
   how: "worked" | "named" | null;
   bytes: number; copies: number; growing: boolean; gone: boolean; subagent: boolean; words?: Words;
+  /** How often the owner sent these words in a row, when more than once. */
+  times?: number; answer?: Answer;
 }
-/** `said` and `pastes` (one for each paste) are first words; `pasted` and `added` are lengths. `further`: the word asked for comes after what is given here. */
-export type Words = { state: "read"; said: Masked; pastes: Masked[]; pasted: number; added: number; further?: true } | { state: Unopened };
+/** `said`, `quotes`, `commands` and `pastes` (one for each) are first words; `pasted` and `added` are lengths. `further`: the word asked for comes after what is given here. */
+export type Words = { state: "read"; said: Masked; quotes: Masked[]; commands: Masked[]; pastes: Masked[]; pasted: number; added: number; further?: true } | { state: Unopened };
 /** `closed`: the file is there and could not be opened or read, mostly for want of permission. */
 type Unopened = "gone" | "changed" | "closed";
 export interface Found { hits: Hit[]; total: number; page: number; pages: number; coverage: Coverage; notes: Masked[] }
@@ -34,14 +39,14 @@ export type Opened = { source: Masked } & (
   /** `none` is also the answer for a session another scope holds: the two must not be told apart. */
   | { state: "none" | Unopened });
 
-/** One message, or a piece of one, as it is shown; `said`, `pasted`: the words that opened the stretch. */
-interface Item extends Part { head: Masked; said?: true; pasted?: true }
-type Shown = { rows: (Row | null | undefined)[]; items: Item[]; notHere: Masked[] };
+/** One message, or a piece of one, as it is shown; `piece`: of the words that opened the stretch. `own`: the agent's words. */
+interface Item extends Part { head: Masked; piece?: "said" | "command" | "pasted"; own?: true }
+type Shown = { rows: (Row | null | undefined)[]; hash: string; items: Item[]; notHere: Masked[] };
 const textOf = (row: Row): string => text(row.timestamp) || text(record(row.attachment)?.timestamp);
 const PAGE_BYTES = 64 * 1024, WORDS = 300;
 const SESSION = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/, AGENT = /agent-[A-Za-z0-9_-]{1,80}/;
 const PLACE = new RegExp(`^claude:(${SESSION.source})(?:/(${AGENT.source}))?:(\\d{1,15})-(\\d{1,15}):([0-9a-f]{12})$`);
-const place = (entry: Entry, stretch: Stretch): Masked => vouched(`claude:${entry.session}${entry.agent ? `/${entry.agent}` : ""}:${stretch.start}-${stretch.end}:${stretch.hash.slice(0, 12)}`, PLACE);
+const place = (entry: Entry, stretch: Pick<Stretch, "start" | "end" | "hash">): Masked => vouched(`claude:${entry.session}${entry.agent ? `/${entry.agent}` : ""}:${stretch.start}-${stretch.end}:${stretch.hash.slice(0, 12)}`, PLACE);
 /** The folder is covered like any text; the file name is a session or agent number the catalogue only takes in that form. */
 const fileOf = (entry: Entry): Masked => join(entry.file.split("/").map(part => vouched(part, new RegExp(`(?:${SESSION.source}|${AGENT.source})(?:\\.jsonl)?`))), "/");
 
@@ -68,6 +73,7 @@ export class Traces {
     if (query.who !== undefined && !query.who.trim()) throw new TraceError("没写是谁");
     const asked = query.who?.trim().toLowerCase(), owner = asked === "使用者" || asked === "owner", who = owner ? undefined : asked, saidBy = query.saidBy ?? (owner ? "owner" : undefined);
     const titles = new Map(this.catalog.all().filter(entry => !entry.agent && entry.title).map(entry => [entry.session, entry.title!])), titleOf = (entry: Entry): string => entry.title ?? titles.get(entry.session) ?? "";
+    if (query.answers && saidBy !== "owner") throw new TraceError("只有使用者说的才看得到怎么答的，加 --said-by owner");
     const has = query.has?.trim().toLowerCase(); if (has === "") throw new TraceError("没写要挑哪个词");
     let picked: Picked[] = [];
     for (const entry of this.catalog.all()) for (const stretch of entry.stretches) {
@@ -78,22 +84,24 @@ export class Traces {
       picked.push({ entry, stretch, how, copies: 0, others: [] });
     }
     picked = withoutCopies(picked, Boolean(saidBy)).sort((a, b) => a.stretch.from < b.stretch.from ? -1 : a.stretch.from > b.stretch.from ? 1 : 0);
+    if (saidBy === "owner") picked = await this.once(picked);
     if (jobs && coverage.crowded) notes.push(join([fixed("有 "), count(coverage.crowded), fixed(" 段提到的活太多，每样只记了前 40 个，这里可能漏")], ""));
     const stale: { entry: Entry; stretch: Stretch }[] = [];
     if (has) {
       const holding: Picked[] = [], shut = { gone: 0, changed: 0, closed: 0 };
       for (const item of picked) { const found = await this.withWords(item, stale, has); if (found?.words?.state === "read") holding.push(found); else if (found?.words) shut[found.words.state]++; }
-      picked = holding; notes.push(fixed("按词只比开口那句话（说的和贴的），拿遮过的字比，后面的对话没搜"));
+      picked = holding; notes.push(fixed("按词只比开口那句话（说的、引的、敲的命令和贴的），拿遮过的字比，后面的对话没搜"));
       const why = ([["gone", fixed(" 段的原文件没了")], ["changed", fixed(" 段的原文变过（再找一次就有）")], ["closed", fixed(" 段的原文件打不开")]] as const).filter(([state]) => shut[state]).map(([state, words]) => join([count(shut[state]), words], ""));
       if (why.length) notes.push(join([fixed("另有 "), join(why, "，"), fixed("，没法挑，没列")], ""));
     }
     const perPage = query.all ? Math.max(1, picked.length) : Math.min(Math.max(1, Math.trunc(query.perPage ?? 50)), 500), pages = Math.max(1, Math.ceil(picked.length / perPage)), page = Math.min(Math.max(1, Math.trunc(query.page ?? 1)), pages);
     const hits: Hit[] = [], folders = [...new Set(this.scope.folders.map(folder => folder.path))];
     for (const item of picked.slice((page - 1) * perPage, page * perPage)) {
-      const { entry, stretch, how, copies, words } = query.words && !item.words ? await this.withWords(item, stale) : item;
+      const { entry, stretch, how, copies, words, times } = (query.words || query.answers) && !item.words ? await this.withWords(item, stale) : item;
+      const answer = query.answers && words?.state === "read" ? await this.answerTo(entry, stretch.start) : undefined;
       hits.push({ place: place(entry, stretch), file: fileOf(entry), ...(folders.length > 1 ? { folder: folders.indexOf(entry.folder) + 1 } : {}), session: vouched(entry.session, SESSION), title: mask(titleOf(entry)), from: this.time(stretch.from), to: this.time(stretch.to), speaker: stretch.speaker,
         ...(stretch.by || stretch.byId ? { by: mask(stretch.by || stretch.byId!) } : {}), mayBeFromLink: stretch.link === true, how, bytes: stretch.end - stretch.start, copies, growing: entry.growing === true && stretch === entry.stretches.at(-1),
-        gone: Boolean(entry.gone), subagent: Boolean(entry.agent), ...(words ? { words } : {}) });
+        gone: Boolean(entry.gone), subagent: Boolean(entry.agent), ...(words ? { words } : {}), ...(times ? { times } : {}), ...(answer ? { answer } : {}) });
     }
     for (const { entry, stretch } of stale) await this.lookAgain(entry, stretch.start, stretch.end, stretch.hash); // Not before: the stretches after it are still to be opened, and go by where the one ahead of them stands.
     return { hits, total: picked.length, page, pages, coverage, notes };
@@ -120,21 +128,21 @@ export class Traces {
   // -------------------------------------------------------------- the original
 
   /** One stretch, read and covered, or why not. One file that cannot be read does not take the answer about the others with it. */
-  private async open(entry: Entry, start: number, end: number, hash: string): Promise<Shown | Unopened> {
-    try { const rows = await this.original(entry, start, end, hash); return rows === "changed" ? rows : { rows, ...await this.show(rows, entry, start, end) }; }
+  private async open(entry: Entry, start: number, end: number, hash: string, ahead?: number): Promise<Shown | Unopened> {
+    try { const rows = await this.original(entry, start, end, hash); return rows === "changed" ? rows : { ...rows, ...await this.show(rows.rows, entry, start, end, ahead) }; }
     catch (error) { if (!code(error)) throw error; return isGone(error) ? "gone" : "closed"; }
   }
   /** The catalogue still holds a place that changed, so it is the catalogue that has to look again; otherwise asking anew would give the same place for ever. */
   private async lookAgain(entry: Entry, start: number, end: number, hash: string): Promise<void> { if (entry.stretches.some(item => item.start === start && item.end === end && item.hash.startsWith(hash))) await this.catalog.again(entry); }
 
   /** The lines between two bytes, only when they are still the ones the place was made from. */
-  private async original(entry: Entry, start: number, end: number, hash: string): Promise<(Row | null | undefined)[] | "changed"> {
+  private async original(entry: Entry, start: number, end: number, hash: string): Promise<{ rows: (Row | null | undefined)[]; hash: string } | "changed"> {
     const handle = await openRecord(joinPath(entry.folder, entry.file));
     try {
       if ((await handle.stat()).size < end || end <= start) return "changed";
       const seen = createHash("sha256"), rows: (Row | null | undefined)[] = [];
       const stop = await walkLines(handle, start, end, this.limits, (line, _, tooLong) => { seen.update(line); rows.push(tooLong ? undefined : rowOf(line)); return true; });
-      return stop === end && seen.digest("hex").startsWith(hash) ? rows : "changed";
+      const found = seen.digest("hex"); return stop === end && found.startsWith(hash) ? { rows, hash: found } : "changed";
     } finally { await handle.close(); }
   }
 
@@ -157,14 +165,52 @@ export class Traces {
     const opened = await this.open(entry, stretch.start, stretch.end, stretch.hash.slice(0, 12));
     if (typeof opened === "string") return { state: opened };
     const first = opened.rows[0] ? openingOf(opened.rows[0], Boolean(entry.agent)) : null, { pieces } = partsOf(first?.text ?? ""), added = pieces.reduce((sum, piece) => sum + (piece.kind === "added" ? piece.text.length : 0), 0);
-    const said = opened.items.find(item => item.said)?.text ?? fixed(""), pastes = opened.items.filter(item => item.pasted).map(item => trimmed(item.text)).filter(item => item), heads = [said, ...pastes].map(item => cut(item, WORDS));
-    if (has && ![said, ...pastes].some(item => holds(item, has))) return null;
-    return { state: "read", said: heads[0]!, pastes: heads.slice(1), pasted: pastes.reduce((sum, item) => sum + item.length, 0), added, ...(has && !heads.some(item => holds(item, has)) ? { further: true as const } : {}) };
+    const of = (kind: Item["piece"]): Masked[] => opened.items.filter(item => item.piece === kind).map(item => trimmed(item.text)).filter(item => item), heads = (items: Masked[]): Masked[] => items.map(item => cut(item, WORDS));
+    const { quotes, rest: said } = quotedIn(opened.items.find(item => item.piece === "said")?.text ?? fixed("")), commands = of("command"), pastes = of("pasted"), whole = [said, ...quotes, ...commands, ...pastes];
+    if (has && !whole.some(item => holds(item, has))) return null;
+    return { state: "read", said: cut(said, WORDS), quotes: heads(quotes), commands: heads(commands), pastes: heads(pastes), pasted: pastes.reduce((sum, item) => sum + item.length, 0), added, ...(has && !heads(whole).some(item => holds(item, has)) ? { further: true as const } : {}) };
   }
 
-  /** The messages right before a stretch, back to the last words said, and the first one after it: a question on one side tells what a bare answer on the other is. */
-  private async around(entry: Entry, start: number, end: number): Promise<{ ahead: Item[]; next: Item[] }> {
-    const ahead: Item[] = [], next: Item[] = [], from = entry.stretches.find(item => item.start < start && item.end >= start)?.start ?? start;
+  /** The lines from `start` on, for as long as `each` asks for more. Gives back where it stopped. */
+  private async follow(entry: Entry, start: number, each: (row: Row, at: number) => boolean): Promise<number> {
+    const handle = await openRecord(joinPath(entry.folder, entry.file));
+    // To the end of the file, not of the catalogue, which may not have taken in the rest yet.
+    try { return await walkLines(handle, start, (await handle.stat()).size, this.limits, (line, at, tooLong) => { const row = tooLong ? null : rowOf(line); return !row || each(row, at); }); }
+    finally { await handle.close(); }
+  }
+
+  /** How the owner's words at `start` were answered. Given from the stretch the answer is in, covered as when that one is opened. */
+  private async answerTo(entry: Entry, start: number): Promise<Answer> {
+    const turn = new Turn(start), closed = (): Answer => ({ state: "closed", ...turn.told }); let stop: number;
+    try { stop = await this.follow(entry, start, (row, at) => turn.follow(row, at)); } catch (error) { if (!code(error)) throw error; return closed(); }
+    if (!turn.last) return { state: "none", ...turn.told };
+    const { from, to = stop, ahead } = turn.last, opened = await this.open(entry, from, to, "", ahead), words = typeof opened === "string" ? undefined : opened.items.findLast(item => item.own && item.text.trim())?.text;
+    if (!words) return closed();
+    // As far as was just read: the file may have grown since the catalogue took it in. Not for one that begins after that: the catalogue could not tell what stands ahead of it.
+    const known = entry.stretches.find(item => item.start === from), elsewhere = typeof opened === "string" || !known || (from === start && known.end === to) ? {} : { place: place(entry, { start: from, end: to, hash: opened.hash }) };
+    return { state: "said", text: cut(trimmed(words), WORDS), ...elsewhere, ...turn.told };
+  }
+
+  /** The owner's words sent again right away, to the letter, before anything was said back, count once: the last of them, which the work went on from. `picked` goes by time. */
+  private async once(picked: Picked[]): Promise<Picked[]> {
+    const found = new Map(picked.map(item => [item.stretch, item])), again = new Set<Picked>();
+    for (const item of picked) {
+      const { entry, stretch } = item, ahead = found.get(entry.stretches[entry.stretches.indexOf(stretch) - 1]!);
+      if (ahead && await this.sentAgain(entry, ahead.stretch, stretch)) { item.times = (ahead.times ?? 1) + 1; again.add(ahead); }
+    }
+    return picked.filter(item => !again.has(item));
+  }
+  private async sentAgain(entry: Entry, one: Stretch, next: Stretch): Promise<boolean> {
+    const first = async (start: number): Promise<Row | undefined> => { let found: Row | undefined; await this.follow(entry, start, row => { found = row; return false; }); return found; };
+    try {
+      const [a, b] = [await first(one.start), await first(next.start)]; if (!a || !b || !sameWords(a, b)) return false;
+      let spoke = false; await this.follow(entry, one.start, (row, at) => at < next.start && !(spoke = speaks(row))); return !spoke;
+    } catch (error) { if (!code(error)) throw error; return false; }
+  }
+
+  /** `before`: where the stretch ahead begins, when the catalogue may not hold it yet. The messages right before a stretch, back to the last words said, and the first one after it: a question on one side tells what a bare answer on the other is. */
+  private async around(entry: Entry, start: number, end: number, before?: number): Promise<{ ahead: Item[]; next: Item[] }> {
+    const ahead: Item[] = [], next: Item[] = [], from = before ?? entry.stretches.find(item => item.start < start && item.end >= start)?.start ?? start;
     const seen = (row: Row | null | undefined): Item[] => this.lay([row], Boolean(entry.agent)).items, handle = await openRecord(joinPath(entry.folder, entry.file));
     try {
       // To the end of the file, not of the catalogue: while records are still being taken in, the words after the last stretch are not in it yet. The first ones said end the look.
@@ -180,14 +226,14 @@ export class Traces {
   }
 
   /** The messages of a stretch as they may be seen, and what is not shown. */
-  private async show(rows: (Row | null | undefined)[], entry: Entry, start: number, end: number): Promise<{ items: Item[]; notHere: Masked[] }> {
-    const { items, notHere } = this.lay(rows, Boolean(entry.agent)), { ahead, next } = await this.around(entry, start, end), covered = coverTogether(items, ahead, next);
+  private async show(rows: (Row | null | undefined)[], entry: Entry, start: number, end: number, before?: number): Promise<{ items: Item[]; notHere: Masked[] }> {
+    const { items, notHere } = this.lay(rows, Boolean(entry.agent)), { ahead, next } = await this.around(entry, start, end, before), covered = coverTogether(items, ahead, next);
     // Covered in the order written; listed with what was said first, in one, then what was pasted, then what the host added.
     const listed: Item[] = [], shown = items.map((item, i): Item => ({ ...item, text: covered[i]! }));
     for (let i = 0, end; i < shown.length; i = end) {
       const { of } = shown[i]!; for (end = i + 1; of !== undefined && shown[end]?.of === of;) end++;
-      const pieces = shown.slice(i, end), said = pieces.filter(piece => piece.said);
-      if (said[0]) listed.push({ ...said[0], text: join(said.map(piece => piece.text), "\n\n") }); listed.push(...pieces.filter(piece => !piece.said));
+      const pieces = shown.slice(i, end), said = pieces.filter(piece => piece.piece === "said");
+      if (said[0]) listed.push({ ...said[0], text: join(said.map(piece => piece.text), "\n\n") }); listed.push(...pieces.filter(piece => piece.piece !== "said"));
     }
     return { items: listed, notHere };
   }
@@ -201,23 +247,25 @@ export class Traces {
       if (row === null) { others++; continue; }
       const content = record(row.message)?.content, opening = openingOf(row, subagent);
       if (opening) {
-        const { pieces } = partsOf(opening.text), images = Array<Masked>(blocks(content ?? record(row.attachment)?.prompt).filter(block => block.type === "image").length).fill(IMAGE), last = pieces.findLastIndex(piece => piece.kind === "said");
+        const { pieces } = partsOf(opening.text), images = Array<Masked>(blocks(contentOf(row)).filter(block => block.type === "image").length).fill(IMAGE), last = pieces.findLastIndex(piece => piece.kind === "said");
         const name = opening.by || opening.byId, who = join([SPEAKERS[opening.speaker], ...(name ? [fixed("「"), cut(mask(name, known), 80), fixed("」")] : []), ...(opening.mayBeFromLink ? [fixed("（可能是从链接带进来的）")] : [])], "");
-        strange += blocks(content ?? record(row.attachment)?.prompt).filter(block => !["text", "image", "tool_result"].includes(text(block.type))).length;
+        strange += blocks(contentOf(row)).filter(block => !["text", "image", "tool_result"].includes(text(block.type))).length;
         results(row, content);
-        if (last < 0) put(row, who, join(images, "\n"), { said: true, words: true, of: row });
+        if (last < 0) put(row, who, join(images, "\n"), { piece: "said", words: true, of: row });
         pieces.forEach(({ kind, before, text }, i) => {
-          const shown = maskAfter(before, text, known);
-          if (kind === "said") put(row, who, join([shown, ...(i === last ? images : [])].filter(piece => piece), "\n"), { said: true, words: true, of: row });
-          else put(row, kind === "pasted" ? join([who, fixed("贴进来的")], "") : fixed("系统加进这句话里的"), shown, { of: row, ...(kind === "pasted" ? { pasted: true as const } : {}) });
+          const shown = kind === "command" ? maskPart(text, known, true) : maskAfter(before, text, known), typed = pieces.some(piece => piece.kind === "command");
+          if (kind === "said") put(row, who, join([shown, ...(i === last ? images : [])].filter(piece => piece), "\n"), { piece: kind, words: true, of: row });
+          else if (kind === "command") put(row, join([who, fixed("敲的命令")], ""), shown, { piece: kind, words: true, of: row, call: "typed" });
+          else if (kind === "pasted") put(row, join([who, fixed("贴进来的")], ""), shown, { piece: kind, of: row });
+          else put(row, fixed("系统加进这句话里的"), shown, { of: row, ...(typed ? { answers: "typed" } : {}) });
         });
-      } else if (row.type === "user" && row.isCompactSummary === true) put(row, fixed("压缩上下文写的摘要，不算谁说的"), mask(wordsOf(content), known));
+      } else if (row.type === "user" && row.isCompactSummary === true) put(row, fixed("压缩上下文写的摘要，不算谁说的"), maskPart(wordsOf(content), known));
       else if (row.type === "user") {
-        const words = wordsOf(content); if (words) put(row, fixed("系统"), mask(words, known));
+        const words = wordsOf(content); if (words) put(row, fixed("系统"), maskPart(words, known));
         results(row, content);
         for (const block of blocks(content)) if (block.type === "image") put(row, fixed("系统"), IMAGE); else if (block.type !== "text" && block.type !== "tool_result") strange++;
       } else if (row.type === "assistant") for (const block of typeof content === "string" ? [{ type: "text", text: content }] as Row[] : blocks(content)) {
-        if (block.type === "text") put(row, fixed("智能体"), mask(text(block.text), known), { words: true });
+        if (block.type === "text") put(row, fixed("智能体"), maskPart(text(block.text), known), { words: true, ...(ownWords(row) ? { own: true as const } : {}) });
         else if (block.type === "tool_use") put(row, join([fixed("用工具 "), mask(text(block.name))], ""), maskValue(block.input, known) || fixed("（没有参数）"), { call: text(block.id) });
         else if (block.type === "redacted_thinking" || (block.type === "thinking" && text(block.thinking))) thoughts++;
         else if (block.type !== "thinking") strange++;
@@ -273,8 +321,8 @@ export class Traces {
 export const SPEAKERS: Readonly<Record<Speaker, Masked>> = { owner: fixed("使用者"), session: fixed("别的会话"), system: fixed("系统"), unclear: fixed("分不清是谁") };
 
 function resultOf(content: unknown, known: ReturnType<typeof knownIn>): Masked {
-  if (typeof content === "string") return mask(content, known);
-  return join(blocks(content).map(block => block.type === "text" ? mask(text(block.text), known) : block.type === "image" ? IMAGE : maskValue(block, known)), "\n");
+  if (typeof content === "string") return maskPart(content, known);
+  return join(blocks(content).map(block => block.type === "text" ? maskPart(text(block.text), known) : block.type === "image" ? IMAGE : maskValue(block, known)), "\n");
 }
 
 function matchesWho(entry: Entry, stretch: Stretch, title: string, who: string): boolean {
@@ -282,9 +330,9 @@ function matchesWho(entry: Entry, stretch: Stretch, title: string, who: string):
 }
 
 /** Whether the words may be seen to hold `has`, in small letters. Our own marks are no one's words, and what stands on either side of one does not stand together. */
-const holds = (words: Masked, has: string): boolean => words.replaceAll(COVER, "\n").replaceAll(IMAGE, "\n").toLowerCase().includes(has);
+const holds = (words: Masked, has: string): boolean => words.replaceAll(COVER, "\n").replaceAll(IMAGE, "\n").replaceAll(UNSHOWN, "\n").toLowerCase().includes(has);
 
-type Picked = { entry: Entry; stretch: Stretch; how: Hit["how"]; copies: number; others: Picked[]; words?: Words };
+type Picked = { entry: Entry; stretch: Stretch; how: Hit["how"]; copies: number; others: Picked[]; words?: Words; times?: number };
 /** A forked session starts with a copy of the old lines. The same words count once; a copy the session then went on from is still its own stretch of work. */
 function withoutCopies(picked: Picked[], wordsOnly: boolean): Picked[] {
   const kept = new Map<string, Picked>(), out: Picked[] = [];

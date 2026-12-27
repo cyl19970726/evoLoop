@@ -5,7 +5,7 @@
 // When in doubt it covers: a covered commit hash costs a second look, a printed key costs the key.
 
 import { farthest, nearSpans, reachBack, reachOn, reachOver, tellingLines, type Reach } from "./nearby.js";
-import { Known, passwordSpans, unescaped, type Span } from "./passwords.js";
+import { Known, ORDINARY, lateSpans, passwordSpans, unescaped, type Span } from "./passwords.js";
 
 declare const masked: unique symbol;
 export type Masked = string & { readonly [masked]: true };
@@ -244,6 +244,33 @@ function randomSpans(text: string): Span[] {
   return spans;
 }
 
+// ---------------------------------------------------------------- handed over in words
+
+/** 把 token 换成 X, token 用：X, change the token to X: only such words between a name and its value, at most a colon and a line end besides. 用量 and 使用 speak of how much, not of what. */
+const HANDED = /[ \t]*(?:[:：][ \t]*)?(?:[^\x00-\x7f，。；：、\n]{0,4}(?:[填写换改设给贴从]|更新|(?<![使应调引利费作])用(?![量户途法]))[^\x00-\x7f，。；：、“「\n]{0,4}|(?:to|with|as|from)(?![A-Za-z]))[ \t]*(?:[:：][ \t]*)?(?:\r?\n[ \t]*)?(["'`“「]?)/iy;
+/** Up to a comma or a bracket; between quotes, up to the quote. Not without end: every name in a long run would read all of it. */
+const BARE_KEY = /(?:[!#-&*+\--:<-[\]-_a-~]|⟦遮住了⟧){1,600}/y, QUOTED_KEY = /(?:[!#-&(-[\]-_a-~]|⟦遮住了⟧)+/y;
+const AMOUNT = /^[~<>]?\$?\d[\d.]*(?:[kmbgtw]?(?:tok(?:en)?s?)?|[kmgt]i?b|ms|s|min|h|d|days?|%)$/i;
+/** `200k/1.2M`, `$15/1M`, `200k(16%)`, `40k/task`: how much, and no key. */
+const isAmount = (word: string): boolean => /^[~<>]?\$?\d/.test(word) && [...word.matchAll(/([-~+,|()=*@/]|^)([^-~+,|()=*@/]+)/g)].every(([, sign, part]) => AMOUNT.test(part!) || (sign === "/" && /^[a-z]{1,12}$/i.test(part!)));
+
+/** The keys handed over in words: what has both letters and digits. Of one changed from this to that, both. */
+function handedSpans(text: string): Span[] {
+  const spans: Span[] = [];
+  for (const name of text.matchAll(NAME)) {
+    let index = name.index + name[0].length; index += at(NAME_REST, text, index)?.[0].length ?? 0;
+    for (let from = true, step = 0; from && step < 2; step++) {
+      const how = at(HANDED, text, index); if (!how) break;
+      const start = index + how[0].length; let end = start + (at(how[1] ? QUOTED_KEY : BARE_KEY, text, start)?.[0].length ?? 0);
+      while (!how[1] && end > start && ".:!?)]}>".includes(text[end - 1]!)) end--;
+      const word = text.slice(start, end), seen = word.replaceAll(COVER, "");
+      if (seen && (seen !== word || (word.length >= 6 && /[A-Za-z]/.test(word) && /\d/.test(word) && !isAmount(word.replace(/^[*_]+|[*_]+$/g, "")) && !ORDINARY.test(word)))) spans.push([start, end]);
+      from = end > start && /从|from/i.test(how[0]); index = end + (from ? /^["'`”」]?(?:[ \t]*[，,])?/.exec(text.slice(end, end + 8))![0].length : 0);
+    }
+  }
+  return spans;
+}
+
 // ---------------------------------------------------------------- put together
 
 /** The spans in order, those that touch as one. */
@@ -278,10 +305,14 @@ const COLOUR = /\u001b\[[0-9;?]*[A-Za-z]/g;
 /** Stands for a line of a command that speaks of a password. What a command looks for or passes on can be the password, or half of it, with nothing that tells it from any other word. */
 export const UNSHOWN = "这条命令提到了密码，没给看";
 
-export function mask(text: string, known?: Known, command = false): Masked {
+export function mask(text: string, known?: Known, command = false): Masked { return atLast(maskPart(text, known, command)); }
+/** As `mask`, for what goes on to `coverTogether`, which looks at what stands around it before the last is added. */
+export function maskPart(text: string, known?: Known, command = false): Masked {
   const covered = byThemselves(text, known, command);
   return replaced(covered, nearSpans(covered), () => COVER) as Masked;
 }
+/** What is added when all else is covered. The other rules tell what a value is by the words beside it, and these cover some of those words: any earlier, and less would be covered in the end. */
+function atLast(text: Masked): Masked { return replaced(text, [...handedSpans(text), ...lateSpans(text)], () => COVER) as Masked; }
 /** Everything but what is covered for being near. */
 function byThemselves(text: string, known?: Known, command = false): string {
   const plain = text.replace(COLOUR, "").replaceAll("\u001b", "␛"), bordered = coverBordered(plain);
@@ -305,17 +336,17 @@ export function coverTogether(parts: readonly Part[], ahead: readonly Part[] = [
   const near = all.map((part, i) => {
     const whole = wholes[i]!, before = farthest(wholes[i - 1] === whole ? reach[i - 1] : wholes[i - 1]?.on, part.words ? said : part.of === undefined ? undefined : whole.saidOn, asked.get(part.answers ?? ""));
     const after = Math.max(wholes[i + 1] === whole ? back[i + 1]! : wholes[i + 1]?.back ?? 0, part.words || part.of === undefined ? later[i]! : whole.saidBack);
-    if (part.words) { said = led = spoke === whole ? farthest(said, reach[i]) : reach[i]; spoke = whole; } else if (part.answers) led = undefined;
+    if (part.words) { said = led = spoke === whole ? farthest(said, reach[i]) : reach[i]; spoke = whole; } else if (part.answers && part.of === undefined) led = undefined;
     if (part.call) asked.set(part.call, farthest(reach[i], reachOver(part.text), led));
     return i < ahead.length || i >= ahead.length + parts.length ? [] : nearSpans(part.text, before, after);
   }).slice(ahead.length, ahead.length + parts.length);
   parts.forEach((part, i) => { for (const [from, to] of near[i]!) told.add(part.text.slice(from, to)); });
-  return parts.map((part, i) => replaced(part.text, [...near[i]!, ...told.spans(part.text)], () => COVER) as Masked);
+  return parts.map((part, i) => atLast(replaced(part.text, [...near[i]!, ...told.spans(part.text)], () => COVER) as Masked));
 }
 
 /** What was pasted after a line ending in `before`, covered as if it stood on the next line. */
 export function maskAfter(before: string, text: string, known?: Known): Masked {
-  if (!before) return mask(text, known);
+  if (!before) return maskPart(text, known);
   // When the two together are not the line and then the text, where the text begins is not known: the line must not come out with it, nor half of what was broken over both.
   const head = `${byThemselves(before, known)}\n`, both = byThemselves(`${before}\n${text}`, known), rest = both.startsWith(head) ? both.slice(head.length) : `${COVER}\n${both.slice(both.indexOf("\n") + 1 || both.length)}`;
   return replaced(rest, nearSpans(rest), () => COVER) as Masked;
@@ -337,19 +368,19 @@ const LABELS = ["name", "key", "label", "id", "field", "header"], VALUES = new S
 
 /** A parsed value as readable text, each string covered before it is put next to the others. */
 export function maskValue(value: unknown, known?: Known, name = "", depth = 0): Masked {
-  if (typeof value === "string") return (tellingName(name) && value ? COVER : mask(value, known, /^(?:command|cmd)$/i.test(name)));
+  if (typeof value === "string") return (tellingName(name) && value ? COVER : maskPart(value, known, /^(?:command|cmd)$/i.test(name)));
   if (value === null || typeof value !== "object") return (tellingName(name) && typeof value === "number" && !(COUNTED.test(name) && Math.abs(value) < 1e9) ? COVER : String(value)) as Masked;
   if (depth > 12) return "（套得太深，没往下给）" as Masked;
   const pad = "  ".repeat(depth);
   if (Array.isArray(value)) {
     const [first, second] = value as unknown[];
-    if (value.length === 2 && typeof first === "string" && typeof second === "string" && /^[\w-]{1,60}$/.test(first) && tellingName(first)) return `${pad}- ${mask(first, known)}\n${pad}- ${COVER}` as Masked; // ["authorization", "X"]
+    if (value.length === 2 && typeof first === "string" && typeof second === "string" && /^[\w-]{1,60}$/.test(first) && tellingName(first)) return `${pad}- ${maskPart(first, known)}\n${pad}- ${COVER}` as Masked; // ["authorization", "X"]
     return value.map(item => `${pad}- ${item !== null && typeof item === "object" ? maskValue(item, known, name, depth + 1).trimStart() : maskValue(item, known, name, depth + 1)}`).join("\n") as Masked;
   }
   const entries = Object.entries(value), told = entries.some(([key, item]) => LABELS.includes(key.toLowerCase()) && typeof item === "string" && tellingName(item));
   return entries.map(([key, item]) => {
     const shown = told && VALUES.has(key.toLowerCase()) && item !== null && typeof item !== "object" ? COVER : maskValue(item, known, tellingName(name) ? name : key, depth + 1);
-    return `${pad}${mask(key, known)}：${item !== null && typeof item === "object" ? "\n" : ""}${shown}`;
+    return `${pad}${maskPart(key, known)}：${item !== null && typeof item === "object" ? "\n" : ""}${shown}`;
   }).join("\n") as Masked;
 }
 
@@ -376,6 +407,13 @@ export function pagesOf(body: Masked, bytes: number): Masked[] {
   }
   if (page || !pages.length) pages.push(page);
   return pages as Masked[];
+}
+
+/** What the host marks as quoted from an earlier message, taken out of what was said with it: `<!-- reply 3 -->` and the `>` lines below. Done on covered text, so that taking it apart changes nothing about what is covered. */
+export function quotedIn(said: Masked): { quotes: Masked[]; rest: Masked } {
+  const quotes: string[] = [];
+  const rest = said.replace(/(?<![^\n])<!-- reply \d{1,9} -->\r?\n((?:>[^\n]*(?:\n|$))+)/g, (_, lines: string) => { quotes.push(lines.replace(/^> ?/gm, "").trim()); return ""; });
+  return { quotes: quotes.filter(quote => quote) as Masked[], rest: (quotes.length ? rest.trim() : said) as Masked };
 }
 
 export function trimmed(text: Masked): Masked { return text.trim() as Masked; }
