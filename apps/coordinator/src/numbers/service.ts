@@ -138,11 +138,12 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
     const talk = await reads.groupTalk({ from: new Date(Date.parse(windows.before.from) - DAY).toISOString(), to: now }), all = await stretchesOf(talk, ours ?? new Map());
     const part = ({ of, hit }: Waits) => of ? `${of} 段慢了 ${hit} 段` : "没有";
     return { since: await reads.talkSince(), ...await both(async window => {
-      const { of, unanswered, unsure, half, busy, idle, ours: own, slow, quiet, early, undated, earlier, silent } = firstReplies(talk, all, window, now), { unreadable, unseen } = await reads.groupTurnsMissed(window);
+      const { of, unanswered, unsure, half, busy, idle, ours: own, slow, quiet, early, undated, earlier, silent, wordless } = firstReplies(talk, all, window, now), { unreadable, unseen } = await reads.groupTurnsMissed(window);
+      const unheard = wordless.size ? (await reads.groupsLookedAt(window)).filter(id => wordless.has(id)).length : 0;
       return { of, replies: { unanswered, unsure, half: tenth(half), busy: { ...busy, half: tenth(busy.half) }, idle: { ...idle, half: tenth(idle.half) }, ours: { ...own, half: tenth(own.half) } }, ...(!of && unreadable + unseen ? { state: "unread" as const } : {}),
         hits: slow.map(({ at, sessionId, turnId, waited, busy, ours }) => ({ at, sessionId, ...(turnId ? { turnId } : {}), waited: tenth(waited && waited[0]), ...(waited && waited[0] < waited[1] ? { atLeast: true as const } : {}), busy, ...(ours ? { ours } : {}) })),
         said: `该回 ${of} 段，慢了 ${slow.length} 段，其中 ${unanswered} 段没回；${half === null ? "回了的不到一半" : `一半在 ${tenth(half)} 分钟以内`}；来话时正忙的，${part(busy)}，闲着的，${part(idle)}` + (own.of ? `；其中 ${own.of} 段是我方的人起的，慢了 ${own.hit} 段` : "") + (unsure ? `；${unsure} 段说不准慢没慢，没存下准的发出时间，没算进慢的` : ""),
-        beside: [[early, "段刚问，还不到 10 分钟"], [quiet, "段没回，也不像在问，没算"], [undated, "句来话没带时间，没算"], [earlier, "句来话是群助手接手以前说的，没算"], [silent, "个群这段里没存下来话"], [unreadable, "轮读不出来"], [unseen, "轮没看过"]] };
+        beside: [[early, "段刚问，还不到 10 分钟"], [quiet, "段没回，也不像在问，没算"], [undated, "句来话没带时间，没算"], [earlier, "句来话是群助手接手以前说的，没算"], [silent, "个群这段里没存下来话"], [unheard, "个群这段里一句发话都没记到，先核发送命令认不认得"], [unreadable, "轮读不出来"], [unseen, "轮没看过"]] };
     }) };
   }
   return { since: await reads.usesSince(), ...await both(async window => {

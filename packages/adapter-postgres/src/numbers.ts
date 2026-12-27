@@ -132,6 +132,11 @@ export class NumbersReads {
     return { unreadable: blind.n, unseen: missed.n };
   }
 
+  /** The groups of whose assistant a Turn of the window was looked at and could be read. */
+  async groupsLookedAt({ from, to }: NumbersWindow): Promise<string[]> {
+    return (await this.rows("SELECT DISTINCT group_id FROM group_turn_observation WHERE project_id=$1 AND turn_settled_at>=$2 AND turn_started_at<$3 AND read_state='read'", from, to)).map(x => x.group_id);
+  }
+
   async platformTurns(window: NumbersWindow, code: string): Promise<PlatformTurns> {
     const { from, to } = window;
     const [seen] = await this.rows("SELECT count(*)::int AS asked FROM group_turn_observation WHERE project_id=$1 AND turn_started_at>=$2 AND turn_started_at<$3 AND read_state='read' AND platform_results>0", from, to);

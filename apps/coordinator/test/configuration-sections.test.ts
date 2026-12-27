@@ -302,4 +302,14 @@ test("somebody named for 按词找 who may speak for several groups is said by /
   assert.deepEqual(await said([null, "assistant"]), [["groupHarness", "partly", out(1, 1, 1)]]);
   assert.deepEqual(await said(["assistant", "assistant"]), [["groupHarness", "partly", out(1, 2, 0)]]);
   assert.deepEqual([await said([null, null], false), await said(new Error("the database is away"))], [[], []], "turned off, nobody is let in anyway; what cannot be asked is not guessed");
+  // Asked again each time, and the log has each reason once: first the name, then the groups, then fewer of them, and nothing once it is known who signs.
+  const lines: string[] = [], loaded = await load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds: ["reviewer"] }] });
+  let known: Principal[] = [], signers: Array<string | null> = [null, null, null];
+  const report = configurationReport([], async () => ({ problems: await findReaderProblems(loaded, known, async () => signers) }), line => lines.push(line));
+  const told = async () => { const { state, sections } = await report(); assert.deepEqual(await report(), { state, sections }); return [state, sections.map(one => `${one.section} ${one.state}`), lines.splice(0)]; };
+  const partly = (detail: string) => ["partly", ["groupHarness partly"], [`Private configuration partly: groupHarness partly. groupHarness: ${detail}`]];
+  assert.deepEqual(await told(), partly("0.findReaderActorIds.0: not in the identity file for this project with session"));
+  known = people; assert.deepEqual(await told(), partly(out(0, 0, 3)));
+  signers = [null, null, "assistant"]; assert.deepEqual(await told(), partly(out(0, 0, 2)));
+  signers = [null, "other", "assistant"]; assert.deepEqual(await told(), ["ok", [], ["Private configuration: every section is right again."]]);
 });

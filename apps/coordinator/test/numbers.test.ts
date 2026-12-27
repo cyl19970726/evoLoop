@@ -472,10 +472,29 @@ test("the first word: what was said before the assistant was there is not for it
   assert.deepEqual([firstReplies(talk, await stretchesOf(talk, ours), after, now)].map(found => [found.of, found.earlier, found.silent]), [[1, 2, 1]], "a group of which only that is kept has nothing kept");
 });
 
+test("the first word: a group that had to answer and of which nothing sent was written down is said, as the send command may be the one nobody knows", async () => {
+  const windows: NumbersWindow[] = [];
+  const said = async (talk: GroupTalk, looked: string[] = [group, "group-b"]) => {
+    const found = await answer({ measure: "group-first-reply" }, { talkSince: async () => day(1), groupTurnsMissed: async () => ({ unreadable: 0, unseen: 0 }), groupTalk: async () => talk, groupsLookedAt: async window => { windows.push(window); return looked; } });
+    assert.doesNotMatch(JSON.stringify(found), /group-[ab]/);
+    return [found.before!, found.after!].map(({ words }) => Number(/另有 (\d+) 个群这段里一句发话都没记到，先核发送命令认不认得/.exec(words)?.[1] ?? 0));
+  };
+  const asks: Parameters<typeof talkOf>[0] = [[day(2)], [day(13)]], far = 24 * 60;
+  assert.deepEqual(await said(talkOf(asks)), [1, 1]); assert.deepEqual(windows.map(({ from }) => from), [day(1), day(12)]);
+  assert.deepEqual(await said(talkOf(asks, [[day(13, 1)]])), [1, 0], "of that part of the time");
+  assert.deepEqual(await said(talkOf(asks, [[day(3)], [day(15)]])), [0, 0], "of its own accord a day later: that is no reply, and it was noted");
+  assert.deepEqual(await said(talkOf(asks, [[day(10)], [day(21)]])), [1, 1], "in neither part");
+  assert.deepEqual(await said(talkOf([[new Date(Date.parse(day(9)) - 60_000).toISOString()]], [[day(9, 0)]])), [0, 0], "the reply came when that part was over");
+  assert.deepEqual(await said(talkOf(asks), []), [0, 0], "no Turn was looked at: that is another matter");
+  assert.deepEqual(await said(talkOf([[day(2), "收到"], [day(13), "收到"]])), [0, 0], "there was nothing to answer");
+  const both = talkOf(asks, [[day(13, 1)]]), other = (at: string) => ({ groupId: "group-b", at, sender: "other", text: "单子好了吗" });
+  assert.deepEqual(await said({ ...both, heard: [...both.heard, other(day(13))], groups: [...both.groups, { ...both.groups[0]!, groupId: "group-b" }] }), [1, 1], "each group for itself");
+});
+
 test("the first word: what is said of it, by when the first thing was said", async () => {
   const moment = (seconds: number) => new Date(Date.parse(day(13)) + seconds * 1000).toISOString(), windows: NumbersWindow[] = [];
   const talk = talkOf([[day(2)], [day(9)], [day(13), "看一下", "boss"], [day(14), "收到"], [day(15)], [day(16)]], [[moment(754)], [day(15, 1), { from: day(15), turnId: null }], [day(16, 1), { from: new Date(Date.parse(day(16)) + 11 * 60_000).toISOString() }]]);
-  const reads = (since: string | null, said = talk): Fake => ({ talkSince: async () => since, groupTurnsMissed: async window => inAfter(window) ? { unreadable: 1, unseen: 2 } : { unreadable: 0, unseen: 0 }, groupTalk: async window => { windows.push(window); return said; } });
+  const reads = (since: string | null, said = talk): Fake => ({ talkSince: async () => since, groupTurnsMissed: async window => inAfter(window) ? { unreadable: 1, unseen: 2 } : { unreadable: 0, unseen: 0 }, groupsLookedAt: async window => inAfter(window) ? [group] : [], groupTalk: async window => { windows.push(window); return said; } });
   const found = await answer({ measure: "group-first-reply" }, reads(day(1)), { ownPeople: async () => ours });
   assert.deepEqual(windows, [{ from: "2026-11-30T00:00:00.000Z", to: now }], "from a day before");
   assert.deepEqual([found.before!.of, found.before!.hit, found.before!.items], [1, 1, [{ at: day(2), sessionId: session, waited: null, busy: false }]]);
