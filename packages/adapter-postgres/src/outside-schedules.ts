@@ -63,8 +63,8 @@ export async function openOutsideAlert(db: Queryable, value: { projectId: string
   await db.query("INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,details) VALUES($1,$2,$3,$4,'open',$5,$6::jsonb) ON CONFLICT DO NOTHING",
     [value.projectId, value.alertKey, value.kind, value.subject, value.openedAt, JSON.stringify(value.details)]);
 }
-/** Resolves one; `ended` says how. */
-export async function endOutsideAlert(db: Queryable, value: { projectId: string; alertKey: string; at: string; ended: string }): Promise<void> {
-  await db.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=details||jsonb_build_object('ended',$4::text),updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'",
-    [value.projectId, value.alertKey, value.at, value.ended]);
+/** Resolves one; `ended` says how, `details` what is to be said differently now. */
+export async function endOutsideAlert(db: Queryable, value: { projectId: string; alertKey: string; at: string; ended: string; details?: Record<string, unknown> }): Promise<void> {
+  await db.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=details||$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'",
+    [value.projectId, value.alertKey, value.at, JSON.stringify({ ...value.details, ended: value.ended })]);
 }

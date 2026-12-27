@@ -128,6 +128,14 @@ test("a doorbell: gone for five minutes, back again; not to be seen at all is to
   assert.doesNotMatch(await all(p.pool), new RegExp(secret));
 });
 
+test("looked at every five minutes only, as the alerts may be told to: that is all the time, too", async t => {
+  const p = await place(t), service = p.start(), told = async (when: string) => (await service.look(when)).map(({ kind, event, facts }) => [kind, event, facts.run ?? facts.unreadable]);
+  await p.list([p.door]); for (const when of ["20T10:00:00", "20T10:05:00"]) assert.deepEqual(await told(when), []);
+  p.state.door = null; assert.deepEqual(await told("20T10:10:00"), []); assert.deepEqual(await told("20T10:15:01"), [["outside_schedule", "opened", "unseen"]]);
+  p.state.door = "running"; assert.equal((await told("20T10:20:00")).length, 1);
+  await p.put("outside-schedules.json", "{ half", at("20T10:21:00")); assert.deepEqual(await told("20T10:25:00"), []); assert.deepEqual(await told("20T10:30:01"), [["outside_list", "opened", true]]);
+});
+
 test("out of sight: one alert for what is read from one place, whatever number of entries that is; it ends when each of them was seen again", async t => {
   const p = await place(t); let service = p.start(); const doors: Record<string, string | null> = { a: "running", b: "running", c: "running" };
   p.state.launchctl = async label => { const state = doors[label.at(-1)!]; if (!state) throw new Error(secret); return `x = {\n\tstate = ${state}\n}`; };
@@ -145,9 +153,71 @@ test("out of sight: one alert for what is read from one place, whatever number o
   // The file of two of them: at the first one's time, and both are named.
   p.state.touching = false; await rm(file); assert.deepEqual(await minutes(30, 40), [[35, "opened", ["quick", "slow"], undefined]]);
   p.state.touching = true; assert.deepEqual(await minutes(41, 41), [[41, "resolved", ["quick", "slow"], "visible"]]);
-  // Off the list.
-  await p.list([door("b"), door("c"), two("quick", 1)]); assert.deepEqual(await minutes(42, 43), [[42, "resolved", ["a"], "unlisted"]]);
+  // Off the list: not while nobody can read what is on it.
+  await p.put("outside-schedules.json", "{ half", at("20T10:41:30")); assert.deepEqual(await minutes(42, 43), []);
+  await p.list([door("b"), door("c"), two("quick", 1)]); assert.deepEqual(await minutes(44, 45), [[44, "resolved", ["a"], "unlisted"]]);
+  // One of the two is written wrong and the other is there again: whether both are is not known. Then the wrong one goes, and only the other is named.
+  p.state.touching = false; await rm(file); await p.list([two("quick", 1), two("slow", 1)]); assert.deepEqual((await minutes(46, 56)).filter(([, event]) => event === "opened"), [[51, "opened", ["quick", "slow"], undefined]]);
+  p.state.touching = true; await p.list([two("quick", 1), { ...two("slow", 1), lateMinutes: "four" }]); assert.deepEqual(await minutes(57, 58), []);
+  await p.list([two("quick", 1)]); assert.deepEqual(await minutes(59, 59), [[59, "resolved", ["quick", "slow"], "visible"]]); assert.deepEqual(p.state.sent[0]!.facts.titles, ["quick"]);
   assert.doesNotMatch(await all(p.pool), new RegExp(`${secret}|two\\.log|com\\.example`), "neither what launchctl said, nor a file, nor a label");
+});
+
+test("never seen, or not since the service started: it is told where a miss would have been, and not in the round in which it was put on the list", async t => {
+  const p = await place(t); let service = p.start(); const told = async (when: string) => (await service.look(when)).map(({ event, facts }) => [event, facts.run, facts.ids]);
+  p.state.door = null; await p.list([p.backup, p.door]);
+  // The backup's file was never there. Today's time was over when it was put on the list; the doorbell has no round to wait for.
+  for (const when of ["20T07:00:00", "20T07:02:00", "20T07:04:00"]) assert.deepEqual(await told(when), []);
+  assert.deepEqual(await told("20T07:06:00"), [["opened", "unseen", ["door"]]]); assert.deepEqual(await told("20T07:08:00"), []);
+  // The service starts anew shortly before the time counts as missed: only the clock decides, and five minutes in which nobody could read it.
+  service = p.start(); for (const when of ["21T06:28:00", "21T06:30:00", "21T06:32:00"]) assert.deepEqual(await told(when), []);
+  assert.deepEqual(await told("21T06:33:00"), [["opened", "unseen", ["backup"]]]);
+  await p.result("21T06:34:00"); assert.deepEqual(await told("21T06:35:00"), [["resolved", "unseen", ["backup"]]]);
+  assert.equal((await p.rows()).filter(row => row[2] === "missed").length, 0, "never as a miss");
+});
+
+test("over only when it is: neither a wider lateness, nor timers that once say nothing, nor a list that is gone for a moment settles anything", async t => {
+  const p = await place(t), service = p.start(), told = async (when: string) => (await service.look(when)).map(({ event, facts }) => [event, facts.title, facts.run, facts.ended]);
+  await p.list([p.backup]); await p.result("20T05:31:00"); assert.deepEqual(await told("20T06:00:00"), []); assert.deepEqual(await told("21T06:29:00"), []);
+  assert.deepEqual(await told("21T06:31:00"), [["opened", "每天备份", "missed", undefined]]);
+  // Whoever has enough of it makes the lateness longer. It did not run for that.
+  await p.list([{ ...p.backup, lateMinutes: 180 }], undefined, at("21T07:00:00"));
+  for (const when of ["21T07:01:00", "21T07:02:00", "21T09:00:00"]) assert.deepEqual(await told(when), [], when);
+  const text = JSON.stringify({ schedules: [p.backup] }); await rm(p.file);
+  for (const when of ["21T09:01:00", "21T09:03:00"]) assert.deepEqual(await told(when), [], "somebody is putting it there");
+  await p.put("outside-schedules.json", text, at("21T09:04:00")); assert.deepEqual(await told("21T09:05:00"), []);
+  assert.deepEqual((await p.alerts()).map(alert => alert[2]), ["open"]);
+  await p.result("21T10:00:00"); assert.deepEqual(await told("21T10:01:00"), [["resolved", "每天备份", "missed", "ran"]]);
+
+  let exit: number | null = 1; const disk = { ...p.ring, id: "disk", title: "清磁盘", when: { everyMinutes: 180 }, lateMinutes: 30, read: { touched: join(p.dir, "disk.log"), launchd: "com.example.disk" } };
+  p.state.launchctl = async () => { if (exit === null) throw new Error(secret); return `x = {\n\tstate = not running\n\tlast exit code = ${exit}\n}`; };
+  await p.put("disk.log", "", at("21T10:30:00")); await p.list([p.backup, disk], undefined, at("21T10:31:00")); assert.deepEqual(await told("21T10:32:00"), []);
+  await p.put("disk.log", "", at("21T13:30:00")); assert.deepEqual(await told("21T13:31:00"), [["opened", "清磁盘", "failed", undefined]]);
+  exit = null; assert.deepEqual(await told("21T13:32:00"), []); assert.deepEqual((await p.rows("disk")).at(-1), ["21T13:30:00", "failed"]);
+  exit = 1; assert.deepEqual(await told("21T13:33:00"), []); assert.deepEqual((await p.rows("disk")).at(-1), ["21T13:30:00", "failed"]);
+  exit = 0; await p.put("disk.log", "", at("21T16:30:00")); assert.deepEqual(await told("21T16:31:00"), [["resolved", "清磁盘", "failed", "seen"]]);
+  assert.deepEqual((await p.rows("disk")).slice(1), [["21T13:30:00", "failed"], ["21T16:30:00", "seen"]]);
+
+  // Gone for good: then it is off the list, and that is not that it went well.
+  await p.result("22T05:31:00", false); assert.deepEqual((await told("22T05:32:00")).filter(([, title]) => title === "每天备份"), [["opened", "每天备份", "failed", undefined]]);
+  await rm(p.file); for (const minute of [33, 35, 37]) assert.deepEqual(await told(`22T05:${minute}:00`), []);
+  assert.ok((await told("22T05:38:00")).some(([event, title, , ended]) => event === "resolved" && title === "每天备份" && ended === "unlisted"));
+});
+
+test("a time that a bell called and the list does not have is settled when it is on the list, or was not called for a day; not when another entry is written, or nobody can read the bell", async t => {
+  const p = await place(t), service = p.start(), wake = (day: number, key: string, time: string) => JSON.stringify({ at: iso(`${day}T${time}`), event: "sent", key: `wake:2026-12-${day}:${key}` });
+  const state = JSON.stringify({ digests: {} }), log = join(p.dir, "bell.log"), bells = { notice: { timeZone: "UTC", state: await p.put("state.json", state, at("20T00:00:00")), log } };
+  const todo = { ...p.backup, id: "todo", title: "十点待办", when: { daily: "10:00", timeZone: "UTC" }, read: { bell: "notice", key: "todo:1000" } };
+  const told = async (when: string) => (await service.look(when)).filter(({ kind }) => kind === "outside_list").map(({ event, facts }) => [event, facts.notListed, facts.ended]);
+  const lines = [wake(20, "todo:1000", "10:00:20"), wake(21, "todo:1000", "10:00:20"), wake(21, "todo:1030", "10:30:20")], write = (when: string) => p.put("bell.log", `${lines.join("\n")}\n`, at(when));
+  await write("21T10:30:20"); await p.list([todo, p.backup], bells);
+  assert.deepEqual(await told("21T10:31:00"), [["opened", ["todo:1030"], undefined]]);
+  await rm(log); assert.deepEqual(await told("21T10:32:00"), [], "nobody can read what it called"); await write("21T10:30:20"); assert.deepEqual(await told("21T10:33:00"), []);
+  await p.list([todo, { ...p.backup, lateMinutes: 90 }], bells, at("21T12:00:00"));
+  for (const when of ["21T12:01:00", "21T12:02:00", "22T09:00:00"]) assert.deepEqual(await told(when), [], when);
+  // It was called once only, and that is more than a day ago.
+  lines.push(wake(22, "todo:1000", "10:00:20")); await write("22T10:00:20"); assert.deepEqual(await told("22T11:00:00"), []); assert.deepEqual(await told("22T11:31:00"), [["resolved", ["todo:1030"], "fits"]]);
+  assert.equal((await p.alerts()).filter(([kind]) => kind === "outside_list").length, 1);
 });
 
 test("the list itself: behind, unreadable, with a mistake, without the entry, gone", async t => {

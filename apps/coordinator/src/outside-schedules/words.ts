@@ -8,6 +8,8 @@ export interface OutsideAlertDetails {
   ids?: string[]; titles?: string[]; keepers?: string[];
   /** The time it was due, of one that is always there: since when it is gone. When the service saw it. */
   dueAt?: string | null; foundAt?: string;
+  /** When it last ran, as far as was known when this was opened. */
+  lastRunAt?: string | null;
   /** It was worked out much later than it could have been seen: the service was away, or the computer slept. */
   afterwards?: true;
   /** Its program runs, and has for more than a round. */

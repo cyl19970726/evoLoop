@@ -158,6 +158,7 @@ test("one that is always there: running is all that can be said, and it is misse
   // Gone again, and nobody looked for two hours: it is not said to have been gone all that time.
   at.tell(async () => printed("not running")); assert.equal((await at.one()).state, "unknown");
   at.clock("2026-12-27T15:05:00"); assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "gone"]);
+  at.clock("2026-12-27T15:10:30"); assert.deepEqual([(await at.one()).state, (await at.one()).missedSinceUtc], ["missed", utc("2026-12-27T15:05:00")], "looked at every five minutes or so is all the time");
   at.tell(async () => "something Apple has written another way"); assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "unreadable"]);
 });
 

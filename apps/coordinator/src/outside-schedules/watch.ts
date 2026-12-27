@@ -2,21 +2,23 @@
 // Before this somebody had to open the page. It is called by the pump of the alerts, which also sends them.
 import { createHash } from "node:crypto";
 import { endOutsideAlert, openOutsideAlert, openOutsideAlerts, outsideIsWatched, outsideRuns, recordOutsideRuns, unwatchOutside, watchOutside } from "@evoloop/adapter-postgres/outside-schedules";
-import type { OutsideRoutine, OutsideRoutines } from "@evoloop/contracts/routine-health";
+import type { OutsideRoutine } from "@evoloop/contracts/routine-health";
 import type { Pool } from "pg";
-import { BLIND_MS, toWrite, unseen, verdict, type Blind, type OutsideVerdict } from "./remember.js";
-import { NO_GAP_MS, type OutsideSchedules } from "./service.js";
+import { BLIND_MS, ranSince, toWrite, unseen, verdict, type Blind, type OutsideVerdict } from "./remember.js";
+import { NO_GAP_MS, type OutsideSchedules, type OwnRoutines } from "./service.js";
 import type { OutsideAlertDetails } from "./words.js";
 
 const MINUTE = 60_000;
 /** `source`: what it is read from and cannot be; null when it can. `unseen`: for so long that it is to be told. */
 interface FoundItem { item: OutsideRoutine; said: OutsideVerdict | null; source: string | null; unseen: boolean }
-interface Found extends Pick<OutsideRoutines, "list" | "wrong" | "notListed"> { items: FoundItem[]; /** The list makes no sense, or some of it, for so long that it is to be told. */ tellUnreadable: boolean; tellWrong: boolean }
+interface Found extends Pick<OwnRoutines, "list" | "wrong" | "notListed" | "settled"> { items: FoundItem[]; /** The list makes no sense, or some of it, for so long that it is to be told. */ tellUnreadable: boolean; tellWrong: boolean }
 /** One alert for each way in which the list can be out of order. */
 type Cause = "unreadable" | "wrong" | "times";
 
 export class OutsideWatch {
   private lookedAt: number | null = null;
+  /** Since when it looks without a gap. */
+  private lookingSince = 0;
   /** By project: what the last look found, until it is told. */
   private readonly found = new Map<string, Found>();
   /** Since when something is out of sight, or wrong, at every look; when it was last looked at; when it was last in order. */
@@ -30,6 +32,7 @@ export class OutsideWatch {
   async look(projects: Iterable<string>): Promise<void> {
     const now = this.now();
     if (this.lookedAt !== null && now >= this.lookedAt && now - this.lookedAt < (this.deps.everyMs ?? MINUTE)) return;
+    if (this.lookedAt === null || now < this.lookedAt || now - this.lookedAt > NO_GAP_MS) this.lookingSince = now;
     this.lookedAt = now;
     const failed: unknown[] = [];
     for (const projectId of projects) { this.found.delete(projectId); try { this.found.set(projectId, await this.one(projectId, now)); } catch (error) { failed.push(error); } }
@@ -37,23 +40,28 @@ export class OutsideWatch {
   }
 
   private async one(projectId: string, now: number): Promise<Found> {
-    const { pool, schedules } = this.deps, { list, wrong, notListed, items, sources } = await schedules.own(projectId), ids = items.map(item => item.id), on = ids.join(" ");
-    const found: Found = { list, wrong, notListed, items: [], tellUnreadable: false, tellWrong: false };
+    const { pool, schedules } = this.deps, { list, wrong, notListed, settled, items, sources } = await schedules.own(projectId), ids = items.map(item => item.id), on = ids.join(" ");
+    const lasts = (what: string, is: boolean) => { const blind = this.since(`${projectId} ${what}`, is, now, 0); return !!blind && now - blind.since >= BLIND_MS; };
+    // A list that is not there for a moment is one that somebody is putting there.
+    const gone = lasts(" none", list === "none"), found: Found = { list: list === "none" && !gone ? "unreadable" : list, wrong, notListed, settled, items: [], tellUnreadable: false, tellWrong: false };
     if (whole(found) && this.on.get(projectId) !== on) { await unwatchOutside(pool, projectId, ids); this.on.set(projectId, on); }
     // Whoever had nothing on the list when it last made sense is not told that it, or something in it, makes none.
     if (!items.length && (whole(found) || !await outsideIsWatched(pool, projectId))) return { ...found, list: "none", wrong: 0 };
-    const lasts = (what: string, is: boolean) => { const blind = this.since(`${projectId} ${what}`, is, now, 0); return !!blind && now - blind.since >= BLIND_MS; };
     found.tellUnreadable = lasts(" unreadable", list === "unreadable"); found.tellWrong = lasts(" wrong", wrong > 0);
     if (!items.length) return found;
     const entries = ids.map(scheduleId => ({ projectId, scheduleId }));
     let known = await outsideRuns(pool, entries);
-    if (known.size < items.length) { await watchOutside(pool, projectId, ids, new Date(now).toISOString()); known = await outsideRuns(pool, entries); }
+    if (known.size < items.length) {
+      // A moment before this look: what is seen in it is then never due at the same time, which would be the same row.
+      await watchOutside(pool, projectId, ids, new Date(now - 1).toISOString());
+      known = await outsideRuns(pool, entries);
+    }
     const of = (item: OutsideRoutine) => known.get(`${projectId} ${item.id}`), fresh = items.flatMap(item => { const before = of(item); return before ? toWrite(item, before, now) : []; });
     await recordOutsideRuns(pool, projectId, fresh);
     for (const item of items) {
       const before = of(item), source = sources.get(item.id) ?? null, blind = this.since(`${projectId} ${item.id}`, source !== null, now, item.lateMinutes * MINUTE);
       // One of a project the database does not have is not written down, and nobody is there to be told.
-      if (before) found.items.push({ item, source, said: verdict(item, before, now), unseen: !!blind && unseen(item, before, now, blind) });
+      if (before) found.items.push({ item, source, said: verdict(item, before, now, this.lookingSince), unseen: !!blind && unseen(item, before, now, blind) });
     }
     return found;
   }
@@ -73,14 +81,14 @@ export class OutsideWatch {
     const { pool } = this.deps, now = this.now(), at = new Date(now).toISOString(), open = await openOutsideAlerts(pool, projectId);
     const start = (kind: "outside_schedule" | "outside_list", subject: string, details: OutsideAlertDetails) =>
       openOutsideAlert(pool, { projectId, alertKey: `${kind === "outside_list" ? "outside-list" : "outside"}:${subject}:${now}`, kind, subject, openedAt: at, details });
-    const end = (alertKey: string, ended: NonNullable<OutsideAlertDetails["ended"]>) => endOutsideAlert(pool, { projectId, alertKey, at, ended });
+    const end = (alertKey: string, ended: NonNullable<OutsideAlertDetails["ended"]>, details?: OutsideAlertDetails) => endOutsideAlert(pool, { projectId, alertKey, at, ended, ...(details ? { details: { ...details } } : {}) });
     const ofOne = open.filter(alert => alert.kind === "outside_schedule" && alert.details.run !== "unseen"), told = new Set(ofOne.map(alert => alert.subject));
 
     for (const { item, said } of found.items) {
       const before = ofOne.find(alert => alert.subject === item.id);
-      if (before && said?.bad === null) await end(before.alertKey, said.how);
+      if (before && said?.bad === null && ranSince(item, before.details as OutsideAlertDetails)) await end(before.alertKey, said.how);
       if (!said?.bad || before) continue;
-      await start("outside_schedule", item.id, { title: item.title, keeper: item.keeper, when: item.when, run: said.bad, dueAt: said.dueAt, foundAt: said.foundAt, lateMinutes: item.lateMinutes,
+      await start("outside_schedule", item.id, { title: item.title, keeper: item.keeper, when: item.when, run: said.bad, dueAt: said.dueAt, foundAt: said.foundAt, lastRunAt: item.atUtc, lateMinutes: item.lateMinutes,
         ...(said.afterwards ? { afterwards: true as const } : {}), ...(said.bad === "missed" && item.program?.running ? { stillRunning: true as const } : {}) });
     }
     if (whole(found)) for (const alert of ofOne) if (!found.items.some(({ item }) => item.id === alert.subject)) await end(alert.alertKey, "unlisted");
@@ -88,8 +96,8 @@ export class OutsideWatch {
     // Out of sight: one alert for what cannot be read, whatever number of entries is read from it. It ends when each of them was really seen again, or is off the list.
     for (const alert of open) if (alert.kind === "outside_schedule" && alert.details.run === "unseen") {
       const ids = alert.details.ids as string[], here = found.items.filter(({ item }) => ids.includes(item.id));
-      if (here.some(({ source }) => source !== null) || !here.length && !whole(found)) { for (const id of ids) told.add(id); continue; }
-      await end(alert.alertKey, here.length ? "visible" : "unlisted");
+      if (here.some(({ source }) => source !== null) || here.length < ids.length && !whole(found)) { for (const id of ids) told.add(id); continue; }
+      await end(alert.alertKey, here.length ? "visible" : "unlisted", here.length ? { titles: here.map(({ item }) => item.title) } : undefined);
     }
     for (const source of new Set(found.items.flatMap(one => one.unseen && !told.has(one.item.id) ? [one.source!] : []))) {
       const under = found.items.filter(one => one.source === source && !told.has(one.item.id)).map(({ item }) => item);
@@ -104,7 +112,8 @@ export class OutsideWatch {
     const unreadable = found.list === "unreadable";
     await list("unreadable", found.tellUnreadable, !unreadable, { unreadable: true });
     await list("wrong", found.tellWrong, !unreadable && !found.wrong, { wrong: found.wrong });
-    await list("times", found.notListed.length > 0, !unreadable && !found.notListed.length, { notListed: found.notListed });
+    const times = open.find(alert => alert.kind === "outside_list" && alert.subject === "times")?.details.notListed as string[] | undefined;
+    await list("times", found.notListed.length > 0, whole(found) && !found.notListed.length && !!times?.every(found.settled), { notListed: found.notListed });
     this.found.delete(projectId);
   }
 }
