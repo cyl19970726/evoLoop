@@ -156,7 +156,9 @@ export type Row =
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
-  | { kind: "working"; id: string };
+  | { kind: "working"; id: string }
+  /** The card of a Session that is held with no stopped Turn to say it on. */
+  | { kind: "held"; id: string };
 
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
@@ -316,6 +318,14 @@ const turnOf = (row: Row): string | null => row.kind === "input" || row.kind ===
 
 /** What the chat had when words just sent were first seen: the Turns, and whether one of them was running. */
 export interface SentAt { turns: ReadonlySet<string>; idle: boolean }
+
+/** That card stands after what was done, and before the words that wait for the Session to be let go. */
+export function withHeld(rows: readonly Row[]): Row[] {
+  const waits = (row: Row) => row.kind === "day" || row.kind === "input" && row.entry.state === "pending";
+  let at = rows.length;
+  while (at > 0 && waits(rows[at - 1]!)) at -= 1;
+  return [...rows.slice(0, at), { kind: "held", id: "held" }, ...rows.slice(at)];
+}
 
 /**
  * Words sent to an agent with nothing running begin a Turn, and its steps are read before the words are. They stand above it from the start,

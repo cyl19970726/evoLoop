@@ -58,6 +58,7 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
     case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
     case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
     case "failure": return <Failure row={row} latest={latest} />;
+    case "held": return latest && <Held latest={latest} />;
     case "receipt": return <ReceiptRow receipt={row.receipt} />;
     case "task": return <TaskCard row={row} />;
     case "working": return <Working />;
@@ -393,6 +394,19 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
         </summary>
         <pre tabIndex={0} className="mt-2 max-h-[160px] select-text overflow-auto whitespace-pre-wrap rounded-md bg-field px-3 py-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{said}</pre>
       </details>}
+    </section>
+  );
+}
+
+/** Held with no stopped Turn to say it on. */
+function Held({ latest }: { latest: Latest }) {
+  const { card, go, boxed } = latest;
+  // Why it stands is not read yet: the mark that turns, and no card drawn round nothing.
+  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} watch={false} /></div>;
+  return (
+    <section aria-label="停住了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
+      <CardHead card={card} go={go} watch={boxed} />
+      {card.line && <p>{card.line}</p>}
     </section>
   );
 }

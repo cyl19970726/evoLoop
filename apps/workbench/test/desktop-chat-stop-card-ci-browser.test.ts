@@ -110,22 +110,27 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     assert.equal(await goButtons(page).count(), 0);
   });
 
-  await t.test("held with no stopped Turn: what cannot be pressed has a card at the end, what can has the button in the box", async t => {
-    const chat = chatOf([words("q", "把导出跑过"), { ...words("a", "导出跑过了。"), role: "assistant", author: { kind: "session", id: "s", label: "开发甲" } }], [turn()], { session: "blocked" });
-    const paused = held({ code: "PROVIDER_HELD", canRelease: false, pausedFor: "quota" });
-    const { page } = await open(t, dist, { chat, recovery: paused });
-    await page.getByRole("region", { name: "停住了" }).getByRole("heading", { name: "额度用完" }).waitFor({ timeout: 5_000 });
+  await t.test("held with no stopped Turn: a card of its own, above the words that wait, with the button when something can be pressed", async t => {
+    const waiting = { ...words("message:m1", "再看一下日志"), state: "pending", turnId: null, occurredAt: at(5), blockedCode: "SESSION_BLOCKED", blockedReason: "x" };
+    const chat = chatOf([words("q", "把导出跑过"), { ...words("a", "导出跑过了。"), role: "assistant", author: { kind: "session", id: "s", label: "开发甲" } }, waiting], [turn()], { session: "blocked" });
+    const { page } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, unread: true } });
+    const stopCard = page.getByRole("region", { name: "停住了" });
+    // Not read yet: the mark that turns, and no card drawn round nothing.
+    await page.getByRole("img", { name: "正在读" }).waitFor({ timeout: 5_000 });
+    assert.equal(await stopCard.count(), 0);
+    await push(page, recoveryKey, read(held({ code: "PROVIDER_HELD", canRelease: false, pausedFor: "quota" })));
+    await stopCard.getByRole("heading", { name: "额度用完" }).waitFor({ timeout: 5_000 });
     assert.equal(await goButtons(page).count(), 0);
     await push(page, recoveryKey, read(held({})));
-    await inBox(page);
-    assert.equal(await page.getByRole("region", { name: "停住了" }).count(), 0);
+    await stopCard.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await goButtons(page).count(), 1);
+    assert.ok((await stopCard.boundingBox())!.y < (await page.getByText("再看一下日志").boundingBox())!.y, "what waits stands under the card");
   });
 
   await t.test("in a narrow window the button stands on the line of the send button", async t => {
     const { page } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
     await inCard(page);
-    await page.setViewportSize({ width: 600, height: 700 });
+    await page.setViewportSize({ width: 320, height: 700 });
     await wheel(page, -4_000);
     await inBox(page);
     const go = (await form(page).getByRole("button", { name: "接着做", exact: true }).boundingBox())!, send = (await page.getByRole("button", { name: "发送" }).boundingBox())!;

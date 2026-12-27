@@ -31,14 +31,14 @@ import { saidGoOn } from "./goOn";
 import { lastStop, stoppedWork, waitingWords } from "./stoppedWork";
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
-import { CardHead, CardSight, cardOf, useGo, type Latest, type Sight } from "./StopCard";
+import { CardSight, cardOf, useGo, type Latest, type Sight } from "./StopCard";
 import { useElsewhere } from "./elsewhere";
 import { usePointing } from "./pointing";
 import { Picked } from "./Picked";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
 import { Bubble, RowView } from "./RowView";
 import { unsaidWait, useLate } from "./late";
-import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason } from "./rows";
+import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
 
 const column = "mx-auto w-full max-w-[1192px] px-7";
 export function Empty({ words, children }: { words: string; children?: ReactNode }) {
@@ -171,10 +171,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", say);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
-  // Held with no stopped Turn to say it on, and nothing to press: the card stands at the end by itself.
-  const alone = !failure && hold?.holds && card && !card.button && hold.state !== "released" ? card : null;
+  // Held with no stopped Turn to say it on: a card of its own says so.
+  const shown = !failure && !busy && hold?.holds && hold.state !== "released" ? withHeld(rows) : rows;
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} /></div>
-    : <RowView row={row} latest={row.id === latestFailure ? latest : null} />;
+    : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;
 
   const actions = useMemo<ChatActions>(() => ({
     spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, ownStop: hold?.state === "words", halting: stopping.phase !== "ready",
@@ -219,7 +219,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   };
 
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
-  const nothing = view && !rows.length && !pending.length && !outgoing.length && !alone;
+  const nothing = view && !shown.length && !pending.length && !outgoing.length;
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}><CardSight.Provider value={setSight}>
       {head({ offline, resuming: hold?.state === "resuming", state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
@@ -228,7 +228,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
         <Trouble chat={chat} />
         {!view ? <Placeholder chat={chat} />
           : nothing ? opening ?? <Empty words={maySpeak ? `跟${who.name}说第一句话` : "还没有对话"} />
-          : <LongList ref={list} key={name} name={name} label="对话" items={rows} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
+          : <LongList ref={list} key={name} name={name} label="对话" items={shown} keyOf={keyOf} render={render} guess={52} className="flex flex-col pt-3"
               startKey={startKey} onNearStart={view.older === "more" ? () => void ask("chat.older", { spaceId, target }) : undefined}
               onFollowing={now => { setFollowing(now); void ask("chat.away", { spaceId, target, away: !now }); }}
               before={<>
@@ -238,10 +238,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
                 {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
                   <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
               </>}
-              after={(pending.length || outgoing.length || alone) ? <div className={column}>
-                {alone && <section aria-label="停住了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
-                  <CardHead card={alone} go={null} watch={false} />{alone.line && <p>{alone.line}</p>}
-                </section>}
+              after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} />)}
               </div> : null} />}

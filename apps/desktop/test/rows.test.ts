@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, type Step } from "../src/renderer/pages/agent/rows";
+import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -191,4 +191,13 @@ test("how long a running command has run, and yellow from a minute on", () => {
   assert.deepEqual(elapsed(since, from + 100_900), { words: "1 分 40 秒", late: true });
   // A clock behind the service's shows nothing odd.
   assert.deepEqual(elapsed(since, from - 5_000), { words: "不到 1 秒", late: false });
+});
+
+test("the card of a held Session with no stopped turn stands after what was done and before the words that wait", () => {
+  const waiting = { ...said("w", 7, "input", "再看一下"), state: "pending", turnId: null } as unknown as WorkspaceEntry;
+  const entries = [said("q", 0, "input", "看一下"), said("r", 5, "assistant", "好了")];
+  const build = rowBuilder();
+  assert.deepEqual(ids(withHeld(build([segment([...entries, waiting])], closed, [], false))), ["q", "r", "held", "w"]);
+  assert.deepEqual(ids(withHeld(build([segment(entries)], closed, [], false))), ["q", "r", "held"]);
+  assert.deepEqual(ids(withHeld([])), ["held"]);
 });
