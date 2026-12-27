@@ -165,4 +165,34 @@ test("the Task page: before and after the merge, of the delivery that stands", {
     assert.match(await step(use(lead), at(10 + 5 * 60)), /等统筹用，4小时$/);
     assert.match(await step(use(lead), days, [pull(12, address, "merged", null)]), /等统筹用，3天$/);
   });
+
+  // Handed over to be used, the trying counts as done whatever it found: what did not pass is still said.
+  const use = { boundary: "used", met: false, handedOver: { handedOverAt: at(12) }, liveUse: { plan: { by: uuid(101), where: "下一次对账" }, records: [] } };
+
+  await t.test("handed over, a condition that did not pass is counted on the tab, ahead of one that could not be looked at", async t => {
+    const tab = async (observations: unknown[], name: string) => {
+      const { page } = await open(t, dist, waiting(task({ observations, completion: use })));
+      await toTask(page);
+      const found = page.getByRole("region", { name: "说明和验收" }).getByRole("tab", { name, exact: true });
+      await found.waitFor({ timeout: 5_000 });
+      return found;
+    };
+    const failed = await tab([...earlier, before, after], "验收 1 条没过");
+    assert.equal(await failed.locator(".bg-destructive").count(), 1);
+    const both = tried(606, last.id, 22, [["passed"], ["failed", "不对"], ["notChecked", "还没换上"]]);
+    await tab([...earlier, { ...both, result: "used" }], "验收 1 条没过");
+    const unseen = tried(607, last.id, 22, [["passed"], ["passed"], ["notChecked", "还没换上"]]);
+    const yellow = await tab([...earlier, { ...unseen, result: "used" }], "验收 1 条没看成");
+    assert.equal(await yellow.locator(".bg-destructive").count(), 0);
+  });
+
+  await t.test("what a step says, cut off in a narrow window, is all there for the pointer resting on it", async t => {
+    const made = task({ observations: [before], completion: { ...use, pullRequest: 12 } });
+    const { page } = await open(t, dist, waiting(made, merged, at(10 + 3 * 24 * 60 + 5)));
+    await page.setViewportSize({ width: 900, height: 800 });
+    await toTask(page);
+    const words = page.getByRole("list", { name: "走到哪一步" }).getByTitle("等统筹用，合了 3 天", { exact: true });
+    await words.waitFor({ timeout: 5_000 });
+    assert.ok(await words.evaluate((element: HTMLElement) => element.scrollWidth > element.clientWidth), "cut off in this window");
+  });
 });

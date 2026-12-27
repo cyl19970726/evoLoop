@@ -291,11 +291,12 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of));
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
-  const results = resultsOf(detail, conditions), { unseen } = results;
+  const results = resultsOf(detail, conditions), { failed, unseen } = results;
   const accepts = (holding ? stepsFor(detail) : steps).find(step => step.name === "试")?.state === "done";
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
-    : accepts && !unseen ? "验收 过了" : sentBackNow(detail) ? "验收 退回了"
-      : accepts ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />验收 {unseen} 条没看成</span> : `验收 ${results.passed}/${acceptanceCount}`;
+    : accepts && !unseen && !failed ? "验收 过了" : !(accepts && !unseen) && sentBackNow(detail) ? "验收 退回了"
+      // Once it is handed over the trying counts as done whatever was found since: what did not pass goes first, then what could not be seen.
+      : accepts ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${failed ? "bg-destructive" : "bg-warning"}`} />验收 {failed || unseen} 条{failed ? "没过" : "没看成"}</span> : `验收 ${results.passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
     : work?.reader?.kind === "purpose-unspecified" ? { words: `等${named(standing)!.waitingOn ?? "负责的人"}写明`, whole: `等${named(standing)!.waitingOn ?? "负责的人"}写明要你验收还是给意见` }
