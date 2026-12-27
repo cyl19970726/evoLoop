@@ -56,6 +56,11 @@ test("the Turn context lists open takeovers first, then the practice book, withi
   const tight = groupContext({ groupLabel: "JUN 群", practices: many, openTakeovers: [], budget: 900 })!;
   assert.ok(tight.length <= 900, `${tight.length}`);
   assert.match(tight, /另有 \d+ 条：evoloop group practices/);
+  // The assistant reads its own group's alone, so the command names it; however the room falls, that line is there and the count is right.
+  for (let budget = 400; budget < 700; budget++) {
+    const crowded = groupContext({ groupLabel: "1 号群", groupId, practices: [], openTakeovers: Array.from({ length: 9 }, (_, i) => open(`t-${i}`)), budget })!;
+    assert.ok(crowded.length <= budget); assert.equal(crowded.split("本轮回应").length - 1 + Number(new RegExp(`另有 (\\d+) 条：evoloop group takeovers --group ${groupId} --state open$`).exec(crowded)?.[1]), 9, String(budget));
+  }
   assert.equal(groupContext({ groupLabel: "x", practices: [], openTakeovers: [], budget: 2000 }), null);
   assert.equal(groupContext({ groupLabel: "x", practices: [practice(1, "a")], openTakeovers: [], budget: 100 }), null, "no room: nothing rather than a broken list");
 });

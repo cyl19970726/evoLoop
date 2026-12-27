@@ -29,7 +29,7 @@ import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-r
 import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, personsWhereReadable, readIdentities } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
-import { groupsSignedBy, numbersAccess, whoStopped } from "./numbers/access.js";
+import { groupsSignedBy, numbersAccess, ownPeople, whoStopped } from "./numbers/access.js";
 import { PgNumbers } from "@evoloop/adapter-postgres/numbers";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
@@ -79,7 +79,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, findReaderProblems, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, prepareMaterialCli, schedulingGrantsFor, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -291,7 +291,7 @@ const configurationState = configurationReport(loadedAtStart.problems, async () 
   const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   // Without the identity file nobody gets in at all: that is not said of this configuration.
   const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
-  return { problems: [...loaded.problems, ...people ? improvementSenderProblems(loaded, people) : [], ...improvementProblems()] };
+  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people)] : [], ...improvementProblems()] };
 }, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
@@ -1740,6 +1740,7 @@ loops.watch("taskAttention", taskAttentionPump, "tick"); loops.watch("sessionAtt
 loops.watch("decisionDelivery", decisionDeliveryPump, "tick"); loops.watch("groupHarness", groupHarnessPump, "tick"); loops.watch("groupNotices", groupNoticePump, "tick");
 loops.watch("trialReview", trialReviewPump, "tick"); loops.watch("capabilityTrials", capabilityTrials, "tick"); loops.watch("providerRecovery", providerRecoveryPump, "tick");
 loops.watch("collaboration", feishu?.enabled ? collaboration : null, "pump");
+const groupsServedBy = async (projectId: string, actorId: string) => groupsSignedBy(await new PgNumbers(pool, projectId).groupSessions(), sessionId => sessionLineBusinessActor(projectId, sessionId), actorId);
 const numbersReads = { configuration: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities: currentIdentity };
 const app = await buildServer({ service, seats: seatService, ownSessions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, newerMigrations, ordinarySubmissions, hubIdentity,
   acceptanceRelay, acceptanceQueue: {pool, routes:acceptanceRoutes, canWrite:lease.canWrite,
@@ -1752,16 +1753,15 @@ const app = await buildServer({ service, seats: seatService, ownSessions, creden
   canActivateConnectorRoute: qualifyConnectorRoute,
   taskAttentionPool: pool,
   groupHarnessPool: pool,
-  numbers: { store: projectId => new PgNumbers(pool, projectId), now: clock.now, whoStopped: whoStopped(numbersReads),
-    mayAsk: numbersAccess({ ...numbersReads, groupsServedBy: async (projectId, actorId) =>
-      groupsSignedBy(await new PgNumbers(pool, projectId).groupSessions(), sessionId => sessionLineBusinessActor(projectId, sessionId), actorId) }) },
+  numbers: { store: projectId => new PgNumbers(pool, projectId), now: clock.now, whoStopped: whoStopped(numbersReads), ownPeople: ownPeople(numbersReads.configuration),
+    mayAsk: numbersAccess({ ...numbersReads, groupsServedBy }) },
   groupAnswers: groupAnswerDeps,
   terminals,
   groupNotices: { store: projectId => new PgGroupNotices(pool, projectId),
     retry: (projectId, noticeId, groupId, again) => retryNoticeCopy({ store: new PgGroupNotices(pool, projectId), now: clock.now, author: harnessPrincipal,
       cancel: cancelAsAuthor(service, harnessPrincipal) }, projectId, noticeId, groupId, again) },
   groupHarnessSendGate: groupHarnessWiring.sendGate,
-  groupHarnessGateSettings: groupHarnessWiring.gateSettings,
+  groupHarnessGateSettings: groupHarnessWiring.gateSettings, groupHarnessFind: { settings: groupHarnessWiring.find, groupsServedBy },
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
   capabilityTrials,
