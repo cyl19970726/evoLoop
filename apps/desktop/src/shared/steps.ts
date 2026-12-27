@@ -190,8 +190,8 @@ export interface Again { at: string; by: string }
 export interface Known {
   /** What the goal map says of each Task. */
   map: ReadonlyMap<string, GoalMapTask>;
-  /** The Tasks a decision or a question for the person is listed for. */
-  carded: ReadonlySet<string>;
+  /** The Tasks a decision or a question for the person is listed for, and since when. */
+  carded: ReadonlyMap<string, string>;
   /** The Tasks who is to try them is at now, and those who has them is at (`atNow`). */
   tried: ReadonlySet<string>;
   made: ReadonlySet<string>;
@@ -270,7 +270,8 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     if (stop && !(item.back && theirs)) return { ...item, stop, since: stop.since, going: false };
     if (theirs) {
       // The map counts from when it was handed over: what is to be used is the person's from the day agreed, what is to be tried from when it could be.
-      const since = place && forThePerson(place) ? place.since : null;
+      // It may not have it down as theirs at all: what was sent back is to be made again there, whatever was asked since. Then the card says when that was.
+      const since = (place && forThePerson(place) ? place.since : null) ?? known.carded.get(id) ?? null;
       return { ...item, ...stop && { stop }, yours: true, ...asked && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
     }
     // Something was asked of somebody else on the way: the phase does not say so, the map does.

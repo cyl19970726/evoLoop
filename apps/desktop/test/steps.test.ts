@@ -6,7 +6,7 @@ import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember } from "../src/shared/team";
 import { atNow, flowOf, rowOf, tasksIn, toTakeUp, LEAD, longWait, standsAt, type Item, type Known, type Stopped } from "../src/shared/steps";
 import { withPast } from "../src/shared/team-day";
-import { stopWords } from "../src/shared/waiting";
+import { carded as cardsOf, stopWords } from "../src/shared/waiting";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
 import { colourOf, placeOf } from "../src/renderer/pages/goals/look";
@@ -231,13 +231,22 @@ test("found good though its check had failed: to be handed over anew by who made
 test("sent back, standing still, and asked of the person: it is theirs, for nobody else can move it on; answered, it is to be made again", () => {
   const stop: Stopped = { id: "x", memberId: "seat-dev", since: ago(30), cause: "failed", taskId: "a" }, back = row("rework", { since: ago(60), sentBack: true, delivery: sentBack });
   const seen = (more: Partial<Known>, at = back) => { const { long, fine, back } = flowOf([task("a", at)], [stop], { ...known, ...more }, now), item = [...long, ...fine][0]!; return [item.yours, item.asked, item.since, !!item.stop, back, waitWords(item, it, () => undefined, true)]; };
-  const carded = new Set(["a"]), yours = (minutes: number) => new Map([place("a", { place: "waiting_you", since: ago(minutes) })]);
-  assert.deepEqual([seen({ carded, map: yours(20) }), seen({ map: yours(20) }), seen({ carded })], [[true, true, ago(20), true, 1, "等你定"], [true, undefined, ago(20), true, 1, "等你定"], [true, true, null, true, 1, "等你定"]],
-    "since they were asked, as with all that is theirs; where that is not told, not since it stopped");
+  const carded = new Map([["a", ago(25)]]), yours = (minutes: number) => new Map([place("a", { place: "waiting_you", since: ago(minutes) })]);
+  assert.deepEqual([seen({ carded, map: yours(20) }), seen({ map: yours(20) }), seen({ carded })], [[true, true, ago(20), true, 1, "等你定"], [true, undefined, ago(20), true, 1, "等你定"], [true, true, ago(25), true, 1, "等你定"]],
+    "since they were asked, as with all that is theirs");
+  assert.equal(seen({ map: new Map([place("a", { forYou: true })]) })[2], null, "where that is not told, not since it stopped");
   // By the same half hour as the rest of theirs, however long it stands still.
   assert.deepEqual([20, 40].map(minutes => { const { long, fine } = flowOf([task("a", back)], [{ ...stop, since: ago(120) }], { ...known, map: yours(minutes) }, now); return [long.length, fine.length, [...long, ...fine].map(toTakeUp)]; }), [[0, 1, [true]], [1, 0, [true]]]);
+  // Making it again broke off: to the map it is to be made again and nothing else. That they are asked, and since when, the card alone tells.
+  assert.deepEqual([20, 40].map(minutes => { const { long, fine } = flowOf([task("a", back)], [{ ...stop, since: ago(120) }], { ...known, map: new Map([place("a", { place: "rework", since: ago(120) })]), carded: new Map([["a", ago(minutes)]]) }, now); return [long.map(each => each.since), fine.map(each => each.since)]; }), [[[], [ago(20)]], [[ago(40)], []]]);
   assert.deepEqual(seen({}), [false, undefined, ago(30), true, 1, "返工"]);
   assert.deepEqual(seen({ carded }, row("running", { since: ago(60) })), [false, undefined, ago(30), true, 0, stopWords("failed")], "not sent back: that it stands still is what is said of it");
+});
+
+test("since when the person is asked of a Task is when the first of what is still asked was", () => {
+  const item = (kind: string, taskId: string | null, minutes: number) => ({ kind, taskId, at: ago(minutes) }), of = (...items: object[]) => [...cardsOf({ items } as unknown as Parameters<typeof cardsOf>[0])];
+  assert.deepEqual(of(item("decision_request", "a", 5), item("task_question", "a", 40), item("decision_request", "a", 20), item("task_question", "b", 1), item("decision_request", null, 90), item("role_proposal", "c", 90)), [["a", ago(40)], ["b", ago(1)]]);
+  assert.deepEqual([...cardsOf(null)], []);
 });
 
 test("given to a person after it was taken back from a Session: the person has it, and nobody is asked anything", () => {
@@ -302,7 +311,7 @@ test("a Task in a Flow is sent back by the step that sent it back, whoever else 
 
 /** Whom it waits for, one of the team. */
 const it = { name: "独立体验", it: "它" };
-const known: Known = { map: new Map(), carded: new Set(), tried: new Set(), made: new Set(), away: () => false, today: "2026-01-15", dayOf: at => new Date(at).toISOString().slice(0, 10) };
+const known: Known = { map: new Map(), carded: new Map(), tried: new Set(), made: new Set(), away: () => false, today: "2026-01-15", dayOf: at => new Date(at).toISOString().slice(0, 10) };
 const task = (id: string, item: LeaderWorkTask) => ({ id, title: id, at: standsAt(item) });
 const place = (id: string, more: Partial<GoalMapTask>): [string, GoalMapTask] => [id, { id, place: "doing", since: null, waitingOn: null, waitingTaskId: null, forYou: false, ...more } as GoalMapTask];
 
@@ -341,8 +350,8 @@ test("what waits for the person is theirs, wherever it stands, and is counted fr
   const item = task("a", row("running", { since: ago(300) }));
   const asked = flowOf([item], [], { ...known, map: new Map([place("a", { place: "waiting_you", forYou: true, since: ago(52) })]) }, now);
   assert.deepEqual(asked.long.map(each => [each.yours, each.since, each.step]), [[true, ago(52), "做"]]);
-  assert.equal(flowOf([item], [], { ...known, carded: new Set(["a"]) }, now).fine[0]?.yours, true, "the map does not say so yet: since when is not told");
-  assert.equal(flowOf([item], [], { ...known, carded: new Set(["a"]) }, now).fine[0]?.since, null);
+  assert.equal(flowOf([item], [], { ...known, carded: new Map([["a", ago(20)]]) }, now).fine[0]?.yours, true, "the map does not say so yet: the card of it does, and since when");
+  assert.deepEqual([20, 40].map(minutes => { const { long, fine } = flowOf([item], [], { ...known, carded: new Map([["a", ago(minutes)]]) }, now); return [long.map(each => each.since), fine.map(each => each.since)]; }), [[[], [ago(20)]], [[ago(40)], []]]);
   const other = flowOf([item], [], { ...known, map: new Map([place("a", { place: "waiting_other", waitingOn: "小林", since: ago(45) })]) }, now).long[0]!;
   assert.deepEqual([other.waits, other.by, other.since, other.yours], ["answer", null, ago(45), false], "a question asked of somebody else"); assert.equal(other.from, "s-dev", "by who has the work");
 });
@@ -470,7 +479,7 @@ test("a line says what is waited for, in words", () => {
   assert.equal(words(row("awaiting_prerequisite", { waitingTask: { taskId: "t9", state: "todo" } })), "等“测试库”");
   assert.equal(words(row("awaiting_prerequisite", { waitingTask: { taskId: "t7", state: "todo" } })), "等另一件任务", "an identifier is not written");
   assert.deepEqual([row("awaiting_release"), row("awaiting_close")].map(item => words(item)), ["试过了，等上线", "试过了，等关掉"]);
-  assert.deepEqual([words(row("awaiting_acceptance", { delivery: handed() })), words(row("awaiting_acceptance", { delivery: handed() }), { tried: new Set(["a"]) }), words(row("awaiting_acceptance", { delivery: handed() }), { map: new Map([place("a", { place: "waiting_you", forYou: true })]) }), words(row("awaiting_acceptance", { delivery: handed() }), { carded: new Set(["a"]) })], ["等独立体验试", "正在试", "等你试", "等你定"]);
+  assert.deepEqual([words(row("awaiting_acceptance", { delivery: handed() })), words(row("awaiting_acceptance", { delivery: handed() }), { tried: new Set(["a"]) }), words(row("awaiting_acceptance", { delivery: handed() }), { map: new Map([place("a", { place: "waiting_you", forYou: true })]) }), words(row("awaiting_acceptance", { delivery: handed() }), { carded: new Map([["a", ago(5)]]) })], ["等独立体验试", "正在试", "等你试", "等你定"]);
   assert.equal(words(row("awaiting_delivery")), "跑完没交");
   const asked = row("awaiting_assignment", { taskState: "todo", assignment: { state: "assigned", targetKind: "owned", targetId: "s-dev", recipientActorId: null } });
   assert.deepEqual([words(asked), words(asked, { made: new Set(["a"]) })], ["等它接", "正在看"], "asked whether they take it, they read it: it is not being made yet");
@@ -485,7 +494,7 @@ test("a line says what is waited for, in words", () => {
   // Until it is handed over anew it is so whatever became of it since: given out again, taken, lined up, taken back, run and not handed over. What it waits for besides that comes first, as on the goal map.
   const since = { sentBack: true, delivery: sentBack }, taken = (state: string) => ({ ...since, assignment: { state, targetKind: "owned", targetId: "s-dev", recipientActorId: null } });
   assert.deepEqual([row("awaiting_assignment", taken("assigned")), row("ready", taken("accepted")), row("ready", { ...taken("accepted"), sessionLine: { sessionId: "s-dev", position: 3, state: "queued" } }), row("unassigned", { ...since, assignment: null }), row("awaiting_delivery", since)].map(item => [words(item), stands(item)]), Array(5).fill(["返工", "返工"]));
-  assert.deepEqual([words(row("blocked", { ...since, pendingImpactCount: 1 })), words(row("rework", since), { carded: new Set(["a"]) })], ["等依据复核", "等你定"]);
+  assert.deepEqual([words(row("blocked", { ...since, pendingImpactCount: 1 })), words(row("rework", since), { carded: new Map([["a", ago(5)]]) })], ["等依据复核", "等你定"]);
   // Whether it is being made just now nobody can say, or a person was given it by hand: that is not said to be left lying. So too where who has it stands still.
   const held = (waits: Item["waits"], more: Partial<Item> = {}) => waitWords({ key: "k", taskId: "a", title: "活", step: "做", since: null, by: null, from: null, back: true, yours: false, going: false, over: false, waits, ...more } as Item, { name: "小周", it: "它" }, () => undefined, false), stop = { stop: { id: "x", memberId: "dev", since: null, cause: "连不上模型" } } as Partial<Item>;
   assert.deepEqual([held("unsure"), held("unsure", stop), held("take", { person: true }), held("turn", { person: true }), held("again", { person: true }), held("answer"), held("check"), held("again", { ...stop, task: { id: "b", title: "另一件", over: null } as never }), held("again", stop)],
