@@ -98,6 +98,11 @@ test("the Task page: before and after the merge, of the delivery that stands", {
       "not merged": waiting(task(), [pull(12, address, "open", null)]),
       "not read": waiting(task(), []),
       "another repository's": waiting(task({ deliveries: [first, again, { ...last, artifactRef: "https://code.example/c/d/pull/12" }] })),
+      "an address that names no repository": waiting(task({ deliveries: [first, again, { ...last, artifactRef: "https://code.example/c/d/e/pull/12" }] })),
+      // Seen not to work once merged, but not condition by condition: it fills no cell, so there is no second column to say "not tried" of it.
+      "looked at as a whole only": waiting(task({ observations: [...earlier, before, { ...after, conditionReview: undefined }] })),
+      // Handed in again after the merge: before the merge there was no such delivery to try.
+      "handed in after the merge": waiting(task({ deliveries: [first, again, { ...last, createdAt: at(15) }] })),
     };
     for (const [name, set] of Object.entries(scenes)) {
       const { page } = await open(t, dist, set);
