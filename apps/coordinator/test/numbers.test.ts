@@ -427,6 +427,25 @@ test("the first word: where only the Turn is known, it is slow when it was so at
     [[[1, 10], 1, 0, 0, 0, 10], [[1, 70], 1, 0, 0, 1, 70], [[10, 11], 1, 0, 0, 1, 11], [[11, 12], 1, 1, 0, 0, 12], [[0, 2], 1, 0, 0, 0, 2], [null, 1, 1, 1, 0, null]], "not before they wrote, and no reply when that Turn began too late");
 });
 
+test("the first word: beside one that is known, another may have been earlier, and where none is known to have come, one may have", async () => {
+  type Sent = Array<[at: string, more?: Partial<GroupTalk["sent"][number]>]>;
+  const found = async (heard: string[], sent: Sent) => { const talk = talkOf(heard.map(at => [at]), sent), { of, hit, unanswered, unsure, half } = firstReplies(talk, await stretchesOf(talk, ours), after, now); return [await waited(talk), of, hit, unanswered, unsure, half]; };
+  const turn: Sent[number] = [minute(14), { from: minute(1) }], late: Sent[number] = [minute(120), { from: minute(1) }];
+  assert.deepEqual(await found([minute(0)], [[minute(12)], turn]), [[[1, 12]], 1, 0, 0, 1, 12], "of the same Turn, one that was noted and one that was not");
+  assert.deepEqual(await found([minute(0), minute(30)], [[minute(31)], late]), [[[1, 31]], 1, 0, 0, 1, 31], "judged a minute after, and written down two hours after");
+  assert.deepEqual(await found([minute(20)], [[minute(35)], late]), [[[0, 15]], 1, 0, 0, 1, 15], "judged before they wrote");
+  assert.deepEqual(await found([minute(0)], [[minute(12)], [minute(40), { from: minute(11) }]]), [[[11, 12]], 1, 1, 0, 0, 12], "slow either way");
+  assert.deepEqual(await found([minute(0), minute(20)], [[minute(5)], [minute(21)], turn]), [[[1, 5], 1], 2, 0, 0, 0, 1], "that Turn is over before they wrote again");
+  // They wrote again more than an hour later, or it spoke of something else then: whether the first had a reply nobody knows.
+  assert.deepEqual(await found([minute(0), minute(70)], [late]), [[[1, Infinity], [0, 50]], 2, 0, 0, 2, 50]);
+  assert.deepEqual(await found([minute(0)], [[minute(65)], late]), [[[1, Infinity]], 1, 0, 0, 1, null]);
+  assert.deepEqual(await found([minute(0), minute(80)], [[minute(90), { from: minute(20) }]]), [[[20, Infinity], [0, 10]], 2, 1, 0, 0, 10], "at the earliest that was slow");
+  assert.deepEqual(await found([minute(0), minute(80)], [[minute(90), { from: minute(61) }]]), [[null, [0, 10]], 2, 1, 1, 0, 10], "that would be a notice");
+  // It counts only when it asks for one, as when none came.
+  const talk = talkOf([[minute(0), "收到"], [minute(70)]], [late]), { of, unsure, quiet } = firstReplies(talk, await stretchesOf(talk, ours), after, now);
+  assert.deepEqual([of, unsure, quiet], [1, 1, 1]);
+});
+
 test("the first word: whether the assistant was in a Turn when they wrote, half of them, and each group by itself", async () => {
   const talk = talkOf([[minute(0)], [minute(100)], [minute(200)], [minute(300)]], [[minute(20)], [minute(101)], [minute(204)]], { turns: [[minute(0), minute(19)], [minute(90), minute(100)], [minute(299), null]].map(([from, until]) => ({ groupId: group, from: from!, until: until! })) });
   const found = firstReplies(talk, await stretchesOf(talk, ours), after, now);
