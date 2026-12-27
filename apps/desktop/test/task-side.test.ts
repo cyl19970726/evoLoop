@@ -63,6 +63,9 @@ test("a name that is not known is not written, and never an identifier", () => {
   assert.equal(knownName("role-dev", "me", members), "开发甲");
   assert.equal(knownName("s1", "me", members), "开发甲");
   assert.equal(knownName(`schedule:${id}`, "me", members), "日程");
+  // One identity may be several seats': nobody is named then, rather than the wrong one. A Session is one seat's.
+  const shared = [...members, { name: "开发乙", roleId: "role-dev", sessionIds: ["s2"] }];
+  assert.deepEqual([knownName("role-dev", "me", shared), knownName("s2", "me", shared), knownName("s1", "me", shared)], [null, "开发乙", "开发甲"]);
   assert.equal(knownName(id, "me", members), null);
   assert.equal(knownName("role-tester", "me", members), "tester");
 });

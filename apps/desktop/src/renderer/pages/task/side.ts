@@ -66,8 +66,9 @@ export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | nul
 /** As the sidebar calls it. Null: nobody here answers to it, and an identifier is not written. */
 export function knownName(id: string, me: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>): string | null {
   if (id === me) return "你";
-  const member = members.find(each => each.roleId === id || each.sessionIds.includes(id));
-  if (member) return member.name;
+  // One identity may be several seats': then nobody is named, rather than the wrong one. A Session is one seat's.
+  const sat = members.filter(each => each.sessionIds.includes(id)), answering = sat.length ? sat : members.filter(each => each.roleId === id);
+  if (answering.length) return answering.length === 1 ? answering[0]!.name : null;
   // A schedule writes under an identifier of its own.
   if (id.startsWith("schedule:")) return "日程";
   return identifier.test(id) ? null : id.replace(/^(?:role|agent)-/, "");
