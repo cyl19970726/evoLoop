@@ -226,10 +226,10 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   // What is read on the right has to be inside the window, however narrow that is.
-  const notes = "docs/notes.md", step = "第一步：先停掉定时任务，再换版本。";
+  const notes = "docs/notes.md", stepLine = "第一步：先停掉定时任务，再换版本。";
   const noted = { changes: { range: "uncommitted", base: "main", branch: "fix/x", files: [{ path: notes, change: "update", added: 1, removed: 0, patch: "@@ -0,0 +1,1 @@\n+x\n", patchTruncated: false }],
     truncated: false, asOf: at(2), tree: "t", unavailable: null, undo: { available: false, reason: "" } },
-    tree: { items: [{ name: "docs", kind: "directory", change: null }], truncated: false }, file: { kind: "text", path: notes, byteSize: 90, text: `# 装法说明\n\n${step}\n`, truncated: false } };
+    tree: { items: [{ name: "docs", kind: "directory", change: null }], truncated: false }, file: { kind: "text", path: notes, byteSize: 90, text: `# 装法说明\n\n${stepLine}\n`, truncated: false } };
   const reading = async (t: any, width: number) => {
     const { page } = await open(t, dist, { chat: chat(), resources: own, sceneReads: noted });
     await enter(page, "核对口径");
@@ -237,7 +237,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const side = page.getByRole("region", { name: "现场" });
     await side.getByRole("tab", { name: "文件" }).click();
     const body = side.getByRole("region", { name: notes });
-    await body.getByText(step).waitFor({ timeout: 5_000 });
+    await body.getByText(stepLine).waitFor({ timeout: 5_000 });
     await stood(page);
     return { page, side, body, list: side.getByRole("navigation", { name: "文件" }), back: side.getByRole("button", { name: "目录" }) };
   };
@@ -252,7 +252,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     // The right side has less than the list and 360 for the file at 760, 900 and 1000, and both at 1440.
     for (const [width, narrow] of [[760, true], [900, true], [1000, true], [1440, false]] as const) {
       const { page, body, list, back } = await reading(t, width);
-      await inside(body.getByText(step), width, `at ${width} the words`);
+      await inside(body.getByText(stepLine), width, `at ${width} the words`);
       assert.ok((await body.boundingBox())!.width >= 150, `at ${width} the file has no room`);
       for (const button of await body.getByRole("button").all()) await inside(button, width, `at ${width} a button of the file`);
       assert.equal(await list.isVisible(), !narrow, `at ${width} the list`);
@@ -264,8 +264,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       if (width === 760) await shot(page, "narrow-760-list");
       await inside(list, width, `at ${width} the list`);
       assert.equal(await body.isVisible(), false, `at ${width} both at once`);
+      await list.getByRole("button", { name: /改过的/ }).click();
       await list.getByRole("button", { name: /notes\.md/ }).click();
-      await body.getByText(step).waitFor({ timeout: 5_000 });
+      await body.getByText(stepLine).waitFor({ timeout: 5_000 });
       assert.equal(await list.isVisible(), false);
     }
   });
@@ -277,7 +278,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await box.waitFor({ state: "hidden", timeout: 5_000 });
     assert.ok((await side.boundingBox())!.width >= before + 300, "no wider than it was");
     await inside(side, 760, "the right side");
-    await inside(body.getByText(step), 760, "the words");
+    await inside(body.getByText(stepLine), 760, "the words");
     await shot(page, "narrow-760-widened");
     // Wider still, there is room for both beside each other.
     await page.setViewportSize({ width: 900, height: 700 });
