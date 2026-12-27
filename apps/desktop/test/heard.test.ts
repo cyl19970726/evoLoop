@@ -28,7 +28,7 @@ test("with squads a line is a squad: what stays in it, what goes to another, to 
   const decisions = { items: [{ kind: "decision_request", id: "q", title: "买不买", detail: "", proposedBy: "as-a1", at: "2026-01-15T03:00:00.000Z", taskId: null, options: [], version: 1 }] } as unknown as Parameters<typeof heardToday>[0]["decisions"];
   const today = heard(all, { file: file(squads), decisions });
   assert.deepEqual(counts(today), [["squad:a", 2, 1, 1, 1], ["squad:b", 0, 0, 0, 0], ["solo", 0, 0, 1, 0]], "the lead's own words are in the list, and in no line: they go down, not up");
-  assert.deepEqual(today.rows.map(row => row.squad), ["甲组", "乙组", null]); assert.equal(today.all.length, 7); assert.equal(today.untold, 0);
+  assert.deepEqual(today.rows.map(row => row.squad), ["甲组", "乙组", null]); assert.equal(today.all.length, 7); assert.deepEqual(today.rows.map(row => row.waits), [1, 0, 0]); assert.equal(today.untold, 0);
 });
 
 test("with no squads a line is one agent, in the order of the list; one that said nothing has none", () =>
@@ -52,7 +52,7 @@ test("an identity is somebody's when only one signs with it", () => {
 test("a question is of the day it was asked on, also when it was answered since; with no time of asking it is left out", () => {
   const closed = (id: string, askedAt?: string) => ({ id, title: id, question: "", state: "answered", proposedBy: "as-a1", sessionId: "s-b1", at: "2026-01-15T05:00:00.000Z", ...askedAt && { askedAt } });
   const today = heard([], { decisions: { items: [], recentlyAnswered: [closed("今天问的", "2026-01-15T04:00:00.000Z"), closed("昨天问的", "2026-01-14T04:00:00.000Z"), closed("旧服务")] } as unknown as Parameters<typeof heardToday>[0]["decisions"] });
-  assert.deepEqual(today.all.map(one => [one.from, one.to, one.words, one.at]), [["b1", null, "今天问的", "2026-01-15T04:00:00.000Z"]], "the Session that asked tells whose it was");
+  assert.deepEqual(today.all.map(one => [one.from, one.to, one.asked, one.at]), [["b1", null, { words: "今天问的", state: "answered" }, "2026-01-15T04:00:00.000Z"]], "the Session that asked tells whose it was");
 });
 
 test("what a message begins with is told without the marks it is written with, and not all of a long one", () => {

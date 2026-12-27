@@ -19,6 +19,7 @@ import { notThere, useTrust } from "../trust";
 import { Named, type Who } from "./Face";
 import { againWords, waitedFor, waitedMs, waitWords } from "./handed";
 import { One } from "./One";
+import { WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
 import { asked as shownAtFirst, useFlow } from "./useFlow";
@@ -126,7 +127,7 @@ function List({ title, items, partial, action, whole, onWhole, children }: { tit
   );
 }
 
-export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToday }: { /** Which Task's column is open. */ task: string | null; onSide: (side: Side) => void; onTask: (taskId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
+export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask, onToday }: { /** Which Task's column is open. */ task: string | null; onSide: (side: Side) => void; onPart: (part: WorkPart) => void; onTask: (taskId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const { actorId } = useSpace(), zone = useZone();
   const [clock, setClock] = useState(Date.now), [step, setStep] = useState<StepName | null>(null);
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
@@ -205,6 +206,7 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
         {task && !beside && settled ? opened() : (
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
+              <div className="flex"><WorkParts at="stuck" onGo={onPart} /></div>
               <div>
                 <h2 className="flex h-8 items-center text-[15px] font-semibold">今天的活，停在哪一步</h2>
                 <Steps flow={flow} came={closings && (offline || !closingsOld) ? counted(closings.came, closings.more) : null} used={usedToday === null ? null : counted(usedToday, map!.truncated)} more={work.more} now={now} at={at} red={settled} onStep={setStep} />

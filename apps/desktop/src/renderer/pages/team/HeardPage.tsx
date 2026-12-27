@@ -1,0 +1,124 @@
+/**
+ * 团队 · 协作 · 谁收到什么 (canvas board 83): how much was said today by whom, how far up it went, and the latest of it (shared/heard.ts). A line is a
+ * squad where squads are written, else one agent. Why a thing went where it did, whether it was too much, and the way one took from hand to hand are
+ * told by nothing yet, and not drawn.
+ */
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
+import { clockTime, everyMinute, midnightOf, turned } from "../../../shared/day";
+import { heardToday, type Heard, type HeardRow } from "../../../shared/heard";
+import type { TeamMember } from "../../../shared/team";
+import { useResource, useResources, useZone } from "../../data/hooks";
+import { PageHead } from "../../shell/PageHead";
+import { Age, NothingYet } from "../ReadState";
+import { Face } from "./Face";
+import { WorkParts, type WorkPart } from "./Parts";
+import { Person } from "./Person";
+import { Tabs, type Side } from "./Tabs";
+import { useColumn } from "./useColumn";
+
+/** How many of the latest are shown, each of them read by itself. */
+const latest = 8;
+type Count = "own" | "others" | "lead" | "you";
+const inks = { own: "bg-muted-foreground/60", others: "bg-muted-foreground/60", lead: "bg-(--running)", you: "bg-warning" } as const;
+
+/** Against the most there are in its column. */
+function Bar({ row, of, most }: { row: HeardRow; of: Count; most: number }) {
+  const count = row[of], ink = of === "you" && !row.waits ? "bg-muted-foreground/60" : inks[of];
+  return (
+    <span className="flex items-center gap-2.5 tabular-nums">
+      {count > 0 && <span aria-hidden="true" style={{ width: `calc((100% - 52px) * ${count / most})` }} className={`h-3.5 min-w-1 flex-none rounded-[3px] ${ink}`} />}
+      <span className={count ? "" : "text-muted-foreground"}>{count}</span>
+    </span>
+  );
+}
+
+function Levels({ rows, squads, untold, asked, nameOf }: { rows: HeardRow[]; squads: boolean; untold: number; /** Whether what came to this person was read. */ asked: boolean; nameOf: (row: HeardRow) => ReactNode }) {
+  const columns = ([["own", "组里自己说的"], ["others", squads ? "发给组外的" : "跟别人说的"], ["lead", "报给统筹的"], ["you", "到你的"]] as const)
+    .filter(([of]) => of === "own" ? squads : of === "others" ? !squads || rows.some(row => row.others) : of === "you" ? asked : true);
+  return (
+    <section aria-label="今天的消息停在哪一层" className="overflow-x-auto rounded-lg border border-line-strong bg-card">
+      <table className="w-full min-w-[520px] table-fixed border-collapse">
+        <thead><tr className="h-9 text-label text-text-secondary"><td className="w-[150px]" />{columns.map(([of, name]) => <th key={of} scope="col" className={`px-3 text-left font-normal ${of === "you" ? "w-[104px]" : ""}`}>{name}</th>)}</tr></thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.id} className="h-[43px] border-t border-border">
+              <th scope="row" className="truncate pl-4 pr-2 text-left font-semibold">{nameOf(row)}</th>
+              {columns.map(([of]) => <td key={of} className="px-3">{of === "own" && row.squad === null ? null : <Bar row={row} of={of} most={Math.max(...rows.map(each => each[of]))} />}</td>)}
+            </tr>
+          ))}
+          {untold > 0 && <tr className="h-[43px] border-t border-line-strong bg-background text-text-secondary"><th scope="row" className="pl-4 pr-2 text-left font-normal">认不出是谁的</th><td colSpan={columns.length} className="px-3 tabular-nums">{untold} 条，没算在上面</td></tr>}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function Recent({ all, members, onPerson, onToday }: { all: Heard[]; members: readonly TeamMember[]; onPerson: (memberId: string) => void; onToday: () => void }) {
+  const zone = useZone(), words = useResources("messageWords", all.flatMap(one => one.asked ? [] : [one.id]));
+  const who = (id: string, face: boolean) => {
+    const member = members.find(each => each.id === id)!;
+    return <button type="button" data-opens={face ? id : undefined} onClick={() => onPerson(id)} className="flex min-w-0 items-center gap-2 rounded-sm hover:underline">{face && <Face id={id} name={member.name} size="small" />}<span className={`truncate ${!face && member.lead ? "text-(--running)" : ""}`}>{member.name}</span></button>;
+  };
+  return (
+    <section aria-labelledby="heard-latest" className="flex flex-col">
+      <h2 id="heard-latest" className="flex h-8 items-center text-[15px] font-semibold">最近的</h2>
+      <ul className="@container rounded-lg border border-line-strong bg-card px-4">
+        {all.map(({ id, at, from, to, asked }) => {
+          const read = words.get(id), said = asked?.words ?? read?.data?.words;
+          return (
+            <li key={id} className="grid min-h-[46px] grid-cols-[44px_minmax(0,1fr)_14px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1 border-t border-border py-2 first:border-t-0 @[640px]:grid-cols-[44px_132px_14px_104px_minmax(0,1fr)_auto]">
+              <time dateTime={at} className="text-label tabular-nums text-text-secondary">{clockTime(at, zone)}</time>
+              {who(from, true)}
+              <ChevronRight size={14} role="img" aria-label="发给" className="text-muted-foreground" />
+              {to === null ? <span className={asked?.state === "open" ? "text-warning" : ""}>你</span> : who(to, false)}
+              <span title={said} className={`col-span-full min-w-0 truncate @[640px]:col-span-1 ${said ? "" : "text-text-secondary"}`}>{said ?? (read ? "说了什么没读到" : "正在读")}</span>
+              {asked && (asked.state === "open"
+                ? <button type="button" onClick={onToday} className="col-span-full flex w-fit items-center gap-1 rounded-sm text-label text-warning hover:underline @[640px]:col-span-1">在今天等你<ChevronRight size={13} aria-hidden="true" /></button>
+                : <span className="col-span-full text-label text-text-secondary @[640px]:col-span-1">{asked.state === "answered" ? "你答过了" : "过了时间"}</span>)}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: WorkPart) => void;
+  onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onToday: () => void }) {
+  const zone = useZone(), teamRead = useResource("team"), dayRead = useResource("teamDay"), fileRead = useResource("teamFile"), meRead = useResource("me"), askedRead = useResource("decisions");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => everyMinute(setNow), []);
+  const members = teamRead.data?.members, one = members?.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
+  // Of another day, or from before the messages were kept: it is being read again.
+  const day = zone && dayRead.data?.said as unknown && !turned(dayRead.data, now, zone) ? dayRead.data : null;
+  const head = (
+    <PageHead title="团队"><Tabs at="work" onGo={onSide} /><span className="[&>*+*]:hidden">{([["day", dayRead], ["team", teamRead], ["file", fileRead], ["asked", askedRead]] as const).map(([key, read]) => <Age key={key} read={read} />)}</span>
+      {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
+  );
+  const missed = [teamRead, dayRead, fileRead, meRead].find(read => !read.data);
+  if (missed || !members || !day || !zone) return <>{head}<NothingYet read={missed ?? { ...dayRead, error: null, freshness: "checking" }} thing="团队" /></>;
+
+  const file = fileRead.data!, { rows, all, untold } = heardToday({ day, members, file, decisions: askedRead.data, me: meRead.data!.actorId ?? "", since: midnightOf(now, zone).toISOString() });
+  const nameOf = ({ id, squad }: HeardRow) => squad ?? members.find(member => member.id === id)?.name;
+  return (
+    <div className="appear flex min-h-0 flex-1 flex-col">
+      {head}
+      <div ref={body} className="flex min-h-0 flex-1">
+        {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /> : (
+          <div className="min-w-0 flex-1 overflow-y-auto">
+            <div className="flex flex-col gap-3.5 px-7 py-4">
+              <div className="flex"><WorkParts at="heard" onGo={onPart} /></div>
+              {all.length || untold ? <>
+                <div><h2 className="flex h-8 items-center text-[15px] font-semibold">今天的消息停在哪一层</h2><Levels rows={rows} squads={file.squads.length > 0} untold={untold} asked={!!askedRead.data} nameOf={nameOf} /></div>
+                {!askedRead.data && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
+                {all.length > 0 && <Recent all={all.slice(0, latest)} members={members} onPerson={onPerson} onToday={onToday} />}
+              </> : day.whole && <p>今天还没有谁跟谁说过话。</p>}
+            </div>
+          </div>
+        )}
+        {one && beside && <aside className="flex min-h-0 w-[35%] min-w-[340px] max-w-[420px] flex-none border-l border-border"><Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent} /></aside>}
+      </div>
+    </div>
+  );
+}

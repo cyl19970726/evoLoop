@@ -40,8 +40,8 @@ export function firstLine(content: string): string {
 }
 
 /** `null`: said to this person. */
-export interface Heard { id: string; at: string; from: string; to: string | null; /** What was asked of this person. The words of a message are read by its id. */ words?: string }
-export interface HeardRow { id: string; /** Null: one agent of its own, and `id` is `TeamMember.id`. */ squad: string | null; own: number; others: number; lead: number; you: number }
+export interface Heard { id: string; at: string; from: string; to: string | null; /** What was asked of this person, and whether it still waits for them. The words of a message are read by its id. */ asked?: { words: string; state: "open" | "answered" | "expired" } }
+export interface HeardRow { id: string; /** Null: one agent of its own, and `id` is `TeamMember.id`. */ squad: string | null; own: number; others: number; lead: number; you: number; /** Of `you`: those that still wait. */ waits: number }
 export interface HeardToday { rows: HeardRow[]; /** Newest first. */ all: Heard[]; /** Messages whose sender or receiver cannot be told: in no row. */ untold: number }
 
 /** Which of the team signs with an identity. One that several sign with is nobody's, for it cannot be told whose words they were. */
@@ -66,26 +66,26 @@ export function heardToday({ day, members, file, decisions, me, since }: { day: 
     if (!by || !to) untold += 1; else if (by !== to) all.push({ id, at: when, from: by, to });
   }
   // One that was closed says when it was asked only by a newer service; without that it cannot be told of which day it is.
-  const asked = [...(decisions?.items ?? []).map(({ at, id, title, proposedBy, ...rest }) => ({ id, title, proposedBy, at: at as string | undefined, sessionId: "sessionId" in rest ? rest.sessionId ?? null : null })),
-    ...[...decisions?.recentlyAnswered ?? [], ...decisions?.recentlyExpired ?? []].map(({ askedAt, id, title, proposedBy, sessionId }) => ({ id, title, proposedBy, at: askedAt, sessionId }))];
-  for (const { id, title, proposedBy, at: when, sessionId } of asked) {
+  const asked = [...(decisions?.items ?? []).map(({ at, id, title, proposedBy, ...rest }) => ({ id, title, proposedBy, at: at as string | undefined, state: "open" as const, sessionId: "sessionId" in rest ? rest.sessionId ?? null : null })),
+    ...[...decisions?.recentlyAnswered ?? [], ...decisions?.recentlyExpired ?? []].map(({ askedAt, id, title, proposedBy, state, sessionId }) => ({ id, title, proposedBy, at: askedAt, state, sessionId }))];
+  for (const { id, title, proposedBy, at: when, state, sessionId } of asked) {
     if (!when || Date.parse(when) < Date.parse(since)) continue;
     // The Session that asked tells whose it was better than an identity several may sign with.
     const by = (sessionId ? at(sessionId) : null) ?? signs.get(proposedBy);
-    if (by) all.push({ id, at: when, from: by, to: null, words: title });
+    if (by) all.push({ id, at: when, from: by, to: null, asked: { words: title, state } });
   }
   // By name of the file, whom that is of the list.
   const named = new Map(file.members.map(one => [one.name, signs.get(one.actorId)])), of = new Map<string, string>();
   for (const squad of file.squads) for (const name of [...squad.members, ...squad.lead ? [squad.lead] : []]) { const id = named.get(name); if (id && id !== lead && !of.has(id)) of.set(id, squad.name); }
-  const rows = new Map<string, HeardRow>(), row = (id: string, squad: string | null) => rows.get(id) ?? rows.set(id, { id, squad, own: 0, others: 0, lead: 0, you: 0 }).get(id)!;
+  const rows = new Map<string, HeardRow>(), row = (id: string, squad: string | null) => rows.get(id) ?? rows.set(id, { id, squad, own: 0, others: 0, lead: 0, you: 0, waits: 0 }).get(id)!;
   for (const squad of file.squads) row(`squad:${squad.name}`, squad.title);
   // Kept in the order of the list; one that said nothing has no line of its own.
   const order = new Map(members.map((member, n) => [member.id, n])), alone = [...new Set(all.map(one => one.from))].filter(id => id !== lead && !of.has(id)).sort((a, b) => order.get(a)! - order.get(b)!);
   for (const id of alone) row(id, null);
-  for (const { from, to } of all) {
+  for (const { from, to, asked } of all) {
     if (from === lead) continue;
     const mine = of.get(from), counted = mine ? row(`squad:${mine}`, null) : row(from, null);
-    if (to === null) counted.you += 1; else if (to === lead) counted.lead += 1; else if (mine && of.get(to) === mine) counted.own += 1; else counted.others += 1;
+    if (to === null) { counted.you += 1; if (asked?.state === "open") counted.waits += 1; } else if (to === lead) counted.lead += 1; else if (mine && of.get(to) === mine) counted.own += 1; else counted.others += 1;
   }
   return { rows: [...rows.values()], all: all.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)), untold };
 }
