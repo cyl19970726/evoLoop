@@ -73,7 +73,7 @@ export function neverBeganSenderText(notice: { messageId: string; sessionId: str
 export function longStopText(stop: Pick<LongStop, "provider" | "category" | "openedAt" | "nextProbeAt" | "tasks" | "messages">): string {
   return `【模型服务停着】${providerName(stop.provider)} 的${stop.category === "authentication_failed" ? "登录失效了" : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
     + (stop.tasks || stop.messages ? `在等它的有 ${stop.tasks} 件活、${stop.messages} 句话，都还排着，不用重派。` : "现在没有活在等它。")
-    + (stop.nextProbeAt ? `系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : `系统不会再自己试，要有人${stop.category === "authentication_failed" ? "重新登录，再" : ""}放行。`);
+    + (stop.nextProbeAt ? `${stop.category === "authentication_failed" ? "要先有人重新登录。" : ""}系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : `系统不会再自己试，要有人${stop.category === "authentication_failed" ? "重新登录，再" : ""}放行。`);
 }
 export function longStopOverText(over: Pick<LongStopOver, "provider" | "since" | "stoppedMs" | "releasedAt" | "leftBehind">): string {
   return `【模型服务恢复了】${providerName(over.provider)} 从 ${over.since} 起一共停了 ${lengthText(over.stoppedMs)}，${over.releasedAt} 放行。`
