@@ -184,6 +184,7 @@ import { lineRecipientBinding, lineRecipientConfig, resolveLineRecipient } from 
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import { OwnSessionService } from "./own-sessions/service.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
+import { besideConfiguration, OutsideSchedules } from "./outside-schedules/service.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { acceptorRoute, acceptorUnreachable } from "./own-sessions/acceptor.js";
@@ -1779,6 +1780,7 @@ const app = await buildServer({ service, seats: seatService, ownSessions, ownSes
   groupHarnessGateSettings: groupHarnessWiring.gateSettings, groupHarnessFind: { settings: groupHarnessWiring.find, groupsServedBy },
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
+  outsideSchedules: new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), log: line => console.warn(line) }),
   capabilityTrials,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool, personsOf),

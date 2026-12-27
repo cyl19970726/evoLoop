@@ -298,6 +298,11 @@
       "group": "架构 · 整体"
     },
     {
+      "path": "docs/architecture/outside-schedules.md",
+      "title": "服务外面定时的活",
+      "group": "架构 · 整体"
+    },
+    {
       "path": "docs/architecture/project-data.md",
       "title": "项目数据",
       "group": "架构 · 对象与数据",

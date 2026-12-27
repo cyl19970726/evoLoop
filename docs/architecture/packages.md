@@ -150,7 +150,7 @@ core 是一个包。产品的三部分（见[总览](overview.md#2-系统由什�
 
 ### coordinator 里的装配目录
 
-`apps/coordinator/src/` 按入口和泵分目录：`main.ts` 装配全部端口实现，`server.ts` 是 Fastify 服务，`lease.ts` 持有咨询锁，`migrate.ts` 执行迁移。其余目录各管一类路由或后台循环，例如 `runtime/`（含双运行时路由与托管压缩）、`scheduling/`、`session-messages/`、`session-preparation/`、`direct-input/`、`leader-results/`、`acceptance-relay/`、`task-attention/`、`message-connectors/`、`orchestration/`、`documents/`、`references/`、`knowledge/`、`hub/`（机器长连接与转发）、`drain/`（发布排空）、`ops-alerts/`。
+`apps/coordinator/src/` 按入口和泵分目录：`main.ts` 装配全部端口实现，`server.ts` 是 Fastify 服务，`lease.ts` 持有咨询锁，`migrate.ts` 执行迁移。其余目录各管一类路由或后台循环，例如 `runtime/`（含双运行时路由与托管压缩）、`scheduling/`、`outside-schedules/`（只读电脑自己定时跑的活）、`session-messages/`、`session-preparation/`、`direct-input/`、`leader-results/`、`acceptance-relay/`、`task-attention/`、`message-connectors/`、`orchestration/`、`documents/`、`references/`、`knowledge/`、`hub/`（机器长连接与转发）、`drain/`（发布排空）、`ops-alerts/`。
 
 ### 什么时候新建一个包
 
