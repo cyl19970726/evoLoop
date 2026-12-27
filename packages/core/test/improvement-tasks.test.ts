@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contentWithAcceptance } from "../src/live-use.js";
 import { assertAfterCloseLine } from "../src/required-lines.js";
-import { agreedText, improvementGaps, readImprovement, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
+import { agreedText, agreedTo, improvementGaps, improvementInShort, plainHeadings, readImprovement, sameChange, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
 
 const body = (more: Record<string, string | null> = {}) => Object.entries({
   出自哪件真事: "上周三夜班的一次交接。", 什么毛病: "同一个问题被问了两遍。",
@@ -51,7 +51,7 @@ test("only the author's own headings are read: not an example in a code block, n
   assert.equal(readImprovement(`${example}\n${body()}`).installBy, "2027-02-03");
   const withTable = contentWithAcceptance(body(), [{ how: "打开", expect: "看到" }], "没人看");
   assert.deepEqual(improvementGaps(readImprovement(withTable), plan), []);
-  assert.equal(agreedText(withTable), agreedText(body()));
+  assert.notEqual(agreedText(withTable), agreedText(body()), "but what is accepted is part of what was agreed to");
 });
 
 test("marks, colons and separators people really type are read the same", () => {
@@ -64,6 +64,26 @@ test("the numbers before may say how they are counted: that line is neither a ga
   assert.deepEqual(gaps({ 以前的数: "一周里重复问了 7 次\n数法：重复提问，只算夜班" }), []);
   assert.deepEqual(gaps({ 以前的数: "数法：重复提问，只算夜班\n\n一周里重复问了 7 次" }), []);
 });
+
+test("in short: the first sentence of what is wrong, and the one line that says what it becomes", () => {
+  const short = (fault: string, rest: string) => improvementInShort(body({ 什么毛病: fault, ...what("规矩", "night-a", "没有", rest) }));
+  assert.deepEqual(short("交接只写做到哪。客人被问了两遍。", "\n原来：只写做到哪。\n- **改成**：先写问过什么。\n"), { fault: "交接只写做到哪。", change: "先写问过什么" });
+  assert.deepEqual(short("- **交接只写做到哪**\n- 还有别的", ""), { fault: "交接只写做到哪", change: null });
+  assert.deepEqual(short("```\n报错\n```\n\n一开就报错！要重开。", "改成：甲\n改成：乙"), { fault: "一开就报错！", change: null }, "two of them are not one, and what the machine said is not a sentence");
+  assert.deepEqual(improvementInShort(""), { fault: null, change: null });
+});
+
+test("the same change is the same words about what changes and for whom: for more people it is another one", () => {
+  const change = (who: string, to = "先写问过什么。") => body(what("规矩", who, "没有", `\n改成：${to}`));
+  assert.ok(sameChange(change("night-a"), change("night-a").replace("2027-02-03", "2027-03-03"))); assert.ok(sameChange(change("night-a"), change("night-a").replaceAll("\n", "\r\n")));
+  assert.ok(!sameChange(change("night-a"), change("所有人"))); assert.ok(!sameChange(change("night-a"), change("night-a", "只写问过什么。")));
+  const under = (how: string) => `${change("night-a", "照下面的新写法。")}\n## 新写法\n\n${how}\n`;
+  assert.ok(sameChange(under("先写问过什么"), under("先写问过什么"))); assert.ok(!sameChange(under("先写问过什么"), under("只写做到哪")), "what it becomes may stand further down: every word counts");
+  assert.ok(!sameChange(body(what("规矩")), body(what("规矩"))), "where no line says what it becomes, nothing is said about it");
+});
+
+test("headings are shown without their marks, and an example in a code block stays as it is", () =>
+  assert.equal(plainHeadings("## 什么毛病：\r\n字\n### **一** ##\n```\n# 留着\n```\n#不是"), "【什么毛病】\n字\n【一】\n```\n# 留着\n```\n#不是"));
 
 test("money needs the line that says how it was worked out; 说不准 about money counts as money", () => {
   const missing = ["改哪一样（花钱，要写怎么推出来的）"];
@@ -130,6 +150,11 @@ test("what was agreed to is the whole text but the date it goes in, and nothing 
   assert.notEqual(agreedText(`${body()}\n\n还有一句。`), agreed);
   assert.equal(agreedText(`${body()}\n\n`), agreed, "blank lines at the end say nothing");
   assert.notEqual(agreedText(body({ 哪天装: "2027-02-03\n### 改哪一样\n哪一类：规矩" })), agreed);
+  const table = (row: string) => `${body()}\n\n[//]: # (evoloop:acceptance)\n## 怎样算完成\n\n${row}\n\n[//]: # (/evoloop:acceptance)\n`;
+  assert.notEqual(agreedText(table("1. 第一行就是")), agreed, "the acceptance table is part of it"); assert.notEqual(agreedText(table("1. 改成：别的一套")), agreedText(table("1. 第一行就是")));
+  const task = { content: body(), acceptance: "第一行就是已经问过什么" };
+  assert.notEqual(agreedTo({ ...task, acceptance: "随便写一行就行" }), agreedTo(task), "written beside it, it is part of it too");
+  assert.equal(agreedTo({ ...task, content: body({ 哪天装: "2027-02-05" }) }), agreedTo(task));
 });
 
 test("a Role is the Leader's by its template or because the project's notices go to it; one with neither template nor class is not known", () => {

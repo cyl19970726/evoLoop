@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { duration, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, type Step } from "../src/renderer/pages/agent/rows";
+import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -110,4 +110,85 @@ test("words kept by one's own stop only say they are waiting: the line above the
   assert.equal(waitReason("RECOVERY_BLOCKED", "会话停住了，要放行。", false, true), "");
   assert.equal(waitReason("RECOVERY_BLOCKED", "会话停住了，要放行。", false), "它停着");
   assert.equal(waitReason("SESSION_BUSY", null, false, true), "对方正忙");
+});
+
+// ---- The line between two days, and when something was said ------------------------------------------------------------------------------
+
+const zone = "Asia/Shanghai";
+/** Minutes around the project's midnight: 16:00 UTC is 00:00 in the project. */
+const night = (minute: number) => new Date(Date.UTC(2026, 11, 24, 16, minute)).toISOString();
+const when = (id: string, minute: number | null, role: "input" | "assistant" = "input", turnId = "t1") =>
+  ({ ...said(id, 0, role, id, turnId), occurredAt: minute === null ? null : night(minute) }) as WorkspaceEntry;
+const days = (rows: ReturnType<ReturnType<typeof rowBuilder>>) => ids(rows).filter(id => id.startsWith("day:"));
+
+test("a line stands where a day turns in the project's zone, and none within one day", () => {
+  const entries = [when("a", -10), when("b", -5), when("c", 5), when("d", 20)];
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, [], false, true, zone)), ["a", "b", "day:2026-12-25", "c", "d"]);
+  // Where the zone is another, the day does not turn there.
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, [], false, true, "Europe/London")), ["a", "b", "c", "d"]);
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, [], false, true)), ["a", "b", "c", "d"], "no zone heard of: no line");
+});
+
+test("the first row has a line above it only when everything above has been read", () => {
+  const entries = [when("a", -10), when("b", 10)];
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, [], false, false, zone)), ["day:2026-12-24", "a", "day:2026-12-25", "b"]);
+  assert.deepEqual(ids(rowBuilder()([segment(entries)], closed, [], false, true, zone)), ["a", "day:2026-12-25", "b"]);
+});
+
+test("an entry without a time stays with the one before it", () => {
+  assert.deepEqual(ids(rowBuilder()([segment([when("a", -10), when("n", null, "assistant"), when("c", 5)])], closed, [], false, true, zone)), ["a", "n", "day:2026-12-25", "c"]);
+});
+
+test("reading older ones in keeps the names of the lines and of the rows under them", () => {
+  const build = rowBuilder(), older = [when("a", -30), when("b", -20)], read = [when("c", 5), when("d", 24 * 60 + 5)];
+  const first = build([segment(read)], closed, [], false, true, zone);
+  assert.deepEqual(ids(first), ["c", "day:2026-12-26", "d"]);
+  const after = build([segment([...older, ...read])], closed, [], false, true, zone);
+  assert.deepEqual(ids(after), ["a", "b", "day:2026-12-25", "c", "day:2026-12-26", "d"]);
+  for (const id of ["c", "day:2026-12-26", "d"]) assert.equal(after.find(row => row.id === id), first.find(row => row.id === id), `${id} is the same object`);
+  // The date and no more: nothing in the row says 今天 or 昨天, which midnight would make wrong.
+  assert.deepEqual(after.find(row => row.id === "day:2026-12-26"), { kind: "day", id: "day:2026-12-26", date: "2026-12-26" });
+});
+
+test("a long conversation has its days worked out once each, not once for every row", t => {
+  // Working out a date in a zone is slow: once a row, twenty thousand of them cost a second at every word that arrives.
+  const worked = t.mock.method(Date.prototype, "toLocaleDateString");
+  const rows = rowBuilder()([segment(Array.from({ length: 600 }, (_, n) => when(`e${n}`, n * 10)))], closed, [], false, false, zone);
+  assert.equal(days(rows).length, 5);
+  assert.ok(worked.mock.callCount() < 40, `${worked.mock.callCount()} dates for ${rows.length} rows over ${days(rows).length} days`);
+});
+
+test("a change of session next to a new day is one line, which writes the date", () => {
+  const at = (handoverMinute: number) => [segment([when("a", -10)]), segment([when("s", 5, "input", "t2")], [turn("t2")], { sessionKey: "owned:s2", handover: { at: night(handoverMinute), by: "使用者", reason: "换人" } } as Partial<ChatSegment>)];
+  for (const minute of [1, -1]) {
+    const rows = rowBuilder()(at(minute), closed, [], false, true, zone);
+    assert.deepEqual(days(rows), [], `the change at ${minute}`);
+    const handover = rows.find(row => row.kind === "handover")!;
+    assert.equal(handover.kind === "handover" && handover.day, "2026-12-25");
+  }
+  // Within one day the change stands as it did.
+  const same = rowBuilder()([segment([when("a", 1)]), segment([when("s", 5, "input", "t2")], [turn("t2")], { sessionKey: "owned:s2", handover: { at: night(2), by: "使用者", reason: "换人" } } as Partial<ChatSegment>)], closed, [], false, true, zone);
+  const stands = same.find(row => row.kind === "handover")!;
+  assert.equal(stands.kind === "handover" && stands.day, null);
+});
+
+test("an opened fold is not cut by a new day; the line comes before what follows it", () => {
+  const steps = [{ ...ran("x", 1), occurredAt: night(-1) }, { ...ran("y", 2), occurredAt: night(1) }] as WorkspaceEntry[];
+  const rows = rowBuilder()([segment([when("a", -10), ...steps, when("c", 5, "assistant")])], { ...closed, open: new Set(["steps:x"]) }, [], false, true, zone);
+  assert.deepEqual(ids(rows), ["a", "steps:x", "step:x", "step:y", "day:2026-12-25", "c"]);
+});
+
+test("words say when they were said: their own time, else when their turn began, else nothing", () => {
+  const rows = rowBuilder()([segment([when("a", -10), when("b", null, "assistant"), when("c", null, "assistant", "t2")], [turn("t1", { startedAt: night(-12) }), turn("t2", { startedAt: null })])], closed, [], false);
+  assert.deepEqual(rows.map(row => row.kind === "input" || row.kind === "answer" ? row.at : "?"), [night(-10), night(-12), null]);
+});
+
+test("how long a running command has run, and yellow from a minute on", () => {
+  const since = night(0), from = Date.parse(since);
+  assert.deepEqual(elapsed(since, from + 12_400), { words: "12 秒", late: false });
+  assert.deepEqual(elapsed(since, from + 59_999), { words: "59 秒", late: false });
+  assert.deepEqual(elapsed(since, from + 60_000), { words: "1 分钟", late: true });
+  assert.deepEqual(elapsed(since, from + 100_900), { words: "1 分 40 秒", late: true });
+  // A clock behind the service's shows nothing odd.
+  assert.deepEqual(elapsed(since, from - 5_000), { words: "不到 1 秒", late: false });
 });

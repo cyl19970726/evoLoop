@@ -10,6 +10,9 @@ const ENDS = { li: ["li"], dt: ["dt", "dd"], dd: ["dt", "dd"], tr: ["tr", "tbody
 /** …unless one of these stands between them. */
 const KEEPS = { li: ["ul", "ol"], dt: ["dl"], dd: ["dl"], tr: ["table"], td: ["table"], th: ["table"], option: ["select"], thead: ["table"], tbody: ["table"] };
 
+/** So deep things go into one another. What is deeper is only the words of the last one: whoever goes from thing to thing has an end. */
+const DEEPEST = 512;
+
 export const MARK = "data-cv";
 
 /**
@@ -23,9 +26,9 @@ export const MARK = "data-cv";
 export function parse(html) {
   /** @type {El} */
   const root = { type: "el", tag: "#root", name: "#root", id: "", attrs: [], kids: [], parent: null, start: 0, openEnd: 0, closeStart: html.length, end: html.length, raw: false };
-  let at = root, i = 0, textFrom = 0;
+  let at = root, i = 0, textFrom = 0, deep = 0, deepest = 0;
   const flush = (/** @type {number} */ to) => { if (to > textFrom) at.kids.push({ type: "text", text: html.slice(textFrom, to), start: textFrom, end: to, parent: at }); };
-  const finish = (/** @type {number} */ closeStart, /** @type {number} */ end) => { at.closeStart = closeStart; at.end = end; at = /** @type {El} */ (at.parent); };
+  const finish = (/** @type {number} */ closeStart, /** @type {number} */ end) => { at.closeStart = closeStart; at.end = end; at = /** @type {El} */ (at.parent); deep--; };
   while (i < html.length) {
     const lt = html.indexOf("<", i);
     if (lt < 0) break;
@@ -63,10 +66,18 @@ export function parse(html) {
       i = textFrom = el.end;
       continue;
     }
-    at = el;
+    at = el; deepest = Math.max(deepest, ++deep);
   }
   flush(html.length);
   while (at.parent) finish(html.length, html.length);
+  if (deepest >= DEEPEST) {
+    let row = [root]; for (let i = 0; i < DEEPEST; i++) row = row.flatMap(elements);
+    for (const el of row) {
+      const left = el.kids.toReversed(), said = /** @type {Txt[]} */ ([]);
+      for (let kid = left.pop(); kid; kid = left.pop()) if (kid.type === "text") said.push({ ...kid, parent: el }); else if (!kid.raw) for (const one of kid.kids.toReversed()) left.push(one);
+      if (!el.raw) el.kids = said;
+    }
+  }
 
   const scope = find(root, el => el.tag === "x-dc") ?? find(root, el => el.tag === "body") ?? root;
   /** @type {Map<string, El>} */

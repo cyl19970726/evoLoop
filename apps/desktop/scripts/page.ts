@@ -69,8 +69,8 @@ export class Page {
       this.socket.send(JSON.stringify({ id, method, params })); });
   }
   async read<T>(expression: string): Promise<T> { return (await this.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value as T; }
-  async until(text: string, every = 50): Promise<void> {
-    for (let tries = 0; !await this.read<boolean>(`document.body.innerText.includes(${JSON.stringify(text)})`); tries += 1) {
+  async until(text: string, every = 50, within = "body"): Promise<void> {
+    for (let tries = 0; !await this.read<boolean>(`[...document.querySelectorAll(${JSON.stringify(within)})].some(part => part.innerText.includes(${JSON.stringify(text)}))`); tries += 1) {
       if (tries * every > 15_000) throw new Error(`never saw "${text}"; the page ends with: ${await this.read("document.body.innerText.slice(-400)")}`);
       await wait(every);
     }

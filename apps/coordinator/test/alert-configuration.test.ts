@@ -70,3 +70,9 @@ test("the outlet never throws, never copies the address or the answer into its r
   assert.deepEqual(timed, { ok: false, error: "timed out" });
   assert.deepEqual(await sendAlert({ kind: "webhook", url: "https://x.example.test/", headers: {}, timeoutMs: 500 }, message, (async () => new Response("body with a token", { status: 503 })) as never), { ok: false, error: "HTTP 503" });
 });
+
+test("a scheduler that reports an error is not said to run nothing: the rest of that round was done; one that does not tick at all is", () => {
+  const said = (schedulingState: string) => buildAlert({ projectId: "p", key: "scheduling:1", kind: "scheduling_stall", event: "opened", openedAt: "2026-12-01T00:00:00.000Z", resolvedAt: null, details: { schedulingState, lastTickAt: null } }).text;
+  assert.match(said("error"), /出错的那部分没做成，别的日程不一定受影响/); assert.doesNotMatch(said("error"), /不会开 Run/);
+  assert.match(said("idle"), /日程在此期间不会开 Run/); assert.doesNotMatch(said("idle"), /不一定受影响/);
+});

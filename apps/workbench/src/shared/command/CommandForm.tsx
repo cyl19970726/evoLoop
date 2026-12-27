@@ -137,6 +137,8 @@ export interface CommandFrameProps {
   extraCommand?: ExtraCommand | undefined;
   /** Why sending waits (the content on screen is being checked), or nothing. */
   paused?: string | null | undefined;
+  /** Nothing is chosen yet: the button is off, and the form itself says what there is to choose. */
+  unready?: boolean | undefined;
   danger?: boolean | undefined;
   /** The last write was applied and read back. */
   saved?: boolean | undefined;
@@ -159,7 +161,7 @@ export interface CommandFrameProps {
 export function CommandFrame({ context, command, label, submitLabel, dirty, onSubmit, onKeep, onRefill, onReread, keepLabel, keepNote, baselineTitle, moved = false,
   changedFields = [], conflicts, onResolve,
   permission, decision = false, extraCommand, paused, danger, saved, copy, rereading, onCancel, cancelLabel = "收起", actions,
-  surface = "muted", layout = "stack", submitOnModEnter, className, children }: CommandFrameProps) {
+  surface = "muted", layout = "stack", submitOnModEnter, unready, className, children }: CommandFrameProps) {
   const block = React.useContext(CommandBlock);
   // Controls of the form that are still reading their choices (FormPendingContext): the form does not send meanwhile.
   const [reading, setReading] = React.useState<Record<string, string>>({});
@@ -172,7 +174,7 @@ export function CommandFrame({ context, command, label, submitLabel, dirty, onSu
   const denied = permissionText(context.principal, context.projectId, needed, decision, extraCommand);
   const blocked = !!block || context.blocked;
   const changed = command.baselineChanged || moved;
-  const disabled = !!denied || blocked || command.busy || changed || command.unconfirmed || !!waiting;
+  const disabled = !!denied || blocked || command.busy || changed || command.unconfirmed || !!waiting || !!unready;
   const reread = onReread ?? context.onChanged;
   const submitButton = <Button type="submit" variant={danger ? "danger" : "primary"} size={layout === "inline" ? "default" : "compact"} disabled={disabled}
     className="shrink-0">{command.busy ? "正在提交…" : submitLabel}</Button>;

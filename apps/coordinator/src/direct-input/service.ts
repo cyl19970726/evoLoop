@@ -1,4 +1,4 @@
-import type { MessageTaskContext, RecoveryHold } from "@evoloop/contracts/session-messages";
+import { holdMarks, type MessageTaskContext, type RecoveryHold } from "@evoloop/contracts/session-messages";
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import type { DirectInputCommand, DirectInputGrant, DirectInputReceipt, DirectInputRecord, DirectInputCapability } from "@evoloop/contracts/direct-input";
 import { publicDirectInput } from "@evoloop/contracts/direct-input";
@@ -92,7 +92,7 @@ export class DirectInputService {
     const stopped=(state:{state:string;stop?:RecoveryHold|null;unsettled?:RecoveryHold|null})=>{
       // A Turn that ended without a completion time still counts as running until it is checked.
       const why=state.state==="idle"?state.stop:state.unsettled;
-      return why?{...result(false,null,null,why.code,why.reason),canRelease:why.canRelease}:null;
+      return why?{...result(false,null,null,why.code,why.reason),canRelease:why.canRelease,...holdMarks(why)}:null;
     };
     let grant:DirectInputGrant,binding:RuntimeBinding;
     try{({grant,binding}=await this.deps.admission(principal,projectId,sessionId,context));}
@@ -134,8 +134,8 @@ export class DirectInputService {
           result(false,null,null,"NATIVE_TURN_NOT_ACTIVE");
       }catch{return result(false,null,null,"NATIVE_TURN_UNKNOWN");}
     }
-    if(await this.deps.store.providerHeld(projectId,sessionId))return result(false,null,null,"PROVIDER_HELD",
-      "the model provider is paused for quota or authentication; messages are saved queued and go out with the release");
+    if(await this.deps.store.providerHeld(projectId,sessionId))return {...result(false,null,null,"PROVIDER_HELD",
+      "the model provider is paused for quota or authentication; messages are saved queued and go out with the release"),...holdMarks(state)};
     if(!grant.canStart)return result(false,null,null,"DIRECT_START_DISABLED");
     if(!capabilities.delivery.idleTurnStart)return result(false,null,null,"NATIVE_IDLE_START_UNAVAILABLE");
     if(grant.maxTurns!==undefined&&state.used>=grant.maxTurns)
