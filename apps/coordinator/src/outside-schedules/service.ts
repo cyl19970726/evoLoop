@@ -14,11 +14,11 @@ export const besideConfiguration = (configuration: string | undefined): string |
 const MINUTE = 60_000, DAY = 86_400_000, MOST_BYTES = 256 * 1024, AT_ONCE = 4, MOST_MS = 3000;
 /** Looks that are no further apart than this count as looking all the time: the alerts may be told to go round every five minutes only. */
 export const NO_GAP_MS = 6 * MINUTE;
-/** With `sources`: by entry that cannot be read, what it is read from. It names files: compared, and never told or written down as it is. */
-export type OwnRoutines = OutsideRoutines & { sources: ReadonlyMap<string, string>;
+/** With `sources`: by entry that cannot be read, what it is read from. It names files: compared, and never told or written down as it is. `silent`: the timers were asked for them and said nothing. */
+export type OwnRoutines = OutsideRoutines & { sources: ReadonlyMap<string, string>; silent: ReadonlySet<string>;
   /** Whether this time, which a bell called and the list did not have, is settled: it is on the list now, or was certainly not called for a day. */ settled: (key: string) => boolean };
-interface Look { list: OutsideRoutines["list"]; wrong: number; entries: Entry[]; items: Map<string, OutsideRoutine>; /** By entry that cannot be read: what it is read from. Names files: never given to anybody. */ sources: Map<string, string>; /** By bell: the times called in the last day that are not on the list, since that was last written. */ notListed: Map<string, string[]>; /** By bell. */ settled: Map<string, (key: string) => boolean> }
-const nothing = (list: OutsideRoutines["list"]): Look => ({ list, wrong: 0, entries: [], items: new Map(), sources: new Map(), notListed: new Map(), settled: new Map() });
+interface Look { list: OutsideRoutines["list"]; wrong: number; entries: Entry[]; items: Map<string, OutsideRoutine>; /** By entry that cannot be read: what it is read from. Names files: never given to anybody. */ sources: Map<string, string>; silent: Set<string>; /** By bell: the times called in the last day that are not on the list, since that was last written. */ notListed: Map<string, string[]>; /** By bell. */ settled: Map<string, (key: string) => boolean> }
+const nothing = (list: OutsideRoutines["list"]): Look => ({ list, wrong: 0, entries: [], items: new Map(), sources: new Map(), silent: new Set(), notListed: new Map(), settled: new Map() });
 
 export class OutsideSchedules {
   private kept: { at: number; look: Promise<Look> } | null = null;
@@ -39,8 +39,8 @@ export class OutsideSchedules {
   }
   /** What is written down and told for this project (watch.ts), and for no other. */
   async own(projectId: string): Promise<OwnRoutines> {
-    const { entries, said } = await this.of(projectId, () => false), { sources, settled } = await this.look(), bells = new Set(entries.flatMap(entry => entry.read.bell ?? []));
-    return { ...said, settled: key => [...bells].every(bell => settled.get(bell)?.(key) ?? true), sources: new Map(said.items.flatMap(({ id }) => sources.has(id) ? [[id, sources.get(id)!] as const] : [])) };
+    const { entries, said } = await this.of(projectId, () => false), { sources, silent, settled } = await this.look(), bells = new Set(entries.flatMap(entry => entry.read.bell ?? []));
+    return { ...said, silent, settled: key => [...bells].every(bell => settled.get(bell)?.(key) ?? true), sources: new Map(said.items.flatMap(({ id }) => sources.has(id) ? [[id, sources.get(id)!] as const] : [])) };
   }
 
   private async of(projectId: string, alsoSees: (entry: Entry) => boolean): Promise<{ entries: Entry[]; said: OutsideRoutines }> {
@@ -97,7 +97,7 @@ export class OutsideSchedules {
       const known = new Set([...list.keys.get(name) ?? []].map(key => key.slice(0, 64))), called = new Set(strays(name, dayAgo)), certain = !!book?.logRead && book.todayKnown && book.knownFrom !== null && book.knownFrom <= dayAgo;
       return [name, (key: string) => known.has(key) || certain && !called.has(key)] as const;
     }));
-    return { list: "read", wrong: list.wrong, entries: list.entries, items, sources, notListed, settled };
+    return { list: "read", wrong: list.wrong, entries: list.entries, items, sources, notListed, settled, silent: new Set(list.entries.flatMap(({ id, read }) => read.launchd && !answered.has(read.launchd) ? [id] : [])) };
   }
 
   private async one(entry: Entry, now: number, listedAt: number, { limit, programs, sources, answered }: { limit: AbortSignal; programs: AbortSignal; sources: Map<string, string>; answered: Set<string> }): Promise<OutsideRoutine> {

@@ -197,6 +197,9 @@ test("over only when it is: neither a wider lateness, nor timers that once say n
   exit = 1; assert.deepEqual(await told("21T13:33:00"), []); assert.deepEqual((await p.rows("disk")).at(-1), ["21T13:30:00", "failed"]);
   exit = 0; await p.put("disk.log", "", at("21T16:30:00")); assert.deepEqual(await told("21T16:31:00"), [["resolved", "清磁盘", "failed", "seen"]]);
   assert.deepEqual((await p.rows("disk")).slice(1), [["21T13:30:00", "failed"], ["21T16:30:00", "seen"]]);
+  // Missed, then it runs and goes wrong: silence of the timers does not make that good either.
+  assert.deepEqual(await told("21T20:00:01"), [["opened", "清磁盘", "missed", undefined]]); exit = 1; await p.put("disk.log", "", at("21T20:30:00")); assert.deepEqual(await told("21T20:31:01"), []);
+  exit = null; await p.put("disk.log", "", at("21T20:32:00")); assert.deepEqual(await told("21T20:32:01"), []); exit = 0; await p.put("disk.log", "", at("21T23:30:00")); assert.deepEqual(await told("21T23:31:01"), [["resolved", "清磁盘", "missed", "seen"]]);
 
   // Gone for good: then it is off the list, and that is not that it went well.
   await p.result("22T05:31:00", false); assert.deepEqual((await told("22T05:32:00")).filter(([, title]) => title === "每天备份"), [["opened", "每天备份", "failed", undefined]]);

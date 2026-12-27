@@ -40,7 +40,7 @@ export class OutsideWatch {
   }
 
   private async one(projectId: string, now: number): Promise<Found> {
-    const { pool, schedules } = this.deps, { list, wrong, notListed, settled, items, sources } = await schedules.own(projectId), ids = items.map(item => item.id), on = ids.join(" ");
+    const { pool, schedules } = this.deps, { list, wrong, notListed, settled, items, sources, silent } = await schedules.own(projectId), ids = items.map(item => item.id), on = ids.join(" ");
     const lasts = (what: string, is: boolean) => { const blind = this.since(`${projectId} ${what}`, is, now, 0); return !!blind && now - blind.since >= BLIND_MS; };
     // A list that is not there for a moment is one that somebody is putting there.
     const gone = lasts(" none", list === "none"), found: Found = { list: list === "none" && !gone ? "unreadable" : list, wrong, notListed, settled, items: [], tellUnreadable: false, tellWrong: false };
@@ -56,7 +56,7 @@ export class OutsideWatch {
       await watchOutside(pool, projectId, ids, new Date(now - 1).toISOString());
       known = await outsideRuns(pool, entries);
     }
-    const of = (item: OutsideRoutine) => known.get(`${projectId} ${item.id}`), fresh = items.flatMap(item => { const before = of(item); return before ? toWrite(item, before, now) : []; });
+    const of = (item: OutsideRoutine) => { const before = known.get(`${projectId} ${item.id}`); return before && { ...before, silent: silent.has(item.id) }; }, fresh = items.flatMap(item => { const before = of(item); return before ? toWrite(item, before, now) : []; });
     await recordOutsideRuns(pool, projectId, fresh);
     for (const item of items) {
       const before = of(item), source = sources.get(item.id) ?? null, blind = this.since(`${projectId} ${item.id}`, source !== null, now, item.lateMinutes * MINUTE);

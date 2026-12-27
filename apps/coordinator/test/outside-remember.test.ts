@@ -14,7 +14,7 @@ const item = (when: OutsideRoutine["when"], state: OutsideRoutine["state"], more
 const run = (due: string, state: OutsideRun["state"], seen: string | null = null, found = due): OutsideRun => ({ scheduleId: "one", dueAt: iso(due), state, seenAt: seen && iso(seen), foundAt: iso(found) });
 const known = (since: string, ...runs: OutsideRun[]): OutsideKnown => ({ since: at(since), runs });
 /** Looked at all the time, if nothing else is said. */
-const verdict = (of: OutsideRoutine, on: OutsideKnown, now: number, lookingSince = 0) => verdictOf(of, on, now, lookingSince);
+const verdict = (of: OutsideRoutine, on: Parameters<typeof verdictOf>[1], now: number, lookingSince = 0) => verdictOf(of, on, now, lookingSince);
 const brief = (runs: OutsideRun[]) => runs.map(({ dueAt, state }) => [dueAt.slice(8, 16), state]);
 
 test("each time a daily one was due is written once, from when the service began to look, and again only when it went another way", () => {
@@ -82,6 +82,12 @@ test("it is over only with a run that came after the alert, whatever the state i
 });
 
 test("a run that went wrong stays that when it is seen once without what the timers say of its end", () => {
+  // Its file moves with every run, also when each goes wrong: what the timers do not say is no news, and what they say is.
+  const ring = item(every(1), "seen", { atUtc: iso("27T01:05:00") }), bad = known("20T00:00:00", run("27T01:00:00", "failed", "27T01:00:00")), now5 = at("27T01:05:30");
+  assert.deepEqual([toWrite(ring, { ...bad, silent: true }, now5), verdict(ring, { ...bad, silent: true }, now5)], [[], null]);
+  assert.deepEqual([brief(toWrite(ring, bad, now5)), verdict(ring, bad, now5)], [[["27T01:05", "seen"]], { bad: null, how: "seen" }]);
+  const good = known("20T00:00:00", run("27T01:00:00", "missed")); assert.deepEqual(verdict(ring, { ...good, silent: true }, now5), { bad: null, how: "seen" }, "after a miss, that it moved is news");
+  assert.equal(verdict(item(every(180), "seen", { atUtc: iso("27T01:00:00") }), bad, now5), null, "the same run");
   const on = known("20T00:00:00", run("27T01:00:00", "failed", "27T01:00:00")), again = (seen: string) => item(every(180), "seen", { atUtc: iso(seen) });
   assert.deepEqual(toWrite(again("27T01:00:00"), on, at("27T01:02:00")), []); assert.deepEqual(brief(toWrite(again("27T01:03:00"), on, at("27T01:04:00"))), [["27T01:00", "seen"]], "it moved again: the run went on");
   const daily1 = item(daily, "seen", { atUtc: iso("27T05:33:00"), slots: [slot("27T05:30:00", "seen", "27T05:33:00")] }), before = run("27T05:30:00", "failed", "27T05:33:00");

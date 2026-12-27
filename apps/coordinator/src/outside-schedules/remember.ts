@@ -17,8 +17,10 @@ const isRun = (state: string): state is OutsideRun["state"] => state === "ran" |
 const due = (slot: OutsideSlot) => Date.parse(slot.expectedAtUtc);
 /** It runs, nothing of it moved since it was due, and the time by which something should have come of it is over: it may hang. */
 const hangs = (item: OutsideRoutine, slot: OutsideSlot, now: number) => slot.state === "running" && slot.atUtc === null && now >= due(slot) + late(item);
-/** The same run, seen once without what the timers say of its end: that it went wrong is still what is known of it. */
-const lessKnown = (before: Pick<OutsideRun, "state" | "seenAt"> | undefined, state: string, at: string | null) => before?.state === "failed" && state === "seen" && before.seenAt === at;
+/** With whether the timers said nothing this time. */
+type Known = OutsideKnown & { silent?: boolean };
+/** It went wrong, and now only that its file moved can be seen: the same run, or the timers, which alone say how it ends, said nothing. That is no news. */
+const lessKnown = (before: Pick<OutsideRun, "state" | "seenAt"> | undefined, state: string, at: string | null, silent = false) => before?.state === "failed" && state === "seen" && (silent || before.seenAt === at);
 
 /**
  * What is wrong with it, with which time it was due, and from when on that could be told: null when nothing is, or when it does not count. What was due before
@@ -44,17 +46,17 @@ function wrong(item: OutsideRoutine, since: number, now: number): { bad: "missed
 }
 
 /** What is new and to be written down. Nothing from before the service began to look at it: that place stays empty. */
-export function toWrite(item: OutsideRoutine, known: OutsideKnown, now: number): OutsideRun[] {
+export function toWrite(item: OutsideRoutine, known: Known, now: number): OutsideRun[] {
   const run = (dueAt: string, state: OutsideRun["state"], seenAt: string | null): OutsideRun => ({ scheduleId: item.id, dueAt, state, seenAt, foundAt: iso(now) });
   if (item.when.kind === "daily") return item.slots.flatMap(slot => {
     const state = hangs(item, slot, now) ? "missed" : slot.state, before = known.runs.find(one => one.dueAt === slot.expectedAtUtc);
-    return isRun(state) && due(slot) >= known.since && before?.state !== state && !lessKnown(before, state, slot.atUtc) ? [run(slot.expectedAtUtc, state, slot.atUtc)] : [];
+    return isRun(state) && due(slot) >= known.since && before?.state !== state && !lessKnown(before, state, slot.atUtc, known.silent) ? [run(slot.expectedAtUtc, state, slot.atUtc)] : [];
   });
 
   const last = known.runs[0], bad = wrong(item, known.since, now), state = item.state === "running" && item.when.kind !== "always" ? "missed" : item.state;
   if (item.when.kind === "always" ? state !== "running" && state !== "missed" : !isRun(state)) return [];
   if ((state === "missed" || state === "failed") && !bad) return [];
-  if (onlyChanges(item) && last?.state === state || lessKnown(last, state, item.atUtc)) return [];
+  if (onlyChanges(item) && last?.state === state || lessKnown(last, state, item.atUtc, known.silent)) return [];
   if (state === "running") return [run(iso(now), state, iso(now))];
   if (state === "missed" || item.missedSinceUtc) return last?.dueAt === bad!.dueAt && last.state === state ? [] : [run(bad!.dueAt, state as OutsideRun["state"], item.atUtc)];
   if (!item.atUtc || Date.parse(item.atUtc) < known.since) return [];
@@ -65,12 +67,13 @@ export function toWrite(item: OutsideRoutine, known: OutsideKnown, now: number):
 
 export type OutsideVerdict = { bad: "missed" | "failed"; dueAt: string; foundAt: string; afterwards: boolean } | { bad: null; how: "ran" | "seen" | "running" };
 /** What there is to tell of it: something is wrong, or it goes well; null when neither can be said. `lookingSince`: since when the service looks without a gap. */
-export function verdict(item: OutsideRoutine, known: OutsideKnown, now: number, lookingSince: number): OutsideVerdict | null {
+export function verdict(item: OutsideRoutine, known: Known, now: number, lookingSince: number): OutsideVerdict | null {
   const found = wrong(item, known.since, now);
   if (found) {
     const foundAt = known.runs.find(run => run.dueAt === found.dueAt && run.state === found.bad)?.foundAt ?? iso(now);
     return { bad: found.bad, dueAt: found.dueAt, foundAt, afterwards: found.from < lookingSince && Date.parse(foundAt) - found.from > AFTERWARDS_MS };
   }
+  if (lessKnown(known.runs[0], item.state, item.atUtc, known.silent)) return null;
   // A program that runs now has yet to end; only of one that is always there is that all there is to say.
   return item.state === "ran" || item.state === "seen" || item.state === "running" && item.when.kind === "always" ? { bad: null, how: item.state } : null;
 }
