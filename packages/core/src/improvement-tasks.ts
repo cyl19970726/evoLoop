@@ -49,7 +49,7 @@ function partsOf(text: string): Map<string, Line[][]> {
   return parts;
 }
 /** For a page that shows the text as it is written: `## 什么毛病` reads 【什么毛病】. Every other line stays word for word. */
-export const plainHeadings = (text: string): string => linesOf(text).map(({ title, line }) => title ? `【${title}】` : line.text).join("\n");
+export const plainHeadings = (text: string): string => linesOf(text.replace(/\r\n?/g, "\n")).map(({ title, line }) => title ? `【${title}】` : line.text).join("\n");
 
 /** 待定 is not written yet. */
 const written = (text: string | undefined): string | null => { const value = text?.trim().replace(/[。；;]$/, "").trim(); return value && !/^(?:待定|tbd)$/i.test(value) ? value : null; };
@@ -68,13 +68,6 @@ export function improvementInShort(content: string): { fault: string | null; cha
   const text = authored(content), parts = partsOf(text).get("什么毛病");
   const first = parts?.length === 1 ? parts[0]!.find(line => !line.code && line.text.trim())?.text.replace(/^\s*(?:[-*+]|\d+[.、)])\s+/, "").replace(/\*\*|__/g, "").trim() : undefined;
   return { fault: first?.match(/^.*?[。！？!?]/u)?.[0] ?? first ?? null, change: changeOf(text) };
-}
-/** Whether two texts say the same about what changes, and for whom. Where no single line says what it becomes, nothing is said. */
-export function sameChange(one: string, other: string): boolean {
-  const said = (content: string) => { const text = authored(content), change = changeOf(text);
-    return change && JSON.stringify([change, partsOf(text).get("改哪一样")?.flat().map(line => line.text.trim()).filter(Boolean)]); };
-  const now = said(one);
-  return !!now && now === said(other);
 }
 const list = (value: string): string[] => value.split(/[、，,；;]/).map(item => item.trim()).filter(Boolean);
 
@@ -136,6 +129,8 @@ export function agreedText(content: string): string {
   const text = content.replace(/\r\n?/g, "\n").trimEnd(), moves = dateLine(partsOf(text))?.at;
   return text.split("\n").map((line, at) => at === moves ? "" : line).join("\n").trimEnd();
 }
+/** Whether what was tried is asked about once more word for word. Every word counts, but the day: what it becomes may stand under a heading of its own. */
+export const sameChange = (one: string, other: string): boolean => changeOf(authored(one)) !== null && agreedText(one) === agreedText(other);
 /** The same with what is accepted: written as a paragraph, it stands beside the text and not in it. */
 export const agreedTo = (task: { content: string; acceptance: string }): string => JSON.stringify([agreedText(task.content), task.acceptance.trim()]);
 

@@ -8,8 +8,8 @@ import { AGREE, beijing, briefAbout, improvementInShort, NOT_NOW, plainHeadings,
 const cut = (text: string, limit: number) => text.length <= limit ? text : `${text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 const lines = (...parts: (string | false | null)[]) => parts.filter(Boolean).join("\n");
 const WAIT = "再等几天", UNDO = "先撤掉";
-/** Once it is in place it is never just left: nobody would know whether it is any good. So it is taken out again, or somebody else looks. */
-const STUCK = { install: ["换个人装", "先不做了", WAIT], check: ["换个人核", UNDO, WAIT], look: ["换个人看", UNDO, WAIT], undo: ["换个人撤", WAIT] };
+/** Once it may be in place it is never just dropped: nobody would know whether it is any good. So it is taken out again, or somebody else looks. */
+const STUCK = { install: ["换个人装", "先不做了", WAIT], again: ["换个人装", UNDO, WAIT], check: ["换个人核", UNDO, WAIT], look: ["换个人看", UNDO, WAIT], undo: ["换个人撤", WAIT] };
 export const AGREE_OPTIONS = [AGREE, NOT_NOW], STUCK_OPTIONS = Object.values(STUCK);
 
 const stands = (chase: ImprovementChase): string => chase.stage === "undo" ? `「${chase.title}」试下来不好，说了要撤掉，现在还没有收掉。`
@@ -56,31 +56,34 @@ const shown = (line: string, instead: string): string => briefAbout("", "", [lin
 /** The page shows the brief first and the whole question under it. */
 const ask = (asks: string, title: string, options: string[], facts: string[], question: string): Question => ({ subject: cut(`${asks}：${title}`, 240), question: cut(question, 4000), readerBrief: briefAbout(asks, title, facts), options });
 
-const late = (chase: ImprovementChase) => chase.stage === "install" && chase.handedIn ? "check" as const : chase.stage;
-const happened = (chase: ImprovementChase, now: string): string => ({ install: () => `说好 ${dayOf(chase.installBy!, now)} 装上，到现在还没装`, check: () => `${dayOf(chase.handedInAt!, now)} 说装上了`,
-  look: () => `约好 ${dayOf(chase.look!.plan.dueAt, now)} 看有没有变好`, undo: () => "试下来不好，说了要撤，到现在还没撤" })[late(chase)]();
-/** Whether the Leader hears the answer now, and what becomes of it without one. What was given to nobody holds no place. */
-const comes = (chase: ImprovementChase, leader: Leader): string => `${leader?.ready ? "你选了，统筹去办。" : leader ? "统筹现在没开，你选了，等它开了再告诉它。" : "系统叫不到统筹，你选了，要自己去告诉它。"}不选，它就一直停着${
-  chase.nobody === "not_given_out" || chase.nobody === "not_started" ? "" : "，下一件改进也开始不了"}。`;
+const late = (chase: ImprovementChase) => chase.stage !== "install" ? chase.stage : chase.handedIn ? "check" as const : chase.turnedDown ? "again" as const : "install" as const;
+/** What was given to nobody, or not begun: it is certainly not in place, and it holds no place either. Anything else may be done and only not said. */
+const notBegun = (chase: ImprovementChase): boolean => chase.nobody === "not_given_out" || chase.nobody === "not_started";
+const happened = (chase: ImprovementChase, now: string): string => ({ install: () => `说好 ${dayOf(chase.installBy!, now)} 装上，`, again: () => `说好 ${dayOf(chase.installBy!, now)} 装上，核过说没装对，`, check: () => `${dayOf(chase.handedInAt!, now)} 说装上了，`,
+  look: () => `约好 ${dayOf(chase.look!.plan.dueAt, now)} 看有没有变好，`, undo: () => "试下来不好，说了要撤，到现在还没办完" })[late(chase)]();
+/** Whether the Leader hears the answer now. */
+const heard = (leader: Leader, you = ""): string => leader?.ready ? "统筹去办。" : leader ? `统筹现在没开，${you}等它开了再告诉它。` : `系统叫不到统筹，${you}要自己去告诉它。`;
+const stays = (chase: ImprovementChase): string => `它就一直停着${notBegun(chase) ? "" : "，下一件改进也开始不了"}。`;
 
 /** To the user, in 等你处理. What they answer goes to the Leader. `same`: the Leader is the one who has it, and was told as such. */
 export function userQuestion(chase: ImprovementChase, reached: { first: boolean; leader: boolean; same: boolean }, leader: Leader, now: string): Question {
-  const at = late(chase), who = { install: "动手的人", check: "核对的人", look: "约好的人", undo: "动手的人" }[at];
+  const at = late(chase), who = { install: "动手的人", again: "动手的人", check: "核对的人", look: "约好的人", undo: "动手的人" }[at], name = chase.first ? shown(chase.first.name, who) : "";
   const told = chase.nobody ? `${{ not_given_out: "还没有交给谁去做。", not_started: "交给人了，还没有开工。", no_holder: "看不出现在在谁手上。", no_checker: "没写由谁核对。" }[chase.nobody]}${reached.leader ? "告诉过统筹，没动。" : "统筹叫不到。"}`
     : !reached.first ? `${who}叫不到${reached.same ? "" : reached.leader ? "，也告诉过统筹" : "，统筹也叫不到"}。`
-    : reached.same ? `叫过${chase.first!.name}，没动。` : reached.leader ? `叫过${chase.first!.name}，也告诉过统筹，都没动。` : `叫过${chase.first!.name}，没动。统筹叫不到。`;
-  const facts = [`${happened(chase, now)}${{ install: "", check: "，还没有人去核对是不是真的", look: "，到现在还没有结论", undo: "" }[at]}。`, told, comes(chase, leader)];
-  return ask({ install: "没装上", check: "没人核对", look: "没人看结果", undo: "没撤掉" }[at], chase.title, STUCK[at], facts,
+    : reached.same ? `叫过${name}，没动。` : reached.leader ? `叫过${name}，也告诉过统筹，都没动。` : `叫过${name}，没动。统筹叫不到。`;
+  const facts = [`${happened(chase, now)}${{ install: notBegun(chase) ? "到现在还没装" : "到现在还没人说装好了", again: "到现在还没人说改好了", check: "还没有人去核对是不是真的", look: "到现在还没有结论", undo: "" }[at]}。`, told,
+    `${leader?.ready ? "你选了，" : ""}${heard(leader, "你选了，")}不选，${stays(chase)}`];
+  return ask({ install: "没装上", again: "没装上", check: "没人核对", look: "没人看结果", undo: "没撤掉" }[at], chase.title, STUCK[at], facts,
     lines(...facts, at === "look" && "你自己看过了，也可以直接在桌面客户端里这件任务的页面上记“好用”或者“不好用”。"));
 }
 /** It is the user who has to move. */
 export function userFirst(chase: ImprovementChase, leader: Leader, now: string): Question {
-  const at = late(chase), then = "看完到桌面客户端里这件任务的页面上，记“好用”或者“不好用”。", last = `不想自己来，就在这里选一个。${comes(chase, leader)}`;
-  const first = `${happened(chase, now)}${{ install: "，它在你手上", check: "，约的是你核对", look: "，约的是你看", undo: "，它在你手上" }[at]}。`;
-  const how = { install: "装好了，就告诉统筹装在哪、什么时候装的，由统筹登记。", undo: "把装的地方换回原样，再告诉统筹。", look: `去看这里：${sentence(cut(chase.look?.plan.where ?? "", 300))}${then}`,
+  const at = late(chase), then = "看完到桌面客户端里这件任务的页面上，记“好用”或者“不好用”。", last = `不想自己来，就在这里选一个，${heard(leader)}都不动，${stays(chase)}`;
+  const first = `${happened(chase, now)}${{ install: "还等着你说装好了", again: "还等着你说改好了", check: "约的是你核对", look: "约的是你看", undo: "，它在你手上" }[at]}。`;
+  const done = "装好了，就告诉统筹装在哪、什么时候装的，由统筹登记。", how = { install: done, again: done, undo: "把装的地方换回原样，再告诉统筹。", look: `去看这里：${sentence(cut(chase.look?.plan.where ?? "", 300))}${then}`,
     check: "到装的地方看一眼：是不是真装上了，和正文写的一不一样。再到桌面客户端里这件任务的页面上，逐处点“看到了”或者“不对”，再按下面的按钮交上去。" }[at];
   const brief = at === "look" ? `${shown(`去看这里：${sentence(cut(chase.look!.plan.where, 50))}`, "去哪里看，写在详情里。")}${then}` : how;
-  return ask({ install: "该你装了", check: "该你核对了", look: "该你看了", undo: "该你撤了" }[at], chase.title, STUCK[at], [first, brief, last], lines(first, how, last));
+  return ask({ install: "该你装了", again: "该你装了", check: "该你核对了", look: "该你看了", undo: "该你撤了" }[at], chase.title, STUCK[at], [first, brief, last], lines(first, how, last));
 }
 
 type Last = NonNullable<ImprovementWatch["ask"][number]["last"]>;
@@ -106,7 +109,7 @@ export function agreeQuestion(item: ImprovementWatch["ask"][number], leader: Lea
     : [`毛病：${fault ? shown(sentence(cut(fault, 90)), "写在详情里。") : "写在详情里。"}`, `改成：${becomes}`, `点“${AGREE}”就开始试，不好会撤。不点，就不会开始。`];
   return ask(last ? "上次没试好，要不要再改" : "要不要改", item.title, AGREE_OPTIONS, facts, lines(`为什么要问你：${sentence(cut(item.why, 300))}`, last && `这一处试过，没试好。以前答过“${AGREE}”的，也不算了。`, ...last ?? [],
     `点“${AGREE}”，就开始试。一次只试一处，前面还有在试的，就等它试完。到日子有人回来看，不好就撤。点“${NOT_NOW}”，就先不动。不点，就不会开始。`,
-    !leader?.ready && (leader ? "统筹现在没开，你答了，等它开了再告诉它。" : "系统叫不到统筹，你答了，要自己去告诉它。"),
+    !leader?.ready && heard(leader, "你答了，"),
     text.length > room ? "下面是这件任务的正文，没放完，剩下的在这件任务的页面上。" : "下面是这件任务的正文。") + `\n\n${cut(text, room)}`);
 }
 export const turnText = (projectId: string, turn: { taskId: string; title: string }): string =>

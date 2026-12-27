@@ -77,11 +77,13 @@ test("the same change is the same words about what changes and for whom: for mor
   const change = (who: string, to = "先写问过什么。") => body(what("规矩", who, "没有", `\n改成：${to}`));
   assert.ok(sameChange(change("night-a"), change("night-a").replace("2027-02-03", "2027-03-03"))); assert.ok(sameChange(change("night-a"), change("night-a").replaceAll("\n", "\r\n")));
   assert.ok(!sameChange(change("night-a"), change("所有人"))); assert.ok(!sameChange(change("night-a"), change("night-a", "只写问过什么。")));
+  const under = (how: string) => `${change("night-a", "照下面的新写法。")}\n## 新写法\n\n${how}\n`;
+  assert.ok(sameChange(under("先写问过什么"), under("先写问过什么"))); assert.ok(!sameChange(under("先写问过什么"), under("只写做到哪")), "what it becomes may stand further down: every word counts");
   assert.ok(!sameChange(body(what("规矩")), body(what("规矩"))), "where no line says what it becomes, nothing is said about it");
 });
 
 test("headings are shown without their marks, and an example in a code block stays as it is", () =>
-  assert.equal(plainHeadings("## 什么毛病：\n字\n### **一** ##\n```\n# 留着\n```\n#不是"), "【什么毛病】\n字\n【一】\n```\n# 留着\n```\n#不是"));
+  assert.equal(plainHeadings("## 什么毛病：\r\n字\n### **一** ##\n```\n# 留着\n```\n#不是"), "【什么毛病】\n字\n【一】\n```\n# 留着\n```\n#不是"));
 
 test("money needs the line that says how it was worked out; 说不准 about money counts as money", () => {
   const missing = ["改哪一样（花钱，要写怎么推出来的）"];

@@ -20,6 +20,8 @@ export interface ImprovementChase {
   installBy: string | null;
   /** It says that it is in place and waits to be checked there; and the day it said so. */
   handedIn: string | null; handedInAt: string | null;
+  /** Whoever checked it found that it is not right. It may stand there all the same. */
+  turnedDown: boolean;
   /** The Delivery to look at, and what was agreed about looking. */
   look: { deliveryId: string; plan: LiveUsePlan; planVersion: number } | null;
 }
@@ -70,27 +72,28 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const task = await reader.getTask(item.taskId);
     if (!task) continue;
     const change = readImprovement(task.content), plan = await liveUse.getLiveUsePlan(task.id), revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
-    const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
+    const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], turnedDown: boolean, ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
         dueAt: plan?.dueAt ?? null, badAt: delivery?.bad?.createdAt ?? null }, everyMs);
       if (!from) return;
       const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-", ...since.map(value => value ?? "-")] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
         : [task.id, "install", task.currentRevisionId, delivery?.now ?? "-", delivery?.id ?? "-", first?.id ?? "-", ...since.map(value => value ?? "-")];
-      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null },
+      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null }, turnedDown,
         look: from.stage === "look" ? { deliveryId: delivery!.id, plan: { by: plan!.by, dueAt: plan!.dueAt, where: plan!.where }, planVersion: plan!.version } : null });
     };
 
     if (task.state === "in_progress") {
       const { delivery } = item;
-      if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), null, delivery.createdAt, delivery); }
+      if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), null, delivery.createdAt, delivery, false); }
       // Counted from when it was found bad, so not from another confirmation either: that would tell the same one again at once.
-      else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery); }
+      else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery, false); }
       else if (delivery?.now === "handed_in") {
         const consumer = (await reader.getTaskProposal(task.id))?.consumer;
-        add(consumer ? named(consumer) : null, "no_checker", delivery.createdAt, delivery);
+        add(consumer ? named(consumer) : null, "no_checker", delivery.createdAt, delivery, false);
       } else {
         const held = await holding(task), sentBack = delivery && (await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id).at(-1);
-        add(held.who, "no_holder", latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, sentBack?.createdAt, ...held.at), delivery, held.mark);
+        add(held.who, "no_holder", latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, sentBack?.createdAt, ...held.at), delivery,
+          !!sentBack && sentBack.result !== "used" && Date.parse(sentBack.createdAt) >= Date.parse(revision?.createdAt ?? item.createdAt), held.mark);
       }
       continue;
     }
@@ -109,7 +112,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     // In a line it is with that Session. Only assigned it is still the Leader's to start; whoever has it cannot.
     const held = await holding(task);
     add(entry ? named(entry.sessionId) : null, held.given ? "not_started" : "not_given_out", latest(revision?.createdAt ?? item.createdAt, freedAt, entry?.appendedAt ?? item.line.leftAt, answer?.at,
-      ...held.at), null, entry?.id, item.line.entries, held.mark, freedAt);
+      ...held.at), null, false, entry?.id, item.line.entries, held.mark, freedAt);
   }
   return watch;
 }

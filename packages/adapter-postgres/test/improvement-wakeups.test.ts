@@ -236,7 +236,7 @@ test("not in place: whoever has it, a day later the Leader, a day later the user
   const [asked] = await told();
   assert.equal(asked!.to, "user"); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
   const stored = await request(asked!.id);
-  assert.match(stored.reader_brief.question, /^没装上：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /^说好 (?:\d+年)?\d+月\d+日 装上，到现在还没装。,叫过night，也告诉过统筹，都没动。,你选了，统筹去办。不选，它就一直停着，下一件改进也开始不了。$/);
+  assert.match(stored.reader_brief.question, /^没装上：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /^说好 (?:\d+年)?\d+月\d+日 装上，到现在还没人说装好了。,叫过night，也告诉过统筹，都没动。,你选了，统筹去办。不选，它就一直停着，下一件改进也开始不了。$/);
   assert.equal(stored.session_id, seats.lead, "the answer goes to the Leader"); assert.equal(stored.task_id, taskId); assert.equal(stored.expires_at, null); assert.equal(stored.default_answer, null);
   pass(20 * DAY); assert.deepEqual(await told(), [], "nobody is told a second time");
   await cancel(taskId); await round();
@@ -311,7 +311,7 @@ test("nothing reaches whoever has it: the Leader hears that at once, and they ar
   refusing.add(seats.night); away.add(seats.lead);
   const [asked, ...only] = await told();
   assert.equal(asked!.to, "user", "one Session refuses it and the other is closed: it does not stop there"); assert.deepEqual(only, []);
-  assert.equal((await request(asked!.id)).session_id, seats.lead, "the answer is kept for the Leader"); assert.match(asked!.text, /统筹也叫不到.*\n统筹的会话现在没开，你的答复等它开了再转过去/);
+  assert.equal((await request(asked!.id)).session_id, seats.lead, "the answer is kept for the Leader"); assert.match(asked!.text, /统筹也叫不到。\n统筹现在没开，你选了，等它开了再告诉它。/);
   refusing.clear(); away.clear();
   await cancel(other); await round(); await news();
 });
@@ -357,7 +357,10 @@ test("not what was agreed, says the one who checks: whoever has it has it again,
   pass(DAY - MINUTE); assert.deepEqual(await told(), []);
   pass(MINUTE); assert.deepEqual(names(await told()), ["night"]);
   pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
-  await cancel(taskId);
+  // Somebody did say that it was in place, and it may stand there wrong: neither is kept from the user.
+  pass(DAY); const [again] = await told();
+  assert.equal(again!.to, "user"); assert.match(again!.text, /核过说没装对，到现在还没人说改好了。/); assert.deepEqual(again!.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
 });
 
 test("the day to look: whoever agreed to is told on the Task itself, then the Leader, then the user; another day begins again", async () => {
