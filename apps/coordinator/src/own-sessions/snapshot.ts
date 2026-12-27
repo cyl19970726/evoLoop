@@ -45,10 +45,15 @@ export class OwnSessionSnapshot {
   hasRole(projectId: string, roleId: string): boolean {
     return this.current.some(value => value.projectId === projectId && value.roleId === roleId);
   }
-  /** The code an own Session works on and where it started from, answered at once: asked before each Turn starts. */
-  sceneOf(projectId: string, sessionId: string): { worktree: string; base: string } | null {
+  /**
+   * The code an own Session works on and the branch its own is compared with, answered at once: asked before each Turn starts. One going on
+   * with a branch used to be recorded as starting from that branch itself; compared with that nothing was ever changed, so none is named.
+   */
+  sceneOf(projectId: string, sessionId: string): { worktree: string; base: string | null } | null {
     const found = this.current.find(value => value.projectId === projectId && value.sessionId === sessionId);
-    return found?.repository && found.baseRef ? { worktree: found.cwd, base: found.baseRef } : null;
+    if (!found?.repository || !found.baseRef) return null;
+    const itself = found.mode === "branch_existing" && [`refs/heads/${found.branch}`, `refs/remotes/origin/${found.branch}`].includes(found.baseRef);
+    return { worktree: found.cwd, base: itself ? null : found.baseRef };
   }
   /**
    * What the Session itself is told, apart from anything the owner says: the engine gets it as the Session's own instructions with

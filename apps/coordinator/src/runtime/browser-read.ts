@@ -100,11 +100,11 @@ export function matchesBrowserRun(scope:BrowserReadScope,binding:RuntimeBinding,
 }
 
 export function readerTokenForScope(scope:BrowserReadScope,
-  credentials:readonly {actorId:string;projectIds:string[];permissions:string[];token:string}[]):string|null {
+  credentials:readonly {actorId:string;projectIds:string[];permissions:string[];token?:string|undefined}[]):string|null {
   const readers=credentials.filter(item=>item.actorId===scope.readerActorId);
   const reader=readers.length===1?readers[0]:undefined;
   return reader?.projectIds.length===1 && reader.projectIds[0]===scope.projectId &&
-    reader.permissions.length===0 ? reader.token : null;
+    reader.permissions.length===0 ? reader.token ?? null : null;
 }
 
 function redactBrowserSecrets(value:string,readerToken:string|null):string {

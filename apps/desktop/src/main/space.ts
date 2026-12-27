@@ -10,10 +10,11 @@ import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from 
 import { stillWaiting, type TeamView } from "../shared/team";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "../shared/local";
-import { failureOf, projectPath, ServiceError, ShapeError, type Api, type Picture } from "./api";
+import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
+import { readWebdoc, type WebdocRead } from "./webdoc-source";
 import { branchesFit, endingFits, resourceFits, sceneFits, sessionFits, runningFits, terminalFits, terminalsFit } from "./shapes";
 import { scenePath, Scenes } from "./scene";
-import { stopTurn } from "./stop";
+import { stopCurrent, stopTurn, type Stopped } from "./stop";
 import type { OwnSession, OwnSessionBranch, OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import type { SceneChangedFrame } from "@evoloop/contracts/scene";
 import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
@@ -28,7 +29,7 @@ import { affectedBy, sources } from "./resources";
 import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
-import { withSessionState } from "./team";
+import { teamRule, withSessionState } from "./team";
 
 /** A resource at least one page is looking at. */
 interface Open {
@@ -76,8 +77,8 @@ export interface SpaceDeps {
   lookupMs?: number;
   /** The first wait before a reading that failed is tried again. */
   againMs?: number;
-  /** How often the project's zone is asked for again. */
-  zoneMs?: number;
+  /** How often that is asked for again of which no event says that it changed. */
+  untoldMs?: number;
   /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
   tallyMs?: number;
   /** How long until the service is asked again about what is over, or has come, by this computer's clock and not yet by the service's. */
@@ -93,13 +94,12 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }];
-/**
- * What is counted by the day of the project's zone: read again when the zone turns out to be another. The zone is the service's set-up too, and
- * changed while it is up: it is asked for again now and then, and when the window is seen again.
- */
-const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }];
-const zoneEveryMs = 300_000;
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }];
+/** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
+const untold: ResourceRef[] = [{ name: "zone" }, { name: "health" }];
+/** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
+const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
+const untoldEveryMs = 300_000;
 /**
  * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project
  * changes nothing about what is known. Unlooked at, it is read seldom in a project that is not open, and not written to this computer.
@@ -107,6 +107,9 @@ const zoneEveryMs = 300_000;
 const mapRef: ResourceRef = { name: "goalMap" };
 /** Nobody looks at a project in the background: a few seconds later is soon enough. */
 const backgroundSpacingMs = 5000;
+
+/** Something of it is missing, though it was read: left out then, or kept by a client from before that was read at all. Nothing else would say to read it again. */
+const lacks = ({ name }: ResourceRef, body: unknown): boolean => sources[name].partial?.(body as never) === true;
 
 /**
  * One project as one identity: its connection, its local copy, and what the pages are looking at. Every signed-in project has one. In the
@@ -132,7 +135,7 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private day: ReturnType<typeof setTimeout> | null = null;
-  private readonly zoneClock: ReturnType<typeof setInterval>;
+  private readonly untoldClock: ReturnType<typeof setInterval>;
   private asked: { due: number; at: number; times: number } | null = null;
   private counted: number | null | undefined;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
@@ -175,7 +178,7 @@ export class Space {
       seatRead: (target, listed) => this.outbox.seatRead(target, listed), opened: sessionKey => this.outbox.opened(sessionKey), refresh: id => this.refresh({ name: "seat", id }), outgoing: target => this.outbox.chat(target), shown: (target, ids) => this.outbox.shown(target, ids) });
     for (const ref of always) this.watch(ref, () => { if (ref.name === "decisions") this.count(); else this.chats.changed(); });
     this.item(mapRef);
-    this.zoneClock = setInterval(() => this.refresh({ name: "zone" }), deps.zoneMs ?? zoneEveryMs);
+    this.untoldClock = setInterval(() => this.readUntold(), deps.untoldMs ?? untoldEveryMs);
   }
   /** The person opened this project, or went to another. The connection stays. */
   setInFront(inFront: boolean): void {
@@ -185,7 +188,8 @@ export class Space {
     if (inFront) this.chats.interrupted();
   }
   /** The window can be seen again. */
-  now(): void { this.chats.now(); this.refresh({ name: "zone" }); }
+  now(): void { this.chats.now(); this.readUntold(); }
+  private readUntold(): void { for (const ref of untold) this.refresh(ref); }
   start(token: string): void { if (this.authorized) return; this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
   /** No token could be had. */
   halt(error: Failure): void { this.link.halt(error); }
@@ -199,7 +203,7 @@ export class Space {
     this.link.stop();
     if (this.expiry) clearTimeout(this.expiry);
     if (this.day) clearTimeout(this.day);
-    clearInterval(this.zoneClock);
+    clearInterval(this.untoldClock);
     for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
     this.open.clear();
   }
@@ -239,7 +243,10 @@ export class Space {
         this.chats.interrupted();
         this.outbox.resumed();
         this.scenes.missed();
-        for (const ref of afresh) { store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0); }
+        // Troubles live in the memory of the service: one that was cut off had no time to say they are gone.
+        for (const ref of [...afresh, ...this.held<TeamView>("team")?.members.some(member => member.troubles) ? [{ name: "team" } as const] : []]) {
+          store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
+        }
         return;
       case "beat":
         store.setPosition(frame.head, frame.at);
@@ -262,8 +269,10 @@ export class Space {
       if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
     }
     if (event.kind === "session.state") {
-      const item = this.open.get("team:"), next = item?.held && withSessionState(item.held.data as TeamView, event.sessionId, event.state);
-      if (next) { this.patch({ name: "team" }, next); if (item!.reading) touched.push({ name: "team" }); }
+      const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, next = team && withSessionState(team, event.sessionId, event.state);
+      // With troubles it is read again as well: a reading under way when the Turn ended may have brought them from before.
+      const again = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
+      if (next) { this.patch({ name: "team" }, next); if (again) touched.push({ name: "team" }); }
       else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     }
     return touched;
@@ -281,7 +290,7 @@ export class Space {
     for (const item of this.open.values()) {
       this.emit(item);
       item.retry.reset();
-      if (this.mayRead() && (!item.held || item.held.stale)) this.schedule(item, 0);
+      if (this.mayRead() && (!item.held || item.held.stale || lacks(item.ref, item.held.data))) this.schedule(item, 0);
     }
   }
   /** Reading before the stream is ready could miss a change made in between, so reads wait for it. A service without a stream can still be read. */
@@ -298,7 +307,9 @@ export class Space {
       found.unsaved = false;
     }
     found.listeners.add(listener);
-    if (this.mayRead() && (!found.held || found.held.stale || this.link.view.state === "stopped")) this.schedule(found, 0);
+    // The disk fills while nobody looks: whoever begins to look has it read, whatever the copy here says of itself.
+    const looks = ref.name === "health" && found.listeners.size === 1;
+    if (this.mayRead() && (!found.held || found.held.stale || looks || this.link.view.state === "stopped")) this.schedule(found, 0);
     listener(this.snapshot(found));
     return () => {
       found.listeners.delete(listener);
@@ -322,7 +333,9 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale } : null;
+    // Who is listed in the team is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
+    const old = item.ref.name === "team" && row?.version !== teamRule;
+    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || old || lacks(item.ref, row.body) } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
   /** Changed by what is known here, without reading it again. */
@@ -392,10 +405,11 @@ export class Space {
     }
     item.reading = false; item.error = failure;
     if (!live()) return;
-    const partial = !failure && source.partial?.(item.held!.data as never) === true;
-    if (partial) this.schedule(item, item.retry.next(), true);
-    else if (!failure) { item.retry.reset(); if (item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100); }
-    else if (!final) this.schedule(item, item.retry.next(), true);
+    const partial = !failure && lacks(ref, item.held!.data);
+    if (partial || failure && !final) this.schedule(item, item.retry.next(), true);
+    else if (!failure) item.retry.reset();
+    // Something came while it was read: sooner than the next try, which may be a minute away.
+    if (!failure && item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100);
     this.emit(item);
   }
 
@@ -550,10 +564,11 @@ export class Space {
     catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** One press of "停下" (main/stop.ts). */
-  async stop(sessionId: string, runId?: string, seen?: string): Promise<Reply<{ turnId: string | null }>> {
+  async stop(sessionId: string, what: { runId?: string | undefined; seen?: string | undefined; current?: { since: string } | undefined }): Promise<Reply<Stopped>> {
     if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有停。" } };
     try {
-      return { ok: true, value: await stopTurn(this.deps.api, this.deps.info.projectId, sessionId, runId, seen) };
+      const { api, info: { projectId } } = this.deps;
+      return { ok: true, value: await (what.current ? stopCurrent(api, projectId, sessionId, what.current.since) : stopTurn(api, projectId, sessionId, what.runId, what.seen)) };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   async readScene<N extends keyof SceneReads>(sessionId: string, read: SceneRead & { name: N }): Promise<Reply<SceneReads[N]>> {
@@ -618,6 +633,19 @@ export class Space {
       }
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** A web-format Document, read for a view of its own (main/webdoc.ts). */
+  webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {
+    const online = () => !this.closed && this.mayRead();
+    return readWebdoc(async <T>(path: string) => {
+      // A project that was left is read no further.
+      if (!online()) throw new UnreachableError("offline");
+      // Up to 16 MiB in one answer, 22 as it travels: two minutes, not the quarter of one other reads have.
+      return this.deps.api.read<T>(path, 120_000);
+    }, this.deps.info.projectId, documentId, revisionId, online).catch(error => {
+      if (error instanceof ServiceError && error.status === 401 && !this.closed) this.deps.onRefused("identity", { code: error.code, message: "这个令牌不能用了。" });
+      return { problem: failureOf(error).message, offline: false };
+    });
   }
   pictures(taskId: string): Promise<Reply<TaskPictures>> { return taskPictures(this.pictureDeps(), taskId); }
   documentPictures(documentId: string, revisionId: string): Promise<Reply<TaskPictures>> { return documentPictures(this.pictureDeps(), documentId, revisionId); }

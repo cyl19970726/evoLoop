@@ -25,7 +25,7 @@ const team = useResource("team");             // 团队里的智能体
 | 名字 | 要不要 ID | 名字 | 要不要 ID |
 | --- | --- | --- | --- |
 | `decisions`、`team` | 不要 | `task`、`taskAssignment`、`taskPullRequests`、`taskWork`（工作索引里这一件任务：验收前置办了没有、服务为什么不当它是在等你）、`document`、`goal`、`seat` | 要（前四个用任务 ID，`seat` 用席位 ID） |
-| 下表的列表、`me`、`zone` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
+| 下表的列表、`me`、`zone`、`health` | 不要 | `role`、`discussion`、`session`、`recovery`、`inputs` | 要（后三个和 `session` 用会话 ID，不是 key） |
 
 任务停在哪一步由服务说：任务页照 `goalMap` 里这件任务的 `place`（和「目标与任务」页同一个说法）；目标图里还没有它、或目标图比它最近的交付和验收记录旧时，页面才按任务自己的记录判。今天页和对话里任务卡的状态字只照 `goalMap`，没读到就写“还没读到”，不按任务记录猜；通过验收不算“真用过”。任务页步骤条里的“真用过”也只认目标图：没读到就写“还没读到”，不拿任务上的记录顶。
 
@@ -47,6 +47,13 @@ const team = useResource("team");             // 团队里的智能体
 | `goalMap`：目标、阶段、每件任务归哪和停在哪（`GET …/goal-map`，带项目时区） | 由服务定 | `truncated` |
 | `openWork`：没完的任务，最急的在前 | 1000 | `more` |
 | `closings`：按项目时区的日期，今天办完的任务 | 当天 20000 条任务事件 | `more` |
+| `teamDay`：按项目时区的日期，今天每一轮从几点到几点、是哪件任务（`GET …/work-board/events` 的 `task` 和 `message` 两类） | 一次各 20000 条，下一次接着读 | `whole` 为假 |
+
+`teamDay` 一天只从头读一遍：`after` 记着两类事件各读到哪，会话状态、消息、直接说的话、Run 有变化时只读后面新的；换了一天或换了时区才重来。跨零点还在忙的那一轮，今天的事件里没有开头，第一次读时从看板的 `current` 补；看板把没开始的、不知道结果的也算在内，给的又是排上的时刻，所以再读一次那个 Run 或那句话，真在跑的才从零点画起。模型没容量时，同一句话退回去过后再发，算两段，中间不算在忙。读到一半断了，先给读到的那些，`whole` 为假，缺的是最新的那一截，页头转着一个圈，停上去说“今天的还没读全”，不能当全天：没有结尾的只画到最后听到它的那一刻，“现在”不写在做哪件。有会话没查到是谁的，也算没读全。今天的还没读到（刚换天、换了时区、第一次打开），页面写“正在读”或“没读到”，不留空。`owners` 是今天出现过的会话归哪一行，换下来的旧会话团队里已经没有，按席位的任期查；为空是查不到，不画。事件只有编号和状态，没有话的原文。
+
+`taskFollowUp` 是这件任务最近一次跟进（`GET …/tasks/:id/attention` 的 `followUp`）：谁写的、做了什么、几点再看，随 `task` 事件过期。团队页说一次停住“谁在管、打算怎么办、什么时候再看”，任务由 `recovery` 的 `causeTaskId` 给：关上闸的那个 Run 的任务，或者那句话说的任务；只认停住以后写的；没有就只说停了多久、为什么。任务没读到时不带 `causeTaskId`（没有任务是空），主进程自己按退避重读，断过线的连回来就读；没读到任务，或跟进只有本机的旧份、里面没有停住以后写的，页面写“谁在管还没读到”，不当成没人管。旧份里有就照写，但不说“还没有新的”。
+
+`health` 是服务那台电脑的磁盘还剩多少、低于多少不发版，和上次好的备份是几点（`GET /health` 里的 `disk` 和 `backup`，别的不存）。它变了没有事件：页面开始看时读一次，看着时每 5 分钟、窗口回到眼前、连上以后各再读一次；离开页面一分钟以后不再读。服务没给的那样为空，页面不画；给了却读不出、对不上的写读不出来，不当成好的；只有那条线读不出来时，只写还剩多少，不判够不够。服务不能写时 `/health` 答 503，当没读到。备份过了 26 小时算旧（`shared/health.ts`），按这一份是几点读到的算：手里是旧份时，不知道之后有没有备过，不说缺。`none` 是没人告诉服务备份记在哪，不是没有备份。
 
 `taskAssignment` 是任务派给了哪个会话，没派时 `assignment` 为空。`taskPullRequests` 是交付里写明的合并请求。`taskRevisions` 是这件任务写过的每一版（什么时候开工只在这里），也随 `task` 事件过期。前两个随 `task` 事件过期；合并请求在代码托管那边合并了、检查变了没有事件，页面开着时自己用 `resource.refresh` 重读，服务最多 15 秒去读一次。
 
@@ -55,6 +62,8 @@ const team = useResource("team");             // 团队里的智能体
 有[席位](agent-seats.md)的职责，团队里一个席位一行，聊天按席位读和发，换了主会话还是同一条，中间写一行交接；没登记席位的职责跟一个会话聊，选定以后不换，直到它关闭。
 
 团队说停住时，只有刚读到（`freshness` 为 `current`）的 `recovery` 才能说它已经解除；旧的一份按“原因没读到”画。`recovery` 是停住的原因（没停住时也读得到），连同服务给人看的那句话（`hold`，取自插话能力的回答；只有 `hold.canRelease` 为真页面才给放行按钮，原因没读到也不给，写闸上记的失败类别；没读到时带 `unread`，主进程自己按退避重读），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是服务里给项目写明的时区（没写时为空，用本机时区；服务答错不算没写：存过的照旧用，从没读到过就先不写日期和几点，自己重读）。它每隔几分钟、连接恢复和窗口重新看得见时重读，一变就把按它算的目标图、阶段和今天关了哪些重读。日期和时刻一律走 `shared/day`。
+
+[引擎跑歪了](codex-integration.md#引擎跑歪了)的 `troubles` 跟着读取来：团队的一行带它聊天那个会话的，`ownSessions` 每条带自己的，没事就没有这一项。`session.state` 说的状态和手里的一样，是服务在说别的变了，团队重读一次；状态变了只改这一处，不重读，两样除外：那时团队正好在读，或者手里带着 `troubles`，读到的可能是之前的。每次连上，手里带着 `troubles` 的团队重读一次，因为服务被强行停掉时来不及说它没了。页面只经 `shared/troubles.ts` 看：断网时什么都不说；打转只在运行时算数：团队的一轮结束立刻没有，不等重读；自己开的会话等 `ownSessions` 重读，约一秒。今天页没有读对话，那里的“停下这一轮”（`turn.stop` 带 `current`）由主进程先问看板它现在在做什么，任务的 Run 就停 Run，在回话就停那一句的那一轮，后面排着的不碰；它是在 `since`（第一次压完还很满的时刻）以后才开始的，就是另一件事了，回“那一轮已经结束了”，什么都不停。
 
 自己开的会话读两份：`ownOptions`（`GET …/own-sessions/options`）和 `ownSessions`（`GET …/own-sessions`）。只有 `ownOptions.allowed` 为真，页面才画“新会话”和“我的会话”，才读后一份；服务还没有这条路径（`HTTP_404`）或这个身份不许开时，什么入口都不出现。带 `seatId` 的事件让 `ownSessions` 重读。能不能开是服务的配置，改了没有事件：每次连上（应用重开也算）这两份都重读一次；读不到时保留上次的，不因为一次失败收掉入口；断网时以前许可过的入口照旧在，会话和草稿看得到，发不出去。
 
@@ -94,6 +103,7 @@ const { data: chat, freshness } = useChat(member.chat);   // member 来自 team�
 - 服务在列表里把长消息截到 4096 字节，约 1300 个汉字，标 `truncated`。画一条消息的组件里调 `useWholeMessage(sessionKey, entry)`，画到了就自动取全文，原地变长。一步的完整输入输出要点开才取：`ask("chat.entry", …)`，只在回答里，不存本机。
 - 聊天里的图：`entry.media` 里 `kind` 是 `image` 的，用 `ask("chat.media", { spaceId, sessionKey, mediaId, variant })` 取，`variant` 是 `thumb` 或 `original`，回 `{ mediaType, bytes }`。只给 PNG、JPEG、GIF、WebP，最大 10 MB；其他类型、太大、断线、没权限都是 `ok: false`。每次都问服务，不存本机，断网时没有图。用 `new Blob([bytes], { type: mediaType })` 画，不看了就 `URL.revokeObjectURL`。
 - 交来的文档：`ask("document.words", { spaceId, documentId, revisionId })`。按交付固定的那一版读正文，一页页接起来，最多 24 页（约 192 KiB），更长的 `whole` 为假；网页格式只回 `html` 为真，不回正文。不存在本机，断网回 `OFFLINE`。
+- 网页格式的交来文档（画稿）：主进程读原件，开一个单独的视图盖在页面上（`main/webdoc.ts`：不跑脚本、不联网，只认这份文档登记过的文件，不和客户端页面同源）。页面订阅 `{ kind: "webdoc", spaceId, documentId, revisionId }` 拿状态（`loading`、`ready`、`failed`，以及 `offline`、`missing`）；`ask("webdoc.show", { …, rect, zoom })` 只给画面框在屏幕上露出的那一块，有东西要盖上来时先 `webdoc.still` 拿一张定住的图再 `webdoc.hide`，`webdoc.retry` 重读失败的。读过的版本只在内存里。
 - 任务里的图：`ask("task.pictures", { spaceId, taskId })`。主进程只读这件任务当前修订固定的文档（界面任务的现在图和目标图，和封存的依据），按那个修订清单里的哈希和大小逐张核对，字节认得出是 PNG、JPEG、GIF、WebP 或 SVG 且和清单写的类型一致才给，SVG 只经 `<img>` 显示。清单用 `documents/:id/revisions` 读（不带内容），图用 `revisions/:revisionId/assets/:blobId` 一张一张取，只取要显示又不在本机的。读过的清单和图存在本机这个身份那一份里，断网照样有；没读过的回 `unread`。每张各算各的：一张对不上或读不到，不影响别的。一件任务最多取 30 张、32 MiB（按清单登记的大小算，取回来对不上的也占名额），单张 10 MiB，超过的照样列出名字，写“图太多”或“太大”，不取。32 MiB 小于本机那一份的 64 MiB，一件任务的图不会自己把自己挤掉；几件大图任务来回看，先看的那件仍可能要重取。正文里写的外部网址不加载，只写成链接。
 - 一轮被打断时，没做完的步骤 `state` 是 `unknown`，不会一直写“正在”。
 - `chat.session`：`working`、`idle`、`blocked` 等，同[事件流第 4 节](project-events.md#4-会话状态)。
@@ -141,6 +151,8 @@ if (!reply.ok) show(reply.error.message);                      // 断网是 OFFL
 | `unconfirmed` | 可能到了：没等到回答，或发到一半应用关了。正按原操作号查，客户端从不自己重发 | “再发一次” → `chat.retry`，同一个操作号，不会发两遍 |
 | `unconfirmed`，且 `error.code` 是 `DELIVERY_UNCONFIRMED` | 插话登记了，但没人能确认智能体收到。服务和客户端都不自动重发，会继续核对 | 写 `error.message`；“再说一遍” → `chat.retry`，这时是一条新消息，它可能听到两遍；“改一改” → `editMessage` |
 | `refused` | 服务没收，或根本没离开这台电脑 | 写原因；“改一改” → `editMessage(spaceId, target, operationId)`，字放回输入框，接在正写着的前面 |
+
+没等到回答、408、429 和 5xx 都算“可能到了”。只有两种 503 是进门就拦下的，什么都没写，按 `refused` 走、写服务那句话：`UNAVAILABLE`（聊天和命令），`CONFIGURATION_SECTION_CLOSED`（只有聊天消息；命令照旧按不知道）。以前送过、还没确认的那一条，再送时碰到它们仍旧是 `unconfirmed`：这次没进门，说明不了上一次。
 
 发走以后，这句话和它走的路要先真正写到磁盘上，断电也不会被当成没发过。写不下时：磁盘上没有会在重开后又冒出来的旧字，照发；有，就不发，标成 `refused`。
 

@@ -40,7 +40,7 @@ export const chatOf = (entries: unknown[], turns: unknown[], more: Record<string
 export interface Scene { chat: unknown; decisions?: unknown[]; recovery?: unknown; resources?: Record<string, unknown>; /** The page's clock starts here. */ clock?: string;
   /** Where this computer is; the runner's own place when not said. */ timezoneId?: string;
   /** What is written down on this machine when the pages come up, and what the service says became of an operation. */ drafts?: Record<string, string>; standings?: Record<string, unknown>;
-  /** The Document handed in: its words, and the pictures attached to that revision. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }>; html?: boolean };
+  /** The Document handed in: its words, and the pictures attached to that revision. `html`: it is of web format, or these of them are. */ handed?: { words: string; pictures: Array<{ path: string; bytes: number[] }>; html?: boolean | string[] };
   /** What the Task was registered with as how it looks now and should; answered a moment after it is asked, as reading files is. */
   taskPictures?: Array<{ path: string; bytes: number[] }>;
   /** What a session's scene reads, by the reading's name (shared/scene.ts). */ sceneReads?: Record<string, unknown> }
@@ -63,7 +63,7 @@ const bridge = `function (given) {
       const answer = { pictures, unread: false, unlisted: false, problem: null };
       return pictures.length ? new Promise(done => setTimeout(() => done(answer), 400)) : answer;
     },
-    "document.words": () => ({ words: (given.handed && given.handed.words) || "这是交来的那一版。", html: !!(given.handed && given.handed.html), whole: true }),
+    "document.words": input => { const web = given.handed && given.handed.html; return { words: (given.handed && given.handed.words) || "这是交来的那一版。", html: Array.isArray(web) ? web.includes(input.documentId) : !!web, whole: true }; },
     "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
     "place.read": () => ({ text: null }),
     "place.write": nothingBack,
@@ -82,7 +82,8 @@ const bridge = `function (given) {
     "network.back": nothingBack,
     "resource.refresh": nothingBack,
     "chat.older": nothingBack,
-    "turn.stop": () => ({ turnId: "t1" }),
+    // A test may put what the service found to stop in its place, or a refusal.
+    "turn.stop": () => window.stopped || { turnId: "t1" },
     "chat.away": nothingBack,
     "chat.withdraw": nothingBack,
     "chat.retry": nothingBack,
@@ -101,6 +102,10 @@ const bridge = `function (given) {
     "preview.live": nothingBack,
     "preview.still": nothingBack,
     "preview.at": nothingBack,
+    "webdoc.show": nothingBack,
+    "webdoc.hide": nothingBack,
+    "webdoc.retry": nothingBack,
+    "webdoc.still": nothingBack,
     // A session's scene: what a test gives in \`given.sceneReads\` by the reading's name, or name and span, else a working directory with nothing in it.
     "scene.read": input => (given.sceneReads || {})[input.read.name + ":" + input.read.range] || (given.sceneReads || {})[input.read.name] || ({
       changes: { range: input.read.range, base: "main", branch: null, files: [], truncated: false, asOf: "2026-01-01T00:00:00Z", tree: null, unavailable: null, undo: { available: false, reason: "" } },
@@ -127,6 +132,8 @@ const bridge = `function (given) {
         setTimeout(() => { throw new Error(why); });
         return { ok: false, error: { code: "INVALID_REQUEST", message: why } };
       }
+      // A test says which requests are refused just now, and with what.
+      if (window.fails && window.fails[name]) return { ok: false, error: window.fails[name] };
       return { ok: true, value: await answers[name](input) };
     },
     subscribe: (topic, listener) => {
@@ -193,6 +200,8 @@ export async function open(t: TestContext, dist: string, scene: Scene) {
     link: { state: "online", chat: true },
     operations: [],
     scene: { what: [] },
+    // A web-format Document's view, not read yet (shared/webdoc.ts).
+    webdoc: { state: "loading", message: null, offline: false, missing: [] },
     chat: { kind: "snapshot", snapshot: read(scene.chat) },
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId] }] }),
     "resource:decisions": read({ items: scene.decisions ?? [], observedAt: at(59), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }),

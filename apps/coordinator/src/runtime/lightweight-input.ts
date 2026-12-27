@@ -4,7 +4,7 @@ import type { TaskProposal } from "@evoloop/contracts/workflow";
 import type { FixedDocumentSummary } from "./materials.js";
 import { PreflightError } from "./preflight-report.js";
 import { parseQueueHandoff } from "@evoloop/contracts/runtime-handoff";
-import { taskMethodLines, type TaskMethodForHandoff } from "../task-methods/index.js";
+import { prototypePageLines, taskMethodLines, type TaskMethodForHandoff } from "../task-methods/index.js";
 import { partsToHandIn } from "@evoloop/core/task-parts";
 import { partTitle, partWords } from "@evoloop/contracts/task-parts";
 
@@ -35,11 +35,13 @@ function preview(value: string, maxBytes: number) {
 export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevision, basis: BasisSet,
   documents: FixedDocumentSummary[], cliBootstrap: CliBootstrap | null = null,
   roleContext: RoleContextReference | null = null, acceptancePolicy: TaskProposal | null = null,
-  taskMethod: TaskMethodForHandoff | null = null) {
+  taskMethod: TaskMethodForHandoff | null = null, prototypePage: TaskMethodForHandoff | null = null) {
   // The method travels with the Task, not with the Role: the executor reads it through its own Role's fixed-skill route.
-  const methodRead = taskMethod?.state === "skill" && roleContext && cliBootstrap
-    ? `${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${taskMethod.method.name}?commit=${taskMethod.method.commit}&hash=${taskMethod.method.contentHash}'` : null;
+  const readOf = (page: TaskMethodForHandoff | null) => page?.state === "skill" && roleContext && cliBootstrap
+    ? `${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${page.method.name}?commit=${page.method.commit}&hash=${page.method.contentHash}'` : null;
+  const methodRead = readOf(taskMethod), prototypeRead = readOf(prototypePage);
   const methodText = taskMethod ? taskMethodLines(taskMethod, "executor", methodRead) : null;
+  const prototypeText = prototypePage ? prototypePageLines(prototypePage, "executor", prototypeRead) : null;
   // Only a Task that says what it hands in, piece by piece, carries this; any other message stays byte for byte as it was.
   const agreed = acceptancePolicy?.taskId === run.taskId && acceptancePolicy.projectId === run.projectId ? acceptancePolicy.parts : undefined;
   const handIn = agreed ? partsToHandIn(agreed, revision.visualEvidence).map(part => `${partTitle(part)}：${partWords[part.kind].handIn}`) : [];
@@ -79,7 +81,7 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
       `\n## 开始\n读取本次固定目标、完整验收、变化与资料目录：\n\n`+
       `\`\`\`sh\n${cliBootstrap.command} handoff ${run.id} --project ${run.projectId} --hash ${run.inputHash}\n\`\`\`\n`+
       `先用同一入口的 session 命令核身份；正文与附件按目录中的固定修订和哈希分段读取。`+
-      change+acceptanceLine+roleRead+(methodText ? `\n## 这一类事的方法\n${methodText}\n` : "")+(handInText ? `\n## 要交的几样\n${handInText}\n` : "")+`\n## 反馈与交付\n交给 ${queue.channel.issuerActorId}。当前 Task 通道 ${queue.channel.discussionId}；用已核身份在这里提问和交结果。`+
+      change+acceptanceLine+roleRead+(methodText ? `\n## 这一类事的方法\n${methodText}\n` : "")+(prototypeText ? `\n## 改页面照的那一页\n${prototypeText}\n` : "")+(handInText ? `\n## 要交的几样\n${handInText}\n` : "")+`\n## 反馈与交付\n交给 ${queue.channel.issuerActorId}。当前 Task 通道 ${queue.channel.discussionId}；用已核身份在这里提问和交结果。`+
       `原生 Turn 完成不等于 Delivery、实际使用或 Task 关闭。\n`;
     const byteLength = Buffer.byteLength(input, "utf8");
     if (byteLength > maxInputBytes) throw new PreflightError("INPUT_LIMIT",
@@ -112,6 +114,7 @@ export function buildLightweightInput(run: RuntimeRunRecord, revision: TaskRevis
       readRole:roleContext.revisionId ? `${cliBootstrap.command} get /api/projects/${run.projectId}/roles/${roleContext.roleId}/revisions/${roleContext.revisionId}` : null,
       readSkills:roleContext.skills.map(skill=>`${cliBootstrap.command} get '/api/projects/${run.projectId}/roles/${roleContext.roleId}/skills/${skill.path.split("/")[2]}?commit=${skill.commit}&hash=${skill.contentHash}'`)}:null,
     ...(taskMethod && methodText ? { taskMethod: { ...taskMethod, read: methodRead, guidance: methodText } } : {}),
+    ...(prototypePage && prototypeText ? { prototypePage: { ...prototypePage, read: prototypeRead, guidance: prototypeText } } : {}),
     ...(handInText ? { handIn: handInText } : {}),
     runInstructionRead: {
       requiredBeforeAction: true, inputHash: run.inputHash, totalBytes: Buffer.byteLength(run.input, "utf8"),

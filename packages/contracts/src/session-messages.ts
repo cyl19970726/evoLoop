@@ -236,12 +236,33 @@ export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RE
  * outcome must be checked first: a release is refused until it is); `selfReleasing`: the service
  * opens this gate by itself, for want of room; `settled`: it does so because the outcome of what closed it is clear by now; `unreleasable`: what else a release is refused for, a failed Task claim awaiting a retry decision
  * or unconfirmed model settings; `providerHold`: category of the active hold on the Session's provider, if any. Null when the gate
- * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts.
+ * is open. A spent quota or a lost login comes first: releasing the Session would not help while it lasts. `readOnly`: see whileReadOnly.
  */
-export function recoveryHold(value: { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
+export function recoveryHold(value: RecoveryGate & { readOnly?: boolean }): RecoveryHold | null {
+  const held = holdOf(value);
+  return held && { ...held, reason: whileReadOnly(held.reason, value.readOnly) };
+}
+/**
+ * What is said of a wait that the service ends by itself (a gate it opens, a release under way, a Turn it checks, a message it sends again), also where it
+ * was saved as a waiting reason, as it is where the service can only be read until another version is installed (its database is newer): nothing goes on
+ * there. Without the words for Session and release, for the desktop app shows such a sentence as written (apps/desktop, pages/agent/words.ts).
+ */
+export function whileReadOnly<T extends string | null | undefined>(words: T, readOnly: boolean | undefined): T {
+  if (readOnly && words) for (const [said, now, then] of [
+    [/会话暂停着，会自动恢复。/, "先停着。", "恢复"], [/(?:引擎接上后)?会话(?:几分钟内)?会自动恢复。/, "", "恢复"],
+    [/会话已经放行，正在恢复。/, "已经让它接着做了，还没恢复好。", "接着恢复"], [/正在核对.*?要你放行。/, "还没核对完。", "接着核对"],
+    [/正在核对；话已经排队。/, "还没核对完；话已经排队。", "接着核对"], [/正在核对。/, "还没核对完。", "接着核对"],
+    // With its code: a client has its own words for that one, and they say that the message is sent soon.
+    [/^DRAINING: 实例正在收尾，暂不开始新的消息轮次；收尾结束后按顺序送达。/, "服务停下以前没来得及送。", "按顺序送达"],
+    [/，[^，]+后自动重发，不用处理。/, "。", "重发"], [/，会自动再试。/, "。", "再试"],
+  ] as const) if (said.test(words)) return words.replace(said, `${now}这个服务现在只能看，要等装上新版才会${then}。`) as T;
+  return words;
+}
+interface RecoveryGate { phase: string | null | undefined; causeState?: string | null; failureCategory?: string | null;
   selfReleasing?: boolean; settled?: "completed" | "never_began" | null; unreleasable?: "retry_decision" | "model_settings" | null; providerHold?: string | null;
   /** A lost Codex child cut the last Turn off; the service opens the gate by itself once the child is back (migration 214). */
-  childLossReleasing?: boolean }): RecoveryHold | null {
+  childLossReleasing?: boolean }
+function holdOf(value: RecoveryGate): RecoveryHold | null {
   if (!value.phase || value.phase === "open") return null;
   const after = "恢复后，话会按先后顺序自动送过去。";
   const wait = (code: RecoveryHold["code"], reason: string, action = after): RecoveryHold => ({ code, reason, action, canRelease: false });
@@ -286,3 +307,9 @@ export function waitCodeOf(reason: string | null | undefined): string | null {
   const match = /^([A-Z][A-Z0-9_]{2,})\s*[:：]/.exec(reason ?? "");
   return match ? match[1]! : null;
 }
+/**
+ * The waits that are about the instance, the provider or what else the Session does, never about the message: the instance winds down, its
+ * engine is not ready, the provider is paused, the Session is busy. Afterwards the message goes out by itself, in the place it has.
+ */
+export const PASSING_WAITS = ["DRAINING", "RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY", "SESSION_INPUT_BUSY"] as const;
+export const isPassingWait = (reason: string | null | undefined): boolean => (PASSING_WAITS as readonly (string | null)[]).includes(waitCodeOf(reason));

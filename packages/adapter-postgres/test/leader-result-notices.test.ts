@@ -312,7 +312,17 @@ test("link requires the fixed saved message, is idempotent, and never creates an
   assert.equal(linked.state, "linked");
   assert.equal(linked.messageState, "queued");
   assert.equal(linked.nativeTurnId, null);
-  await pool.query(`UPDATE session_message SET state='processing',version=2,updated_at=now()
+  // A service that only reads its database: what was saved about the wait does not say there that the Session opens by itself.
+  await pool.query(`UPDATE session_message SET blocked_reason='RECOVERY_BLOCKED: 会话暂停着，会自动恢复。',version=version+1
+    WHERE project_id=$1 AND message_id=$2`, [projectId, notice.messageId]);
+  const reading = new pg.Pool({ connectionString: url, options: `-c search_path=${schema} -c default_transaction_read_only=on` });
+  try {
+    const words = async (from: pg.Pool) => [(await getLeaderNotice(from, projectId, notice.id))?.messageBlockedReason,
+      (await listLeaderNotices(from, projectId, { taskId: item.taskId, limit: 10 })).items.find(one => one.id === notice.id)?.messageBlockedReason];
+    assert.deepEqual(await words(pool), Array(2).fill("RECOVERY_BLOCKED: 会话暂停着，会自动恢复。"));
+    assert.deepEqual(await words(reading), Array(2).fill("RECOVERY_BLOCKED: 先停着。这个服务现在只能看，要等装上新版才会恢复。"));
+  } finally { await reading.end(); }
+  await pool.query(`UPDATE session_message SET state='processing',blocked_reason=NULL,version=version+1,updated_at=now()
     WHERE project_id=$1 AND message_id=$2`, [projectId, notice.messageId]);
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,
     receiver_actor_id,state,native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at)

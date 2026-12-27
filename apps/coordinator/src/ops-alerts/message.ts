@@ -33,7 +33,7 @@ export interface AlertDetails {
   troubleEnded?: "well" | "replaced" | "closed" | "forgotten";
 }
 
-const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
+export const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
 const categoryText = (category: string | undefined) => category === "quota_exhausted" ? "额度用完" : category === "authentication_failed" ? "认证失败" : category ?? "原因未记录";
 const total = (pending: PendingWork | undefined) => pending ? pending.ready + pending.queued + pending.awaitingAcceptance : 0;
 const pendingText = (pending: PendingWork | undefined) => pending
@@ -45,10 +45,11 @@ const sessionsText = (details: AlertDetails) => {
   const extra = (details.sessionTotal ?? list.length) - Math.min(list.length, 6);
   return `${details.sessionTotal ?? list.length} 个 Session 受影响：${shown}${extra > 0 ? ` 等另外 ${extra} 个` : ""}`;
 };
-const duration = (from: string, to: string) => {
-  const minutes = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60000));
+export const lengthText = (ms: number) => {
+  const minutes = Math.max(0, Math.round(ms / 60000));
   return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
 };
+const duration = (from: string, to: string) => lengthText(Date.parse(to) - Date.parse(from));
 
 const lossText = (reason: string | null | undefined) => reason === "line_limit" ? "一行输出超过上限，被本侧切断" : reason === "process_exited" ? "子进程退出"
   : reason === "stdout_closed" ? "子进程输出关闭" : reason === "stdin_error" ? "子进程不再读输入" : reason === "protocol_error" ? "协议错误" : reason ?? "原因未记录";

@@ -62,7 +62,8 @@ export function failureOf(outcome: Pick<SubmissionOutcome, "message" | "detail" 
 /** An input the runtime refused (插话 or 开始一轮): the code in its reason, when there is one, in words. */
 export function directFailure(reason: string | null | undefined, way: SendWay): SendFailure {
   const code = /^([A-Z][A-Z_]+):/.exec(reason ?? "")?.[1] ?? "";
-  const known = causes[code];
+  // The service writes this one without a code; its sentence is told by its first words (kept in step by chat-send.test.ts).
+  const known = causes[code] ?? (/实例的私有配置/.test(reason ?? "") ? "实例的私有配置现在读不了，这句没有发出去，要请实例管理员改好" : undefined);
   const fallback = way === "steer" ? "它这一轮不接受中途插话" : "它现在不能开始新的一轮";
   return { reason: known ?? fallback, exit: way === "steer" ? "requeue" : null, detail: reason?.trim() || null };
 }

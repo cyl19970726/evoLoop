@@ -46,6 +46,8 @@ export function missingForInsert(capability: unknown): string | null {
     SESSION_INPUT_BUSY: "a moment: another input is being sent; retry with the same IDs",
     NATIVE_TURN_NOT_ACTIVE: "an active Turn (it just ended; queue instead, or retry)",
     MESSAGE_BUDGET_EXHAUSTED: "remaining direct Turn budget in the grant",
+    CONFIGURATION_SECTION_CLOSED: detail ?? "a private configuration without a mistake in the section it needs (service side, not a grant)",
+    CONFIGURATION_REFUSED: detail ?? "a private configuration that can be read (service side, not a grant)",
   };
   return `${code}: ${words[code] ?? "see reasonCode"}`;
 }

@@ -294,12 +294,14 @@ test("a gate that should have opened and has not says that somebody has to relea
   // The wait after which it is overdue, moved back past the five minutes.
   const overdue = (await readRecoveryHold(pool, p, s, -(5 * MINUTE + 1000)))!;
   assert.equal(overdue.canRelease, true); assert.match(overdue.reason, /放行/); assert.ok(CHILD_LOSS_ALERT_HOLD_MS > 0);
+  // Not where the service can only be read: nothing opens it there however long that takes, and the version installed next does it.
+  const waits = async (session: string) => { const held = (await readRecoveryHold(pool, p, session, -(5 * MINUTE + 1000), true))!; assert.equal(held.canRelease, false); assert.match(held.reason, /要等装上新版才会恢复/); }; await waits(s);
   const done = await open(), { turn } = await lostSight(done);
   assert.equal((await gate(done)).causeState, "unknown"); assert.equal((await readRecoveryHold(pool, p, done, -(5 * MINUTE + 1000)))!.canRelease, false);
   await foundDone(done, turn);
   assert.equal((await gate(done)).causeState, "completed"); assert.equal((await readRecoveryHold(pool, p, done))!.canRelease, false, "it opens by itself in a moment");
   const doneOverdue = (await readRecoveryHold(pool, p, done, -(5 * MINUTE + 1000)))!;
-  assert.equal(doneOverdue.canRelease, true); assert.match(doneOverdue.reason, /放行/); assert.doesNotMatch(doneOverdue.reason, /不明/);
+  assert.equal(doneOverdue.canRelease, true); assert.match(doneOverdue.reason, /放行/); assert.doesNotMatch(doneOverdue.reason, /不明/); await waits(done);
 });
 
 test("the Session that sent a message which never ran is told once that it was not sent again, also when the gate stays closed; nobody else is", async () => {

@@ -146,7 +146,7 @@ test("完成边界 (Task b5993311): the form always sends one for a delivery Tas
   assert.equal(taskCreateCommand(old as never, taskId).completionBoundary, "delivered");
 });
 
-test("a task that changes what users see carries method-prototype-ui, the one method the service accepts for it; others carry none", () => {
+test("a task that changes what users see carries method-prototype-ui, which needs no drawing among its pieces; others carry none", () => {
   const yes = taskCreateCommand(draft({ interfaceChoice: "yes" }), taskId);
   assert.equal(yes.affectsInterface, true);
   assert.equal(yes.method, "method-prototype-ui");

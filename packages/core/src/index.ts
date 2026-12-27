@@ -19,15 +19,20 @@ import { applyWorkflow, completionView, usedMergeDeliveries, type MethodResultRe
 import { applyLiveUse, assessHandover, isLiveUseCommand, usedCompletionView } from "./live-use-commands.js";
 import { orderedCapabilities, type CapabilityDispatch, type CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import { assertCapable, unsettledSubmission } from "./task-dispatch-guard.js";
-import { assertDeliveryParts, namedParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
-import type { TaskPart } from "@evoloop/contracts/task-parts";
+import { agreedParts, assertDeliveryParts, sameParts, taskPartsProblem, wantedParts } from "./task-parts.js";
+import { partWords, type PartKind, type TaskPart } from "@evoloop/contracts/task-parts";
+import { improvementLooks, watchImprovements } from "./improvement-watch.js";
+import { assertImprovementAgreed } from "./improvement-gate.js";
 import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveUseStore, renderAcceptance, stripAcceptanceBlock } from "./live-use.js";
 export { beijing, sendsBack } from "./live-use.js";
+export { AGREE, IMPROVEMENT_METHOD, MOVED_ON, NOT_NOW } from "./improvement-gate.js";
+export { nextChase } from "./improvement-chase.js";
+export type { ImprovementChase, ImprovementWatch } from "./improvement-watch.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";
 import { currentRetentions, validateDispatchBasis, validateReselectedOriginals, validateSelectedExternalBasis } from "./runtime/basis.js";
-import { applyRole, applyRoleBootstrap, RoleRuleError } from "./roles/index.js";
+import { applyRole, applyRoleBootstrap, RoleRuleError, standingOf, takesNewWork } from "./roles/index.js";
 import { applyRoleRuntime } from "./roles/runtime.js";
 import { applyResident } from "./resident-hosts.js";
 import { applySessionMessage } from "./session-messages/index.js";
@@ -48,7 +53,7 @@ import { applyLeaderNoticePacket } from "./leader-notice-packets/index.js";
 import { applySessionLine } from "./session-line/index.js";
 import type { DecisionRecipientProof } from "@evoloop/contracts/decision-requests";
 import { applyDecisionRequest, recipientSubjects } from "./decision-requests/index.js";
-export { recipientSubjects } from "./decision-requests/index.js";
+export { briefAbout, recipientSubjects } from "./decision-requests/index.js";
 import { applyMessageGroup } from "./message-groups/index.js";
 import type { SessionAssignmentCommand } from "@evoloop/contracts/session-assignments";
 import type { DomainRoute, HostLink } from "@evoloop/contracts/resident-hosts";
@@ -87,6 +92,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   decisionRequestRecipients?: readonly Principal[];
   /** The identity that decides for the project (private `projectOwners`): a 要使用者定 verdict asks them. Absent or null: nobody is asked. */
   projectOwner?(projectId: string): Promise<string | null>;
+  /** What the project settled about 改进任务 (./improvement-gate.ts); null, or no such dependency: off. */
+  improvementTasks?(projectId: string): Promise<import("@evoloop/contracts").ImprovementSettings | null>;
   hubDecisionRecipient?(projectId: string, actorId: string): Promise<DecisionRecipientProof | null>;
   memberRegistered?(projectId: string, actorId: string): Promise<boolean>;
   canReceiveHandoff?(projectId: string, actorId: string): Promise<boolean>;
@@ -100,7 +107,7 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   /** True once the release that carries the completion boundary is running: a new delivery-type Task must then declare one. Off (the default) only in tests and old hosts. */
   requireCompletionBoundary?: boolean;
   requireInterfaceDeclaration?: boolean;
-  /** On in the coordinator: a Task that changes what users see is created and revised only with the method `method-prototype-ui`. */
+  /** On in the coordinator: a Task that changes what users see is created and revised only with the method `method-prototype-ui`, or with a drawing among its pieces. */
   requireInterfaceMethod?: boolean;
   /** On in the coordinator: a Task written by a person or an agent is refused when nobody could ever accept it. Absent (unit fixtures): not looked at. */
   isHumanActor?: import("./acceptance-signable.js").ActorIsHuman;
@@ -196,6 +203,7 @@ function required<T>(value: T | null, kind: string): T {
   if (value === null) throw new DomainError("NOT_FOUND", `${kind} was not found`);
   return value;
 }
+const reportDayOnReports = () => new DomainError("REPORT_DAY_NOT_A_REPORT", "只有报告能写是哪一天的日报，这份不是报告。");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function requireAssignableOwner(tx: Transaction, owner: string): Promise<void> {
   if (!uuid.test(owner)) return; // A temporary responsibility need not be a persistent Role.
@@ -204,7 +212,7 @@ async function requireAssignableOwner(tx: Transaction, owner: string): Promise<v
 }
 async function requireRealTaskOwner(tx: Transaction, owner: string): Promise<void> {
   const role = uuid.test(owner) ? await tx.getRole(owner) : null;
-  if (!role || !["trial", "active"].includes(role.state))
+  if (!await takesNewWork(role, tx))
     throw new DomainError("TASK_OWNER_ROLE_REQUIRED", "new Task responsibility must name an active or trial Role");
 }
 
@@ -252,15 +260,17 @@ function checkAcceptanceSequence(boundary: string | null | undefined, preconditi
       "合并前需要验收，验收前置 release 却要求先发布。开发任务请按候选验收，发布后的核验另登记为 delivered 任务。");
 }
 
-/** The method every Task that changes what users see follows: compare with the prototype each round, and accept as a user reads the page. */
+/** The method every Task that changes what users see follows, as its own or beside another (a Task with the drawing among its pieces): compare with the prototype each round, and accept as a user reads the page. */
 export const INTERFACE_TASK_METHOD = "method-prototype-ui";
 /** `creating`: a refused task.create made no Task, so the way out is the same create with the method, not a task.update of it. */
-function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null, creating: boolean): DomainError | null {
-  if (affectsInterface !== true || method === INTERFACE_TASK_METHOD) return null;
+function interfaceMethodProblem(affectsInterface: boolean | undefined, method: string | null, creating: boolean, parts: TaskPart[] | undefined, flowName?: string | null): DomainError | null {
+  // Under another method the drawing is one of the Task's pieces: the same pictures are still required, and both sides read this method's page too.
+  if (affectsInterface !== true || method === INTERFACE_TASK_METHOD || wantedParts(parts).some(part => part.kind === "prototype")) return null;
   return new DomainError("TASK_INTERFACE_METHOD_REQUIRED", `改使用者可见界面的任务必须写 method: ${INTERFACE_TASK_METHOD}（照原型改界面的方法），` +
     `并关联已发布的当前截图（current/）和目标图或静态原型（target）${method ? `；现在写的是 ${method}` : "；现在没有写方法"}。` +
     (creating ? `任务没有建出来。补法：在原 task.create 里补上 method: ${INTERFACE_TASK_METHOD}，换一个新的 operationId 重新提交。`
       : `补法：task.update 写上 method: ${INTERFACE_TASK_METHOD}（已开工的任务先 task.reopen 退回待办）。`) +
+    (flowName ? `这件任务由流转 ${flowName} 接走，带不了几样东西，所以画稿不会自动带上，只能写这个方法；想用别的方法，写明 consumer，由一个不在这条流转里的人来试。` : "") +
     "只有截图的界面缺陷也算；任务确实改界面就不要为了绕开这条改成 affectsInterface: false。");
 }
 
@@ -349,6 +359,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -565,6 +576,7 @@ export class WorkflowService {
         if (command.kind === "task") throw new DomainError("TASK_CONTENT_OWNED", "Task documents are created through task.create");
         if (command.origin && command.kind !== "issue" && command.kind !== "report" && command.kind !== "organization_review" && command.kind !== "brief")
           throw new DomainError("INVALID_ORIGIN", "Only issue and report documents may cite a Task or Run origin");
+        if (command.reportDay && command.kind !== "report") throw reportDayOnReports();
         requireBody(command.body);
         let origin: Document["origin"] = null;
         if (command.origin) {
@@ -588,7 +600,7 @@ export class WorkflowService {
         const document: Document = {
           projectId: command.projectId, id: command.documentId, title: command.title,
           version: 1, currentRevisionId: revisionId, adoptedRevisionId: null,
-          kind: command.kind ?? null, status: "draft", origin,
+          kind: command.kind ?? null, status: "draft", origin, ...(command.reportDay ? { reportDay: command.reportDay } : {}),
         };
         const revision: DocumentRevision = {
           projectId: command.projectId, documentId: document.id, id: revisionId, body: command.body,
@@ -677,6 +689,16 @@ export class WorkflowService {
         return { result: { ...base, entityId: document.id, version: document.version + 1 },
           effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
       }
+      case "document.reportDay.set": {
+        const { reportDay: before, ...document } = required(await tx.getDocument(command.documentId), "Document");
+        requireVersion(document.version, command.expectedVersion);
+        if (document.kind !== "report") throw reportDayOnReports();
+        if ((before ?? null) === command.reportDay)
+          throw new DomainError("INVALID_STATE", before ? `这份已经是 ${before} 的日报。` : "这份本来就没有写是哪一天的日报。");
+        await tx.updateDocument({ ...document, version: document.version + 1, ...(command.reportDay ? { reportDay: command.reportDay } : {}) }, document.version);
+        return { result: { ...base, entityId: document.id, version: document.version + 1 },
+          effects: [{ kind: "document", entityId: document.id, version: document.version + 1 }] };
+      }
       case "task.create": {
         if (await tx.getTask(command.taskId)) throw new DomainError("ALREADY_EXISTS", "Task already exists");
         checkAcceptanceSequence(command.completionBoundary, command.acceptancePrecondition);
@@ -723,11 +745,10 @@ export class WorkflowService {
         await collect(async () => { visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds); });
         let method = undefined as Awaited<ReturnType<WorkflowService["checkedMethod"]>> | undefined;
         await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
-        if (this.deps.requireInterfaceMethod) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true); if (problem) problems.push(problem); }
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
-        const ownerRole = await tx.getRole(command.owner);
         const decisionOnly = command.acceptanceTarget === "decision";
+        const ownerRole = decisionOnly ? await standingOf(await tx.getRole(command.owner), tx) : null;
         if (decisionOnly && !(command.kind === "research" && !!command.stageId && command.consumer === command.owner &&
           ownerRole?.proposal?.templateKey === "cognition" && hasDecisionAuthority(principal, command.projectId, "task")))
           problems.push(new DomainError("ACCEPTANCE_POLICY", "acceptanceTarget decision is only for a cognition Role's research Task in a stage, with consumer equal to owner and Task decision authority; every other Task requires current delivery use"));
@@ -758,13 +779,18 @@ export class WorkflowService {
         const claimingFlow = async () => decisionOnly || !command.kind ? null
           : command.consumer === undefined && command.acceptanceTarget === undefined ? await flowPin(tx, command.taskId, command.kind)
           : adoptable ? await flowPin(tx, command.taskId, command.kind, command.consumer!) : null;
-        let parts: TaskPart[] | undefined;
+        let parts: TaskPart[] | undefined, flowName: string | undefined;
+        const before = problems.length;
         await collect(async () => {
-          parts = command.parts && namedParts(command.parts);
-          const problem = parts && taskPartsProblem(parts, { boundary: command.completionBoundary, affectsInterface: command.affectsInterface,
-            decisionOnly, flowName: (await claimingFlow())?.flowName });
+          const page = decisionOnly ? null : await this.methodParts(command.method ?? null);
+          flowName = command.parts || page ? (await claimingFlow())?.flowName : undefined;
+          parts = agreedParts({ written: command.parts, prior: undefined, methodChanged: true, interface: command.affectsInterface === true, interfaceChanged: true, page: flowName ? null : page });
+          const problem = taskPartsProblem(parts, { boundary: command.completionBoundary, affectsInterface: command.affectsInterface, decisionOnly, flowName });
           if (problem) throw problem;
         });
+        // With the pieces refused there is no telling whether a drawing is among them, and "take another method" would contradict what was just said of them.
+        // A method that is not known (undefined) is put right first, for the same reason.
+        if (this.deps.requireInterfaceMethod && method !== undefined && problems.length === before) { const problem = interfaceMethodProblem(command.affectsInterface, command.method ?? null, true, parts, flowName); if (problem) problems.push(problem); }
         // A delivery-type Task (everything but a decision-only cognition Task) says when it may close. Tasks made before this existed declare nothing and close as `delivered`.
         if (this.deps.requireCompletionBoundary && !decisionOnly && command.completionBoundary === undefined)
           problems.push(new DomainError("COMPLETION_BOUNDARY_REQUIRED", "a delivery Task must declare completionBoundary: \"delivered\" (closes once the Delivery is used), \"merged\" (also needs its PR merged into the main line, as the repository shows) or \"used\" (also needs a good record of real use)"));
@@ -912,9 +938,6 @@ export class WorkflowService {
           : priorItems ? stripAcceptanceBlock(command.content) : command.content;
         const taskSize = command.taskSize ?? priorProposal?.taskSize;
         const needs = command.needs === undefined ? priorProposal?.needs : command.needs ? orderedCapabilities(command.needs) : undefined;
-        // Left out, the pieces stay exactly as they were written; an empty list takes them all away.
-        const parts = command.parts === undefined ? priorProposal?.parts : namedParts(command.parts);
-        const partsChanged = !sameParts(parts, priorProposal?.parts);
         if (command.acceptancePurpose && acceptanceMode !== "human_required")
           throw new DomainError("ACCEPTANCE_POLICY", "An acceptance purpose applies only to a named human reader");
         const acceptancePurpose = command.acceptancePurpose !== undefined ? command.acceptancePurpose :
@@ -970,6 +993,13 @@ export class WorkflowService {
           throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
         const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
           acceptanceMode === priorProposal.acceptanceMode;
+        const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
+        const methodChanged = method !== (prior.method ?? null), interfaceChanged = (affectsInterface === true) !== (prior.visualEvidence?.affectsInterface === true);
+        const decisionOnly = !!priorProposal && !acceptanceMode && !priorProposal.useRequired;
+        // The page is read only when the pieces are worked out again: renaming a Task never depends on it.
+        const parts = agreedParts({ written: command.parts, prior: priorProposal?.parts, methodChanged, interface: affectsInterface === true, interfaceChanged,
+          page: keepsPin || decisionOnly || !methodChanged && !interfaceChanged && !command.parts ? null : await this.methodParts(method) });
+        const partsChanged = !sameParts(parts, priorProposal?.parts);
         if (partsChanged) {
           // Going on with fewer pieces changes what was agreed; one more is only one more to bring.
           if (task.state !== "todo" && wantedParts(priorProposal?.parts).some(part => !wantedParts(parts).some(next => next.kind === part.kind && next.name === part.name)))
@@ -980,22 +1010,20 @@ export class WorkflowService {
           if (handoff && (["assigned", "accepted"].includes(handoff.state) || await tx.team!.isPendingReview(task.id, handoff.version)))
             throw new DomainError("TASK_PARTS_UNSUPPORTED", "这件任务交给了个人，组长批的时候系统只交一份文档，带不了 parts。先收回来（交了的先看完），再加。");
         }
-        if (partsChanged || boundaryChanged || affectsInterface !== prior.visualEvidence?.affectsInterface) {
-          const problem = taskPartsProblem(parts, { boundary, affectsInterface, flowName: keepsPin ? priorProposal!.flowName : null,
-            decisionOnly: !!priorProposal && !acceptanceMode && !priorProposal.useRequired });
+        if (partsChanged || boundaryChanged || interfaceChanged) {
+          const problem = taskPartsProblem(parts, { boundary, affectsInterface, flowName: keepsPin ? priorProposal!.flowName : null, decisionOnly });
           if (problem) throw problem;
         }
         const contentChanged = task.content !== content;
         const kind = command.kind === undefined ? task.kind : command.kind;
-        const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
-        // Checked when a revision makes the Task an interface Task or changes its method: an interface Task made before the rule keeps
+        // Checked when a revision makes the Task an interface Task or changes its method or its pieces: an interface Task made before the rule keeps
         // working (titles, acceptance, owner handoffs, the workbench forms that never send a method) until someone sets either.
-        if (this.deps.requireInterfaceMethod && (method !== (prior.method ?? null) || affectsInterface === true && prior.visualEvidence?.affectsInterface !== true)) {
-          const problem = interfaceMethodProblem(affectsInterface, method, false); if (problem) throw problem;
+        if (this.deps.requireInterfaceMethod && (methodChanged || partsChanged || affectsInterface === true && prior.visualEvidence?.affectsInterface !== true)) {
+          const problem = interfaceMethodProblem(affectsInterface, method, false, parts, keepsPin ? priorProposal!.flowName : null); if (problem) throw problem;
         }
         // The method is part of the Task's input signature, so like any method change adding it needs the Task back in todo: a Run
         // already made under the old input could no longer be delivered.
-        if (method !== (prior.method ?? null) && task.state !== "todo")
+        if (methodChanged && task.state !== "todo")
           throw new DomainError("REOPEN_REQUIRED", method === INTERFACE_TASK_METHOD && affectsInterface === true
             ? `任务已开工，补方法要先退回待办：先 task.reopen，再用 task.update 写 method: ${INTERFACE_TASK_METHOD}。方法属于任务输入，开工后换了它，这一轮的 Run 就交不上。`
             : "任务已经开工：要换方法，先退回待办。");
@@ -1104,6 +1132,7 @@ export class WorkflowService {
         await requireNoInflightRun(tx, task.id);
         await assertAcceptanceComplete(tx, task.id);
         assertCapable(tx);
+        await assertImprovementAgreed(tx, task, command.operationId);
         const proposal = await tx.getTaskProposal(task.id);
         if (proposal?.stageId && (await tx.getStage(proposal.stageId))?.state !== "active")
           throw new DomainError("INVALID_STAGE", "Task stage is no longer active");
@@ -1439,6 +1468,13 @@ export class WorkflowService {
       throw new DomainError("TASK_METHOD_UNKNOWN", `没有名为 ${method} 的方法 skill（.agents/skills/${method}/SKILL.md，metadata.kind 须为 task-method）；没做过的一类事写 new`);
     return method;
   }
+  /** What the method's page asks a Task of its kind to hand in; null when it names nothing. */
+  private async methodParts(method: string | null): Promise<{ title: string; parts: PartKind[] } | null> {
+    const page = method && method !== NEW_TASK_METHOD ? await this.deps.taskMethods?.describe(method) : null;
+    if (page?.unknownParts?.length)
+      throw new DomainError("TASK_METHOD_PARTS_UNKNOWN", `方法「${page.title}」那一页的 parts 写了不认得的零件：${page.unknownParts.join("、")}。只认 ${Object.values(partWords).map(word => word.title).join("、")}。先改好那一页，或者换一个方法。`);
+    return page?.parts?.length ? { title: page.title, parts: page.parts } : null;
+  }
 
   private async read<T>(principal: Principal, projectId: string, action: (reader: Reader) => Promise<T>): Promise<T> {
     if (!isProjectMember(principal, projectId)) throw new DomainError("FORBIDDEN", "Project membership is required");
@@ -1631,9 +1667,21 @@ export class WorkflowService {
   async liveUseWaiting(principal: Principal, projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     return this.read(principal, projectId, async reader => this.waitingView(reader, principal.actorId));
   }
-  /** The same list for the service's own reminders: no caller, so nothing is "for you". */
-  liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
-    return this.deps.uow.read(projectId, reader => this.waitingView(reader, null));
+  /** The same list for the service's own reminders: no caller, so nothing is "for you". Whoever looks at an 改进任务 is told by `improvementWatch`'s caller. */
+  async liveUseReminders(projectId: string): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
+    // What cannot be read keeps nobody else from being told; the two send under one message id, so none is told twice.
+    const settings = await Promise.resolve(this.deps.improvementTasks?.(projectId)).catch(() => null);
+    return this.deps.uow.read(projectId, async reader => {
+      const view = await this.waitingView(reader, null), taken = settings?.sender ? await improvementLooks(reader, settings) : null;
+      return taken ? { ...view, items: view.items.filter(item => !taken.has(item.taskId)) } : view;
+    });
+  }
+  /** The project has turned 改进任务 on: only there does its method name change what the service does. */
+  async improvementOn(projectId: string): Promise<boolean> { return !!await this.deps.improvementTasks?.(projectId); }
+  /** What the service has to do by itself for the project's 改进任务; null: the project has not turned that on, or names nobody to write as. */
+  async improvementWatch(projectId: string): Promise<import("./improvement-watch.js").ImprovementWatch | null> {
+    const settings = await this.deps.improvementTasks?.(projectId) ?? null;
+    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text))) : null;
   }
   private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     const observedAt = this.deps.clock.now(), limit = 500;
@@ -1860,6 +1908,9 @@ export class WorkflowService {
   hasOlderQueuedMessage(principal: Principal, projectId: string, sessionId: string, before: string) {
     return this.read(principal, projectId, reader => reader.sessionLines?.hasOlderQueuedMessage(sessionId, before) ?? Promise.resolve(false));
   }
+  sessionPausedMs(principal: Principal, projectId: string, sessionId: string, from: string, until: string) {
+    return this.read(principal, projectId, reader => reader.sessionLines?.sessionPausedMs(sessionId, from, until) ?? Promise.resolve(0));
+  }
   getSessionMessageRecord(principal: Principal, projectId: string, messageId: string) {
     return this.read(principal, projectId, reader => reader.sessionMessages?.getSessionMessage(messageId) ?? Promise.resolve(null));
   }
@@ -1903,6 +1954,8 @@ export class WorkflowService {
   }); }
   getRole(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => required(await reader.getRole(roleId), "Role")); }
   listRoles(principal: Principal, projectId: string, limit = 50, cursor?: string) { return this.read(principal, projectId, reader => reader.listRoles(pageLimit(limit), cursor)); }
+  /** The Role's latest trial or active revision; null for one never accepted. */
+  getLastStandingRoleRevision(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, reader => reader.getLastStandingRevision(roleId)); }
   listRoleRevisions(principal: Principal, projectId: string, roleId: string) { return this.read(principal, projectId, async reader => { required(await reader.getRole(roleId), "Role"); return reader.listRevisions(roleId); }); }
   getRoleRevision(principal: Principal, projectId: string, roleId: string, revisionId: string) { return this.read(principal, projectId, async reader => {
     required(await reader.getRole(roleId), "Role");
@@ -1944,7 +1997,7 @@ export class WorkflowService {
       const role = domain.roleId ? await reader.getRole(domain.roleId) : null;
       const base = { domain, role, link: null, session: null, automaticStart: false as const };
       if (domain.state !== "active" || !domain.roleId) return { ...base, status: "unassigned" as const };
-      if (!role || (role.state !== "trial" && role.state !== "active")) return { ...base, status: "role-unavailable" as const };
+      if (!role || !await takesNewWork(role, reader)) return { ...base, status: "role-unavailable" as const };
       const allLinks = await reader.listHostLinks(role.id);
       const links = allLinks.filter(link => link.state !== "revoked");
       const revokedOwnedSessions = new Set(allLinks.filter(link => link.state === "revoked" && link.host.kind === "owned")

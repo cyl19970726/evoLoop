@@ -14,11 +14,11 @@ export interface Stop {
   press(): void;
 }
 
-/** `turn`: the running Turn as far as the chat knows it; `runId` when it is a Task's run. */
-export function useStop(sessionId: string | null, busy: boolean, turn: { id: string; runId: string | undefined } | null): { stop: Stop; byYou: ReadonlySet<string> } {
+/** `doing`: the running Turn as far as the chat knows it; `runId` when it is a Task's run. `since` alone where no chat is read: whatever the Session has been at since before then. */
+export function useStop(sessionId: string | null, busy: boolean, doing: { id: string; runId: string | undefined } | { since: string } | null): { stop: Stop; byYou: ReadonlySet<string> } {
   const { id: spaceId } = useSpace(), [kept, keep] = useDraft(stoppedKey(sessionId ?? ""));
   const [press, setPress] = useState<{ session: string; turn: string | null; at: number; slow: boolean; trouble: string | null } | null>(null);
-  const turnId = turn?.id ?? null;
+  const seen = doing && "since" in doing ? doing.since : null, turn = doing && "id" in doing ? doing : null, turnId = turn?.id ?? null;
   // A press belongs to the Turn it was made on: gone once that is over, or once another one runs.
   const mine = press && press.session === sessionId && busy && !(press.turn && turnId && press.turn !== turnId) ? press : null;
   if (press && !mine) setPress(null);
@@ -34,12 +34,12 @@ export function useStop(sessionId: string | null, busy: boolean, turn: { id: str
     if (!sessionId || waiting !== null) return;
     const at = Date.now();
     setPress({ session: sessionId, turn: turnId, at, slow: false, trouble: null });
-    const reply = await ask("turn.stop", { spaceId, sessionId, ...turn?.runId ? { runId: turn.runId } : turnId ? { turnId } : {} });
+    const reply = await ask("turn.stop", { spaceId, sessionId, ...seen ? { current: { since: seen } } : turn?.runId ? { runId: turn.runId } : turnId ? { turnId } : {} });
     if (!reply.ok) { setPress(now => now && now.at === at ? { ...now, trouble: reply.error.message } : now); return; }
     const stopped = reply.value.turnId ?? turnId;
     if (stopped) remember(stopped);
     // Nothing was found to stop, though it looked busy: said, and the button stays.
-    else setPress(now => now && now.at === at ? { ...now, trouble: "没找到可以停的这一轮。" } : now);
+    else if (!reply.value.runId) setPress(now => now && now.at === at ? { ...now, trouble: "没找到可以停的这一轮。" } : now);
     setPress(now => now && now.at === at && !now.turn ? { ...now, turn: stopped } : now);
   };
 

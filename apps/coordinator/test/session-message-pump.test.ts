@@ -1,4 +1,4 @@
-import { recoveryHold } from '@evoloop/contracts/session-messages';
+import { recoveryHold, whileReadOnly } from '@evoloop/contracts/session-messages';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
@@ -11,6 +11,7 @@ import { DomainError } from '@evoloop/contracts/ports';
 import { RuntimeLocalBusyError, RuntimeProtocolError, RuntimeServerError } from '@evoloop/adapter-codex-app-server';
 import { SessionMessagePump, settledReply } from '../src/session-messages/pump.ts';
 import { SessionSteerLock } from '../src/runtime/session-steer-lock.ts';
+import { WAITING } from '../src/seats/blocks.ts';
 
 const projectId=randomUUID();
 const session=(id:string):RuntimeSessionRecord=>({projectId,id,roleId:'role',cwd:'/tmp/message-pump',authorizationScope:'project',
@@ -519,6 +520,10 @@ test('drain mode: a queued message does not begin while held, and is neither not
   assert.deepEqual([preflights.length,starts],[0,0],'held: no queued message is preflighted or begun');
   assert.equal(notes.length,2,'held: each queued message says why it waits (DRAINING), and none is dropped');
   assert.ok(notes.every(reason=>/^DRAINING: /.test(reason??'')));
+  // Switched back with the drain on: the older service can only be read and sends nothing. Without the code: it is not what they wait for now, and a client
+  // that has its own words for it would go on saying that they are sent soon.
+  for(const reason of notes)assert.equal(whileReadOnly(reason,true),'服务停下以前没来得及送。这个服务现在只能看，要等装上新版才会按顺序送达。');
+  assert.equal(whileReadOnly(WAITING.TURN_UNSETTLED,true),'上一轮中断了，还没核对完；话已经排队。这个服务现在只能看，要等装上新版才会接着核对。');
   assert.equal(settled,1,'the Turn already begun settles as usual');
   held=false;await pump.tick();
   assert.deepEqual(preflights,[queuedFirst.id,queuedSecond.id],'released: the queued messages are looked at again, first the earlier one');

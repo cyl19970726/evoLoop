@@ -10,8 +10,8 @@ import { board, fresh } from "./kit.mjs";
 export const chrome = findChrome();
 if (process.platform === "linux") process.env.CANVAS_NO_SANDBOX = "1";
 export const pause = ms => new Promise(done => setTimeout(done, ms));
-/** @param {() => Promise<any>} what */
-export const till = async (what, say, most = 12_000) => { for (const late = Date.now() + most; Date.now() < late; await pause(60)) { const got = await what().catch(() => null); if (got) return got; } assert.fail(`waited for: ${say}`); };
+/** @param {() => Promise<any>} what @param {string | (() => Promise<string>)} say what is waited for, or how it stands when it did not come */
+export const till = async (what, say, most = 12_000) => { for (const late = Date.now() + most; Date.now() < late; await pause(60)) { const got = await what().catch(() => null); if (got) return got; } assert.fail(`waited for: ${typeof say === "function" ? await say() : say}`); };
 
 /** A key goes to the frame that has the focus. When it closes that very frame (Esc while a board is shown), Chrome never answers for the key let go: its frame is no more. So: answered, or the frame gone. */
 export async function given(page, method, params) {

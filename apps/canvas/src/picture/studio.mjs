@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { BLOCKING, lookAtFiles, lookAtPage } from "./check.mjs";
 import { Chrome } from "./chrome.mjs";
-import { readText } from "../service/files.mjs";
 import { CanvasError, TYPES } from "../service/folder.mjs";
 import { PAPER, INDEX, boardsOn, nameOf, numbered, numbers, foundIn, ringNow, safePath } from "../board/format.mjs";
 import { needsRun, resolve, stillPage, stillParts } from "../board/page.mjs";
@@ -96,7 +95,7 @@ export class Studio {
     const order = [...many.keys()]; files.sort((a, b) => order.indexOf(a) - order.indexOf(b));
     if (ask.format === "zip" && !ask.files?.length) {
       const assets = (await this.folder.list()).filter(path => path !== INDEX && !now.files[path]);
-      return { name: `${title}.zip`, type: "application/zip", body: zip([{ name: INDEX, body: this.folder.withUnread(index, await readText(this.folder.at(INDEX))) }, ...Object.entries(now.files).map(([name, file]) => ({ name, body: file.text })), ...await Promise.all(assets.map(async name => ({ name, body: await readFile(this.folder.at(name)) }))), ...(await goesAlong(this.folder, { words: ask.words })).map(({ path, body }) => ({ name: path, body }))]) };
+      return { name: `${title}.zip`, type: "application/zip", body: zip([{ name: INDEX, body: this.folder.withUnread(index, await this.folder.text(INDEX)) }, ...Object.entries(now.files).map(([name, file]) => ({ name, body: file.text })), ...await Promise.all(assets.map(async name => ({ name, body: await readFile(this.folder.at(name)) }))), ...(await goesAlong(this.folder, { words: ask.words })).map(({ path, body }) => ({ name: path, body }))]) };
     }
     if (ask.format === "png") {
       const type = ask.type === "jpeg" ? "jpeg" : "png", ending = type === "jpeg" ? "jpg" : "png";
@@ -170,7 +169,7 @@ export class Studio {
     for (const ref of said) {
       const path = resolve(file, ref.split(/[?#]/)[0]), type = TYPES[extname(path).toLowerCase()];
       if (!type || !safePath(path)) continue;
-      const body = await readFile(this.folder.at(path)).catch(() => null);
+      const body = await this.folder.bytes(path).catch(() => null);
       if (body) html = html.replaceAll(ref, `data:${type.split(";")[0]};base64,${body.toString("base64")}`);
     }
     return html;

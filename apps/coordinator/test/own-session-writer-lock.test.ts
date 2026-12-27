@@ -5,10 +5,9 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { writeFileSync } from "node:fs";
 import { connect as dial } from "node:net";
 import { test, type TestContext } from "node:test";
-import { at, connect, databaseAway, mine, ok, origin, projectId, restart, rows, service, serviceLog, tokens, until, wait } from "./own-session-harness.js";
+import { connect, databaseAway, mine, ok, origin, projectId, restart, rows, says, service, serviceLog, tell, tokens, until, used, wait, working } from "./own-session-harness.js";
 
 const LOCK = 731209842, LOST = "写资格丢了", BACK = "写资格拿回来了";
 const holders = async () => (await rows<{ pid: number }>(`SELECT pid FROM pg_locks WHERE locktype='advisory' AND objid=${LOCK} AND granted AND database=(SELECT oid FROM pg_database WHERE datname=current_database())`)).map(row => row.pid);
@@ -16,19 +15,7 @@ const holders = async () => (await rows<{ pid: number }>(`SELECT pid FROM pg_loc
 const cut = async () => { const [pid] = await holders(); assert.ok(pid); await rows("SELECT pg_terminate_backend($1)", [pid]); };
 const health = async () => (await fetch(`${origin}/health`)).status;
 const said = (words: string) => serviceLog().split(words).length - 1;
-const used = async (sessionId: string) => Number((await rows<{ n: string }>("SELECT coalesce(sum(input_tokens),0) AS n FROM session_usage_daily WHERE session_id=$1", [sessionId]))[0]!.n);
 const seen = (sessionId: string) => ok(`/runtime/sessions/${sessionId}/observation`);
-let words = 0;
-/** What the engine does next: `用` it says it used more, `完` and its Turn ends, `断` and the engine itself ends. */
-const tell = (word: "用" | "完" | "断") => writeFileSync(at("switch/turn"), `${word} ${words += 1}`);
-/** An own Session with a Turn that goes on until it is told otherwise. */
-const working = async () => {
-  const id = randomUUID();
-  await ok("/own-sessions", { operationId: randomUUID(), id, messageId: randomUUID(), text: "听开关的", mode: "branch_new", repositoryId: "app", model: "gpt-6-sol" });
-  const view = await until("at work", () => ok(`/own-sessions/${id}`), value => value.state === "open" && value.activity === "working" && !!value.sessionId);
-  await until("its first use is counted", () => used(view.sessionId), n => n === 1000);
-  return { id, sessionId: view.sessionId as string };
-};
 const back = async (since: number, within = 5000) => { while (await health() !== 200) { assert.ok(Date.now() - since < within, `not back after ${within} ms:\n${serviceLog().slice(-1500)}`); await wait(50); } };
 /**
  * Something of the service's is in the middle of a transaction, and stays there: it asks for a table that is kept from it. One table only: with a
@@ -57,7 +44,7 @@ test("the connection with the lock ends: writer again within five seconds, the s
 
 test("the whole database goes away in the middle of a transaction, for two seconds, and the Turn ends meanwhile: seen as ended afterwards, with all it used", async t => {
   const one = await working(), { pid } = service(), again = said(BACK); await halfWay(t);
-  await databaseAway(2000, async () => { tell("用"); await wait(300); tell("完"); });
+  await databaseAway(2000, async () => { tell("用"); await until("it heard that", async () => says(), n => n === 2000); tell("完"); });
   await back(Date.now()); assert.equal(service().pid, pid); assert.equal(said(BACK), again + 1);
   await until("over", () => seen(one.sessionId), view => view.currentTurn?.status === "completed" && view.freshness === "live"); await until("all it used", () => used(one.sessionId), n => n === 3000);
   await until("nothing is under way", () => ok(`/own-sessions/${one.id}`), view => view.activity === "idle");

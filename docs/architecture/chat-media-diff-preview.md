@@ -43,12 +43,14 @@
 
 **运行时是否接受图片（10）**：用 Codex 0.170.0 自己生成的 App Server 协议（`codex app-server generate-json-schema`）核对：`turn/start` 的 `input` 项有 `text`、`image`（url 或 fileId）、`localImage`（本地路径）、`audio`。适配器原先只发 `text`；现在对图片附件在文本之后追加 `{type:"localImage", path}`（`startConversationTurn` 与 `steerTurn` 的可选尾参数 `{images}`）。该能力记在运行时能力 `delivery.imageInput`：Codex 只对已核对过协议的版本（0.170.0）为真（`ProtocolFeatures.imageInput`），`surface` 模式按协议里有没有 `localImage` 判断，其余固定版本为假；Claude 适配器没有实现图片输入，为假（它本来也没有即时输入）。**对一个不接受图片的运行时，带图片附件的输入被明确拒绝**，错误码 `IMAGE_INPUT_UNSUPPORTED`，并说明是哪个运行时。非图片文件复制到 `<工作目录>/.evoloop/attachments/<附件编号>/<文件名>`，并在输入文本末尾写上这个路径；这对任何运行时都成立。
 
-**带附件的输入**：`directInputCommand`（即时输入）增加可选 `attachmentIds`（≤ 8），字段只做加法；附件分两步：写入输入记录之前只**检查**（存在、属于这个 Session、已保存、运行时收图片），什么都不写；输入预留成功且授权复核通过之后才**复制**，所以重复或被拒的输入不会留下副本。复制到这个 Session 自己的目录 `<媒体根>/<project_id>/attachments/<session_id>/<附件编号>/<清洗后的文件名>`，**不在工作目录里**（工作目录里的文件会被 `git add -A` 提交进拉取请求）。输入预留时把附件编号记进 `direct_input_attachment`，同一输入编号带不同附件重试是 `INPUT_ID_CONFLICT`。**插话被运行时拒绝时**，不带附件的转成一条排队消息；带附件的不转（排队消息只有文字，会悄悄丢掉图片和文件），直接记为被拒并写明“带附件，没有转成排队消息，请重发”。**`session.input.reply` 没有加**：原生提问的回复通道只接受字符串答案（协议里 answers 是字符串数组），装不下图片，硬塞会改写使用者的答案；要给 Agent 看图，作为下一条输入发送。
+**带附件的输入**：`directInputCommand`（即时输入）增加可选 `attachmentIds`（≤ 8），字段只做加法；附件分两步：写入输入记录之前只**检查**（存在、属于这个 Session、已保存、运行时收图片），什么都不写；输入预留成功且授权复核通过之后才**复制**，所以重复或被拒的输入不会留下副本。复制到这个 Session 自己的目录 `<媒体根>/<project_id>/attachments/<session_id>/<附件编号>/<清洗后的文件名>`，**不在工作目录里**（工作目录里的文件会被 `git add -A` 提交进拉取请求）。附件编号和输入记录在同一个事务里存，记进 `direct_input_attachment`；同一输入编号带不同附件重试是 `INPUT_ID_CONFLICT`。**插话被运行时拒绝时**，转成一条排队消息，编号不变，附件跟着它，轮到时一起送。把排着的消息提前插进去时，它带的附件一起插进去。**`session.input.reply` 没有加**：原生提问的回复通道只接受字符串答案（协议里 answers 是字符串数组），装不下图片，硬塞会改写使用者的答案；要给 Agent 看图，作为下一条输入发送。
+
+**排着队的消息也带附件**：排队的消息、发给席位的话都用同一张表，按这句话当时的编号记。换了编号（换主会话、插话被拒后重排），换编号的那个事务里把附件一起记到新编号；换了会话，就在新会话里给每份附件登记一行，指向原来那份字节，不重新上传，也不存第二份。轮到时先查再开一轮：附件没了，或引擎看不了图，这句留在队里，写明原因（`MEDIA_NOT_STORED`、`IMAGE_INPUT_UNSUPPORTED`），后面的话照常送，不会只送字。一句话带几张，引擎按上传的先后看到。时间线上，人说的那句话的 `media` 就是它带的附件。
 
 **清理规则**
 - **Session 被删除**：立即清除它的全部行与文件（`SessionMediaService.purgeSession`）。当前系统里运行时 Session 记录由数据库触发器禁止删除，也没有删除命令，所以这个函数和测试先备好，真有“删除”时接入。
 - **Session 被归档或关闭**：保留，页面照常能看；关闭满 `EVOLOOP_MEDIA_RETAIN_DAYS`（默认 90 天）后由每小时一次的清扫删除字节，行改为 `skipped`，原因写“已超过保留期”。
-- **没有被任何输入使用的上传**：7 天后清扫。
+- **没有被任何输入使用的上传**：7 天后清扫。还没送出去的话带着的不清，等多久都留着：留在席位名下的、排着队的、正在送或结果未知的。
 - 删除时先删行再删文件；文件删除失败只记日志，下一轮清扫补做。清扫还会删：没有任何行引用、且已超过 1 小时的文件（写到一半失败留下的孤儿；1 小时内的可能还在写，不动）；30 天没动过的附件副本目录；关闭满保留期的 Session 的每轮改动（`turn_diffs`，时间线上那几轮不再有改动摘要）。
 - 磁盘上的写入只发生在持有写租约的协调服务里：`GET …/files` 读到图片时，不持租约的实例只返回 `binary`（类型与大小），不入库。
 
@@ -85,7 +87,7 @@ PullRequestSource.read(repoRoot, number) → PullRequestSnapshot
 
 真实实现 `GhPullRequestSource` 在项目登记的仓库目录里运行 `gh pr view` 与 `gh run view --log-failed`（只由协调服务运行，Agent 不经手 token）；测试用内存替身。`PullRequestSnapshot`：`number, title, url, state(open|merged|closed), headBranch, baseBranch, headSha, commitCount, checks[{name,status(pending|success|failure|skipped|cancelled),detailsUrl,logTail?}]`。失败检查给日志最后 40 行（每行 ≤ 300 字符，≤ 8 KB）。
 
-**表 `pull_request_status`**（迁移 174）：`project_id, pr_number, snapshot jsonb, fetched_at, error`。读取时快照超过 15 秒就重读一次（同一 PR 同时的读取合并成一次），所以变化在十几秒内可见；`gh` 失败时返回上一份快照并带 `stale:true` 与错误原因，没有快照则明说“读不到”。已合并或已关闭的 PR 快照超过 10 分钟才重读。
+**表 `pull_request_status`**（迁移 174）：`project_id, pr_number, snapshot jsonb, fetched_at, error`。读取时快照超过 15 秒就重读一次（同一 PR 同时的读取合并成一次），所以变化在十几秒内可见；`gh` 失败时返回上一份快照并带 `stale:true` 与错误原因，没有快照则明说“读不到”。服务启动时 `repositories` 这一段就写错的，写明是配置写错、改好要重启，不说成“没有登记仓库”。已合并或已关闭的 PR 快照超过 10 分钟才重读。
 
 **读取**：`GET /api/projects/:projectId/tasks/:taskId/pull-requests`（取任务各交付的 PR 号）、`GET …/sessions/:sessionId/pull-requests`（取该 Session 参与的任务的 PR 号）、`GET …/pull-requests/:number`。权限是能读相应任务或 Session 的人；按编号读要有 Task 权限，且编号必须是本项目某条交付里写明的 PR 号，否则直接 404，不去问主机、也不存行。同时运行的 `gh` 读取最多 2 个，排队最多 20 个，再多的请求返回上一份快照并带“稍后再试”。**没有对真实 GitHub 验证过**，见 PR 说明。
 

@@ -61,6 +61,30 @@ npm run --silent cli -- identity migrate --input legacy-auth.json --out auth.jso
 
 `read` 变为项目成员读取；`write` 变为 `task`、`document`、`session` 写权限；`review` 只有在明确确认后才变为 `management` 加决定权。因此 `read` + `write` 的 owner-proxy 身份不会被授予开工、关闭或阶段决定；需要这些动作时，单独给 agent 身份加 `"decisions": true`。命令先打印逐身份的转换前后表，再写 0600 新文件；没有 `--confirm-review-as-management` 时只要含 `review` 就拒绝，避免把旧复核权静默扩大成项目管理。
 
+身份文件里的一条，可以只写指纹、不写钥匙原文（`tokenFingerprint`，和 `token` 正好写一个）。这样拿到文件的人，冒充不了这个身份。它挡得住顺手搜到、图省事拿来用，挡不住存心的：智能体和服务是同一个系统用户。
+
+给一个身份换成只存指纹，要这个人自己跑，用这台 Mac 自带的“终端”，不用 evoLoop 客户端里的终端：中间要重启服务，那种终端会跟着关掉。新钥匙只放进剪贴板，不打印，也不写进文件：
+
+```bash
+npm run --silent cli -- identity key --file "$EVOLOOP_AUTH_FILE" --actor local-owner
+```
+
+照它说的重启服务，看一眼有没有刚来的“要你决定”，有就答掉。再在客户端里点左上角的项目名，选“连接另一个服务”，地址照旧填，新钥匙贴进“访问令牌”，不用先退出登录。登进去以后去掉旧的：
+
+```bash
+npm run --silent cli -- identity key --file "$EVOLOOP_AUTH_FILE" --actor local-owner --finish
+```
+
+去掉以后，开终端、实时更新这些地方马上就不认旧钥匙；别的地方要再重启一次服务才不认。
+
+换之前先看这几件事：
+
+- **正在跑的这一版，和它的上一版，都要认得指纹。** 正在跑的不认得，一写进去就开始出错：很多地方每次都重读这个文件。上一版不认得，切回去服务起不来。命令看不出哪一版认不认得，要人自己确认。
+- **收尾会去掉这个名字别的所有钥匙。** 同一个名字给别的电脑、脚本也发过钥匙的，那几把一起没了，要另外给它们身份。
+- **开着的“要你决定”，先用旧钥匙答完。** 重启以前开的，问的只是旧钥匙，用新钥匙看不到，也答不了。旧钥匙还没去掉时，用它登录还能答；去掉以后，只能撤了重问。重启以后开的，新旧两把都能答。
+- **读这个文件里钥匙原文的脚本，先改好。** 比如拿每个身份读一遍来核对的，要跳过没有原文的。
+- **给浏览器读页面用的只读身份（`readerActorId`）不要换。** 那里要用原文登录，而且只认这个名字恰好有一条，第一步写完就读不了。
+
 集成默认关闭。以 `0600` 权限创建 `.local/integrations.json`，初始内容如下（`repositories`、`feishu` 均可暂时省略）：
 
 ```json
@@ -84,7 +108,7 @@ npm run db:migrate
 npm start
 ```
 
-在浏览器打开服务监听的本机回环地址（端口由 `EVOLOOP_PORT` 设定，未设时用代码里的默认值），用身份文件中的 token 登录。令牌只留在当前页面内存，刷新后需重新登录。更新应用后请刷新已打开的标签页并重新登录；旧标签页仍可能运行旧版本界面，本轮独立消费曾因此失败，刷新后才成功，失败观察仍保留。服务只监听回环地址。迁移不会在启动时自动执行。C5 将 Task 正文归入 Document 并改为四态；既有实例须单独运行迁移并同步服务、CLI 和界面版本，本轮未自动升级其他会话的预览或持久数据。同一数据库只允许一个 coordinator 持有专用连接锁；锁丢失后写入不可用，不是双机自动接管证明。
+在浏览器打开服务监听的本机回环地址（端口由 `EVOLOOP_PORT` 设定，未设时用代码里的默认值），用身份文件中的 token 登录；换成只存指纹的，用你自己留着的那把。令牌只留在当前页面内存，刷新后需重新登录。更新应用后请刷新已打开的标签页并重新登录；旧标签页仍可能运行旧版本界面，本轮独立消费曾因此失败，刷新后才成功，失败观察仍保留。服务只监听回环地址。迁移不会在启动时自动执行。C5 将 Task 正文归入 Document 并改为四态；既有实例须单独运行迁移并同步服务、CLI 和界面版本，本轮未自动升级其他会话的预览或持久数据。同一数据库只允许一个 coordinator 持有专用连接锁；锁丢失后写入不可用，不是双机自动接管证明。
 
 ### Hub 与机器加入
 
@@ -139,7 +163,7 @@ worker 的 `cwd` 是启动上下文，不是文件读取白名单；当前 Sessi
 
 ```bash
 export EVOLOOP_AUTH_FILE="$PWD/.local/auth.json"
-export EVOLOOP_TOKEN="$(node --input-type=module -e 'import fs from "node:fs"; console.log(JSON.parse(fs.readFileSync(process.env.EVOLOOP_AUTH_FILE,"utf8"))[0].token)')"
+export EVOLOOP_TOKEN="$(node --input-type=module -e 'import fs from "node:fs"; const {token}=JSON.parse(fs.readFileSync(process.env.EVOLOOP_AUTH_FILE,"utf8"))[0]; if(!token) throw new Error("第一条只存了指纹，换一条有 token 的身份"); console.log(token)')"
 node scripts/seed-review-demo.mjs --project YOUR_PROJECT_UUID
 ```
 
@@ -172,6 +196,8 @@ Codex App Server 的协议版本默认是 `0.166.0-alpha.5.1`。要选其他已�
 App Server、版本检查与协议探测使用同一份明确的子进程环境白名单，保留本机 Codex 登录目录、基本运行环境和代理/证书配置，不转发协调服务的数据库连接、身份配置路径、API 密钥或 Node 执行注入参数。本片沿用 Codex 的本机 ChatGPT 登录；这项环境筛选不限制读取 HOME 文件，工作目录也不是文件读取白名单。runtime 的 authorizationScope 当前用于精确匹配授权，不应把形似 Task ID 的字符串宣称为单任务执行隔离。
 
 Claude 运行时：新实例的 Dev Role 已在用，有真实 Run，尚未验收（计数见[阶段路线](../roadmap.md#当前基线)）。启用时在 runtime 配置中把 `claude` 列入 `providers`（或设 `provider: "claude"`），并设 `claude: { configRoot, executable?, maxTurns?, maxBudgetUsd?, maxConcurrentTurns?, skillBundle?, contextMode? }`。`maxConcurrentTurns` 是所有 Claude Session 同时进行的 Turn 数上限（不写时为 4，每个 Turn 一个 Claude Code 进程），按需要同时工作的 Session 数和主机内存设置；超过上限的 Turn 不会失败，而是等待：普通消息留在队列里、恢复门保持打开，业务 Run 退回 `requested`，有空位后自动开始。`configRoot` 是该协调服务专用的绝对路径，作为 `CLAUDE_CONFIG_DIR`，存放 Claude 会话记录、设置、登录与适配器的 Turn 账本，不与 `~/.claude` 共享；因此需要在该目录单独登录，或由协调服务环境提供 `ANTHROPIC_API_KEY`、`CLAUDE_CODE_OAUTH_TOKEN` 等凭据，配置文件不接收凭据。它不会自动复用 `~/.claude` 或 Claude 桌面应用的登录：桌面宿主注入给自身进程的会话令牌在子进程中返回 401。可由使用者本人运行 `claude setup-token`，再把结果设为 `CLAUDE_CODE_OAUTH_TOKEN`；也可以设置 `CLAUDE_CONFIG_DIR=<configRoot>` 后运行一次 `claude` 并登录。每个 Turn 启动一个 Claude Code 进程，使用同样的环境白名单，只加载项目级设置并关闭自动记忆；新 Session 按 DEC-033 使用跳过权限确认的完全访问。Turn 结果结算后，进程若因仍在等待某个工具而没有在 5 秒内自行退出，适配器向它的进程组发 SIGTERM（CLI 会自行停止它启动的工具 shell），再过 5 秒仍在则 SIGKILL；这段仅在退出的时间不算 Session 上有正在运行的 Turn，下一个 Turn 会等它退出后再启动。Turn 只按回显本次 prompt uuid 的 result 结算：续接的 Session 若先处理上个 Turn 之后排队的后台任务通知，那条不调用模型、来源为 `task-notification` 的 result 不算本次 Turn。Claude Session 支持普通消息与空闲直启，不支持会话命名、工作区历史和模型修订（对照见[Session 运行时](../architecture/session-runtime.md#7-codex-与-claude-能力对照)）。每个子进程都以 flag 设置 `crossSessionInbound: "refuse"` 启动，并禁用 SendMessage 与 ListAgents，Claude 的原生会话间消息在两个方向都关闭，Session 之间只通过 evoLoop 的授权消息通信。凭据失效时，Claude Code 在默认重试设置下会让 Turn 长时间没有结果，建议在协调服务环境中设置 `CLAUDE_CODE_MAX_RETRIES`（例如 2），适配器会把它传给子进程。除不调用模型的假 CLI 回归外，`scripts/claude-conformance.mjs` 用真实 CLI 2.1.319 对本机模拟 API 验证过参数、隔离、续接、中断、进程丢失和错误分类。真实模型下的费用与限流行为仍待观察。
+
+`runtime.claude.executable` 指向自己装的 Claude Code，要 2.1.319 或更新；不填就用 SDK 自带的那一份。更旧的、报不出版本的不开始，执行状态里写明原因，换好以后自动接着做。比 2.1.319 新的，先跑 `scripts/claude-conformance.mjs --bin 路径`，全过再换：新版本可能不再把工作目录的 `CLAUDE.md` 带给模型。
 
 同一协调服务可以同时驱动 Codex 与 Claude：`runtime.providers` 列出要驱动的运行时，例如 `["codex", "claude"]`；`runtime.provider` 是尚未绑定的 Role 首次预留 Session 时绑定的默认运行时；不写 `providers` 时只驱动 `provider`。Role 只绑定一次运行时，之后只在该运行时内调整：Role 的 skill 随时可改，Session 的模型修订目前只在 Codex 实现，Claude Session 沿用创建时的模型；不能换成另一种运行时。Session 一直按创建时的运行时分发。未列入 `providers` 的运行时，其 Session 保持可读但不被驱动，绑定到它的 Role 也不能新建 Session。原生会话输入与浏览器读取桥只属于 Codex，只驱动 Claude 时不能开启。迁移 067 把既有 Session 记为 `codex`；068 按既有 Session 的运行时为已有 Role 写入首个绑定，优先未关闭的 Session，未关闭 Session 横跨两种运行时的 Role 保持未绑定，等一侧关闭后再绑定。两者须在新服务启动前依序应用。
 
@@ -306,9 +332,9 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 
 ### 发布脚本
 
-`npm run release -- plan --id ID --ref GIT_REF` 只打印计划；`run ... --execute` 才执行；`rollback --id ID --execute` 把代码切回上一个版本。`--from STEP` 续跑要求该发布记录里前面的步骤都已成功且没有被撤销，`--only A,B` 只跑所列步骤，步骤名拼错直接报错。`--allow-no-previous` 仅用于第一次发布：当前链接不存在时没有可恢复的旧版本，没有该参数一律拒绝。`--allow-off-main` 仅用于演练：发布提交必须已在远端主分支（默认 `origin/main`，可用配置 `remote`、`baseBranch` 改）上，预检会取远端核对，不在就拒绝。不带 `--from` 重跑时，`prepare` 遇到已存在的版本目录，只在它正好是要发布的提交时复用，否则报错。
+`npm run release -- plan --id ID --ref GIT_REF` 只打印计划；`run ... --execute` 才执行；`rollback --id ID --execute` 把代码切回上一个版本，停服以前先查旧版本读不读得懂现在的配置，读不懂就不切；`--allow-unread` 明知读不懂也切（[部署与迁移](../architecture/deployment.md#发布脚本的边界)）。`--from STEP` 续跑要求该发布记录里前面的步骤都已成功且没有被撤销，`--only A,B` 只跑所列步骤，步骤名拼错直接报错。`--allow-no-previous` 仅用于第一次发布：当前链接不存在时没有可恢复的旧版本，没有该参数一律拒绝。`--allow-off-main` 仅用于演练：发布提交必须已在远端主分支（默认 `origin/main`，可用配置 `remote`、`baseBranch` 改）上，预检会取远端核对，不在就拒绝。不带 `--from` 重跑时，`prepare` 遇到已存在的版本目录，只在它正好是要发布的提交时复用，否则报错。
 
-配置文件放在仓库外，由 `EVOLOOP_RELEASE_CONFIG` 指向，JSON 字段：`releaseRoot`、`currentLink`、`stateDir`（均为绝对路径）、`backup.out`、`backup.blobRoot`（可选 `integrations`）、`database.name`（必填，可加 `host`、`port`）、`skipTests`、可选 `sourceSubdir`（版本目录里放源码的子目录；默认空，即版本目录本身就是检出的源码。主机上若是 `<版本目录>/source` 加 `runtime`、`artifacts` 等同级目录的布局，就写 `source`：构建、预检、备份、迁移都在这个子目录里运行，钩子从 `EVOLOOP_RELEASE_SOURCE` 读到源码路径，`EVOLOOP_RELEASE_DIR` 仍是版本目录），以及 `hooks`（各为命令参数数组）。执行前把环境变量 `EVOLOOP_DATABASE_URL` 与 `database` 比对，库名、主机或端口不一致即拒绝，任何步骤都不会运行。不跳过测试时还须设 `EVOLOOP_RELEASE_TEST_DATABASE_URL` 指向独立的 `evoloop_*_test` 库，且不能等于线上库。命令运行时可读 `EVOLOOP_RELEASE_ID`、`EVOLOOP_RELEASE_DIR`、`EVOLOOP_RELEASE_SOURCE`、`EVOLOOP_RELEASE_PREVIOUS`（绝对路径）、`EVOLOOP_RELEASE_CURRENT_LINK`。
+配置文件放在仓库外，由 `EVOLOOP_RELEASE_CONFIG` 指向，JSON 字段：`releaseRoot`、`currentLink`、`stateDir`（均为绝对路径）、`backup.out`、`backup.blobRoot`（可选 `integrations`）、可选 `identityFile`（身份文件的绝对路径，在仓库外；切回和预检时只读，查旧版本读不读得懂）、`database.name`（必填，可加 `host`、`port`）、`skipTests`、可选 `sourceSubdir`（版本目录里放源码的子目录；默认空，即版本目录本身就是检出的源码。主机上若是 `<版本目录>/source` 加 `runtime`、`artifacts` 等同级目录的布局，就写 `source`：构建、预检、备份、迁移都在这个子目录里运行，钩子从 `EVOLOOP_RELEASE_SOURCE` 读到源码路径，`EVOLOOP_RELEASE_DIR` 仍是版本目录），以及 `hooks`（各为命令参数数组）。执行前把环境变量 `EVOLOOP_DATABASE_URL` 与 `database` 比对，库名、主机或端口不一致即拒绝，任何步骤都不会运行。不跳过测试时还须设 `EVOLOOP_RELEASE_TEST_DATABASE_URL` 指向独立的 `evoloop_*_test` 库，且不能等于线上库。命令运行时可读 `EVOLOOP_RELEASE_ID`、`EVOLOOP_RELEASE_DIR`、`EVOLOOP_RELEASE_SOURCE`、`EVOLOOP_RELEASE_PREVIOUS`（绝对路径）、`EVOLOOP_RELEASE_CURRENT_LINK`。
 
 **发布目录保留和回滚。** 在私有发布配置里用 `retainReleases` 指定保留版本数，默认 2，最少 2。所有发布步骤通过后，留下当前版本和本次回滚实际使用的上一版，再按配置保留最近的其他成功版本。其余有发布记录的旧版本，以及停服前失败或已成功恢复的发布目录，会在此时回收。发布记录和备份仍可读。无记录的目录、正在使用的目录、尚未确认恢复的失败版本和受保护路径会保留。可在 `protectedPaths` 补充发布根目录中的独立数据路径。结果写入 `acceptance.retention`。发布与回滚共用 `stateDir/.release.lock`。进程被强制结束时，发布维护者确认没有发布或回滚仍在运行后，才移除残留的空锁目录。
 
@@ -346,9 +372,9 @@ PR 检查用 `MIGRATION_BASE_SHA` 指定基线提交，要求新增的迁移编�
 | `post-migrate`（可选） | 迁移之后、切换之前（服务仍停着）运行的项目专项核对，例如 069 迁移的修订链查询与 `VACUUM`；约定先写在这里，由私有钩子实现 | 视为迁移步骤失败，自动恢复旧版本 |
 | `data-counts`（可选） | 向标准输出打印稳定的数据计数文本（相同数据输出相同文本）；**在服务停止期间**取：停服完成后一次，迁移完成后一次，两次文本相同记为 `countsEqual`。服务运行时取的计数会混入正常写入，不能用 | 只记录，不触发任何恢复或回滚 |
 
-**失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败，代码和库结构都没动，已经开了的排空会留着；修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
+**失败分流。** 停服之前（准备、构建、测试、预检、等空闲）失败，代码和库结构都没动；等空闲那步没过，排空可能已经开了，会留着。修好后用 `--from` 续跑。停服及之后失败，脚本先停掉可能还在运行的新版本，再把链接指回旧版本、重指 CLI、启动旧版本并执行发布后检查，结果写入 `recovery`（`restored` 或 `failed`；停不掉新版本时不会去启动旧版本，直接记 `failed`）。恢复成功后，`wait-idle`、停服及其后的步骤在记录里标为 `undone`：系统已经回到旧版本，这些步骤不再成立，**只能从 `--from wait-idle` 重新开始**（会重新备份，备份目录每次尝试不同，形如 `ID-1`、`ID-2`），从 `migrate` 等中间步骤续跑会被拒绝。恢复失败时服务可能没有运行：先人工恢复，再加 `--acknowledge-manual-recovery --from wait-idle`。切回的旧版本[比库旧、只能看](../architecture/deployment.md#发布脚本的边界)，也算恢复失败，记录和日志会写明是这一种，列出它不认识的迁移。迁移步骤及之后的失败还会记 `dataMayBeChanged`：数据库可能已迁移，核对后才能信任旧版本。成功续跑后清掉 `failedAt`、`recovery`，历史留在 `failures`。
 
-**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在，然后才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
+**发布记录**写在状态目录的 `release-ID.json`：每步起止与结果（含 `undone`）、`previous`（绝对路径）、`releaseDir`、`commit`（发布提交、远端主分支提交、是否在远端主分支上、是否正好等于它）、`backup`（目录、尝试序号、清单哈希、文件数）、`acceptance.stopCompletedAt`、`downtimeSeconds`、`postCheck`、`postMigrateCheck`、`migrationsBefore`/`migrationsAfter`/`migrationsApplied`（本次实际应用的迁移）、`countsBefore`、`countsAfter`、`countsEqual`（取不到时是 `countsBeforeError`/`countsAfterError`）、`dataMayBeChanged`、`recovery`、`failures`，回滚另记 `rollbacks`。`recovery` 和 `rollbacks` 都写走完了哪几步（`steps`），没过的话停在哪（`failedAt`）、为什么（`error`）。启动过旧版本又没过的，两处都多一项 `service`，是去问一次它的 `/health` 得来的：`readOnly` 列出它不认识的迁移，空的是它没说库比它新；没问到写在 `asked`。`rollbacks` 每走完一步就存一次，没有 `endedAt` 的，是中途断开了。两处还有一项 `drain`，说排空是不是还开着：发布自己跑 `wait-idle` 会开，配了 `skillSync` 的，切回还会自己再跑一次。`on` 是开着：等到了空闲，后来什么都没启动过。`may be on` 是可能开着：没等完，或者是以前哪一趟开的，或者后来启动过服务，启动钩子可能自己解除了，脚本看不见；用 `release-drain.mjs status` 看。切回自己不解除它，开着的时候不开新活；日志里也说这一句。等能写的服务起来、核对过，用 `release-drain.mjs release` 解除。`rollbacks` 里没有这一项，不等于排空没开：平常发布走到 `wait-idle` 开的，也要自己解除。它对应验收方案的停服时间、数据计数一致、发布后检查和回滚演练。**回滚**先核对：当前链接必须指向本次发布（已回滚或被后一次发布替换的拒绝）、上一版本目录必须还在；给了 `EVOLOOP_DATABASE_URL`，还要和配置里的 `database` 对得上，没给照旧能切。都过了才停服；它只切回代码，不撤销已写入新 schema 的数据，也不改记录里的步骤。回滚演练须在非线上环境或经发布负责人同意后单独执行并保留记录。发布步骤和边界见[发布新版本](../architecture/deployment.md#2-发布新版本)。
 
 ### 装之前演练一遍
 
@@ -360,9 +386,9 @@ EVOLOOP_TEST_PG_ROOT=/私有/临时库 EVOLOOP_PG_BIN_DIR=/PostgreSQL18/bin \
 ```
 
 - **不碰正在用的库。** 它只收导出文件，没有填库地址的地方；`scripts/backup.mjs` 备份目录里的 `db.dump` 就能用。临时库自己起，目标不是测试库就拒绝；调用者环境里的库地址和令牌不会传给新版本。
-- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务、问题等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
+- **依次看这几样**，每样说过没过：恢复备份、跑迁移、每张表的行数没少、新版本在拷贝上起得来、每个项目的整页读法（目标图、团队、任务等）、每件任务、每个问题。少了行、少了表的写出表名。迁移本来就要删的，用 `--allow-loss 表,表` 点名放过；名字备份里没有就停下。
 - **新版本在拷贝上起来，只能看。** 能写的服务一起来，会照库里记的进程号收拾上次没关好的终端；拷贝里记的，就是这台电脑上真开着的那些。所以演练往拷贝里加一个谁都不认识的迁移名，让新版本[只能看](../architecture/deployment.md#发布脚本的边界)。它认不认这一条，先在一个空库上试：不认的，不拿拷贝起，写没过。起来以后，它说不认识的必须正好只有加的那一个；多出来的，是库里有、新版本没有的迁移。
-- **有两样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么。读得出也只说明没报错，内容对不对它不管。
+- **有三样看不出**，结果里会写“没看”：新版本能不能写，装上以后看发布后检查；能力试验、协作、运行、成员这几页，没有引擎和私有配置就读不到旧数据，答得好好的也说明不了什么；“等我决定的”那一页（`decisions-for-me`）里指名问某个人的那几样，演练用的身份没人问，要人决定的问题另外一个个读。读得出也只说明没报错，内容对不对它不管。
 - **屏幕上只有过没过。** 哪一件、报什么错，写在 `--details` 指的文件里（默认是 `EVOLOOP_TEST_PG_ROOT` 里的 `rehearsal.json`，每次换掉上一次的，权限 600；已经有的别的文件不动）。里面有项目里的编号，也会有接口答的话和服务日志，别发出去。
 - 退出码：0 过了，1 有没过的，2 没做成。备份里一件任务都没有，读了等于没读，算没做成。中途被停下，临时的库、目录和服务都收掉；被 `kill -9` 或者断电的收不掉，自己去看 `EVOLOOP_TEST_PG_ROOT` 下的 `rehearse-*`，那是一整份数据的拷贝。
 
@@ -465,7 +491,7 @@ git diff --check
 
 - **夹具。** `packages/adapter-claude-agent-sdk/test/fake-claude.mjs` 是假的 Claude Code 命令行，按固定版本 SDK 的控制协议应答，不调用任何模型接口。`packages/adapter-codex-app-server/test/fixture.mjs` 是假的 Codex App Server，同目录还有 `direct-input-fixture.mjs` 和 `native-input-fixture.mjs`。两个夹具都不用改代码。
 - **私有配置要填的键**（以 Claude 一侧为例；值写在仓库外的私有集成配置里）：
-  - `runtime.provider` 写 `claude`；`runtime.claude.executable` 指向检出目录里的 `fake-claude.mjs`；`runtime.claude.configRoot` 用一个私有目录。
+  - `runtime.provider` 写 `claude`；`runtime.claude.executable` 指向检出目录里的 `fake-claude.mjs`（它报的版本够新，过得了版本检查）；`runtime.claude.configRoot` 用一个私有目录。
   - `runtime.grants` 里的模型写夹具报告的 `claude-fake-1`。
   - `runtime.materialCli` 和 `residentQueue.roleActors`：把 Role 绑到一个业务身份。
   - `sessionMessages.grants`：发送者到新 Session 的消息授权。

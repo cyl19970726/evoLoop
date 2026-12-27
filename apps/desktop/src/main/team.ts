@@ -7,9 +7,10 @@ import type { Page } from "@evoloop/contracts";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SeatSummary } from "@evoloop/contracts/seats";
-import type { ObservedSession, SessionDirectory } from "@evoloop/contracts/session-observation";
+import type { ObservedSession, SessionDirectory, SessionTrouble } from "@evoloop/contracts/session-observation";
 import type { WorkBoardSession, WorkBoardSnapshot } from "@evoloop/contracts/work-board";
 import type { TeamMember, TeamView } from "../shared/team";
+import { troublesNow } from "../shared/troubles";
 import { projectPath, ServiceError, type Api } from "./api";
 
 /** The states of the event stream, from the board: it carries the recovery gate, which the Session directory does not. Same order of questions as the stream. */
@@ -35,10 +36,13 @@ async function pages<T, P extends { items: T[]; nextCursor: string | null }>(rea
 }
 
 /** A service from before seats has none. */
-async function readSeats(api: Api, projectId: string): Promise<SeatSummary[]> {
+export async function readSeats(api: Api, projectId: string): Promise<SeatSummary[]> {
   try { return await api.read<SeatSummary[]>(projectPath(projectId, "/seats")); }
   catch (error) { if (error instanceof ServiceError && error.status === 404) return []; throw error; }
 }
+
+/** Kept beside a saved list. Raise it when who is listed changes, or what is told of each: a list saved by another rule is read again, though the service told of nothing. */
+export const teamRule = 3;
 
 /** `before`: the list as this computer has it, for the Sessions already chosen. */
 export async function readTeam(api: Api, projectId: string, before: TeamView | null = null): Promise<TeamView> {
@@ -58,8 +62,12 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
   const lead = (role: RoleRecord) => role.proposal.templateKey === "lead" ? 0 : 1;
   const ordered = [...roles].sort((a, b) => lead(a) - lead(b) || String(a.createdAtUtc ?? "").localeCompare(String(b.createdAtUtc ?? "")) || a.id.localeCompare(b.id));
   const id = (key: string) => key.slice("owned:".length);
+  const runs = (role: RoleRecord, session: ObservedSession | undefined) => ({ ...session?.runtime ? { runtime: session.runtime } : {}, ...lead(role) === 0 ? { lead: true as const } : {} });
+  const wrong = (from: { troubles?: SessionTrouble[] } | undefined) => from?.troubles?.length ? { troubles: from.troubles } : {};
   for (const role of ordered) {
-    if (role.state !== "active" && role.state !== "trial") continue;
+    // A revision not yet decided, or put aside, has an agreed Role read as candidate or deferred: its agents still work and are still spoken to.
+    const agreed = !!role.trialStartedAtUtc && (role.state === "candidate" || role.state === "deferred");
+    if (role.state !== "active" && role.state !== "trial" && !agreed) continue;
     const own = seats.filter(seat => seat.roleId === role.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seatId.localeCompare(b.seatId));
     const open = sessions
       .filter(session => session.target.kind === "owned" && session.runtimeState !== "closed" && session.roles.some(item => item.id === role.id))
@@ -69,20 +77,28 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
       // With one seat, what the Sessions before still ask is this agent's: it stays on its page after a change of main Session.
       const before = own.length === 1 ? open.map(session => id(session.key)).filter(session => session !== current) : [];
       members.push({ id: seat.seatId, name: seat.name, roleId: role.id, chat: { seatId: seat.seatId }, sessionId: current, state: current ? states.get(current) ?? null : null,
-        sessionIds: [...current ? [current] : [], ...before] });
+        sessionIds: [...current ? [current] : [], ...before], ...wrong(seat), ...runs(role, sessions.find(session => id(session.key) === current)) });
     }
     if (own.length) continue;
     // A chat that moved to another Session would take the box and the draft with it: what was chosen stays while it is open.
     const chosen = before?.members.find(member => member.id === role.id)?.sessionId;
     const main = open.find(session => id(session.key) === chosen) ?? open[0];
     members.push({ id: role.id, name: role.proposal.title, roleId: role.id, chat: main ? { sessionKey: main.key } : null,
-      sessionId: main ? id(main.key) : null, state: main ? states.get(id(main.key)) ?? null : null, sessionIds: open.map(session => id(session.key)) });
+      sessionId: main ? id(main.key) : null, state: main ? states.get(id(main.key)) ?? null : null, sessionIds: open.map(session => id(session.key)), ...wrong(main), ...runs(role, main) });
   }
   return { members };
 }
 
-/** The list after one Session changed state; null when the list itself has to be read again (a new or ended Session). */
+/**
+ * The list after one Session changed state; null when the list itself has to be read again: a new or ended Session, or one that is told of
+ * again in the state it had, which is how the service says that something else about it changed (docs/architecture/project-events.md, section 4).
+ */
 export function withSessionState(team: TeamView, sessionId: string, state: ProjectSessionState): TeamView | null {
   if (state === "closed" || !team.members.some(member => member.sessionIds.includes(sessionId))) return null;
-  return { members: team.members.map(member => member.sessionId === sessionId ? { ...member, state } : member) };
+  if (team.members.some(member => member.sessionId === sessionId && member.state === state)) return null;
+  return { members: team.members.map(member => {
+    if (member.sessionId !== sessionId) return member;
+    const { troubles, ...rest } = member, still = troublesNow({ state, troubles }, false);
+    return { ...rest, state, ...still.length ? { troubles: still } : {} };
+  }) };
 }

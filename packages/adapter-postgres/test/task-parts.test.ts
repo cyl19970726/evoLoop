@@ -25,7 +25,9 @@ const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const projectId = randomUUID(), roleId = randomUUID(), sessionId = randomUUID();
 const deps = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
   sessionLineBusinessActor: async () => "worker", requireCompletionBoundary: true, taskTimingAuthority: async () => true,
-  canReceiveHandoff: async () => true,
+  canReceiveHandoff: async () => true, requireInterfaceMethod: true,
+  taskMethods: { describe: async (name: string) => name === "method-change-software" ? { name, title: "改软件", maturity: "trial" as const, parts: ["pull_request" as const] }
+    : name === "method-prototype-ui" ? { name, title: "照原型改界面", maturity: "trial" as const } : null, resultReviewer: () => null },
   mergeFacts: async (): Promise<MergeFact> => ({ state: "merged", mainCommit: "f".repeat(40), via: "ancestor", detail: "merged" }) };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
 const all: Principal["permissions"] = ["task", "document", "session"];
@@ -304,7 +306,11 @@ test("a Task with pieces is not given to a person, and a person's Task takes non
   const give = async (taskId: string, to: string) => ({ type: "team.dispatch", taskId, expectedTaskVersion: await version(taskId), expectedTeamVersion: 1, to, reason: "Give" });
   const parts = [{ kind: "document", name: "装法" }, { kind: "document", name: "退回" }];
   const several = await create({ parts }, false), single = await create({}, false);
-  assert.match(await refused("TASK_PARTS_UNSUPPORTED", await give(several, "somebody")), /不能交给个人/);
+  assert.match(await refused("TASK_PARTS_UNSUPPORTED", await give(several, "somebody")), /不能交给个人[^]*先把 parts 写成 \[\]/);
+  // What a method page brought goes with the method, as the hint says.
+  const paged = await create({ method: "method-change-software" }, false);
+  assert.match(await refused("TASK_PARTS_UNSUPPORTED", await give(paged, "somebody")), /同时把 method 换成不带零件的方法（或 null）、把 parts 写成 \[\]/);
+  await refused("TASK_PARTS_INVALID", await change(paged, { parts: [] })); await apply(await change(paged, { method: null, parts: [] })); await apply(await give(paged, "somebody"));
   await apply(await give(several, "seat"));
   await apply(await give(single, "somebody"));
   assert.match(await refused("TASK_PARTS_UNSUPPORTED", await change(single, { parts })), /交给了个人/);
@@ -325,20 +331,38 @@ test("a drawing already fixed on the Task is not handed in again; without one it
   assert.match(await refused("TASK_PARTS_INVALID", { ...base, taskId: randomUUID(), affectsInterface: true, documentIds: [shots], parts: [{ kind: "pull_request" }, { kind: "prototype", without: "不画了" }] }), /画稿拿不掉/);
   const page = await create({ affectsInterface: true, documentIds: [shots], parts });
   await apply(await record(page, pr()), worker);
+  // The page 改软件 brings both by itself, and the Delivery is one PR as ever.
+  const bug = await create({ affectsInterface: true, documentIds: [shots], method: "method-change-software" });
+  const brought = [{ kind: "pull_request", name: "PR", fromMethod: true }, { kind: "prototype", name: "画稿", fromMethod: true }];
+  assert.deepEqual((await read(bug)).proposal?.parts, brought);
+  await apply(await record(bug, pr()), worker);
+  const skill = (name: string, title: string) => ({ state: "skill" as const, method: { name, title, maturity: "trial" as const, path: `.agents/skills/${name}/SKILL.md`, commit: "a".repeat(40), contentHash: "b".repeat(64) } });
+  const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [checker], canWrite: () => true, leaderSession: async () => null, qualify: async () => null, capabilities: async () => [],
+    taskMethodForHandoff: async name => name === "method-change-software" ? skill(name, "改软件") : name === "method-prototype-ui" ? skill(name, "照原型改界面") : null });
+  const mine = await relay.directForTask(checker, projectId, bug) as { method?: string; methodGuidance?: string } | null;
+  assert.equal(mine?.method, "method-change-software");
+  assert.match(mine!.methodGuidance!, /方法「改软件」[^]*画稿这一样照「照原型改界面」那一页的“怎么验”/, "whoever tries it reads both pages");
+  assert.match(mine!.methodGuidance!, /固定版本：method-change-software，提交 a{40}[^]*固定版本：method-prototype-ui，提交 a{40}，哈希 b{64}/);
+  // No method was written, and there is a drawing: who made it was given that page, and so is who tries it.
+  const bare = await relay.directForTask(checker, projectId, page) as { method?: string; methodGuidance?: string } | null;
+  assert.equal(bare?.method, "method-prototype-ui"); assert.match(bare!.methodGuidance!, /^这件任务还改使用者看得到的页面，画稿这一样照「照原型改界面」那一页的“怎么验”/);
+  assert.doesNotMatch(String((await relay.directForTask(checker, projectId, await handedIn()) as { methodGuidance?: string } | null)?.methodGuidance), /照原型改界面/);
   const plain = await create({ parts });
   assert.match(await refused("DELIVERY_PARTS_MISSING", await record(plain, pr()), worker), /还缺 1 样：画稿/);
   await apply(await record(plain, pr(), [{ kind: "prototype", name: "画稿", ...await write("画稿") }]), worker);
 });
 
+const handedIn = async () => { const taskId = await create({ method: "method-change-software" }); await apply(await record(taskId, pr()), worker); return taskId; };
+
 test("a daily copy asks for the same pieces", async () => {
-  const taskId = await create({ parts: [{ kind: "document", name: "日报" }, { kind: "link", without: "不对外" }] }, false);
+  const taskId = await create({ method: "method-change-software", parts: [{ kind: "document", name: "日报" }, { kind: "link", without: "不对外" }, { kind: "pull_request", without: "只写日报" }] }, false);
   const first = "2027-01-07T00:00:00.000Z", second = "2027-01-08T00:00:00.000Z", client = await pool.connect();
   try { await client.query("BEGIN"); await new PgTaskTimingQueries(client, projectId).create(taskId, { executeAtUtc: first, timezone: "Asia/Taipei", repeat: "daily" }, "lead", new Date().toISOString()); await client.query("COMMIT"); }
   finally { client.release(); }
   const tick = (at: string) => new PgTaskTimingStore(pool).tick(projectId, at, "lead", roleId, taskTimingScopeId(taskId));
   await tick(first);
   const copy = (await tick(second))[0]!;
-  const wanted = [{ kind: "document", name: "日报" }, { kind: "link", name: "链接", without: "不对外" }];
+  const wanted = [{ kind: "document", name: "日报" }, { kind: "link", name: "链接", without: "不对外" }, { kind: "pull_request", name: "PR", without: "只写日报", fromMethod: true }];
   assert.deepEqual((await read(copy.taskId)).proposal?.parts, wanted);
   // An edit of the whole series writes the agreement of the present copy again.
   await apply({ ...await change(copy.taskId, { title: "写日报" }) });
