@@ -229,6 +229,17 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await till(() => page.run(`/我自己写的话[\\s\\S]*预览这样开/.test(document.querySelector('.board[data-file="1.dc.html"] iframe').contentDocument.body.innerText)`), "both to be seen");
     await writeFile(at, html("<h2>全都重画了</h2>")); await till(async () => /我自己写的话/.test(await text(".toasts") ?? ""), "the person to be told");
   }, wall)),
+  t.test("what one has written and the folder has not is there again after the page was gone at once, still counts as not saved, and is saved when it can be", () => onPage(async ({ page, dir, click, key, type, text, lose }) => {
+    const list = join(dir, "canvas.json"), good = await readFile(list, "utf8"), at = join(dir, "A.dc.html"), said = "画布的清单坏了", shown = () => page.run(`document.querySelector('.board[data-file="A.dc.html"] iframe').contentDocument.body.innerText`);
+    const writes = async words => { await click("h1", 2); await key("a", { code: "KeyA", modifiers: process.platform === "darwin" ? 4 : 2, windowsVirtualKeyCode: 65, commands: ["selectAll"] }); await type(words); await key("Escape", { windowsVirtualKeyCode: 27 }); }, stands = async words => (await readFile(at, "utf8")).includes(words);
+    await writes("我写的标题"); await till(() => stands("我写的标题"), "it to be saved");
+    // The agent draws it anew while its list is half written: no version of the person's can be kept, so nothing goes over it yet.
+    await writeFile(list, "{ 写了一半"); await writeFile(at, `<!doctype html>\n<html><body style="margin:0">\n<div style="padding:40px"><h1 style="font-size:40px">另起一张</h1><p>智能体加的</p></div>\n</body></html>\n`); await till(async () => (await shown()).includes("智能体加的"), "the agent's");
+    await writes("我改的标题"); await till(async () => (await text("body")).includes(said), "that it waits"); await pause(200); assert.equal(await stands("我改的标题"), false);
+    await lose();
+    await till(async () => (await shown()).includes("我改的标题"), "the words"); assert.ok((await shown()).includes("智能体加的")); await till(async () => (await text("body")).includes(said), "that it waits still");
+    await writeFile(list, good); await till(() => stands("我改的标题"), "it to be saved"); await till(() => page.run(`new Promise(done => { const ask = indexedDB.open("canvas-waits"); ask.onsuccess = () => { const many = ask.result.transaction("left").objectStore("left").count(); many.onsuccess = () => { ask.result.close(); done(many.result === 0); }; }; })`), "the browser to let go of it"); assert.equal(await stands("智能体加的"), true);
+  })),
   t.test("a board the agent takes away from under the person's words: told, seen as it was, and put back with one press", () => onPage(async ({ dir, click, type, key, text, press, many }) => {
     const at = join(dir, "2.dc.html"), now = () => readFile(at, "utf8").catch(() => ""), list = async () => JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")); await click("p", 2, "2.dc.html"); await key(...all); await type("我自己写的话"); await key(...Esc); await till(async () => /我自己写的话/.test(await now()), "the words to be in the file");
     const index = await list(); delete index.boards["2.dc.html"]; await writeFile(join(dir, "canvas.json"), JSON.stringify(index)); await rm(at);

@@ -58,8 +58,8 @@ export function readIndex(raw, files, preview = () => null) {
 
 /** @param {Index} index @param {string | undefined} page undefined: the first */
 export const pageOf = (index, page) => page || index.pages[0]?.id;
-/** @param {Index} index @param {{ page?: string }} item @param {string | undefined} page */
-export const onPage = (index, item, page) => pageOf(index, item.page) === pageOf(index, page);
+/** What names a page there is not is on the first one, as when the folder is read: it is seen somewhere. @param {Index} index @param {{ page?: string }} item @param {string | undefined} page */
+export const onPage = (index, item, page) => pageOf(index, index.pages.some(one => one.id === item.page) ? item.page : undefined) === pageOf(index, page);
 /** @param {Index} index @param {string} [page] @returns {string[]} back to front */
 export const boardsOn = (index, page) => index.order.filter(path => index.boards[path] && onPage(index, index.boards[path], page));
 
