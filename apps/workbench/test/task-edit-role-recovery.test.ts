@@ -38,8 +38,8 @@ test("Task edit remains available while the Role directory is loading or unavail
   assert.match(html, new RegExp(`value="${owner}"`));
   // The same holds when the directory could not be read; a read directory lists the roles after the kept owner.
   assert.deepEqual(ownerOptions(owner, { error: new Error("职责暂不可读") }), [{ value: owner, label: "当前负责者（职责目录待核对）" }]);
-  const roles = [{ id: "other", state: "active", proposal: { title: "其他职责" } }] as never;
-  assert.deepEqual(ownerOptions(owner, { data: roles }).map(item => item.label), ["当前负责者（未核为使用中的职责）", "其他职责 · 使用中"]);
+  const roles = [{ id: "other", state: "active", standing: "active", proposal: { title: "其他职责" } }] as never;
+  assert.deepEqual(ownerOptions(owner, { data: roles }).map(item => item.label), ["当前负责者（未核为正式或试行的职责）", "其他职责 · 正式"]);
 });
 
 test("Task actions expose planning, dependency and exact-position Leader review", () => {
