@@ -9,6 +9,10 @@ export const turnOf = (id: string, sessionId: string, from: string, to: string |
   ({ id, sessionId, from: at(from), to: to && at(to), last: at(last), taskId: task && uuid(task), title });
 const runs = { gpt: { provider: "codex", model: "gpt-5.6" }, claude: { provider: "claude", model: "claude-opus-5-6" }, kimi: { provider: "claude", model: "kimi-k2" }, deepseek: { provider: "claude", model: "deepseek-v4" } } as const;
 
+/** Where the Tasks stand that 开发甲 was at. */
+const stands = (n: number, title: string, place: string, more: object = {}) => ({ id: uuid(n), title, goalId: null, stageId: null, place, since: at("11:52"), waitingOn: null, waitingTaskId: null, owner: uuid(105), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, ...more });
+const tried = (capability: string, outcome: string, day: number, reason = "") => ({ capability, outcome, code: "", reason, at: at("10:00", day) });
+
 /** One stands still, one waits for the person, one had another Session in the morning; `night`: one has been at it since yesterday. */
 export function aDay({ night = false } = {}): { decisions: unknown[]; resources: Record<string, unknown> } {
   const members = [
@@ -32,6 +36,43 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
   return { decisions: [{ kind: "decision_request", id: uuid(500), title: "退款几天到账", detail: "", proposedBy: "B 群助手", at: at("13:50"), taskId: null, options: ["1 天", "3 天"], version: 1, sessionId: of(3) }],
     resources: { "resource:team": read({ members }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
       "resource:health": read({ disk: { freeBytes: 9.97 * 1024 ** 3, minimumBytes: 10 * 1024 ** 3 }, backup: { state: "ok", lastGoodAt: at("5:30") } }),
+      "resource:goalMap": read({ asOf: at("14:41"), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+        tasks: [stands(401, "成员计数修复", "used"), stands(406, "登录页修复", "waiting_other", { waitingOn: "独立体验" }), stands(407, "设置页加搜索", "doing")] }),
+      [`resource:role:${uuid(105)}`]: read({ id: uuid(105), createdAtUtc: at("9:00", -8), proposal: { title: "开发甲", goal: "改代码：先看懂问题，再动手，自己跑过再交。", ownerScope: "不验收自己写的，不发布，不碰生产数据。" } }),
+      [`resource:roleTrials:${uuid(105)}`]: read({ items: [
+        { provider: "codex", model: "gpt-5.6", results: [tried("run-commands", "has", 0), tried("open-pages", "lacks", 0, "职责没有配浏览器")] },
+        { provider: "codex", model: "gpt-5.6", results: [tried("edit-code", "has", -8), tried("see-images", "unsure", -8)] },
+        { provider: "claude", model: "claude-opus-5-6", results: [tried("ask-in-turn", "has", 0)] }] }),
       [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先清旧的测试库。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
       [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", causeId: uuid(600), causeState: "failed", blockedSince: at("12:36"), failureCategory: null }, hold: { code: "RECOVERY_BLOCKED", reason: "磁盘只剩 9 GB，测试库起不来。", canRelease: true } }) } };
+}
+
+/** One open Task of the list, with where it stands among the five steps. */
+export const work = (n: number, title: string, step: string, waits: string, since: string | null, more: object = {}) =>
+  ({ id: uuid(n), title, owner: null, state: step === "写清" ? "todo" : "in_progress", at: { step, waits, since: since && at(since), by: null, from: null, back: false, ...more } });
+/** The open work of the same day, for 协作 (board 55): one waits too long to be tried, one stands still, one waits for the person, the rest is in time. */
+export function itsWork(): ReturnType<typeof aDay> {
+  const day = aDay(), session = (n: number) => uuid(200 + n), tester = uuid(107), map = day.resources["resource:goalMap"] as { data: { tasks: Array<{ id: string }> } };
+  const tasks = [
+    work(410, "团队交接报错修复", "试", "try", "11:54", { by: tester, from: session(5) }), work(408, "导出改版", "做", "unsure", "12:36", { by: session(6) }), work(405, "退款几天到账，怎么答", "做", "turn", "12:54", { by: session(3) }),
+    work(403, "登录页移动端修复", "试", "try", "13:57", { by: "agent-tester", from: session(0) }), work(411, "导出文件名乱码", "做", "again", "14:30", { by: session(5), from: tester, back: true }), work(407, "设置页加搜索", "做", "work", "14:30", { by: session(5) }),
+    work(412, "要不要补发服务费单", "写清", "take", "14:36", { by: session(0) }), work(413, "以后再说的想法", "写清", "assign", "9:00", { by: "leader" }), work(414, "订单页加备注", "上线", "close", "14:20", { by: "leader", from: tester }),
+    work(415, "发货单换格式", "真用过", "use", "10:00", { by: "小林", dueAt: at("18:00", 3) }),
+  ];
+  return { ...day, resources: { ...day.resources, "resource:openWork": { ...read({ tasks, more: false }), readAt: at("14:41") }, "resource:closings": read({ day: "2026-01-01", zone: "Asia/Shanghai", tasks: [], came: 15, more: false }),
+    [`resource:taskFollowUp:${uuid(410)}`]: read({ followUp: { actionTaken: "叫过一次，试完登录页就接。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("13:20") } }),
+    "resource:goalMap": { ...map, data: { ...map.data, tasks: [...map.data.tasks, stands(405, "退款几天到账，怎么答", "waiting_you", { since: at("13:50"), forYou: true }), stands(403, "登录页移动端修复", "waiting_other", { waitingOn: "独立体验" })] } } } };
+}
+/** And all there is of the one that waits longest, for the column beside the list (board 56). */
+export const longSaid = ["交接报错修好了。照这样试：", "", "1. 在“团队”里把一件活换给独立体验；", "2. 不该再出红字；", "3. 退回来再换一次，也一样。", "", "旧的那条提示一起去掉了，`handoff.ts` 里只剩一处写它。"].join("\n");
+export function itsTask(): ReturnType<typeof itsWork> {
+  const day = itsWork(), id = uuid(410), sha = "a".repeat(40), url = "https://github.com/acme/shop/pull/12";
+  const task = { task: { id, title: "团队交接报错修复", state: "in_progress", owner: uuid(105), content: "换人时出红字", currentRevisionId: "rev", version: 2 }, revision: { id: "rev", state: "in_progress", actorId: uuid(100), reason: "", content: "换人时出红字", acceptance: "1. 不出红字", createdAt: at("9:00"), basisSetId: null }, basis: null,
+    proposal: { consumer: uuid(107), acceptanceMode: "independent_agent", acceptanceItems: [{ how: "换一次", expect: "不出红字" }] }, observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [],
+    deliveries: [{ id: "d1", projectId: uuid(1), taskId: id, taskRevisionId: "rev", actorId: "agent-lead", submittedByActorId: "agent-dev", runId: uuid(710), createdAt: at("11:54"), technicalResult: "passed", technicalEvidence: longSaid, reason: "", artifactRef: url, artifactRevision: sha, contentHash: "" }] };
+  // It signs with an identity the team does not list, and so does whoever writes that down.
+  const given = (n: number, session: number, recipientActorId: string, taken: string) => ({ projectId: uuid(1), taskId: uuid(n), version: 3, taskRevisionId: "rev", target: { kind: "owned", sessionId: uuid(200 + session) }, recipientActorId, state: "accepted",
+    ack: { method: "direct", actorId: recipientActorId, observerActorId: recipientActorId, evidence: "", sourceRef: null, at: at(taken) }, actorId: recipientActorId, reason: "", updatedAt: at(taken) });
+  const pull = { number: 12, stale: false, error: null, fetchedAt: at("14:41"), snapshot: { number: 12, title: "修交接报错", url, state: "open", headBranch: "a", baseBranch: "main", headSha: sha, commitCount: 1, checks: [{ name: "单测", status: "success", detailsUrl: null }, { name: "页面", status: "pending", detailsUrl: null }] } };
+  return { ...day, resources: { ...day.resources, [`resource:task:${id}`]: read(task), [`resource:taskAssignment:${id}`]: read({ assignment: given(410, 5, "agent-dev", "9:20") }), [`resource:taskAssignment:${uuid(405)}`]: read({ assignment: given(405, 3, "agent-group-b", "12:50") }), [`resource:taskPullRequests:${id}`]: { ...read({ projectId: uuid(1), items: [pull], note: null }), readAt: at("14:41") } } };
 }
