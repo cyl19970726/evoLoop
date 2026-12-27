@@ -46,6 +46,11 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
     assert.deepEqual(await lines(page), ["|跟别人说的|报给统筹的|到你的", "复盘|0|2|0", "A 群助手|22|12|0", "B 群助手|1|0|1", "C 群助手|8|0|0", "开发甲|17|4|1", "开发乙|1|0|0", "独立体验|1|0|0", "认不出是谁的|2 条，没算在上面"]);
   });
 
+  await t.test("nothing written of the team: how many were said, and no table with nobody in it", async t => {
+    const scene = itsTalk(), { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, decisions: [], resources: { ...scene.resources, "resource:teamFile": read({ sender: null, members: [], squads: [] }), "resource:decisions": read({ observedAt: at("14:41"), items: [], recentlyAnswered: [], recentlyExpired: [] }) } });
+    await toHeard(page); await page.getByText(/^今天说过 \d+ 条，都认不出是谁的。$/).waitFor({ timeout: 5_000 }); assert.equal(await levels(page).count() + await recent(page).count(), 0);
+  });
+
   await t.test("what was not read is said to be so, and is no zero", async t => {
     const scene = itsTalk(), day = scene.resources["resource:teamDay"] as { data: { said: Array<{ id: string }> } }, words = (n: number) => `resource:messageWords:${day.data.said.at(n)!.id}`;
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [words(-1)]: waiting, [words(-2)]: failed } }); await toHeard(page); await levels(page).waitFor({ timeout: 5_000 });

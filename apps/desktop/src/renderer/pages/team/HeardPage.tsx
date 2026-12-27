@@ -110,7 +110,8 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
             <div className="flex flex-col gap-3.5 px-7 py-4">
               <div className="flex"><WorkParts at="heard" onGo={onPart} /></div>
               {all.length || untold ? <>
-                <div><h2 className="flex h-8 items-center text-[15px] font-semibold">今天的消息停在哪一层</h2><Levels rows={rows} squads={file.squads.length > 0} untold={untold} asked={!!askedRead.data} nameOf={nameOf} /></div>
+                <div><h2 className="flex h-8 items-center text-[15px] font-semibold">今天的消息停在哪一层</h2>
+                  {rows.length ? <Levels rows={rows} squads={file.squads.length > 0} untold={untold} asked={!!askedRead.data} nameOf={nameOf} /> : <p>今天说过 {untold} 条，都认不出是谁的。</p>}</div>
                 {!askedRead.data && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
                 {all.length > 0 && <Recent all={all.slice(0, latest)} members={members} onPerson={onPerson} onToday={onToday} />}
               </> : day.whole && <p>今天还没有谁跟谁说过话。</p>}
