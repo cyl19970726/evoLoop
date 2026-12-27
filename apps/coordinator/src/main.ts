@@ -1136,8 +1136,9 @@ const requirementsMessagePorts: Pick<SessionAttentionDeps, "requirementsSessions
   post: attentionPostCheckedBy(requireRequirementsAttentionRecipient),
 };
 const serviceStartedAt = new Date();
-const work = new WorkWatch({ read: now => readWorkingSessions(pool, { now, startedAt: serviceStartedAt }), able: () => !!runner && lease.canWrite(),
-  onError: () => console.error("Whether the instance can work could not be read; /health says that it is not known.") });
+const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince }),
+  able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available,
+  onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
 const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,
   notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
   settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },

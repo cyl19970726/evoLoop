@@ -14,7 +14,7 @@ export interface WorkHealth {
 }
 
 const MINUTE = 60_000, EVERY_MS = MINUTE, STALE_MS = 5 * MINUTE;
-/** A gate that the service opens by itself is open again by then; a message is taken, or sent again after its first tries. */
+/** A gate that the service opens by itself is open again by about then; a message is taken, or sent again after its first tries. */
 const GATE_MS = 5 * MINUTE, QUEUE_MS = 20 * MINUTE;
 const STOPS: WorkStop[] = ["provider_held", "gate_closed", "queue_stuck"];
 
@@ -33,16 +33,18 @@ export function judgeWork(sessions: WorkingSession[], now: Date): Pick<WorkHealt
 export class WorkWatch {
   private last: { at: number; result: ReturnType<typeof judgeWork> | null } | null = null;
   private looking = false;
-  /** `able`: this service has an engine and may write; what one that has not sees of the queues says nothing of itself. */
-  constructor(private readonly deps: { read(now: Date): Promise<WorkingSession[]>; able(): boolean; now?: () => Date; onError?(error: unknown): void }) {}
+  private gone: Date | null = null;
+  /** `able`: this service is one that drives an engine, and may write; what another sees of the queues says nothing of itself. `engine`: that engine is there now. */
+  constructor(private readonly deps: { read(now: Date, engineGoneSince: Date | null): Promise<WorkingSession[]>; able(): boolean; engine(): boolean; now?: () => Date; onError?(error: unknown): void }) {}
   private now(): Date { return this.deps.now?.() ?? new Date(); }
 
   /** Asked by a loop as often as it likes: it reads once a minute, and not while it still waits for the answer before. */
   async look(): Promise<void> {
     const now = this.now();
+    this.gone = this.deps.engine() ? null : this.gone ?? now;
     if (this.looking || !this.deps.able() || this.last && now.getTime() - this.last.at < EVERY_MS) return;
     this.looking = true;
-    try { this.last = { at: now.getTime(), result: judgeWork(await this.deps.read(now), now) }; }
+    try { this.last = { at: now.getTime(), result: judgeWork(await this.deps.read(now, this.gone), now) }; }
     catch (error) { this.last = { at: now.getTime(), result: null }; this.deps.onError?.(error); }
     finally { this.looking = false; }
   }

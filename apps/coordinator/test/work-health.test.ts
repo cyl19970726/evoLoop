@@ -1,7 +1,8 @@
 // Whether the instance can get work done, as /health says it (src/work-health.ts). What is read from the database: tests/integration/work-health.test.ts.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import type { WorkingSession } from "@evoloop/adapter-postgres/work-health";
+import { ENGINE_SAYS, type WorkingSession } from "@evoloop/adapter-postgres/work-health";
 import { judgeWork, WorkWatch } from "../src/work-health.ts";
 
 const start = Date.UTC(2026, 0, 1), MINUTE = 60_000;
@@ -32,9 +33,9 @@ test("the last Turn that was done is that of all of them, also of one that is st
   assert.equal(judgeWork([session({ lastFinishedAt: at(3) }), session({ onPurpose: true, lastFinishedAt: at(5) }), session()], new Date(at(60))).lastFinishedAt, at(5));
 });
 
-const watch = (read: () => Promise<WorkingSession[]>) => {
-  const time = { at: start }, able = { now: true }, errors: unknown[] = [];
-  return { time, able, errors, work: new WorkWatch({ read, able: () => able.now, now: () => new Date(time.at), onError: error => { errors.push(error); } }) };
+const watch = (read: (now: Date, engineGoneSince: Date | null) => Promise<WorkingSession[]>) => {
+  const time = { at: start }, able = { now: true }, engine = { there: true }, errors: unknown[] = [];
+  return { time, able, engine, errors, work: new WorkWatch({ read, able: () => able.now, engine: () => engine.there, now: () => new Date(time.at), onError: error => { errors.push(error); } }) };
 };
 
 test("not looked yet, looked too long ago, and a service that may not write or has no engine: not known, and never said to be well", async () => {
@@ -61,4 +62,24 @@ test("a database that is away or does not answer: at once, not known, and the ne
   assert.equal(work.health().state, "unknown"); time.at += MINUTE; void work.look(); assert.equal(reads, 2);
   answer!(); await looking; assert.equal(work.health().state, "no");
   fail = true; time.at += MINUTE; await work.look(); assert.deepEqual([work.health().state, work.health().why], ["unknown", []], "what was so a minute ago is not said to be so now");
+});
+
+test("an engine that is not there is gone since the look that first missed it, not since the last one, and one that came back starts anew", async () => {
+  const gone: (string | null)[] = [];
+  const { time, engine, work } = watch(async (_now, since) => { gone.push(since?.toISOString() ?? null); return []; });
+  const next = async (there: boolean, minutes = 1) => { time.at += minutes * MINUTE; engine.there = there; await work.look(); };
+  await work.look(); await next(false); await next(false); await next(false, 30); await next(true); await next(false);
+  assert.deepEqual(gone, [null, at(1), at(1), at(1), null, at(34)]);
+  // It is asked more often than the tables are read: one that was away for a moment between two reads was there again.
+  await next(true, 0.25); await next(false, 0.25); await next(false, 0.5); assert.equal(gone.at(-1), at(34.5));
+});
+
+test("every sentence with which an engine does not take a message is known as one", () => {
+  for (const [engine, least] of [["codex-app-server", 13], ["claude-agent-sdk", 6]] as const) {
+    const source = readFileSync(new URL(`../../../packages/adapter-${engine}/src/index.ts`, import.meta.url), "utf8");
+    // One that is busy is written as SESSION_BUSY: it takes the message later.
+    const said = source.split("\n").filter(line => !/busy: ?true/.test(line)).flatMap(line => [...line.matchAll(/unavailable\((["'])(.+?)\1\)|return ["'`](Claude .+?)["'`]|(["'`])(Claude Code .+?)\4/g)].map(found => found[2] ?? found[3] ?? found[5]!));
+    assert.ok(said.length >= least, `${engine}: ${said.length} found`);
+    for (const words of said) assert.ok(ENGINE_SAYS.some(start => words.startsWith(start)), `${engine}: ${words}`);
+  }
 });
