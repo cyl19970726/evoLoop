@@ -149,7 +149,7 @@ export function TeamPage({ context, refresh, active = true }: { context: Mutatio
       <Tile label="现在" figure={String(doing)} unit="个正在做" to="#team-people" sub={`${idle} 个闲着${stopped ? ` · ${stopped} 个停住了` : ""}${tasks.data ? ` · ${holding} 个手上有活` : ""}`}
         figureArt={people.length ? <StackedBar label={`${people.length} 个智能体`} segments={[...people].sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).map(person => ({ value: 1, tone: personStateTone[person.state], label: `${person.name}：${personStateWord[person.state]}` }))} /> : null} />
       <Tile label="出了状况" figure={tasks.data && !(unplaced.size && !(flagRows.length + groupFlags)) ? countText(flagRows.length + groupFlags) : "—"} unit="条" to="#team-flagged"
-        sub={!tasks.data ? "任务还没读到" : [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : "", groupsUnread].filter(Boolean).join(" · ") || (unplaced.size ? queuesUnread || "排队情况还没读到" : "没有出状况的")} />
+        sub={!tasks.data ? "任务还没读到" : [groupFlags ? `${groupFlags} 个群` : "", flagRows.length ? flagSummary(flagRows) : "", groupsUnread, unplaced.size ? queuesUnread || "排队情况还没读到" : ""].filter(Boolean).join(" · ") || "没有出状况的"} />
       <Tile label="今天用了" figure={spend?.today != null ? amountText(spend.today).split(" ")[0]! : "—"} unit={spend?.today != null ? amountText(spend.today).split(" ")[1] ?? "" : ""} to="#team-spend-block"
         sub={spend ? [usualText ?? `近 7 天 ${amountText(spend.week)}`, limitText].filter(Boolean).join(" · ") : usage.isError ? "用量这次没有读到" : "正在读用量"}
         figureArt={spend ? <DayBars height={26} label="近 7 天每天的用量，今天在最右" values={spend.days.map(entry => entry.total)} /> : null} />
