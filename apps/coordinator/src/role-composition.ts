@@ -57,10 +57,10 @@ export function composeRoles<C extends ComposableConfig>(config: C, roles: reado
   return { ...config, ...(runtime ? { runtime } : {}), ...(residentQueue ? { residentQueue } : {}) };
 }
 
-/** A Role whose latest settings this version cannot read, as a newer one may have written them. `narrows`: a `can` stands in them. `retired`: nobody works as it any more. */
+/** A Role whose latest settings this version cannot read, as a newer one may have written them. `narrows`: a `can` stands in them. `retired`: it is retired or was rejected. */
 export interface UnreadableRole { projectId: string; roleId: string; version: number; part: string; narrows: boolean; retired?: true }
 
-/** The projects whose team or a Role of it has settings this version cannot read. Not a retired Role: no Session is of it, and this version could not clear them. */
+/** The projects whose team or a Role of it has settings this version cannot read. Not a Role that is retired or was rejected: it is given no work, and this version could not clear them. */
 export const unreadableProjects = (teams: ReadonlyArray<{ projectId: string }>, roles: readonly UnreadableRole[]): string[] =>
   [...new Set([...teams, ...roles.filter(role => !role.retired)].map(part => part.projectId))];
 
