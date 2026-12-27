@@ -88,7 +88,8 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await push(page, "link", { state: "online", chat: true });
     await lost.waitFor({ state: "detached", timeout: 3_000 });
     await button.click();
-    await page.waitForFunction(() => (window as any).sent.filter(([name]: [string]) => name === "chat.send").length === 2, undefined, { timeout: 3_000 });
+    await page.waitForFunction(() => (window as any).sent.filter(([name]: [string]) => name === "chat.send").length === 2, undefined, { timeout: 3_000 }).catch(() => {});
+    assert.deepEqual(await said(), [content, content], `reached again, the press is heard: ${await button.evaluate((element: Element) => element.outerHTML)} ${await card(page).innerText()}`);
     assert.equal(await off(), true, "dim while the answer is on its way");
     await button.click({ force: true });
     await page.evaluate("window.answer({})");
@@ -159,7 +160,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await head.getByRole("button", { name: /step 1，已 3 分钟/ }).waitFor({ timeout: 5_000 });
     assert.equal(await head.getByText("正在接上").count(), 0);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" })) });
-    await head.getByText("正在接上").waitFor({ timeout: 5_000 });
+    await head.getByRole("button", { name: "正在接上" }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("held with no stopped Turn: a card of its own, above the words that wait, with the button when something can be pressed", async t => {
