@@ -20,7 +20,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
   await t.test("what each was seen to do, what it has that nobody tried, and in red what it needs and has not", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }); await page.setViewportSize({ width: 1440, height: 900 });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
-    assert.deepEqual(await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["今天", "能力page"]);
+    assert.deepEqual(await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["今天", "组织", "能力page"]);
     assert.deepEqual(await table(page).getByRole("columnheader").allInnerTexts(), ["通用", "业务", "读写代码", "跑命令", "看图", "打开页面", "当场提问", "evoloop-workflow", "shop-lookup", "seat-browser", "shop-refund", "干活缺什么"]);
     assert.deepEqual(await said(page, "开发甲"), ["试过，会：12-24 试的", "试过，会：12-24 试的", "试过，会：12-24 试的", "要用，没有：12-24 试的，没有配浏览器", "没试过", "还没试", "没有", "没有", "没有"]);
     // Nobody said it is needed of this one: it is told, and not in red. What it needs and was never tried at is not said to be missing.
