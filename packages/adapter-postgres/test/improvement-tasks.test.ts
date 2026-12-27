@@ -60,7 +60,7 @@ before(async () => {
   // The team is written directly: team.configure has its own tests.
   await pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,1,$2,'owner','seed',now())", [projectId, { routes: [], members: [
     { name: "leader", roleId: leadRole, actorId: "leader-actor" }, { name: "retro", roleId: retroRole, actorId: "retro-actor" },
-    { name: "night-a", roleId: deskRole, actorId: "night-a-actor", sessionId: deskA }, { name: "night-b", roleId: deskRole, actorId: "night-b-actor", sessionId: deskB }] }]);
+    { name: "night-a", roleId: deskRole, actorId: "night-a-actor", sessionId: deskA }, { name: "night-b", roleId: deskRole, actorId: "night-b-actor", sessionId: deskB }, { name: "dev", roleId: deskRole, actorId: "dev-actor" }] }]);
 });
 after(async () => {
   await pool.end();
@@ -466,3 +466,108 @@ test("two that already waited when it was turned on do not hold each other up: t
   assert.equal((await task(one)).state, "in_progress", (await entryOf(one)).suspend_reason);
   assert.equal((await task(two)).state, "todo");
 });
+
+/** Those two Sessions serve a chat group each, while `work` runs: before and after it nobody is on the roster, and every one takes up everything. */
+async function inGroups(work: () => Promise<void>, groups: Record<string, string> = { [deskA]: "active", [deskB]: "active" }) {
+  for (const [sessionId, state] of Object.entries(groups))
+    await pool.query(`INSERT INTO message_group(project_id,group_id,provider,connection_id,conversation_id,label,conversation_kind,audience,owner_actor_id,session_id,wake,reply_limit_minutes,state,changed_by,registered_by,version,created_at,updated_at)
+      VALUES($1,$2,'chat','one',$3,'一个群','group','customer','person',$4,'doorbell',10,$5,'person','person',1,now(),now())`, [projectId, randomUUID(), `room-${sessionId}`, sessionId, state]);
+  try { await work(); } finally { await pool.query("DELETE FROM message_group WHERE project_id=$1", [projectId]); }
+}
+const about = (who: string, title = "这一件", more: Parameters<typeof text>[0] = {}) => create({ content: text({ who, ...more }) }, title);
+
+test("one group at a time: another group can start, and what shares a group or takes up everything waits, and is told for which and why", () => inGroups(async () => {
+  const first = await about("night-a", "第一件"), other = await about("night-b", "另一个群");
+  await apply(await start(first));
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(await about("night-a"))), /「第一件」也改到「night-a」，还没有结论/);
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(await about("night-b、night-a"))), /「第一件」也改到「night-a」，还没有结论/);
+  for (const [who, why] of [["所有人", "改到所有人"], ["night-b、leader", "改到统筹"], ["night-b、retro", "改到复盘"], ["night-b、dev", "群名册里没有「dev」"], ["nobody", "团队里没有「nobody」"]] as const)
+    assert.ok((await refused("IMPROVEMENT_ON_TRIAL", await start(await about(who)), user)).includes(`这件占全部（${why}），「第一件」还没有结论`), who);
+  await apply(await start(other));
+  await cancel(first);
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(await about("night-b、night-a")), user), /「另一个群」也改到「night-b」/);
+  await cancel(other);
+  const all = await about("所有人", "改到大家");
+  await apply(await start(all), user);
+  for (const who of ["night-a", "night-b"]) assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(await about(who))), /「改到大家」占全部（改到所有人），还没有结论/);
+  await cancel(all);
+  for (const { task_id: left } of (await pool.query("SELECT task_id FROM task WHERE project_id=$1 AND state='todo'", [projectId])).rows) await cancel(left);
+}));
+
+test("a Session that is not on the roster is no group; one whose group was retired still is", () => inGroups(async () => {
+  const first = await about("night-a", "第一件"), next = await about("night-b");
+  await apply(await start(first));
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(next)), /这件占全部（群名册里没有「night-b」），「第一件」还没有结论/);
+  await cancel(first); await cancel(next);
+}, { [deskA]: "active" }).then(() => inGroups(async () => {
+  const first = await about("night-a"), next = await about("night-b");
+  await apply(await start(first)); await apply(await start(next));
+  await cancel(first); await cancel(next);
+}, { [deskA]: "retired", [deskB]: "human" })));
+
+test("one that was started before this was turned on, and says nowhere on whom, takes up everything", () => inGroups(async () => {
+  settings = async () => null;
+  const first = await create({ content: "什么都没写。", liveUsePlan: undefined }, "早就开工的");
+  await apply(await start(first));
+  settings = async () => on;
+  const next = await about("night-b");
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(next)), /「早就开工的」占全部（没写清改到谁）/);
+  await cancel(first); await cancel(next);
+}));
+
+test("what it says cannot change while it is tried; put back and written for another group, it takes up that one and not the first", () => inGroups(async () => {
+  const taskId = await about("night-a", "换了群的"), content = text({ who: "night-b" });
+  await apply(await start(taskId));
+  await refused("REOPEN_REQUIRED", await update(taskId, { content }));
+  await apply({ type: "task.reopen", taskId, expectedVersion: (await task(taskId)).version, reason: "换到另一个群试" });
+  await apply(await update(taskId, { content }));
+  await apply(await start(taskId));
+  const same = await about("night-b"), free = await about("night-a");
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(same)), /「换了群的」也改到「night-b」/);
+  await apply(await start(free));
+  for (const each of [taskId, same, free]) await cancel(each);
+}));
+
+test("given out in the same moment: two for two groups both go, and of two for one group only one does", () => inGroups(async () => {
+  for (let round = 0; round < 5; round++) for (const [who, applied] of [["night-b", 2], ["night-a", 1]] as const) {
+    const one = await about("night-a"), two = await about(who);
+    const results = await Promise.all([run(await queue(one, deskA)), run(await queue(two, deskB))]);
+    assert.equal(results.filter(result => result.status === "applied").length, applied, JSON.stringify(results));
+    for (const result of results) if (result.status === "rejected") assert.equal((result as { code: string }).code, "IMPROVEMENT_ON_TRIAL");
+    await clear(one); await clear(two);
+  }
+}));
+
+test("one that waits for more than one group is not passed again and again: once its day has come, those registered after it let it go first", () => inGroups(async () => {
+  const trial = await about("night-a", "在试的"), before = await about("night-b", "早登记的"), due = { day: day(0) };
+  await apply(await start(trial));
+  const waits = await about("dev", "改到大家的", due);
+  const late = async () => about("night-b", "晚登记的"), goes = async (taskId: string) => { await apply(await start(taskId)); await cancel(taskId); };
+  const next = await late(), said = await refused("IMPROVEMENT_ON_TRIAL", await start(next));
+  assert.match(said, /先让「改到大家的」/); assert.match(said, /占全部（群名册里没有「dev」）/); assert.ok(said.includes(waits)); assert.match(said, /“哪天装”往后挪，或者取消那件/);
+  await refused("IMPROVEMENT_ON_TRIAL", await queue(next, deskB)); await refused("IMPROVEMENT_ON_TRIAL", await assign(next));
+  await goes(before);
+
+  const becomes = async (content: string) => apply(await update(waits, { content }));
+  await becomes(text({ who: "dev", day: day(2) })); await goes(next); // Its day may move, and it says so.
+  for (const content of [text({ who: "dev", ...due }).replace("一周里重复问了 7 次", "待定"), text({ who: "所有人", ...due })]) { await becomes(content); await goes(await late()); } // Not complete; the user's to agree to, and they have not.
+  await becomes(text({ who: "dev", ...due })); const again = await late(); await refused("IMPROVEMENT_ON_TRIAL", await start(again));
+  await cancel(waits); await goes(again);
+  const same = await about("night-a", "也日子到了，等的是另一个群", due); await goes(await late()); await cancel(same);
+
+  const third = await about("dev", "又一件改到大家的", { day: day(2) }), last = await about("night-b", "先进了队伍的");
+  await apply(await queue(last));
+  await apply(await update(third, { content: text({ who: "dev", ...due }) }));
+  await pump.tick(); await pump.tick();
+  assert.equal((await entryOf(last)).step, "confirm", `it was in a line before: ${(await entryOf(last)).suspend_reason}`);
+  await clear(last);
+  const small = await late(); await refused("IMPROVEMENT_ON_TRIAL", await start(small));
+  await cancel(trial);
+  await apply(await start(third)); await cancel(third); await goes(small);
+}));
+
+test("nothing on trial keeps it: it can go, and then whoever gives them out chooses which goes first", () => inGroups(async () => {
+  const first = await about("dev", "改到大家的", { day: day(0) }), after = await about("night-b");
+  await apply(await start(after));
+  await cancel(after); await cancel(first);
+}));

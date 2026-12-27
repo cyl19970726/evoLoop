@@ -7,12 +7,12 @@ import { agreeQuestion, leaderText, STUCK_OPTIONS, userFirst, userQuestion, type
 
 const now = "2026-11-20T01:00:00.000Z", title = "交接先写已经问过什么", ready = { ready: true };
 const night = { id: "night-actor", name: "夜班" }, checker = { id: "check-actor", name: "质检" }, reader = { id: "read-actor", name: "看结果的" };
-const chase = (more: Partial<ImprovementChase>): ImprovementChase => ({ taskId: randomUUID(), title, stage: "install", from: now, key: [], first: night, nobody: null, installBy: "2026-11-02", handedIn: null, handedInAt: null, turnedDown: false, installedOnce: null, look: null, ...more });
+const chase = (more: Partial<ImprovementChase>): ImprovementChase => ({ taskId: randomUUID(), title, stage: "install", from: now, key: [], place: { groups: ["夜班"], why: "" }, first: night, nobody: null, installBy: "2026-11-02", handedIn: null, handedInAt: null, turnedDown: false, installedOnce: null, look: null, ...more });
 const handedIn = { handedIn: randomUUID(), handedInAt: "2026-11-01T23:30:00.000Z", first: checker };
 const look = (where = "交接记录里，数一数重复问了几次") => ({ stage: "look" as const, first: reader, look: { deliveryId: randomUUID(), planVersion: 1, plan: { by: "read-actor", dueAt: "2026-11-09T02:00:00.000Z", where } } });
 const told = { first: true, leader: true, same: false }, away = { ...told, first: false };
 const card = ({ readerBrief, options }: Question) => [readerBrief.question, ...readerBrief.facts, options];
-const stays = "你选了，统筹去办。不选，它就一直停着，下一件改进也开始不了。";
+const stays = "你选了，统筹去办。不选，它就一直停着，这个群的下一件改进也开始不了。";
 
 test("what stands still says in its title what happened, then who was told, then what comes of an answer and of none", () => {
   assert.deepEqual(card(userQuestion(chase({}), told, ready, now)), [`没装上：${title}`, "说好 11月2日 装上，到现在还没人说装好了。", "叫过夜班，也告诉过统筹，都没动。", stays, ["换个人装", "先不做了", "再等几天"]]);
@@ -62,13 +62,19 @@ test("what was given to nobody holds no place: only what holds one keeps the nex
   assert.deepEqual(facts("no_holder", false).slice(1), ["看不出现在在谁手上。统筹叫不到。", stays]);
 });
 
+test("what cannot start meanwhile goes by what it takes up: that group, those groups, or every one", () => {
+  const last = (place: ImprovementChase["place"]) => [userQuestion(chase({ place }), told, ready, now), userFirst(chase({ place }), ready, now)].map(asked => asked.readerBrief.facts[2]!.replace(/^.*它就/, "它就"));
+  for (const [place, words] of [[{ groups: ["夜班"], why: "" }, "这个群的下一件改进也开始不了"], [{ groups: ["夜班", "日班"], why: "" }, "这几个群的下一件改进也开始不了"], [{ groups: null, why: "改到所有人" }, "哪个群的下一件改进都开始不了"]] as const)
+    assert.deepEqual(last(place as ImprovementChase["place"]), Array(2).fill(`它就一直停着，${words}。`));
+});
+
 test("where the Leader does not hear the answer now, that is said in place of 统筹去办", () => {
   assert.match(userQuestion(chase({}), told, { ready: false }, now).readerBrief.facts[2]!, /^统筹现在没开，你选了，等它开了再告诉它。不选，/);
   assert.match(userQuestion(chase({}), told, null, now).readerBrief.facts[2]!, /^系统叫不到统筹，你选了，要自己去告诉它。不选，/);
 });
 
 test("where it is the user who has to move, the title says what, and they may hand it on with a button", () => {
-  const still = "都不动，它就一直停着，下一件改进也开始不了。", last = `不想自己来，就在这里选一个，统筹去办。${still}`;
+  const still = "都不动，它就一直停着，这个群的下一件改进也开始不了。", last = `不想自己来，就在这里选一个，统筹去办。${still}`;
   assert.equal(userFirst(chase({}), { ready: false }, now).readerBrief.facts[2], `不想自己来，就在这里选一个，统筹现在没开，等它开了再告诉它。${still}`);
   assert.equal(userFirst(chase({}), null, now).readerBrief.facts[2], `不想自己来，就在这里选一个，系统叫不到统筹，要自己去告诉它。${still}`);
   assert.deepEqual(card(userFirst(chase(look()), ready, now)), [`该你看了：${title}`, "约好 11月9日 看有没有变好，约的是你看。",
@@ -102,7 +108,7 @@ test("what the card cannot show it says is written further down, and never leave
 
 test("opened, it begins with why they are asked, then what comes of an answer, then the text, whose headings stand without their marks", () => {
   const { question } = agree(`${text()}\n\n## 例子\n\n\`\`\`\n## 不是标题\n\`\`\``);
-  assert.match(question, /^为什么要问你：改的是规矩。\n点“可以改”，就开始试。一次只试一处，前面还有在试的，就等它试完。到日子有人回来看，不好就撤。点“先不改”，就先不动。不点，就不会开始。\n下面是这件任务的正文。\n\n【出自哪件真事】\n\n上周三/);
+  assert.match(question, /^为什么要问你：改的是规矩。\n点“可以改”，就开始试。同一个群一次只试一处，前面还有在试的，就等它试完。到日子有人回来看，不好就撤。点“先不改”，就先不动。不点，就不会开始。\n下面是这件任务的正文。\n\n【出自哪件真事】\n\n上周三/);
   assert.match(question, /\n【怎样算完成】\n\n看得到新写法$/); assert.deepEqual(question.split("\n").filter(line => line.startsWith("#")), ["## 不是标题"]);
 });
 

@@ -5,12 +5,14 @@
 import type { ImprovementSettings, LiveUsePlan, LiveUseRecord, OpenImprovement, Task } from "@evoloop/contracts";
 import type { Reader } from "@evoloop/contracts/ports";
 import { chaseFrom, DAY_MS, type ChaseStage } from "./improvement-chase.js";
-import { asksInNameOf, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, userSaid } from "./improvement-gate.js";
-import { readImprovement, sameChange, whoAgrees } from "./improvement-tasks.js";
+import { asksInNameOf, goesFirst, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, onTrial, userSaid } from "./improvement-gate.js";
+import { meets, placeOf, readImprovement, sameChange, whoAgrees, type Place } from "./improvement-tasks.js";
 import { judgingObservation, liveUseStore } from "./live-use.js";
 
 export interface ImprovementChase {
   taskId: string; title: string; stage: ChaseStage; from: string;
+  /** What cannot start while it stands there. */
+  place: Place;
   /** Which wait this is. Another day, another one who has it, or anything done to it since, is another wait and begins at the first step. */
   key: (string | number)[];
   /** Whoever has to move: a Session or an actor. Null: nobody is known for it, and `nobody` says why. */
@@ -36,17 +38,21 @@ export interface ImprovementWatch {
   /** Requests for a yes that still ask what is to be asked. */
   standing: string[];
   chase: ImprovementChase[];
-  turn: { taskId: string; title: string; freedAt: string } | null;
+  /** Those that waited and can be given out now: of any that share a group, the first one. */
+  turns: { taskId: string; title: string; freedAt: string }[];
 }
 
 const latest = (...times: (string | null | undefined)[]): string => times.filter((time): time is string => !!time).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)!;
 
-export async function watchImprovements(reader: Reader, settings: ImprovementSettings, hash: (text: string) => string): Promise<ImprovementWatch | null> {
+export async function watchImprovements(reader: Reader, settings: ImprovementSettings, hash: (text: string) => string, now: string): Promise<ImprovementWatch | null> {
   const { seats, leaders, leaderNames } = await improvementTeam(reader, settings), sender = asksInNameOf(settings, leaders);
   if (!sender) return null;
-  const everyMs = settings.everyMs ?? DAY_MS, liveUse = liveUseStore(reader), { open, freedAt } = await liveUse.improvements(IMPROVEMENT_METHOD);
+  const everyMs = settings.everyMs ?? DAY_MS, liveUse = liveUseStore(reader), { open, freed } = await liveUse.improvements(IMPROVEMENT_METHOD);
+  const placed = (content: string) => placeOf(readImprovement(content).members, seats), trial = await onTrial(reader, seats), left = freed.map(({ content, ...one }) => ({ ...one, place: placed(content) }));
+  /** What was told to go this round, and what those registered after it let go first. */
+  const told: Place[] = [], ahead: Place[] = [];
   const members = (await reader.team?.current())?.spec?.members ?? [];
-  const watch: ImprovementWatch = { sender, owner: settings.owner!, everyMs, ask: [], standing: [], chase: [], turn: null };
+  const watch: ImprovementWatch = { sender, owner: settings.owner!, everyMs, ask: [], standing: [], chase: [], turns: [] };
   const named = (id: string) => ({ id, name: members.find(member => member.actorId === id || member.sessionId === id)?.name ?? id });
   /**
    * Who was given it: by name, by Session, or the only one of the team in the Role that owns it. `at` and `mark` are of the last time that changed, so
@@ -73,7 +79,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
   for (const item of open) {
     const task = await reader.getTask(item.taskId);
     if (!task) continue;
-    const change = readImprovement(task.content), plan = await liveUse.getLiveUsePlan(task.id), revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
+    const change = readImprovement(task.content), place = placeOf(change.members, seats), plan = await liveUse.getLiveUsePlan(task.id), revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
     // Judged by the last time that it was said to be in place: what was handed in after that as not done took nothing out of there.
     const revisions = item.delivery ? await reader.listTaskRevisions(task.id) : [], versionOf = (id: string) => revisions.find(version => version.id === id)?.version ?? 0;
     const said = item.delivery && [...await reader.listDeliveries(task.id)].filter(one => one.technicalResult === "passed")
@@ -91,7 +97,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
       if (!from) return;
       const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-", ...since.map(value => value ?? "-")] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
         : [task.id, "install", task.currentRevisionId, delivery?.now ?? "-", delivery?.id ?? "-", first?.id ?? "-", ...since.map(value => value ?? "-")];
-      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null }, turnedDown, installedOnce,
+      watch.chase.push({ taskId: task.id, title: task.title, ...from, place, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null }, turnedDown, installedOnce,
         look: from.stage === "look" ? { deliveryId: delivery!.id, plan: { by: plan!.by, dueAt: plan!.dueAt, where: plan!.where }, planVersion: plan!.version } : null });
     };
 
@@ -117,9 +123,12 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     // With the user, or turned down by them: nobody else has to move, and the Leader was told what they said.
     if (answer && ["ask", "open", "refused"].includes(answer.said)) continue;
     // Behind another one it is not late, whatever its day says.
-    if (await liveUse.onTrial(IMPROVEMENT_METHOD, task.id, true)) continue;
-    const waited = !!freedAt && Date.parse(freedAt) > Date.parse(item.createdAt);
-    if (!watch.turn && !lacks && !entry && waited && answer?.said !== "unasked") watch.turn = { taskId: task.id, title: task.title, freedAt };
+    const others = trial.filter(one => one.taskId !== task.id), behind = !entry && ahead.some(one => meets(one, place));
+    if (goesFirst({ place, change, lacks, by, said: answer?.said }, others, now, settings.timeZone)) ahead.push(place);
+    if (behind || others.some(one => meets(one.place, place))) continue;
+    // Only what stood in its own way, and since it was registered: another group's place says nothing about it, and changes nothing about how long it stands still.
+    const freedAt = left.filter(one => one.taskId !== task.id && Date.parse(one.at) > Date.parse(item.createdAt) && meets(one.place, place)).at(-1)?.at ?? null;
+    if (freedAt && !lacks && !entry && answer?.said !== "unasked" && !told.some(one => meets(one, place))) { told.push(place); watch.turns.push({ taskId: task.id, title: task.title, freedAt }); }
     // In a line it is with that Session. Only assigned it is still the Leader's to start; whoever has it cannot.
     const held = await holding(task);
     add(entry ? named(entry.sessionId) : null, held.given ? "not_started" : "not_given_out", latest(revision?.createdAt ?? item.createdAt, freedAt, entry?.appendedAt ?? item.line.leftAt, answer?.at,

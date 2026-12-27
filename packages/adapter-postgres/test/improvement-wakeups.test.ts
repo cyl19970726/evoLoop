@@ -237,7 +237,7 @@ test("not in place: whoever has it, a day later the Leader, a day later the user
   const [asked] = await told();
   assert.equal(asked!.to, "user"); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
   const stored = await request(asked!.id);
-  assert.match(stored.reader_brief.question, /^没装上：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /^说好 (?:\d+年)?\d+月\d+日 装上，到现在还没人说装好了。,叫过night，也告诉过统筹，都没动。,你选了，统筹去办。不选，它就一直停着，下一件改进也开始不了。$/);
+  assert.match(stored.reader_brief.question, /^没装上：交接先写已经问过什么$/); assert.match(stored.reader_brief.facts.join(), /^说好 (?:\d+年)?\d+月\d+日 装上，到现在还没人说装好了。,叫过night，也告诉过统筹，都没动。,你选了，统筹去办。不选，它就一直停着，哪个群的下一件改进都开始不了。$/);
   assert.equal(stored.session_id, seats.lead, "the answer goes to the Leader"); assert.equal(stored.task_id, taskId); assert.equal(stored.expires_at, null); assert.equal(stored.default_answer, null);
   pass(20 * DAY); assert.deepEqual(await told(), [], "nobody is told a second time");
   await cancel(taskId); await round();
@@ -612,6 +612,83 @@ test("one that waits behind another is not late; when the place is free the Lead
   pass(HOUR); await create();
   assert.deepEqual(await told(), [], "it never waited: whoever wrote it down knows that it can go");
 });
+
+/** Two groups, night and early, each on the roster with a Session of its own, while `work` runs; then nobody is, and the team is as it was. */
+async function inGroups(work: () => Promise<void>) {
+  const team = (add: string) => pool.query(`INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at)
+    SELECT project_id,(SELECT max(version)+1 FROM team_revision WHERE project_id=$1),${add},actor_id,reason,now() FROM team_revision WHERE project_id=$1 AND version=1`, [projectId]);
+  await team(`jsonb_set(spec::jsonb,'{members}',spec::jsonb->'members' || '${JSON.stringify([{ name: "early", roleId: deskRole, actorId: "early-actor", sessionId: seats.early }])}'::jsonb)`);
+  for (const sessionId of [seats.night, seats.early])
+    await pool.query(`INSERT INTO message_group(project_id,group_id,provider,connection_id,conversation_id,label,conversation_kind,audience,owner_actor_id,session_id,wake,reply_limit_minutes,state,changed_by,registered_by,version,created_at,updated_at)
+      VALUES($1,$2,'chat','one',$3,'一个群','group','customer','person',$4,'doorbell',10,'active','person','person',1,now(),now())`, [projectId, randomUUID(), `room-${sessionId}`, sessionId]);
+  try { await work(); } finally { await pool.query("DELETE FROM message_group WHERE project_id=$1", [projectId]); await team("spec"); }
+}
+const later = (dueAt: number) => ({ liveUsePlan: { by: "retro-actor", dueAt: at(dueAt), where: "交接记录" } });
+const onTry = async (content: string, dueAt = 60) => { const taskId = await create(content, later(dueAt)); await apply(await start(taskId)); await handIn(taskId); await check(taskId); return taskId; };
+const turns = (items: { to: string; text: string }[]) => items.map(item => { assert.equal(item.to, "lead"); assert.match(item.text, /轮到这件改进任务了/); return /evoloop task ([0-9a-f-]{36})/.exec(item.text)![1]!; });
+
+test("a group's place is free: only what waited for that group hears of it, and what stands still in another group stays where it was, the user's question too", () => inGroups(async () => {
+  const trial = await onTry(text());
+  const still = await create(text({ who: "early" }), later(60)), next = await create(text({ day: day(40) }), later(60));
+  toMorning(3); assert.deepEqual(names(await told()), ["lead"], "it holds up nobody and waits for nobody, so it is late");
+  pass(DAY); const [asked, ...more] = await told(); assert.equal(asked!.to, "user"); assert.deepEqual(more, []);
+  await conclude(trial, "good");
+  assert.deepEqual(turns(await told()), [next]);
+  assert.equal((await request(asked!.id)).state, "open"); pass(3 * DAY); assert.deepEqual(await told(), [], "and it does not begin again");
+  await cancel(still);
+}));
+
+test("what takes up everything waits for every group, and is told once, when the last of them is through", () => inGroups(async () => {
+  const one = await onTry(text()), other = await onTry(text({ who: "early" })), all = await create(text({ who: "所有人", day: day(40) }), later(60));
+  const [asked] = await told(); await answer(asked!.id, "可以改");
+  await conclude(one, "good"); assert.deepEqual(await told(), []);
+  pass(HOUR); await conclude(other, "good"); assert.deepEqual(turns(await told()), [all]);
+}));
+
+test("what took up everything is through: one for each group is told that it can go, the first registered, and the next when that one has gone", () => inGroups(async () => {
+  const all = await create(text({ who: "所有人" }), later(60)), [asked] = await told(); await answer(asked!.id, "可以改");
+  await apply(await start(all)); await handIn(all); await check(all); pass(HOUR);
+  const far = day(40), first = await create(text({ day: far }), later(60)), second = await create(text({ day: far }), later(60)), early = await create(text({ who: "early", day: far }), later(60)), both = await create(text({ who: "night、early", day: far }), later(60));
+  assert.deepEqual(await told(), []);
+  await conclude(all, "good");
+  assert.deepEqual(turns(await told()).sort(), [first, early].sort());
+  await cancel(first); assert.deepEqual(turns(await told()), [second]);
+  await cancel(second); await cancel(early); assert.deepEqual(turns(await told()), [both]);
+}));
+
+test("one whose own trial is over has not waited for a place: put back, nobody is told that it is its turn", () => inGroups(async () => {
+  const taskId = await onTry(text({ day: day(40) })); await conclude(taskId, "good"); await reopen(taskId, "还要再装一处");
+  assert.deepEqual(await told(), []);
+}));
+
+test("put back, written for another group and then cancelled: the group it was tried in is the one that is free", () => inGroups(async () => {
+  const trial = await onTry(text()), night = await create(text({ day: day(40) }), later(60)); await create(text({ who: "early", day: day(40) }), later(60));
+  await reopen(trial, "换个群试"); await update(trial, text({ who: "early" })); await cancel(trial);
+  assert.deepEqual(turns(await told()), [night]);
+}));
+
+test("already in a line when another one's day comes, it lets nobody go first and is late like any other", () => inGroups(async () => {
+  await onTry(text()); const all = await create(text({ who: "所有人", day: day(1) }), later(60)), [asked] = await told(); await answer(asked!.id, "可以改");
+  await append(await create(text({ who: "early", day: day(1) }), later(60)));
+  toMorning(3); assert.deepEqual(names(await told()), ["night"], "in whose line it is");
+  await cancel(all);
+}));
+
+test("those that let another go first are not late, and are free again when its day is moved or it is cancelled", () => inGroups(async () => {
+  await onTry(text());
+  const all = await create(text({ who: "所有人", day: day(1) }), later(60)), late = await create(text({ who: "early", day: day(1) }), later(60)), [asked] = await told();
+  await apply(await start(late)); await cancel(late); // The user has not said yes, so it keeps nobody waiting.
+  await answer(asked!.id, "可以改");
+  const behind = await create(text({ who: "early", day: day(1) }), later(60));
+  await apply(await start(behind)); await reopen(behind, "先放回来"); // Its day has not come.
+  toMorning(3);
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(behind)), /先让「交接先写已经问过什么」/);
+  assert.deepEqual(await told(), []);
+  await update(all, text({ who: "所有人", day: day(30) }));
+  assert.deepEqual(names(await told()), ["lead"]);
+  await update(all, text({ who: "所有人", day: day(0) })); pass(2 * DAY); assert.deepEqual(await told(), []);
+  await cancel(all); assert.deepEqual(names(await told()), ["user"], "from where it stood before");
+}));
 
 test("what is the user's to agree to is asked for by the service, word for word; their yes lets the Leader give it out, and nobody else", async () => {
   const taskId = await create(text({ kind: "规矩" }));

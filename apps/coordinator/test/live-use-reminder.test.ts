@@ -8,7 +8,7 @@ const now = "2026-11-20T01:00:00.000Z";
 /** A project with one use whose day has come. Its team is as `team` answers. */
 function project(team: () => Promise<unknown>) {
   const waiting = [{ taskId: randomUUID(), title: "报数先写日期", deliveryId: randomUUID(), handedOverAt: now, plan: { by: "reader-actor", dueAt: "2026-11-19T01:00:00.000Z", where: "交接记录" }, planVersion: 1 }];
-  const reader = { liveUse: { waiting: async () => waiting, improvements: async () => ({ open: [], freedAt: null }) }, team: { current: team } };
+  const reader = { liveUse: { waiting: async () => waiting, improvements: async () => ({ open: [], freed: [] }) }, team: { current: team } };
   const service = new WorkflowService({ clock: { now: () => now }, improvementTasks: async () => ({ sender: "herald", owner: "person", timeZone: "Asia/Shanghai", leaderRoleId: null }),
     uow: { read: async (_id: string, action: (from: unknown) => unknown) => action(reader) } } as unknown as ConstructorParameters<typeof WorkflowService>[0]);
   const posted: string[] = [], logged: string[] = [];

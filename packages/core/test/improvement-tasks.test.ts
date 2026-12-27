@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { contentWithAcceptance } from "../src/live-use.js";
 import { assertAfterCloseLine } from "../src/required-lines.js";
-import { agreedText, agreedTo, improvementGaps, improvementInShort, plainHeadings, readImprovement, sameChange, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
+import { agreedText, agreedTo, improvementGaps, improvementInShort, meets, placeOf, plainHeadings, readImprovement, sameChange, seatKind, whoAgrees, type Seat } from "../src/improvement-tasks.js";
 
 const body = (more: Record<string, string | null> = {}) => Object.entries({
   出自哪件真事: "上周三夜班的一次交接。", 什么毛病: "同一个问题被问了两遍。",
@@ -119,6 +119,24 @@ test("one for many is judged by the list: every name written out, and the Leader
   const many = { seats: [...seats, ...crowd], leaderNames: facts.leaderNames };
   assert.equal(by(what("做法", names.join("、")), many), "leader");
   for (const extra of ["leader", "retro", "所有人"]) assert.equal(by(what("做法", [...names, extra].join("、")), many), "user", extra);
+});
+
+const roster: Seat[] = [...seats.map(seat => ({ ...seat, group: seat.name.startsWith("night-") || seat.name === "leader" })), { name: "dev", kind: "other" }, { name: "group-odd", kind: null, group: true }];
+const place = (who: string, team = roster) => placeOf(readImprovement(body(what("做法", who))).members, team);
+
+test("one for groups takes up those groups; whatever else it says, or if that cannot be told, it takes up everything, and says why", () => {
+  assert.deepEqual(place("night-a"), { groups: ["night-a"], why: "" });
+  assert.deepEqual(place("night-b、night-a、night-b").groups, ["night-b", "night-a"]);
+  assert.deepEqual(place("group-odd").groups, ["group-odd"], "on the roster it is a group, whatever its Role says");
+  for (const [who, why] of [["所有人", "改到所有人"], ["所有人、night-a", "改到所有人"], ["night-a、leader", "改到统筹"], ["retro", "改到复盘"], ["night-a、dev", "群名册里没有「dev」"], ["odd", "群名册里没有「odd」"],
+    ["night-c", "团队里没有「night-c」"], ["Night-A", "团队里没有「Night-A」"], ["", "没写清改到谁"], ["待定", "没写清改到谁"], ["、", "没写清改到谁"], ["night-a\n改到谁：night-b", "没写清改到谁"]] as const)
+    assert.deepEqual(place(who), { groups: null, why }, who);
+  assert.deepEqual(place("night-a", seats), { groups: null, why: "群名册里没有「night-a」" }, "nobody is on a roster");
+});
+
+test("two meet when they share a group, or when one of them takes up everything", () => {
+  const all = place("所有人"), a = place("night-a"), b = place("night-b"), both = place("night-a、night-b");
+  for (const [one, other, met] of [[a, b, false], [a, a, true], [a, both, true], [b, both, true], [a, all, true], [all, all, true]] as const) { assert.equal(meets(one, other), met); assert.equal(meets(other, one), met); }
 });
 
 test("nobody agrees to their own: it goes by who raised it, never by who wrote it down", () => {

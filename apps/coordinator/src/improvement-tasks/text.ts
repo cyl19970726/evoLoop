@@ -67,7 +67,8 @@ const happened = (chase: ImprovementChase, now: string): string => ({ install: (
   look: () => `约好 ${dayOf(chase.look!.plan.dueAt, now)} 看有没有变好，`, undo: () => "试下来不好，说了要撤，到现在还没办完" })[late(chase)]();
 /** Whether the Leader hears the answer now. */
 const heard = (leader: Leader, you = ""): string => leader?.ready ? "统筹去办。" : leader ? `统筹现在没开，${you}等它开了再告诉它。` : `系统叫不到统筹，${you}要自己去告诉它。`;
-const stays = (chase: ImprovementChase): string => `它就一直停着${notBegun(chase) ? "" : "，下一件改进也开始不了"}。`;
+const stays = (chase: ImprovementChase): string => { const { groups } = chase.place;
+  return `它就一直停着${notBegun(chase) ? "" : !groups ? "，哪个群的下一件改进都开始不了" : `，${groups.length > 1 ? "这几个群" : "这个群"}的下一件改进也开始不了`}。`; };
 
 /** To the user, in 等你处理. What they answer goes to the Leader. `same`: the Leader is the one who has it, and was told as such. */
 export function userQuestion(chase: ImprovementChase, reached: { first: boolean; leader: boolean; same: boolean }, leader: Leader, now: string): Question {
@@ -112,7 +113,7 @@ export function agreeQuestion(item: ImprovementWatch["ask"][number], leader: Lea
   const facts = last ? [shown(last[0], shown(`${foundBad(item.last!, now)}看到了什么，写在详情里。`, "上次的结果写在详情里。")), shown(last[1], "换回去没有：写在详情里。"), `这回改成：${becomes}${item.last!.sameChange ? "跟上次一样。" : ""}`]
     : [`毛病：${fault ? shown(sentence(cut(fault, 90)), "写在详情里。") : "写在详情里。"}`, `改成：${becomes}`, `点“${AGREE}”就开始试，不好会撤。不点，就不会开始。`];
   return ask(last ? "上次没试好，要不要再改" : "要不要改", item.title, AGREE_OPTIONS, facts, lines(`为什么要问你：${sentence(cut(item.why, 300))}`, last && `这一处试过，没试好。以前答过“${AGREE}”的，也不算了。`, ...last ?? [],
-    `点“${AGREE}”，就开始试。一次只试一处，前面还有在试的，就等它试完。到日子有人回来看，不好就撤。点“${NOT_NOW}”，就先不动。不点，就不会开始。`,
+    `点“${AGREE}”，就开始试。同一个群一次只试一处，前面还有在试的，就等它试完。到日子有人回来看，不好就撤。点“${NOT_NOW}”，就先不动。不点，就不会开始。`,
     !leader?.ready && heard(leader, "你答了，"),
     text.length > room ? "下面是这件任务的正文，没放完，剩下的在这件任务的页面上。" : "下面是这件任务的正文。") + `\n\n${cut(text, room)}`);
 }

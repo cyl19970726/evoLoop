@@ -110,9 +110,34 @@ export function readImprovement(content: string): Improvement {
   return { kind, members, asks, installBy, raisedBy: who && where ? { who, where } : null, gaps };
 }
 
+/** What a change takes up while it is tried: groups by name, or null: everything, and why that is. */
+export interface Place { groups: string[] | null; why: string }
+/**
+ * Only what a group does is its own: every other seat works on what the rest hand it, so two changes there cannot be told apart. Whatever cannot be told takes
+ * up everything. It goes by what is written: that a change to what several share names only one of them, nothing here can see.
+ */
+export function placeOf(members: Improvement["members"], seats: readonly Seat[]): Place {
+  const all = (why: string): Place => ({ groups: null, why });
+  if (members === "all") return all("改到所有人");
+  if (!members?.length) return all("没写清改到谁");
+  for (const name of members) {
+    const seat = seats.find(item => item.name === name);
+    if (!seat) return all(`团队里没有「${name}」`);
+    if (seat.kind === "lead") return all("改到统筹");
+    if (seat.kind === "cognition") return all("改到复盘");
+    if (!seat.group) return all(`群名册里没有「${name}」`);
+  }
+  return { groups: [...new Set(members)], why: "" };
+}
+/** Whether they cannot be tried at the same time, for nobody could tell which of them did it. */
+export const meets = (one: Place, other: Place): boolean => !one.groups || !other.groups || one.groups.some(name => other.groups!.includes(name));
+
 /** The calendar day of a time, as a number of days. */
 const dayNumber = (iso: string, timeZone: string): number =>
   Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso))) / 86_400_000;
+
+/** Whether the day it goes in is there. */
+export const dayHasCome = (task: Pick<Improvement, "installBy">, now: string, timeZone: string): boolean => task.installBy !== null && Date.parse(task.installBy) / 86_400_000 <= dayNumber(now, timeZone);
 
 /** Everything that is missing before anybody may start on it, all at once. Who does it is the Task's owner, which every Task has. */
 export function improvementGaps(task: Improvement, plan: { dueAt: string } | null, timeZone = "Asia/Shanghai"): string[] {
@@ -142,7 +167,7 @@ export function seatKind(role: { templateKey?: string | null | undefined; roleCl
   return role.templateKey || role.roleClass === "business" ? "other" : null;
 }
 /** One member of the team file. By name and not by Role: groups added from one template share a Role. */
-export interface Seat { name: string; kind: SeatKind | null }
+export interface Seat { name: string; kind: SeatKind | null; /** Its Session serves a chat group: it is on the roster, whatever state that group is in. */ group?: boolean }
 export interface AgreementFacts { seats: readonly Seat[]; /** Every name the Leader goes by: its identity and its names in the team file. Empty: not known. */ leaderNames: readonly string[] }
 
 /**

@@ -127,10 +127,10 @@ export interface LiveUseStore {
   waiting(limit: number): Promise<LiveUseWaiting[]>;
   /** Open `used` Tasks whose latest Delivery passed and has no handover yet: what the periodic check looks at. */
   handoverCandidates(limit: number, after: string | null): Promise<string[]>;
-  /** Another started Task of this method whose use was not found good yet; with `waiting`, one that waits in a Session line too. */
-  onTrial(method: string, except: string, waiting: boolean): Promise<{ taskId: string; title: string; started: boolean } | null>;
-  /** The Tasks of this method that are not closed, oldest first, and when one of that method last gave up its place. */
-  improvements(method: string): Promise<{ open: OpenImprovement[]; freedAt: string | null }>;
+  /** The Tasks of this method that take up their place: started and not found good yet, and then those that wait in a Session line to be started. */
+  onTrial(method: string): Promise<{ taskId: string; title: string; content: string; started: boolean }[]>;
+  /** The Tasks of this method that are not closed, oldest first; and since the oldest of them, each time that one gave up its place, with what it said while it had it. */
+  improvements(method: string): Promise<{ open: OpenImprovement[]; freed: { taskId: string; content: string; at: string }[] }>;
   /** Every effective acceptance arrangement of the Delivery has its linked use (what the closure trigger asks). */
   acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean>;
 }
