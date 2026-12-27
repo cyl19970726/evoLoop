@@ -9,7 +9,7 @@ const MINUTE = 60_000, DAY = 86_400_000;
 const AFTERWARDS_MS = 10 * MINUTE;
 const iso = (time: number) => new Date(time).toISOString();
 const late = (item: OutsideRoutine) => item.lateMinutes * MINUTE;
-const round = (item: OutsideRoutine) => item.when.kind === "always" ? 0 : item.when.kind === "daily" ? 24 * 60 * MINUTE : item.when.everyMinutes * MINUTE;
+export const round = (item: OutsideRoutine) => item.when.kind === "always" ? 0 : item.when.kind === "daily" ? 24 * 60 * MINUTE : item.when.everyMinutes * MINUTE;
 /** One that comes round more often than hourly, or is always there, is written down when it changes, not every time. */
 const onlyChanges = (item: OutsideRoutine) => round(item) < 60 * MINUTE;
 const isRun = (state: string): state is OutsideRun["state"] => state === "ran" || state === "failed" || state === "missed" || state === "seen";
