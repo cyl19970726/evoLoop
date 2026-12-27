@@ -138,7 +138,7 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
 
       <div className="mt-2 flex min-h-0 flex-1 flex-col">
         {own && <OwnSessions at={at} waiting={waiting} offline={offline} onNew={newSession} onOpen={onOpenSession} />}
-        <h2 className="flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
+        <h2 className="mt-2 flex h-8 flex-none items-center px-2.5 text-label font-medium text-muted-foreground">团队</h2>
         <nav aria-label="团队" className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto">
           {team.data?.members.map(member => (
             <MemberRow key={member.id} member={member} waiting={waiting} own={ownStops} offline={offline} here={samePlace(at, { kind: "agent", id: member.id })} onOpen={() => onPlace({ kind: "agent", id: member.id })} />

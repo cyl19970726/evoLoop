@@ -129,7 +129,7 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
       {handed}
       {form && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className={`flex flex-col gap-2.5 rounded-lg border p-3.5 ${due ? "border-warning" : "border-line-strong"}`}>
-          <h2 className="text-heading [overflow-wrap:anywhere]">{tryWords(plan, { forYou: due }, zone)}</h2>
+          <h2 className="text-body font-semibold [overflow-wrap:anywhere]">{tryWords(plan, { forYou: due }, zone)}</h2>
           {no && <p className="font-semibold">哪里不对？</p>}
           <textarea ref={box} aria-label={no ? "哪里不对" : "用的时候看到了什么"} aria-invalid={!!missing} value={seen} rows={3} maxLength={4000} readOnly={locked || hold.holding}
             onChange={event => { setMissing(null); setTrouble(null); setTyped(event.target.value); }} placeholder={missing?.inBox ? missing.missing : no ? "" : "看到了什么"}

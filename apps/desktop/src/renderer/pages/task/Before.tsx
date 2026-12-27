@@ -43,7 +43,7 @@ function Told({ tell, id, words, when, situation, why, children }: { tell: Tell;
 function Group({ title, rows }: { title: string; rows: Array<{ ok: boolean; words: string; end?: ReactNode }> }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-heading">{title}</h2>
+      <h2 className="text-body font-semibold">{title}</h2>
       <ul className="rounded-lg border border-border bg-card">
         {rows.map((row, index) => (
           <li key={index} className="flex min-h-[46px] items-center gap-2.5 border-t border-border py-1.5 pl-3.5 pr-2.5 first:border-t-0">

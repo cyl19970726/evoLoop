@@ -73,7 +73,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
   return (
     <div className="flex min-h-full flex-col gap-3.5">
-      <h2 className="flex items-baseline gap-2.5 text-heading">{waitingFor ? `等${waitingFor}后看` : "请你看"} {places.length || 1} 处
+      <h2 className="flex items-baseline gap-2.5 text-body font-semibold">{waitingFor ? `等${waitingFor}后看` : "请你看"} {places.length || 1} 处
         {said.length > 0 && <span role="status" className="text-label font-normal text-text-secondary">看完 {done} 处，没交</span>}</h2>
       {handed}
       {/* The whole of it settles: what has just appeared or moved under the pointer takes no press. */}
@@ -142,7 +142,7 @@ export function Review({ newer, handed, situation, marksOf, check, places, other
         : <p role="status" className="font-semibold">通过了</p>)}
       {others.length > 0 && (
         <section className="flex flex-col gap-2.5 border-t border-border pt-3.5">
-          <h2 className="text-heading">别人已经试过</h2>
+          <h2 className="text-body font-semibold">别人已经试过</h2>
           <ul className="flex flex-col gap-2">
             {others.map(other => (
               <li key={other.id} className="flex items-start gap-2 text-text-secondary">

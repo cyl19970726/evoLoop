@@ -23,7 +23,7 @@ function mark(view: ReturnType<typeof workShown>): [typeof CircleDot, string] {
   if (view.marks.includes("red")) return [CircleX, "text-destructive"];
   if (view.tone === "yours") return [CircleDot, "text-warning"];
   if (view.tone === "done") return [CircleCheck, "text-(--role-green)"];
-  return view.tone === "idle" ? [CircleDashed, ""] : [CircleDot, "text-running"];
+  return view.tone === "idle" || view.tone === "stopped" ? [CircleDashed, ""] : [CircleDot, "text-running"];
 }
 
 /** What the 任务 tab is opened with. Its body reads the application's data, which this half does not: whoever puts the half there gives it. */

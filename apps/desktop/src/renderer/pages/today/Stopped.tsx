@@ -1,6 +1,5 @@
 /** A stopped agent on 今天: the person can set it going right here, or is told why it stands; one that goes in circles can be stopped here. */
 import { useEffect, useRef } from "react";
-import { AlertTriangle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { useChat, useResource, useResourceIf } from "../../data/hooks";
@@ -43,7 +42,7 @@ export function StopCard({ stop, chat, slots, onOpenAgent }: { stop: Stop; chat:
   return (
     <section ref={settles} aria-label={`${stop.member.name}停住了`} className="appear flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold">
-        <AlertTriangle size={14} aria-hidden="true" className="flex-none text-warning" />
+        <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-destructive" />
         <span><button type="button" className={name} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button> 停住了{cause && `：${cause}`}</span>
       </h3>
       {hold && <>

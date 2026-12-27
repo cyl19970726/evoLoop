@@ -31,6 +31,8 @@ const keyOf = (row: Row) => row.key;
 const placeOf = (row: Row): Placed => row.type === "line" ? { group: row.path, kind: row.line.kind, text: row.line.text, number: row.line.now ?? row.line.old }
   : { group: row.type === "file" ? row.file.path : row.path, kind: row.type, text: "", number: null };
 const tags = { add: "新", delete: "删", rename: "改名", update: null } as const;
+/** As they are among the files. */
+const tagInk = { add: "text-[var(--role-green)]", delete: "text-destructive", rename: "text-text-secondary", update: "" } as const;
 /** As the scene service says it; not in the shared contract here yet. A folder ends with "/". */
 const unreadOf = (data: SceneChanges | null): readonly string[] => (data as (SceneChanges & { unread?: string[] }) | null)?.unread ?? [];
 const missed = (unread: readonly string[], path: string) => unread.some(entry => entry === path || entry.endsWith("/") && path.startsWith(entry));
@@ -146,7 +148,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           <span className="min-w-0 truncate font-mono text-small" title={file.path}>{file.path}</span>
           {row.unread && <span className="flex flex-none" title="没读到"><CircleHelp size={14} aria-label="没读到" className="text-warning" /></span>}
-          {tags[file.change] && <span className="flex-none text-label text-text-secondary">{tags[file.change]}</span>}
+          {tags[file.change] && <span className={`flex-none text-label ${tagInk[file.change]}`}>{tags[file.change]}</span>}
           <span className="ml-auto flex-none font-mono text-label"><span className="text-[var(--role-green)]">+{file.added}</span> <span className="text-destructive">−{file.removed}</span></span>
         </button>
       );

@@ -78,7 +78,7 @@ export function Full({ detail, standing, steps, now, day, name, turn, people, ha
           {complaint}
           <Story detail={detail} big />
           <OtherPictures />
-          <h3 className="text-heading">怎样算完成</h3>
+          <h3 className="text-heading font-semibold">怎样算完成</h3>
           <Acceptance detail={detail} name={name} onRecords={() => onTwo("records")} />
         </article>
       </div>

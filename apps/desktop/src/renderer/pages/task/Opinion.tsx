@@ -62,7 +62,7 @@ export function Opinion({ newer, handed, situation, taskId, deliveryId, question
   const why = !online ? "现在离线，接上以后再发" : current === "old" && !newer ? "没读到最新的任务，先不能发" : null;
   return (
     <div className="flex flex-col gap-3">
-      <h2 className="text-heading">{waitingFor && !taken && !said ? `等${waitingFor}后给意见` : "请你给意见"}</h2>
+      <h2 className="text-body font-semibold">{waitingFor && !taken && !said ? `等${waitingFor}后给意见` : "请你给意见"}</h2>
       {handed}
       <p className="select-text">{question.context}</p>
       <p className="select-text font-semibold">{question.question}</p>

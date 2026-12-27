@@ -112,7 +112,7 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
   useOnScreen(mine && may && boxed && handoff.state !== "submitted" && handoff.state !== "returned" ? [refusing ? reasonKey : resultKey] : []);
   if (!mine) return (
     <Box label="等你核对">
-      <h2 className="text-heading">{name(handoff.recipientActorId)}{handoff.state === "returned" ? "退回来了，等你看" : "交回来了，等你核对"}</h2>
+      <h2 className="text-body font-semibold">{name(handoff.recipientActorId)}{handoff.state === "returned" ? "退回来了，等你看" : "交回来了，等你核对"}</h2>
       <Asked words={asked} detail={detail} />
       <p className="select-text whitespace-pre-wrap font-semibold">{handoff.note}</p>
       <p>{handoff.state === "returned" ? "改好再交给谁，" : "通过还是退回，"}在网页工作台办</p>
@@ -126,7 +126,7 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
   );
   return (
     <Box label={taking ? "等你接手" : "你接手的"}>
-      <h2 className="text-heading">{taking ? `${from}交给你接手` : "你接手了，做完在这里交结果"}</h2>
+      <h2 className="text-body font-semibold">{taking ? `${from}交给你接手` : "你接手了，做完在这里交结果"}</h2>
       <Asked words={asked} detail={detail} />
       {stale && <p className="flex items-center gap-2"><Yellow />任务改过了，只能退回</p>}
       {!may ? <p>用接手人的身份在网页工作台办</p> : (
@@ -163,7 +163,7 @@ export function Close({ situation, detail, deliveryId, accepted, unseen, online,
     expectedVersion: task.version, deliveryId, acceptanceResult: "met", acceptanceEvidence: accepted, reason: "在客户端任务页确认收尾" })));
   return (
     <Box label="等你收尾">
-      <h2 className="text-heading">{unseen ? `${unseen} 条没看成` : "验收过了"}，等你收尾</h2>
+      <h2 className="text-body font-semibold">{unseen ? `${unseen} 条没看成` : "验收过了"}，等你收尾</h2>
       {may ? <>
         <span ref={settles}><Held why={why} className={main} disabled={press.locked || hold.holding}
           onClick={() => hold.press(accepted)}>关掉这件任务</Held></span>

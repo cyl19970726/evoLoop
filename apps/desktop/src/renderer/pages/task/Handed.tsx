@@ -75,7 +75,7 @@ function DocumentWords({ documentId, revisionId, under, given, onLook }: { docum
   if (read.html) return <Named name={title === under ? undefined : title}><button type="button" className={button} onClick={onLook}><Frame size={14} aria-hidden="true" />看画稿</button></Named>;
   return (
     <article aria-label={under ?? title} className={`flex flex-col gap-3 ${under === undefined ? "" : "rounded-lg border border-border bg-card px-3.5 py-3"}`}>
-      {own && <h3 className="select-text text-heading">{own}</h3>}
+      {own && <h3 className="select-text text-body font-semibold">{own}</h3>}
       <div className="text-body"><DocumentImages documentId={documentId} revisionId={revisionId} words={read.words}><Markdown source={read.words} /></DocumentImages></div>
       {!read.whole && <p role="status">后面还有。整份在网页工作台的“文档”里看。</p>}
     </article>

@@ -8,7 +8,7 @@ export const sessionStates: Record<ProjectSessionState, { word: string; dot: str
   working: { word: "运行中", dot: "bg-running" },
   idle: { word: "空闲", dot: "bg-idle" },
   starting: { word: "启动中", dot: "bg-idle" },
-  blocked: { word: "卡住", dot: "bg-destructive" },
+  blocked: { word: "停住了", dot: "bg-destructive" },
   unknown: { word: "待核对", dot: "bg-warning" },
   closed: { word: "已关闭", dot: "bg-idle" },
 };
