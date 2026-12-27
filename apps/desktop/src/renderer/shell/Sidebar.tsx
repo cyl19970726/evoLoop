@@ -97,7 +97,7 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
   const forYou = useForYou();
   // On a Task's page, the place it was opened from stays marked.
   const at = cameFrom(place);
-  const numbers = { today: forYou ?? 0, goals: mapped ?? 0, team: 0 };
+  const numbers = { today: forYou ?? 0, goals: mapped ?? 0, docs: 0, team: 0 };
   const [asked, setAsked] = useState<SignOut | null>(null);
   const logout = async (discardUnsent: boolean) => {
     const reply = await ask("account.logout", { spaceId: space.id, discardUnsent });

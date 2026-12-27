@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import type { AppView } from "../../shared/bridge";
 import { useResource } from "../data/hooks";
 import { AgentPage } from "../pages/AgentPage";
+import { DocsPage, type DocsAt } from "../pages/docs/DocsPage";
 import { GoalsPage } from "../pages/GoalsPage";
 import { TaskPage } from "../pages/TaskPage";
 import { NewSessionPage } from "../pages/session/NewSessionPage";
@@ -37,8 +38,10 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const onSide = useCallback((side: Side) => setPlace(from => ({ kind: "team", ...from.kind === "team" && { ...from.person && { person: from.person }, ...from.task && { task: from.task } }, ...side === "work" && { side } })), []);
   const onPerson = useCallback((id: string | null) => setPlace(from => ({ kind: "team", ...id && { person: id }, ...from.kind === "team" && from.task && { task: from.task } })), []);
   const onTeamTask = useCallback((id: string | null) => setPlace(from => ({ kind: "team", side: "work", ...id && { task: id }, ...from.kind === "team" && from.person && { person: from.person } })), []);
+  const onDocs = useCallback((to: DocsAt) => setPlace(from => ({ ...from.kind === "docs" && from, ...to, kind: "docs" })), []);
   const page = () => {
     if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
+    if (place.kind === "docs") return <DocsPage at={place} onGo={onDocs} />;
     if (place.kind === "team" && place.side === "work") return <WorkPage task={place.task ?? null} onSide={onSide} onTask={onTeamTask} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPerson={onPerson} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;

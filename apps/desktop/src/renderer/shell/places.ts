@@ -1,15 +1,20 @@
+import type { DocsAt } from "../pages/docs/DocsPage";
+
 /** Where the reader is. A place is listed in the sidebar only when its page exists: add the page in Shell.tsx, then the line here. */
 export type Place = { kind: "today" } | { kind: "goals" } | { kind: "team"; /** TeamMember.id of the one that is opened beside the list. Kept with the place, so that going back finds it open. */ person?: string; /** Which side of it. Absent: who is in it. */ side?: "work"; /** Of 协作: the Task that is opened beside the list. */ task?: string } | { kind: "agent"; /** TeamMember.id */ id: string }
   /** `from`: where going back leads. */
   /** `spread`: over the whole window. Kept with the place, so that going back finds it as it was left. */
   | { kind: "task"; id: string; from: Place; spread?: boolean }
   /** One's own, only where the service has them: a new one being written, and one that was opened. */
-  | { kind: "new-session" } | { kind: "session"; id: string; from: Place };
+  | { kind: "new-session" } | { kind: "session"; id: string; from: Place }
+  /** 文档: which tab, the one opened, what is being looked for, and whether all of a tab is shown. Kept with the place, so that going back finds it. */
+  | ({ kind: "docs" } & DocsAt);
 
 export const places = [
   { kind: "today", name: "今天", icon: "today" },
   { kind: "goals", name: "目标与任务", icon: "task" },
-  // 文档, 日程: not made yet.
+  { kind: "docs", name: "文档", icon: "doc" },
+  // 日程: not made yet.
   { kind: "team", name: "团队", icon: "team" },
 ] as const;
 
