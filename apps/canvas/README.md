@@ -4,7 +4,7 @@
 
 你和智能体共用的一面墙。智能体把一件事画成几块画板，你在浏览器里看、拖、改字、圈着说话；它读到你说的话，接着改。
 
-![示例画布：一家由智能体干活的公司。上面一排讲怎么运转：做业务和改进自己两个圈，发现问题到修好上线，缺能力怎么补；下面一排是用起来的样子：正在做的一件任务，两类活的任务页，一个组里谁找谁](examples/evoloop.png)
+![示例画布：一家由智能体干活的公司。上面一排讲怎么运转：做业务和改进自己两个圈，发现问题到修好上线，缺能力怎么补；下面一排是用起来的样子：正在做的一件任务，两类活的任务页，一个组里谁找谁](examples/company.png)
 
 不用注册，不用装别的包，不挑模型：能写文件的智能体都能用。不用智能体，自己打开看也行。
 
@@ -15,7 +15,7 @@
 ```bash
 git clone --depth 1 --filter=blob:none --sparse https://github.com/cyl19970726/evoLoop
 cd evoLoop && git sparse-checkout set apps/canvas && cd apps/canvas
-node bin/canvas.mjs open examples/evoloop --show
+node bin/canvas.mjs open examples/company --show
 ```
 
 只下载画布这一个文件夹，2 MB 多一点。

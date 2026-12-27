@@ -37,7 +37,7 @@ test("copied out on its own it is whole: opened, every script of the page is the
   const alone = join(await fresh(), "canvas"), home = await fresh(), dir = join(await fresh(), "示例");
   await cp(here, alone, { recursive: true, filter: from => !/node_modules|[/\\]test$/.test(from) });
   const canvas = async (...args) => (await run(process.execPath, [join(alone, "bin/canvas.mjs"), ...args], { cwd: home, env: { PATH: process.env.PATH, HOME: home } })).stdout;
-  await cp(join(alone, "examples/evoloop"), dir, { recursive: true });
+  await cp(join(alone, "examples/company"), dir, { recursive: true });
   const url = (await canvas("open", dir)).split("\n")[0];
   try {
     const got = new Map(), take = async path => {
