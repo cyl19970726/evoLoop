@@ -200,10 +200,10 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     }
     // Not read again: the last that was read, and since when it says nothing new.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30") }, { freshness: "failed", readAt: at("13:10"), error: { code: "UNREACHABLE", message: "连不上" } });
-    await part.getByText("内容截至 13:10").waitFor({ timeout: 3_000 });
+    await part.getByText("截至 13:10").waitFor({ timeout: 3_000 });
     // Read last night, when the backup of that morning was the newest there could be: that none was made since is not known.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", 0) }, { freshness: "saved", readAt: at("20:00", 0) });
-    await part.getByText("内容截至 12月31日 20:00").waitFor({ timeout: 3_000 });
+    await part.getByText("截至 12月31日 20:00").waitFor({ timeout: 3_000 });
     assert.equal(await text(1), "备份好了 12月31日 05:30"); assert.equal(await line(1), await token(page, "--border-strong"));
     // It was missing already when that was read, a day and more: how long it is missing by now is not known.
     await tell({ freeBytes: 47 * gib, minimumBytes: 10 * gib }, { state: "ok", lastGoodAt: at("5:30", -2) }, { freshness: "saved", readAt: at("11:30", -1) });
@@ -310,10 +310,10 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await looked({ id: "agent-7", name: null, at: at("9:20") }); await who.getByText("最近谁验它").waitFor({ state: "detached", timeout: 3_000 });
     // Not read again: how old it is stands beside each of what is drawn from it.
     await push(page, "resource:goalMap", { ...map, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" }, data: { ...map.data, tasks } });
-    await week.getByText(/^内容截至/).waitFor({ timeout: 3_000 }); assert.equal(await who.getByText(/^内容截至/).count(), 1); assert.equal(await page.getByRole("region", { name: "独立体验今天的活" }).getByText(/^内容截至/).count(), 1);
+    await week.getByText(/^截至/).waitFor({ timeout: 3_000 }); assert.equal(await who.getByText(/^截至/).count(), 1); assert.equal(await page.getByRole("region", { name: "独立体验今天的活" }).getByText(/^截至/).count(), 1);
     // The seat's Sessions are older still: then that is how old it is.
     await push(page, `resource:seat:${id}`, { ...seat, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" }, readAt: at("9:01") });
-    await week.getByText(/^内容截至 0?9:01/).waitFor({ timeout: 3_000 }); await push(page, `resource:seat:${id}`, seat);
+    await week.getByText(/^截至 0?9:01/).waitFor({ timeout: 3_000 }); await push(page, `resource:seat:${id}`, seat);
     // Its seat had more Sessions than were read: fewer than there were are not said to be all.
     await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks } }); await push(page, `resource:seat:${id}`, read({ ...(seat as any).data, detail: { ...(seat as any).data.detail, olderSeq: 1 } }));
     await week.waitFor({ state: "detached", timeout: 3_000 }); await push(page, `resource:seat:${id}`, seat); await week.waitFor({ timeout: 3_000 });

@@ -412,34 +412,51 @@ test("a Task in a queue says what it waits for, not that it can be started", { s
   const todo = detail({ task: { ...detail().task, state: "todo" } });
   const line = (entry: unknown) => ({ resources: { [`resource:taskLine:${taskId}`]: read({ entry }) } });
   // The words the queue keeps: `apps/coordinator/src/capability-trial/service.ts`.
-  const cases: Array<[string, unknown, string, number]> = [
-    ["缺能力", { state: "suspended", suspendReason: "CAPABILITY_LACKING: 缺能力，不派：看图（试过，读不出图里的字）。四条路选一条：1 换一个做得了的会话，跑命令的那个。" }, "在等：看图", 0],
-    ["试不了", { state: "suspended", suspendReason: "CAPABILITY_UNTRIED: 看图、打开页面暂时试不了：额度用完了。" }, "在等：看图、打开页面", 0],
-    ["排着", { state: "queued", suspendReason: null }, "已经排进队伍，等开工", 0],
-    ["停在别的事上", { state: "suspended", suspendReason: "CONFIRMATION_TIMEOUT: no answer in time" }, "开工停住了，要统筹处理", 1],
-    ["不在队伍里", null, "可以开工了", 1],
+  // What the line says in a dot and two or three words, and the whole of it on the pointer. null: nothing is written beside the button.
+  const cases: Array<[string, unknown, [words: string, whole?: string] | null, number]> = [
+    ["缺能力", { state: "suspended", suspendReason: "CAPABILITY_LACKING: 缺能力，不派：看图（试过，读不出图里的字）。四条路选一条：1 换一个做得了的会话，跑命令的那个。" }, ["缺能力", "在等：看图"], 0],
+    ["试不了", { state: "suspended", suspendReason: "CAPABILITY_UNTRIED: 看图、打开页面暂时试不了：额度用完了。" }, ["缺能力", "在等：看图、打开页面"], 0],
+    ["排着", { state: "queued", suspendReason: null }, ["排队中"], 0],
+    ["停在别的事上", { state: "suspended", suspendReason: "CONFIRMATION_TIMEOUT: no answer in time" }, ["停住了", "开工停住了，要统筹处理"], 1],
+    ["不在队伍里", null, null, 1],
   ];
   // A queue that was not read is not a queue the Task is not in.
   const unread = (code: string | null) => ({ data: null, readAt: null, freshness: code ? "failed" : "checking", error: code ? { code, message: "读不到" } : null });
-  for (const [name, snapshot, expected, buttons] of [["还在读", unread(null), "还不知道能不能开工", 1], ["读不到", unread("CLIENT_ERROR"), "没读到开工队伍，还不知道能不能开工", 0],
-    ["服务没有队伍这回事", unread("HTTP_404"), "可以开工了", 1]] as const) await t.test(name, async t => {
-    const { page, sent } = await open(t, dist, scene(todo, { resources: { [`resource:taskLine:${taskId}`]: snapshot } }));
+  const start = (main: any) => main.getByRole("button", { name: "让统筹开工" });
+  await t.test("还在读", async t => {
+    const { page, sent } = await open(t, dist, scene(todo, { resources: { [`resource:taskLine:${taskId}`]: unread(null) } }));
     await toTask(page);
     const main = page.locator("main");
-    await main.getByText(expected, { exact: true }).waitFor({ timeout: 5_000 });
-    assert.equal(await main.getByText("可以开工了", { exact: true }).count(), expected === "可以开工了" ? 1 : 0);
-    assert.equal(await main.getByRole("button", { name: "让统筹开工" }).count(), buttons);
+    await main.getByRole("status", { name: "正在读" }).waitFor({ timeout: 5_000 });
     // Nothing is asked of the lead while it is being read.
-    if (name === "还在读") await main.getByRole("button", { name: "让统筹开工" }).click({ force: true });
+    await start(main).click({ force: true });
     assert.deepEqual(await sent("chat.send"), []);
   });
-  for (const [name, entry, expected, buttons] of cases) await t.test(name, async t => {
+  await t.test("读不到", async t => {
+    const { page, sent } = await open(t, dist, scene(todo, { resources: { [`resource:taskLine:${taskId}`]: unread("CLIENT_ERROR") } }));
+    await toTask(page);
+    const main = page.locator("main");
+    await start(main).and(main.locator('[aria-disabled="true"][aria-description="没读到开工队伍，还不知道能不能开工"]')).waitFor({ timeout: 5_000 });
+    await start(main).click({ force: true });
+    assert.deepEqual(await sent("chat.send"), []);
+  });
+  await t.test("服务没有队伍这回事", async t => {
+    const { page, sent } = await open(t, dist, scene(todo, { resources: { [`resource:taskLine:${taskId}`]: unread("HTTP_404") } }));
+    await toTask(page);
+    const main = page.locator("main");
+    await start(main).and(main.locator(":not([aria-disabled])")).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await sent("chat.send"), []);
+  });
+  for (const [name, entry, said, buttons] of cases) await t.test(name, async t => {
     const { page } = await open(t, dist, scene(todo, line(entry)));
     await toTask(page);
     const main = page.locator("main");
-    await main.getByText(expected, { exact: true }).waitFor({ timeout: 5_000 });
-    assert.equal(await main.getByText("可以开工了").count(), expected === "可以开工了" ? 1 : 0);
-    assert.equal(await main.getByRole("button", { name: "让统筹开工" }).count(), buttons);
+    if (said) {
+      const word = main.getByRole("status").filter({ hasText: new RegExp(`^${said[0]}$`) });
+      await word.waitFor({ timeout: 5_000 });
+      assert.equal(await word.getAttribute("title"), said[1] ?? null);
+    } else await start(main).waitFor({ timeout: 5_000 });
+    assert.equal(await start(main).count(), buttons);
   });
 });
 

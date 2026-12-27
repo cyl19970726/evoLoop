@@ -387,7 +387,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
     assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
-    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件\s*开发甲停住了，其中 1 件停着/);
+    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件/);
     assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
   });
 

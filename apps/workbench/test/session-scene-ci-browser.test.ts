@@ -467,7 +467,7 @@ test("changes: a file that would go back can be left, both names of a move toget
   await rows.getByRole("checkbox", { name: "src/a.ts" }).uncheck();
   await asking(page).getByRole("button", { name: "撤销这 3 个" }).click();
   await page.getByRole("alert").filter({ hasText: "不能单独留下文件，什么都没退" }).waitFor();
-  await asking(page).getByText("这几个不能单独留下。").waitFor();
+  await rows.getByRole("checkbox").first().waitFor({ state: "detached" });
   assert.equal(await rows.getByRole("checkbox").count(), 0);
   assert.equal(await asking(page).getByRole("button", { name: "撤销这 4 个" }).isDisabled(), true);
   await asking(page).getByRole("button", { name: "看过了" }).click();
@@ -1305,9 +1305,9 @@ test("preview: where the view is, what it would not follow, and a dialog that op
   await bar.getByRole("button", { name: "在浏览器里打开" }).waitFor({ state: "detached" });
   await say({ message: "页面没有响应，点刷新。" });
   await page.getByRole("alert").filter({ hasText: "页面没有响应，点刷新。" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "再试一次" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "重读" }).count(), 0);
   await say({ state: "failed", message: "这个端口没有东西在听。" });
-  await page.getByRole("button", { name: "再试一次" }).click();
+  await page.getByRole("button", { name: "重读" }).click();
   await until(async () => (await calls(page, "reload")).length === 1, "not tried again");
   // A dialog anywhere on the page: the view is put away for it, and comes back after.
   await say({});
@@ -1340,7 +1340,7 @@ test("preview: 在浏览器里打开 is asked about once, over the picture, and 
   assert.equal((await calls(page, "hide")).length, hidden + 1);
   await page.getByRole("img", { name: "定住的画面" }).waitFor();
   assert.deepEqual(await page.getByRole("region", { name: "预览画面" }).boundingBox(), frame);
-  assert.match(await ask.innerText(), /那边没有预览这层隔离：这一页能连外网，也可能读到本机别的网页存下的登录信息。/);
+  assert.match(await ask.innerText(), /它能连外网，也可能读到你别的网页的登录。/);
   // It hangs from its button, and a return key does not agree to it.
   const box = await ask.boundingBox(), button = await out.boundingBox();
   assert.ok(box.x <= button.x && box.x + box.width >= button.x + button.width && box.y >= button.y + button.height, "the box does not hang from its button");
@@ -1469,7 +1469,7 @@ test("changes: the tab counts what is listed; what is not committed, and once th
   await page.getByRole("button", { name: "看哪些改动：这条分支的" }).waitFor();
   await page.getByRole("button", { name: /src\/login\/login\.css/ }).waitFor();
   await page.getByRole("tab", { name: /改动\s*1$/ }).waitFor();
-  assert.equal(await page.getByText("这一段没有改动。").count(), 0);
+  assert.equal(await page.getByText("没有改动", { exact: true }).count(), 0);
   // What the person chooses is what the number is of.
   await page.getByRole("button", { name: "看哪些改动：这条分支的" }).click();
   await page.getByRole("menuitem", { name: "本轮改动" }).click();
@@ -1482,7 +1482,6 @@ test("files: opens on the first changed file that is still there, with the tree 
   await page.getByRole("region", { name: "src/login/LoginPage.tsx" }).locator('[data-line="1"]').waitFor();
   await page.getByRole("treeitem", { name: /^LoginPage\.tsx/, selected: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "全部" }).getAttribute("aria-pressed"), "true");
-  assert.equal(await page.getByText("点一个文件来看。").count(), 0);
 });
 
 test("preview: in a narrow half the picture moves left of centre, and the box lies beside it, not over it", { skip, timeout: 60_000 }, async t => {
@@ -1535,7 +1534,7 @@ test("changes: a span that moved on under a pick is offered, and lines picked me
 
 test("changes: a session without a branch has none to fall back on", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ own: { ...own, mode: "look", branch: null, changes: null } }, { "changes:uncommitted": changes([]) }));
-  await page.getByText("这一段没有改动。").waitFor();
+  await page.getByText("没有改动", { exact: true }).waitFor();
   await page.getByRole("button", { name: "看哪些改动：还没提交的" }).waitFor({ timeout: 5_000 });
 });
 
@@ -1857,19 +1856,19 @@ test("files: a picture that cannot be looked at says why in a sentence of ours",
     "file:shots/over.png": picture("shots/over.png", "m-over", 10, 10),
     "file:shots/cut.png": picture("shots/cut.png", "m-cut", 24, 24),
   }, { media: { "m-over": { code: "IMAGE_TOO_LARGE", message: "这张图太大，没有显示。" }, "m-cut": { code: "OFFLINE", message: "现在连不上服务，图片没有存在这台电脑上。" } } });
-  for (const [name, words] of [["big", "这张图超过 10 MB，这里看不了。"], ["full", "这个会话存的图满了（256 MB），新的图看不了。"], ["still", "服务现在只读，看不了新的图。"], ["off", "现在连不上服务，看不了。"], ["over", "这张图超过 10 MB，这里看不了。"]] as const) {
+  for (const [name, words] of [["big", "这张图超过 10 MB。"], ["full", "这个会话存的图满了（256 MB），新的图看不了。"], ["still", "服务现在只读，看不了新的图。"], ["off", "现在连不上服务。"], ["over", "这张图超过 10 MB。"]] as const) {
     await choose(`shots/${name}.png`);
     await view(`shots/${name}.png`).getByText(words, { exact: true }).waitFor();
     assert.doesNotMatch(await view(`shots/${name}.png`).innerText(), /字节|附件已达|没有显示/, name);
   }
   await choose("shots/off.png");
-  await view("shots/off.png").getByRole("button", { name: "再试" }).click();
+  await view("shots/off.png").getByRole("button", { name: "重读" }).click();
   assert.deepEqual((await calls(page, "again")).at(-1), ["file:shots/off.png"]);
   // The bytes did not come: said, and asked for again when the person says so.
   await choose("shots/cut.png");
-  await view("shots/cut.png").getByText("现在连不上服务，看不了。").waitFor();
+  await view("shots/cut.png").getByText("现在连不上服务。").waitFor();
   await page.evaluate((bytes: unknown) => { (window as any).h.media = { "m-cut": bytes }; }, bytesOf(24, 24));
-  await view("shots/cut.png").getByRole("button", { name: "再试" }).click();
+  await view("shots/cut.png").getByRole("button", { name: "重读" }).click();
   await view("shots/cut.png").locator("[data-picture-stage] img").waitFor();
 });
 
@@ -1947,7 +1946,7 @@ test("files: a vector picture opens drawn, nothing in it runs, and turns to its 
   await shown.getByRole("button", { name: "图", exact: true }).click();
   await image.waitFor();
   await choose("icons/half.svg");
-  await view("icons/half.svg").getByText("文件太大，只显示了前面的部分。").waitFor();
+  await view("icons/half.svg").getByText("后面还有，太大没显示").waitFor();
   assert.equal(await view("icons/half.svg").getByRole("group", { name: "看法" }).count(), 0);
   await choose("icons/bad.svg");
   await view("icons/bad.svg").getByText("这张矢量图画不出来，看代码吧。").waitFor();
