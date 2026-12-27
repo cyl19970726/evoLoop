@@ -90,6 +90,9 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     await row(page, "开发乙").getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的");
     assert.equal(await table(page).getByText("没读到").count(), 0); assert.equal(await table(page).getByText("几个人真会").count(), 0, "not all of them are known yet");
+    await table(page).getByRole("button", { name: "看图", exact: true }).click(); const who = page.getByRole("region", { name: "谁会", exact: true });
+    await who.getByRole("button", { name: "开发乙" }).getByText("正在读").waitFor({ timeout: 3_000 }); assert.equal(await who.getByText("没读到").count(), 0, "the same of the one ability");
+    await page.getByRole("region", { name: "看图这项能力" }).getByRole("button", { name: "能力", exact: true }).click();
     await push(page, slow, scene.resources[slow]); await table(page).getByText("几个人真会").waitFor({ timeout: 3_000 });
   });
 
@@ -114,6 +117,10 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("region", { name: "会什么" }).getByText("还没试，以前的不算数了").waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("region", { name: "会什么" }).getByText("不行").count(), 0); await page.keyboard.press("Escape");
     await push(page, standing, failed); await row(page, "开发甲").getByRole("img", { name: "试过，不会：12-24 试的，没有配浏览器" }).waitFor({ timeout: 3_000 }); assert.equal(await lacks(), "");
+    // Opened, it is told in the same words.
+    await push(page, standing, read({ ...held, lacks: [] })); await table(page).getByRole("button", { name: "打开页面", exact: true }).click();
+    const line = page.getByRole("region", { name: "谁会", exact: true }).getByRole("button", { name: /开发甲/ }); await line.getByText("12-24 试过，不会，现在不算数了").waitFor({ timeout: 3_000 });
+    assert.match(await line.innerText(), /还没试$/); assert.equal(await line.getByText("试的").count(), 0);
   });
 
   await t.test("needed and never tried by anybody: no number under it, and nothing red", async t => {
@@ -133,6 +140,61 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await table(page).evaluate((one: Element) => { one.scrollLeft = 400; });
     assert.ok(await table(page).evaluate((one: Element) => one.scrollLeft) > 300); assert.ok(Math.abs(await left() - before) < 1.5);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  });
+
+  await t.test("one of those that are tried is opened: how it is tried, who can and who cannot and why, and a box that goes to the lead", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
+    await toAbilities(page); await table(page).getByRole("button", { name: "打开页面", exact: true }).click();
+    const one = page.getByRole("region", { name: "打开页面这项能力" }); await one.waitFor({ timeout: 5_000 }); assert.equal(await table(page).count(), 0);
+    assert.deepEqual(await one.getByRole("region", { name: "怎么试" }).getByRole("listitem").allInnerTexts(), ["给它一个网址，口令要页面打开以后才出来", "它用浏览器打开", "真打开过，口令又对，才算会"]);
+    const who = one.getByRole("region", { name: "谁会" });
+    assert.equal(await who.getByRole("heading").innerText().then((text: string) => text.replace(/\s+/g, " ")), "谁会 1 个会；2 个要用，没有");
+    assert.deepEqual((await who.getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["独立体验｜12-24 试的｜会", "开发甲｜没有配浏览器｜12-24 试的｜要用，没有", "开发乙｜没有配浏览器｜12-24 试的｜要用，没有"]);
+    await page.evaluate(() => { (window as any).standing = { state: "applied" }; });
+    await page.getByRole("textbox", { name: "打开页面要怎么改" }).fill("给开发甲也配上"); await page.keyboard.press("Enter");
+    await page.getByText("放进跟统筹的对话里了").waitFor({ timeout: 6_000 });
+    assert.deepEqual((await sent("chat.send")).map((input: { content: string }) => input.content), ["关于“打开页面这项能力”：给开发甲也配上"]);
+    // Somebody in it opens beside it, and stays when one goes back to the table.
+    await who.getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ timeout: 3_000 });
+    await page.keyboard.press("Escape"); await page.getByRole("complementary").getByRole("heading", { name: "开发甲" }).waitFor({ state: "detached", timeout: 3_000 });
+    await one.getByRole("button", { name: "能力", exact: true }).click(); await table(page).waitFor({ timeout: 3_000 });
+    assert.equal(await table(page).getByRole("button", { name: "打开页面", exact: true }).evaluate((button: Element) => button === document.activeElement), true);
+  });
+
+  await t.test("with somebody not read, how many can is not told as if that were all; nor as sure as the table is not", async t => {
+    const scene = itsAbilities(), trials = `resource:roleTrials:${uuid(100)}`;
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [trials]: { data: null, readAt: null, freshness: "checking", error: null } } });
+    await toAbilities(page); await table(page).getByRole("button", { name: "看图", exact: true }).click();
+    const who = page.getByRole("region", { name: "谁会", exact: true }), heading = () => who.getByRole("heading").innerText().then((text: string) => text.replace(/\s+/g, " "));
+    await who.waitFor({ timeout: 5_000 }); assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个正在读");
+    await push(page, trials, { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }); await who.getByRole("listitem").getByText("没读到").waitFor({ timeout: 3_000 });
+    assert.equal(await heading(), "谁会 6 个会；1 个试过，不会；1 个没读到");
+  });
+
+  await t.test("in a narrow window somebody takes its place: shut again, the keyboard is at their line; and back in the table at the column, in sight", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }); await page.setViewportSize({ width: 900, height: 760 });
+    await toAbilities(page); const columns = table(page).locator("[data-ability]"), last = await columns.last().innerText();
+    await columns.last().click(); const one = page.getByRole("region", { name: `${last}这项能力` }), back = one.getByRole("button", { name: "能力", exact: true });
+    await one.waitFor({ timeout: 5_000 }); assert.equal(await back.evaluate((button: Element) => button === document.activeElement), true, "it begins at the way back");
+    const line = one.getByRole("listitem").getByRole("button").last(), name = await line.getAttribute("data-opens"); await line.click(); await one.waitFor({ state: "detached", timeout: 3_000 });
+    await page.keyboard.press("Escape"); await one.waitFor({ timeout: 3_000 }); assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.opens), name);
+    await back.click(); await table(page).waitFor({ timeout: 3_000 }); assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).innerText), last);
+    // Not under what stays in sight at the left of the table, nor past its end.
+    const seen = await columns.last().evaluate((button: Element) => { const at = button.getBoundingClientRect(), box = button.closest("section")!.getBoundingClientRect(); return at.left >= box.left + 200 && at.right <= box.right + 1; }); assert.equal(seen, true);
+  });
+
+  await t.test("a skill is opened: what it is for, the whole of it when asked for, and who has it, of whom nobody is said to be able to", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() });
+    await toAbilities(page); await table(page).getByRole("button", { name: "shop-refund", exact: true }).click();
+    const one = page.getByRole("region", { name: "shop-refund这项能力" }), how = one.getByRole("region", { name: "怎么做" }); await how.waitFor({ timeout: 5_000 });
+    assert.match(await how.innerText(), /登记一笔退款/); assert.deepEqual(await sent("skill.words"), [], "not read before it is asked for");
+    await page.evaluate(() => { (window as any).fails = { "skill.words": { code: "FIXED_SOURCE_UNAVAILABLE", message: "x" } }; });
+    await how.getByRole("button", { name: "看全文" }).click(); await how.getByText("全文没读到").waitFor({ timeout: 3_000 });
+    await page.evaluate(() => { (window as any).fails = {}; });
+    await how.getByRole("button", { name: "再读一次" }).click(); await how.getByText("先查有没有同一单，再登记。").waitFor({ timeout: 3_000 });
+    const { spaceId: _, ...asked } = (await sent("skill.words")).at(-1); assert.deepEqual(asked, { roleId: uuid(103), name: "shop-refund", commit: "a".repeat(40), hash: "b".repeat(64) });
+    await how.getByRole("button", { name: "收起" }).click(); assert.equal(await how.getByText("先查有没有同一单").count(), 0);
+    assert.deepEqual((await one.getByRole("region", { name: "谁带着" }).getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["C 群助手｜要用，没有", "B 群助手｜还没试"]);
   });
 
   await t.test("nobody tried and no skill given: that, and no empty table", async t => {

@@ -46,8 +46,12 @@ export function judgedOf(member: Pick<TeamMember, "runtime">, trials: Trials, st
  */
 export type Mark = "can" | "missing" | "cannot" | "untried";
 export interface Cell { mark: Mark; at?: string; /** Why not, in the service's words. */ why?: string }
+/** Of an `untried` one with a day. */
+export const lapsedWords = (day: string) => `${day} 试过，不会，现在不算数了`;
 export type Kind = "general" | "skill";
 export interface Column { key: string; name: string; kind: Kind; about: string | null; /** How many were seen to do it. Null: not known of all, or nobody was tried at it, which is not that nobody can. */ can: number | null }
+/** Which of the five that are tried a column is; null for a skill. */
+export const generalOf = (key: string): Capability | null => key.startsWith("general:") ? key.slice("general:".length) as Capability : null;
 export interface AbilityRow { id: string; /** One for each column. */ cells: Array<Cell | null>; unread: Kind[]; /** What it needs and has not. Null: it does not say what it needs, or that is not all known. */ lacks: string[] | null }
 
 export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "runtime">>, factsOf: (roleId: string) => RoleFacts, now: number): { columns: Column[]; rows: AbilityRow[] } {
