@@ -63,6 +63,8 @@ test("how much each squad is at, how much waits for it to be taken up, and what 
     item("5", { by: "s-b1", waits: "work", going: true, stop: { id: "x", memberId: "b1", since: null } }), item("6", { by: null, waits: "assign" }), item("7", { by: null, from: "s-b1", has: "s-b1", waits: "task" }), item("8", { by: LEAD, waits: "close" }),
     ...(["turn", "unsure", "held", "hand"] as const).map(waits => item(waits, { by: "s-a2", waits })), item("asked somebody", { from: "s-b1", waits: "answer" }), item("its day is to come", { step: "真用过", by: "s-a2", waits: "use" }),
     item("sent back, and waits for another", { by: null, from: "s-a1", has: "s-b1", back: true, waits: "task" }), item("the other will never be done", { by: LEAD, from: "s-b1", has: "s-b1", waits: "task" }), item("handed over, and waits for another", { step: "试", by: null, from: "s-b1", waits: "task" }),
-    item("asked the person on the way", { by: "s-b1", waits: "turn", yours: true }), item("asked the person who is to have it", { step: "写清", by: LEAD, waits: "assign", yours: true })];
-  assert.deepEqual([...loadOf(all, at)], [["a", { going: 2, waiting: 1, held: 4 }], ["b", { going: 0, waiting: 0, held: 5 }]]);
+    item("asked the person on the way", { by: "s-b1", waits: "turn", yours: true }), item("asked the person who is to have it", { step: "写清", by: LEAD, waits: "assign", yours: true }),
+    // Put in the line of another squad, with what was given out before still written; and one the map was read as being at while it was spoken of, though it waits for another.
+    item("put in another line", { by: "s-a2", has: "s-b1", waits: "turn" }), item("spoken of", { by: null, from: "s-b1", has: "s-b1", waits: "task", going: true })];
+  assert.deepEqual([...loadOf(all, at)], [["a", { going: 2, waiting: 1, held: 5 }], ["b", { going: 0, waiting: 0, held: 6 }]]);
 });
