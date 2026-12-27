@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { requestHandler } from "../src/main/requests";
-import { stopCard, stopState, type Facts } from "../src/renderer/pages/agent/stop";
+import { stopCard, stopState, type Facts, sayHint } from "../src/renderer/pages/agent/stop";
 import type { ResourceTypes } from "../src/shared/resources";
 import { stateOfStop } from "../src/shared/waiting";
 import { turn, minute, uuid } from "./fixture/service";
@@ -252,4 +252,11 @@ test("that the service would refuse this reader's stop is passed on, and nothing
   mayInterrupt = true;
   from.emit({ kind: "session.state", sessionId, seatId: null, state: "working" } as never);
   await read.until(item => !!item.data && item.data.mayInterrupt === undefined, "allowed");
+});
+
+test("pointing at go on says that what waits goes first, and how many only when all of it is read", () => {
+  const goOn = "接着刚才停下的地方做完。";
+  assert.equal(sayHint(goOn, []), goOn);
+  assert.equal(sayHint(goOn, [1, 2]), "先送排着的 2 句，再说“接着刚才停下的地方做完。”");
+  assert.equal(sayHint(goOn, [null, null]), "先送排着的话，再说“接着刚才停下的地方做完。”");
 });

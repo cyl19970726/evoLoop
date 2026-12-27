@@ -169,7 +169,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     void ask("chat.send", { spaceId, target, content });
   }, [spaceId, target, sessionId]);
   const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id));
-  const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", say);
+  const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
   // Held with no stopped Turn to say it on: a card of its own says so.

@@ -4,6 +4,15 @@ export { stopState, type StopState } from "../../../shared/waiting";
 
 export const outdated = "服务版本旧，这里没法接着做，请先升级服务";
 
+/**
+ * What pointing at "接着做" says where the press only says go on: what already waits goes first. `line`: the places of what waits (where.ts); where
+ * not all ahead of it is read a place is null, and no number is said.
+ */
+export function sayHint(goOn: string, line: ReadonlyArray<number | null>): string {
+  if (!line.length) return goOn;
+  return `先送排着的${line.includes(null) ? "话" : ` ${line.length} 句`}，再说“${goOn}”`;
+}
+
 /** What the card of a stop shows. */
 export interface Card {
   /** `spin`: it comes back by itself, or why it stopped is still being read. */

@@ -382,6 +382,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await push(page, `resource:recovery:${sessionId}`, held);
     await page.waitForTimeout(200);
     await asItStands(page, "why is read");
+    // No line says that what waits goes first: the button does, when pointed at.
+    assert.equal(await goOn(page).getAttribute("title"), "先送排着的 3 句，再说“接着刚才停下的地方做完。”");
   });
 
   await t.test("on a page with no box the card goes on having it", async t => {
