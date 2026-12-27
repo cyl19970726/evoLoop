@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
-import { heardToday, signers, withSaid, type DaySaid, type TeamFile } from "../src/shared/heard";
+import { firstLine, heardToday, signers, withSaid, type DaySaid, type TeamFile } from "../src/shared/heard";
 import type { TeamMember } from "../src/shared/team";
 
 const member = (id: string, more: Partial<TeamMember> = {}): TeamMember => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: `s-${id}`, state: null, sessionIds: [`s-${id}`], ...more }) as TeamMember;
@@ -53,4 +53,9 @@ test("a question is of the day it was asked on, also when it was answered since;
   const closed = (id: string, askedAt?: string) => ({ id, title: id, question: "", state: "answered", proposedBy: "as-a1", sessionId: "s-b1", at: "2026-01-15T05:00:00.000Z", ...askedAt && { askedAt } });
   const today = heard([], { decisions: { items: [], recentlyAnswered: [closed("今天问的", "2026-01-15T04:00:00.000Z"), closed("昨天问的", "2026-01-14T04:00:00.000Z"), closed("旧服务")] } as unknown as Parameters<typeof heardToday>[0]["decisions"] });
   assert.deepEqual(today.all.map(one => [one.from, one.to, one.words, one.at]), [["b1", null, "今天问的", "2026-01-15T04:00:00.000Z"]], "the Session that asked tells whose it was");
+});
+
+test("what a message begins with is told without the marks it is written with, and not all of a long one", () => {
+  assert.deepEqual(["## 磁盘满了\n要清", "\n\n- **测试库** 起不来", "1. 先看 `log`", "---\n> 说一句", "```\n", "3 个群都在问"].map(firstLine), ["磁盘满了", "测试库 起不来", "先看 log", "说一句", "", "3 个群都在问"]);
+  assert.equal(firstLine("长".repeat(500)).length, 201);
 });

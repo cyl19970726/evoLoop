@@ -328,8 +328,8 @@ export class Space {
       found.unsaved = false;
     }
     found.listeners.add(listener);
-    // The disk fills while nobody looks, and a skill is put there or taken away: whoever begins to look has it read, whatever the copy here says of itself.
-    const looks = (ref.name === "health" || ref.name === "roleSkills") && found.listeners.size === 1;
+    // The disk fills while nobody looks, a skill is put there or taken away, and the team is written anew: whoever begins to look has it read, whatever the copy here says of itself.
+    const looks = ["health", "roleSkills", "teamFile"].includes(ref.name) && found.listeners.size === 1;
     if (this.mayRead() && (!found.held || found.held.stale || looks || this.link.view.state === "stopped")) this.schedule(found, 0);
     listener(this.snapshot(found));
     return () => {

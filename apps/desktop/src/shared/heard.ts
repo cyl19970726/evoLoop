@@ -1,5 +1,6 @@
 /** Who said how much to whom today, and how far up it went (canvas board 83): what stayed among themselves, what went to the lead, what came to this person. */
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
+import type { TeamRevision } from "@evoloop/contracts/team";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
 import type { TeamDay } from "./team-day";
 import type { TeamMember } from "./team";
@@ -23,6 +24,19 @@ export interface TeamFile {
   /** The identity the service's own notices are sent with. */
   sender: string | null;
   squads: Array<{ name: string; title: string; lead: string | null; members: string[] }>;
+}
+
+/** Of what the service has written; null: nothing was ever written of the team, or it was cleared. */
+export const teamFileOf = (written: Pick<TeamRevision, "spec"> | null): TeamFile => ({
+  members: (written?.spec?.members ?? []).map(({ name, roleId, actorId, sessionId }) => ({ name, roleId, actorId, sessionId: sessionId ?? null })), sender: written?.spec?.notices?.sender ?? null,
+  squads: (written?.spec?.squads ?? []).map(({ name, title, lead, members }) => ({ name, title: title ?? name, lead: lead ?? null, members })),
+});
+
+const most = 200;
+/** What a message begins with, without the marks it is written with. */
+export function firstLine(content: string): string {
+  const line = content.split("\n").map(one => one.replace(/^[\s>#*+-]+|^\s*\d+[.)、]\s+/g, "").replace(/\*\*|`/g, "").trim()).find(one => /[\p{L}\p{N}]/u.test(one)) ?? "";
+  return line.length > most ? `${line.slice(0, most)}…` : line;
 }
 
 /** `null`: said to this person. */
