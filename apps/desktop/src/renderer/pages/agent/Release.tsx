@@ -123,7 +123,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const title = stop ? null : stopTitle(gate?.failureCategory);
   // Where nobody here can press anything, the service's "release it" would ask for what cannot be done.
   const why = state === "words" || state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
-  const plan = state === "words" ? queued ? `先前排着的 ${queued} 句会先送过去。` : "" : planOf(work, task, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
+  const plan = state === "words" ? queued ? `，先送排着的 ${queued} 句` : "" : planOf(work, task, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
   return useMemo(() => state && { state, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() }, [state, why, plan, halfDone, releasing, trouble]);
 }
 
@@ -157,7 +157,8 @@ export function ReleaseAboveBox({ hold, name }: { hold: Hold; name: string }) {
   const words = stopLine(name, hold.state, hold.why, hold.halfDone, hold.plan);
   return (
     <div ref={settles} className="flex items-center gap-3 pb-1.5">
-      <p role="status" className="min-w-0 flex-1 text-label text-warning">{words}</p>
+      {/* What to do next is a sentence, not a warning: after their own stop it is written like any other. */}
+      <p role="status" className={`min-w-0 flex-1 text-label ${hold.state === "words" ? "" : "text-warning"}`}>{words}</p>
       {hold.state === "ready" && <button type="button" disabled={hold.releasing} onClick={() => void hold.release()} className={button}>让它接着做</button>}
       {hold.trouble && <p role="alert" className="flex-none text-label text-warning">{hold.trouble}</p>}
     </div>
