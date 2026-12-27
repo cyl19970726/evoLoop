@@ -1,4 +1,4 @@
-import type { RecoveryHold } from "./session-messages.js";
+import type { RecoveryHold, SessionStop } from "./session-messages.js";
 import { z } from "zod";
 import type { DirectInputState } from "./direct-input.js";
 import { messageTaskContext, type MessageTaskContext, type SessionSendBlockCode } from "./session-messages.js";
@@ -203,8 +203,8 @@ export interface SeatReader {
   interjectedAt(sessionId: string, turnIds: string[]): Promise<Map<string, string>>;
   /** A Turn is under way for certain: unlike `busy`, a Turn whose outcome is unknown does not count. */
   running(sessionId: string): Promise<boolean>;
-  /** Why the Session starts no new Turn now; null when nothing stops it. `readOnly`: this service can only be read, and opens nothing by itself. */
-  recoveryHold(sessionId: string, readOnly?: boolean): Promise<RecoveryHold | null>;
+  /** Why the Session starts no new Turn now; `held` null when its own gate is open. `readOnly`: this service can only be read, and opens nothing by itself. */
+  stop(sessionId: string, readOnly?: boolean): Promise<SessionStop>;
   /** A Turn that ended without a completion time and is still being checked; null otherwise. */
   unsettled(sessionId: string): Promise<RecoveryHold | null>;
   /** A message of this Session waits to be sent again because the model service had no room. */

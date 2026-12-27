@@ -134,8 +134,8 @@ export class DirectInputService {
           result(false,null,null,"NATIVE_TURN_NOT_ACTIVE");
       }catch{return result(false,null,null,"NATIVE_TURN_UNKNOWN");}
     }
-    if(await this.deps.store.providerHeld(projectId,sessionId))return result(false,null,null,"PROVIDER_HELD",
-      "the model provider is paused for quota or authentication; messages are saved queued and go out with the release");
+    if(await this.deps.store.providerHeld(projectId,sessionId))return {...result(false,null,null,"PROVIDER_HELD",
+      "the model provider is paused for quota or authentication; messages are saved queued and go out with the release"),...holdMarks(state)};
     if(!grant.canStart)return result(false,null,null,"DIRECT_START_DISABLED");
     if(!capabilities.delivery.idleTurnStart)return result(false,null,null,"NATIVE_IDLE_START_UNAVAILABLE");
     if(grant.maxTurns!==undefined&&state.used>=grant.maxTurns)

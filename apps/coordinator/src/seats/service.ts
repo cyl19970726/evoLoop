@@ -4,7 +4,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { teamUnreadable } from "@evoloop/contracts/team-spec";
-import { holdMarks, sessionSendBlock, waitCodeOf, whileReadOnly, whileReadOnlyHeld, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { clearsByItself, holdMarks, sessionSendBlock, waitCodeOf, whileReadOnly, whileReadOnlyHeld, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { toMediaRef } from "@evoloop/contracts/session-media";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
@@ -132,7 +132,7 @@ export class SeatService {
    * their order and reason show. A Turn running now can still be spoken into.
    */
   private async stopped(reader: Reader, sessionId: string): Promise<SeatBlock | null> {
-    const held = await seats(reader).recoveryHold(sessionId, this.deps.readOnly);
+    const { held } = await seats(reader).stop(sessionId, this.deps.readOnly);
     return held ? recoveryBlock(held, !!held.providerWide && await seats(reader).otherProvider(sessionId)) : null;
   }
   /** What is said of a Turn still being checked: by nobody, where the service can only be read. */
@@ -313,7 +313,7 @@ export class SeatService {
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
         const unsettled = await this.unsettled(reader, row.sessionId);
-        const stopped = unsettled ?? await seats(reader).recoveryHold(row.sessionId, this.deps.readOnly);
+        const stop = await seats(reader).stop(row.sessionId, this.deps.readOnly), stopped = unsettled ?? stop.held;
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" :
@@ -323,7 +323,9 @@ export class SeatService {
         if (media) waiting = { code: media[1] as SeatAttachmentCode, canRelease: false,
           reason: media[1] === "MEDIA_NOT_STORED" ? `${media[2]}先把排着的这句撤回。` : WAITING.IMAGE_INPUT_UNSUPPORTED };
         else if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
-          canRelease: stopped.canRelease, ...holdMarks(stopped) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
+          canRelease: stopped.canRelease, ...holdMarks(stopped) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly),
+          ...(code === "RATE_LIMITED" ? { canRelease: false, ...(!this.deps.readOnly && clearsByItself(message.blockedReason) ? { recovers: true } : {}) } : {}),
+          ...(code === "PROVIDER_HELD" ? holdMarks(stop) : {}) };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,

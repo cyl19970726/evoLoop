@@ -208,6 +208,13 @@ test("capability: a held provider offers no idle start, with the reason named", 
   const service = new DirectInputService({ store, runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding });
   const result = await service.capability(principal, projectId, sessionId);
   assert.equal(result.available, false); assert.equal(result.reasonCode, "PROVIDER_HELD"); assert.match(result.detail!, /paused/);
+  // The Session's own gate is open; the model service is paused all the same, and it says for what.
+  assert.equal("pausedFor" in result, false); assert.equal("canRelease" in result, false);
+  for (const pausedFor of ["quota", "login"] as const) {
+    const named = await new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: null, pausedFor }), providerHeld: async () => true } as never,
+      runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
+    assert.deepEqual([named.reasonCode, named.pausedFor], ["PROVIDER_HELD", pausedFor]);
+  }
   const running = new DirectInputService({ store: { inspect: async () => ({ state: "running", turnId, used: 0 }), providerHeld: async () => true } as never,
     runtime: () => ({ ...(runtime as object), listTurns: async () => ({ data: [{ id: turnId, status: "inProgress" }], nextCursor: null }) }) as never,
     canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding });

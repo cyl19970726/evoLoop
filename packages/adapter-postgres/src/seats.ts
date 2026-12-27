@@ -1,7 +1,7 @@
 import { teamSessionSql } from "./own-sessions.js";
 import { isAssignmentNoticeSql } from "./assignment-notices.js";
 import { attachedMedia, attachMedia, carryMedia, mediaOf, type MediaRow } from "./chat-media.js";
-import { readRecoveryHold, readUnsettledTurn } from "./session-recovery.js";
+import { readSessionStop, readUnsettledTurn } from "./session-recovery.js";
 import type { DirectInputState } from "@evoloop/contracts/direct-input";
 import { randomUUID } from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
@@ -173,8 +173,8 @@ export class PgSeats implements SeatTransaction {
       [this.projectId, sessionId]);
     return r.rows[0].found as boolean;
   }
-  recoveryHold(sessionId: string, readOnly = false) {
-    return readRecoveryHold(this.client, this.projectId, sessionId, undefined, readOnly);
+  stop(sessionId: string, readOnly = false) {
+    return readSessionStop(this.client, this.projectId, sessionId, undefined, readOnly);
   }
   async running(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND state='running')

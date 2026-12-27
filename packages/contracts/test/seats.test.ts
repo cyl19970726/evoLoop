@@ -1,4 +1,4 @@
-import { recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN, whileReadOnly } from "@evoloop/contracts/session-messages";
+import { PASSING_WAITS, recoveryHold, unsettledTurn, WAIT_FOR_UNDATED_TURN, whileReadOnly } from "@evoloop/contracts/session-messages";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inSeatSegment, seatAssignRequest, seatEntryTime, seatSendRequest } from "../src/seats.js";
@@ -117,6 +117,23 @@ test("what gets going again by itself says so, and only that", () => {
     const held = recoveryHold(gate)!;
     assert.equal(!!held.recovers && held.canRelease, false, "never both: wait, and release it");
     assert.equal("recovers" in recoveryHold({ ...gate, readOnly: true })!, false, "nothing goes on where the service can only be read");
+  }
+});
+
+test("what goes on by itself for now ends with a person, or is held up by one: it does not say that it gets going", () => {
+  type Gate = Parameters<typeof recoveryHold>[0];
+  const without = (gate: Gate) => { const { recovers: _recovers, ...rest } = recoveryHold(gate)!; return rest; };
+  for (const gate of [{ phase: "blocked", settled: "completed" }, { phase: "blocked", settled: "never_began" }, { phase: "blocked", selfReleasing: true },
+    { phase: "blocked", childLossReleasing: true }, { phase: "retrying" }, { phase: "reworking" }, { phase: "message_pending" }] as Gate[]) {
+    const say = (more: Partial<Gate>) => { const held = recoveryHold({ ...gate, ...more })!;
+      // The words and the button stay as they are.
+      assert.deepEqual(without({ ...gate, ...more }), without(gate)); return "recovers" in held; };
+    assert.equal(say({ claimed: true }), false, "a claimed Task comes to its acceptance next");
+    assert.equal(say({ overdue: true }), false, "it should have been open for a while");
+    // The words that go first wait for the Session, or for nothing: they go. PASSING_WAITS, and the gate's own reason, which the pump saves on them.
+    for (const wait of [null, ...PASSING_WAITS.map(code => `${code}: x`), "RATE_LIMITED: x", "RECOVERY_BLOCKED: x"]) assert.equal(say({ pinnedWait: wait }), true, String(wait));
+    for (const wait of ["MEDIA_NOT_STORED: x", "IMAGE_INPUT_UNSUPPORTED: x", "MESSAGE_GRANT_MISSING: x", "MESSAGE_BUDGET_EXHAUSTED: x", "EXECUTION_PROFILE_NOT_ALLOWED: x",
+      "SESSION_SET_ASIDE: x", "Session execution profile changed before the retried dispatch; nothing was sent"]) assert.equal(say({ pinnedWait: wait }), false, wait);
   }
 });
 

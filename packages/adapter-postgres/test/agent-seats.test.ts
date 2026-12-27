@@ -11,12 +11,14 @@ import pg from "pg";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError } from "@evoloop/contracts/ports";
+import { RATE_LIMITED_GATE_WAIT_MS } from "@evoloop/contracts/provider-hold";
 import { inSeatSegment, seatEntryTime } from "@evoloop/contracts/seats";
 import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { projectEventHead, readProjectEvents, seatSessions } from "../src/project-events.ts";
 import { heldSeatProjects, seatMainSession } from "../src/seats.ts";
+import { readRecoveryHold } from "../src/session-recovery.ts";
 import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
@@ -1078,6 +1080,9 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   const blockOf = async (service: SeatService) => (await service.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!;
   assert.equal((await blockOf(seats)).recovers, true); assert.equal((await seats.message(owner, projectId, limitedSeat, behind)).waiting!.recovers, true);
   assert.equal("recovers" in await blockOf(readingSeats()), false); assert.equal("recovers" in (await readingSeats().message(owner, projectId, limitedSeat, behind)).waiting!, false);
+  // Minutes past the time at which it should have opened, it no longer says so; the words stay, and there is still nothing to release.
+  const soonHold = (await readRecoveryHold(pool, projectId, limited))!, overdue = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000)))!;
+  assert.equal(soonHold.recovers, true); assert.equal("recovers" in overdue, false); assert.deepEqual({ ...overdue, recovers: true }, soonHold);
   // Words kept by an older service say nothing of it: neither does this one, until it looks again and writes down what is so.
   await pool.query("UPDATE agent_seat_message SET held=held-'recovers',version=version+1 WHERE message_id=$1", [soon.messageId]);
   assert.equal("recovers" in (await seats.message(owner, projectId, limitedSeat, soon.messageId)).held!, false);
@@ -1107,6 +1112,16 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
     const capability = await direct.capability(owner, projectId, spent);
     assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease, "recovers" in capability], [false, "PROVIDER_HELD", false, false]);
     assert.match(capability.detail!, /额度用完/);
+    // Another Session on the same model service: its own gate is open, it waits all the same, and it says for what.
+    const other = await session(), otherSeat = await register("same model service", other), waitsToo = await send(otherSeat, "in line", "queue");
+    await pool.query("UPDATE session_message SET blocked_reason='PROVIDER_HELD: x',version=version+1 WHERE message_id=$1", [waitsToo.sessionMessageId]);
+    assert.deepEqual(await uow.read(projectId, tx => tx.seats!.stop(other)), { held: null, pausedFor: "quota" });
+    for (const service of [seats, readingSeats()]) {
+      const { waiting } = await service.message(owner, projectId, otherSeat, waitsToo.messageId);
+      assert.deepEqual([waiting?.code, waiting?.pausedFor, "canRelease" in waiting!, "recovers" in waiting!], ["PROVIDER_HELD", "quota", false, false]);
+    }
+    const openGate = await steering(other, randomUUID(), async () => ({ turnId: "t", itemId: null })).capability(owner, projectId, other);
+    assert.deepEqual([openGate.available, openGate.reasonCode, openGate.pausedFor], [false, "PROVIDER_HELD", "quota"]);
   } finally {
     await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [holdId]);
   }
