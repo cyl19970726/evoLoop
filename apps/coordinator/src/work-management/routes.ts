@@ -7,11 +7,13 @@ import { initialRoleTemplates } from "@evoloop/contracts/roles";
 import { standingOf } from "@evoloop/core/roles";
 import type { LeaderWorkIndexReader } from "./work-index.js";
 import { registerLeaderWorkRoutes } from "./leader-routes.js";
+import type { OutsideSchedules } from "../outside-schedules/service.js";
 
 /** Host configuration and excluded Sessions for a project staffing read. */
 export interface StaffingReadOptions { options(projectId: string): Promise<{ gateEnabled: boolean; idleDays?: number; excludeSessionIds?: string[] }> }
 
-export async function registerWorkManagementRoutes(app: FastifyInstance, service: WorkflowService, workIndex?: LeaderWorkIndexReader, staffing?: StaffingReadOptions) {
+export async function registerWorkManagementRoutes(app: FastifyInstance, service: WorkflowService, workIndex?: LeaderWorkIndexReader, staffing?: StaffingReadOptions,
+  outside?: Pick<OutsideSchedules, "read">) {
   const params = (value: unknown) => z.object({ projectId: z.uuid(), id: z.uuid().optional() }).parse(value);
   const principal = (request: { principal: import("@evoloop/contracts").Principal | null }) => {
     if (!request.principal) throw new DomainError("FORBIDDEN", "Authentication required");
@@ -57,7 +59,11 @@ export async function registerWorkManagementRoutes(app: FastifyInstance, service
     app.get(`/api/projects/:projectId/roles/:id/${path}`, request => { const p = params(request.params); return query(principal(request), p.projectId, p.id!); });
   }
   app.get("/api/projects/:projectId/schedules", request => service.listSchedules(principal(request), params(request.params).projectId));
-  app.get("/api/projects/:projectId/routine-health", request => service.getRoutineHealth(principal(request), params(request.params).projectId));
+  // First the read that asks whether the reader belongs to the project; what runs outside the service is put beside it.
+  app.get("/api/projects/:projectId/routine-health", async request => {
+    const { projectId } = params(request.params), health = await service.getRoutineHealth(principal(request), projectId);
+    return outside ? { ...health, outside: await outside.read(projectId) } : health;
+  });
   // 分工检查: read-only. The Sessions a managed loop created for itself are left out when the host can name them.
   app.get("/api/projects/:projectId/staffing-check", async request => {
     const p = params(request.params);

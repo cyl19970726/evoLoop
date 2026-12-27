@@ -202,7 +202,7 @@ const integrationSchema = z.strictObject({
   improvementTasks: z.array(z.strictObject({ projectId: z.uuid(),
     /** Whose name the service writes in when one stands still past its day, and asks the user in. Not the Leader's. Absent: it does neither. */
     senderActorId: z.string().trim().min(1).max(100).optional(),
-    /** How long each one who was told has before the next one is. No shorter than a round of the check (main.ts, `improvementPump`). */
+    /** How long each one who was told has before the next one is. No shorter than a round of the check (parts/notices.ts, `improvementPump`). */
     remindEveryMinutes: z.number().int().min(5).max(43_200).default(1440) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   /**
