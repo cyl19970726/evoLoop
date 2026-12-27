@@ -74,7 +74,12 @@ export function DocsPage({ at, onGo }: { at: DocsAt; onGo: (to: DocsAt) => void 
             <div className="ml-auto flex h-8 w-[260px] max-w-full items-center gap-2 rounded-md border border-line-strong bg-field px-2.5 text-muted-foreground focus-within:shadow-[var(--focus-ring)]">
               <Search size={14} aria-hidden="true" className="flex-none" />
               <input type="search" aria-label="找文档" placeholder="找文档" maxLength={200} value={find} onChange={event => onGo({ find: event.target.value })}
-                onKeyDown={event => { if (event.key === "Escape" && find && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); onGo({ find: "" }); } }}
+                onKeyDown={event => {
+                  if (event.key !== "Escape" || !find) return;
+                  // A search box clears itself on Esc: stopped also while a word is being composed, when the key only drops what is half typed.
+                  event.preventDefault();
+                  if (!event.nativeEvent.isComposing && event.keyCode !== 229) onGo({ find: "" });
+                }}
                 className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden" />
               {find && <button type="button" aria-label="不找了" onClick={() => onGo({ find: "" })} className="flex size-5 flex-none items-center justify-center rounded hover:bg-selected"><X size={13} aria-hidden="true" /></button>}
             </div>
