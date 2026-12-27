@@ -54,18 +54,20 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先别管。", nextCheckAt: null, publication: null, actorId: "as-0", updatedAt: at("12:30") } }));
     await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 });
     assert.match((await said.innerText()).replace(/\s+/g, " "), /^开发乙停住了：连不上模型，2 小时了。 看它怎么处理$/);
-    // The lead was told of it: that is what the way to them shows. Told nothing, or only of something before it, and having written nothing since, they have nothing of it there.
+    // The lead was told of it: that is what the way to them shows. Told nothing, or only of something before it, they have nothing of it there.
     const told = (...all: object[]) => push(page, `resource:taskTold:${uuid(408)}`, read({ told: all })), way = said.getByRole("button", { name: "看它怎么处理" });
     await told({ sessionId: uuid(200), at: at("11:00") }, { sessionId: uuid(205), at: at("12:36") }); await way.waitFor({ state: "detached", timeout: 3_000 });
-    await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先看日志。", nextCheckAt: null, publication: null, actorId: "as-0", updatedAt: at("12:40") } })); await way.waitFor({ timeout: 3_000 });
-    // Two sign alike: whose words they are cannot be told, so nobody is named and nothing is said to be with the lead.
+    await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先看日志。", nextCheckAt: null, publication: null, actorId: "as-0", updatedAt: at("12:40") } }));
+    // Of what they wrote on the Task the first sentence is told here, and nothing in their chat: that alone is no way to there.
+    await said.getByText("统筹：先看日志。").waitFor({ timeout: 3_000 }); assert.equal(await way.count(), 0);
+    // Two sign alike: whose words they are cannot be told, so nobody is named.
     const file = aDay().resources["resource:teamFile"] as { data: { members: object[] } }, sign = (...as: string[]) => push(page, "resource:teamFile", { ...file, data: { ...file.data, members: file.data.members.map((one, n) => as[n] ? { ...one, actorId: as[n] } : one) } });
-    await sign("as-0", "as-0"); await way.waitFor({ state: "detached", timeout: 3_000 }); assert.match(await said.innerText(), /。先看日志。\s*$/); await sign(); await way.waitFor({ timeout: 3_000 }); await said.getByText("统筹：先看日志。").waitFor({ timeout: 3_000 });
+    await sign("as-0", "as-0"); await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 }); assert.match(await said.innerText(), /。先看日志。\s*$/); await sign(); await said.getByText("统筹：先看日志。").waitFor({ timeout: 3_000 });
     // The file that says who signs so is not read: an identity as it stands is no name.
-    await push(page, "resource:teamFile", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }); await way.waitFor({ state: "detached", timeout: 3_000 }); assert.match(await said.innerText(), /。先看日志。\s*$/);
-    // The one here signs as the lead does: what they wrote themselves is theirs, and nothing of it is with the lead.
-    await sign("owner"); await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "我先看看。", nextCheckAt: null, publication: null, actorId: "owner", updatedAt: at("12:40") } })); await said.getByText("你：我先看看。").waitFor({ timeout: 3_000 }); assert.equal(await way.count(), 0); await sign();
-    await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: null })); await way.waitFor({ state: "detached", timeout: 3_000 }); await told({ sessionId: uuid(200), at: at("12:36") }); await way.waitFor({ timeout: 3_000 });
+    await push(page, "resource:teamFile", { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }); await said.getByText("统筹：").waitFor({ state: "detached", timeout: 3_000 }); assert.match(await said.innerText(), /。先看日志。\s*$/);
+    // The one here signs as the lead does: what they wrote themselves is theirs.
+    await sign("owner"); await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "我先看看。", nextCheckAt: null, publication: null, actorId: "owner", updatedAt: at("12:40") } })); await said.getByText("你：我先看看。").waitFor({ timeout: 3_000 }); await sign();
+    await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: null })); await told({ sessionId: uuid(200), at: at("12:36") }); await way.waitFor({ timeout: 3_000 });
     // Not known who sees to it, because the Task it stopped in, or what was written on it, is not read: that is not nobody. In no Task, there is nothing to read.
     const stopped = aDay().resources[`resource:recovery:${uuid(206)}`] as any, inTask = (causeTaskId?: string | null) => push(page, `resource:recovery:${uuid(206)}`, { ...stopped, data: { ...stopped.data, causeTaskId } });
     await inTask(undefined); await said.getByText("谁在管还没读到。").waitFor({ timeout: 3_000 });

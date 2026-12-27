@@ -53,10 +53,12 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.match(await words(lines(page, "正常等着").nth(3)), /独 独立体验.*开 开发甲.*返工.*12 分钟/);
     assert.match(await words(lines(page, "正常等着").nth(2)), /独 独立体验.*统 统筹.*试过了，等关掉/);
     await yours.getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
-    // Its time is over and nothing newer was written: it waits too long after all, and says so. With no time written there is the way to who deals with it.
+    // Its time is over and nothing newer was written: it waits too long after all, and says so. With no time written there is the way to the lead, who was told of it; where they were not, what was written, or that it is not read.
     const follow = (nextCheckAt: string | null) => push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt, publication: null, actorId: "as-0", updatedAt: at("12:41") } })), stopped = lines(page, "等太久了").filter({ hasText: "导出改版" });
     await toWork(page); await follow(at("14:00")); await stopped.getByText("说好 14:00 再看，还没有新的").waitFor({ timeout: 5_000 }); assert.deepEqual(await titles(page, "等太久了"), ["团队交接报错修复", "导出改版", "退款几天到账，怎么答"]);
     await follow(null); await stopped.getByRole("button", { name: "看它怎么处理" }).click(); await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
+    await toWork(page); await push(page, `resource:taskTold:${uuid(408)}`, read({ told: [] })); await stopped.getByText("已让它先看布局那条测试", { exact: true }).waitFor({ timeout: 5_000 }); assert.equal(await stopped.getByRole("button", { name: "看它怎么处理" }).count(), 0);
+    await push(page, `resource:taskFollowUp:${uuid(408)}`, { data: null, readAt: null, freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } }); await stopped.getByText("没读", { exact: true }).waitFor({ timeout: 5_000 });
     // Anywhere on a line opens it: the bar too, which lies on top of it.
     await toWork(page); await late.waitFor({ timeout: 5_000 });
     const bar = (await late.locator("span.bg-border").boundingBox())!; await page.mouse.click(bar.x + bar.width * 0.7, bar.y + bar.height / 2);
