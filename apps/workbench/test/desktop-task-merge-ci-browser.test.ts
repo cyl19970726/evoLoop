@@ -54,7 +54,8 @@ test("the Task page: before and after the merge, of the delivery that stands", {
   await t.test("looked at once merged: the two columns only, the earlier times behind the count, and whose words are said", async t => {
     const { page } = await open(t, dist, waiting(task()));
     await toTask(page);
-    await page.getByRole("region", { name: "说明和验收" }).getByRole("tab", { name: "验收 2/3", exact: true }).waitFor({ timeout: 5_000 });
+    // The tab says of the delivery as a whole what it always did: something of it did not work.
+    await page.getByRole("region", { name: "说明和验收" }).getByRole("tab", { name: "验收 退回了", exact: true }).waitFor({ timeout: 5_000 });
     const found = await table(page);
     await split(found);
     assert.deepEqual(await heads(found), ["合并前", "合并后"]);
