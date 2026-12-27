@@ -304,6 +304,40 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       await atRest();
       await page.mouse.wheel(0, 99999);
       await page.locator("[data-now-fold=open]").first().waitFor();
+      // From the end too, where the list itself changes size (not on a phone, where the page scrolls), with a card as tall as a task's can be, so
+      // that folding it moves the list further than a short way back. The move is made in a frame in which the list changes size, after the page
+      // has had its say there, so it lands in the middle of it on any machine.
+      if (viewport.width >= 760) {
+        const tall = await page.addStyleTag({ content: "[data-now-fold] > div > div > * { min-height: 200px }" });
+        const during = (move: "to the end" | "up a little") => page.evaluate(move => {
+          const node = document.querySelector(".workspace-timeline-scroll") as HTMLElement, height = node.clientHeight, seen = window as unknown as { moved: boolean };
+          seen.moved = false;
+          const watch = new ResizeObserver(() => {
+            if (Math.abs(node.clientHeight - height) < 20) return;
+            watch.disconnect(); node.scrollTop = move === "to the end" ? node.scrollHeight : node.scrollTop - 5; seen.moved = true;
+          });
+          watch.observe(node);
+        }, move);
+        const moved = () => page.waitForFunction(() => (window as unknown as { moved: boolean }).moved);
+        const card = () => page.locator("[data-now-fold]").first().getAttribute("data-now-fold");
+        const end = () => list.evaluate((node: HTMLElement) => node.scrollHeight - node.scrollTop - node.clientHeight);
+        await atRest();
+        await page.mouse.wheel(0, 99999); await atRest();
+        // Up far enough to fold, and back to the end while it folds: the end opens the card.
+        await during("to the end");
+        await page.mouse.wheel(0, -120);
+        await moved(); await atRest();
+        assert.equal(await card(), "open", `${viewport.width}: back at the end while the card folds, it opens`);
+        // Down to the end, and a little way up while the card opens there: the reader is no longer at the end and is not taken back to it.
+        await page.mouse.wheel(0, -500); await page.locator("[data-now-fold=collapsed]").first().waitFor(); await atRest();
+        await during("up a little");
+        await page.mouse.wheel(0, 99999);
+        await moved(); await atRest();
+        assert.ok(await end() >= 4, `${viewport.width}: a little way up while the card opens at the end stays, ${await end()} from the end`);
+        await tall.evaluate(node => (node as Element).remove());
+        await page.mouse.wheel(0, 99999);
+        await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
+      }
     }
     await page.getByRole("combobox", { name: "消息" }).fill("");
     await page.waitForTimeout(700);
