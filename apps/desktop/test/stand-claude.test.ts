@@ -1,7 +1,7 @@
 /** The trial stand with Claude seats (`stand.ts up --claude`): what the cage keeps out, that the fake `gh` really merges, and where it stops before making anything. */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -81,6 +81,22 @@ test("a pull request that cannot be merged cleanly stays open and the base stays
   assert.match(refused.stderr, /not mergeable/);
   assert.equal(git(made.remote, "rev-parse", "refs/heads/main"), before);
   assert.equal(JSON.parse(gh("pr", "view", "1", "--json", "state").stdout).state, "OPEN");
+});
+
+// Tests elsewhere put the fake `gh` beside a repository of their own: there it has nothing to merge in, and only keeps what it says about the pull request.
+test("with no repository of the stand's own, a merge is only noted", t => {
+  const root = temp(t), made = makeRepository(root);
+  makePrograms(root);
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
+  const gh = (...args: string[]) => spawnSync(join(root, "bin/gh"), args, { cwd: made.worktrees.seat, encoding: "utf8" });
+  git(made.worktrees.seat, "commit", "-q", "--allow-empty", "-m", "one");
+  git(made.worktrees.seat, "push", "-q", "origin", "HEAD");
+  assert.equal(gh("pr", "create", "--title", "t").status, 0);
+  git(made.worktrees.seat, "remote", "set-url", "origin", join(root, "origin.git"));
+  renameSync(made.remote, join(root, "origin.git"));
+  const merged = gh("pr", "merge", "1");
+  assert.equal(merged.status, 0, merged.stderr);
+  assert.equal(JSON.parse(gh("pr", "view", "1", "--json", "state").stdout).state, "MERGED");
 });
 
 test("--seats and --edit", () => {
