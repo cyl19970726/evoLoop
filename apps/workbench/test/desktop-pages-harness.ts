@@ -65,7 +65,7 @@ const bridge = `function (given) {
       const answer = { pictures, unread: false, unlisted: false, problem: null };
       return pictures.length ? new Promise(done => setTimeout(() => done(answer), 400)) : answer;
     },
-    "skill.words": input => ({ words: `# ${input.name}\n\n先查有没有同一单，再登记。` }),
+    "skill.words": input => ({ words: "# " + input.name + "\\n\\n先查有没有同一单，再登记。" }),
     "document.words": input => { const web = given.handed && given.handed.html; return { words: (given.handed && given.handed.words) || "这是交来的那一版。", html: Array.isArray(web) ? web.includes(input.documentId) : !!web, whole: true }; },
     "document.pictures": () => ({ pictures: ((given.handed && given.handed.pictures) || []).map(item => ({ path: item.path, mediaType: "image/png", bytes: new Uint8Array(item.bytes), problem: null, evidence: false, side: null })), unread: false, unlisted: false, problem: null }),
     "place.read": input => ({ text: (given.places || {})[input.page] || null }),
