@@ -4,7 +4,7 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { Check, ChevronDown, CircleHelp, X } from "lucide-react";
 import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
-import { clockTime } from "../../../shared/day";
+import { readTime } from "../../../shared/day";
 import { PageHead } from "../../shell/PageHead";
 import { useFloating } from "../scene/cover";
 import { maybeStuck, sessionStates, waitingForYou } from "../../shell/state";
@@ -31,7 +31,7 @@ function useGone(): { heard: string } | null {
     const timer = setTimeout(() => redraw(count => count + 1), left);
     return () => clearTimeout(timer);
   }, [since]);
-  return link.state === "offline" && Date.now() - since! >= blipMs ? { heard: link.heardAt ? clockTime(link.heardAt, zone) : "" } : null;
+  return link.state === "offline" && Date.now() - since! >= blipMs ? { heard: link.heardAt && zone ? readTime(link.heardAt, zone) : "" } : null;
 }
 
 /** The service is gone: since when what is on screen stands. What it had got to still opens from here; "重试" comes to the pointer and the keyboard. */

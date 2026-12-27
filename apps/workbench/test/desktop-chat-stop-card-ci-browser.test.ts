@@ -158,7 +158,7 @@ test("the desktop pages: the head says since when the service has been gone", { 
   assert.equal(await page.locator("main header").getByText(/^离线/).count(), 0, "a break of a moment is not told");
   await pass(page, 10_500);
   await page.locator("main header").getByRole("status").filter({ hasText: "离线 16:58" }).waitFor({ timeout: 3_000 });
-  assert.equal(await page.getByText("离线，内容截至 16:58").count(), 0, "not said a second time at the bottom left");
+  assert.equal(await page.getByRole("status").filter({ hasText: "离线 16:58" }).count(), 1, "not said a second time at the bottom left");
   const retry = page.locator("main header").getByRole("button", { name: "重试" });
   assert.equal(await retry.evaluate((element: Element) => getComputedStyle(element).opacity), "0");
   // The page was opened with the mouse, so focus put there by a script is not the keyboard's: it is walked to, from the status before it.
@@ -171,5 +171,5 @@ test("the desktop pages: the head says since when the service has been gone", { 
   assert.equal((await sent("link.retry")).length, 1);
   // Away from the agent's page the line stands where it did.
   await toToday(page);
-  await page.getByText("离线，内容截至 16:58").waitFor({ timeout: 3_000 });
+  await page.getByRole("status").filter({ hasText: "离线 16:58" }).waitFor({ timeout: 3_000 });
 });

@@ -36,8 +36,9 @@ export function useLines(picked: (range: Range, byNumber: boolean) => void) {
       const at = read(line);
       if (at.group === anchor.current.group) move(span(at.group, anchor.current.line, at.line));
     },
-    onPointerUp() {
-      if (drag.current) return;
+    onPointerUp(event: PointerEvent) {
+      // Let go in the small box, words still marked under it are not picked again.
+      if (drag.current || (event.target as Element).closest("[data-say-box]")) return;
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed || !selection.toString().trim()) return;
       const start = lineOf(selection.anchorNode), end = lineOf(selection.focusNode);
