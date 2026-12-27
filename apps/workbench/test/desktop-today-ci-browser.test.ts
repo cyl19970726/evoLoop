@@ -1229,3 +1229,31 @@ test("today: one only closed has the dot too once its record is read and is neve
   assert.equal(await mark(titles[bad]!), "没有真用记录");
   assert.doesNotMatch(await row(titles[bad]!).innerText(), /金额换行了/);
 });
+
+test("today: that whoever made it stands still is not said of a Task that is out of their hands", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  // What the map calls 等别人, and whether it is in somebody else's hands. 「开发」 is the maker's role, 「开发甲」 the maker.
+  const cases: Array<{ title: string; waitingOn: string; more?: object; handed?: true; said: RegExp; why: string }> = [
+    { title: "把导出改对", waitingOn: "开发乙", handed: true, said: /开发甲 · 等开发乙/, why: "handed in, for another to try" },
+    { title: "订单金额靠右对齐", waitingOn: "开发", handed: true, said: /开发甲 · 停住了/, why: "handed in, then its basis changed: the maker looks it over" },
+    { title: "按钮按下去有反应", waitingOn: "开发甲", said: /开发甲 · 停住了/, why: "the maker was asked" },
+    { title: "对账单加合计", waitingOn: "导出带上备注", more: { waitingTaskId: uuid(599) }, said: /开发甲 · 等导出带上备注/, why: "another Task is waited for" },
+  ];
+  const tasks = cases.map((one, n) => ({ id: uuid(500 + n), title: one.title, owner: uuid(100), state: "in_progress" }));
+  const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: cases.map((one, n) => ({ id: tasks[n]!.id, title: one.title, goalId: null,
+    stageId: null, place: "waiting_other", since: at(n), waitingOn: one.waitingOn, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, ...one.more })) });
+  const details = Object.fromEntries(cases.map((one, n) => [`resource:task:${tasks[n]!.id}`, read({ task: { id: tasks[n]!.id, title: one.title, state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
+    revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: uuid(101) },
+    deliveries: one.handed ? [{ id: uuid(600 + n), taskRevisionId: "rev", technicalResult: "passed", technicalEvidence: "", createdAt: at(3), artifactRef: "repo:a.md", artifactRevision: "1", projectId: uuid(1), actorId: uuid(100) }] : [],
+    observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null })]));
+  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { ...details, "resource:goalMap": goalMap, "resource:openWork": read({ tasks, more: false }),
+    [`resource:role:${uuid(100)}`]: read({ id: uuid(100), proposal: { title: "开发" } }),
+    "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }), "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
+  await toToday(page);
+  await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
+  const doing = page.getByRole("region", { name: "正在做" });
+  await doing.getByText("等开发乙").waitFor({ timeout: 5_000 });
+  const rows = (await doing.getByRole("listitem").allInnerTexts()).map(text => text.replace(/\s+/g, " "));
+  for (const one of cases) assert.match(rows.find(text => text.startsWith(one.title))!, one.said, one.why);
+});
