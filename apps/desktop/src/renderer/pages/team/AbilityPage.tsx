@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Snapshot } from "../../../shared/bridge";
-import { abilitiesOf, asksStanding, lapsedWords, type Cell, type Kind } from "../../../shared/abilities";
+import { abilitiesOf, asksStanding, inChinese, lapsedWords, type Cell, type Kind } from "../../../shared/abilities";
 import { everyMinute, shortDay, type Zone } from "../../../shared/day";
 import { vendorOf } from "../../../shared/team";
 import { useResource, useResources, useZone } from "../../data/hooks";
@@ -110,7 +110,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
           </tr>
           <tr className="h-9">
             <td className={`${pinned} bg-card`} />
-            {columns.map(column => <th key={column.key} scope="col" title={column.about ?? undefined} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]`}><button type="button" data-ability={column.key} onClick={() => onAbility(column.key)} className="rounded-sm hover:underline">{column.name}</button></th>)}
+            {columns.map(column => <th key={column.key} scope="col" title={inChinese(column.about) ?? column.name} className={`${column.kind === "skill" ? "min-w-[92px]" : "min-w-[78px]"} px-1.5 py-1 text-center text-label font-normal leading-[1.3] text-foreground [overflow-wrap:anywhere]`}><button type="button" data-ability={column.key} onClick={() => onAbility(column.key)} className="rounded-sm hover:underline">{column.name}</button></th>)}
             {lacking ? <th scope="col" className={`${lacks} whitespace-nowrap px-3 text-left @[560px]:px-6 text-label font-normal text-muted-foreground`}>干活缺什么</th> : last}
           </tr>
         </thead>

@@ -163,10 +163,10 @@ export function hoursOf({ from, to }: { from: number; to: number }, width: numbe
 /**
  * What is being done about a stop: what was written on the Task it stopped in, once it had stopped. What was written before is about
  * something else, and a note of the publication carries the words from before it. `again`: when they said they look at it again, which the service
- * says for nobody. `noted`: the service wrote it itself, in the lead's name.
+ * says for nobody. `noted`: the service wrote it itself, in the lead's name. `what`: the first sentence; `whole`: all of it, where that is more.
  */
-export function seenTo(followUp: ResourceTypes["taskFollowUp"]["followUp"] | undefined, since: string | null): { by: string; what: string; again: string | null; noted?: true } | null {
+export function seenTo(followUp: ResourceTypes["taskFollowUp"]["followUp"] | undefined, since: string | null): { by: string; what: string; again: string | null; noted?: true; whole?: string } | null {
   if (!followUp || followUp.publication || !since || Date.parse(followUp.updatedAt) < Date.parse(since)) return null;
-  const line = ownSessionSaid(followUp.actionTaken.trim()).split(/\r?\n/, 1)[0]!, what = line.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "");
-  return !what ? null : followUp.reason === ownSessionNoted ? { by: followUp.actorId, what, again: null, noted: true } : { by: followUp.actorId, what, again: followUp.nextCheckAt };
+  const all = ownSessionSaid(followUp.actionTaken.trim()), short = (words: string) => words.replace(/[。.]$/u, ""), what = short(all.split(/\r?\n/, 1)[0]!.split(/(?<=[。！？])/u, 1)[0]!);
+  return !what ? null : followUp.reason === ownSessionNoted ? { by: followUp.actorId, what, again: null, noted: true } : { by: followUp.actorId, what, again: followUp.nextCheckAt, ...short(all) !== what && { whole: all } };
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { CapabilityTrial } from "@evoloop/contracts/capabilities";
-import { abilitiesOf, asksStanding, type RoleFacts, type RoleStanding } from "../src/shared/abilities";
+import { abilitiesOf, asksStanding, type RoleFacts, type RoleStanding, inChinese } from "../src/shared/abilities";
 
 const came = (capability: string, outcome: string, day: string, reason = "") => ({ capability, outcome, code: "", reason, at: `2026-01-${day}T00:00:00.000Z` }) as CapabilityTrial["results"][number];
 const opus = { provider: "claude", model: "opus" } as const;
@@ -94,4 +94,12 @@ test("the service is asked only of whom it matters: something did not come out, 
 test("a service that cannot tell of skills has not said that none is given", () => {
   const all = { trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"] as RoleFacts["needs"], skills: undefined }, [row] = table({ a: facts(all) }).rows;
   assert.deepEqual([row!.unread, row!.lacks], [[], null], "nor that nothing is lacking");
+});
+
+test("what a skill is for, in a sentence of Chinese: its own first one; none, where it says it in another language", () => {
+  assert.deepEqual([null, "", "查演示商店", "整理成可以验收的任务。用于需求澄清。", "把一个新项目接进来：建身份、写职责。\n日常派单不用它。", "用 gh 命令把 evoLoop 的 issue 提上去。"].map(inChinese),
+    [null, null, "查演示商店", "整理成可以验收的任务", "把一个新项目接进来：建身份、写职责", "用 gh 命令把 evoLoop 的 issue 提上去"]);
+  assert.deepEqual(["Use the business CLI to take an assignment. Applies also to a change.", "Use it when somebody says “部署” or “上线”.", "Takes an assignment through delivery. 领任务、交东西、写下一步。"].map(inChinese), [null, null, "领任务、交东西、写下一步"], "a word of it in quotes is no sentence");
+  assert.deepEqual(['Create weekly reports. Use when the user says "帮我写周报", "总结这一周" or "整理一下进展".', "Use when somebody says 「帮我写周报。」 or 『总结这一周』.", "使用者说“帮我发布。”时用它，别的时候不用。平时不用。", "登记一笔退款（先查单。再登记）。登记完说一声。", "读 AGENTS.md 和“怎么合。md”里的规矩", "没写完的“引号。后面还有"].map(inChinese),
+    [null, null, "使用者说“帮我发布。”时用它，别的时候不用", "登记一笔退款（先查单。再登记）", "读 AGENTS.md 和“怎么合。md”里的规矩", "没写完的“引号"], "however much is in quotes; and what ends within quotes or brackets ends no sentence");
 });

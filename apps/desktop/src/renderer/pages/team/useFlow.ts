@@ -14,6 +14,7 @@ import { named } from "../task/side";
 import { useStops } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
 import { useOfToday } from "./useOfToday";
+import { useSigners } from "./useSigners";
 
 /** Of those that wait too long, for as many it is read what is being done about them: each is one more thing to ask for. */
 export const asked = 20;
@@ -33,11 +34,12 @@ export function useFlow(clock: number) {
 
   const places = new Map(map?.tasks.map(task => [task.id, task])), members = withPast(team?.members ?? [], dayRead.data?.owners), lead = members.find(member => member.lead);
   const heardOf = (task: GoalMapTask | undefined) => task && !task.waitingTaskId ? named(task)?.waitingOn : null;
-  /** An agent goes by an identity of its own in what it is asked to try, which the team does not list: by its name it is known again. */
+  const { signs, nameOf } = useSigners(members), signerOf = (id: string | null): TeamMember | undefined => members.find(each => each.id === signs.get(id ?? ""));
+  /** An agent goes by an identity of its own in what it is asked to try: the team file says whose, and where it does not, by its name it is known again. */
   const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
   const byOf = (id: string | null, { by, waits }: Pick<Item, "by" | "waits">): string | null =>
-    waits === "try" && by && by !== actorId && !members.some(each => isSeatOf(each, by)) ? calledSo(heardOf(id ? places.get(id) : undefined))?.sessionId ?? by : by;
-  const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at); return by === task.at.by ? task : { ...task, at: { ...task.at, by } }; });
+    waits === "try" && by && by !== actorId && !members.some(each => isSeatOf(each, by)) ? (signerOf(by) ?? calledSo(heardOf(id ? places.get(id) : undefined)))?.sessionId ?? by : by;
+  const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at), from = signerOf(task.at.from)?.sessionId ?? task.at.from; return by === task.at.by && from === task.at.from ? task : { ...task, at: { ...task.at, by, from } }; });
   const stands = useResources("recovery", stops.map(stop => stop.sessionId)), stopped = stops.map(({ id, sessionId, member, since, cause, taskId }) => {
     const read = stands.get(sessionId), reading = !read || read.freshness === "checking" && !sinceStop(read);
     return { id, memberId: member.id, since, cause, ...taskId !== undefined && { taskId }, ...reading && { reading: true as const } };
@@ -56,5 +58,5 @@ export function useFlow(clock: number) {
   // The first time it is waited for, and what there is to ask for is known from the list itself; later one that has just come to wait too long stays where it is until that is read.
   const [opened, setOpened] = useState(false), settled = !!work && !!team && known && (opened || !stopped.some(stop => stop.reading) && wanted.every(id => follows.has(id)));
   if (settled && !opened) setOpened(true);
-  return { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo, /** Whose turn it is, as the team lists them. */ byOf };
+  return { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo, signs, nameOf, /** Whose turn it is, as the team lists them. */ byOf };
 }
