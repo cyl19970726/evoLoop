@@ -50,8 +50,13 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const clear = () => table(page).evaluate((one: Element) => { const words = [...one.querySelectorAll("th[scope=colgroup] > span, th[scope=col] > button")].map(word => word.getBoundingClientRect()); return [...one.querySelectorAll("[aria-label=左边还有], [aria-label=右边还有]")].map(button => button.getBoundingClientRect()).every(at => words.every(word => word.right <= at.left || word.left >= at.right || word.bottom <= at.top || word.top >= at.bottom)); });
     assert.equal(await clear(), true, "at the beginning");
     // What one lacks is named whole there: a line ends between two names, not in the middle of one.
-    // Of the words alone: the box around them begins higher than they do, by as much as the font leaves.
-    const linesOf = (who: string) => row(page, who).getByRole("cell").last().evaluate((one: Element) => { const words = document.createTreeWalker(one, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange(); range.setStart(words, 0); range.setEnd(words, 4); return [range.toString(), new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size]; });
+    // Of the words alone: the box around them begins higher than they do, by as much as the font leaves. And as wide as they are drawn: a machine
+    // without a font that has them draws them narrower, and then they would fit into anything.
+    const linesOf = (who: string) => row(page, who).getByRole("cell").last().evaluate((one: HTMLElement) => {
+      const words = document.createTreeWalker(one, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange(); range.setStart(words, 0); range.setEnd(words, 4);
+      const wide = [...range.getClientRects()].reduce((sum, rect) => sum + rect.width, 0); one.style.letterSpacing = `${parseFloat(getComputedStyle(one).fontSize) - wide / 4}px`;
+      const lines = new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; one.style.letterSpacing = ""; return [range.toString(), lines];
+    });
     assert.deepEqual([await linesOf("开发甲"), await linesOf("开发乙")], [["打开页面", 1], ["打开页面", 1]]);
     await right.click(); await left.waitFor({ timeout: 3_000 }); await settled(); assert.deepEqual(await between(), [true, true]); assert.ok(await at() > 0); assert.equal(await clear(), true, "on the way");
     for (let n = 0; n < 8 && await right.count(); n++) { const from = await at(); await right.click(); await page.waitForFunction((was: number) => document.querySelector("section[aria-label=谁会什么]")!.scrollLeft > was, from, { timeout: 3_000 }); await settled(); }
