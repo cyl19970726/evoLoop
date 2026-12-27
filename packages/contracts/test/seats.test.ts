@@ -62,6 +62,10 @@ test("a stopped Session is described by what stopped it, and a release is asked 
   assert.match(say({ phase: "blocked", failureCategory: "authentication_failed" })![1]!, /登录.*要放行/);
   assert.doesNotMatch(say({ phase: "blocked", causeState: "unknown", selfReleasing: false })![1]!, /放行/);
   assert.doesNotMatch(say({ phase: "blocked", failureCategory: "rate_limited", selfReleasing: true })![1]!, /放行/);
+  // The service was to open it by itself, and minutes later it is still closed: what stopped it is said, and that a person is needed now.
+  assert.deepEqual(say({ phase: "blocked", failureCategory: "rate_limited", roomOverdue: true }), ["RECOVERY_BLOCKED", "会话上次因模型服务没有容量停住了，到点没自己恢复，要放行。"]);
+  assert.equal(recoveryHold({ phase: "blocked", failureCategory: "rate_limited", roomOverdue: true })!.canRelease, true);
+  assert.doesNotMatch(say({ phase: "blocked", roomOverdue: true, providerHold: "quota_exhausted" })![1]!, /放行/, "a pause comes first");
   // Clear by now, so the service opens it: said although the gate still carries the outcome it was closed with, and with no code of ours in it.
   const done = say({ phase: "blocked", causeState: "unknown", settled: "completed" })![1]!, never = say({ phase: "blocked", causeState: "failed", failureCategory: "never_started", settled: "never_began" })![1]!;
   assert.match(done, /做完了.*自动恢复/); assert.match(never, /没有跑起来.*自动恢复.*不会重发/s);

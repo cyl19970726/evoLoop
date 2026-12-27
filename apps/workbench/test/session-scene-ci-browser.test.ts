@@ -724,6 +724,8 @@ test("words marked by the mouse bring the box but not the cursor: they can still
   const page = await open(t, scene({ tab: "files" }));
   await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /LoginPage/ }).click();
   const words = page.getByRole("region", { name: "文件内容" }).locator('[data-line="4"] .select-text');
+  // The colours are a piece of their own: when they come the line's words are written again, and what was marked in them is lost.
+  await words.locator(".hljs-comment").waitFor();
   await sweep(page, words, 70);
   await box(page).waitFor();
   assert.equal(await focused(textbox(page)), false, "the box took the cursor");
@@ -1581,7 +1583,11 @@ test("files: a picture is looked at, fitted, zoomed, pressed twice and dragged t
   await shown.getByText("600 × 1600").waitFor();
   await shown.getByText("212 KB").waitFor();
   await image.waitFor();
+  // The row of small pictures takes its height out of the frame when it comes: the frame is measured only once it is there.
+  await page.getByRole("navigation", { name: "同一个文件夹里的图" }).waitFor();
   const percent = async () => Number.parseInt(await shown.getByLabel("现在的大小").innerText(), 10);
+  // And the picture is fitted to the shorter frame a frame later: measured once the two agree.
+  await until(async () => Math.abs((await image.boundingBox())!.height - ((await stage.boundingBox())!.height - 32)) < 2, "it did not open fitted to the frame");
   const frame = await stage.boundingBox(), fitted = await image.boundingBox();
   assert.ok(Math.abs(fitted!.height - (frame!.height - 32)) < 2, "it opens fitted to the frame");
   const fit = await percent();
@@ -1749,11 +1755,13 @@ test("files: in a column too narrow for them in a line, no control of a picture 
   await choose("shots/tall.png");
   const shown = view("shots/tall.png");
   await shown.locator("[data-picture-stage] img").waitFor();
+  // The row of small pictures is a piece of its own and comes after the large one: nothing below waits for it by itself.
+  const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
+  await strip.waitFor();
   // The narrowest the panel gets beside the chat.
   await page.setViewportSize({ width: 420 + 331, height: 700 });
   const column = (await shown.boundingBox())!;
   assert.ok(column.width < 140, `the column is narrow: ${column.width}`);
-  const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
   for (const control of [...await shown.getByRole("button").all(), ...await strip.getByRole("button").all()]) {
     if (!await control.isVisible()) continue;
     const at = (await control.boundingBox())!, name = await control.getAttribute("aria-label");
@@ -1773,6 +1781,7 @@ test("files: the strip goes through the pictures of a folder without reading tho
   await choose("shots/tall.png");
   await view("shots/tall.png").locator("[data-picture-stage] img").waitFor();
   const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
+  await strip.waitFor();
   assert.deepEqual(await strip.getByRole("button", { name: /\.png$/ }).evaluateAll((all: Element[]) => all.map(item => item.getAttribute("aria-label"))), ["icon.png", "tall.png", "wide.png"]);
   assert.equal(await strip.getByRole("button", { name: "tall.png" }).getAttribute("aria-current"), "true");
   // The one looked at is shown small; the others are a mark and a name, and nothing of them has been read.
@@ -1921,6 +1930,8 @@ test("files: a vector picture opens drawn, nothing in it runs, and turns to its 
   const shown = view("icons/mark.svg"), image = shown.locator("[data-picture-stage] img");
   await image.waitFor();
   await shown.getByText("480 × 480").waitFor();
+  // The size is read from the file's words and can be written before the drawing itself is there.
+  await image.evaluate((element: HTMLImageElement) => element.decode());
   assert.equal(await image.evaluate((element: HTMLImageElement) => element.naturalWidth), 480);
   assert.match(await image.getAttribute("src") as string, /^blob:/);
   assert.equal(await shown.locator("script, #drawn-by-the-file").count(), 0, "nothing of the file is put into the page as markup");

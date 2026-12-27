@@ -48,7 +48,7 @@ test("away from the canvas, packing says what is missing", async () => {
 });
 
 test("a canvas becomes a Document and opens again out of it", { skip: chrome ? false : "no Chrome on this machine", timeout: 120_000 }, async () => {
-  const out = join(await fresh(), "import.json"), dir = join(canvas, "examples/refund"), pack = join(root, ".claude/skills/evoloop-canvas/pack.mjs");
+  const out = join(await fresh(), "import.json"), dir = join(canvas, "examples/knowledge"), pack = join(root, ".claude/skills/evoloop-canvas/pack.mjs");
   const project = "11111111-1111-4111-8111-111111111111", actor = "22222222-2222-4222-8222-222222222222";
   await run(process.execPath, [pack, dir, "--project", project, "--author", actor, "--out", out], { env });
   const { command, uploads } = documentImportSchema.parse(JSON.parse(await readFile(out, "utf8")));

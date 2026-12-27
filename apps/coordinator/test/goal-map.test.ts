@@ -265,7 +265,7 @@ test("a stage whose Tasks are all over waits for a look back before its day, lik
   const map = (canReview: boolean) => buildGoalMap({ tasks: [at("over", "closed", "done", "1"), at("over", "cancelled", "cancelled", "2"), at("open", "closed", "done", "3"), at("open", "ready", "in_progress", "4"),
     at("dropped", "cancelled", "cancelled", "5"), at("late", "ready", "in_progress", "6"), at("proposed", "closed", "done", "7")], truncated: false,
     goals: [{ id: "g", outcome: "目标" }], stages, milestones: new Map([["over", { stageId: "over", dueOn: "2027-01-31" }], ["late", { stageId: "late", dueOn: "2026-11-30" }]]), reviews: new Map(),
-    names: new Map(), roleTitles: new Map(), sessionRoles: new Map() } as unknown as GoalMapFacts, { ...reader(consumer), canReview }, "2026-12-02T00:00:00.000Z", "UTC", () => false);
+    names: new Map(), measures: new Map(), roleTitles: new Map(), sessionRoles: new Map() } as unknown as GoalMapFacts, { ...reader(consumer), canReview }, "2026-12-02T00:00:00.000Z", "UTC", () => false);
   assert.deepEqual(map(true).stages.filter(item => item.reviewForYou).map(item => item.id).sort(), ["late", "over"]);
   assert.deepEqual(map(false).stages.filter(item => item.reviewForYou), []);
   assert.equal(map(true).stages.find(item => item.id === "over")!.statusLabel, "进行中", "the word for its state stays");

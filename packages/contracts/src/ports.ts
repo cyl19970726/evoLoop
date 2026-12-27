@@ -207,6 +207,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   team?: import("./team.js").TeamTransaction;
   flows?: import("./flow.js").FlowTransaction;
   roleSettings?: import("./role-settings.js").RoleSettingsTransaction;
+  goalMeasures?: import("./goal-measure.js").GoalMeasureTransaction;
   sessionAssignments?: SessionAssignmentTransaction;
   /**
    * How many queued assignment notices this transaction has withdrawn so far (a new assignment version or a new Task revision

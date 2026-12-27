@@ -24,6 +24,13 @@ export function checkOf(raw: unknown): PullRequestCheck {
     conclusion === "CANCELLED" ? "cancelled" : "failure";
   return { name: str(c.name) || "check", detailsUrl: str(c.detailsUrl) || null, status: mapped };
 }
+/** What `gh pr view --json` says of a pull request, without the logs of its failed checks. */
+export function snapshotOf(number: number, raw: unknown): PullRequestSnapshot {
+  const j = obj(raw), state = str(j.state).toUpperCase();
+  return { number, title: str(j.title), url: str(j.url), state: state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : "open", mergedAt: str(j.mergedAt) || null,
+    headBranch: str(j.headRefName), baseBranch: str(j.baseRefName), headSha: str(j.headRefOid),
+    commitCount: Array.isArray(j.commits) ? j.commits.length : 0, checks: (Array.isArray(j.statusCheckRollup) ? j.statusCheckRollup : []).map(checkOf) };
+}
 export function tailLines(text: string): string[] {
   let lines = text.split("\n").map(l => l.replace(/\u001b\[[0-9;]*m/g, "").replace(/^\S+\t\S+\t\S+\s/, "").trimEnd().slice(0, PULL_REQUEST_LIMITS.lineChars)).filter(Boolean).slice(-PULL_REQUEST_LIMITS.logLines);
   while (lines.join("\n").length > PULL_REQUEST_LIMITS.logBytes && lines.length > 1) lines = lines.slice(1);
@@ -33,10 +40,9 @@ export function tailLines(text: string): string[] {
 /** Reads a PR with the `gh` CLI inside the project's repository directory; only the coordinator runs it, with a fixed argument list. */
 export class GhPullRequestSource implements PullRequestSource {
   async read(repoRoot: string, number: number): Promise<PullRequestSnapshot> {
-    const out = await run("gh", ["pr", "view", String(number), "--json", "number,title,url,state,headRefName,baseRefName,headRefOid,commits,statusCheckRollup"], repoRoot);
+    const out = await run("gh", ["pr", "view", String(number), "--json", "number,title,url,state,mergedAt,headRefName,baseRefName,headRefOid,commits,statusCheckRollup"], repoRoot);
     const j = obj(JSON.parse(out));
-    const checks = (Array.isArray(j.statusCheckRollup) ? j.statusCheckRollup : []).map(checkOf);
-    const state = str(j.state).toUpperCase();
+    const snapshot = snapshotOf(number, j), { checks } = snapshot;
     // Log tails only for failed checks, from at most three distinct runs.
     const seen = new Set<string>();
     for (const check of checks) {
@@ -46,9 +52,7 @@ export class GhPullRequestSource implements PullRequestSource {
       seen.add(id);
       try { check.logTail = tailLines(await run("gh", ["run", "view", id, "--log-failed"], repoRoot, 30_000)); } catch { /* the check is still reported without a log */ }
     }
-    return { number, title: str(j.title), url: str(j.url), state: state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : "open",
-      headBranch: str(j.headRefName), baseBranch: str(j.baseRefName), headSha: str(j.headRefOid),
-      commitCount: Array.isArray(j.commits) ? j.commits.length : 0, checks };
+    return snapshot;
   }
 }
 

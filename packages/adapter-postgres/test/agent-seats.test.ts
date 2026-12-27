@@ -1082,7 +1082,7 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   assert.equal("recovers" in await blockOf(readingSeats()), false); assert.equal("recovers" in (await readingSeats().message(owner, projectId, limitedSeat, behind)).waiting!, false);
   // Minutes past the time at which it should have opened, a person releases it. Where the service can only be read, nobody can.
   const soonHold = (await readRecoveryHold(pool, projectId, limited))!, overdue = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000)))!;
-  assert.equal(soonHold.recovers, true); assert.deepEqual([overdue.code, overdue.canRelease, "recovers" in overdue], ["RECOVERY_BLOCKED", true, false]); assert.match(overdue.reason, /要放行/); assert.doesNotMatch(overdue.reason, /自动/);
+  assert.equal(soonHold.recovers, true); assert.deepEqual([overdue.code, overdue.canRelease, "recovers" in overdue], ["RECOVERY_BLOCKED", true, false]); assert.equal(overdue.reason, "会话上次因模型服务没有容量停住了，到点没自己恢复，要放行。");
   const unread = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000), true))!; assert.equal(unread.canRelease, false); assert.match(unread.reason, /只能看，要等装上新版才会恢复/);
   // Words kept by an older service say nothing of it: neither does this one, until it looks again and writes down what is so.
   await pool.query("UPDATE agent_seat_message SET held=held-'recovers',version=version+1 WHERE message_id=$1", [soon.messageId]);

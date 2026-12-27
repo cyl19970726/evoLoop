@@ -27,7 +27,7 @@ const HELP = `node canvas.mjs <命令> <画布的文件夹> …
 
   new DIR --title 名字                    新开一张（已经有 canvas.json 就只是用它）
   tidy DIR [--page 页]                    照现在的行列排整齐
-  add DIR 文件 --title 结论 --w 1280 --h 720 [--page 页] [--in 哪一片 | --after 第几块 | --under 文件]   空出一个位置，文件不在就先写个空的
+  add DIR 文件 --title 名字 --w 1440 --h 900 [--page 页] [--in 哪一片 | --after 第几块 | --under 文件]   空出一个位置，文件不在就先写个空的
   add DIR 已有的文件 --title 新标题           改标题，别的不动；改大小用 --w --h
   list DIR [字]                           有哪几片、哪几块；给了字，就说在哪几块里
   move DIR 第几块… --in 哪一片 | --after 第几块 [--close]   挪过去，头上的字跟着走；--close 把空出来的补上
@@ -56,7 +56,7 @@ const commands = {
     const at = await folder.changeIndex(async ({ index, files, unplaced }) => {
       // Boards that lie there and were not put anywhere yet are shown where there is room: they are in nobody's way, and are given a place each in its turn.
       const loose = unplaced.includes(file) ? index.boards[file] : null; for (const path of unplaced) delete index.boards[path]; index.order = index.order.filter(path => index.boards[path]);
-      const w = whole(flags.w, loose?.w ?? 1280), h = whole(flags.h, loose?.h ?? 720), had = index.boards[file], beside = flags.after ? picked(index, [flags.after])[0] : null, area = flags.in ? called(index, flags.in) : null;
+      const w = whole(flags.w, loose?.w ?? 1440), h = whole(flags.h, loose?.h ?? 900), had = index.boards[file], beside = flags.after ? picked(index, [flags.after])[0] : null, area = flags.in ? called(index, flags.in) : null;
       const page = beside ? index.boards[beside].page : area ? index.notes[area.id].page : flags.page ? index.pages.find(one => one.id === flags.page || one.name === flags.page)?.id ?? addPage(index, flags.page) : flags.under ? index.boards[flags.under]?.page : undefined;
       const under = flags.under ? index.boards[flags.under] : null;
       if (flags.under && !under) throw new CanvasError(`没有 ${flags.under} 这一块`, "GONE");

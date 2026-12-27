@@ -319,6 +319,8 @@ export async function buildServer(options: {
   personsOf?: import("./auth.js").PersonsOf;
   /** The time zone a project lives by; null when none is written for it. */
   projectTimeZone?: import("./project-time-zone.js").ProjectTimeZone;
+  /** What runs on a timer of the computer (docs/architecture/outside-schedules.md); without it `routine-health` says nothing of it. */
+  outsideSchedules?: Pick<import("./outside-schedules/service.js").OutsideSchedules, "read">;
   /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
   capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
@@ -1258,7 +1260,7 @@ export async function buildServer(options: {
   if (workStatuses) registerWorkStatusRoute(app, workStatuses);
   if (options.planningSources) registerPlanningSourcesRoute(app, options.planningSources);
   if (options.collaboration) registerCollaborationRoutes(app, { ...options.collaboration, workflow: options.service });
-  await registerWorkManagementRoutes(app, options.service, options.workIndex, options.staffingRead);
+  await registerWorkManagementRoutes(app, options.service, options.workIndex, options.staffingRead, options.outsideSchedules);
   if (options.workBoard) registerWorkBoardRoutes(app, { service: options.service, ...options.workBoard });
   if (options.projectEvents) registerProjectEventRoutes(app, { service: options.service, ...options.projectEvents });
   if (options.drain) registerDrainRoutes(app, { ...options.drain, projectAccess: (principal, projectId) => options.service.getProject(principal, projectId) });
