@@ -95,6 +95,17 @@ async function open(t: TestContext, given: Record<string, unknown>) {
 const calls = (page: any, name: string): Promise<any[][]> => page.evaluate((wanted: string) => (window as any).h.calls.filter((call: unknown[]) => call[0] === wanted).map((call: unknown[]) => call.slice(1)), name);
 const until = async (what: () => Promise<boolean>, said: string) => { for (let tries = 0; tries < 100; tries += 1) { if (await what()) return; await new Promise(done => setTimeout(done, 50)); } assert.fail(said); };
 const box = (page: any) => page.getByRole("group", { name: "对选中的说一句" });
+/** A reason that is not written out: the keyboard stands on the thing, and it is shown and read there. */
+async function reasonOf(page: any, on: any, words: string) {
+  await on.focus();
+  await page.getByRole("tooltip").filter({ hasText: words }).waitFor();
+  assert.equal(await on.getAttribute("aria-description"), words);
+}
+const yellow = (locator: any) => locator.evaluate((element: Element) => {
+  const probe = document.createElement("span"); probe.style.color = "var(--warning)"; document.body.append(probe);
+  const warning = getComputedStyle(probe).color; probe.remove();
+  return getComputedStyle(element).color === warning;
+});
 /** Presses on one line's number and lets go on another's. */
 async function drag(page: any, from: any, to: any) {
   const a = await from.boundingBox(), b = await to.boundingBox();
@@ -102,6 +113,59 @@ async function drag(page: any, from: any, to: any) {
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 }); await page.mouse.up();
 }
 const number = (page: any, path: string, words: string) => page.locator(`[data-group="${path}"]`, { hasText: words }).locator("[data-gutter]");
+
+test("the small box: what did not go through has a red cross; where nothing can be said, send is dimmed with the reason on it", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css]) }));
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await box(page).waitFor();
+  const words = box(page).getByRole("textbox"), send = box(page).getByRole("button", { name: "发送" });
+  await page.evaluate(() => { (window as any).h.refuse = "太长了，删短一点"; });
+  await words.fill("半句");
+  await send.click();
+  const said = box(page).getByRole("alert").filter({ hasText: "太长了" });
+  await said.waitFor();
+  assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await until(async () => await send.getAttribute("aria-disabled") === "true", "not dimmed");
+  // As the keyboard reaches it, from the words; and as the pointer does.
+  await words.focus();
+  await page.keyboard.press("Tab");
+  await page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }).waitFor();
+  assert.deepEqual([await send.getAttribute("aria-description"), await send.evaluate((element: Element) => element === document.activeElement)], ["离线，发不出去", true]);
+  await page.keyboard.press("Enter");
+  await words.focus();
+  await page.getByRole("tooltip").waitFor({ state: "detached" });
+  // The pointer has rested on 发送 since it pressed it: it comes back from elsewhere.
+  await page.mouse.move(0, 0);
+  await send.hover();
+  await page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }).waitFor();
+  assert.equal((await calls(page, "say")).length, 1);
+  assert.equal(await box(page).getByText("离线，发不出去").count(), 0, "written on the page");
+  assert.equal(await words.inputValue(), "半句");
+});
+
+test("a dimmed button says why when pressed, and keeps saying it until the pointer leaves", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css]) }));
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await box(page).waitFor();
+  const words = box(page).getByRole("textbox"), send = box(page).getByRole("button", { name: "发送" });
+  const why = page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }), closed = async () => await send.getAttribute("data-state") === "closed";
+  await page.evaluate(() => { (window as any).h.refuse = "太长了，删短一点"; });
+  await words.fill("半句");
+  await send.click();
+  await box(page).getByRole("alert").filter({ hasText: "太长了" }).waitFor();
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await until(async () => await send.getAttribute("aria-disabled") === "true", "not dimmed");
+  // The pointer has not moved since it pressed: pressing again says why, and sends nothing. (`force`: the press on a dimmed button is the point.)
+  await send.click({ force: true });
+  await why.waitFor();
+  await send.click({ force: true });
+  assert.equal(await closed(), false, "put away by a press on it");
+  assert.equal((await calls(page, "say")).length, 1);
+  // In a few steps, as a pointer goes: the tooltip follows where it goes only from the move after the one that leaves.
+  await page.mouse.move(0, 0, { steps: 5 });
+  await page.getByRole("tooltip").waitFor({ state: "detached" });
+});
 
 test("changes: files of every kind, a pick of lines said in one sentence, and words that do not get through stay", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
@@ -208,10 +272,10 @@ test("a file asked for by name: a span that cannot be read or was cut short is s
   assert.equal(await list.evaluate((element: Element) => element.scrollTop), 0);
 
   // The branch was cut short: it may hold the file, so the page stands on it, where that is written.
-  await set("changes:branch", changes([css], { truncated: true }));
+  await set("changes:branch", changes(many(0), { truncated: true }));
   await asks("docs/elsewhere.md");
   await span("这条分支的").waitFor();
-  await page.getByText("改动太多，这里只列了一部分。").waitFor();
+  await page.getByText("还有", { exact: true }).waitFor();
   assert.equal(await none.count(), 0);
 
   // What is not committed cannot be read: the page stands there and says why.
@@ -241,13 +305,17 @@ test("a file asked for by name: asked again before the search is over keeps wher
 
   // The service says it did not read these: the page stands where that is written.
   await set("changes:uncommitted", { ...changes([css]), unread: ["docs/locked.md", "vendor/"] });
+  const locked = page.getByRole("note", { name: "docs/locked.md，没读到" });
   for (const path of ["docs/locked.md", "vendor/lib/a.js"]) {
     await asks(path);
     await page.waitForTimeout(300);
     await span("还没提交的").waitFor();
-    await page.getByText("没读到：docs/locked.md、vendor/").waitFor();
+    await locked.waitFor();
+    await page.getByRole("note", { name: "vendor/，没读到" }).waitFor();
     assert.equal(await none.count(), 0);
   }
+  await locked.focus();
+  await page.getByRole("tooltip").filter({ hasText: "没读到" }).waitFor();
 });
 
 test("the say box: 取消, and Esc, take what was written with them", { skip, timeout: 60_000 }, async t => {
@@ -318,7 +386,10 @@ test("preview: Esc from outside the say box takes its words only while the box i
 
 test("changes: 200 files and 10000 lines come at once, draw few rows, and the place being read does not move when lines are written above it", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes(many(0), { truncated: true }) }));
-  await page.getByText("改动太多，这里只列了一部分。").waitFor();
+  // The session's own count of what is not committed is 3: it gives no number beyond the 200 listed.
+  await page.getByText("还有", { exact: true }).waitFor();
+  await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, changes: { files: 212, added: 1, removed: 1 } });
+  await page.getByText("还有 12 个文件", { exact: true }).waitFor();
   const list = page.getByRole("region", { name: "改了哪些行" });
   assert.ok(await list.locator("[data-line]").count() < 120, "too many rows in the page");
   await list.evaluate((element: HTMLElement) => { element.scrollTop = 40 * 1 + 24 * 3000; });
@@ -411,12 +482,13 @@ test("changes: only a reason that can change by itself is asked about again, ten
   const withheld = (reason: string) => changed(page, { available: false, reason, restore: null });
   const asked = async () => (await calls(page, "again")).length;
   await withheld("这一轮没有改过文件。");
-  await page.getByRole("status").filter({ hasText: "没有改过文件" }).waitFor();
+  const grey = page.getByRole("button", { name: "撤销本轮" });
+  await until(async () => await grey.getAttribute("aria-description") === "这一轮没有改过文件。", "the reason is not on the button");
   let before = await asked();
   await page.clock.fastForward(60_000);
   assert.equal(await asked(), before, "a reason that stays was asked about again");
   await withheld("它开的命令还在跑：node（进程 123）。停掉以后才能撤销。");
-  await page.getByRole("status").filter({ hasText: "进程 123" }).waitFor();
+  await until(async () => /进程 123/.test(await grey.getAttribute("aria-description") ?? ""), "the reason is not on the button");
   before = await asked();
   await page.clock.runFor(1_000);
   assert.equal(await asked(), before, "asked at once");
@@ -448,7 +520,8 @@ test("changes: what stays is listed with why and what cannot be told apart can b
   await page.getByText("检查通过").waitFor();
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page);
-  for (const words of ["分不清是它改的还是你改的", "这一轮结束后又被改过", "没有原样可退", "它开的服务还开着（node :5173），撤完它可能又写文件。"]) await asked.getByText(words).waitFor();
+  for (const words of ["分不清是它改的还是你改的", "这一轮结束后又被改过", "没有原样可退", "它的服务还开着（node :5173），撤完可能又写文件"]) await asked.getByText(words).waitFor();
+  assert.equal(await yellow(asked.getByText("它的服务还开着")), false, "a sentence in yellow");
   const also = asked.getByRole("checkbox", { name: "a.ts 也退掉" });
   assert.deepEqual([await asked.getByRole("checkbox", { checked: false }).count(), await also.isChecked()], [1, false]);
   await also.check();
@@ -467,19 +540,24 @@ test("changes: what stays is listed with why and what cannot be told apart can b
   assert.deepEqual((await calls(page, "undo"))[1], [{ turnId: "turn-1", expectedTree: "tree-2", include: [] }]);
 });
 
-test("changes: where it cannot be undone the button stays, greyed, with why, asked again while shown; files not read are named", { skip, timeout: 60_000 }, async t => {
+test("changes: where it cannot be undone the button stays, greyed, with why on it, asked again while shown; files not read are marked", { skip, timeout: 60_000 }, async t => {
   const why = "它开的命令还在跑：node（进程 123）。停掉以后才能撤销或恢复。";
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { available: false, reason: why, restore: null }, unread: ["secret/key.pem"] }) }));
-  await page.getByText("没读到：secret/key.pem").waitFor();
-  await page.getByRole("status").filter({ hasText: why }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "撤销本轮" }).isDisabled(), true);
+  await page.getByRole("note", { name: "secret/key.pem，没读到" }).waitFor();
+  const undo = page.getByRole("button", { name: "撤销本轮" });
+  assert.equal(await undo.getAttribute("aria-disabled"), "true");
+  assert.equal(await page.getByText(why).count(), 0, "written out on the page");
+  // Grey, the keyboard still reaches it; pressing does nothing.
+  await reasonOf(page, undo, why);
+  await page.keyboard.press("Enter");
+  assert.equal(await asking(page).count(), 0);
   await page.clock.install();
   await changed(page, { available: false, reason: why, restore: null }, { tree: "tree-2" });
   const before = (await calls(page, "again")).length;
   await page.clock.fastForward(10_100);
   await until(async () => (await calls(page, "again")).length > before, "the reason was not asked about again");
   await changed(page, offered);
-  await until(async () => !await page.getByRole("button", { name: "撤销本轮" }).isDisabled(), "stayed greyed");
+  await until(async () => await undo.getAttribute("aria-disabled") === null, "stayed greyed");
 });
 
 test("提交并创建 PR: pressed once it stays pressed over the tabs until its Turn is over; changes not read are not none", { skip, timeout: 60_000 }, async t => {
@@ -506,6 +584,22 @@ test("提交并创建 PR: pressed once it stays pressed over the tabs until its 
   await page.clock.runFor(31_000);
   await page.getByRole("tab", { name: "PR" }).click();
   await tab.getByRole("button", { name: "提交并创建 PR" }).waitFor();
+});
+
+test("提交并创建 PR that was not done: a red cross and the service's words, not in yellow", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "pr" }));
+  await page.evaluate(() => { (window as any).h.refusePr = "推送被拒绝了。"; });
+  const tab = page.getByRole("region", { name: "PR" });
+  await tab.getByRole("button", { name: "提交并创建 PR" }).click();
+  const said = tab.getByRole("alert").filter({ hasText: "推送被拒绝了。" });
+  await said.waitFor();
+  assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
+  // No answer: it may have been done, so no cross says it was not.
+  await page.evaluate(() => { (window as any).h.refusePr = { message: "服务没有回话。", unanswered: true }; });
+  await tab.getByRole("button", { name: "提交并创建 PR" }).click();
+  const unsure = tab.getByRole("alert").filter({ hasText: "服务没有回话。" });
+  await unsure.waitFor();
+  assert.deepEqual([await unsure.locator("svg.lucide-x").count(), await unsure.locator('svg[class*="triangle"]').count()], [0, 1]);
 });
 
 test("files: the changed ones and the whole tree, a file in colour with its changed lines marked, lines to point at, and its changes", { skip, timeout: 60_000 }, async t => {
@@ -701,13 +795,16 @@ test("terminal: what the network does to the typing is said: waiting, not sent o
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
   const push = (event: unknown) => page.evaluate((value: unknown) => (window as any).h.terminal("t1", value), event);
   const keys = page.locator(".xterm-helper-textarea"), pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+  const slow = page.getByRole("status", { name: "网络慢，正在等" });
   await push({ kind: "slow", waiting: true });
-  await page.getByText("网络慢，正在等").waitFor();
+  await slow.waitFor();
+  assert.equal(await slow.textContent(), "", "written out instead of turning");
   await push({ kind: "slow", waiting: false });
-  await page.getByText("网络慢，正在等").waitFor({ state: "detached" });
-  const alert = page.getByRole("alert"), shut = alert.filter({ hasText: "现在打不进去，停一秒再打" });
+  await slow.waitFor({ state: "detached" });
+  const alert = page.getByRole("alert"), shut = alert.filter({ hasText: "停一秒再打" });
   await push({ kind: "unsent", maybe: true });
-  await shut.filter({ hasText: "刚才打的可能没送到，没有补发。" }).waitFor();
+  await shut.filter({ hasText: "刚才打的可能没送到" }).waitFor();
+  assert.equal(await yellow(shut), false, "a sentence in yellow");
   // Typed on at once: thrown away too, so the second starts again, and what may have got there is still only maybe.
   await pause(700);
   await keys.press("a");
@@ -720,7 +817,7 @@ test("terminal: what the network does to the typing is said: waiting, not sent o
   await keys.press("a");
   await alert.waitFor({ state: "detached" });
   await push({ kind: "unsent", maybe: false });
-  await shut.filter({ hasText: "刚才打的没送到，没有补发。" }).waitFor();
+  await shut.filter({ hasText: "刚才打的没送到" }).waitFor();
   await shut.waitFor({ state: "detached" });
   // Half a line stays said until Enter or Ctrl-C ends it; other keys and a key that is thrown away do not.
   const half = page.getByText("这一行可能不完整");
@@ -747,7 +844,9 @@ test("changes: when new and changed files cannot be told apart the box says so a
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { ...offered, files: 1, paths: ["src/gone.ts"], kept, unlisted } }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page);
-  await asked.getByRole("alert").filter({ hasText: unlisted }).waitFor();
+  const said = asked.getByRole("alert").filter({ hasText: unlisted });
+  await said.waitFor();
+  assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
   await asked.getByText("只退下面这些，不是全部。").waitFor();
   assert.deepEqual(await listed(page), ["src/gone.ts"]);
   await asked.getByRole("button", { name: "撤销这 1 个" }).click();
@@ -937,18 +1036,35 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
   const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
   await page.evaluate(() => (window as any).h.terminal("t1", { kind: "state", state: "elsewhere" }));
-  await page.getByText("这个终端在别处打开了").waitFor();
+  const take = page.getByRole("button", { name: "接回这里" });
+  await take.waitFor();
+  assert.equal(await page.getByText("这个终端在别处打开了").count(), 0, "written out on the page");
+  await reasonOf(page, take, "这个终端在别处打开了");
+  // It can be pressed: the press puts the reason away, as any tooltip. Let go beside it, so that nothing is done yet.
+  await take.hover();
+  await page.mouse.down();
+  assert.equal(await take.getAttribute("data-state"), "closed", "left standing over what was pressed");
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  // Watched afresh, as turning away and back would.
+  await page.keyboard.press("Enter");
+  await until(async () => (await calls(page, "terminal.watch")).length === 2, "not watched afresh");
+  assert.equal((await calls(page, "terminal.leave")).length, 1);
+  await take.waitFor({ state: "detached" });
   const say = (event: unknown) => page.evaluate((next: unknown) => (window as any).h.terminal("t1", next), event);
+  const turning = page.getByRole("status", { name: "正在接回" });
   await say({ kind: "state", state: "lost", reason: "服务正在重启。" });
   await page.getByText("服务正在重启。").waitFor();
+  await turning.waitFor();
   await say({ kind: "state", state: "open" });
+  await turning.waitFor({ state: "detached" });
   await say({ kind: "command", code: 1 });
   await page.getByText("要跑的那条命令结束了（退出码 1）").waitFor();
   // What was typed and lost is said, until something is typed again.
   await say({ kind: "unsent", maybe: true });
-  const lost = page.getByText("刚才打的可能没送到，没有补发。");
+  const lost = page.getByText("刚才打的可能没送到");
   await lost.waitFor();
-  await page.getByText("现在打不进去").waitFor({ state: "detached" });
+  await page.getByText("停一秒再打").waitFor({ state: "detached" });
   await page.locator(".xterm-helper-textarea").press("a");
   await lost.waitFor({ state: "detached" });
   // Nothing running inside: closed at once. Something running: named first.
@@ -964,8 +1080,50 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
 
 test("preview: with nothing to look at, the width button names no height", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
-  await page.getByText("它还没开能看的服务。").waitFor();
+  await page.getByText("还没有能看的服务").waitFor();
   assert.equal((await page.getByRole("button", { name: "画面宽度" }).textContent())!.trim(), "390");
+});
+
+test("preview: with nothing to look at, one press asks for it in the chat and turns until the address comes or the Turn is over", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
+  await page.clock.install();
+  const start = page.getByRole("button", { name: "让它开起来" }), turning = () => start.getAttribute("aria-busy");
+  const work = async (value: boolean) => { await page.evaluate((next: boolean) => (window as any).h.work(next), value); await new Promise(done => setTimeout(done, 100)); };
+  await start.click();
+  // The sentence alone: not by the way that takes what is picked along, and the pick is left as it was.
+  assert.deepEqual(await calls(page, "tell"), [["把能在预览里看的服务开起来，开好告诉我地址。"]]);
+  assert.deepEqual([(await calls(page, "say")).length, (await calls(page, "point")).length], [0, 0]);
+  assert.equal(await turning(), "true");
+  // Turned away and back, it is still the one press, and another does nothing.
+  await page.getByRole("tab", { name: "改动" }).click();
+  await page.getByRole("tab", { name: "预览" }).click();
+  assert.equal(await turning(), "true");
+  await start.click({ force: true });
+  assert.equal((await calls(page, "tell")).length, 1);
+  // However long the Turn is, it turns; a little after the Turn is over it can be pressed again.
+  await work(true);
+  await page.clock.runFor(120_000);
+  assert.equal(await turning(), "true");
+  await work(false);
+  await page.clock.runFor(6_000);
+  await until(async () => await turning() === null, "still turning after the Turn");
+  // Not sent: said, and it can be pressed again at once.
+  await page.evaluate(() => { (window as any).h.refuse = "这一句没发出去。"; });
+  await start.click();
+  await page.getByRole("alert").filter({ hasText: "这一句没发出去。" }).waitFor();
+  assert.equal(await turning(), null);
+  // The address arrives: the frame stands where the button was.
+  await page.evaluate((next: unknown) => (window as any).h.set("processes", next), processes);
+  await page.getByRole("region", { name: "预览画面" }).waitFor();
+  assert.equal(await start.count(), 0);
+});
+
+test("preview: where nothing can be said there is no button, only that there is nothing", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
+  await page.getByRole("button", { name: "让它开起来" }).waitFor();
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await page.getByRole("button", { name: "让它开起来" }).waitFor({ state: "detached" });
+  await page.getByText("还没有能看的服务").waitFor();
 });
 
 test("an ended session says so in every tab, and the live page is put away", { skip, timeout: 60_000 }, async t => {
@@ -997,7 +1155,7 @@ test("changes: 这一轮还在跑 is left alone while the session works, and ask
   const become = async (activity: string) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity }); await new Promise(done => setTimeout(done, 200)); };
   await become("working");
   await changed(page, { available: false, reason: "这一轮还在跑，停下来以后才能撤销", restore: null });
-  await page.getByRole("status").filter({ hasText: "这一轮还在跑" }).waitFor();
+  await until(async () => await page.getByRole("button", { name: "撤销本轮" }).getAttribute("aria-description") === "这一轮还在跑，停下来以后才能撤销", "the reason is not on the button");
   let before = await asked();
   await page.clock.runFor(30_000);
   assert.equal(await asked(), before, "asked while it works");
@@ -1010,7 +1168,7 @@ test("changes: 这一轮还在跑 is left alone while the session works, and ask
   await page.clock.runFor(10_000);
   await until(async () => await asked() > before, "not asked every ten seconds");
   await changed(page, offered);
-  await page.getByRole("button", { name: "撤销本轮" }).and(page.locator(":enabled")).waitFor();
+  await page.getByRole("button", { name: "撤销本轮" }).and(page.locator(':not([aria-disabled="true"])')).waitFor();
   before = await asked();
   await page.clock.runFor(30_000);
   assert.equal(await asked(), before, "asked after the reason was gone");
@@ -1110,17 +1268,21 @@ test("preview: the agent's services come first, then those started in the termin
   assert.equal(await alone.getByRole("textbox", { name: "地址" }).inputValue(), "localhost:9999/");
 });
 
-test("preview: an address of another machine is refused in words", { skip, timeout: 60_000 }, async t => {
+test("preview: an address of another machine is refused: the box turns red, and why is said on it", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "preview" }));
   const address = page.getByRole("textbox", { name: "地址" }), refused = page.getByRole("alert").filter({ hasText: "只能看这个会话在本机开的服务。" });
   await until(async () => await address.inputValue() === "localhost:5173/", "not shown");
   await address.fill("https://example.com/login");
   await address.press("Enter");
-  await refused.waitFor();
+  await refused.waitFor({ state: "attached" });
+  // The cursor is still in the box: why is shown under it, and is its description.
+  await page.getByRole("tooltip").filter({ hasText: "只能看这个会话在本机开的服务。" }).waitFor();
+  assert.deepEqual([await address.getAttribute("aria-invalid"), await address.getAttribute("aria-description")], ["true", "只能看这个会话在本机开的服务。"]);
   assert.equal(await address.inputValue(), "localhost:5173/");
   assert.equal((await calls(page, "go")).length, 0);
   await address.fill("/a");
   await refused.waitFor({ state: "detached" });
+  assert.equal(await address.getAttribute("aria-invalid"), null);
 });
 
 test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {

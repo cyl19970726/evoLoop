@@ -18,6 +18,8 @@ const calls: unknown[][] = [], note = (...call: unknown[]) => { calls.push(call)
 const terminals: any[] = [...given.terminals ?? []], watching = new Map<string, (event: TerminalEvent) => void>();
 let previewState: ((state: PreviewState) => void) | null = null;
 const none = { data: null, error: null, reading: false, again: () => undefined };
+/** Whether the agent has a Turn under way, as the test says. */
+let working = !!given.working;
 
 /** Every reading asked for, once: what was never asked for was never read. */
 const asked = new Set<string>();
@@ -33,6 +35,8 @@ const io: SceneIO = {
       // `was`: what had been read before the refusal; the page's own reading keeps it beside the reason.
       : value.refused ? { ...none, data: value.was ?? null, error: value.refused.message, code: value.refused.code, again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
+  useWorking: () => useSyncExternalStore(subscribe, () => working),
+  useTell: () => async words => { note("tell", words); return (window as any).h.refuse ?? null; },
   command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
   undo: async input => {
     note("undo", input);
@@ -42,7 +46,7 @@ const io: SceneIO = {
     return refusal ? { message: refusal } : { undoId: "u1", tree: "after", files: 2 };
   },
   restore: async input => { note("restore", input); return null; },
-  pullRequest: async () => { note("pullRequest"); return null; },
+  pullRequest: async () => { note("pullRequest"); const refusal = (window as any).h.refusePr; return typeof refusal === "string" ? { message: refusal } : refusal ?? null; },
   openExternal: url => note("openExternal", url),
   // Bytes are given as base64 by the mediaId they stand for; one that is refused carries its code.
   media: async (mediaId, variant) => {
@@ -111,6 +115,7 @@ function App() {
 
 (window as any).h = {
   calls, asked: () => [...asked], set: (key: string, value: unknown) => { reads.set(key, value); tell(); }, refuse: null,
+  work: (value: boolean) => { working = value; tell(); },
   cover: async () => { (window as any).h.release = await coverPreview(); note("covered"); },
   preview: (state: PreviewState) => previewState?.(state),
   terminal: (id: string, event: TerminalEvent) => watching.get(id)?.(event),
