@@ -9,6 +9,7 @@ import { svgPicture } from "./svg";
 import { usePicture } from "./usePicture";
 import { useZoom } from "./useZoom";
 import type { Size } from "./zoom";
+import { Reading } from "../../shell/Reading";
 
 export type Source = { kind: "raster"; mediaId: string; width: number | null; height: number | null } | { kind: "vector"; text: string };
 
@@ -49,7 +50,7 @@ function Raster({ path, byteSize, mediaId, width, height, extra, stale }: { path
   // What the picture itself says, once loaded; until then what the service said of it.
   const size = natural?.of === shown?.url && natural ? natural.size : width && height ? { w: width, h: height } : null;
   const state = !shown && <div role="status" className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4 text-center text-small">
-    {failed ? <>{failed.words}{failed.again && <Button variant="secondary" size="compact" onClick={retry}>再试</Button>}</> : <span className="text-text-secondary">正在读…</span>}
+    {failed ? <>{failed.words}{failed.again && <Button variant="secondary" size="compact" onClick={retry}>重读</Button>}</> : <Reading />}
   </div>;
   return <Frame path={path} byteSize={byteSize} extra={extra} stale={stale} picture={{ url: shown?.url ?? null, bytes: shown?.bytes ?? null, size,
     onSize: next => { if (shown) setNatural({ of: shown.url, size: next }); }, failed: state }} />;

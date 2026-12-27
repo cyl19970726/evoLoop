@@ -33,6 +33,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
   await t.test("on the card while its head is in sight, in the box when it is not, never both; nothing is written above the box", async t => {
     const { page, sent } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
     await card(page).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+    await page.locator("main header").getByRole("button", { name: "停住了：连不上模型" }).waitFor({ timeout: 5_000 });
     await inCard(page);
     assert.deepEqual(await where(page), { all: 1, card: 1, box: 0 });
     assert.equal(await form(page).getByText(/停住|停下了|先排着/).count(), 0, "nothing about the stop by the box");
@@ -214,7 +215,7 @@ test("the desktop pages: the head says since when the service has been gone", { 
   await pass(page, 10_500);
   await page.locator("main header").getByRole("status").filter({ hasText: "离线 16:58" }).waitFor({ timeout: 3_000 });
   assert.equal(await page.getByRole("status").filter({ hasText: "离线 16:58" }).count(), 1, "not said a second time at the bottom left");
-  const retry = page.locator("main header").getByRole("button", { name: "重试" });
+  const retry = page.locator("main header").getByRole("button", { name: "再试" });
   assert.equal(await retry.evaluate((element: Element) => getComputedStyle(element).opacity), "0");
   // The page was opened with the mouse, so focus put there by a script is not the keyboard's: it is walked to, from the status before it.
   await page.locator("main header").getByRole("button", { name: "离线 16:58" }).focus();

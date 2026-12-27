@@ -46,7 +46,8 @@ test("without permission nothing read before stays, and the page says why", asyn
 test("why there is nothing: still being read is no reason", () => {
   const read = (more: Partial<Snapshot<unknown>>) => whyNothing({ data: null, readAt: null, freshness: "checking", error: null, ...more }, "任务")?.title;
   assert.equal(read({}), undefined);
-  assert.equal(read({ freshness: "saved" }), "离线");
+  // That there is no connection is said at the foot of the window.
+  assert.equal(read({ freshness: "saved" }), "还没读过");
   assert.equal(read({ freshness: "failed", error: { code: "UNREACHABLE", message: "" } }), "没读到");
   assert.equal(read({ freshness: "failed", error: { code: "TASK_NOT_FOUND", message: "" } }), "找不到这个任务");
 });

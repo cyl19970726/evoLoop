@@ -8,7 +8,8 @@ import { atNow, flowOf, rowOf, tasksIn, LEAD, longWait, standsAt, type Item, typ
 import { withPast } from "../src/shared/team-day";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
-import { placeOf } from "../src/renderer/pages/goals/look";
+import { colourOf, placeOf } from "../src/renderer/pages/goals/look";
+import { withBack, type GoalMap } from "../src/shared/goal-map";
 
 const minute = 60_000, now = Date.parse("2026-01-15T08:00:00.000Z"), ago = (minutes: number) => new Date(now - minutes * minute).toISOString();
 /** One row of the service's list. `stage`: the last part of its time line. */
@@ -141,6 +142,16 @@ for (const [name, detail, item, standing] of twice) test(`the list and the Task'
   }
   // In a colour of its own only while somebody is at it.
   if (standing.place === "rework") assert.equal(step!.tone, "still");
+});
+test("sent back and not handed over again, it is 返工 also while somebody makes it again; whom it waits for is said instead, and the colour stays", () => {
+  const marked = (place: string, more: Record<string, unknown> = {}) =>
+    withBack({ tasks: [{ id: "t1", place, forYou: false, closed: false, waitingOn: null, ...more }, { id: "t2", place: "doing" }] } as unknown as GoalMap, ["t1"]).tasks;
+  const said = (place: string, more?: Record<string, unknown>) => placeOf(marked(place, more)[0]!);
+  assert.deepEqual([said("doing"), said("rework"), said("not_started"), said("doing", { again: "broke" }), said("doing", { again: "nobody" }), said("doing", { again: "broke", stopped: "连不上模型" })], Array(6).fill("返工"));
+  assert.deepEqual([said("waiting_you"), said("waiting_other"), said("handed_over"), said("used")], ["等你", "等别人", "交了，还没真用", "真用过"]);
+  // Counted and coloured among those of its own place, as before.
+  assert.deepEqual([colourOf(marked("doing")[0]!), colourOf(marked("rework")[0]!)], ["doing", "rework"]);
+  assert.equal(placeOf(marked("doing")[1]!), "在做", "nobody sent that one back");
 });
 test("what a person's own Session left to the lead waits for the lead, at 做: it is not to be given to anybody, and waits since it was left", () => {
   const left = (why: string, minutes: number) => task(why, row("ready", { assignment: null, since: ago(600), ownSessionLeft: { why, at: ago(minutes) } }));

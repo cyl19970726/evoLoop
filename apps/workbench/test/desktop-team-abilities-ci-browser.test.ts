@@ -75,7 +75,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, late = (key: string, time: string) => ({ ...scene.resources[key] as object, readAt: at(time), freshness: "failed", error: failed.error });
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
-    const from = page.getByRole("status").filter({ hasText: "内容截至" });
+    const from = page.getByRole("status").filter({ hasText: "截至" });
     assert.equal(await from.count(), 0);
     for (const [key, time] of [["resource:team", "13:05"], [trials(5), "12:20"], [trials(6), "11:40"]] as const) await push(page, key, late(key, time));
     await from.filter({ hasText: "11:40" }).waitFor({ timeout: 3_000 }); assert.equal(await from.filter({ visible: true }).count(), 1, "the one from longest ago"); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的", "what was read stays");

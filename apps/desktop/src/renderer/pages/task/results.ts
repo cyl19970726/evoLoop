@@ -13,7 +13,8 @@ export interface Seen { column: number; words: string; by: string; mark: Mark }
  */
 export interface Dot { at: string; words: string; before: { words: string; by: string; result: "passed" | "failed" } | null }
 /**
- * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition; `dot`: null unless the delivery
+ * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition, and none where the delivery that
+ * stands now passed it and said nothing; `dot`: null unless the delivery
  * that stands draws the yellow dot there, which the Task's page and 今天 both go by. `passed` and `unseen` count that delivery.
  */
 export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; dot: Dot | null }>; passed: number; unseen: number }
@@ -56,7 +57,9 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
     });
     // Of the delivery that stands, that it could not be seen is said even with no words of why.
     const said = found.map((cell, column) => cell.words || cell.mark === "unseen" && columns[column]!.current ? { column, words: cell.words ?? "", by: cell.by, mark: cell.mark! } : null);
-    return { cells: found.map(cell => cell.mark), said, seen: said.findLast(Boolean) ?? null, dot: dot as Dot | null };
+    // Passed now with nothing said: the words of the time it failed are not set under it, as though it still did.
+    const clear = found.some((cell, column) => columns[column]!.current && cell.mark === "passed" && !said[column]);
+    return { cells: found.map(cell => cell.mark), said, seen: clear ? null : said.findLast(Boolean) ?? null, dot: dot as Dot | null };
   });
 
   const standing = columns.findIndex(column => column.current);
