@@ -269,8 +269,13 @@ test("sending: the bubble at once, a refusal with a way out, an unknown result t
       // Where one line of the conversation stands on the screen is what the reader sees move.
       const line = list.locator("[data-workspace-entry]:visible").last(), at = async () => (await line.boundingBox())!.y;
       // Gone to the top the card is open, and stays open: the text being put back where it was once counted as reading down and folded it again.
-      // The wheel only asks: with the card already open there is nothing else to wait for, and what is measured next is measured from the top.
-      const toTheTop = async () => { await wheel(-99999); await page.waitForFunction(() => document.querySelector(".workspace-timeline-scroll")!.scrollTop < 8); };
+      // The wheel only asks: with the card already open there is nothing else to wait for, and what is measured next is measured from the top. Waited for
+      // is the move upwards, not a list standing at 0: keeping the text where it was as the card opens, the page moves it on again within the frame.
+      const toTheTop = async () => {
+        const from = await list.evaluate((node: HTMLElement) => node.scrollTop);
+        await wheel(-99999);
+        await page.waitForFunction(from => from < 8 || document.querySelector(".workspace-timeline-scroll")!.scrollTop < from - 8, from);
+      };
       const fromTheTop = async () => {
         await toTheTop(); await page.locator("[data-now-fold=open]").first().waitFor(); await atRest();
         assert.equal(await page.locator("[data-now-fold]").first().getAttribute("data-now-fold"), "open", `${viewport.width}: at the top the card stays open`);
