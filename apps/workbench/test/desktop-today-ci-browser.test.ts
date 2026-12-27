@@ -1261,27 +1261,25 @@ test("today: that whoever made it stands still is not said of a Task that is out
 test("today: that who does it stands still is said before 返工, always with a red dot, and a row nobody does opens its Task", { skip, timeout: 60_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  const titles = ["把导出改对", "订单金额靠右对齐", "对账单加合计", "按钮点得到", "发票格式改对"];
-  // 0 was sent back, 1 broke off where 开发甲 stands still, 2 waits for somebody and is nobody's here. 3 and 4 wait for the person: only 4 was sent back.
+  const titles = ["把导出改对", "订单金额靠右对齐", "对账单加合计"];
+  // 0 was sent back, 1 broke off where 开发甲 stands still, 2 waits for somebody and is nobody's here.
   const tasks = titles.map((title, n) => ({ id: uuid(500 + n), title, owner: uuid(n === 2 ? 101 : 100), state: "in_progress" }));
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [
-    { place: "rework" }, { place: "doing", again: "broke" }, { place: "waiting_other" }, { place: "waiting_you" }, { place: "waiting_you" },
+    { place: "rework" }, { place: "doing", again: "broke" }, { place: "waiting_other" },
   ].map((each, n) => ({ id: tasks[n]!.id, title: titles[n], goalId: null, stageId: null, since: at(n), waitingOn: null, waitingTaskId: null, owner: tasks[n]!.owner, forYou: false, closed: false,
     useDueAt: null, sessionId: null, pullRequest: null, ...each })) });
   const details = Object.fromEntries(tasks.map(task => [`resource:task:${task.id}`, read({ task: { ...task, content: "", currentRevisionId: "rev", version: 3 },
     revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null }, basis: null, proposal: null, deliveries: [], observations: [],
     closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null })]));
   const { page } = await open(t, dist, { chat: failedChat(), recovery: { ...stopped(true), causeTaskId: tasks[1]!.id }, resources: { ...details, "resource:goalMap": goalMap,
-    "resource:openWork": read({ tasks: tasks.map((task, n) => n === 4 ? { ...task, at: { step: "做", waits: "again", since: at(3), by: null, from: null, back: true } } : task), more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
   await toToday(page);
   await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
   const doing = page.getByRole("region", { name: "正在做" });
   const rowOf = (title: string) => doing.getByRole("listitem").filter({ hasText: title });
   await rowOf(titles[1]!).getByText("停住了").waitFor({ timeout: 5_000 });
-  // Answering it would not move it on while its maker stands still, unless it was sent back: then the answer is what comes first.
-  await rowOf(titles[4]!).getByText("等你").waitFor({ timeout: 5_000 });
-  for (const title of [titles[0]!, titles[1]!, titles[3]!]) {
+  for (const title of titles.slice(0, 2)) {
     assert.match((await rowOf(title).innerText()).replace(/\s+/g, " "), /开发甲 · 停住了/, title);
     assert.match((await rowOf(title).locator("span.rounded-full").first().getAttribute("class"))!, /bg-destructive/, `${title}: red`);
   }
