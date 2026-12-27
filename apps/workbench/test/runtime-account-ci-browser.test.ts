@@ -8,6 +8,39 @@ const skip = !modulePath && process.env.EVOLOOP_BROWSER_TEST_REQUIRED !== "1" &&
 const fixtureDir = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
 const dist = resolve(import.meta.dirname, "../dist");
 
+/** What `work` answers within `ms`, or undefined. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  work.catch(() => {});
+  try { return await Promise.race([work, new Promise<undefined>(done => { timer = setTimeout(done, ms); })]); }
+  finally { clearTimeout(timer); }
+}
+
+/**
+ * What the page is doing when a click has timed out, for the log of the run: how soon its main thread answers and the longest it was held, how many frames
+ * it draws in a second, and what is animating. A click that waits "to be visible, enabled and stable" with no word after it got no two frames, and this says
+ * whether the page or the machine held them. Only said: the test fails as it did.
+ */
+async function pageState(page: any): Promise<string> {
+  try {
+    const asked = Date.now();
+    if (await within(page.evaluate("1"), 10_000) === undefined) return "主线程 10 秒没应声";
+    const answered = Date.now() - asked;
+    // A string, so that nothing the test runner adds to functions goes to the page. The timer ends the second even when no frame comes.
+    const seen = await within<any>(page.evaluate(`new Promise(done => {
+      let frames = 0, held = 0;
+      new PerformanceObserver(list => { for (const one of list.getEntries()) held = Math.max(held, one.duration); }).observe({ type: "longtask", buffered: true });
+      const count = () => { frames++; requestAnimationFrame(count); };
+      requestAnimationFrame(count);
+      setTimeout(() => done({ frames, held: Math.round(held), visible: document.visibilityState,
+        animations: document.getAnimations().filter(one => one.playState === "running").map(one => one.animationName || one.constructor.name) }), 1000);
+    })`), 5_000);
+    return `主线程 ${answered}ms 应声` + (seen ? `，最长一次被占住 ${seen.held}ms；1 秒出了 ${seen.frames} 帧；页面 ${seen.visible}；在跑的动画 ${seen.animations.join("、") || "没有"}` : "，但 5 秒没答出帧数");
+  } catch (error) {
+    return `问不出来：${String((error as Error).message).split("\n")[0]}`;
+  }
+}
+
 test("the runtime and collaboration account pages have their own navigation and the recovery controls follow configuration", { skip }, async t => {
   assert.ok(modulePath);
   const { chromium } = (await import(pathToFileURL(modulePath).href)).default;
@@ -65,7 +98,10 @@ test("the runtime and collaboration account pages have their own navigation and 
           assert.equal(await rail.locator("[data-today-rail]").count(), 0);
           if (managed) await rail.getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
           else assert.equal(await rail.getByRole("navigation", { name: "受管智能体" }).count(), 0);
-          if (mobile) await page.getByRole("button", { name: "关闭导航", exact: true }).click();
+          if (mobile) await page.getByRole("button", { name: "关闭导航", exact: true }).click().catch(async (error: unknown) => {
+            console.log(`点不到“关闭导航”时的页面：${await pageState(page)}`);
+            throw error;
+          });
         };
 
         await open(`${root}/runtime`);
