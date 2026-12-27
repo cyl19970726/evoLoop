@@ -238,6 +238,20 @@ test("the report reads the file each time, names what is wrong and what waits fo
   await put(path, right()); assert.deepEqual(await fine(), { state: "ok", sections: [] }); assert.equal(lines.length, 4, "nothing to say");
 });
 
+test("whatever section is wrong, its reason holds nothing that changes by itself: asked again hours later, the log has its one line", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
+  const path = file(), twice = { projectId, timeZone: "Asia/Shanghai" };
+  const contents: Array<[string, unknown]> = [...READ.map((section): [string, unknown] => [section, changed(section, "not this")]), ["projectTimeZones", changed("projectTimeZones", [twice, twice, { projectId: randomUUID(), timeZone: "nowhere" }])],
+    ["ownSessions", { ...changed("projectOwners", [{ projectId, actorId: "somebody" }]), ownSessions: { projects: [{ projectId, actorId: "lead", ownerActorId: "another", root: join(directory, "own"), repositories: [{ id: "app", name: "app", path: join(directory, "app"), defaultBranch: "main" }], models: [{ model: "m", name: "m", runtime: "codex", default: true }] }] } }],
+    ["the whole file", "{"]];
+  for (const [section, content] of contents) {
+    const lines: string[] = [], report = configurationReport([], () => loadIntegrations(path, { allowedRoots: null }), line => lines.push(line));
+    await put(path, content);
+    for (let asked = 0; asked < 5; asked++) { assert.notEqual((await report()).state, "ok", section); t.mock.timers.tick(3_661_001); }
+    assert.equal(lines.length, 1, `${section}: ${lines.join("\n")}`);
+  }
+});
+
 test("a request that needs a closed section is told which one, and /health names it without a login and stays 200", async () => {
   const wrong = await load(changed("sessionMessages", "not this")), token = "t".repeat(40);
   const app = await buildServer({ credentials: [{ token, actorId: "worker", projectIds: [projectId], permissions: ["task", "document", "session", "management"] }],
