@@ -36,8 +36,10 @@ export function place(from, to) {
   try { copyFileSync(from, to, constants.COPYFILE_EXCL); return "copy"; } catch (error) { return none(error); }
 }
 
+const isLink = (/** @type {string} */ path) => !!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink();
 /** The changes of a canvas that are under way or were made a moment ago, the oldest first. @param {string} root @returns {Change[]} */
 export function changes(root) {
+  if (isLink(join(root, SIDE, "aside"))) return [];
   let names = /** @type {string[]} */ ([]); try { names = readdirSync(join(root, SIDE, "aside"), { withFileTypes: true }).filter(item => /^\d/.test(item.name) && item.isDirectory()).map(item => item.name).sort(); } catch { return []; }
   return names.map(name => {
     const dir = join(root, SIDE, "aside", name), { about, old, next } = parts(dir), state = [old, next].map(file => lstatSync(file, { throwIfNoEntry: false })?.isFile() ? "1" : "0").join("");
@@ -78,6 +80,7 @@ export async function put(root, path, was, next, hand = false) {
   const dir = join(root, SIDE, "aside", `${Date.now()}-${randomUUID().slice(0, 8)}`), { about, old, next: to } = parts(dir), given = next !== null && typeof next === "object" && "file" in next ? next.file : null;
   const say = (/** @type {string | Buffer | null} */ was, stamp = stampOf(full)) => JSON.stringify({ path, real: relative(root, full), hand, stamp, was: was === null ? null : hash(was), now: next === null ? null : hash(given ? readFileSync(given) : /** @type {string | Buffer} */ (next)) });
   if (next !== null) await mkdir(dirname(full), { recursive: true });
+  if (isLink(dirname(dir))) unlinkSync(dirname(dir));
   await mkdir(dir, { recursive: true });
   let moved = false;
   try {

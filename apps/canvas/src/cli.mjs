@@ -251,7 +251,7 @@ const commands = {
     if (!from) throw new CanvasError("用法：merge 我的画布 对方发来的文件夹或 .zip", "USE");
     const at = resolve(from), room = /\.zip$/i.test(at) ? await mkdtemp(join(tmpdir(), "canvas-from-")) : null;
     try {
-      if (room) for (const { name, body } of unzip(await readFile(at))) { const to = join(room, name); if (!to.startsWith(room + sep) || /(^|[\\/])\.canvas[\\/]aside[\\/]/.test(name)) continue; await mkdir(dirname(to), { recursive: true }); await writeFile(to, body); }
+      if (room) for (const { name, body } of unzip(await readFile(at))) { const to = join(room, name); if (!to.startsWith(room + sep) || /(^|[\\/])\.canvas[\\/]aside[\\/]/i.test(name)) continue; await mkdir(dirname(to), { recursive: true }); await writeFile(to, body); }
       const other = await Folder.open(room ?? at);
       if (other.root === folder.root) throw new CanvasError("这就是同一张画布", "USE");
       const { came, clash, words, version } = await takeIn(folder, other, flags.by ?? "对方");
