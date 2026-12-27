@@ -146,7 +146,6 @@ import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { nominatorClass, senderClassesFrom, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientConfig, resolveLineRecipient } from "./session-line/recipient.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
-import { besideConfiguration, OutsideSchedules } from "./outside-schedules/service.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -969,7 +968,7 @@ const schedRetentionStart = setTimeout(runSchedRetention, 60_000);
 schedRetentionStart.unref();
 const schedRetention = setInterval(runSchedRetention, 6 * 3600 * 1000);
 schedRetention.unref();
-const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, opsAlertPump } =
+const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, opsAlertPump } =
   noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings: () => unreadableSettings });
 improvementProblems = () => improvementPump.problems();
 const businessBeforeMessage = sessionMessageCanStart({ workflow: service, service: messageService, principals: currentIdentity,
@@ -1387,7 +1386,7 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   terminals,
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
-  outsideSchedules: new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), log: line => console.warn(line) }),
+  outsideSchedules,
   capabilityTrials,
   ...taskRoutes({ pool, clock, service, personsOf }),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,

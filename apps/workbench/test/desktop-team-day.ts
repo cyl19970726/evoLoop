@@ -110,3 +110,11 @@ export function itsTalk({ squads = true } = {}): ReturnType<typeof aDay> {
       recentlyAnswered: [{ id: uuid(501), title: "导出要不要带备注", question: "", state: "answered", proposedBy: signs(5), taskId: null, sessionId: of(5), turnId: null, answer: "带", reason: null, answeredBy: "as-me", at: at("12:30"), askedAt: at("12:10"), expiresAt: null, defaultAnswer: null, expiryNote: null, category: null, delivery: null }] }),
     ...Object.fromEntries([...early, ...last].map(({ id }, n) => [`resource:messageWords:${id}`, read({ words: words[n - early.length] ?? "早上说的一句" })])) } };
 }
+/** The same day with who belongs together written down (board 42), and the open work of it. `into`: other squads than these three. */
+export function itsSquads(into?: Array<{ name: string; title: string; lead: string | null; members: string[] }>): ReturnType<typeof itsTalk> {
+  const talk = itsTalk({ squads: false }), work = itsWork().resources, day = talk.resources["resource:teamDay"] as { data: { said: object[] } }, file = talk.resources["resource:teamFile"] as { data: object };
+  const more = (n: number, from: number, to: number) => Array.from({ length: n }, (_, k) => ({ id: uuid(3500 + from * 20 + k), at: at(`10:${10 + k}`), from: `as-${from}`, sessionId: uuid(200 + to) }));
+  return { ...talk, resources: { ...talk.resources, ...Object.fromEntries(["openWork", "goalMap", "closings"].map(name => [`resource:${name}`, work[`resource:${name}`]])), [`resource:taskFollowUp:${uuid(410)}`]: work[`resource:taskFollowUp:${uuid(410)}`],
+    "resource:teamDay": { ...day, data: { ...day.data, said: [...day.data.said, ...more(6, 2, 5), ...more(3, 7, 2)] } },
+    "resource:teamFile": { ...file, data: { ...file.data, squads: into ?? [{ name: "reception", title: "接待组", lead: "A 群助手", members: ["B 群助手", "C 群助手"] }, { name: "dev", title: "开发组", lead: "开发甲", members: ["开发乙"] }, { name: "trial", title: "体验组", lead: null, members: ["独立体验"] }] } } } };
+}

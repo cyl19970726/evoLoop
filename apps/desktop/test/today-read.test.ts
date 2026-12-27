@@ -5,6 +5,7 @@ import { ServiceError, type Api } from "../src/main/api";
 import { maxEventPages, maxWorkPages, readClosings, readOpenWork } from "../src/main/today";
 import { resourceFits } from "../src/main/shapes";
 import { computerZone, dayOf, midnightOf } from "../src/shared/day";
+import { client, see, service, signedIn, tempDir } from "./fixture/setup";
 
 const projectId = randomUUID();
 /** A service that pages as the real one does, and remembers what it was asked. */
@@ -85,6 +86,13 @@ test("a copy kept by a client from before the steps is not taken for one that sa
   const { at, ...before } = { id: "a", title: "甲", owner: null, state: "todo", at: {} };
   assert.deepEqual([[at], [undefined]].map(([each]) => resourceFits("openWork", { tasks: [{ ...before, at: each }], more: false })), [true, false]);
   assert.deepEqual([{ came: 0 }, {}].map(more => resourceFits("closings", { day: "2026-01-15", zone: "UTC", tasks: [], more: false, ...more })), [true, false]);
+});
+
+test("open work kept by a client that worked out less of it is read again, though nothing changed since", async t => {
+  const from = await service(t), app = client(t, tempDir(t)); let asked = 0;
+  from.routes = (method, path) => method === "GET" && path === "/work-management/index" ? (asked += 1, { status: 200, body: { items: [], nextCursor: null, total: 0 } }) : null;
+  const spaceId = await signedIn(app, from), kept = { tasks: [{ id: "a", title: "甲", owner: null, state: "todo", at: {} }], more: false }; app.opened(spaceId)!.store.putResource("openWork", "", { body: kept, version: null, stale: false });
+  await see<{ tasks: unknown[] }>(app, spaceId, { name: "openWork" }).until(item => item.data?.tasks.length === 0 && item.freshness === "current"); assert.equal(asked, 1);
 });
 
 test("a day with more events than are read is said to be only a part", async () => {

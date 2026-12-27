@@ -3,12 +3,13 @@
 // 现在 card on top of the centre (what it does now, the four steps, how long, its last sign of life; amber with 卡在 / 等谁 when stuck), and
 // the right rail's four cards (手上的活, 最近做完, 花了多少, 你能对它做什么). The page passes readings in; nothing here reads on its own, and a
 // missing reading is said in owner words, never drawn as 0.
-import { useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
 import {
   AgentAvatar, Button, Chip, DayBars, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
   Icon, IconButton, Ring, StatusTag, Steps, cn, type LitTone, type StatusTone, type Tone,
 } from "@evoloop/ui";
+import { PageActive } from "../../shared/ui/pageActive";
 import { ShortTime } from "../../shared/ui/ShortTime";
 import { spanText } from "../../shared/shanghaiTime";
 import { taskSteps } from "../../shared/taskSteps";
@@ -37,7 +38,7 @@ function StatusSentence({ chip }: { chip: HeadChip }) {
   return <><span className="sr-only">，</span><span className="session-status-badge sr-only" data-tone={chip.statusTone}>{chip.title}</span></>;
 }
 
-export function AgentHeader({ name, look, line, chip, menu, back, switcher }: {
+export function AgentHeader({ name, look, line, chip, menu, onMenu, back, switcher }: {
   name: string; look: AgentLook;
   /** 对话 / 并排 / 阅读, beside the state and before ···. */
   switcher?: ReactNode;
@@ -45,8 +46,15 @@ export function AgentHeader({ name, look, line, chip, menu, back, switcher }: {
   line: string;
   chip: HeadChip;
   menu: HeaderMenuAction[];
+  /** The ··· menu is about to open, or to close. */
+  onMenu?: ((open: boolean) => void) | undefined;
   back?: ReactNode;
 }) {
+  // A visited page stays mounted, hidden, and the menu is drawn outside it: left open, it would hang over the page gone Back to.
+  const shown = useContext(PageActive);
+  const [open, setOpen] = useState(false);
+  const change = (next: boolean) => { setOpen(next); onMenu?.(next); };
+  useEffect(() => { if (!shown && open) change(false); }, [shown]);
   return <header className="agent-header session-detail-header -mx-3 flex min-w-0 shrink-0 items-center gap-x-3.5 gap-y-1.5 border-b border-border px-3 py-3 compact:-mx-8 compact:px-8 compact:py-4" data-agent-header="">
     {back}
     <AgentAvatar glyph={look.glyph} tone={look.tone} shape={look.shape} ground="panel" size={44} />
@@ -61,7 +69,7 @@ export function AgentHeader({ name, look, line, chip, menu, back, switcher }: {
       {chip.inHeader && <StatusSentence chip={chip} />}
     </span>
     {switcher}
-    <DropdownMenu>
+    <DropdownMenu open={open && shown} onOpenChange={change}>
       <DropdownMenuTrigger asChild>
         <IconButton label="更多：重新读取、诊断、关闭这个智能体" icon={<MoreHorizontal aria-hidden="true" strokeWidth={1.8} />} variant="secondary" data-agent-menu="" />
       </DropdownMenuTrigger>
