@@ -54,6 +54,7 @@ test("what is not known is not said: a day not read to its end, a Session not kn
   assert.deepEqual(seen({ detail: task({ deliveries: [made({ createdAt: at("20:00", 14) })] }), item: item({ since: at("20:00", 14) }) }).at(-1), [null, "独立体验手上空着", "late"], "whether they looked at it yesterday is not among today's");
   assert.deepEqual(seen({ awaited: null }), [["11:55", "开发交了", "done"]], "a person, or somebody the team does not list");
   assert.deepEqual(seen({ who: () => null, awaited: null })[0], ["11:55", "有人交了", "done"]);
+  assert.deepEqual(seen({ awaited: null, words: "还没人试" }), [["11:55", "开发交了", "done"], [null, "还没人试", "late"]], "nobody was asked to: over the lines there is no name that says whom it waits for");
 });
 
 test("sent back: tried before that and made again after it, each by whoever's it was", () => {
@@ -272,6 +273,18 @@ test("whom it waits for is only making it, or trying it, where that is what is w
   assert.deepEqual(does("统筹", { step: "做", waits: "check", by: "leader" }), ["统筹在办这件，到 12:26"]);
   assert.deepEqual(does("统筹", { step: "写清", waits: "assign", by: "leader" }), ["统筹在办这件，到 12:26"]);
   assert.deepEqual(does("统筹", { step: "试", waits: "held", why: "ended", over: true, by: "leader" }, task()), ["统筹在办这件，到 12:26"]);
+});
+
+test("left to the lead by a Session of a person's own: that is said once, as it is now, and not by the service's note as well", () => {
+  const of = { detail: task({ deliveries: [] }), awaited: lead, words: "PR 已经合了，等统筹收", followUp: { at: at("13:20"), text: "统筹：PR 已经合了，任务还没交付好，等统筹收", noted: true as const } };
+  const says = (waits: Item["waits"], late: boolean) => seen({ ...of, late, item: item({ step: "做", waits, by: "leader", from: null }) }).filter(([, text]) => text!.includes("PR 已经合了"));
+  assert.deepEqual([says("lead", false), says("lead", true)], [[[null, "PR 已经合了，等统筹收", "quiet"]], [[null, "PR 已经合了，等统筹收", "late"]]]);
+  // What the lead wrote of it is theirs, and is said.
+  assert.deepEqual(seen({ ...of, followUp: { at: at("13:20"), text: "统筹：我来收" }, item: item({ step: "做", waits: "lead", by: "leader", from: null }) }).slice(-2), [["13:20", "统筹：我来收", "quiet"], [null, "PR 已经合了，等统筹收", "late"]]);
+  // Where the last line says something else, what was written is still to be read.
+  assert.equal(seen({ ...of, words: "等你定", item: item({ step: "做", waits: "lead", by: "leader", from: null, yours: true }) }).filter(([, text]) => text!.includes("PR 已经合了")).length, 1);
+  // An older service does not say that it was left: then the note is all there is of it.
+  assert.equal(says("assign", true).length, 2);
 });
 
 test("who gave their word on it and speaks of it once more is not trying it again", () => {

@@ -73,6 +73,7 @@ test("the last seven days: what was really used and what was handed over, each o
   assert.deepEqual(week.days, [["2026-01-01", "四", 1, 0], ["2026-01-02", "五", 0, 0], ["2026-01-03", "六", 0, 0], ["2026-01-04", "日", 0, 0], ["2026-01-05", "一", 1, 0], ["2026-01-06", "二", 1, 1], ["2026-01-07", "三", 1, 0]]
     .map(([day, name, used, handed]) => ({ day, name, used, handed })));
   assert.deepEqual([week.used, week.handed, week.rework], [4, 1, 1]);
+  assert.equal(weekOf(mapOf([task("1", "doing", null, { again: "broke" }), task("2", "rework", null)]), mine, now, zone)!.rework, 1, "one whose Run broke off was sent back by nobody");
 });
 
 test("a service that does not say whom a Task was given to: nothing is counted, and it is not said that nobody did anything or looked", () => {
