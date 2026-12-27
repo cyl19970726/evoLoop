@@ -26,6 +26,8 @@ import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
 import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
+import { findDocuments } from "./docs";
+import type { DocFound } from "../shared/docs";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
@@ -97,11 +99,11 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "roleSkills" }, { name: "teamFile" }];
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile"]);
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
 /** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, and the team is written anew, while nobody does. */
-const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile"]);
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const untoldEveryMs = 300_000;
@@ -667,6 +669,11 @@ export class Space {
       const { body } = await this.deps.api.read<{ body: string }>(projectPath(this.deps.info.projectId, `/roles/${roleId}/skills/${name}?commit=${commit}&hash=${hash}`));
       return { ok: true, value: { words: body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim() } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** 文档's search and 看全部: asked of the service each time (main/docs.ts). */
+  findDocuments(asked: { search?: string; kind?: "report"; cursor?: string }): Promise<Reply<DocFound>> {
+    if (!this.mayRead()) return Promise.resolve({ ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } });
+    return findDocuments(this.deps.api, this.deps.info.projectId, asked).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error: failureOf(error) }));
   }
   /** A web-format Document, read for a view of its own (main/webdoc.ts). */
   webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {

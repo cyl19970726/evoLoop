@@ -440,3 +440,38 @@ test('no Leader is one line in the log, one that comes later is told, and a refu
   fails=false;at(131);await flaky.tick();assert.equal(flaky.told.length,1);
   await absent.tick();assert.deepEqual(absent.told,[],'told already');
 });
+
+/** What a try that is told to log in writes down, or one that hears of the quota again. */
+const nowSays=(holdId:string,category:'authentication_failed'|'quota_exhausted')=>pool.query('UPDATE runtime_provider_hold SET category=$3 WHERE project_id=$1 AND hold_id=$2',[projectId,holdId,category]);
+
+test('a login found gone after the Leader was told of a spent quota: it hears that once more, and only once',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},hold=await stops(await session());
+  const {told,tick,posts}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);assert.match(told[0]!,/额度用完了/);
+  at(70);await tick();assert.equal(told.length,1,'nothing new');
+  await nowSays(hold.id,'authentication_failed');at(90);await tick();
+  assert.equal(told.length,2);assert.match(told[1]!,/Codex .*额度用完.*登录也失效了.*要先有人重新登录/);assert.ok(told[1]!.includes(clockOf(0)),'since when');
+  assert.ok(told[1]!.includes(hold.nextProbeAt!),'when it is tried again');
+  await tick();await nowSays(hold.id,'quota_exhausted');at(100);await tick();await nowSays(hold.id,'authentication_failed');at(110);await tick();
+  const restarted=telling(()=>lead);await restarted.tick();
+  assert.deepEqual([told.length,posts(),restarted.posts()],[2,2,0],'back and forth, or after a restart, it is not said again');
+  at(125);await letGo();at(131);await tick();assert.equal(told.length,3);assert.match(told[2]!,/恢复了/);
+});
+
+test('a Leader who was told of the login within the hour, or who cannot read, does not hear of it apart',async()=>{
+  const lead={sessionId:await session('claude'),provider:'claude' as const},hold=await stops(await session());
+  await nowSays(hold.id,'authentication_failed');
+  const {told,tick}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);assert.match(told[0]!,/登录失效了/);
+  at(90);await tick();await nowSays(hold.id,'quota_exhausted');await tick();await nowSays(hold.id,'authentication_failed');at(120);await tick();
+  assert.equal(told.length,1);
+});
+
+test('a login found gone is not told to a Leader on that very provider, nor once the pause is over',async()=>{
+  let lead:Leader={sessionId:await session('claude'),provider:'claude'};
+  const hold=await stops(await session()),{told,tick}=telling(()=>lead);
+  at(61);await tick();assert.equal(told.length,1);
+  const there=lead;lead={sessionId:await session(),provider:'codex'};
+  await nowSays(hold.id,'authentication_failed');at(70);await tick();assert.equal(told.length,1,'it could not read it');
+  await letGo();lead=there;at(71);await tick();assert.equal(told.length,1);
+});

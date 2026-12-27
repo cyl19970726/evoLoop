@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { composeRoles, readRoleCompositions, roleSourceLines, type UnreadableRole } from "../src/role-composition.js";
+import { composeRoles, readRoleCompositions, unreadableProjects, roleSourceLines, type UnreadableRole } from "../src/role-composition.js";
 
 const P = "p", Q = "q";
 const action = (actorId: string, actionType: string, projectId = P) => ({ projectId, actorId, actionType });
@@ -88,4 +88,13 @@ test("the log names a Role whose settings cannot be read, and does not go on to 
 test("a team and a role.yml that cannot be read at once: whoever has no known Role has no action grants either", async () => {
   const roles = await readRoleCompositions({ query: async () => ({ rows: [{ project_id: P, role_id: "dev", version: 1, spec: { can: ["pr.create"], future: 1 } }] }) } as never);
   assert.deepEqual(composeRoles(config(), roles, [], new Set([P])).residentQueue.actionGrants.map(g => `${g.projectId}:${g.actorId}`), ["q:dev-1"]);
+});
+
+test("the projects with settings that cannot be read: of the team or of a Role, but not of one that is retired, which nobody can work as or clear", async () => {
+  const roles = async (projectId: string, state: string) => { const unreadable: UnreadableRole[] = [];
+    await readRoleCompositions({ query: async () => ({ rows: [{ project_id: projectId, role_id: "dev", version: 1, spec: { future: 1 }, state }] }) } as never, unreadable); return unreadable; };
+  const team = { projectId: P, version: 1, part: "future" }, active = await roles(P, "active"), retired = await roles(P, "retired"), rejected = await roles(P, "rejected");
+  assert.deepEqual([unreadableProjects([team], []), unreadableProjects([], active), unreadableProjects([], retired), unreadableProjects([], rejected)], [[P], [P], [], []]);
+  assert.deepEqual(unreadableProjects([{ ...team, projectId: Q }], [...retired, ...active, ...await roles(P, "retirement-pending")]), [Q, P]);
+  assert.match(roleSourceLines([], retired).warnings.join(), /project p, Role dev/, "the log still says it");
 });
