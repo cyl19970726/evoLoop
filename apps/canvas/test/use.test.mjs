@@ -177,7 +177,7 @@ test("what people ran into", { skip: chrome ? false : "no Chrome on this machine
     await writes("我改的标题"); await till(async () => (await text("body")).includes(said), "that it waits"); await pause(200); assert.equal(await stands("我改的标题"), false);
     await lose();
     await till(async () => (await shown()).includes("我改的标题"), "the words"); assert.ok((await shown()).includes("智能体加的")); await till(async () => (await text("body")).includes(said), "that it waits still");
-    await writeFile(list, good); await till(() => stands("我改的标题"), "it to be saved"); await till(() => page.run(`import("/web/base/shelf.mjs").then(async shelf => { await shelf.openShelf(); return !(await shelf.names("")).length; })`), "the browser to let go of it"); assert.equal(await stands("智能体加的"), true);
+    await writeFile(list, good); await till(() => stands("我改的标题"), "it to be saved"); await till(() => page.run(`new Promise(done => { const ask = indexedDB.open("canvas-waits"); ask.onsuccess = () => { const many = ask.result.transaction("left").objectStore("left").count(); many.onsuccess = () => { ask.result.close(); done(many.result === 0); }; }; })`), "the browser to let go of it"); assert.equal(await stands("智能体加的"), true);
   })),
   t.test("a board the agent takes away from under the person's words: told, seen as it was, and put back with one press", () => onPage(async ({ dir, click, type, key, text, press, many }) => {
     const at = join(dir, "2.dc.html"), now = () => readFile(at, "utf8").catch(() => ""), list = async () => JSON.parse(await readFile(join(dir, "canvas.json"), "utf8")); await click("p", 2, "2.dc.html"); await key(...all); await type("我自己写的话"); await key(...Esc); await till(async () => /我自己写的话/.test(await now()), "the words to be in the file");
