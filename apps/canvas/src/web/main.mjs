@@ -313,10 +313,9 @@ try {
     else if (kind === "away") { S.away = true; if (!moved) toast("画布关了。跟智能体说“把画布再打开”，这一页自己会接上", null, 600_000, "away"); }
     else { S.away = moved = false; clearToast("away"); toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !old) { old = true; anew(); } }); }
   });
-  // After it listens: what is written meanwhile is not to be missed.
-  if (!plain) { await waited(); takeUp(); }
   stage.focus({ preventScroll: true });
-  /** @type {any} */ (window).canvasReady = allDrawn();
+  // It listens already: what is written meanwhile is not missed. And the page is the person's: what they have begun by then keeps the focus.
+  /** @type {any} */ (window).canvasReady = (async () => { if (!plain) { await waited(); takeUp(); } return allDrawn(); })();
 } catch (error) { app.replaceChildren(h("div.gone", null, `打不开这张画布：${/** @type {Error} */ (error).message}`)); }
 /** Once every board of the page is on the wall, whether by its text or by its script. */
 async function allDrawn() {
