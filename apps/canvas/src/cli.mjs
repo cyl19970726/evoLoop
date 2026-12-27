@@ -3,12 +3,13 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, openSync, realpathSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { after, areaCalled, areasOf, carry, closeAfter, inTheWay, placeIn } from "./board/areas.mjs";
+import { LINK } from "./service/files.mjs";
 import { CanvasError, Folder, changedBetween, hash, ownCanvas, tellThread } from "./service/folder.mjs";
 import { INDEX, blankBoard, boardsOn, freeSpot, isBoard, nameOf, numbers, tidy, writeIndex } from "./board/format.mjs";
 import { tellDifferences } from "./board/differ.mjs";
@@ -130,7 +131,7 @@ const commands = {
     if (now) await ask(now, "stay");
     if (!now) {
       await folder.ownSide();
-      const was = await lastPort(folder), log = join(folder.side, "server.log"), out = openSync(log, "w");
+      const was = await lastPort(folder), log = folder.own("server.log"), out = openSync(log, "w");
       // Its working directory is the canvas: a program that lists what is served on this machine can tell by it whose work this is.
       const child = spawn(process.execPath, [program, "serve", folder.root, ...flags.port ? ["--port", String(flags.port)] : was ? ["--port", String(was), "--or-any"] : []], { cwd: folder.root, detached: true, stdio: ["ignore", out, out] });
       child.unref();
@@ -147,10 +148,10 @@ const commands = {
     const port = whole(flags.port, 0);
     const made = await start(port).catch(error => { if (flags["or-any"]) return start(0); throw error; });
     let over = false;
-    const end = async () => { if (over) return; over = true; await rm(join(folder.side, "server.json"), { force: true }); await made.close(); process.exit(0); };
+    const end = async () => { if (over) return; over = true; await rm(folder.own("server.json"), { force: true }); await made.close(); process.exit(0); };
     await folder.ownSide();
-    await writeFile(join(folder.side, "server.json"), `${JSON.stringify({ url: made.url, port: made.port, pid: process.pid, key: made.key, program: which })}\n`);
-    await writeFile(join(folder.side, "port.json"), `${JSON.stringify({ port: made.port })}\n`);
+    await writeFile(folder.own("server.json"), `${JSON.stringify({ url: made.url, port: made.port, pid: process.pid, key: made.key, program: which })}\n`);
+    await writeFile(folder.own("port.json"), `${JSON.stringify({ port: made.port })}\n`);
     say(made.url);
     process.on("SIGTERM", () => void end()); process.on("SIGINT", () => void end());
     await new Promise(() => undefined);
@@ -174,14 +175,14 @@ const commands = {
     return must.length ? 1 : 0;
   },
   async shot(folder, words, flags) {
-    if (flags.version) return await asOf(folder, Number(flags.version), then => commands.shot(then, words, { ...flags, version: undefined, out: flags.out ?? join(folder.side, "shots", `第 ${flags.version} 版`) }));
-    const dir = resolve(flags.out ?? join(folder.side, "shots")), only = await chosen(folder, words), { index } = await folder.read(), many = numbers(index);
-    await folder.ownSide(); await mkdir(dir, { recursive: true }); if (!flags.out) await oldAway(folder, dir, many);
+    if (flags.version) return await asOf(folder, Number(flags.version), then => commands.shot(then, words, { ...flags, version: undefined, own: (/** @type {string} */ name) => folder.own("shots", `第 ${flags.version} 版`, name) }));
+    const own = flags.own ?? ((/** @type {string} */ name) => folder.own("shots", name)), to = (/** @type {string} */ name) => flags.out ? join(resolve(flags.out), name) : own(name), dir = dirname(to("x")), only = await chosen(folder, words), { index } = await folder.read(), many = numbers(index);
+    await folder.ownSide(); await mkdir(dir, { recursive: true }); if (!flags.out && !flags.own) await oldAway(folder, dir, many);
     await with_(folder, async studio => {
-      if (flags.wall || !only.length && !words.length && flags.page) { const at = join(dir, "墙.png"); await writeFile(at, await studio.overview(flags.page)); say(at); if (!only.length) return; }
-      if (flags.in) { const area = called(index, flags.in), at = join(dir, `${area.name.replace(/[/\\:]/g, "_")}.png`); await writeFile(at, await studio.overview(index.notes[area.id].page, area.box)); say(at); if (!only.length) return; }
+      if (flags.wall || !only.length && !words.length && flags.page) { const at = to("墙.png"); await writeFile(at, await studio.overview(flags.page)); say(at); if (!only.length) return; }
+      if (flags.in) { const area = called(index, flags.in), at = to(`${area.name.replace(/[/\\:]/g, "_")}.png`); await writeFile(at, await studio.overview(index.notes[area.id].page, area.box)); say(at); if (!only.length) return; }
       const files = only.length ? only : [...many.keys()];
-      for (const file of files) { const { body, trouble } = await studio.shot(file, Number(flags.scale) || 1, { el: flags.el }), at = join(dir, `${pictureOf(file, many)}${flags.el ? `-${String(flags.el).replace(/[^\w.]/g, "_")}` : ""}.png`); await writeFile(at, body); say(`${at}　${nameOf(index, file)}${trouble.length ? `　出错：${trouble[0]}` : ""}`); }
+      for (const file of files) { const { body, trouble } = await studio.shot(file, Number(flags.scale) || 1, { el: flags.el }), at = to(`${pictureOf(file, many)}${flags.el ? `-${String(flags.el).replace(/[^\w.]/g, "_")}` : ""}.png`); await writeFile(at, body); say(`${at}　${nameOf(index, file)}${trouble.length ? `　出错：${trouble[0]}` : ""}`); }
     });
   },
   async said(folder, _words, flags) {
@@ -251,7 +252,7 @@ const commands = {
     if (!from) throw new CanvasError("用法：merge 我的画布 对方发来的文件夹或 .zip", "USE");
     const at = resolve(from), room = /\.zip$/i.test(at) ? await mkdtemp(join(tmpdir(), "canvas-from-")) : null;
     try {
-      if (room) for (const { name, body } of unzip(await readFile(at))) { const to = join(room, name); if (!to.startsWith(room + sep)) continue; await mkdir(dirname(to), { recursive: true }); await writeFile(to, body); }
+      if (room) for (const { name, body } of unzip(await readFile(at))) { const to = join(room, name); if (!to.startsWith(room + sep) || /(^|[\\/])\.canvas[\\/]aside[\\/]/i.test(name)) continue; await mkdir(dirname(to), { recursive: true }); await writeFile(to, body); }
       const other = await Folder.open(room ?? at);
       if (other.root === folder.root) throw new CanvasError("这就是同一张画布", "USE");
       const { came, clash, words, version } = await takeIn(folder, other, flags.by ?? "对方");
@@ -273,7 +274,7 @@ async function oldAway(folder, dir, many) {
   if (gone.length) say(`去掉了 ${gone.length} 张改动以前拍的图：${gone.join("、")}`);
 }
 /** What was said on a canvas may not be meant for the one who gets it. @param {Folder} folder @param {Record<string, any>} flags */
-const wordsStay = async (folder, flags) => { const { threads } = await folder.comments(); if (threads.length && !flags.words) say(`说过的 ${threads.length} 条话没有带。要一起给，加 --words`); const { unread, odd } = await folder.read(); for (const [path, why] of Object.entries(unread)) say(`${path} ${why}，图里没有，文件带上了`); for (const path of odd) say(`${path} 没有带：文件名里只能有字母、数字、汉字、- 和 _`); };
+const wordsStay = async (folder, flags) => { const { threads } = await folder.comments(); if (threads.length && !flags.words) say(`说过的 ${threads.length} 条话没有带。要一起给，加 --words`); const { unread, odd } = await folder.read(); for (const [path, why] of Object.entries(unread)) say(why === LINK ? `${path} 没有带：${why}` : `${path} ${why}，图里没有，文件带上了`); for (const path of odd) say(`${path} 没有带：文件名里只能有字母、数字、汉字、- 和 _`); };
 /** After these an agent reads what came of it. */
 const NEEDS = ["check", "shot", "said", "wait", "answer", "keep", "diff"];
 const pause = (/** @type {number} */ ms) => new Promise(done => setTimeout(done, ms));
@@ -291,7 +292,7 @@ function free(index, page, box, but) { const what = inTheWay(index, page, box, b
 async function asOf(folder, n, work) {
   const { index, texts } = await folder.version(n), dir = await mkdtemp(join(tmpdir(), "canvas-then-"));
   try {
-    for (const path of await folder.list()) if (!isBoard(path) && path !== INDEX) await cp(folder.at(path), join(dir, path));
+    for (const path of await folder.list()) if (!isBoard(path) && path !== INDEX) { const body = await folder.bytes(path); if (body) { await mkdir(dirname(join(dir, path)), { recursive: true }); await writeFile(join(dir, path), body); } }
     for (const [path, { text }] of Object.entries(texts)) { await mkdir(dirname(join(dir, path)), { recursive: true }); await writeFile(join(dir, path), text); }
     await writeFile(join(dir, INDEX), writeIndex(index));
     return await work(new Folder(realpathSync(dir)));
@@ -307,7 +308,7 @@ function picked(index, words) {
   const many = [...numbers(index)];
   return words.map(word => { const found = index.boards[word] ? word : many.find(([path, n]) => String(n) === word || path.replace(/(\.dc)?\.html?$/, "") === word || nameOf(index, path) === word)?.[0]; if (!found) throw new CanvasError(`没有“${word}”这一块`, "GONE"); return found; });
 }
-async function lastPort(/** @type {Folder} */ folder) { try { return JSON.parse(await readFile(join(folder.side, "port.json"), "utf8")).port; } catch { return 0; } }
+async function lastPort(/** @type {Folder} */ folder) { try { return JSON.parse(await readFile(folder.own("port.json"), "utf8")).port; } catch { return 0; } }
 /** Which program this is: where it lies and every file of it. */
 async function mark() {
   const at = dirname(fileURLToPath(import.meta.url)), names = (await readdir(at, { recursive: true })).filter(name => extname(name)).sort();
@@ -324,7 +325,7 @@ async function close(folder, now) {
 /** The service of this very canvas, if it is up. @param {Folder} folder @returns {Promise<{ url: string, port: number, key: string, pid?: number, program?: string, eyes?: number } | null>} */
 async function running(folder) {
   try {
-    const now = JSON.parse(await readFile(join(folder.side, "server.json"), "utf8"));
+    const now = JSON.parse(await readFile(folder.own("server.json"), "utf8"));
     if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(now.url)) return null;
     const answer = await fetch(`${now.url}api/who`, { signal: AbortSignal.timeout(1500) });
     const who = await answer.json();
@@ -339,7 +340,7 @@ async function with_(folder, work) { const made = await serve(folder); try { ret
 /** @param {Folder} folder @returns {Promise<string[]>} */
 async function unread(folder) {
   const [{ trouble }, { broken }] = await Promise.all([folder.read(), folder.comments()]);
-  return [...trouble.filter(say => /读不懂|文件名里只能有/.test(say)), ...broken ? [".canvas/comments.json 读不懂，说过的话都看不到了；修好它，或等下一句话时它会改名留在旁边"] : []];
+  return [...trouble.filter(say => /读不懂|文件名里只能有|这是个链接/.test(say)), ...broken ? [".canvas/comments.json 读不懂，说过的话都看不到了；修好它，或等下一句话时它会改名留在旁边"] : []];
 }
 /** @param {string[]} args @returns {Promise<number>} what the program ends with */
 export const main = args => run(args).catch(error => { const known = error instanceof CanvasError || error?.code?.startsWith?.("ERR_PARSE_ARGS"), said = /EACCES|EPERM|EROFS/.test(error?.code) ? `这里写不进去：${error.path ?? ""}。换个能写的地方，或把权限打开` : error?.code === "ENOSPC" ? "磁盘满了，没有写成" : known ? error.message : error.stack; process.stderr.write(`${said}\n`); return 2; });

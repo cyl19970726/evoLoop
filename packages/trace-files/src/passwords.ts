@@ -12,7 +12,7 @@ const EMAIL = "(?:(?<![\\w.+-])[\\w.+-]{0,64}(?:…|\\.{3}|\\*{2,8})?@[\\w-]{1,6
 export const ADDRESS = new RegExp(EMAIL, "i");
 
 // Links, paths, flags, days, times, versions, files, names of algorithms and amounts with a unit: letters and digits together, and still no password.
-const ORDINARY = /^(?:[a-z][\w+.-]*:\/\/|[.~]{0,2}\/|--?[a-z]{2}|#\d+$|\$[({A-Z_])|^\d{4}-\d\d(?:-\d\d)?(?!\d)|^\d{1,2}:\d\d|^v?\d+(?:\.\d+)+$|^[\w./-]+\.(?:[cm]?[jt]sx?|json|jsonl|md|ya?ml|env|txt|log|sh|py|sql|html|css|toml|png|jpe?g|pdf|csv|swift)$|^(?:sha|md|utf|base|aes|bcrypt|argon|oauth|http)-?\d+$|^\d+(?:px|ms|s|m|h|d|kb|mb|gb|%|rem|em)$/i;
+export const ORDINARY = /^(?:[a-z][\w+.-]*:\/\/|[.~]{0,2}\/|--?[a-z]{2}|#\d+$|\$[({A-Z_])|^\d{4}-\d\d(?:-\d\d)?(?!\d)|^\d{1,2}:\d\d|^v?\d+(?:\.\d+)+$|^[\w./-]+\.(?:[cm]?[jt]sx?|json|jsonl|md|ya?ml|env|txt|log|sh|py|sql|html|css|toml|png|jpe?g|pdf|csv|swift)$|^(?:sha|md|utf|base|aes|bcrypt|argon|oauth|http)-?\d+$|^\d+(?:px|ms|s|m|h|d|kb|mb|gb|%|rem|em)$/i;
 const NOTHING = /^(?:string|number|boolean|null|undefined|true|false|unknown|any|none|void|never|required|optional|missing|empty|wrong|invalid|hidden|unset)\b/i;
 
 const digits = (word: string): boolean => /^\d{4,}$/.test(word);
@@ -68,6 +68,12 @@ const RULES: Rule[] = [
   rule(`(?:助记词|mnemonic|(?:seed|recovery)[ -](?:phrase|words))[^a-z\\n]{1,12}(?:is[ \\t]+)?(?<v>[a-z]{3,8}(?:[ ,]+[a-z]{3,8}){11,23})`, always),
 ];
 
+/** Looked for only once everything else is covered: see `atLast` in `mask.ts`. An archive opened, and the words that open a wallet when they stand one to a line or have numbers, some of them covered by now. */
+const LATE: Rule[] = [
+  rule(`\\bunzip\\b[^\\n|;&]{0,200}?[ \\t]-P[ \\t]*(?<v>${QUOTED})`, word => like(word.replace(/^["']|["']$/g, ""))),
+  rule(`(?:助记词|mnemonic|(?:seed|recovery)[ -](?:phrase|words))[^a-z]{1,16}(?:is[ \\t]+(?:\\d[^a-z]{1,4})?)?(?<v>[a-z]{3,8}(?:[\\s,，、]+(?:\\d{1,2}[.、)）:：]?\\s*)?(?:[a-z]{3,8}|⟦遮住了⟧)){11,23})`, always),
+];
+
 /** Text kept inside another text writes its line ends as `\\n`. Here they are line ends again, at the same places. */
 export const unescaped = (text: string): string => text.replace(/(?<!\\)\\+[nr]|<w?br[ \t]{0,4}\/?>/g, sign => "\n".padStart(sign.length)).replace(/(?<!\\)\\+t/g, sign => "\t".padStart(sign.length));
 
@@ -76,13 +82,18 @@ export function passwordSpans(text: string, telling: (name: string) => boolean):
   const open = unescaped(text);
   return open === text ? spansIn(text, telling) : [...spansIn(text, telling), ...spansIn(open, telling)];
 }
+export function lateSpans(text: string): Span[] { const open = unescaped(text); return open === text ? ruled(text, LATE) : [...ruled(text, LATE), ...ruled(open, LATE)]; }
 function spansIn(text: string, telling: (name: string) => boolean): Span[] {
+  const spans = ruled(text, RULES);
+  blocks(text, telling, spans); columns(text, telling, spans);
+  return spans;
+}
+function ruled(text: string, rules: readonly Rule[]): Span[] {
   const spans: Span[] = [];
-  for (const { find, when } of RULES) for (const hit of text.matchAll(find)) {
+  for (const { find, when } of rules) for (const hit of text.matchAll(find)) {
     const [from, to] = (hit.indices!.groups!.v ?? hit.indices!.groups!.w)!, word = text.slice(from, to).replace(/<\/?[A-Za-z][^]*$/, "").replace(/["'`,;|)\]}>。】]{1,4}$/, "");
     if (word && when(word)) spans.push([from, from + word.length]);
   }
-  blocks(text, telling, spans); columns(text, telling, spans);
   return spans;
 }
 

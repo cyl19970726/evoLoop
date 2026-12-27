@@ -9,7 +9,7 @@ assets/…             pictures, videos, fonts
 .canvas/             versions, what was said, what the person is looking at, screenshots. The program's own: not edited by hand, not in git
 ```
 
-File names take letters, digits, Chinese characters, `-` and `_`. A board that lies in the folder but not in the index is given an empty place by itself.
+File names take letters, digits, Chinese characters, `-` and `_`. A canvas holds plain files and plain folders: a link in it is not read, written or taken away, and the canvas says which one it is. A board that lies in the folder but not in the index is given an empty place by itself.
 
 ## The index
 
