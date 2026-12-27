@@ -203,8 +203,8 @@ function standing({ item, late, words, day }: Known, going: boolean): Mark | nul
   if (item.yours) return as("在“今天”等你", "yours");
   // That somebody is at it a Run or the goal map tells; what only the Turns of the day tell, and those not read again, is not said.
   if (item.going) return going || item.byTurns && day && !day.whole ? null : as(words, "now");
-  // Whom that waits for, and how long, stands over the lines.
-  if (nothingSaid[item.waits] && !item.over) return null;
+  // Whom that waits for, and how long, stands over the lines; but not that it is for nobody.
+  if (nothingSaid[item.waits] && !item.over && !(item.waits === "try" && !item.by)) return null;
   return item.waits === "turn" && item.place === 1 ? as("下一件就是这件", "now") : as(words, late ? "late" : "quiet");
 }
 

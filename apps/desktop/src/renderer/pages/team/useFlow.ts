@@ -54,8 +54,8 @@ export function useFlow(clock: number) {
     const seen = seenTo(read.data?.followUp, since);
     return seen?.again ? { at: seen.again, by: seen.by } : null;
   } });
-  // The first time it is waited for; later one that has just come to wait too long stays where it is until that is read.
-  const [opened, setOpened] = useState(false), settled = known && (opened || !stopped.some(stop => stop.reading) && wanted.every(id => follows.has(id)));
+  // The first time it is waited for, and what there is to ask for is known from the list itself; later one that has just come to wait too long stays where it is until that is read.
+  const [opened, setOpened] = useState(false), settled = !!work && !!team && known && (opened || !stopped.some(stop => stop.reading) && wanted.every(id => follows.has(id)));
   if (settled && !opened) setOpened(true);
   return { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo };
 }

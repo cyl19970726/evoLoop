@@ -66,7 +66,7 @@ export interface ResourceTypes {
   /** One Task's row of the work index, as the list has it: what it must wait for before it is tried, why it does not count as waiting for its reader, and whether anybody has it. */
   taskWork: LeaderWorkTask;
   /** What was last written on how the Task is being seen to, by whom, and when it is looked at again. `followUp` null: nothing was. */
-  taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> | null };
+  taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> & Partial<Pick<TaskAttentionFollowUp, "reason">> | null };
   documents: Page<Document>;
   document: DocumentDetail;
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */

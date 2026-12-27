@@ -54,6 +54,7 @@ test("what is not known is not said: a day not read to its end, a Session not kn
   assert.deepEqual(seen({ detail: task({ deliveries: [made({ createdAt: at("20:00", 14) })] }), item: item({ since: at("20:00", 14) }) }).at(-1), [null, "独立体验手上空着", "late"], "whether they looked at it yesterday is not among today's");
   assert.deepEqual(seen({ awaited: null }), [["11:55", "开发交了", "done"]], "a person, or somebody the team does not list");
   assert.deepEqual(seen({ who: () => null, awaited: null })[0], ["11:55", "有人交了", "done"]);
+  assert.deepEqual(seen({ awaited: null, item: item({ by: null }), words: "还没人试" }), [["11:55", "开发交了", "done"], [null, "还没人试", "late"]], "nobody was asked to: over the lines there is no name that says whom it waits for");
 });
 
 test("sent back: tried before that and made again after it, each by whoever's it was", () => {

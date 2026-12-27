@@ -30,8 +30,8 @@ test("the map has as rework also what nobody sent back: a Run that broke off, a 
   const says = (facts: Facts, row: OfRow | null = null) => [stepsOf(facts, "我", id => id, null, standingOf(map("rework"), facts), null, "Asia/Shanghai", row).find(step => step.state === "now")!.note, reworkWords(facts, row)];
   assert.deepEqual(says(detail()), ["没做成，等重做", "没做成，等重做"]);
   assert.deepEqual(says(failed), ["检查没过，等重交", "检查没过，等重交"]);
-  assert.deepEqual(says(failed, { unasked: false, undone: "停住了：连不上模型" }), ["停住了：连不上模型", "停住了：连不上模型"]);
-  assert.deepEqual(says(sent, { unasked: false, undone: "停住了：连不上模型" }), ["开发甲返工", "返工"], "somebody did send it back");
+  assert.deepEqual(says(failed, { unasked: false, back: false, undone: "停住了：连不上模型" }), ["停住了：连不上模型", "停住了：连不上模型"]);
+  assert.deepEqual(says(sent, { unasked: false, back: false, undone: "停住了：连不上模型" }), ["开发甲返工", "返工"], "somebody did send it back");
 });
 
 test("the service's place decides which time it is, and what the step it stands at says", () => {

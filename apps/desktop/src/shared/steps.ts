@@ -153,12 +153,12 @@ const stepOf = ({ step, begun }: Pick<StandsAt, "step" | "begun">, held: boolean
 /** It came to nothing, and nobody sent it back. */
 export const undone = (why: StandsAt["why"]): string => why === "unsound" ? "检查没过，等重交" : "没做成，等重做";
 
-/** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; and, of what came to nothing without being sent back, how that is said. */
-export interface OfRow { unasked: boolean; undone: string }
+/** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; it was sent back, also where somebody found it good since; and, of what came to nothing without that, how it is said. */
+export interface OfRow { unasked: boolean; back: boolean; undone: string }
 /** `stop`: who stands still in it. */
 export function rowOf(row: Row, place: Pick<GoalMapTask, "working"> | null, stop: Pick<Stopped, "cause"> | null): OfRow {
   const at = standsAt(row);
-  return { unasked: (at.waits === "assign" || !!at.begun) && stepOf(at, !!stop || place?.working === true) === "写清", undone: stop ? stopWords(stop.cause) : undone(at.why) };
+  return { unasked: (at.waits === "assign" || !!at.begun) && stepOf(at, !!stop || place?.working === true) === "写清", back: at.back, undone: stop ? stopWords(stop.cause) : undone(at.why) };
 }
 
 /** Half an hour to take up what is handed on: the one line for every place that says something waits too long. */
@@ -217,7 +217,7 @@ export interface StepCount {
 }
 export interface Flow {
   steps: StepCount[]; long: Item[]; fine: Item[];
-  /** To be used on a day that has not come: only counted, and listed where its step is asked for. */
+  /** To be used on a day that has not come, with nobody standing still in it: only counted, and listed where its step is asked for. */
   rest: Item[];
   /** Sent back by who tried it. */ back: number;
   /** Handed over, and not used for real yet. */ toUse: number;
@@ -279,7 +279,7 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
 
   const long = [...lined, ...alone.filter(item => item.step)].filter(isLate).sort((a, b) => Number(!!b.over && !b.since) - Number(!!a.over && !a.since) || byAge(a, b));
   const worst = long.find(item => !item.yours && item.since && item.step !== "真用过")?.step;
-  const others = [...lined, ...alone.filter(item => item.step)].filter(item => !isLate(item)).sort((a, b) => Number(unasked(a)) - Number(unasked(b)) || byAge(a, b)), listed = (item: Item): boolean => item.waits !== "use" || item.yours;
+  const others = [...lined, ...alone.filter(item => item.step)].filter(item => !isLate(item)).sort((a, b) => Number(unasked(a)) - Number(unasked(b)) || byAge(a, b)), listed = (item: Item): boolean => item.waits !== "use" || item.yours || !!item.stop;
   const nowhere = alone.filter(item => !item.step).sort(byAge);
   return {
     steps: stopsAt.map(name => {

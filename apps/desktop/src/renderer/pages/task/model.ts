@@ -67,9 +67,9 @@ export function sentBackNow(detail: Pick<Facts, "revision" | "deliveries" | "obs
   return use?.result === "bad" || sentBack(onDelivery(detail, delivery), detail.proposal?.flowName);
 }
 
-/** What is said of one the map has as its rework. That is 返工 only where somebody sent it back. `row`: what its row says; null: not read. */
-export const reworkWords = (detail: Parameters<typeof sentBackNow>[0], row: Pick<OfRow, "undone"> | null): string =>
-  sentBackNow(detail) ? placeNames.rework : row?.undone ?? undone(currentDelivery(detail)?.technicalResult === "failed" ? "unsound" : null);
+/** What is said of one the map has as its rework. That is 返工 only where somebody sent it back, whoever found it good since. `row`: what its row says; null: not read. */
+export const reworkWords = (detail: Parameters<typeof sentBackNow>[0], row: Pick<OfRow, "undone" | "back"> | null): string =>
+  sentBackNow(detail) || row?.back ? placeNames.rework : row?.undone ?? undone(currentDelivery(detail)?.technicalResult === "failed" ? "unsound" : null);
 
 /** The one asked to accept it is the person here. */
 export const asksMe = (detail: Facts, me: string): boolean =>
@@ -250,7 +250,7 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
     steps.push({ name: step, state, note, tone, since });
   const missing = unwritten(detail).length, owner = task.owner ? name(task.owner) : "";
 
-  const back = sentBackNow(detail), returned = standing?.place === "rework" || back, made = !!delivery && delivery.technicalResult === "passed" && !returned;
+  const back = sentBackNow(detail) || standing?.place === "rework" && !!row?.back, returned = standing?.place === "rework" || back, made = !!delivery && delivery.technicalResult === "passed" && !returned;
   const unasked = phase === "doing" && !made && !back && !!row?.unasked;
   if (phase === "draft") add("写清", "now", missing ? `还差 ${missing} 样` : "写清了", "yours");
   // Begun, and nobody has it any more: it is to be given to somebody first, as the list has it.

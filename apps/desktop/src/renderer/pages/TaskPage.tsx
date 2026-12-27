@@ -286,7 +286,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const stillWaiting = live.proposal?.acceptancePrecondition && live.proposal.acceptancePrecondition !== "none" && readiness !== "ready"
     ? preconditionText[live.proposal.acceptancePrecondition] : null;
   // Whether anybody has it, and who stands still in it, the Task itself does not say: its row in the list and the team do.
-  const stop = stops.find(each => each.taskId === taskId) ?? null, row = work?.phase ? rowOf(work, standing, stop) : stop && { unasked: false, undone: stopWords(stop.cause) };
+  const stop = stops.find(each => each.taskId === taskId) ?? null, row = work?.phase ? rowOf(work, standing, stop) : stop && { unasked: false, back: false, undone: stopWords(stop.cause) };
   const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row);
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.

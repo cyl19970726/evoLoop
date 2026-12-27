@@ -6,7 +6,7 @@ import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember } from "../src/shared/team";
 import { atNow, flowOf, rowOf, tasksIn, LEAD, longWait, standsAt, type Known, type Stopped } from "../src/shared/steps";
 import { withPast } from "../src/shared/team-day";
-import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
+import { reworkWords, stepsOf, type Facts } from "../src/renderer/pages/task/model";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
 
 const minute = 60_000, now = Date.parse("2026-01-15T08:00:00.000Z"), ago = (minutes: number) => new Date(now - minutes * minute).toISOString();
@@ -90,6 +90,9 @@ const twice: Array<[string, Facts, LeaderWorkTask, Partial<GoalMapTask>]> = [
   ["handed over, and held by something else since", whole({ deliveries: [made] }), row("blocked", { delivery: handed(), before: tried }), { place: "waiting_other" }],
   ["handed over, and another Run goes on", whole({ deliveries: [made] }), row("running", { ...run("running"), delivery: handed(), before: tried }), { place: "doing" }],
   ["sent back", whole({ deliveries: [made], observations: [said("notUsed")] }), row("rework", { delivery: sentBack }), { place: "rework" }],
+  ["sent back by who was asked, and somebody else found it good since", whole({ deliveries: [made], observations: [said("notUsed"), { ...said("used", 5), observer: "role-else" }] }), row("rework", { consumerAnswer: "notUsed", delivery: handed({ observationResult: "used", observationActorId: "role-else" }) }), { place: "rework" }],
+  ["sent back by a step of its Flow, and another step let it pass since", whole({ proposal: { consumer: "role-try", acceptanceMode: "independent_agent", flowName: "改代码" }, deliveries: [made], observations: [said("failed"), { ...said("used", 5), observer: "role-else" }] }),
+    row("rework", { flowSteps: [{ name: "试", state: "failed", required: true, actorId: "role-try" }, { name: "架构", state: "passed", required: true, actorId: "role-else" }], delivery: handed({ observationResult: "used", observationActorId: "role-else" }) }), { place: "rework" }],
   ["sent back, and at work on it", whole({ deliveries: [made], observations: [said("failed")] }), row("running", { ...run("running"), delivery: handed({ observationResult: "failed" }), before: again }), { place: "doing" }],
   ["reworded since it was handed over, and with nobody", whole({ deliveries: [{ ...made, taskRevisionId: "r0" }] }), row("ready", { assignment: null, delivery: handed({ taskRevisionId: "r0" }), before: tried }), { place: "doing" }],
   ["reworded since it was handed over", whole({ deliveries: [{ ...made, taskRevisionId: "r0" }] }), row("ready", { delivery: handed({ taskRevisionId: "r0" }), before: tried }), { place: "doing" }],
@@ -102,7 +105,15 @@ const twice: Array<[string, Facts, LeaderWorkTask, Partial<GoalMapTask>]> = [
 for (const [name, detail, item, standing] of twice) test(`the list and the Task's page have it at the same step: ${name}`, () => {
   const place = { id: "t1", waitingOn: null, forYou: false, ...standing } as GoalMapTask, steps = stepsOf(detail, "me", id => id, null, place, null, "Asia/Shanghai", rowOf(item, place, null));
   const flow = flowOf([task("t1", item)], [], { ...known, map: new Map([["t1", place]]) }, now);
-  assert.equal([...flow.long, ...flow.fine, ...flow.rest][0]!.step, steps.find(step => step.state === "now")?.name);
+  const line = [...flow.long, ...flow.fine, ...flow.rest][0]!, step = steps.find(step => step.state === "now");
+  assert.equal(line.step, step?.name);
+  // What the list says was sent back is 返工 there, and nothing else is.
+  if (standing.place === "rework") assert.deepEqual([/返工$/.test(step!.note), reworkWords(detail, rowOf(item, place, null)) === "返工"], [line.back, line.back]);
+});
+test("who stands still is in the lists wherever that is, also at a Task that waits for its day of use", () => {
+  const use = task("use", row("awaiting_live_use", { delivery: passed, liveUse: { by: "小林", dueAt: ago(-3000), where: "订单页" } })), stop = (minutes: number) => [{ id: "s1", memberId: "m1", since: ago(minutes), taskId: "use", cause: "连不上模型" }];
+  const at = (minutes: number, more: Partial<Known> = {}) => { const flow = flowOf([use], stop(minutes), { ...known, ...more }, now); return [flow.long, flow.fine, flow.rest].map(items => items.length); };
+  assert.deepEqual([at(3), at(200), at(200, { again: () => ({ at: ago(-60), by: "lead" }) })], [[0, 1, 0], [1, 0, 0], [0, 1, 0]]);
 });
 test("accepted with no pull request to merge, the page has no step for it any more: until it is closed the list has it at the last before real use", () => {
   const steps = stepsOf(whole({ deliveries: [made], observations: [said("used")] }), "me", id => id, null, null, null, "Asia/Shanghai", null);

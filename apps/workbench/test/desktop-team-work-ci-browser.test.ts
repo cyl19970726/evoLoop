@@ -96,6 +96,23 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await push(page, "resource:goalMap", map); await page.getByText("没读全", { exact: true }).waitFor({ state: "detached", timeout: 5_000 });
   });
 
+  await t.test("the list itself comes last: what was written of the work in it is waited for all the same, and nothing is put in one list to be taken to the other", async t => {
+    const day = itsWork(), going = { data: null, readAt: null, freshness: "checking", error: null }, tried = `resource:taskFollowUp:${uuid(410)}`;
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": going, [tried]: going } });
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click(); await page.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "协作" }).click(); await page.waitForTimeout(300);
+    await push(page, "resource:openWork", day.resources["resource:openWork"]); await page.getByRole("status", { name: "还在读谁接了" }).waitFor({ timeout: 5_000 });
+    assert.equal(await list(page, "等太久了").count(), 0); await push(page, tried, day.resources[tried]); await page.getByRole("status", { name: "还在读谁接了" }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.deepEqual(await titles(page, "等太久了"), ["团队交接报错修复", "退款几天到账，怎么答"]);
+  });
+
+  await t.test("one asked to try it who cannot: who made it is not said to try their own", async t => {
+    const day = itsWork(), map = day.resources["resource:goalMap"] as { data: { tasks: object[] } }, one = { ...map.data.tasks.at(-1), id: uuid(410), title: "团队交接报错修复", place: "waiting_other", waitingOn: "开发甲" };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:goalMap": { ...map, data: { ...map.data, tasks: [one] } },
+      "resource:openWork": { ...read({ tasks: [work(410, "团队交接报错修复", "试", "try", "11:54", { by: "owner", from: uuid(205) })], more: false }), readAt: at("14:41") } } });
+    await toWork(page); const line = lines(page, "等太久了").filter({ hasText: "团队交接报错修复" }); await line.waitFor({ timeout: 5_000 });
+    assert.match(await words(line), /开发甲.*还没人试/); assert.doesNotMatch(await words(line), /等开发甲试/);
+  });
+
   await t.test("not read again since: what was used today is not said to be none, and no wait grows past what is known", async t => {
     const day = itsWork(), old = { freshness: "failed", error: { code: "UNREACHABLE", message: "连不上" } };
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day });
