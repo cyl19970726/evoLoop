@@ -52,8 +52,8 @@ export class Hand {
       await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), now)]); all.files[path] = { told: true, first: true, made };
       return this.put(all);
     }
-    // What the agent has in its own already is remembered no longer once the person goes on from there.
-    if (away || all.files[path]?.up) await this.drop(all, path);
+    // What the agent has in its own already is remembered no longer once the person goes on from that.
+    if (away || all.files[path]?.up === hash(was)) await this.drop(all, path);
     const first = !!all.files[path]?.first;
     if (!all.files[path]) await writeWhole(this.file(path, "base"), was);
     const same = await readText(this.file(path, "base")) === now;

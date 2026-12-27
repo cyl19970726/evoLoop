@@ -346,7 +346,7 @@ test("words the person changed on the agent's board, taken up by the agent and d
   { const one = await over(hers); await came(one, up, A); assert.equal((await one.save(next, up)).ok, true); assert.deepEqual((await came(one, next.replace("这样开", "那样开"), A)).kept, [hers, next]); }
   { const one = await over(hers, its); assert.deepEqual((await came(one, its2, A)).kept, []); }
   // The agent's older copy: the word goes back into it, and what the agent does with it after is no new time.
-  { const one = await over(hers), { now, kept } = await came(one, its2, A); assert.deepEqual([now, kept], [hers2, [hers]]); assert.deepEqual((await came(one, hers2.replace("怎么关", "如何关"), A)).kept, [hers]); assert.deepEqual((await came(one, null, A)).kept, [hers]); }
+  { const one = await over(hers), { now, kept, said } = await came(one, its2, A); assert.deepEqual([now, kept], [hers2, [hers]]); assert.match(said, /你写第 1 块“甲”（A\.dc\.html）用的是旧稿/); assert.deepEqual((await came(one, hers2.replace("怎么关", "如何关"), A)).kept, [hers]); assert.deepEqual((await came(one, null, A)).kept, [hers]); }
   // Several at once are in one version, and a version that has it already is enough.
   { const one = await over(hers); assert.equal((await one.folder.save({ files: [{ path: B, text: hers, base: hash(was), from: was }] })).ok, true); await writeFile(one.at(B), up); await came(one, up, A); const all = await one.folder.versions(); assert.equal(all.length, 1); const { texts } = await one.folder.version(1); assert.deepEqual([texts[A].text, texts[B].text], [hers, hers]); }
   { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await writeFile(one.at(B), page("全新的", "一张")); await came(one, up, A); assert.equal((await one.folder.versions()).length, 1); }
@@ -364,6 +364,13 @@ test("while the list is wrong the person goes on writing on a board that has the
     // What the agent hears of it is the person's alone.
     await one.mends(); const heard = (await one.folder.byHand()).join(); assert.ok(heard.includes("又加一句") && !heard.includes("这样开"), heard); assert.deepEqual((await came(one, page("全新的", "一张"), A)).kept.filter(Boolean).slice(0, 1), [more]); }
   { const one = await wrong(), said = await one.save(null, up); assert.deepEqual([said.ok, said.held, existsSync(one.at(A))], [true, {}, false]); }
+  // An older copy that came after that, and a word was put back into it: from then on that one counts, whether the list is good by now or not.
+  for (const good of [true, false]) {
+    const three = (a, b, c) => page(a, b).replace("</div>", `<h3>二</h3><p>${c}</p></div>`).replace("</p>\n", "</p>\n<h3>一</h3>"), its = three("第一段", "第二段", "第三段"), hers = three("人写一", "第二段", "第三段"), older = three("第一段", "第二段", "它另改三");
+    const one = await canvas(), whole = await one.text(LIST), last = older.replace("它另改三", "它另改三，再改"); await writeFile(one.at(A), its); assert.equal((await one.save(hers, its)).ok, true); await writeFile(one.at(LIST), "{ 写了一半"); await writeFile(one.at(A), hers.replace("第三段", "它改三")); await one.folder.guard();
+    if (good) await writeFile(one.at(LIST), whole); await writeFile(one.at(A), older); await one.folder.guard(); const now = await one.text(A); assert.equal(now, three("人写一", "第二段", "它另改三")); assert.deepEqual((await one.save(now.replace("第二段", "人写二"), now)).held, {});
+    await writeFile(one.at(A), last); await one.folder.guard(); assert.equal(await one.text(A), three("人写一", "人写二", "它另改三，再改"), good ? "both, with the list good" : "both"); await writeFile(one.at(LIST), whole); const { kept } = await came(one, page("全新的", "一张"), A); assert.ok(kept.some(text => text?.includes("人写一") && text.includes("人写二")), kept.join());
+  }
   // Where the agent has written over them it waits, as it did.
   { const one = await wrong(), other = page("全新的", "一张"); await writeFile(one.at(A), other); const { held } = await one.save(other.replace("全新的", "我又写的"), other); assert.deepEqual([Object.keys(held), await one.text(A)], [[A], other]); }
 });
