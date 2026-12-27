@@ -351,7 +351,7 @@ test("words the person changed on the agent's board, taken up by the agent and d
   { const one = await over(hers); assert.equal((await one.folder.save({ files: [{ path: B, text: hers, base: hash(was), from: was }] })).ok, true); await writeFile(one.at(B), up); await came(one, up, A); const all = await one.folder.versions(); assert.equal(all.length, 1); const { texts } = await one.folder.version(1); assert.deepEqual([texts[A].text, texts[B].text], [hers, hers]); }
   { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await writeFile(one.at(B), page("全新的", "一张")); await came(one, up, A); assert.equal((await one.folder.versions()).length, 1); }
   // It need not be the last one, and what it is called says what the person did.
-  { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await writeFile(one.at(B), page("全新的", "一张")); await one.folder.keep("后来的", "智能体"); await one.save(its, hers); await one.save(hers, its); await came(one, up, A); assert.equal((await one.folder.versions()).length, 2); }
+  { const one = await over(hers); await one.folder.keep("我留的", "使用者"); await one.save(its, hers); await one.folder.keep("后来的", "智能体"); await one.save(hers, its); await came(one, up, A); assert.equal((await one.folder.versions()).length, 2); }
   { const one = await over(hers); await came(one, up, A); assert.match((await one.folder.versions())[0].say, /使用者改过的样子$/); }
   // While the list is wrong no version can be kept: it waits.
   { const one = await over(hers), whole = await one.text(LIST); await writeFile(one.at(LIST), "{ 写了一半"); await writeFile(one.at(A), up); await one.folder.guard(); await writeFile(one.at(LIST), whole); assert.deepEqual((await came(one, up, A)).kept, [hers]); }
@@ -374,6 +374,10 @@ test("what the person wrote on a note on the wall is in a version too, when the 
   await one.folder.keep("开头", "智能体"); await put({ ...await one.index(), notes: { n1: { kind: "sticky", x: 10, y: 20, w: 200, h: 120, text: "先问仓库" } } }, await one.text(LIST)); await agent({ title: "智能体起的名" }); assert.equal(await count(), 2);
   await agent({ notes: {} }); assert.equal((await one.folder.version(2)).index.notes.n1.text, "先问仓库"); assert.deepEqual((await one.index()).notes, {});
   await move(); await agent({ title: "又一个名" }); assert.equal(await count(), 2);
+  // One that has them is enough, however things stood then.
+  await put({ ...await one.index(), notes: { n2: { kind: "sticky", x: 10, y: 20, w: 200, h: 120, text: "再问一次" } } }, await one.text(LIST)); await one.folder.keep("我留的", "使用者"); await move(); await agent({ title: "再一个名" }); assert.equal(await count(), 3);
+  // One kept for a board has the list as it is.
+  await one.save(first, was); await put({ ...await one.index(), notes: {} }, await one.text(LIST)); await writeFile(one.at(LIST), JSON.stringify({ ...await one.index(), title: "最后的名" })); await writeFile(one.at(A), first.replace("怎么开", "这样开")); await one.folder.guard(); const last = await one.folder.version(4); assert.deepEqual([last.index.title, last.texts[A].text], ["最后的名", first]);
 });
 test("the names the person gave are kept like what they wrote: when the agent takes them up and drops them, when a command of the canvas gives another, when the list is deleted and written anew", async () => {
   const given = { title: "我的画布", pages: [{ id: "p1", name: "我的一页" }], boards: { ...list().boards, [A]: { ...list().boards[A], title: "我起的名" } } };
