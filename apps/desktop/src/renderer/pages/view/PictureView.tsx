@@ -99,7 +99,7 @@ const notCopied = "没复制成", notSaved = "没存成";
 type Told = { kind: "copied" } | { kind: "saved"; id: string } | { kind: "failed"; of: "copy" | "save"; words: string; crossed: boolean } | null;
 /** Copy and keep, and what came of it. Give it a `key` of the picture: what was said of one is not said of the next. The line of tools it stands in
  * is positioned (`relative`): what came of a press hangs from it. */
-export function KeepTools({ keep, name, size, bytes, image }: { keep: Keep; name: string; size: Size | null; bytes: Uint8Array | null; image: () => HTMLImageElement | null }) {
+export function KeepTools({ keep, name, size, bytes, image, drawn = true }: { keep: Keep; name: string; size: Size | null; bytes: Uint8Array | null; image: () => HTMLImageElement | null; /** Whether there is a picture to copy. */ drawn?: boolean }) {
   const [told, setTold] = useState<Told>(null);
   const clear = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(clear.current), []);
@@ -133,7 +133,7 @@ export function KeepTools({ keep, name, size, bytes, image }: { keep: Keep; name
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2">
       <div className="flex flex-wrap items-center justify-end">
-        <IconButton compact label="复制" icon={told?.kind === "copied" ? <Check aria-hidden="true" /> : crossed === "copy" ? <X aria-hidden="true" /> : <Copy aria-hidden="true" />} disabled={!bytes || !size} onClick={() => void copy()} />
+        {drawn && <IconButton compact label="复制" icon={told?.kind === "copied" ? <Check aria-hidden="true" /> : crossed === "copy" ? <X aria-hidden="true" /> : <Copy aria-hidden="true" />} disabled={!bytes || !size} onClick={() => void copy()} />}
         <IconButton compact label="存一份" icon={crossed === "save" ? <X aria-hidden="true" /> : <Download aria-hidden="true" />} disabled={!bytes} onClick={() => void save()} />
       </div>
       {/* Over the picture's corner, from the line of tools: beside the buttons it took a line of its own, and the picture moved under the pointer. */}

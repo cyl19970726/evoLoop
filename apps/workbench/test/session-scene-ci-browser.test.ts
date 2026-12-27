@@ -965,6 +965,14 @@ test("files: not read yet and not to be had are not called unchanged", { skip, t
   await clean.getByText("还没改过文件。").waitFor();
 });
 
+test("why the files cannot be read is seen whole, however long the sentence", { skip, timeout: 60_000 }, async t => {
+  const said = "现在连不上服务，这些没有存在这台电脑上。";
+  const page = await open(t, scene({ tab: "files" }, { "tree:": { refused: { message: said, code: "OFFLINE" } } }));
+  const note = page.getByRole("navigation", { name: "文件" }).getByText(said);
+  await note.waitFor();
+  assert.equal(await note.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight + 1), true);
+});
+
 test("a very long line is cut short until the whole of it is asked for", { skip, timeout: 60_000 }, async t => {
   const long = `${"x".repeat(20_000)}TAIL`;
   const page = await open(t, scene({ tab: "files", outputs: { n1: { output: `${long}\n`, cut: false } } }, {
@@ -1967,4 +1975,16 @@ test("files: a vector picture opens drawn, nothing in it runs, and turns to its 
   assert.equal(await view("icons/half.svg").getByRole("group", { name: "看法" }).count(), 0);
   await choose("icons/bad.svg");
   await view("icons/bad.svg").getByText("这张矢量图画不出来，看代码吧。").waitFor();
+  // Nothing is drawn: there is nothing to make larger or to copy. The file itself can still be kept.
+  for (const name of ["放大", "缩小", "复制"]) assert.equal(await view("icons/bad.svg").getByRole("button", { name }).count(), 0, name);
+  assert.equal(await view("icons/bad.svg").getByRole("button", { name: "存一份" }).count(), 1);
+});
+
+test("changes: in the narrowest window both buttons under the files are whole and can be pressed", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: offered }) }));
+  // The window is no narrower than 760, which leaves this half 191.
+  await page.setViewportSize({ width: 420 + 191, height: 640 });
+  for (const name of ["撤销本轮", "提交并创建 PR"]) {
+    await until(async () => { const at = await page.getByRole("button", { name }).boundingBox(); return !!at && at.x >= 420 && at.x + at.width <= 420 + 191; }, `${name} is cut off`);
+  }
 });
