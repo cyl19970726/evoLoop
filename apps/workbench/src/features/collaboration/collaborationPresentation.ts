@@ -2,6 +2,8 @@
 // reasons in English for agents; the page says them in Chinese and keeps an unknown reason verbatim as diagnostics.
 import type { StatusTone } from "@evoloop/ui";
 import type { DeliveryAttempt, DeliveryRecord, IncomingRecord } from "@evoloop/contracts/delivery";
+import { errorCode } from "../../shared/errorPresentation";
+import { operationNotFoundText } from "../../shared/submissionOutcome";
 
 export const deliveryTag: Record<DeliveryRecord["state"], { label: string; tone: StatusTone; detail: string }> = {
   pending: { label: "待投影", tone: "waiting", detail: "等待协调器把任务写到飞书。" },
@@ -102,6 +104,43 @@ export function receiptSettled(receipt: Receipt, read: { delivery?: DeliveryReco
   if (receipt.kind === "poll") return !!read.verifiedAt && Date.parse(read.verifiedAt) >= Date.parse(receipt.createdAt);
   if (!read.delivery) return false;
   return receipt.kind === "reconcile" ? ["applied", "conflict", "failed"].includes(read.delivery.state) : read.delivery.state !== "failed";
+}
+
+/**
+ * Reads one receipt back by its original IDs: settled, or what to say. It throws when a read failed, which found
+ * nothing out. `unknown`: the remote edit just read back is unknown; closing that case needs this receipt, so nothing
+ * says to close the tab.
+ */
+export async function checkReceipt(receipt: Receipt, reads: {
+  incoming(id: string): Promise<IncomingRecord | null>; operation(operationId: string): Promise<{ result: { status: string } }>;
+  verifiedAt(): Promise<string | null>; delivery(id: string): Promise<DeliveryRecord | null>;
+}): Promise<{ settled: boolean; text: string; unknown: boolean }> {
+  let text = operationNotFoundText;
+  let settled: boolean, unknown = false;
+  if (receipt.kind === "review") {
+    const item = await reads.incoming(receipt.id);
+    settled = receiptSettled(receipt, { incoming: item });
+    unknown = item?.state === "unknown";
+    if (unknown) text = "结果还没核实，保留原对象与操作 ID，稍后再回读。";
+    if (!settled && receipt.operationId) {
+      try {
+        const operation = await reads.operation(receipt.operationId);
+        text = `原任务操作已记录为${operation.result.status === "applied" ? "已应用" : "被拒绝"}，这条候选还要审阅结案；保留回执。`;
+      } catch (cause) {
+        if (unknown || errorCode(cause) !== "OPERATION_NOT_FOUND") text = "原任务操作还没核实；保留回执，不要重发。";
+      }
+    }
+  } else if (receipt.kind === "poll") settled = receiptSettled(receipt, { verifiedAt: await reads.verifiedAt() });
+  else settled = receiptSettled(receipt, { delivery: await reads.delivery(receipt.id) });
+  return { settled, text: settled ? "" : text, unknown };
+}
+
+/**
+ * 按原任务操作结案 is offered for a review receipt whose remote edit is unknown: by the list as read, or by a check of this receipt
+ * (`readUnknown`), which is newer than the list and also reaches an edit on a later page.
+ */
+export function offersSettle(receipt: Receipt, incoming: readonly IncomingRecord[], readUnknown: ReadonlySet<string>): boolean {
+  return receipt.kind === "review" && (readUnknown.has(receipt.id) || incoming.some(item => item.id === receipt.id && item.state === "unknown"));
 }
 
 /** Merge pages by identity; a later page never duplicates a row. */
