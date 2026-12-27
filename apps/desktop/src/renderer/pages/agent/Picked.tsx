@@ -78,11 +78,9 @@ export function Picked() {
       setPlace(old => old?.top === next?.top && old?.left === next?.left ? old : next);
     };
     again();
-    const changes = new MutationObserver(again), sizes = new ResizeObserver(again);
-    changes.observe(marked.region, { subtree: true, childList: true, characterData: true, attributes: true });
-    sizes.observe(marked.region);
-    document.addEventListener("scroll", again, { capture: true, passive: true });
-    return () => { changes.disconnect(); sizes.disconnect(); document.removeEventListener("scroll", again, { capture: true }); };
+    // Looked at before every paint: a row can grow with nothing in the page changing and nothing scrolling.
+    let next = requestAnimationFrame(function follow() { again(); next = requestAnimationFrame(follow); });
+    return () => cancelAnimationFrame(next);
   }, [marked]);
   useEffect(() => {
     // A press that leaves the marking as it was (on what cannot be marked) does not bring the bar back.

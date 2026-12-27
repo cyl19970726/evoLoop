@@ -172,10 +172,11 @@ test("the desktop pages: a sentence gets 问这句 and 复制 when stayed on, an
       await page.getByText("新来的第 3 段。").waitFor({ timeout: 3_000 });
       await followed(page, before.top);
       if (count === 2) continue;
-      await page.mouse.wheel(0, -700);
+      // Out of sight, and not so far that the list stops drawing the row, which would take the marking with it.
+      await page.getByRole("region", { name: "对话" }).evaluate((element: Element) => { element.scrollTop -= 400; });
       await marked(page).waitFor({ state: "detached", timeout: 3_000 });
       assert.equal(await page.evaluate(() => window.getSelection()!.toString()), "第 28 句话", "still marked");
-      await page.mouse.wheel(0, 700);
+      await page.getByRole("region", { name: "对话" }).evaluate((element: Element) => { element.scrollTop += 400; });
       await marked(page).waitFor({ timeout: 3_000 });
       await still(page);
       assert.equal((await where(page)).gap, 6);
