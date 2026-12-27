@@ -1,0 +1,76 @@
+{
+  "v": 3,
+  "title": "一家自己会运转的公司",
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "两个圈"
+    },
+    "CoreFix.dc.html": {
+      "x": 1520,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "发现到修好"
+    },
+    "CoreLoop.dc.html": {
+      "x": 3040,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "补上能力"
+    },
+    "TaskWork.dc.html": {
+      "x": 0,
+      "y": 1440,
+      "w": 1440,
+      "h": 900,
+      "title": "正在做"
+    },
+    "TaskTwo.dc.html": {
+      "x": 1520,
+      "y": 1440,
+      "w": 1440,
+      "h": 900,
+      "title": "两类活"
+    },
+    "SquadOne.dc.html": {
+      "x": 3040,
+      "y": 1440,
+      "w": 1440,
+      "h": 900,
+      "title": "一个组"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "CoreFix.dc.html",
+    "CoreLoop.dc.html",
+    "TaskWork.dc.html",
+    "TaskTwo.dc.html",
+    "SquadOne.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "kind": "title1",
+      "x": 0,
+      "y": -390,
+      "text": "怎么运转",
+      "size": 130
+    },
+    "t2": {
+      "kind": "title1",
+      "x": 0,
+      "y": 1050,
+      "text": "用起来是什么样",
+      "size": 130
+    }
+  },
+  "launch": {
+    "view": "canvas",
+    "file": "Main.dc.html"
+  }
+}
