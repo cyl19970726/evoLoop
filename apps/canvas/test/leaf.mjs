@@ -15,6 +15,10 @@ globalThis.fetch = async (path, given) => { const page = now; if (path === "/api
 // A word that stays at the bottom for minutes is not what a test waits for in the end.
 const later = globalThis.setTimeout; let longest = 0;
 globalThis.setTimeout = /** @type {any} */ ((work, ms, ...more) => { longest = Math.max(longest, ms ?? 0); const timer = later(work, ms, ...more); if (ms > 5000) timer.unref(); return timer; });
+// What the browser keeps for all pages of one canvas, and which of them is still open: a name is held till the page that has it is gone.
+/** @type {Map<string, string>} */ export const kept = new Map(); /** @type {Map<string, any>} */ const names = new Map();
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { get length() { return kept.size; }, key: at => [...kept.keys()][at] ?? null, getItem: key => kept.get(key) ?? null, setItem: (key, text) => { /* A page that is gone writes no more. */ if (key.startsWith("canvas-waits:") && !names.has(key)) return; if (now.full) throw new Error("QuotaExceededError"); kept.set(key, String(text)); }, removeItem: key => void kept.delete(key) } });
+Object.defineProperty(navigator, "locks", { configurable: true, value: { request: async (name, how, work = how) => { if (names.has(name)) throw new Error("TimeoutError"); names.set(name, now); try { return await work({ name }); } finally { names.delete(name); } } } });
 let n = 0;
 /** One page of this service. @param {string} url @param {{ deaf?: boolean, own?: boolean }} [how] deaf: it hears nothing till `hears` is called; own: the store that the other parts of the page use, once in a program */
 export async function leaf(url, { deaf = false, own = false } = {}) {
@@ -26,11 +30,11 @@ export async function leaf(url, { deaf = false, own = false } = {}) {
   };
   /** For how long the line that stays longest was to stay. */
   page.stay = () => longest; longest = 0;
-  page.close = () => end.abort();
+  page.close = () => { end.abort(); for (const [name, own] of names) if (own === page) names.delete(name); };
   page.says = () => { const read = el => [el.textContent, ...el.children.flatMap(read)].filter(Boolean); return read(document.body); };
   page.lines = () => [...document.body.children].flatMap(box => [...box.children]);
   for (const line of page.lines()) line.remove();
   if (!deaf) await page.hears();
-  await store.load();
+  await store.load(); await store.waited();
   return Object.assign(page, store);
 }

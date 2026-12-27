@@ -58,21 +58,17 @@ let undone = [];
 export const lastDone = () => done.at(-1);
 const copy = (/** @type {any} */ value) => value === undefined ? undefined : structuredClone(value);
 const same = (/** @type {any} */ a, /** @type {any} */ b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const got = (/** @type {string} */ key) => {
-  const cut = key.indexOf(":"), kind = cut < 0 ? key : key.slice(0, cut), id = key.slice(cut + 1);
-  return kind === "file" ? S.files.get(id)?.text : kind === "boards" ? S.index.boards[id] : kind === "notes" ? S.index.notes[id] : S.index[key];
-};
+/** Where in an index this is, and by what name. @param {any} index @param {string} key @returns {[Record<string, any>, string]} */
+const spotIn = (index, key) => { const cut = key.indexOf(":"), kind = key.slice(0, Math.max(cut, 0)); return kind === "boards" || kind === "notes" ? [index[kind], key.slice(cut + 1)] : [index, key]; };
+const pick = (/** @type {any} */ index, /** @type {string} */ key) => { const [from, name] = spotIn(index, key); return from[name]; };
+const lay = (/** @type {any} */ index, /** @type {string} */ key, /** @type {any} */ value) => { const [into, name] = spotIn(index, key); if (value === undefined) delete into[name]; else into[name] = copy(value); };
+const got = (/** @type {string} */ key) => key.startsWith("file:") ? S.files.get(key.slice(5))?.text : pick(S.index, key);
 function set(/** @type {string} */ key, /** @type {any} */ value) {
-  const cut = key.indexOf(":"), kind = cut < 0 ? key : key.slice(0, cut), id = key.slice(cut + 1);
-  if (kind === "file") {
-    const file = S.files.get(id);
+  if (key.startsWith("file:")) {
+    const id = key.slice(5), file = S.files.get(id);
     if (value === undefined) { S.files.delete(id); gone.set(id, { hash: file?.hash ?? null, base: file?.base ?? "" }); } else if (file) file.text = value; else { const { hash = null, base = "" } = gone.get(id) ?? {}; S.files.set(id, { text: value, hash, base }); gone.delete(id); }
     dirtyFiles.add(id);
-  } else {
-    const into = kind === "boards" ? S.index.boards : kind === "notes" ? S.index.notes : S.index, name = kind === "boards" || kind === "notes" ? id : key;
-    if (value === undefined) delete (/** @type {any} */ (into))[name]; else /** @type {any} */ (into)[name] = copy(value);
-    dirtyIndex.add(key);
-  }
+  } else { lay(S.index, key, value); dirtyIndex.add(key); }
 }
 /** Files taken away here, as the folder had them; `unseen`: written by somebody else in that moment, and never shown here. @type {Map<string, { hash: string | null, base: string, unseen?: boolean }>} */
 const gone = new Map();
@@ -204,7 +200,7 @@ function sayList() {
 /** The write that is under way; true when it went well. @type {Promise<boolean> | null} */ let running = null;
 /** On its way to the folder: as good as not written, until the answer is there. @type {Map<string, string | null>} */ const sendingFiles = new Map();
 /** @type {Set<string>} */ const sendingIndex = new Set();
-const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => void write(), 220); if (!S.saving) { S.saving = true; emit("saving"); } };
+const soon = () => { clearTimeout(timer); timer = window.setTimeout(() => void write(), 220); keeping ||= window.setTimeout(keepHere, 100); if (!S.saving) { S.saving = true; emit("saving"); } };
 // While the index cannot be read, the boards are written and the places wait.
 const waiting = () => [...dirtyFiles].some(path => !heldBack(path)) || !S.broken && !dirtyFiles.size && dirtyIndex.size > 0;
 /** A text is still on its way to the folder: what runs there runs the old one. For one board: what is held back of others is not waited for. @param {string} [path] */
@@ -221,7 +217,7 @@ async function write() {
   if (running) return running;
   running = once();
   const went = await running;
-  running = null;
+  running = null; keepHere();
   if (went && waiting()) return write();
   if (went && !dirtyIndex.size && !dirtyFiles.size && S.saving) { S.saving = false; emit("saving"); }
   sayList();
@@ -429,4 +425,52 @@ export async function load() {
   S.files = new Map(Object.entries(now.files).map(([path, file]) => [path, { text: /** @type {any} */ (file).text, base: /** @type {any} */ (file).text, hash: /** @type {any} */ (file).hash }]));
   S.page = now.index.pages.some((/** @type {any} */ page) => page.id === (now.index.launch?.page ?? now.page)) ? now.index.launch?.page ?? now.page : undefined;
   return now;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What waits, kept by the browser too: the page may be closed by force, or be gone at once
+
+/** Where this page keeps its own. The name is held for as long as the page is there, so that no other takes it for one that was left. */ let shelf = "", keeping = 0;
+/** Just as it waits, or not at all: what was taken back since is not to come again. */
+export function keepHere() {
+  clearTimeout(keeping); keeping = 0;
+  if (!shelf) return;
+  const own = new Set([...dirtyIndex, ...sendingIndex]), files = [...new Set([...dirtyFiles, ...sendingFiles.keys()])].map(path => ({ path, ...S.files.get(path) ?? { ...gone.get(path), text: null } }));
+  // The place of a board goes along: the board may have been taken away by the time.
+  const index = [...new Set([...own, ...files.map(({ path }) => `boards:${path}`)])].map(key => ({ key, own: own.has(key), mine: pick(S.index, key), base: pick(S.indexBase, key) }));
+  try { if (!files.length && !index.length) throw null; localStorage.setItem(shelf, JSON.stringify({ files, index })); } catch { try { localStorage.removeItem(shelf); } catch { /* where nothing may be kept */ } }
+}
+/** Goes on with what the last page of this canvas could not save. It waits here as it waited there, and is saved in the same way. */
+export async function waited() {
+  try {
+    const mine = `canvas-waits:${S.root}:`; shelf = mine + crypto.randomUUID(); void navigator.locks.request(shelf, () => new Promise(() => undefined));
+    for (const key of Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? "").filter(key => key.startsWith(mine) && key !== shelf)) {
+      // A page that is still open has its own; one that is just going has a moment for it.
+      if (!await navigator.locks.request(key, { signal: AbortSignal.timeout(300) }, () => true).catch(() => false)) continue;
+      // One after the other: they may be of the same board.
+      if (S.saving && !await flush()) return;
+      let left = null; try { left = JSON.parse(localStorage.getItem(key) ?? ""); } catch { /* half written */ }
+      if (left) goOn(left);
+      keepHere(); localStorage.removeItem(key);
+    }
+  } catch { /* shown where nothing may be kept */ }
+}
+/** Puts the page where the other one was, and then takes in what the folder has by now, as if that were news. @param {{ files: Array<{ path: string, text: string | null, base: string, hash: string | null, unseen?: boolean }>, index: Array<{ key: string, own: boolean, mine?: any, base?: any }> }} left */
+function goOn({ files, index }) {
+  const there = copy(S.index), news = /** @type {Record<string, { text: string, hash: string } | null>} */ ({}), was = new Map(), stays = new Set();
+  for (const { path, text, base, hash, unseen } of files) {
+    const now = S.files.get(path);
+    if (text !== null) { if (now) was.set(path, now.text); news[path] = now ? { text: now.text, hash: /** @type {string} */ (now.hash) } : null; S.files.set(path, { text, base, hash }); dirtyFiles.add(path); held.set(path, { hash: "", ready: true }); }
+    // Taking away is another thing by now, when somebody has written on it since.
+    else if (now?.hash === hash) { S.files.delete(path); gone.set(path, { hash, base, unseen }); dirtyFiles.add(path); }
+    else if (now) stays.add(`boards:${path}`);
+  }
+  for (const { key, own, mine, base } of index) {
+    const now = pick(there, key);
+    if (own && mine === undefined && (stays.has(key) || !same(now, base))) continue;
+    if (own) { lay(S.index, key, mine); lay(S.indexBase, key, base); dirtyIndex.add(key); } else if (now === undefined) lay(S.index, key, mine);
+  }
+  take({ files: news, index: there, indexHash: S.indexHash, broken: S.broken });
+  emit("index"); emit("texts", { files: files.map(({ path }) => path), drawn: false, was });
+  soon();
 }
