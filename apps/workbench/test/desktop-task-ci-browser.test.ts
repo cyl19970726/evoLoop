@@ -198,6 +198,33 @@ test("the Task page: what was handed in opens, the times are the ones that happe
     assert.deepEqual((await sent("document.pictures")).map(input => [input.documentId, input.revisionId]), [[documentId, uuid(702)]]);
   });
 
+  await t.test("once it is out, before and after stand in columns of their own, and the pull request says how it stands", async t => {
+    const address = "https://code.example/a/b/pull/12", conditions = ["导出对得上", "清除键点得到"];
+    const seen = (hour: number, words: string[]) => ({ deliveryId: uuid(302), observer: "owner", createdAt: at(hour), result: "used",
+      conditionReview: { results: words.map((said, index) => ({ number: index + 1, condition: conditions[index], result: "passed", seen: said })) } });
+    const base = detail();
+    const task = detail({ task: { ...base.task, state: "in_progress" }, revision: { ...base.revision, acceptance: "1. 导出对得上\n2. 清除键点得到" },
+      proposal: { ...base.proposal, acceptanceItems: undefined },
+      deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: address, artifactRevision: "a".repeat(40) }],
+      observations: [seen(3, ["合并前就对", "合并前点得到"]), seen(6, ["线上也对", "线上点得到"])],
+      completion: { boundary: "used", met: false, handedOver: { deliveryId: uuid(302), handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
+    const scened = scene(task), snapshot = { number: 12, title: "按钮跟着屏幕宽度走", url: address, state: "merged", headBranch: "fix", baseBranch: "main", headSha: "a".repeat(40), commitCount: 1, checks: [] };
+    const { page } = await open(t, dist, { ...scened, resources: { ...scened.resources,
+      [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot, fetchedAt: at(9), stale: false, error: null }] }) } });
+    await toTask(page);
+    const main = page.locator("main"), own = main.getByRole("tab", { name: /^验收/ });
+    if (await own.count()) await own.click(); else await main.getByRole("tab", { name: "说明" }).click();
+    const table = main.getByRole("table", { name: "验收" });
+    await table.getByRole("columnheader", { name: "上线前" }).waitFor({ timeout: 5_000 });
+    await table.getByRole("columnheader", { name: "上线后" }).waitFor({ timeout: 5_000 });
+    await table.getByText("线上也对").waitFor({ timeout: 5_000 });
+    await table.getByRole("button", { name: "上线前，过了，看看到了什么" }).first().click();
+    await table.getByText("合并前就对").waitFor({ timeout: 5_000 });
+    await main.getByRole("tab", { name: "交来的" }).click();
+    await main.getByText("按钮跟着屏幕宽度走").waitFor({ timeout: 5_000 });
+    await main.getByText("已合并").waitFor({ timeout: 5_000 });
+  });
+
   await t.test("a linked pull request that the delivery does not name is not shown as what was handed in", async t => {
     const linked = "https://code.example/a/b/pull/12", named = "https://code.example/a/b/pull/7";
     const pulls = { [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot: { number: 12, url: linked } }] }) };

@@ -135,3 +135,19 @@ test("only the delivery that stands: what could not be looked at of an earlier o
   assert.deepEqual([table.passed, table.unseen], [3, 0]);
   assert.deepEqual(table.rows[0]!.said, [null, null]);
 });
+
+test("once out, what was found before and what was found after are kept apart, when it was looked at on both sides", () => {
+  const out = { completion: { handedOver: { handedOverAt: at(4) } } };
+  const before = tried("d1", 2, [{ result: "passed", seen: "合并前对" }, { result: "failed", reason: "合并前不对" }, { result: "passed", seen: "丙好" }]);
+  const after = tried("d1", 6, [{ result: "passed", seen: "线上也对" }, { result: "passed", seen: "改好了" }, "notChecked"], "other");
+  const table = resultsOf(facts({ ...out, observations: [before, after] }), conditions);
+  assert.deepEqual(table.phases?.map(row => [row.before && [row.before.mark, row.before.words], row.after && [row.after.mark, row.after.words]]), [
+    [["passed", "合并前对"], ["passed", "线上也对"]], [["failed", "合并前不对"], ["passed", "改好了"]], [["passed", "丙好"], ["unseen", ""]]]);
+  // The one column everything else reads by is as it was.
+  assert.deepEqual(cells(table), [["passed"], ["passed"], ["unseen"]]);
+  // A condition nobody looked at on one side has nothing in that side's place.
+  const part = resultsOf(facts({ ...out, observations: [before, tried("d1", 6, ["passed"])] }), conditions);
+  assert.deepEqual(part.phases?.map(row => row.after?.mark ?? null), ["passed", null, null]);
+  // Looked at on one side only, or never out: one column, as before.
+  for (const only of [{ ...out, observations: [before] }, { ...out, observations: [after] }, { observations: [before, after] }]) assert.equal(resultsOf(facts(only), conditions).phases, null);
+});
