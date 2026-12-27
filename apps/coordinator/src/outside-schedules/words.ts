@@ -24,7 +24,7 @@ export function outsideText(kind: "outside_schedule" | "outside_list", event: "o
   const { ended, when, dueAt, afterwards } = details, title = `“${details.title ?? "没写名字的一样"}”`, keeper = `归${details.keeper ?? "没写是谁"}管。`;
   const span = `共 ${at.lasted}（${at.openedAt} 至 ${at.resolvedAt}）`;
   if (kind === "outside_list") {
-    if (event === "resolved") return `【evoLoop 恢复】服务外面定时的清单${details.unreadable ? "又读得懂了" : details.wrong ? "里写错的改好了" : "又对上了"}，${span}。`;
+    if (event === "resolved") return `【evoLoop 恢复】${details.notListed ? `铃叫到的 ${details.notListed.join("、")} 跟服务外面定时的清单对上了` : `服务外面定时的清单${details.unreadable ? "又读得懂了" : "里写错的改好了"}`}，${span}。`;
     return details.unreadable ? `【evoLoop 告警】服务外面定时的清单读不懂了（${at.openedAt} 发现）。改好以前，清单上的活都没人看着，漏了也不会叫。归统筹管。`
       : details.wrong ? `【evoLoop 告警】服务外面定时的清单里有 ${details.wrong} 样写错了（${at.openedAt} 发现）。改好以前，这几样没人看着，漏了也不会叫；别的照看。第几条、错在哪条规矩，写在服务日志里。归统筹管。`
       : `【evoLoop 告警】服务外面定时的清单没跟上：铃叫到了清单上没有的时刻 ${details.notListed?.join("、")}（${at.openedAt} 发现）。多半是时刻改了，请把清单改成一样。改好以前，同一类没叫到的只写“不知道”，不报漏。归统筹管。`;

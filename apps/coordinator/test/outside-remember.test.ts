@@ -92,6 +92,9 @@ test("a run that went wrong stays that when it is seen once without what the tim
   assert.deepEqual(toWrite(again("27T01:00:00"), on, at("27T01:02:00")), []); assert.deepEqual(brief(toWrite(again("27T01:03:00"), on, at("27T01:04:00"))), [["27T01:00", "seen"]], "it moved again: the run went on");
   const daily1 = item(daily, "seen", { atUtc: iso("27T05:33:00"), slots: [slot("27T05:30:00", "seen", "27T05:33:00")] }), before = run("27T05:30:00", "failed", "27T05:33:00");
   assert.deepEqual(toWrite(daily1, known("20T00:00:00", before), at("27T06:00:00")), []); assert.equal(withHistory(daily1, [before]).slots[0]!.state, "failed");
+  const yesterday = known("20T00:00:00", run("26T05:30:00", "failed", "26T05:33:00"));
+  assert.deepEqual([toWrite(daily1, { ...yesterday, silent: true }, at("27T06:00:00")), verdict(daily1, { ...yesterday, silent: true }, at("27T06:00:00"))], [[], null], "today's too: how it ended nobody said");
+  assert.deepEqual(brief(toWrite(daily1, yesterday, at("27T06:00:00"))), [["27T05:30", "seen"]]);
   assert.equal(withHistory(daily1, [run("27T05:30:00", "failed", "27T05:31:00")]).slots[0]!.state, "seen");
 });
 
@@ -112,7 +115,11 @@ test("it goes well again when that can be seen, and a program that runs says not
   assert.equal(verdict(item(daily, "running", { slots: [slot("27T05:30:00", "running", "27T06:20:00")] }), on, at("27T07:00:00")), null, "something moved since it was due");
   const both = verdict(item(daily, "running", { slots: [slot("26T05:30:00", "missed"), slot("27T05:30:00", "running")] }), on, at("27T07:00:00"));
   assert.equal(both?.bad && both.dueAt, iso("26T05:30:00"), "the first that nothing came of");
+  // It was put at another time, or at another distance, just before: nobody could wait for it at a time that the list did not say.
+  const listed = (when: string) => ({ ...on, listedAt: at(when) });
+  assert.deepEqual([verdict(hangs, listed("27T06:00:00"), at("27T07:00:00")), brief(toWrite(hangs, listed("27T06:00:00"), at("27T07:00:00")))], [null, [["26T05:30", "ran"]]]); assert.ok(verdict(hangs, listed("27T05:30:00"), at("27T06:30:00"))?.bad);
   const disk = item(every(180), "running", { atUtc: iso("27T05:00:00") });
+  assert.deepEqual([verdict(disk, listed("27T07:00:00"), at("27T11:00:00")), toWrite(disk, listed("27T07:00:00"), at("27T11:00:00"))], [null, []]); assert.ok(verdict(disk, listed("27T07:00:00"), at("27T11:00:01"))?.bad);
   assert.equal(verdict(disk, on, at("27T09:00:00")), null);
   assert.deepEqual(verdict(disk, on, at("27T09:00:01")), { bad: "missed", dueAt: iso("27T08:00:00"), foundAt: iso("27T09:00:01"), afterwards: false });
   assert.deepEqual(brief(toWrite(disk, on, at("27T09:00:01"))), [["27T08:00", "missed"]]); assert.deepEqual(toWrite(disk, known("20T00:00:00", run("27T08:00:00", "missed")), at("27T09:01:00")), []); assert.deepEqual(toWrite(disk, on, at("27T09:00:00")), []);
@@ -168,5 +175,5 @@ test("the words: which one, when it was due, when it was found, who looks after 
   assert.match(say({ notListed: ["todo:1030"], foundAt: one.foundAt }, "opened", "outside_list").text, /清单没跟上.*todo:1030.*归统筹管/);
   assert.match(say({ unreadable: true, foundAt: one.foundAt }, "opened", "outside_list").text, /读不懂了.*没人看着/);
   assert.match(say({ wrong: 2, foundAt: one.foundAt }, "opened", "outside_list").text, /有 2 样写错了.*这几样没人看着/);
-  for (const [cause, words] of [[{ unreadable: true }, /又读得懂了/], [{ wrong: 2 }, /写错的改好了/], [{ notListed: ["todo:1030"] }, /又对上了/]] as const) assert.match(say({ ...cause, ended: "fits" } as never, "resolved", "outside_list").text, words);
+  for (const [cause, words] of [[{ unreadable: true }, /又读得懂了/], [{ wrong: 2 }, /写错的改好了/], [{ notListed: ["todo:1030", "todo:1130"] }, /todo:1030、todo:1130 .*对上了/]] as const) assert.match(say({ ...cause, ended: "fits" } as never, "resolved", "outside_list").text, words);
 });

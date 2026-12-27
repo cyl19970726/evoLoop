@@ -207,6 +207,16 @@ test("over only when it is: neither a wider lateness, nor timers that once say n
   assert.ok((await told("22T05:38:00")).some(([event, title, , ended]) => event === "resolved" && title === "每天备份" && ended === "unlisted"));
 });
 
+test("put at another time, and run by hand to try it: nothing is missed; the next day it hangs, and that is told", async t => {
+  const p = await place(t), service = p.start(), at530 = { ...p.backup, read: { ...p.backup.read, launchd: "com.example.backup" } }, told = async (when: string) => (await service.look(when)).map(({ event, facts }) => [event, facts.run, facts.dueAt, facts.stillRunning]);
+  p.state.door = "not running"; await p.list([at530]); await p.result("20T05:33:00"); assert.deepEqual(await told("20T08:00:00"), []);
+  await p.result("21T05:33:00"); assert.deepEqual(await told("21T05:40:00"), []);
+  await p.list([{ ...at530, when: { daily: "06:30", timeZone: "UTC" } }], undefined, at("21T09:00:00")); p.state.door = "running"; assert.deepEqual(await told("21T09:02:00"), []);
+  await p.result("21T09:05:00"); p.state.door = "not running"; assert.deepEqual(await told("21T09:06:00"), []);
+  p.state.door = "running"; assert.deepEqual(await told("22T07:29:00"), []); assert.deepEqual(await told("22T07:30:00"), [["opened", "missed", iso("22T06:30:00"), true]]);
+  assert.deepEqual((await p.rows("backup")).filter(row => row[1] === "missed"), [["22T06:30:00", "missed"]]);
+});
+
 test("a time that a bell called and the list does not have is settled when it is on the list, or was not called for a day; not when another entry is written, or nobody can read the bell", async t => {
   const p = await place(t), service = p.start(), wake = (day: number, key: string, time: string) => JSON.stringify({ at: iso(`${day}T${time}`), event: "sent", key: `wake:2026-12-${day}:${key}` });
   const state = JSON.stringify({ digests: {} }), log = join(p.dir, "bell.log"), bells = { notice: { timeZone: "UTC", state: await p.put("state.json", state, at("20T00:00:00")), log } };
@@ -218,9 +228,16 @@ test("a time that a bell called and the list does not have is settled when it is
   await rm(log); assert.deepEqual(await told("21T10:32:00"), [], "nobody can read what it called"); await write("21T10:30:20"); assert.deepEqual(await told("21T10:33:00"), []);
   await p.list([todo, { ...p.backup, lateMinutes: 90 }], bells, at("21T12:00:00"));
   for (const when of ["21T12:01:00", "21T12:02:00", "22T09:00:00"]) assert.deepEqual(await told(when), [], when);
-  // It was called once only, and that is more than a day ago.
-  lines.push(wake(22, "todo:1000", "10:00:20")); await write("22T10:00:20"); assert.deepEqual(await told("22T11:00:00"), []); assert.deepEqual(await told("22T11:31:00"), [["resolved", ["todo:1030"], "fits"]]);
-  assert.equal((await p.alerts()).filter(([kind]) => kind === "outside_list").length, 1);
+  // Another one that the list does not have is told too, and stays when the first is written down.
+  lines.push(wake(22, "patrol:0930", "09:30:20")); await write("22T09:30:20"); assert.deepEqual(await told("22T09:31:00"), [["opened", ["patrol:0930"], undefined]]);
+  const both = [todo, { ...todo, id: "half", title: "十点半待办", when: { daily: "10:30", timeZone: "UTC" }, read: { bell: "notice", key: "todo:1030" } }, p.backup];
+  await p.list(both, bells, at("22T09:40:00")); assert.deepEqual(await told("22T09:41:00"), [["resolved", ["todo:1030"], "fits"]]); assert.deepEqual(await told("22T09:42:00"), []);
+  // Off the list again: it was called less than a day ago, but before the list said so.
+  await p.list([todo, p.backup], bells, at("22T09:43:00")); assert.deepEqual(await told("22T09:44:00"), []);
+  // Not called for a day.
+  lines.push(wake(22, "todo:1000", "10:00:20")); await write("22T10:00:20"); assert.deepEqual(await told("22T11:00:00"), []); lines.push(wake(23, "todo:1000", "10:00:20")); await write("23T10:00:20");
+  assert.deepEqual(await told("23T10:29:00"), []); assert.deepEqual(await told("23T10:32:00"), [["resolved", ["patrol:0930"], "fits"]]);
+  assert.deepEqual((await p.alerts()).filter(([kind]) => kind === "outside_list").map(([, subject, state]) => [subject, state]), [["times:todo:1030", "resolved"], ["times:patrol:0930", "resolved"]]);
 });
 
 test("the list itself: behind, unreadable, with a mistake, without the entry, gone", async t => {

@@ -16,9 +16,9 @@ const isRun = (state: string): state is OutsideRun["state"] => state === "ran" |
 
 const due = (slot: OutsideSlot) => Date.parse(slot.expectedAtUtc);
 /** It runs, nothing of it moved since it was due, and the time by which something should have come of it is over: it may hang. */
-const hangs = (item: OutsideRoutine, slot: OutsideSlot, now: number) => slot.state === "running" && slot.atUtc === null && now >= due(slot) + late(item);
-/** With whether the timers said nothing this time. */
-type Known = OutsideKnown & { silent?: boolean };
+const hangs = (item: OutsideRoutine, slot: OutsideSlot, now: number, listedAt = 0) => slot.state === "running" && slot.atUtc === null && due(slot) >= listedAt && now >= due(slot) + late(item);
+/** With whether the timers said nothing this time, and when the list was last written: nobody could know before what it says now. */
+type Known = OutsideKnown & { silent?: boolean; listedAt?: number };
 /** It went wrong, and now only that its file moved can be seen: the same run, or the timers, which alone say how it ends, said nothing. That is no news. */
 const lessKnown = (before: Pick<OutsideRun, "state" | "seenAt"> | undefined, state: string, at: string | null, silent = false) => before?.state === "failed" && state === "seen" && (silent || before.seenAt === at);
 
@@ -26,10 +26,10 @@ const lessKnown = (before: Pick<OutsideRun, "state" | "seenAt"> | undefined, sta
  * What is wrong with it, with which time it was due, and from when on that could be told: null when nothing is, or when it does not count. What was due before
  * the service began to look at it nobody waited for; of one with an interval a whole round has to pass first.
  */
-function wrong(item: OutsideRoutine, since: number, now: number): { bad: "missed" | "failed"; dueAt: string; from: number } | null {
+function wrong(item: OutsideRoutine, { since, listedAt = 0 }: Known, now: number): { bad: "missed" | "failed"; dueAt: string; from: number } | null {
   const { state, when } = item;
   if (when.kind === "daily") {
-    const over = item.slots.flatMap(slot => hangs(item, slot, now) ? [{ ...slot, state: "missed" as const }] : slot.state === "waiting" || slot.state === "running" ? [] : [slot]), last = over.at(-1);
+    const over = item.slots.flatMap(slot => hangs(item, slot, now, listedAt) ? [{ ...slot, state: "missed" as const }] : slot.state === "waiting" || slot.state === "running" ? [] : [slot]), last = over.at(-1);
     if (!last || due(last) < since) return null;
     // One that runs now may still put a bad run right.
     if (last.state === "failed") return state === "running" ? null : { bad: "failed", dueAt: last.expectedAtUtc, from: last.atUtc ? Date.parse(last.atUtc) : due(last) + late(item) };
@@ -42,18 +42,20 @@ function wrong(item: OutsideRoutine, since: number, now: number): { bad: "missed
   if (at === null || state !== "missed" && state !== "failed" && state !== "running") return null;
   if (state === "failed" && !item.missedSinceUtc) return at >= since ? { bad: "failed", dueAt: item.atUtc!, from: at } : null;
   // While it runs too: when nothing moved for a whole round and its lateness, it may hang.
-  return now > Math.max(at, since) + whole ? { bad: state === "failed" ? "failed" : "missed", dueAt: iso(at + round(item)), from: Math.max(at, since) + whole } : null;
+  const from = Math.max(at, since, listedAt) + whole;
+  return now > from ? { bad: state === "failed" ? "failed" : "missed", dueAt: iso(at + round(item)), from } : null;
 }
 
 /** What is new and to be written down. Nothing from before the service began to look at it: that place stays empty. */
 export function toWrite(item: OutsideRoutine, known: Known, now: number): OutsideRun[] {
   const run = (dueAt: string, state: OutsideRun["state"], seenAt: string | null): OutsideRun => ({ scheduleId: item.id, dueAt, state, seenAt, foundAt: iso(now) });
+  const last = known.runs[0];
   if (item.when.kind === "daily") return item.slots.flatMap(slot => {
-    const state = hangs(item, slot, now) ? "missed" : slot.state, before = known.runs.find(one => one.dueAt === slot.expectedAtUtc);
-    return isRun(state) && due(slot) >= known.since && before?.state !== state && !lessKnown(before, state, slot.atUtc, known.silent) ? [run(slot.expectedAtUtc, state, slot.atUtc)] : [];
+    const state = hangs(item, slot, now, known.listedAt) ? "missed" : slot.state, before = known.runs.find(one => one.dueAt === slot.expectedAtUtc);
+    return isRun(state) && due(slot) >= known.since && before?.state !== state && !lessKnown(before ?? last, state, slot.atUtc, known.silent) ? [run(slot.expectedAtUtc, state, slot.atUtc)] : [];
   });
 
-  const last = known.runs[0], bad = wrong(item, known.since, now), state = item.state === "running" && item.when.kind !== "always" ? "missed" : item.state;
+  const bad = wrong(item, known, now), state = item.state === "running" && item.when.kind !== "always" ? "missed" : item.state;
   if (item.when.kind === "always" ? state !== "running" && state !== "missed" : !isRun(state)) return [];
   if ((state === "missed" || state === "failed") && !bad) return [];
   if (onlyChanges(item) && last?.state === state || lessKnown(last, state, item.atUtc, known.silent)) return [];
@@ -68,7 +70,7 @@ export function toWrite(item: OutsideRoutine, known: Known, now: number): Outsid
 export type OutsideVerdict = { bad: "missed" | "failed"; dueAt: string; foundAt: string; afterwards: boolean } | { bad: null; how: "ran" | "seen" | "running" };
 /** What there is to tell of it: something is wrong, or it goes well; null when neither can be said. `lookingSince`: since when the service looks without a gap. */
 export function verdict(item: OutsideRoutine, known: Known, now: number, lookingSince: number): OutsideVerdict | null {
-  const found = wrong(item, known.since, now);
+  const found = wrong(item, known, now);
   if (found) {
     const foundAt = known.runs.find(run => run.dueAt === found.dueAt && run.state === found.bad)?.foundAt ?? iso(now);
     return { bad: found.bad, dueAt: found.dueAt, foundAt, afterwards: found.from < lookingSince && Date.parse(foundAt) - found.from > AFTERWARDS_MS };
