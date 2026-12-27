@@ -1073,8 +1073,9 @@ test("revocation invalidates a held homepage, inspector and cache until an expli
   assert.equal(latestReads, revokedReads, "remount and visibility cannot refill a revoked cache");
   assert.equal(await page.locator("[data-workspace-entry]").count(), 0);
   denied = false; holdHomepage = false;
-  // The explicit reread is the button on the timeline's own notice.
-  await page.getByRole("button", { name: "现在重试", exact: true }).click();
+  // The page-level reread is in the ··· menu.
+  await page.locator("[data-agent-menu]").filter({ visible: true }).click();
+  await page.getByRole("menuitem", { name: /^重新读取/ }).click();
   await page.getByText("CURRENT_AUTHORIZED_BODY", { exact: true }).waitFor();
   assert.equal(await page.getByText("STALE_AUTHORIZED_A", { exact: true }).count(), 0);
   assert.ok(latestReads > revokedReads, "explicit top-level reread reauthorizes a new request");
