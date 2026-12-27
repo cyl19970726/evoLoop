@@ -105,6 +105,7 @@ because("measurements written all the time; read with the page that shows them",
   client_render_error session_compaction runtime_provider_hold runtime_provider_hold_probe`);
 because("part of the conversation, read with the timeline", "session_media turn_diffs turn_diff_files published_pages published_page_links");
 because("bookkeeping of own Sessions; the own_session row reports itself", "own_session_role own_session_operation");
+because("read again by the page while a question is open; whoever else follows the project must not learn that something was asked", "own_session_question");
 
 test("every table with a project says whether it writes an event", async () => {
   const { rows } = await pool.query(`SELECT c.relname AS name, EXISTS(SELECT 1 FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid

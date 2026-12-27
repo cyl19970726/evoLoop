@@ -66,6 +66,8 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const data = saying ? pick.on : fresh.data;
   // The span of what is on screen: it may have moved on by itself under a pick.
   const showing = saying ? pick.of : range;
+  // All of the branch holds what is not committed too: how much of it that is, where the service has a count of it.
+  const loose = showing === "branch" && data && !data.unavailable ? props.own?.changes?.files : 0;
   // The same work tree read again is nothing new; another span of it is, as after a commit.
   const newer = saying && !!fresh.data && (range !== pick.of || (fresh.data.tree === null ? fresh.data !== pick.on : fresh.data.tree !== pick.on.tree));
 
@@ -164,7 +166,7 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
   const top = useMemo(() => focus && lost?.of !== focus ? { key: `f:${focus.path}` } : null, [focus, lost]);
   return (
     <section aria-label="改动" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 flex-none items-center gap-3 border-b border-border px-3.5">
+      <div className="flex min-h-11 flex-none flex-wrap content-center items-center gap-x-3 border-b border-border px-3.5 py-1">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" aria-label={`看哪些改动：${rangeNames[showing]}`} className="flex h-8 items-center gap-1.5 rounded-md px-1.5 text-small hover:bg-selected">
@@ -180,8 +182,9 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
+        {!!loose && <span className="flex-none text-small">其中 {loose} 个还没提交</span>}
         {newer && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
-        <span className="ml-auto min-w-0 truncate font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
+        <span className="min-w-0 flex-1 truncate text-right font-mono text-label text-text-secondary">{data?.branch ?? props.own?.branch}</span>
       </div>
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}

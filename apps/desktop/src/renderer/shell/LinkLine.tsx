@@ -6,8 +6,9 @@ import { readTime } from "../../shared/day";
 /** A break shorter than this is a blip and mends by itself: nothing is written. Longer: since when what is on screen has not been heard of. */
 const blipMs = 10_000;
 
-/** Nothing while all is well. Otherwise one line above the account, never over the page: that the link is down. */
-export function LinkLine({ link }: { link: LinkView }) {
+/** Nothing while all is well. Otherwise one line above the account, never over the page: that the link is down.
+ * `headed`: the page on screen says at its head that the link is down (pages/agent/Header.tsx): it is not said a second time here. */
+export function LinkLine({ link, headed = false }: { link: LinkView; headed?: boolean }) {
   const { id } = useSpace(), zone = useZone();
   const since = link.state === "offline" ? Date.parse(link.since) : null;
   const [, redraw] = useState(0);
@@ -18,7 +19,7 @@ export function LinkLine({ link }: { link: LinkView }) {
     const timer = setTimeout(() => redraw(count => count + 1), left);
     return () => clearTimeout(timer);
   }, [since]);
-  if (link.state === "connecting" || link.state === "online" || since !== null && Date.now() - since < blipMs) return null;
+  if (link.state === "connecting" || link.state === "online" || headed && link.state === "offline" || since !== null && Date.now() - since < blipMs) return null;
   const words = link.state === "stopped" ? link.error.message : link.heardAt && zone ? `离线 ${readTime(link.heardAt, zone)}` : "离线";
   return (
     <div role="status" className="mx-2.5 mb-2 flex items-start gap-2 text-label text-text-secondary">

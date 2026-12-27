@@ -42,16 +42,16 @@ after(async () => {
 const send = (who: Principal, command: Record<string, unknown>) => workflow.execute(who, { projectId: p, operationId: randomUUID(), ...command } as never);
 const code = (result: unknown) => (result as { code?: string }).code;
 const register = (groupId: string, conversationId: string, sessionId: string, more: Record<string, unknown> = {}) => send(leader, {
-  type: "message.group.register", groupId, provider: "wechat", connectionId: "wx-cli-macmini", conversationId, label: "JUN 群", audience: "agency",
+  type: "message.group.register", groupId, provider: "wechat", connectionId: "wx-cli-macmini", conversationId, label: "1 号群", audience: "agency",
   ownerActorId: owner.actorId, sessionId, wake: "doorbell", reporterActorId: doorbell.actorId, replyLimitMinutes: 10, connectionLabel: "wx-cli · Mac mini", ...more });
 const health = { day: "2026-12-13", customerMessages: 6, replied: 5, unanswered: 1, unansweredSince: "2026-12-13T06:02:00.000Z", slowestReplyMinutes: 7,
   lastCustomerAt: "2026-12-13T06:02:00.000Z", lastReplyAt: "2026-12-13T05:48:00.000Z", problem: null };
 
 test("a group is registered once per conversation and per session, and only a decision-capable identity registers it", async () => {
   const groupId = randomUUID();
-  const created = await register(groupId, "jun@chatroom", sessions[0]!);
+  const created = await register(groupId, "group-1@chatroom", sessions[0]!);
   assert.equal(created.status, "applied", JSON.stringify(created));
-  assert.equal(code(await register(randomUUID(), "jun@chatroom", sessions[1]!)), "GROUP_ALREADY_REGISTERED", "the same conversation twice");
+  assert.equal(code(await register(randomUUID(), "group-1@chatroom", sessions[1]!)), "GROUP_ALREADY_REGISTERED", "the same conversation twice");
   assert.equal(code(await register(randomUUID(), "other@chatroom", sessions[0]!)), "SESSION_SERVES_ANOTHER_GROUP", "two conversations never share one session");
   assert.equal(code(await register(randomUUID(), "x@chatroom", randomUUID())), "NOT_FOUND", "the session must exist");
   await assert.rejects(workflow.execute(assistant, { type: "message.group.register", projectId: p, operationId: randomUUID(), groupId: randomUUID(), provider: "wechat",
@@ -61,7 +61,7 @@ test("a group is registered once per conversation and per session, and only a de
   assert.equal(roster.items.length, 1);
   const [row] = roster.items;
   assert.deepEqual({ label: row!.label, audience: row!.audience, state: row!.state, wake: row!.wake, owner: row!.ownerActorId, version: row!.version, health: row!.health },
-    { label: "JUN 群", audience: "agency", state: "trial", wake: "doorbell", owner: "the-owner", version: 1, health: null });
+    { label: "1 号群", audience: "agency", state: "trial", wake: "doorbell", owner: "the-owner", version: 1, health: null });
 });
 
 test("health comes only from the group's reporter (or a person), and a report never moves the version a person's change waits on", async () => {

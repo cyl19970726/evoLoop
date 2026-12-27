@@ -12,6 +12,7 @@ import type { Principal } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { PgGroupOutbound, PgGroupTakeovers, takeoverId } from "@evoloop/adapter-postgres/group-harness";
+import { registerDecisionAnswerRoutes } from "../../apps/coordinator/src/group-harness/decision-answers.ts";
 import { registerGroupHarnessRoutes } from "../../apps/coordinator/src/group-harness/routes.ts";
 import { groupCommand } from "../../apps/cli/src/group-harness.ts";
 
@@ -49,11 +50,14 @@ before(async () => {
     await pool.query(`INSERT INTO group_turn_observation(project_id,session_id,turn_id,group_id,message_id,turn_started_at,turn_settled_at,read_state,item_count,platform_results,platform_rejections,observed_at)
       VALUES($1,$2,'t-1',$3,$4,now(),now(),'read',0,0,0,now())`, [projectId, session, group, randomUUID()]);
     await new PgGroupTakeovers(pool, projectId).recordTakeovers([{ groupId: group, sessionId: session, turnId: "t-1", eventCursor: "1", senderLabel: "负责人", signal: "重新", category: "correct", excerpt: `${i + 1} 号群里的原话`, observedAt: now }]);
+    await pool.query(`INSERT INTO decision_group_answer(project_id,claim_id,group_id,evidence_kind,evidence_ref,submitted_by,submitted_at,state,speaker_actor_id,answer_text,refusal_code,refusal_message,settled_at,version)
+      VALUES($1,$2,$3,'incoming','1',$4,now(),'refused','owner',$5,'NOT_AN_ANSWER','x',now(),1)`, [projectId, randomUUID(), group, actor, `${i + 1} 号群里的回答`]);
   }
   app.decorateRequest("principal", null);
   app.addHook("onRequest", async request => { request.principal = people[String(request.headers["x-who"])] ?? null; });
   app.setErrorHandler((error, _request, reply) => error instanceof DomainError ? reply.code(error.code === "FORBIDDEN" ? 403 : 409).send({ code: error.code, message: error.message }) : reply.code(500).send({ code: String(error) }));
   registerGroupHarnessRoutes(app, workflow, pool);
+  registerDecisionAnswerRoutes(app, workflow, pool, { speakers: async () => [], subjectsFor: () => [], now: () => new Date().toISOString() });
 });
 after(async () => {
   await app.close(); await pool.end();
@@ -70,13 +74,13 @@ async function group(person: string, words: string[], options: Record<string, st
     return response.json();
   };
   try {
-    const answer = await groupCommand({ words: ["group", ...words], option: key => options[key], has: key => key in options }, { get: path => call("GET", path), post: (path, body) => call("POST", path, body) }, projectId) as { items: Array<{ text?: string; excerpt?: string }> };
-    return answer.items.map(item => item.text ?? item.excerpt ?? "");
+    const answer = await groupCommand({ words: ["group", ...words], option: key => options[key], has: key => key in options }, { get: path => call("GET", path), post: (path, body) => call("POST", path, body) }, projectId) as { items: Array<{ text?: string; excerpt?: string; answerText?: string }> };
+    return answer.items.map(item => item.text ?? item.excerpt ?? item.answerText ?? "");
   } catch (error) { return (error as Error).message; }
 }
 
-test("what was sent to a group, and the group's own words in a takeover, are read by its assistant and by a project manager", async () => {
-  for (const [command, said] of [["outbound", "说的话"], ["takeovers", "的原话"]] as const) {
+test("what was sent to a group, and the group's own words in a takeover or an answer, are read by its assistant and by a project manager", async () => {
+  for (const [command, said] of [["outbound", "说的话"], ["takeovers", "的原话"], ["answers", "的回答"]] as const) {
     const [first, second] = [`1 号群里${said}`, `2 号群里${said}`];
     assert.deepEqual([await group("assistant-1", [command], { group: one.group }), await group("assistant-2", [command], { group: two.group }), await group("leader", [command], { group: one.group })], [[first], [second], [first]], command);
     assert.deepEqual((await group("leader", [command]) as string[]).toSorted(), [first, second], `${command}: over every group, a manager`);

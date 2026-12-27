@@ -4,7 +4,7 @@ import { ChartNoAxesColumn } from "lucide-react";
 import { goalTitle, placeNames, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
 import { since } from "../today/order";
 import { curve, square, type Box, type Numbers, type Overview } from "./layout";
-import { counted, mark, noGoal, placeOf, stroke } from "./look";
+import { colourOf, counted, mark, noGoal, placeOf, stroke } from "./look";
 
 export const at = ({ x, y, w, h }: Box) => ({ left: x, top: y, width: w, height: h });
 export const card = "absolute rounded-lg border border-line-strong bg-card";
@@ -56,7 +56,7 @@ function Squares({ squares, on, onTask, onHover }: { squares: Placed; on: Readon
   return <>{squares.map(({ task, x, y }, n) => (
     <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeOf(task)}`} tabIndex={task.id === stop ? 0 : -1}
       onFocus={() => setLast(task.id)} onKeyDown={event => keyDown(event, n)} onClick={() => onTask(task)} onPointerEnter={event => onHover(task, event.currentTarget)} onPointerLeave={() => onHover(null, null)}
-      className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[task.place]}`} style={{ left: x, top: y, width: square, height: square }} />
+      className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[colourOf(task)]}`} style={{ left: x, top: y, width: square, height: square }} />
   ))}</>;
 }
 

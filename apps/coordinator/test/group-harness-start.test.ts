@@ -31,7 +31,7 @@ function harness(now: { at: string }, config: GroupHarnessEntry) {
   const orders: OrderStore = {
     applyResults: async (_turn, _results: readonly OrderResult[], _at, failuresBeforeReminder) => { applied.push(failuresBeforeReminder); return []; },
     remindStalled: async () => [], remindDue: async () => [], remindersAwaitingPost: async () => [], markReminderPost: async () => {},
-    dutyGroups: async (): Promise<DutyGroup[]> => [{ groupId, sessionId: "s-1", label: "JUN 群" }],
+    dutyGroups: async (): Promise<DutyGroup[]> => [{ groupId, sessionId: "s-1", label: "1 号群" }],
     orders: async () => [], dailyTodo: async (_g, day) => todos.find(t => t.day === day) ?? null,
     recordDailyTodo: async todo => { const saved: DailyTodo = { ...todo, createdAt: todo.at, messageId: null, postedAt: null, refusal: null }; todos.push(saved); return saved; },
     dailyTodosAwaitingPost: async () => [], markDailyTodoPost: async () => {},

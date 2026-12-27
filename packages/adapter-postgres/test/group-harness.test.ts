@@ -283,12 +283,12 @@ test("send gate: the newest incoming cursor only moves forward, numerically", as
   assert.ok(cursorAfter("10", "9") && !cursorAfter("9", "10") && cursorAfter("1", null) && !cursorAfter("010", "10"));
   const said = (cursor: string, sender: string | null = "wxid_agent", text = `消息 ${cursor}`) => ({ cursor, sender, text });
   const keep = { keepText: true };
-  await outbound.recordIncoming(groups[2]!, [said("9"), said("10", "wxid_hhh", "A-1 我来"), said("8", null)], at(1), keep);
+  await outbound.recordIncoming(groups[2]!, [said("9"), said("10", "wxid_lead_a", "A-1 我来"), said("8", null)], at(1), keep);
   await outbound.recordIncoming(groups[2]!, [said("7"), said("9", "someone-else", "改写")], at(2), keep);
   assert.equal(await outbound.lastIncoming(groups[2]!), "10");
   await outbound.recordIncoming(groups[2]!, [{ ...said("11", "wxid_agent", "长".repeat(1200)), readAt: "2026-12-21T01:02:03.456+08:00" }], at(3), keep);
   const kept = await outbound.incomingSince(groups[2]!, at(0));
-  assert.deepEqual(kept.map(m => [m.cursor, m.sender]), [["11", "wxid_agent"], ["7", "wxid_agent"], ["9", "wxid_agent"], ["8", null], ["10", "wxid_hhh"]],
+  assert.deepEqual(kept.map(m => [m.cursor, m.sender]), [["11", "wxid_agent"], ["7", "wxid_agent"], ["9", "wxid_agent"], ["8", null], ["10", "wxid_lead_a"]],
     "newest seen first; a message read twice keeps its first reading");
   assert.equal(Array.from(kept[0]!.text).length, 1000, "the text is cut to 1000 characters");
   assert.equal(kept[0]!.seenAt, at(3));

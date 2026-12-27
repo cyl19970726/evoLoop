@@ -23,7 +23,9 @@ export interface Waits { of: number; hit: number; unanswered: number; /** Of the
   /** Half of them waited no longer, in minutes; null: less than half had a reply. */ half: number | null }
 export interface FirstReplies extends Waits { slow: Stretch[]; busy: Waits; idle: Waits; /** Those one of our own people began. */ ours: Waits;
   /** Beside: without a reply, as far as is known, and not asking; asked less than ten minutes ago; said without a time; said before the assistant was there; groups of which nothing is kept. */
-  quiet: number; early: number; undated: number; earlier: number; silent: number }
+  quiet: number; early: number; undated: number; earlier: number; silent: number;
+  /** The groups that had stretches to answer, and of which nothing the assistant sent was written down. */
+  wordless: ReadonlySet<string> }
 
 /**
  * Whether the assistant is asked for something: by a question, or by naming somebody who is none of ours, as what the assistant is called in a group is not
@@ -88,12 +90,13 @@ export async function stretchesOf(talk: GroupTalk, ours: OwnPeople): Promise<Arr
 interface Open { at: string; from: number; last: number; asked: boolean; own: boolean }
 
 /** Of one window, by when the first thing was said. */
-export function firstReplies(talk: Pick<GroupTalk, "heard" | "undated" | "groups">, all: Awaited<ReturnType<typeof stretchesOf>>, { from, to }: NumbersWindow, now: string): FirstReplies {
+export function firstReplies(talk: Pick<GroupTalk, "heard" | "undated" | "sent" | "groups">, all: Awaited<ReturnType<typeof stretchesOf>>, { from, to }: NumbersWindow, now: string): FirstReplies {
   const within = (at: string) => at >= from && at < to, here = all.filter(one => within(one.at)), hasReply = (one: Stretch) => one.waited !== null && one.waited[1] < Infinity, left = here.filter(one => !hasReply(one));
   const early = left.filter(one => one.asked && Date.parse(now) - Date.parse(one.at) <= SLOW_MINUTES * MINUTE).length;
   const counted: Stretch[] = here.filter(one => hasReply(one) || (one.asked && Date.parse(now) - Date.parse(one.at) > SLOW_MINUTES * MINUTE));
   const since = new Map(talk.groups.map(one => [one.groupId, one.since])), heard = talk.heard.filter(said => within(said.at)), there = heard.filter(said => said.at >= since.get(said.groupId)!), kept = new Set(there.map(said => said.groupId));
-  return { ...waitsOf(counted), busy: waitsOf(counted.filter(one => one.busy)), idle: waitsOf(counted.filter(one => !one.busy)), ours: waitsOf(counted.filter(one => one.ours)),
+  const spoke = new Set([...counted.filter(one => one.waited !== null), ...talk.sent.filter(one => one.at >= from && one.from < to)].map(one => one.groupId));
+  return { ...waitsOf(counted), wordless: new Set(counted.map(one => one.groupId).filter(id => !spoke.has(id))), busy: waitsOf(counted.filter(one => one.busy)), idle: waitsOf(counted.filter(one => !one.busy)), ours: waitsOf(counted.filter(one => one.ours)),
     slow: counted.filter(isSlow).toSorted((a, b) => a.at < b.at ? 1 : -1),
     quiet: left.filter(one => !one.asked).length, early, undated: talk.undated.filter(within).length, earlier: heard.length - there.length, silent: talk.groups.filter(one => !one.retired && one.since < to && !kept.has(one.groupId)).length };
 }

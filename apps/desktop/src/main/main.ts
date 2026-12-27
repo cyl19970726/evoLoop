@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, net, powerMonitor, safeStorage, session as sessions, shell } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, Menu, net, powerMonitor, safeStorage, session as sessions, shell } from "electron";
 import { Client } from "./client";
 import { Previews } from "./preview";
 import { Webdocs } from "./webdoc";
@@ -43,7 +43,12 @@ else {
       onWaiting: total => { app.setBadgeCount(total); } });
     Menu.setApplicationMenu(menu());
     // The second is only for what the preview shows (main/preview-outside.ts), which is on this computer: `openOutside` opens no `http:` address.
-    serveRequests(client, openOutside, url => shell.openExternal(url));
+    // The last is for pictures: the clipboard, and the folder a kept one is written into.
+    serveRequests(client, openOutside, url => shell.openExternal(url), {
+      copyPicture: png => clipboard.write([new ClipboardItem({ "image/png": new Blob([png as Uint8Array<ArrayBuffer>], { type: "image/png" }) })]),
+      downloads: () => app.getPath("downloads"),
+      reveal: path => shell.showItemInFolder(path),
+    });
     app.on("before-quit", () => { letWindowsClose(); previews.close(); webdocs.close(); client.stop(); });
     const open = () => {
       const window = createWindow(pages, preloadPath), look = () => client.setVisible(window.isVisible() && !window.isMinimized());
