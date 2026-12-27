@@ -234,8 +234,8 @@ async function once() {
   for (const [path, { hash }] of held) { const file = S.files.get(path); if (file && file.text === file.base && file.hash === hash) { held.delete(path); dirtyFiles.delete(path); } }
   for (const path of dirtyFiles) { if (heldBack(path)) continue; const file = S.files.get(path); size += (file?.text.length ?? 0) + (file?.base.length ?? 0); if (paths.length && size > 5e6) break; paths.push(path); }
   const keys = S.broken || paths.length < dirtyFiles.size ? [] : [...dirtyIndex];
-  // What did not go the last time may have arrived all the same, or was taken back.
-  if (!paths.length && !keys.length) { if (!dirtyFiles.size) clearToast("save"); return true; }
+  // What did not go the last time may have arrived all the same, or was taken back; what waits for the index has a line of its own.
+  if (!paths.length && !keys.length) { clearToast("save"); return true; }
   for (const path of paths) { sendingFiles.set(path, S.files.get(path)?.text ?? null); dirtyFiles.delete(path); }
   for (const key of keys) { sendingIndex.add(key); dirtyIndex.delete(key); }
   const index = copy(S.index), sent = new Map(sendingFiles), bases = new Map(paths.map(path => [path, S.files.get(path)?.base ?? ""]));
