@@ -202,23 +202,50 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await page.getByRole("complementary", { name: "这件任务" }).getByRole("region", { name: "轮到谁", exact: true }).getByText("统筹").waitFor({ timeout: 5_000 });
   });
 
-  await t.test("看改动 opens what this branch has and says how much of it is not committed; the other ways in are as before", async t => {
+  await t.test("看改动 opens what this branch has, this once, and says how much of it is not committed", async t => {
     const made = scene(session({ work: work("to_merge"), changes: { files: 2 } }), task({ deliveries: [delivery(1)] }));
     const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
-    reads["changes:uncommitted"] = { ...branch, range: "uncommitted", files: [{ ...branch.files[0]!, path: "notes.txt" }] };
+    reads["changes:uncommitted"] = { ...branch, range: "uncommitted", files: ["notes.txt", "todo.txt"].map(path => ({ ...branch.files[0]!, path })) };
     const { page } = await open(t, dist, made);
     const panel = await toTab(page, "任务");
-    const changes = page.getByRole("region", { name: "改动" }), note = changes.getByText("个还没提交");
+    const changes = page.getByRole("region", { name: "改动" }), note = changes.getByText("个还没提交"), tab = page.getByRole("tab", { name: /^改动/ });
     const showing = (name: string) => changes.getByRole("button", { name: `看哪些改动：${name}` }).waitFor({ timeout: 5_000 });
-    await page.getByRole("tab", { name: /^改动/ }).click();
+    const pick = async (name: string) => { await changes.getByRole("button", { name: /^看哪些改动/ }).click(); await page.getByRole("menuitem", { name }).click(); await showing(name); };
+    const look = async () => { await page.getByRole("tab", { name: "任务" }).click(); await panel.getByRole("button", { name: "看改动" }).click(); await showing("这条分支的"); };
+    const back = async () => { await page.getByRole("tab", { name: "任务" }).click(); await tab.click(); };
+    const count = async () => (await tab.innerText()).replace(/\D/g, "");
+    await tab.click();
     await showing("还没提交的");
     assert.equal(await note.count(), 0);
-    await page.getByRole("tab", { name: "任务" }).click();
-    await panel.getByRole("button", { name: "看改动" }).click();
-    await showing("这条分支的");
+    await look();
     await changes.getByText("src/LoginPage.tsx").waitFor({ timeout: 5_000 });
     assert.equal((await note.innerText()).trim(), "其中 2 个还没提交");
     assert.doesNotMatch(await note.getAttribute("class"), /text-text-secondary|text-warning|muted/);
+    // Looked at once: coming to the changes from anywhere else is as it was, and so is the number on their tab.
+    await back();
+    await showing("还没提交的");
+    await changes.getByText("notes.txt").waitFor({ timeout: 5_000 });
+    assert.equal(await count(), "2");
+    // What the person picked themselves is still picked afterwards.
+    await pick("本轮改动");
+    await look();
+    await back();
+    await showing("本轮改动");
+    // And picking from the menu while looking is a pick like any other.
+    await look();
+    await pick("还没提交的");
+    assert.equal(await note.count(), 0);
+    await back();
+    await showing("还没提交的");
+
+    // In the smallest window there is no room beside the menu: the words go under it, and nothing of them is off to the side.
+    await look();
+    await page.setViewportSize({ width: 760, height: 480 });
+    await note.waitFor({ timeout: 5_000 });
+    const [said, frame] = [(await note.boundingBox())!, (await changes.boundingBox())!];
+    assert.ok(said.x >= frame.x - 0.5 && said.x + said.width <= Math.min(760, frame.x + frame.width) + 0.5, `the words are inside: ${JSON.stringify([said, frame])}`);
+    assert.ok(await note.evaluate((each: HTMLElement) => each.scrollWidth <= each.clientWidth + 1 || getComputedStyle(each).overflowX === "visible"), "not cut off");
+    await page.setViewportSize({ width: 1280, height: 800 });
     // Nothing that is not committed: nothing to say of it.
     await push(page, "resource:ownSessions", read([session({ work: work("to_merge"), changes: { files: 0 }, version: 2 })]));
     await note.waitFor({ state: "detached", timeout: 5_000 });
