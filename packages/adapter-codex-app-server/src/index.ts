@@ -1701,7 +1701,7 @@ export class CodexAppServerAdapter implements RuntimePort {
   }
 
   /** Admission evidence for an owned full-profile Thread, not proof of per-Turn native policy. */
-  async qualifyConversationThread(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null}>{
+  async qualifyConversationThread(binding:RuntimeBinding):Promise<{available:boolean;reason:string;fingerprint:string|null;busy?:boolean}>{
     this.owned(binding);
     const unavailable=(reason:string)=>{this.conversationQualifications.delete(binding.nativeThreadId);
       return {available:false,reason,fingerprint:null};};
@@ -1727,7 +1727,7 @@ export class CodexAppServerAdapter implements RuntimePort {
         if(latest?.status!=='failed'||!latest.completedAtUtc)
           return unavailable('Owned native Thread system error has no confirmed failed terminal Turn');
         terminalFailedTurn=latest;
-      }else if(status==='active')return unavailable('Owned native Thread is active');
+      }else if(status==='active')return {...unavailable('Owned native Thread is active'),busy:true};
       else if(status!=='idle'&&status!=='notLoaded')
         return unavailable('Owned native Thread status is not ready');
       const model=nonempty(thread.model)?thread.model:binding.resumeProfile.model;
