@@ -9,7 +9,7 @@ export interface Trouble { what: OutsideTrouble["what"]; dueAt: string | null; s
 /** What one look says of it. `inSight`: what it is read from can be read. `unseen`: it cannot, for so long that it is to be told. */
 export interface Sight { item: OutsideRoutine; said: OutsideVerdict | null; inSight: boolean; unseen: boolean }
 
-/** Where it is known from: `kept`, what the last look made of it; `told`, its open alerts, for a service that has not looked at it yet. */
+/** Where it is known from: `kept`, what the last look made of it, null when it was in order; for a service that has not looked at it yet, the rows and `told`, its open alerts. */
 export interface Before { kept?: Trouble | null | undefined; told?: Trouble[] }
 
 const isBad = (run: OutsideRun): run is OutsideRun & { state: "missed" | "failed" } => run.state === "missed" || run.state === "failed";
@@ -24,7 +24,7 @@ const settles = (item: OutsideRoutine, run: OutsideRun, one: Trouble): boolean =
 
 /** `known`: with what this look wrote down. Null when it is in order, or nothing is known against it. */
 export function trouble({ item, said, inSight, unseen }: Sight, { runs, badSince }: OutsideKnown, { kept, told = [] }: Before, now: number): Trouble | null {
-  const last = runs[0], row: Trouble[] = last && isBad(last) && badSince ? [{ what: last.state, dueAt: last.dueAt, since: badSince, lastRunAt: last.seenAt }] : [];
+  const last = runs[0], row: Trouble[] = kept === undefined && last && isBad(last) && badSince ? [{ what: last.state, dueAt: last.dueAt, since: badSince, lastRunAt: last.seenAt }] : [];
   const all = [...kept ? [kept] : [], ...row, ...told].filter(one => !runs.some(run => settles(item, run, one)));
   const was = all[0] && { ...all[0], since: earliest(...all.map(one => one.since)) };
   if (said?.bad) return { what: said.bad, dueAt: said.dueAt, since: earliest(said.foundAt, ...was ? [was.since] : []), lastRunAt: item.atUtc };

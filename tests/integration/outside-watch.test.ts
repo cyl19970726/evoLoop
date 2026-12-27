@@ -421,6 +421,15 @@ test("wrong more often than the rows that are read, it still began with the firs
   service = p.start(); assert.deepEqual(await run(30), [["failed", iso("20T03:01:00")]]); assert.deepEqual(await run(33, true), []);
 });
 
+test("well in the morning and wrong when it was run again the same day: that is since then, not since the day before", async t => {
+  const p = await place(t), service = p.start();
+  const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))?.map(({ what, foundAtUtc, toldAtUtc }) => [what, foundAtUtc, toldAtUtc !== null]); };
+  await p.list([{ ...p.backup, critical: true }]); await p.result("20T05:31:00"); assert.deepEqual(await waits("20T06:00:00"), []);
+  await p.result("21T05:32:00", false); assert.deepEqual(await waits("21T05:33:00"), []); assert.deepEqual(await waits("21T06:33:00"), [["failed", iso("21T05:33:00"), true]]);
+  await p.result("22T05:31:00"); assert.deepEqual(await waits("22T05:32:00"), []);
+  await p.result("22T15:00:00", false); assert.deepEqual(await waits("22T15:01:00"), []); assert.deepEqual(await waits("22T16:01:00"), [["failed", iso("22T15:01:00"), true]]);
+});
+
 test("out of sight until its path is put right: that it can be read again is not that it ran", async t => {
   const p = await place(t), service = p.start(), critical = { ...p.backup, critical: true }, moved = { ...critical, read: { result: join(p.dir, "moved.json") } };
   const waits = async (when: string) => { await service.look(when); return (await service.watch.troubles(p.project))?.map(({ what, dueAtUtc, foundAtUtc, toldAtUtc }) => [what, dueAtUtc, foundAtUtc, toldAtUtc !== null]); };
