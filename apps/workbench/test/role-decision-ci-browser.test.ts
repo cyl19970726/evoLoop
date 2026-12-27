@@ -89,3 +89,57 @@ test("versions that could not be read are said to be unread, not absent", { skip
   assert.doesNotMatch(await duty.innerText(), /还没有人接受|还没有生效的版本/);
   assert.deepEqual(errors, []);
 });
+
+async function openEditor(page: Browserless) {
+  const duty = page.locator("[data-duty-page]");
+  await duty.getByRole("tab", { name: "YAML", exact: true }).click();
+  await duty.getByRole("button", { name: "用 YAML 提修订", exact: true }).click();
+  return duty.getByLabel("职责书 YAML");
+}
+
+test("a YAML revision being written is still there after looking elsewhere", { skip }, async t => {
+  const { common, open } = await start(t);
+  const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW);
+  const duty = page.locator("[data-duty-page]");
+  const editor = await openEditor(page);
+  await editor.fill(`${await editor.inputValue()}# 写到一半\n`);
+  await duty.getByRole("tab", { name: "读", exact: true }).click();
+  await duty.getByRole("tab", { name: "YAML", exact: true }).click();
+  assert.match(await editor.inputValue(), /# 写到一半/);
+  // Another duty and back, by the strip on the page.
+  const strip = duty.getByRole("navigation", { name: "职责目录" });
+  await strip.getByRole("link").filter({ hasText: common.roles.design.title }).click();
+  await page.getByRole("heading", { name: common.roles.design.title, level: 1 }).waitFor({ timeout: 30000 });
+  await strip.getByRole("link").filter({ hasText: common.roles.docs.title }).click();
+  await editor.waitFor({ timeout: 30000 });
+  assert.match(await editor.inputValue(), /# 写到一半/);
+  // Given up, it is gone.
+  await duty.getByRole("button", { name: "放弃", exact: true }).click();
+  await editor.waitFor({ state: "detached", timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
+
+test("keeping my text after somebody else changed the duty asks for a new preview, and the old file is refused", { skip }, async t => {
+  const { common, team, open } = await start(t);
+  let version = 3;
+  const records = () => Object.keys(common.roles).map(key => ({ ...team.roleRecord(key), ...(key === "docs" ? { version } : {}) }));
+  const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW, async page => {
+    await page.route(/\/api\/projects\/[^/]+\/roles(\?.*)?$/, (route: Browserless) => route.fulfill({ json: { items: records(), nextCursor: null, observedAt: new Date(common.NOW).toISOString() } }));
+    // Somebody else got there first: the service refuses the version, and the next read shows theirs.
+    await page.route("**/api/commands", (route: Browserless) => {
+      const body = route.request().postDataJSON(); version = 4;
+      return route.fulfill({ json: { status: "rejected", projectId: body.projectId, operationId: body.operationId, code: "VERSION_CONFLICT", message: "role revision changed", currentVersion: 4 } });
+    });
+  });
+  const duty = page.locator("[data-duty-page]");
+  const editor = await openEditor(page);
+  await editor.fill((await editor.inputValue()).replace('reason: ""', "reason: 交付前多读一遍").replace("workflow: ", "workflow: 先核对，"));
+  await duty.getByRole("button", { name: "预览", exact: true }).click();
+  await duty.getByRole("button", { name: "提交为待定的第 4 版", exact: true }).click();
+  await duty.getByRole("button", { name: "保留我的修改", exact: true }).click();
+  assert.equal(await duty.locator("[data-yaml-preview]").count(), 0);
+  assert.match(await editor.inputValue(), /交付前多读一遍/);
+  await duty.getByRole("button", { name: "预览", exact: true }).click();
+  await duty.getByText("文件照抄的是第 3 版，职责现在是第 4 版：先看看别人改了什么，再按新版本重新导出").waitFor({ timeout: 30000 });
+  assert.deepEqual(errors, []);
+});

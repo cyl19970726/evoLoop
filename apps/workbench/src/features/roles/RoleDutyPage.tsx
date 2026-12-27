@@ -14,6 +14,7 @@ import {
 } from "@evoloop/ui";
 import { ActionForm, type MutationContext } from "../../shared/ActionForm";
 import { CommandFrame } from "../../shared/command/CommandForm";
+import { commandDrafts, draftKeyFor } from "../../shared/command/drafts";
 import { useCommand } from "../../shared/command/useCommand";
 import { actorText } from "../../shared/actorPresentation";
 import { agentDisplayName } from "../../shared/agentNamePresentation";
@@ -107,7 +108,8 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const unread = settled && !Array.isArray(reads.revisions.data);
   const textRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
-  const [textTab, setTextTab] = useState<"read" | "yaml" | "diff">("read");
+  // A revision left half-written is what the person comes back to.
+  const [textTab, setTextTab] = useState<"read" | "yaml" | "diff">(() => commandDrafts.get(yamlDraftKey(context, role.id)) ? "yaml" : "read");
   useEffect(() => {
     if (action === "revise") { setTextTab("yaml"); requestAnimationFrame(() => textRef.current?.scrollIntoView({ block: "start" })); }
     if (action === "review") requestAnimationFrame(() => reviewRef.current?.scrollIntoView({ block: "center" }));
@@ -437,6 +439,9 @@ function TextBlock({ ref, context, role, settings, revisions, kinds, force, tab,
   const before = shown ? previousInForce(revisions, kinds, shown.id) : null;
   const changes = before && shown ? textChanges(before.proposal, shown.proposal) : [];
   const [copied, setCopied] = useState(false);
+  const [kept, setKept] = useState(() => !!commandDrafts.get(yamlDraftKey(context, role.id)));
+  const revisable = role.state === "trial" || role.state === "active" || role.state === "candidate";
+  const editing = revisable && (reviseOpen || kept);
   const list = (items: readonly string[]) => items.length ? items.join("；") : "未列出";
   return <section ref={ref} aria-label="职责书" className={cn(cardSurface, "flex min-w-0 scroll-mt-20 flex-col gap-4 p-5")} data-duty-text="">
     <div className="flex flex-wrap items-center gap-3">
@@ -455,11 +460,11 @@ function TextBlock({ ref, context, role, settings, revisions, kinds, force, tab,
       <div className="flex flex-wrap items-center gap-2">
         <Button size="compact" variant="secondary" onClick={() => { void navigator.clipboard?.writeText(yaml).then(() => setCopied(true)); }}><Copy size={14} aria-hidden="true" />{copied ? "已复制" : "复制"}</Button>
         <Button size="compact" variant="secondary" onClick={() => download(`${p.title}-v${shown?.version ?? role.version}.role.yml`, yaml)}><Download size={14} aria-hidden="true" />下载 role.yml</Button>
-        {(role.state === "trial" || role.state === "active" || role.state === "candidate") &&
-          <Button size="compact" variant={reviseOpen ? "primary" : "secondary"} onClick={() => onAction(reviseOpen ? null : "revise")} aria-expanded={reviseOpen}><Pencil size={14} aria-hidden="true" />用 YAML 提修订</Button>}
+        {revisable &&
+          <Button size="compact" variant={editing ? "primary" : "secondary"} onClick={() => { setKept(false); onAction(editing ? null : "revise"); }} aria-expanded={editing}><Pencil size={14} aria-hidden="true" />用 YAML 提修订</Button>}
       </div>
       <p className={cn(mutedText, "m-0")}>只读：导出的是现在生效的这一版，和命令行读写的是同一种职责文件；不含令牌和私有配置。</p>
-      {reviseOpen ? <YamlRevise context={context} role={role} settings={settings} initial={yaml} base={shown} onDone={() => onAction(null)} />
+      {editing ? <YamlRevise context={context} role={role} settings={settings} initial={yaml} base={shown} onDone={() => { setKept(false); onAction(null); }} />
         : <pre className="m-0 max-h-[28rem] overflow-auto rounded-lg border border-border bg-sunken p-4 font-mono text-caption leading-(--leading-body) text-foreground"><code>{yaml}</code></pre>}
     </div>}
     {tab === "diff" && <div className="flex flex-col gap-3" data-duty-diff="">
@@ -499,13 +504,20 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+const yamlDraftKey = (context: MutationContext, roleId: string) => draftKeyFor(context, `role:${roleId}`, "yaml-revise");
+
 /** Paste or edit a Role file, preview what it changes and whether it can be sent, then send it as role.revise. Accepting it is a separate decision. */
 function YamlRevise({ context, role, settings, initial, base, onDone }: { context: MutationContext; role: RoleRecord; settings: AppliedSettings; initial: string; base: RoleRevision | null; onDone(): void }) {
-  const [text, setText] = useState(initial);
+  // The text outlives this editor in the page's memory (never in storage): a tab or another duty unmounts it.
+  const draftKey = yamlDraftKey(context, role.id);
+  const [text, setText] = useState(() => (commandDrafts.get(draftKey)?.values as string | undefined) ?? initial);
+  const write = (next: string) => { setText(next); commandDrafts.set(draftKey, { values: next, baseline: String(role.version) }); };
+  const drop = () => { commandDrafts.delete(draftKey); setText(initial); };
+  const done = () => { commandDrafts.delete(draftKey); onDone(); };
   const [parsed, setParsed] = useState<ParsedRevision | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const command = useCommand(context, { roleVersion: role.version }, { onStale: context.onChanged, onApplied: onDone });
+  const command = useCommand(context, { roleVersion: role.version }, { onStale: context.onChanged, onApplied: done });
   const steps = [{ label: "改 YAML", note: "在下面改，或贴进改好的文件" }, { label: "预览", note: "只在本页核对，不写任何东西" },
     { label: "提交修订", note: `记为第 ${role.version + 1} 版（待定，不生效）` }, { label: "有人接受", note: "有决定权的人写理由接受" }, { label: "重发职责书", note: "担着的智能体收到新版" }];
   async function preview() {
@@ -524,11 +536,11 @@ function YamlRevise({ context, role, settings, initial, base, onDone }: { contex
       <span className={cn(mutedText, "ml-auto")}>走的还是“提修订 → 有人接受”，YAML 只是写法</span></div>
     <Steps compact steps={steps} current={parsed?.ready ? 2 : parsed ? 1 : 0} />
     <Textarea aria-label="职责书 YAML" rows={18} value={text} spellCheck={false} className="font-mono text-caption"
-      onChange={event => { setText(event.target.value); setParsed(null); setProblem(null); }} />
+      onChange={event => { write(event.target.value); setParsed(null); setProblem(null); }} />
     <div className="flex flex-wrap gap-2">
       <Button size="compact" variant="secondary" disabled={checking} onClick={() => void preview()}>{checking ? "正在核对…" : "预览"}</Button>
-      <Button size="compact" variant="ghost" onClick={() => { setText(initial); setParsed(null); setProblem(null); }}>还原</Button>
-      <Button size="compact" variant="ghost" onClick={onDone}>放弃</Button>
+      <Button size="compact" variant="ghost" onClick={() => { drop(); setParsed(null); setProblem(null); }}>还原</Button>
+      <Button size="compact" variant="ghost" onClick={done}>放弃</Button>
     </div>
     {problem && <Notice tone="error" title="这份 YAML 还不能提交">{problem}</Notice>}
     {parsed && <div className="flex flex-col gap-3" data-yaml-preview="">
@@ -537,7 +549,8 @@ function YamlRevise({ context, role, settings, initial, base, onDone }: { contex
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{parsed.checks.map((check, index) => <li key={index} className="flex items-start gap-2 text-small text-foreground">
         <Icon name={check.ok === true ? "check" : "warning"} size={16} className={check.ok === true ? "text-primary" : check.ok === "warn" ? "text-warning" : "text-destructive"} />{check.text}</li>)}</ul>
       <CommandFrame context={context} command={command} label="提交 YAML 修订" submitLabel={`提交为待定的第 ${role.version + 1} 版`} dirty permission="management" decision surface="plain"
-        onKeep={() => command.rebase()} onRefill={() => { command.rebase(); setText(initial); setParsed(null); }}
+        onKeep={() => { command.rebase(); setParsed(null); }} onRefill={() => { command.rebase(); drop(); setParsed(null); }}
+        keepNote="保留我的修改：文字不动，要重新预览一次，对一下别人改了什么。"
         paused={!parsed.ready ? "上面还有没过的核对；改好后再预览。" : !changes.length ? "内容和生效版一样，没有可提交的修订。" : undefined}
         onSubmit={() => void command.submit(seen => ({ ...parsed.command, expectedVersion: Number((seen as { roleVersion: number }).roleVersion) }))}>
         <p className={cn(mutedText, "m-0")}>提交后页首出现“等人定”；接受之前，智能体仍按现在的生效版做。</p>
