@@ -19,7 +19,7 @@ import { notThere, useTrust } from "../trust";
 import { Named, type Who } from "./Face";
 import { againWords, waitedFor, waitedMs, waitWords } from "./handed";
 import { One } from "./One";
-import { WorkParts, type WorkPart } from "./Parts";
+import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
 import { asked as shownAtFirst, useFlow } from "./useFlow";
@@ -139,7 +139,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
   const tabs = <Tabs at="work" onGo={onSide} />;
-  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
+  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
 
   const you: Who = { id: actorId, name: "你", it: "你" }, titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
   const agent = (member: TeamMember): Who => ({ id: member.id, name: member.name, it: "它" });

@@ -12,7 +12,7 @@ import { useResource, useResources, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
 import { Face } from "./Face";
-import { WorkParts, type WorkPart } from "./Parts";
+import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Person } from "./Person";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
@@ -97,7 +97,7 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
       {day && !day.whole && <span role="status" aria-label="今天的还没读全" title="今天的还没读全" className="flex flex-none text-muted-foreground"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" /></span>}</PageHead>
   );
   const missed = [teamRead, dayRead, fileRead, meRead].find(read => !read.data);
-  if (missed || !members || !day || !zone) return <>{head}<NothingYet read={missed ?? { ...dayRead, error: null, freshness: "checking" }} thing="团队" /></>;
+  if (missed || !members || !day || !zone) return <>{head}<PartsAlone at="heard" onGo={onPart} /><NothingYet read={missed ?? { ...dayRead, error: null, freshness: "checking" }} thing="团队" /></>;
 
   const file = fileRead.data!, { rows, all, untold } = heardToday({ day, members, file, decisions: askedRead.data, me: meRead.data!.actorId ?? "", since: midnightOf(now, zone).toISOString() });
   const nameOf = ({ id, squad }: HeardRow) => squad ?? members.find(member => member.id === id)?.name;

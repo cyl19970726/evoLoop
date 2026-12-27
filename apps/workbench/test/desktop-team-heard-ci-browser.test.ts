@@ -62,6 +62,9 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
     const { said: _, ...old } = day.data; await push(page, "resource:teamDay", { ...day, data: old }); await levels(page).waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await page.getByText("还没有谁").count(), 0);
     await push(page, "resource:teamDay", day); await levels(page).waitFor({ timeout: 3_000 });
     await push(page, "resource:teamFile", failed); await page.getByText("没读到", { exact: true }).waitFor({ timeout: 3_000 }); assert.equal(await levels(page).count(), 0, "with nobody known by what they sign with, every number would be wrong");
+    // What the other is made of is another thing: from one that was not read one can still go there, and back.
+    await page.getByRole("navigation", { name: "看协作的什么" }).getByRole("button", { name: "卡在哪" }).click(); await page.getByRole("button", { name: "卡在哪" }).and(page.locator("[aria-current=page]")).waitFor({ timeout: 3_000 });
+    await page.getByRole("navigation", { name: "看协作的什么" }).getByRole("button", { name: "谁收到什么" }).click(); await page.getByText("没读到", { exact: true }).waitFor({ timeout: 3_000 });
   });
 
   await t.test("nothing said yet: that, and no empty table; not while the day is not read to its end", async t => {

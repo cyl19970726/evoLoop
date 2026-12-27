@@ -17,3 +17,5 @@ export const Parts = (props: { at: Part; onGo: (part: Part) => void }) => <Among
 export type WorkPart = "stuck" | "heard";
 const workParts: ReadonlyArray<readonly [WorkPart, string]> = [["stuck", "卡在哪"], ["heard", "谁收到什么"]];
 export const WorkParts = (props: { at: WorkPart; onGo: (part: WorkPart) => void }) => <Among label="看协作的什么" parts={workParts} {...props} />;
+/** Above what says that this one was not read: the other is made of something else, and may well be there. */
+export const PartsAlone = (props: { at: WorkPart; onGo: (part: WorkPart) => void }) => <div className="flex flex-none px-7 pt-4"><WorkParts {...props} /></div>;
