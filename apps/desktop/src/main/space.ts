@@ -1,5 +1,5 @@
 import type { Terminal, TerminalList, TerminalOpenRequest } from "@evoloop/contracts/terminal";
-import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
+import { PULL_REQUEST_LIMITS } from "@evoloop/contracts/pull-requests";
 import type { TerminalPush, TerminalRunning } from "../shared/terminal";
 import type { Duplex } from "node:stream";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
@@ -85,6 +85,8 @@ export interface SpaceDeps {
   againMs?: number;
   /** How often that is asked for again of which no event says that it changed. */
   untoldMs?: number;
+  /** How long after a session was seen to move its Task's pull requests are asked for once more. */
+  followMs?: number;
   /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
   tallyMs?: number;
   /** How long until the service is asked again about what is over, or has come, by this computer's clock and not yet by the service's. */
@@ -108,6 +110,8 @@ const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills",
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const untoldEveryMs = 300_000;
+/** The service answers with what it read of a pull request for so long, and a moment over. */
+const serviceHoldsMs = PULL_REQUEST_LIMITS.freshMs + 1_000;
 /**
  * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project
  * changes nothing about what is known. Unlooked at, it is read seldom in a project that is not open, and not written to this computer.
@@ -144,6 +148,8 @@ export class Space {
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private day: ReturnType<typeof setTimeout> | null = null;
   private readonly untoldClock: ReturnType<typeof setInterval>;
+  /** Readings asked for once more in a moment. */
+  private readonly followed = new Set<ReturnType<typeof setTimeout>>();
   private asked: { due: number; at: number; times: number } | null = null;
   private counted: number | null | undefined;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
@@ -212,6 +218,7 @@ export class Space {
     if (this.expiry) clearTimeout(this.expiry);
     if (this.day) clearTimeout(this.day);
     clearInterval(this.untoldClock);
+    for (const after of this.followed) clearTimeout(after);
     for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
     this.open.clear();
   }
@@ -414,7 +421,7 @@ export class Space {
       if (ref.name === "zone" && item.held && (item.held.data as ResourceTypes["zone"]).timeZone !== (body as ResourceTypes["zone"]).timeZone) {
         for (const other of dated) { store.keep(() => store.markStale(other.name, refKey(other), null), false); this.touched(other, 0); }
       }
-      if (item.held) this.follow(ref, item.held.data, body);
+      if (ref.name === "ownSessions" && item.held) this.follow(item.held.data as OwnSession[], body as OwnSession[]);
       item.unsaved = ref.name === mapRef.name && !item.listeners.size;
       const readAt = item.unsaved ? new Date().toISOString() : store.putResource(ref.name, id, { body, version, stale });
       item.held = { data: body, readAt, stale };
@@ -440,17 +447,20 @@ export class Space {
   }
 
   /**
-   * How far a pull request has got is read in two places: in the list of one's own sessions, which the session page says it from, and in the
-   * Task's own reading of it. No event tells of a merge, so when one of the two is seen to have moved, the other is asked again.
+   * The list of one's own sessions, which the session page speaks from, hears of a merge by itself; the Task's page reads it apart, and no event
+   * tells it. So when a session is seen to have moved, the reading of its Task is asked for again: at once, and once more after the service has
+   * let go of what it last answered, which it gives again for a while.
    */
-  private follow(ref: ResourceRef, was: unknown, now: unknown): void {
-    if (ref.name === "ownSessions") {
-      const before = new Map((was as OwnSession[]).map(session => [session.work?.taskId, session.work?.step]));
-      for (const { work } of now as OwnSession[])
-        if (work?.taskId && before.has(work.taskId) && before.get(work.taskId) !== work.step) this.touched({ name: "taskPullRequests", id: work.taskId }, 0);
+  private follow(was: OwnSession[], now: OwnSession[]): void {
+    // By session: several may be on one Task, each at a step of its own.
+    const before = new Map(was.map(session => [session.id, session.work?.step]));
+    for (const { id, work } of now) {
+      if (!work?.taskId || !before.has(id) || before.get(id) === work.step) continue;
+      const ref = { name: "taskPullRequests", id: work.taskId } as const;
+      this.touched(ref, 0);
+      const after = setTimeout(() => { this.followed.delete(after); this.refresh(ref); }, this.deps.followMs ?? serviceHoldsMs);
+      this.followed.add(after);
     }
-    const states = (view: unknown) => (view as PullRequestsView).items.map(item => `${item.number} ${item.snapshot?.state}`).join();
-    if (ref.name === "taskPullRequests" && states(was) !== states(now)) this.touched({ name: "ownSessions" }, 0);
   }
 
   /** By name only: what came is not written anywhere. */

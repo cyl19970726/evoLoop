@@ -80,7 +80,7 @@ function Checked({ look, children }: { look: keyof typeof looks; children: React
 const besides: DeliveryPart = { kind: "link", name: "", artifactRef: "", artifactRevision: "" };
 
 function HandedOver({ detail, checked, now, onOpen }: { detail: TaskDetail; /** Whoever handed it over looked at it first, and said how that went. */ checked: boolean; now: number; onOpen: () => void }) {
-  const online = useLink().state === "online", handed = deliveryOf(detail)!;
+  const handed = deliveryOf(detail)!;
   const number = pullRequestNumberOf(handed.artifactRef) ?? detail.completion?.pullRequest ?? null;
   const { read, pulls } = usePulls(number === null ? null : detail, now), lost = useTrust(read) === "old", items = pulls?.items ?? [];
   // As the hand-in wrote the address, which may be in another repository than the number alone would find; else as the service read it.
@@ -88,7 +88,7 @@ function HandedOver({ detail, checked, now, onOpen }: { detail: TaskDetail; /** 
   const pull = number === null ? null : { number, url }, wanted = detail.proposal?.parts, pieces = piecesOf(handed, wanted, items, pull) ?? piecesOf({ ...handed, parts: [besides] }, wanted, items, pull)!.slice(0, 1);
   const unlisted = pull && !pieces.some(piece => piece.pull) ? piecesOf({ ...handed, artifactRef: pull.url ?? `#${pull.number}`, parts: [besides] }, undefined, items, pull)!.slice(0, 1) : [];
   const status = items.find(item => item.number === number), elsewhere = !!url && !!status?.snapshot && repository(url) !== repository(status.snapshot.url);
-  const checks = number === null || elsewhere ? null : status && !(lost && online) ? checksOf(status, handed.artifactRevision) : read.data || lost && !notThere(read) ? checksOf({ stale: true, snapshot: null }, "") : null;
+  const checks = number === null || elsewhere ? null : status ? checksOf(status, handed.artifactRevision) : read.data || lost && !notThere(read) ? checksOf({ stale: true, snapshot: null }, "") : null;
   return (
     <Part name="交了什么">
       <ul className="overflow-hidden rounded-lg border border-line-strong bg-card">

@@ -141,7 +141,7 @@ export const sources: Record<ResourceName, Source> = {
   taskLine: { read: async (api, projectId, id) => ({ entry: (await api.read<{ lines: Array<{ entries: SessionLineEntry[] }> }>(projectPath(projectId, "/session-lines")))
     .lines.flatMap(line => line.entries).find(entry => entry.taskId === id && ["queued", "suspended", "starting"].includes(entry.state)) ?? null }) },
   // One the service did not get to read is asked again, as much as one not answered.
-  taskPullRequests: { read: from(id => `/tasks/${id}/pull-requests`), partial: (body: ResourceTypes["taskPullRequests"]) => body.items?.some(item => item.stale) === true },
+  taskPullRequests: { read: from(id => `/tasks/${id}/pull-requests`), partial: (body: ResourceTypes["taskPullRequests"]) => body.items.some(item => item.stale) },
   taskRevisions: { read: from(id => `/tasks/${id}/revisions`) },
   taskHandoffs: { read: from(id => `/tasks/${id}/handoffs?limit=100`) },
   documents: { read: from(() => "/documents?limit=100") },
