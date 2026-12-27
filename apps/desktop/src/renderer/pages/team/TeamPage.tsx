@@ -17,6 +17,7 @@ import { waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waitin
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
 import { Face } from "./Face";
+import { Parts, type Part } from "./Parts";
 import { Person } from "./Person";
 import { Handing } from "./Handing";
 import { RunsOn } from "./RunsOn";
@@ -60,7 +61,7 @@ function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; membe
   );
 }
 
-export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
+export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const teamRead = useResource("team"), decisions = useResource("decisions").data, { stops, own } = useStops();
   const forYou = useForYou();
@@ -132,6 +133,7 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
         {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent}>{standing(stops.filter(stop => stop.member.id === one))}<TodayWork id={one} now={now} onOpenTask={onOpenTask} /><WeekWork id={one} now={now} /></Person> : (
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
+              <div className="flex"><Parts at="today" onGo={onPart} /></div>
               {standing(stops)}
               {all}
               {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <><Handing clock={clock} onWork={() => onSide("work")} /><RunsOn now={now} zone={zone} /></>}

@@ -57,12 +57,19 @@ export async function taskPlaces(db: Db, projectId: string, taskIds: readonly st
     assignment: r.state ? { state: String(r.state), target: { kind: String(r.target_kind), ...(r.target_kind === "owned" && { sessionId: String(r.target_id) }) }, recipientActorId: r.recipient_actor_id as string | null } : null }]));
 }
 
+const listSql = (value: string) => `jsonb_array_elements(CASE WHEN jsonb_typeof(${value})='array' THEN ${value} ELSE '[]'::jsonb END)`;
+/** SQL: by the team file of that moment, this Session was the one of a squad's leader. */
+export const ledASquadSql = (project: string, session: string, at: string): string => `EXISTS(SELECT 1
+  FROM (SELECT r.spec FROM team_revision r WHERE r.project_id=${project} AND r.at<=${at} ORDER BY r.version DESC LIMIT 1) t
+  CROSS JOIN LATERAL ${listSql("t.spec->'squads'")} q CROSS JOIN LATERAL ${listSql("t.spec->'members'")} m
+  WHERE m.value->>'name'=q.value->>'lead' AND m.value->>'sessionId'=${session}::text)`;
+
 /**
  * Since when each squad that has a leader now has had one without a break. What happened before that is not the leader's: a project that never sent its
  * digest notices would otherwise hand the leader all of them, from the first day on, the moment the squad is written.
  */
 export async function squadsLedSince(db: Db, projectId: string): Promise<Map<string, string>> {
-  const squads = (spec: string) => `jsonb_array_elements(CASE WHEN jsonb_typeof(${spec}->'squads')='array' THEN ${spec}->'squads' ELSE '[]'::jsonb END)`;
+  const squads = (spec: string) => listSql(`${spec}->'squads'`);
   const { rows } = await db.query(`SELECT q.value->>'name' AS name,(SELECT min(r.at) FROM team_revision r WHERE r.project_id=$1 AND r.version>COALESCE(
       (SELECT max(o.version) FROM team_revision o WHERE o.project_id=$1 AND NOT EXISTS(SELECT 1 FROM ${squads("o.spec")} s
         WHERE s.value->>'name'=q.value->>'name' AND s.value ? 'lead')),0)) AS since

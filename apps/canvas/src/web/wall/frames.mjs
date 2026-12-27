@@ -139,6 +139,8 @@ function stopHere(/** @type {Item} */ item) { item.live?.remove(); item.live = n
 // Into a board
 
 export const docOf = (/** @type {string} */ file) => { const item = items.get(file); return item?.ready ? item.frame?.contentDocument ?? null : null; };
+/** What is on it stands there, or is not to come: of a board with a script the page is there first, and nothing on it. */
+export const isDrawn = (/** @type {string} */ file) => !!docOf(file) && !items.get(file)?.box.classList.contains("waiting");
 /** The marked element at a point of the board, innermost first; null when the board itself is meant. @param {string} file @param {number} x @param {number} y @returns {HTMLElement | null} */
 export function hit(file, x, y) {
   const doc = docOf(file);

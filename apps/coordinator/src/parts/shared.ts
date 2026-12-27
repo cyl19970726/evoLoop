@@ -5,6 +5,7 @@ import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import type { Pool } from "pg";
 import type { loadIntegrations } from "../configuration.js";
+import type { PersonsOf } from "../auth.js";
 import type { DirectInputService } from "../direct-input/service.js";
 import type { CoordinatorLease } from "../lease.js";
 import type { EngineTroubles } from "../runtime/engine-troubles.js";
@@ -12,8 +13,10 @@ import type { NativeObservationBridge } from "../runtime/native-observation.js";
 import type { RuntimeRunner } from "../runtime/runner.js";
 import type { createScene } from "../scene/compose.js";
 import type { SchedulingPump } from "../scheduling/pump.js";
+import type { taskMethodSource } from "../task-methods/index.js";
 import type { buildServer } from "../server.js";
 import type { createCommunicationAuthority } from "../session-messages/communication.js";
+import type { createSenderWriter } from "../session-messages/sender-writer.js";
 import type { SessionMessagePump } from "../session-messages/pump.js";
 import type { postAttentionMessage } from "../session-attention/pump.js";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
@@ -46,17 +49,35 @@ export interface Shared {
   communication: ReturnType<typeof createCommunicationAuthority>;
   /** The private configuration as it was when the service started, without the sections that were wrong then. */
   integrations: Settings;
+  /** The same, with what was wrong said: `problems`. */
+  loadedAtStart: Settings;
+  /** `integrations.runtime`. */
+  runtimeConfig: Settings["runtime"];
+  /** `integrations.knowledge`. */
+  knowledge: Settings["knowledge"];
   /** The identity file as it was when the service started; `currentIdentity` reads it again. */
   credentials: AuthConfig;
   currentIdentity: () => Promise<AuthConfig>;
   currentProjectWriter: (projectId: string, actorId: string) => Promise<boolean>;
+  currentSenderWriter: ReturnType<typeof createSenderWriter>;
+  /** Whether an identity is a person, by the identity file as it is now. */
+  personsOf: PersonsOf;
   /** Whether the configuration, the identity file and its grant, as they are now, let this Session run. */
   currentSessionExecutionAuthority: (session: RuntimeSessionRecord) => Promise<boolean>;
   /** The grant that lets this sender speak to the Session; null without one. */
   sessionCommunicationGrant: (projectId: string, session: RuntimeSessionRecord, sender: string, origin?: "hub", receiver?: string, taskId?: string, taskRevisionId?: string) =>
     Promise<Awaited<ReturnType<ReturnType<typeof createCommunicationAuthority>["ordinaryGrant"]>> | null>;
+  /** Stops a message by hand: writes only while this service holds the writer's lock. */
+  manualStopWorkflow: WorkflowService;
+  /** The folder of this repository: where the Roles' skills are read from. */
+  skillSourceRoot: string;
+  methodSource: ReturnType<typeof taskMethodSource>;
+  /** The skill files a Role is configured with. */
+  roleBusinessSkillPaths: (projectId: string, roleId: string) => Promise<string[]>;
   /** Says a line that would come back every round once a minute. */
   reconciliationLog: (line: string) => void;
+  /** Reads the teams' and the Roles' settings again now, not at the next 5 seconds. */
+  refreshTeams: () => Promise<void>;
   /** The projects with a team or a Role whose settings this version cannot read, as they were read last. */
   unreadableSettings: () => string[];
   /** The project's owner; null when the settings name none that can be. */

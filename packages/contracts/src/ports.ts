@@ -116,6 +116,7 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   listTaskClosures(taskId: string): Promise<TaskClosure[]>;
   /** Handovers, live-use plans and records (migration 200). */
   liveUse?: import("./live-use.js").LiveUseStore;
+  messageGroups?: Pick<import("./message-groups.js").MessageGroupTransaction, "findMessageGroupBySession">;
   listMemberNames?(): Promise<{ memberId: string; displayName: string | null; version: number }[]>;
   /** Current participants of an open Task, from project-scoped assignment, line, handoff and acceptance records. */
   /** `flowRole`: a checker a Flow queued on the current Delivery, or that Delivery's author; the two may talk outside team channels. */
@@ -189,7 +190,7 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   /** What the check of needed abilities said about this command, read before the transaction; null: nothing is needed, or nobody could be asked. */
   capability?: import("./capabilities.js").CapabilityVerdict | null;
   /** 改进任务: who wrote this command (null: the service made it by itself), and what the project settled about them, read only for a Task of that method; null: off. */
-  improvement?: { by: string | null; settings(): Promise<import("./live-use.js").ImprovementSettings | null>; hash(text: string): string };
+  improvement?: { by: string | null; now: string; settings(): Promise<import("./live-use.js").ImprovementSettings | null>; hash(text: string): string };
   /** Line entries that wait to be tried again, so the entry behind them may begin. */
   waitsForTrial?: ReadonlySet<string>;
   /** Lock the current coordinator generation until commit for an externally reviewed stop. */

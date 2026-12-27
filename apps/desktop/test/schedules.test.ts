@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RoutineHealthItem } from "@evoloop/contracts/routine-health";
-import { dayTicks, everyWords, inDayOrder, misfireWords, nextAt, nextWords, outcomeWords, repeats, troubles, weekOf, whenParts, whenWords } from "../src/shared/schedules";
+import { dayTicks, everyWords, inDayOrder, misfireWords, nextAt, nextWords, outcomeWords, recentRuns, repeats, runsSaid, troubles, weekOf, whenParts, whenWords, routineRow } from "../src/shared/schedules";
+import { dotLook, squareLook } from "../src/renderer/pages/schedule/look";
 
 const zone = "Asia/Shanghai";
 const at = (text: string) => Date.parse(`${text}+08:00`);
@@ -172,4 +173,50 @@ test("the day ends at the next midnight, also on the days the clocks change", ()
   const la = "America/Los_Angeles", daily = (localTime: string) => item({ rule: { kind: "daily", localTime }, timezone: la });
   assert.equal(whenWords(daily("23:30"), la, Date.parse("2026-11-01T12:00:00-08:00")), "每天 23:30");
   assert.equal(dayTicks(daily("00:30"), la, Date.parse("2026-03-08T12:00:00-07:00")).ticks.length, 1);
+});
+
+test("the last times a routine came round: what became of each, a late one told apart, nothing made up where the service lists none", () => {
+  const run = (planned: string, state: "created" | "queued" | "skipped", task: string | null, observed = planned) =>
+    ({ plannedAtUtc: iso(planned), observedAtUtc: iso(observed), state, task: task ? { taskId: "t", state: task } : null });
+  // The contract does not name `recent` yet: it comes with the service change.
+  const withRecent = (recent: unknown[]) => Object.assign(item(), { recent });
+  const listed = withRecent([
+    run("2026-12-21T02:00:00", "created", "done"),
+    run("2026-12-22T02:00:00", "created", "done", "2026-12-22T08:02:00"),
+    run("2026-12-23T02:00:00", "created", "in_progress"),
+    run("2026-12-24T02:00:00", "created", "cancelled"),
+    run("2026-12-25T02:00:00", "skipped", null),
+    run("2026-12-26T02:00:00", "queued", null),
+    run("2026-12-27T02:00:00", "created", null),
+  ]);
+  const runs = recentRuns(listed, zone);
+  assert.deepEqual(runs.map(each => each.ran), ["done", "late", "open", "cancelled", "skipped", "queued", "unknown"], "oldest first, as they are listed");
+  assert.deepEqual(runs.slice(0, 2).map(each => each.words), ["12月21日 02:00 办完了", "12月22日 02:00 晚了才开，办完了"]);
+  assert.equal(recentRuns(withRecent([run("2026-12-27T02:00:00", "created", "todo", "2026-12-27T02:30:00")]), zone)[0]!.words, "12月27日 02:00 开了任务，还没办完", "half an hour is the service's own grace");
+  assert.equal(recentRuns(withRecent([run("2026-12-27T02:00:00", "created", "todo", "2026-12-27T09:00:00")]), zone)[0]!.words, "12月27日 02:00 晚了才开，还没办完");
+  assert.deepEqual(recentRuns(item(), zone), [], "an older service, or a timed series, lists none");
+  assert.deepEqual(recentRuns(withRecent([]), zone), []);
+  assert.deepEqual(recentRuns(listed, null), [], "no zone heard of yet: no days are written");
+  assert.equal(recentRuns(withRecent([...listed.recent, run("2026-12-28T02:00:00", "created", "done")]), zone).length, 7);
+  // A square cannot be heard: what a sighted reader tells apart is said apart, the late ones too.
+  assert.equal(runsSaid(runs), "最近 7 次：办完了 1 次；晚了才开，办完了 1 次；开了任务，还没办完 1 次；开的任务取消了 1 次；跳过了 1 次；排着，还没开任务 1 次；开了任务，结果没读到 1 次");
+  const twice = recentRuns(withRecent([run("2026-12-26T02:00:00", "created", "done"), run("2026-12-27T02:00:00", "created", "done")]), zone);
+  assert.equal(runsSaid(twice), "最近 2 次：办完了 2 次");
+  assert.equal(runsSaid([]), "");
+});
+
+test("one that ran late is not drawn as one on time: the day's dot says what the square says", () => {
+  const late = { ...trigger("2026-12-27T02:00:00", "created", "done"), observedAtUtc: iso("2026-12-27T08:00:00") };
+  const row = routineRow(item({ lastTrigger: late, ...{ recent: [{ plannedAtUtc: late.plannedAtUtc, observedAtUtc: late.observedAtUtc, state: "created", task: { taskId: "t", state: "done" } }] } }), zone, now);
+  assert.equal(row.ticks[0]!.look, "late");
+  assert.equal(row.runs[0]!.ran, "late");
+  assert.match(dotLook(row.ticks[0]!.look, row.often), /bg-warning/);
+  assert.match(squareLook(row.runs[0]!.ran), /bg-warning/);
+  assert.equal(dayTicks(item({ lastTrigger: { ...late, observedAtUtc: null } }), zone, now).ticks[0]!.look, "done", "nothing says when it was opened: not called late");
+});
+
+test("a routine that comes round many times a day says so, a daily one does not", () => {
+  assert.equal(routineRow(every(180), zone, now).often, true);
+  assert.equal(routineRow(every(1440), zone, now).often, false);
+  assert.equal(routineRow(item(), zone, now).often, false);
 });

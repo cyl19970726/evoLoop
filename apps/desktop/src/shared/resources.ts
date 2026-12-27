@@ -10,6 +10,8 @@ import type { Handoff } from "@evoloop/contracts/team";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { CapabilityTrial } from "@evoloop/contracts/capabilities";
 import type { RoleRecord } from "@evoloop/contracts/roles";
+import type { RoleSettingsRevision } from "@evoloop/contracts/role-settings";
+import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
 import type { NativeInputView, SessionSnapshot } from "@evoloop/contracts/session-observation";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { PullRequestsView } from "@evoloop/contracts/pull-requests";
@@ -19,9 +21,11 @@ import type { TaskSessionAssignment } from "@evoloop/contracts/session-assignmen
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { StageProjection } from "@evoloop/contracts/stage-projection";
 import type { GoalMap } from "./goal-map";
+import type { RoleStanding } from "./abilities";
 import type { TeamView } from "./team";
 import type { HostHealth } from "./health";
 import type { StandsAt } from "./steps";
+import type { TeamFile } from "./heard";
 import type { DocShelf } from "./docs";
 import type { RoutineHealth } from "@evoloop/contracts/routine-health";
 import type { Occurrence, ScheduleDefinition } from "@evoloop/contracts/scheduling";
@@ -93,11 +97,21 @@ export interface ResourceTypes {
   closings: DayClosings;
   /** What each agent was at today, and when. */
   teamDay: TeamDay;
+  /** Who signs with which identity, and who belongs together. Empty where nothing was written of the team. */
+  teamFile: TeamFile;
+  /** The first line of one message between them. `id` is the message's. */
+  messageWords: { words: string };
   /** The disk and the backup of the computer the service is on. */
   health: HostHealth;
   role: RoleRecord;
   /** What a role was really tried at, the newest trial first, at most 100. `id` is the role's. */
   roleTrials: { items: CapabilityTrial[] };
+  /** What the service still holds that a role cannot do, and what it would run it on. `id` is the role's. */
+  roleStanding: RoleStanding;
+  /** The skills given to each role by name, and those of them that are not there. */
+  roleSkills: TeamSkillsView;
+  /** What each role is set to, and with it what it needs. One that was never set is not there. */
+  roleSettings: { items: Array<Pick<RoleSettingsRevision, "roleId" | "spec">> };
   discussion: DiscussionRecord;
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
@@ -131,9 +145,9 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills", "teamFile"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "occurrences", "goal", "role", "roleTrials", "discussion", "session", "recovery", "inputs", "seat", "interjectable"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

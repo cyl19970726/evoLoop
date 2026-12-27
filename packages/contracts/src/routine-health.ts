@@ -20,6 +20,11 @@ export interface RoutineLastTrigger {
   task: { taskId: string; title: string; state: RoutineTaskState } | null;
 }
 
+/** So many of the last triggers are given for each schedule. */
+export const routineRecentCount = 7;
+/** One time a schedule triggered. `task`: the Task it made, in the state it is in now. */
+export interface RoutineRecentTrigger { plannedAtUtc: string; observedAtUtc: string; state: "created" | "queued" | "skipped"; task: { taskId: string; state: RoutineTaskState } | null }
+
 export interface RoutineHealthItem {
   kind: "schedule" | "timed_series";
   /** scheduleId, or seriesId for a timed series. */
@@ -35,6 +40,11 @@ export interface RoutineHealthItem {
   rootTaskId: string | null;
   misfire: MisfirePolicy["kind"] | null;
   lastTrigger: RoutineLastTrigger | null;
+  /**
+   * A schedule only: its last trigger records, `routineRecentCount` at most, oldest first; empty when it never triggered. Not there: a timed series, whose
+   * times are not in this answer (`tasks/:id/timing` has the Tasks it made), or an older service. Neither says that it never ran.
+   */
+  recent?: RoutineRecentTrigger[];
   /** Skipped records at the tail of the trigger records, whatever the dispatch mode. Always 0 for a timed series (see `skippedTotal`). */
   consecutiveSkips: number;
   /** A timed series: slots the series missed in all (the series' own count). Null for a schedule. */
@@ -119,5 +129,7 @@ export interface ScheduleHealthFacts {
   /** The Task of the latest trigger record that made one, which may be older than `last` (a skip made none). */
   lastTask: { taskId: string; title: string; state: RoutineTaskState } | null;
   consecutiveSkips: number;
+  /** Oldest first, `routineRecentCount` at most. */
+  recent: RoutineRecentTrigger[];
 }
 export interface ScheduleHealthReader { scheduleHealthFacts(): Promise<ScheduleHealthFacts[]> }

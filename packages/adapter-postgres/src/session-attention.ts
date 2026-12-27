@@ -45,6 +45,26 @@ export async function markSessionAttentionPosted(db: Queryable, projectId: strin
     [projectId, attentionId, recipientSessionId, messageId, operationId]);
 }
 
+/** When this Session got the message about the item, and whether it was read; false: it did not get through; null: none was made, or nobody knows yet. */
+export async function sessionAttentionGiven(db: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
+  projectId: string, attentionId: string, sessionId: string): Promise<{ at: string; read: boolean } | false | null> {
+  const { rows: [row] } = await db.query(`SELECT d.state,m.created_at,m.state IN ('processing','replied','completed_without_reply') AS read FROM session_attention_delivery d
+    LEFT JOIN session_message m ON m.project_id=d.project_id AND m.message_id=d.message_id
+    WHERE d.project_id=$1 AND d.attention_id=$2 AND d.recipient_session_id=$3`, [projectId, attentionId, sessionId]);
+  // The message itself says that it is there, also where its receipt was lost on the way.
+  return row?.created_at ? { at: new Date(row.created_at as string | Date).toISOString(), read: row.read === true } : row?.state === "blocked" ? false : null;
+}
+/**
+ * Whether nothing can start in this Session now until the coordinator or a person clears it: a closed gate, an unknown outcome, or Codex is not connected.
+ * The connection is the service's own: what a Session was last seen on stays as it was after a reconnect, until something happens in it again.
+ */
+export async function sessionIsShut(db: { query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
+  projectId: string, sessionId: string, codexConnected: boolean): Promise<boolean> {
+  const { rows: [row] } = await db.query(`SELECT EXISTS(SELECT 1 FROM session_stall_signal s WHERE s.project_id=$1 AND s.session_id=$2 AND s.cause<>'queue_overdue')
+    OR NOT $3::boolean AND EXISTS(SELECT 1 FROM runtime_session r WHERE r.project_id=$1 AND r.session_id=$2 AND r.runtime_provider='codex') AS shut`, [projectId, sessionId, codexConnected]);
+  return row?.shut === true;
+}
+
 /** Retry a definite refusal only while the stall is open. Preserve the original receipt after resolution. */
 export async function markSessionAttentionBlocked(db: Queryable, projectId: string, attentionId: string,
   recipientSessionId: string, operationId: string | null, reason: string, definitelyRejected: boolean): Promise<void> {
