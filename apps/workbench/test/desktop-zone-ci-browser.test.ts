@@ -51,7 +51,7 @@ test("today goes by the project's midnight, not this computer's, and over the ne
   await year.page.getByRole("main").getByText(/1月1日/).waitFor({ timeout: 5_000 });
 });
 
-test("with none written the times are this computer's; written and read again, days and times change over; unread, the last one stands", { skip, timeout: 120_000 }, async t => {
+test("with none written the times are this computer's and nothing more stands at the bottom left; written and read again, days and times change over; unread, the last one stands", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
   // 09:00 on the 25th here, 01:00 on the 26th in the project's.
@@ -60,9 +60,12 @@ test("with none written the times are this computer's; written and read again, d
   const main = page.getByRole("main"), shipped = page.getByRole("region", { name: "今天上线的" });
   await shipped.getByText("08:30").waitFor({ timeout: 5_000 });
   assert.match(await main.innerText(), /12月25日/);
-  // Nothing above the account says whose clock the times are by: there is nothing to be done about it.
+  // With no time zone written nothing more stands at the bottom left: right above the account is the list of the team itself.
   await stood(page);
-  assert.equal(await page.getByText("项目没定时区").count(), 0);
+  const account = page.getByRole("complementary", { name: "项目导航" }).getByRole("button", { name: "owner" });
+  const nothingMore = () => account.evaluate((button: Element) => !!button.previousElementSibling?.querySelector('nav[aria-label="团队"]'));
+  assert.equal(await nothingMore(), true);
+  assert.equal(await page.getByText(/时区|标准时间/).count(), 0);
   // A break of a moment is not written; a longer one says since when nothing was heard, and can be tried again.
   const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "重试" }) });
   const now = await page.evaluate(() => new Date().toISOString());
@@ -71,6 +74,7 @@ test("with none written the times are this computer's; written and read again, d
   assert.equal(await line.count(), 0, "a blip is written");
   await page.clock.fastForward(11_000);
   await line.getByText("离线 08:59", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await nothingMore(), false, "the check above would see a line there");
   await push(page, "link", { state: "online", chat: true });
   await line.waitFor({ state: "detached", timeout: 5_000 });
   await push(page, "resource:zone", written(zone));
