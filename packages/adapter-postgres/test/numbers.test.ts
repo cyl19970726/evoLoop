@@ -354,7 +354,7 @@ test("platform rejections: Turns that asked the platform, by when they started",
   assert.deepEqual([(await ask("platform-rejections", { code })).after!.state], ["unread"], "nobody has looked yet");
   await turn(day(1), []);
   const twice = await turn(day(2), [reject(code, "A"), reject(code, "B"), reject(code, "B"), reject("OTHER", "A")]);
-  await turn(day(3), [reject("OTHER", "A")]);
+  const later = await turn(day(3), [reject("OTHER", "A"), reject(code, "D")]);
   await turn(day(8), [], 0);
   await turn(day(9), [reject(code, "C")]);
   await turn(day(10), [reject(code, "C")]);
@@ -363,7 +363,8 @@ test("platform rejections: Turns that asked the platform, by when they started",
   await turn(day(14), [], 0, "unreadable");
   await turn(day(15), [], 0, null);
   const found = await ask("platform-rejections", { code });
-  assert.deepEqual([found.before!.of, found.before!.hit, found.before!.items], [3, 1, [{ sessionId: groupSession, turnId: twice, at: day(2), times: 2 }]], "one order in one Turn is once, and a Turn that asked nothing is not in the share");
+  assert.deepEqual([found.before!.of, found.before!.hit, found.before!.items], [3, 2, [{ sessionId: groupSession, turnId: later, at: day(3), times: 1 }, { sessionId: groupSession, turnId: twice, at: day(2), times: 2 }]],
+    "the newest first; one order in one Turn is once, and a Turn that asked nothing is not in the share");
   assert.deepEqual([found.after!.of, found.after!.hit, found.after!.items.map(item => [item.sessionId, item.turnId])], [2, 1, [[otherGroupSession, last]]]);
   assert.equal(found.after!.words, "2 轮跟平台打过交道，1 轮退过，一共退了 1 次；另有 1 轮读不出来；另有 1 轮没看过");
   assert.equal((await ask("platform-rejections", { code: code.toLowerCase() })).before!.hit, 0, "another code");
@@ -420,4 +421,58 @@ test("since when something is written down does not hang on the time zone of the
     const there = new pg.Pool({ connectionString: url, options: `-c search_path=${schema} -c TimeZone=${zone}` });
     try { assert.equal(await new PgNumbers(there, projectId).at(reads => reads.stallsSince()), zone === "UTC" ? "2026-11-05T00:00:00.000Z" : "2026-11-04T16:00:00.000Z"); } finally { await there.end(); }
   }
+});
+
+test("what is handed on: every step of a Task, the Turns by the journal of each, and who stopped them", async () => {
+  const [all, waits, ran, halted, talked] = Array.from({ length: 5 }, () => randomUUID()) as [string, string, string, string, string], [quiet, other] = [randomUUID(), randomUUID()] as const;
+  clock = day(1);
+  for (const taskId of [all, waits, ran, halted, talked]) { await create(taskId, "从头到尾"); await assign(taskId, second, day(2)); }
+  for (const id of [quiet, other]) await row("runtime_session", bare(id));
+  const deliveryId = await deliver(all, day(3), second);
+  await observe(all, deliveryId, "failed", "打不开", day(4));
+  await row("task_live_use", { project_id: projectId, live_use_id: randomUUID(), task_id: all, task_revision_id: randomUUID(), delivery_id: deliveryId, actor_id: "owner", used_at: day(5), used_where: "页面", seen: "看到了", result: "bad", created_at: day(5) });
+  await row("task_session_assignment_revision", { project_id: projectId, task_id: all, version: 99, target_kind: "owned", target_id: second, state: "released", task_revision_id: randomUUID(), actor_id: "lead", reason: "x", updated_at: day(6) });
+  clock = day(7);
+  await apply({ type: "task.cancel", taskId: all, expectedVersion: await version(all), reason: "不做了" });
+  const read = (from: string, back = true) => new PgNumbers(pool, projectId).at(reads => reads.work({ from, to: today }, () => back));
+  const steps = async (back?: boolean) => [...new Set((await read(day(1), back)).steps.flatMap(step => step.taskId === all ? [`${step.at} ${step.kind}`] : []))].toSorted();
+  // The service puts it back in the line by itself, and takes it from the Session when it is given up.
+  const back = `${day(4)} sentBack`, told = [`${day(2)} dispatched`, `${day(3)} dispatched`, `${day(3)} delivered`, back, `${day(4)} lined`, `${day(5)} sentBack`, `${day(6)} released`, `${day(7)} closed`, `${day(7)} released`].toSorted();
+  assert.deepEqual(await steps(), told);
+  assert.deepEqual(await steps(false), told.filter(step => step !== back), "whether a remark sends it back is not for the query to say");
+
+  // Sent out long before; what waits, what ran and what somebody stopped since then is asked about all the same.
+  await stall(quiet, "queue_overdue", day(13), day(16), randomUUID(), { message: await message(waits, quiet, day(13)) });
+  await stall(other, "queue_overdue", day(13), day(16), randomUUID());
+  const [run, beside] = [randomUUID(), randomUUID()] as const;
+  for (const [runId, id, state] of [[run, quiet, "completed"], [beside, other, "running"]] as const) await row("runtime_run", { project_id: projectId, run_id: runId, task_id: ran, task_revision_id: randomUUID(), basis_set_id: randomUUID(), session_id: id, operation_id: randomUUID(), input: "x",
+    input_hash: "a".repeat(64), state, version: 2, interrupt_requested: false, actor_id: "worker", execution_profile_snapshot: "{}", created_at: day(13), updated_at: day(16), native_turn_id: `turn-${runId}` });
+  // Its start could not be sent the first time. Meanwhile a Run of another Session goes on.
+  const of = { run_id: run, session_id: quiet, task_id: ran };
+  await journal("runtime_run", of, [["requested", day(13)], ["dispatching", day(13, 1)], ["requested", day(13, 2)], ["dispatching", day(13, 3)]]);
+  await journal("runtime_run", { run_id: beside, session_id: other, task_id: ran }, [["running", day(13, 4)]]);
+  await pool.query("SELECT append_session_observation_row('runtime_run',$1::jsonb,'dispatching')", [JSON.stringify({ project_id: projectId, ...of, state: "running", updated_at: day(13, 5) })]);
+  await pool.query("SELECT append_session_observation_row('runtime_run',$1::jsonb,'running')", [JSON.stringify({ project_id: projectId, ...of, state: "completed", updated_at: day(13, 6) })]);
+  // A message that waited for a day before it had its Turn, and one that was put back after a rate limit.
+  const waited = await message(null, quiet, day(13)), limited = await message(null, quiet, day(15)), processingId = randomUUID();
+  await journal("session_message_processing", { processing_id: randomUUID(), message_id: waited, session_id: quiet }, [["dispatching", day(14)], ["running", day(14)], ["completed", day(14, 1)]]);
+  await journal("session_message_processing", { processing_id: processingId, message_id: limited, session_id: quiet }, [["dispatching", day(15)], ["running", day(15)], ["removed", day(15, 2)]]);
+  await row("session_message_rate_limited_attempt", { project_id: projectId, message_id: limited, attempt: 1, message_version: 1, processing_id: processingId, operation_id: randomUUID(), session_id: quiet, native_turn_id: "turn-k", failure_category: "rate_limited", failure: "x",
+    started_at: day(15), failed_at: day(15, 1), retry_at: day(15, 3), processing: "{}" });
+  // Three Turns that somebody stopped: by the stop of a Run, by its interruption, and that of a message.
+  const stopped = await fails(halted, quiet, day(17), day(17, 1), { state: "interrupted", native_turn_id: "turn-l", stop_requested_at: day(17), stop_reason: "x", stop_requested_by: "lead" });
+  const pressed = await fails(halted, quiet, day(18), day(18, 1), { state: "interrupted", native_turn_id: "turn-p", interrupt_requested: true });
+  await row("runtime_record_event", { project_id: projectId, event_id: randomUUID(), run_id: pressed, session_id: quiet, kind: "run.interruptRequested", detail: "x", actor_id: "owner", created_at: day(18) });
+  const asked = await turn(talked, quiet, day(19), day(19, 1), { failure: "x", interrupt_operation_id: randomUUID(), interrupt_actor_id: "owner", interrupt_reason: "x", interrupt_requested_at: day(19) });
+  await row("session_start_event", { project_id: projectId, session_id: quiet, cause: "OK", source: "run", run_id: stopped, task_id: halted, task_revision_id: randomUUID(), occurred_at: day(17) });
+
+  const found = await read(day(13)), mine = found.turns.filter(turn => turn.sessionId === quiet || turn.sessionId === other);
+  assert.deepEqual(mine.map(({ id, from, until, state, category, begun, since }) => [id, from, until, state, category, begun, since]), [
+    [run, day(13), day(13, 1), "running", null, false, day(13)], [run, day(13, 1), day(13, 2), "requested", null, false, day(13)], [run, day(13, 2), day(13, 3), "running", null, false, day(13)],
+    [run, day(13, 3), day(13, 6), "completed", null, true, day(13)], [beside, day(13, 4), null, "running", null, true, day(13)],
+    [waited, day(14), day(14, 1), "completed", null, true, day(13)], [limited, day(15), day(15, 1), "failed", "rate_limited", true, day(15)]]);
+  assert.deepEqual(found.stops.filter(stop => stop.sessionId === quiet).map(stop => [stop.turnId, stop.by, stop.at, stop.expected]).toSorted(), [[stopped, "lead", day(17), true], [pressed, "owner", day(18), false], [asked, "owner", day(19), false]].toSorted());
+  assert.deepEqual(found.startFailures.filter(failure => failure.sessionId === quiet), []);
+  for (const taskId of [waits, ran, halted, talked]) assert.ok(found.steps.some(step => step.taskId === taskId && step.at === day(2)), "sent out before");
+  assert.ok(!found.steps.some(step => step.taskId === all), "nothing happened to it since");
 });

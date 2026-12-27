@@ -104,7 +104,6 @@ function gapsOf({ stalls, turns }: Had): Gap[] {
     while (first < ran.length && ran[first]!.until !== null && ran[first]!.until! <= from) first++;
     for (let n = first; n < ran.length && (cover.until === null || ran[n]!.from < cover.until); n++) {
       const turn = ran[n]!;
-      if (!meets(turn, cover)) continue;
       if (turn.from > from) gaps.push({ from, until: turn.from, last, next: turn });
       if (turn.until === null) { runs = true; break; }
       if (turn.until >= from) { from = turn.until; last = turn; }
@@ -114,12 +113,12 @@ function gapsOf({ stalls, turns }: Had): Gap[] {
   return gaps;
 }
 
-/** A Run whose start could not be sent is reserved as before: it has waited all the while. */
+/** A Run whose start could not be sent is reserved as before: it has waited all the while. One that did begin is not reserved again. */
 function rejoined(turns: readonly TurnSpan[]): TurnSpan[] {
   const waiting = new Map<string, TurnSpan>(), all: TurnSpan[] = [];
   for (const turn of turns) {
     const before = waiting.get(turn.id);
-    if (!turn.begun && before?.until === turn.from) { before.until = turn.until; before.state = turn.state; continue; }
+    if (!turn.begun && before) { before.until = turn.until; before.state = turn.state; continue; }
     const one = { ...turn };
     all.push(one);
     if (!turn.begun) waiting.set(turn.id, one);
@@ -157,7 +156,7 @@ export function stood(sessionId: string, given: Had, now: string): Stood[] {
       const waits: Array<Span & { taskId: string | null }> = [
         ...reserved.filter(turn => meets(turn, span)).map(turn => ({ ...both(span, turn), taskId: turn.taskId })),
         ...gap.next && gap.next.from === span.until ? [{ ...both(span, { from: gap.next.since, until: null }), taskId: gap.next.taskId }] : [],
-        ...over.filter(stall => !shut(stall)).toSorted((a, b) => a.until === b.until ? 0 : earlier(a.until, b.until) === a.until ? 1 : -1).map(stall => ({ ...both(span, stall), taskId: stall.nextTaskId })),
+        ...over.toSorted((a, b) => a.until === b.until ? 0 : earlier(a.until, b.until) === a.until ? 1 : -1).map(stall => ({ ...both(span, stall), taskId: stall.nextTaskId })),
       ];
       const one = waits.find(long);
       return one ? [at(one, { taskId: one.taskId, stoppedBy: null,
@@ -168,7 +167,7 @@ export function stood(sessionId: string, given: Had, now: string): Stood[] {
     for (const { turn, ...span } of closed.toSorted((a, b) => a.from < b.from ? -1 : 1)) {
       if (span.from > from) all.push(...next({ from, until: span.from }));
       if (long(span)) all.push(behind(span, turn));
-      if (span.until === null || span.until === gap.until) return all;
+      if (span.until === null) return all;
       from = later(from, span.until);
     }
     return [...all, ...next({ from, until: gap.until })];

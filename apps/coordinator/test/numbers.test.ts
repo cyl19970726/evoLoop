@@ -196,6 +196,18 @@ test("a message that waits behind a working Session is no standing still; each s
   assert.deepEqual([twice(minute(0)), twice(minute(20))], [[[["task-b", "not_started", "quota_exhausted", 2]], 0], [[["task-b", "quota_exhausted", 1]], 1]]);
 });
 
+test("a gate that closes in the middle of a stretch leaves one before it and one behind it, each with its own", () => {
+  const next = turn("message-2", minute(300), minute(310), { taskId: "task-c", state: "completed", since: minute(0) });
+  const stalls = [waits(minute(0), minute(100), { nextTaskId: "task-b" }), stall(minute(100), minute(200)), waits(minute(200), minute(301), { nextTaskId: "task-d" })];
+  assert.deepEqual(said(work(four, { turns: [turn("turn-1", day(12), minute(0), { category: "quota_exhausted" }), next], stalls })),
+    [[["task-a", "quota_exhausted", 1], ["task-b", "not_started", 1], ["task-c", "not_started", 1]], 0]);
+});
+
+test("a Task given to a Session that stands still already stands from then on", () => {
+  const given = (at: string) => { const found = work([step("lined", at, session, "task-b")], { stalls: [waits(minute(0), minute(300), { nextTaskId: "task-b" })] }); return [found.hits.map(hit => hit.at), found.idle]; };
+  assert.deepEqual([given(minute(20)), given(minute(295))], [[[minute(20)], 0], [[], 1]]);
+});
+
 test("a message that cannot be delivered waits for a day: the Session that works on meanwhile does not stand at what it does", () => {
   const did = [[60, 90, "task-a"], [360, 370, "task-b"], [720, 730, "task-c"], [1200, 1205, "task-a"]] as const, turns = did.map(([from, until, taskId], n) => turn(`message-${n}`, minute(from), minute(until), { taskId, state: "completed" }));
   const found = (nextTaskId: string | null) => work(four, { turns, stalls: [waits(minute(50), minute(1205), { sourceId: "message-9", nextTaskId })] });
@@ -219,7 +231,8 @@ test("a Session is closed as long as its gate is; what comes next and does not b
   // Interrupted by the owner, opened after twenty minutes, and then nothing began for hours.
   const late = turn("message-2", minute(300), minute(310), { taskId: "task-b", state: "completed", since: minute(20) });
   const opened = (stops: Array<ReturnType<typeof stop>>, more: Partial<WorkRecorded>) => said(work(four, { turns: [first({ category: null }), late], stops, ...more }));
-  const shut = { stalls: [stall(minute(0), minute(20)), waits(minute(20), minute(300), { nextTaskId: "task-b" })] };
+  // The gate is written down a little before the end of the Turn.
+  const shut = { stalls: [stall(at(0, -1), minute(20)), waits(minute(20), minute(300), { nextTaskId: "task-b" })] };
   assert.deepEqual(opened([stop("owner", at(-1))], shut), [[["task-b", "not_started", 1]], 0]);
   assert.deepEqual(opened([], shut), [[["task-a", "unread", 1], ["task-b", "not_started", 1]], 0]);
   // Something waited already when it closed, so that is what is written down; when it was opened is known by who decided it.
@@ -436,6 +449,17 @@ test("only the newest are listed, and each Task is asked about once", async () =
   assert.match(words, /只列最近 50 件/);
 });
 
+test("a Task that stood twice is one, and the words say how often", async () => {
+  const { words } = (await answer({ measure: "work-stalled" }, { stallsSince: async () => day(1), work: async () => ({ steps: [step("dispatched", day(13))], ...nothing, titles: new Map(),
+    turns: [turn("turn-1", day(13), day(14), { category: "quota_exhausted" }), turn("turn-2", day(15), day(16), { category: "quota_exhausted" })], stalls: [stall(day(14), day(15)), stall(day(16), day(17), { sourceId: "turn-2" })] }) })).after!;
+  assert.equal(words, "派出去 1 件，1 件停住过，共 2 回（额度用完 1 件），0 件还没解开；0 件没能开工");
+});
+
+test("what was seen by chance before it was written down is no answer, and is not listed", async () => {
+  const early = await answer({ measure: "platform-rejections", code }, { platformSince: async () => day(10), platformTurns: async window => turns({ of: 1, hits: [hit(1, inAfter(window) ? day(14) : day(3))] }) });
+  assert.deepEqual([early.before!.state, early.before!.hit, early.before!.items, early.after!.hit, early.after!.items.length], ["unread", null, [], 1, 1]);
+});
+
 test("too slow is no number at all; what is not in the database is not 0; a code belongs to the platform's rejections", async () => {
   const slow = await answer({ measure: "bad-use" }, { usesSince: async () => day(1), uses: async window => { if (inAfter(window)) throw new NumbersTooSlow(); return { uses: [], waiting: 0 }; } });
   assert.deepEqual([slow.state, slow.before, slow.after, slow.words], ["tooSlow", null, null, ["太慢，没数完。"]]);
@@ -466,6 +490,11 @@ test("the owner, the Leader and whoever is named may ask, and only where the pro
     assert.equal(await mayAsk(settings({ numbers: [] }))(actorId), false, "not written is off");
   }
   assert.equal(await mayAsk(settings({ numbers: [{ projectId, readerActorIds: [] }] }))("reader"), false);
+  // Two projects, each with a Leader of its own: neither may ask about the other's.
+  const elsewhere = randomUUID(), notices = settings().leaderResultNotices!, [here] = notices.targets;
+  const both = mayAsk(settings({ numbers: [elsewhere, projectId].map(projectId => ({ projectId, readerActorIds: [] })), leaderResultNotices: { ...notices, targets: [{ ...here!, projectId: elsewhere, receiverActorId: "other-leader" }, here!] } }));
+  const asks = (actorId: string) => Promise.all([projectId, elsewhere].map(project => both(actorId, { projectIds: [projectId, elsewhere] }, project)));
+  assert.deepEqual([await asks("leader"), await asks("other-leader")], [[true, false], [false, true]]);
 });
 
 test("an identity several groups share is not let in by its name; the assistant of one group is", async () => {
