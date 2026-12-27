@@ -215,7 +215,7 @@ async function up(asked: boolean, options: string[]): Promise<void> {
     await task(big, `第 ${n + 1} 件事：${["把导出改对", "补一条验收", "看一遍旧数据", "写给新人的说明"][n % 4]}`, lead, taskId);
     if (n < 300) await send(big, { type: "task.start", taskId, expectedVersion: 1, reason: "造的数据" });
   });
-  await many(claude ? 0 : own ? 3 : 2000, n =>send(big, { type: "document.create", documentId: randomUUID(), title: `第 ${n + 1} 篇`, body: `# 第 ${n + 1} 篇\n\n${"造的正文，占一点地方。\n\n".repeat(5 + n % 60)}` }));
+  await many(claude ? 0 : own ? 3 : 2000, n => send(big, { type: "document.create", documentId: randomUUID(), title: `第 ${n + 1} 篇`, body: `# 第 ${n + 1} 篇\n\n${"造的正文，占一点地方。\n\n".repeat(5 + n % 60)}` }));
   await many(own ? 0 : 12, n => command(tokens.leader, n < 8 ? big : small, { type: "decision.request.create", requestId: randomUUID(), requestedFrom: owner, subject: `第 ${n + 1} 个要你定的事`, question: "要不要这么做？", options: ["要", "不要"], ...(n < 8 ? { sessionId: agents[n]!.sessionId } : {}) }));
   secret("agents.json", agents);
 }
