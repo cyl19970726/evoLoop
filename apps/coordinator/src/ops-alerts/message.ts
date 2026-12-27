@@ -115,7 +115,7 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
       : `【evoLoop 恢复】会话 ${who} 又跑了一轮，引擎没再说不认识型号${model}，共 ${lasted}（${since} 至 ${resolvedAt}）。`;
   } else if (kind === "scheduling_stall" && event === "opened") {
     const error = details.lastError ? redact(details.lastError).replace(/\s+/g, " ").slice(0, 120) : "";
-    text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，日程在此期间不会开 Run；恢复后会再发一条恢复消息。`;
+    text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，${details.schedulingState === "error" ? "出错的那部分没做成，别的日程不一定受影响" : "日程在此期间不会开 Run"}；恢复后会再发一条恢复消息。`;
   } else if (kind === "scheduling_stall") {
     text = `【evoLoop 恢复】排程已恢复，停摆共持续 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。`;
   } else if (event === "opened") {
