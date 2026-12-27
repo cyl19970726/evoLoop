@@ -5,6 +5,7 @@ import { teamSessionSql } from "./own-sessions.js";
 
 /** A Session that should be at work, and since when something keeps it from that; null: nothing of the kind. Times are ISO strings. */
 export interface WorkingSession {
+  projectId: string;
   /** A person stopped it, or the whole instance winds down or has just been let go on. */
   onPurpose: boolean;
   /** Its model service is paused. */
@@ -62,7 +63,7 @@ export async function readWorkingSessions(db: Pick<Pool | PoolClient, "query">, 
     idle AS (SELECT project_id,session_id,started_at FROM session_idle_queue_signal),
     instance AS (SELECT COALESCE(bool_or(state='draining' OR version>1 AND changed_at > $1::timestamptz - ${LET_GO}),false) AS resting,
       max(changed_at) FILTER(WHERE version>1) AS changed FROM instance_drain)
-    SELECT i.resting OR COALESCE(g.phase='blocked' AND (
+    SELECT s.project_id,i.resting OR COALESCE(g.phase='blocked' AND (
         g.cause_kind='message' AND EXISTS(SELECT 1 FROM session_message_processing p WHERE p.project_id=g.project_id AND p.message_id=g.cause_id AND p.interrupt_operation_id IS NOT NULL)
         OR g.cause_kind='run' AND EXISTS(SELECT 1 FROM runtime_run r WHERE r.project_id=g.project_id AND r.run_id=g.cause_id AND (r.interrupt_requested OR r.stop_requested_at IS NOT NULL))),false) AS on_purpose,
       (${heldProvidersSql("s.project_id", "opened_at")} AND provider=s.runtime_provider) AS held_at,
@@ -89,5 +90,5 @@ export async function readWorkingSessions(db: Pick<Pool | PoolClient, "query">, 
     WHERE s.state NOT IN ('closing','closed') AND ${teamSessionSql("s.project_id", "s.session_id")}
       AND (w.waits OR w.running OR GREATEST(turn.begun,run.begun) > $1::timestamptz - ${RECENT})`, [at.now, at.startedAt, at.engineGoneSince, at.runsNotStarted])).rows;
   const iso = (value: Date | null): string | null => value ? value.toISOString() : null;
-  return rows.map(row => ({ onPurpose: row.on_purpose, heldAt: iso(row.held_at), gateClosedAt: iso(row.gate_closed_at), queuedAt: iso(row.queued_at), lastFinishedAt: iso(row.finished_at) }));
+  return rows.map(row => ({ projectId: row.project_id, onPurpose: row.on_purpose, heldAt: iso(row.held_at), gateClosedAt: iso(row.gate_closed_at), queuedAt: iso(row.queued_at), lastFinishedAt: iso(row.finished_at) }));
 }
