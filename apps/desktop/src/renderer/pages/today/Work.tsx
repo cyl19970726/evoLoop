@@ -7,7 +7,7 @@ import { maybeStuck, stateNow } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
 import type { GoalMap } from "../../../shared/goal-map";
 import { colourOf, placeOf } from "../goals/look";
-import { standingOf } from "../task/model";
+import { newest, standingOf } from "../task/model";
 import { named } from "../task/side";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
@@ -34,6 +34,19 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
+/**
+ * Whether what a Task waits for is surely not its maker. 「等别人」 covers their own too: a Run nobody heard the end of, a basis to look over,
+ * something to be marked first. So it takes another Task waited for, or what was handed in on this wording and passed, for somebody else to try.
+ */
+function outOfHands(standing: GoalMap["tasks"][number], detail: TaskDetail | undefined): boolean {
+  if (standing.place === "waiting_you" || standing.place === "handed_over") return true;
+  if (standing.place !== "waiting_other") return false;
+  if (standing.waitingTaskId) return true;
+  const handed = newest(detail?.deliveries), consumer = detail?.proposal?.consumer;
+  return !standing.working && handed?.taskRevisionId === detail?.revision.id && handed?.technicalResult === "passed" &&
+    !!consumer && consumer !== detail?.task.owner && (detail?.proposal?.acceptancePrecondition ?? "none") === "none";
+}
+
 export function Doing({ tasks, details, map, others, stuck: circling, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
   onSeen: (taskId: string) => void; offline: boolean;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
@@ -53,8 +66,8 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
         const stuck = !!member && !standing?.back && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
         // Sent back, or left with nobody making it: it is said of the Task as 目标与任务 and its own page say it. That who does it stands, or goes in circles, is said of them.
         const left = standing && (standing.place === "rework" || standing.again || standing.back) ? standing : null;
-        // What waits for somebody else is not held up by its maker: that they stand still is not said of it, and who it waits for is, as 目标与任务 has it.
-        const elsewhere = standing && !left && standing.place !== "doing" && standing.place !== "not_started" ? standing : null;
+        // Out of its maker's hands for certain, it is not held up by them: that they stand still is not said of it, and who it waits for is, as 目标与任务 has it.
+        const elsewhere = standing && !left && outOfHands(standing, detail) ? standing : null;
         const awaited = elsewhere?.place === "waiting_other" ? named(elsewhere)!.waitingOn : null;
         // Nobody makes what stands still: its dot is not the blue of what is under way.
         const status = stoppedRole(task.owner) && !elsewhere ? left ? { words: placeOf(left), dot: left.place === "doing" && !left.again ? "bg-destructive" : placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
