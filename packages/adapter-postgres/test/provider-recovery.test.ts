@@ -167,6 +167,28 @@ test('a spent quota is tried at its reset time, moved on while refused, and rele
   assert.deepEqual((await probes()).map(p=>[p.attempt,p.outcome]),[[1,'refused'],[2,'passed']],'each try is on record');
 });
 
+test('a login that ends while the quota is spent: the pause says so from then on, is still tried, and says the quota again when that is the answer',async()=>{
+  const s=await session();
+  await failTurn(await send(s),SPENT);
+  const queued=await send(s),first=(await holds())[0]!;
+  const loggedOut=turnFailure({message:'401 Unauthorized'},new Date(time))!;
+  let answer:ProviderProbeResult={outcome:'refused',failure:loggedOut};
+  const {asked,tick}=recovery(async()=>answer);
+  const next=async()=>{time=Date.parse((await holds())[0]!.nextProbeAt!);await tick();return (await holds())[0]!;};
+  const login=await next();
+  assert.deepEqual([login.category,login.reason,login.state,login.version],['authentication_failed',loggedOut.summary,'held',first.version]);
+  assert.ok(Date.parse(login.nextProbeAt!)>time,'it goes on by itself once somebody has logged in');
+  await assert.rejects(service.preflightDispatch(projectId,queued.id),/鉴权失败/);
+  // No answer, and a refusal that says nothing of either, leave it as it is.
+  answer={outcome:'error',detail:'no engine'};assert.equal((await next()).category,'authentication_failed');
+  answer={outcome:'refused',failure:{...SPENT,category:'provider_unavailable',summary:'no room'}};
+  const same=await next();assert.deepEqual([same.category,same.reason],['authentication_failed',login.reason]);
+  answer={outcome:'refused',failure:SPENT};const spent=await next();assert.deepEqual([spent.category,spent.reason],['quota_exhausted',SPENT.summary]);
+  answer={outcome:'refused',failure:{...SPENT,summary:'said in other words'}};assert.equal((await next()).reason,SPENT.summary,'the same again is nothing new');
+  answer={outcome:'passed'};assert.equal((await next()).state,'released');assert.equal(asked.length,6);
+  assert.equal((await gate(s))?.phase,'open');
+});
+
 test('the tries have an end, after which the pause waits for a person, who could release it all along',async()=>{
   const s=await session();
   await failTurn(await send(s),SPENT);
