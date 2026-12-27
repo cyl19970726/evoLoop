@@ -143,9 +143,9 @@ const cancel = async (taskId: string) => apply({ type: "task.cancel", taskId, ex
 const update = async (taskId: string, content: string) => { const it = await task(taskId);
   return apply({ type: "task.update", taskId, expectedVersion: it.version, title: it.title, content, owner: it.owner, reason: "改一下" }); };
 const deliveryOf = async (taskId: string) => (await workflow.getTask(lead, projectId, taskId)).deliveries!.at(-1)!.id;
-async function handIn(taskId: string) {
+async function handIn(taskId: string, technicalResult: "passed" | "failed" = "passed") {
   const documentId = randomUUID(), body = `装在夜班的交接页。${taskId}`, saved = await apply({ type: "document.create", documentId, title: "装在哪", body, kind: "discussion" }, night);
-  await apply({ type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, technicalResult: "passed", technicalEvidence: "看过", reason: "装上了",
+  await apply({ type: "delivery.record", taskId, expectedVersion: (await task(taskId)).version, technicalResult, technicalEvidence: "看过", reason: "装上了",
     artifactRef: `document:${documentId}@${saved.revisionId}`, artifactRevision: saved.revisionId, contentHash: hash(body) }, night);
 }
 async function check(taskId: string) {
@@ -178,8 +178,9 @@ const pumpDeps = (): ImprovementPumpDeps => ({ pool, projects: async () => (awai
   now, canWrite: () => true, pollIntervalMs: 1000, onError: error => { throw error; } });
 /** One round of a service that has just started: nothing it knows comes from an earlier one. */
 const round = async () => { await new ImprovementPump(pumpDeps()).tick(); };
-const reminders = async () => new LiveUseReminder({ waiting: id => workflow.liveUseReminders(id), session: async () => seats.retro,
-  post: (id, sessionId, content, messageId, operationId) => postAttentionMessage(workflow, herald, id, sessionId, content, messageId, operationId) }).remind(projectId);
+const reminder = () => new LiveUseReminder({ waiting: (id, unread) => workflow.liveUseReminders(id, unread), log: line => { logged.push(line); }, session: async () => seats.retro,
+  post: (id, sessionId, content, messageId, operationId) => postAttentionMessage(workflow, herald, id, sessionId, content, messageId, operationId) });
+const reminders = () => reminder().remind(projectId);
 let seen = new Set<string>();
 /** What came since the last look: who got it, and its text. */
 async function news(): Promise<{ to: string; text: string; id: string; by: string; options?: string[] }[]> {
@@ -378,7 +379,67 @@ test("not checked yet is not found wrong: put back and begun again, nobody says 
   await reopen(taskId, "换个人核"); await apply(await start(taskId)); await round();
   toMorning(2); assert.deepEqual(names(await told()), ["night"]); pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
   pass(DAY); const [asked] = await told();
-  assert.equal(asked!.to, "user"); assert.doesNotMatch(asked!.text, /没装对/); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
+  assert.equal(asked!.to, "user"); assert.doesNotMatch(asked!.text, /没装对/);
+  assert.match(asked!.text, /说装上过，后来退回重做，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"], "it was said to be in place, so it is not just dropped");
+  await cancel(taskId); await round();
+});
+
+test("said to be in place and put back, and given to nobody since: it may stand there, so it is not said to be not in place yet", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await reopen(taskId, "换个人核"); await round();
+  toMorning(2); const [lead, ...more] = await told(); assert.deepEqual([lead!.to, more], ["lead", []]); assert.match(lead!.text, /以前说装上过，取消以前先看一眼装的地方，还在就先换回去。/); pass(DAY); const [asked] = await told();
+  assert.equal(asked!.to, "user"); assert.match((await request(asked!.id)).question, /取消以前先看一眼装的地方/); assert.match(asked!.text, /说装上过，后来退回了，到现在没人说装好了没有。东西可能还装在那里。/); assert.doesNotMatch(asked!.text, /还没装/); assert.deepEqual(asked!.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+/** All three steps, and what the user is shown at the end. */
+const toUser = async () => { toMorning(2); await told(); pass(DAY); await told(); pass(DAY); const [asked] = await told(); assert.equal(asked!.to, "user"); return asked!; };
+
+test("the title is changed after it was said to be in place: that counts no more, nobody put it back, and that is not said", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); const it = await task(taskId);
+  await apply({ type: "task.update", taskId, expectedVersion: it.version, title: `${it.title}，一行一件`, content: it.content, owner: it.owner, reason: "标题说清楚" }); await round();
+  const asked = await toUser();
+  assert.match(asked.text, /说装上过，后来又改动过，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("said to be in place, and then handed in as not done: it may stand there all the same", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); pass(MINUTE); await handIn(taskId, "failed"); await round();
+  const asked = await toUser();
+  assert.match(asked.text, /说装上过，后来又说没装成，到现在没人说装好了没有。东西可能还装在那里。/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("said to be in place, put back, and then handed in as not done: the first is not forgotten, given out or not", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await reopen(taskId, "换个人装"); await apply(await start(taskId)); await handIn(taskId, "failed"); await round();
+  const asked = await toUser();
+  assert.match(asked.text, /说装上过，后来又说没装成/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await reopen(taskId, "先放回来"); await round(); pass(DAY); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [loose] = await told();
+  assert.match(loose!.text, /说装上过，后来又说没装成/); assert.doesNotMatch(loose!.text, /还没装/); assert.deepEqual(loose!.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("found not to be right, put back, and then handed in as not done: what was found stays", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId);
+  await apply({ type: "observation.record", taskId, deliveryId: await deliveryOf(taskId), observer: "retro-actor", observerKind: "agent", result: "failed", evidence: "去交接页看过", reason: "还是旧写法",
+    conditionResults: [{ number: 1, result: "failed", seen: "第一行还是做到哪", reason: "还是旧写法" }] }, retro);
+  await reopen(taskId, "换个人装"); await apply(await start(taskId)); await handIn(taskId, "failed"); await round();
+  const asked = await toUser(); assert.match(asked.text, /核过说没装对，到现在还没人说改好了。/); assert.deepEqual(asked.options, ["换个人装", "先撤掉", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("found bad, and then handed in as not done: it still has to be taken out, and nobody is told that a second time", async () => {
+  const taskId = await create(); await triedAndBad(taskId);
+  pass(DAY); const [undo] = await told(); assert.match(undo!.text, /换回原样/);
+  await handIn(taskId, "failed"); assert.deepEqual(await told(), []);
+  pass(DAY); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [asked] = await told();
+  assert.match(asked!.text, /^没撤掉：/); assert.deepEqual(asked!.options, ["换个人撤", "再等几天"]);
+  await cancel(taskId); await round();
+});
+
+test("handed in as not done: nobody said that it was in place", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId, "failed"); await round();
+  toMorning(2); await told(); pass(DAY); await told(); pass(DAY); const [asked] = await told();
+  assert.equal(asked!.to, "user"); assert.match(asked!.text, /到现在还没人说装好了。/); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
   await cancel(taskId); await round();
 });
 
@@ -817,6 +878,17 @@ test("accepted by a paragraph beside the text: the user sees that too, and anoth
 test("a name that goes on for ever does not keep the user from being asked", async () => {
   const taskId = await create(text({ who: "没有这个人".repeat(120), kind: "规矩" })), [asked] = await told();
   assert.equal((await request(asked!.id)).task_id, taskId); assert.ok(asked!.text.length < 4300);
+});
+
+test("the team cannot be read: whoever agreed to look is told all the same, and not a second time when it can be read again", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await check(taskId); pass(9 * DAY);
+  const spec = (await pool.query("SELECT spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0].spec;
+  const team = (value: unknown) => pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) SELECT $1,max(version)+1,$2,'owner','seed',now() FROM team_revision WHERE project_id=$1", [projectId, value]);
+  await team({ ...spec, later: "written by a newer version" }); await assert.rejects(workflow.improvementWatch(projectId), { code: "TEAM_UNREADABLE" });
+  const lines = logged.length, one = reminder(); await one.remind(projectId); await one.remind(projectId);
+  const [look, ...more] = await news(); assert.equal(look!.to, "retro"); assert.match(look!.text, /^【到日子该真用了】/); assert.deepEqual(more, []);
+  assert.deepEqual(logged.slice(lines).map(line => /TEAM_UNREADABLE/.test(line)), [true]);
+  await team(spec); assert.deepEqual(await told(), []); await cancel(taskId);
 });
 
 test("nothing of this touches a Task of another method, or a request somebody else raised", async () => {
