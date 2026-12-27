@@ -72,7 +72,12 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const task = await reader.getTask(item.taskId);
     if (!task) continue;
     const change = readImprovement(task.content), plan = await liveUse.getLiveUsePlan(task.id), revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
-    const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], turnedDown: boolean, ...since: (string | number | null | undefined)[]) => {
+    // Put back after it was found bad, it is another try, and nobody has to take it out. Taking it out writes a version as well: only one that is todo says so.
+    const { bad } = item.delivery ?? {}, over = !!bad && (await reader.listTaskRevisions(task.id)).some(version => version.state === "todo" && Date.parse(version.createdAt) >= Date.parse(bad.createdAt));
+    const delivery = item.delivery && { ...item.delivery, bad: over ? null : item.delivery.bad };
+    // It stays so for whoever gets it next: nothing was handed in since.
+    const checked = delivery && (await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id).at(-1), turnedDown = !!checked && checked.result !== "used";
+    const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
         dueAt: plan?.dueAt ?? null, badAt: delivery?.bad?.createdAt ?? null }, everyMs);
       if (!from) return;
@@ -83,17 +88,15 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     };
 
     if (task.state === "in_progress") {
-      const { delivery } = item;
-      if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), null, delivery.createdAt, delivery, false); }
+      if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), null, delivery.createdAt, delivery); }
       // Counted from when it was found bad, so not from another confirmation either: that would tell the same one again at once.
-      else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery, false); }
+      else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery); }
       else if (delivery?.now === "handed_in") {
         const consumer = (await reader.getTaskProposal(task.id))?.consumer;
-        add(consumer ? named(consumer) : null, "no_checker", delivery.createdAt, delivery, false);
+        add(consumer ? named(consumer) : null, "no_checker", delivery.createdAt, delivery);
       } else {
-        const held = await holding(task), sentBack = delivery && (await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id).at(-1);
-        add(held.who, "no_holder", latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, sentBack?.createdAt, ...held.at), delivery,
-          !!sentBack && sentBack.result !== "used" && Date.parse(sentBack.createdAt) >= Date.parse(revision?.createdAt ?? item.createdAt), held.mark);
+        const held = await holding(task);
+        add(held.who, "no_holder", latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, checked?.createdAt, ...held.at), delivery, held.mark);
       }
       continue;
     }
@@ -112,7 +115,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     // In a line it is with that Session. Only assigned it is still the Leader's to start; whoever has it cannot.
     const held = await holding(task);
     add(entry ? named(entry.sessionId) : null, held.given ? "not_started" : "not_given_out", latest(revision?.createdAt ?? item.createdAt, freedAt, entry?.appendedAt ?? item.line.leftAt, answer?.at,
-      ...held.at), null, false, entry?.id, item.line.entries, held.mark, freedAt);
+      ...held.at), null, entry?.id, item.line.entries, held.mark, freedAt);
   }
   return watch;
 }

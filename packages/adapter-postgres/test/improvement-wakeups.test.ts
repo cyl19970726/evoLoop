@@ -360,6 +360,14 @@ test("not what was agreed, says the one who checks: whoever has it has it again,
   // Somebody did say that it was in place, and it may stand there wrong: neither is kept from the user.
   pass(DAY); const [again] = await told();
   assert.equal(again!.to, "user"); assert.match(again!.text, /核过说没装对，到现在还没人说改好了。/); assert.deepEqual(again!.options, ["换个人装", "先撤掉", "再等几天"]);
+  // Given to somebody else it still stands there wrong, until something is handed in again.
+  await reopen(taskId, "换个人装"); await assign(taskId, "early"); await apply(await start(taskId)); await round();
+  pass(DAY); assert.deepEqual(names(await told()), ["early"]); pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
+  pass(DAY); const [other] = await told();
+  assert.notEqual(other!.id, again!.id); assert.match(other!.text, /核过说没装对，到现在还没人说改好了。/); assert.deepEqual(other!.options, ["换个人装", "先撤掉", "再等几天"]);
+  await reopen(taskId, "先放回来"); await round(); pass(DAY); assert.deepEqual(names(await told()), ["lead"]);
+  pass(DAY); const [back] = await told();
+  assert.match(back!.text, /核过说没装对/); assert.match(back!.text, /不选，它就一直停着。/); assert.deepEqual(back!.options, ["换个人装", "先撤掉", "再等几天"], "nor does putting it back take it out");
   await cancel(taskId); await round();
 });
 
@@ -459,6 +467,18 @@ test("found bad and reopened: what the user said before is over; they are asked 
   assert.match((await request(fourth!.id)).reader_brief.facts[2], /^这回改成：只写问过什么。$/);
   assert.match(fourth!.text, /retro说不好（后来又开过工，没有结论）：/); assert.match(fourth!.text, /换回去没有：还没换回去/); assert.doesNotMatch(fourth!.text, /先放回来/);
   await answer(fourth!.id, "先不改"); assert.match(await refused("IMPROVEMENT_NOT_AGREED", await start(taskId)), /答了“先不改”/);
+});
+
+test("found bad and they said yes once more: it is another try, and nobody is told to take it out again", async () => {
+  const taskId = await create(text({ kind: "规矩" })), [first] = await told(); await answer(first!.id, "可以改"); await triedAndBad(taskId);
+  pass(DAY); assert.match((await told())[0]!.text, /换回原样/);
+  await reopen(taskId, "换回去没有：换回去了"); const [again] = await told(); await answer(again!.id, "可以改"); await apply(await start(taskId));
+  assert.deepEqual(await told(), [], "it was found bad more than a day ago, and that is over");
+  pass(3 * DAY); const [late, ...more] = await told();
+  assert.equal(late!.to, "night"); assert.match(late!.text, /过了装上的日子/); assert.doesNotMatch(late!.text, /换回原样/); assert.deepEqual(more, []);
+  pass(DAY); assert.deepEqual(names(await told()), ["lead"]); pass(DAY); const [asked] = await told();
+  assert.match(asked!.text, /^没装上：/); assert.deepEqual(asked!.options, ["换个人装", "先不做了", "再等几天"]);
+  await cancel(taskId); await round();
 });
 
 test("found bad after it had been put back once: what was written before it was tried is not what became of it", async () => {
