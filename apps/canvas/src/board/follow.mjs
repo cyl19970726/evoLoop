@@ -4,9 +4,9 @@ import { hunks } from "./merge.mjs";
 import { parse } from "./parse.mjs";
 
 /** @typedef {import("./parse.mjs").El} El */
-const LIKE = 0.5, CLEAR = 0.15;
+/** From here on two texts are the same one, changed. */ export const LIKE = 0.5; const CLEAR = 0.15;
 /** How much two texts share, from 0 to 1, by the pairs of letters in them. @param {string} a @param {string} b */
-function like(a, b) {
+export function like(a, b) {
   if (a === b) return 1;
   const pairs = (/** @type {string} */ text) => { const all = /** @type {Map<string, number>} */ (new Map()), set = ` ${text.slice(0, 2000)} `; for (let i = 0; i < set.length - 1; i++) { const pair = set.slice(i, i + 2); all.set(pair, (all.get(pair) ?? 0) + 1); } return all; };
   const one = pairs(a), other = pairs(b); let both = 0, all = 0;

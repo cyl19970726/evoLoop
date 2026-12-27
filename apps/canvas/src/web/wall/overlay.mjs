@@ -218,10 +218,10 @@ export function ringAt(thread) {
   let guess = false; const now = ringNow(thread.ring, thread.things, (thing, sure) => { guess = !sure; const at = stands(S.index, thing) ?? thingAt(thread, thing, sure); return at && { x: at.x - board.x, y: at.y - board.y }; }) ?? thread.ring;
   return { ...now, x: now.x + board.x, y: now.y + board.y, guess };
 }
-/** Where words that were begun wait now: they go along with what they are about, as what was said does. @param {any} begun @returns {Area | null} */
+/** Where words that were begun wait now: they go along with what they are about, as what was said does. Where a thing stood then, an older program did not keep. @param {any} begun @returns {Area | null} */
 export function begunAt({ file, note, section, x, y, ring, said }) {
   const own = note ?? section, area = own ? S.index.notes[own] && areaOf(own) : file ? S.index.boards[file] : { x: 0, y: 0 }, size = { w: ring?.w ?? 0, h: ring?.h ?? 0 };
-  return area ? !own && said?.length ? ringAt({ file, ring: { x, y, ...size }, things: said }) : { x: area.x + x, y: area.y + y, ...size } : null;
+  return area ? !own && said?.length ? ringAt({ file, ring: { x, y, ...size }, things: said.filter((/** @type {any} */ thing) => thing.x !== undefined) }) : { x: area.x + x, y: area.y + y, ...size } : null;
 }
 /** And what of it is still there. @param {Drawn} thread @returns {{ area: Area & { guess?: boolean }, things: Area[] } | null} */
 export function ringOf(thread) { const area = ringAt(thread); return area && { area, things: (thread.things ?? []).flatMap(thing => thingAt(thread, thing) ?? []) }; }
