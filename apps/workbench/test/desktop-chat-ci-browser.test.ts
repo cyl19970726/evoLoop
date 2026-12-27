@@ -32,7 +32,8 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
       const { page } = await open(t, dist, { chat: failedChat(), recovery });
       const card = page.getByRole("region", { name: "这一轮停了" });
       await card.getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
-      if (recovery.hold) await card.getByText("会话停住了。").waitFor({ timeout: 5_000 });
+      // The service says 会话; this page does not.
+      if (recovery.hold) await card.getByText("它停住了。").waitFor({ timeout: 5_000 });
       assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
     }
   });

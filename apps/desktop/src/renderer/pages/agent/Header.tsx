@@ -34,13 +34,12 @@ function useGone(): { heard: string } | null {
   return link.state === "offline" && Date.now() - since! >= blipMs ? { heard: link.heardAt ? clockTime(link.heardAt, zone) : "" } : null;
 }
 
-/** The service is gone: since when what is on screen stands. "重试" comes to the pointer and the keyboard. */
-function Gone({ heard }: { heard: string }) {
-  const { id: spaceId } = useSpace(), words = heard ? `离线 ${heard}` : "离线";
+/** The service is gone: since when what is on screen stands. What it had got to still opens from here; "重试" comes to the pointer and the keyboard. */
+function Gone({ heard, steps }: { heard: string; steps: Row[] }) {
+  const { id: spaceId } = useSpace();
   return (
     <div className="group flex min-w-0 items-center gap-2">
-      <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-idle" />
-      <span role="status" className="min-w-0 truncate">{words}</span>
+      <Status dot="bg-idle" words={heard ? `离线 ${heard}` : "离线"} steps={steps} />
       <button type="button" onClick={() => void ask("link.retry", { spaceId })}
         className="window-still flex-none rounded-sm px-1 text-foreground opacity-0 transition-opacity duration-150 hover:underline focus-visible:opacity-100 group-hover:opacity-100">重试</button>
     </div>
@@ -62,7 +61,7 @@ export function Header({ name, state, offline, resuming = false, stuck, asks, as
   return (
     <PageHead title={name} actions={actions}>
       {/* What it is doing comes first; only when it is doing nothing is the head about what it waits for. */}
-      {gone ? <Gone heard={gone.heard} />
+      {gone ? <Gone heard={gone.heard} steps={rows} />
         : resuming ? <Status dot="bg-idle" words="正在接上" steps={rows} />
         : stuck && !stopped ? <Status dot={maybeStuck.dot} words={maybeStuck.word} tone="text-warning" steps={rows} />
         : running && taskId ? <Task id={taskId} dot={sessionStates.working.dot} since={turn!.startedAt} steps={rows} />

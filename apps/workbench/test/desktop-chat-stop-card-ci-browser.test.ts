@@ -161,7 +161,10 @@ test("the desktop pages: the head says since when the service has been gone", { 
   assert.equal(await page.getByText("离线，内容截至 16:58").count(), 0, "not said a second time at the bottom left");
   const retry = page.locator("main header").getByRole("button", { name: "重试" });
   assert.equal(await retry.evaluate((element: Element) => getComputedStyle(element).opacity), "0");
-  await retry.focus();
+  // The page was opened with the mouse, so focus put there by a script is not the keyboard's: it is walked to, from the status before it.
+  await page.locator("main header").getByRole("button", { name: "离线 16:58" }).focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await retry.evaluate((element: Element) => element === document.activeElement), true);
   await page.waitForFunction(() => getComputedStyle(document.activeElement!).opacity === "1", undefined, { timeout: 3_000 });
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "link.retry"), undefined, { timeout: 3_000 });

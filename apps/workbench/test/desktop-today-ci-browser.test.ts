@@ -636,10 +636,18 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
 
   await t.test("who may not send or release: no first word is asked for, and who can set it going is named", async t => {
     const none = read({ mayRelease: false, mayMessage: false });
-    const { page } = await open(t, dist, { chat: chatOf([], []), recovery: { gate: gate("blocked"), hold: null }, resources: { ...quiet, "resource:team": team("blocked") } });
+    const held = read({ gate: gate("blocked"), hold: null }), free = read({ gate: null, hold: null }), recovery = `resource:recovery:${sessionId}`;
+    const { page } = await open(t, dist, { chat: chatOf([], []), resources: { ...quiet, "resource:team": team("blocked") } });
+    await page.getByText("跟开发甲说第一句话").waitFor({ timeout: 2_000 });
+    // Held with nothing said yet: the card of the stop stands where the first words are asked for.
+    await push(page, recovery, held);
+    await page.getByRole("region", { name: "停住了" }).waitFor({ timeout: 2_000 });
+    assert.equal(await page.getByText("跟开发甲说第一句话").count(), 0);
+    await push(page, recovery, free);
     await page.getByText("跟开发甲说第一句话").waitFor({ timeout: 2_000 });
     await push(page, "resource:me", none);
     await page.getByText("跟开发甲说第一句话").waitFor({ state: "detached", timeout: 2_000 });
+    await push(page, recovery, held);
     await toToday(page);
     await push(page, "resource:me", none);
     await page.getByRole("list", { name: "停住的" }).getByText("要统筹来点“接着做”。").waitFor({ timeout: 2_000 });
