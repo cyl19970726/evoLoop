@@ -15,7 +15,7 @@ export const ownSessionIsStuck = "会话接着做不下去，原因由服务发�
 export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，等统筹收。";
 /** The last two as they were written before they called the Leader 统筹, as every page does: those still stand on Tasks. */
 const written: ReadonlyMap<string, string> = new Map([["会话接着做不下去，原因由服务发给组长，等组长定。", ownSessionIsStuck], ["PR 已经合了，任务还没交付好，等组长收。", ownSessionWasMerged]]);
-/** What is written on a Task, the service's own words as they are now. Whoever compares it with one of these, or shows it, asks here first. */
+/** What is written on a Task, the service's own words as they are now. Whoever compares it with one of these asks here first, and so does the desktop client where it shows it. */
 export const ownSessionSaid = (words: string): string => written.get(words) ?? words;
 /** Why those are written. By it they are told from what the Leader says, in whose name they are: also when they are to be looked at again is no word of the Leader's. */
 export const ownSessionNoted = "服务照 PR 登记的任务，服务记的。";

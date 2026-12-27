@@ -146,14 +146,16 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
 
   await t.test("what a Session of the person's own left to the lead stands at 做, waits for the lead, and says so once", async t => {
     const day = itsWork(), left = (n: number, title: string, since: string, why: string) => work(n, title, "做", "lead", since, { by: "leader", why });
+    // By their name, whatever that is.
+    (day.resources["resource:team"] as { data: { members: Array<{ name: string; lead?: boolean }> } }).data.members.find(each => each.lead)!.name = "小周";
     const note = (actionTaken: string, when: string) => read({ followUp: { actionTaken, reason: "服务照 PR 登记的任务，服务记的。", nextCheckAt: at("14:00", 1), publication: null, actorId: uuid(100), updatedAt: at(when) } });
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [`resource:recovery:${uuid(206)}`]: read({ gate: { phase: "open" }, hold: null }),
       "resource:openWork": { ...read({ tasks: [left(407, "设置页加搜索", "13:00", "merged"), left(411, "导出文件名乱码", "14:30", "stuck")], more: false }), readAt: at("14:41") },
       [`resource:taskFollowUp:${uuid(407)}`]: note("PR 已经合了，任务还没交付好，等组长收。", "13:00"), [`resource:taskFollowUp:${uuid(411)}`]: note("会话接着做不下去，原因由服务发给组长，等组长定。", "14:30") } });
     await page.setViewportSize({ width: 1440, height: 800 }); await toWork(page); await lines(page, "等太久了").first().waitFor({ timeout: 5_000 });
     assert.match(await words(steps(page)), /写清 0 件 做 2 件 最久 1 小时 42 分 试 0 件/); assert.equal(await page.getByText("还没派人").count(), 0);
-    assert.match(await words(lines(page, "等太久了")), /^设置页加搜索 统 统筹 做 PR 已经合了，等统筹收 1 小时 42 分$/);
-    assert.match(await words(lines(page, "正常等着")), /^导出文件名乱码 统 统筹 做 会话做不下去，等统筹定 12 分钟$/);
+    assert.match(await words(lines(page, "等太久了")), /^设置页加搜索 小 小周 做 PR 已经合了，等小周收 1 小时 42 分$/);
+    assert.match(await words(lines(page, "正常等着")), /^导出文件名乱码 小 小周 做 会话做不下去，等小周定 12 分钟$/);
   });
 
   await t.test("nothing waits too long and nothing came back: no red, no line back, no empty list", async t => {
