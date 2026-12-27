@@ -965,6 +965,14 @@ test("files: not read yet and not to be had are not called unchanged", { skip, t
   await clean.getByText("还没改过文件。").waitFor();
 });
 
+test("why the files cannot be read is seen whole, however long the sentence", { skip, timeout: 60_000 }, async t => {
+  const said = "现在连不上服务，这些没有存在这台电脑上。";
+  const page = await open(t, scene({ tab: "files" }, { "tree:": { refused: { message: said, code: "OFFLINE" } } }));
+  const note = page.getByRole("navigation", { name: "文件" }).getByText(said);
+  await note.waitFor();
+  assert.equal(await note.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight + 1), true);
+});
+
 test("a very long line is cut short until the whole of it is asked for", { skip, timeout: 60_000 }, async t => {
   const long = `${"x".repeat(20_000)}TAIL`;
   const page = await open(t, scene({ tab: "files", outputs: { n1: { output: `${long}\n`, cut: false } } }, {
