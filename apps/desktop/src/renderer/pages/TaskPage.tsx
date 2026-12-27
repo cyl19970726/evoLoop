@@ -13,6 +13,7 @@ import { sentPlace } from "../../shared/task-check";
 import type { TeamMember } from "../../shared/team";
 import { clockTime, dayOf } from "../../shared/day";
 import { goalTitle } from "../../shared/goal-map";
+import { rowOf } from "../../shared/steps";
 import { ask, useLink, useResource, useSpace, useTaskCheck, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import { AgentPage } from "./AgentPage";
@@ -28,12 +29,14 @@ import { Handed } from "./task/Handed";
 import { piecesOf } from "./task/pieces";
 import { PiecesHanded } from "./task/PieceList";
 import { observationOf, type Said } from "./task/judge";
+import { useStands } from "./goals/useStands";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
 import { resultsOf } from "./task/results";
 import { keptThenSent, newSince, readKept, readList, takenKey, wordingKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { notThere, useCurrent, useTrust } from "./trust";
 import { askedOf } from "./today/order";
+import { useStops } from "./today/useStops";
 import { Opinion } from "./task/Opinion";
 import { Records } from "./task/Records";
 import { Review } from "./task/Review";
@@ -93,7 +96,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const taskId = live.task.id;
   const members = useResource("team").data?.members ?? [];
   const stages = useResource("stages").data, goals = useResource("goals").data;
-  const map = useResource("goalMap"), standing = standingOf(map.data, live);
+  const map = useResource("goalMap"), stands = useStands(map.data), standing = standingOf(stands, live);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
   const history = useResource("taskRevisions", taskId), revisions = history.data?.map(item => item.revision) ?? null;
   const assigned = useResource("taskAssignment", taskId), assignment = assigned.data?.assignment ?? null;
@@ -156,7 +159,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const pieces = handed ? piecesOf(handed, proposal?.parts, pulls?.items ?? [], handedPull) : null;
   // Declared to be tried only after something has happened: until it is marked done the service turns a word down.
   const precondition = proposal?.acceptancePrecondition && proposal.acceptancePrecondition !== "none" ? proposal.acceptancePrecondition : null;
-  const work = useResource("taskWork", taskId).data;
+  const work = useResource("taskWork", taskId).data, { stops } = useStops();
   const readiness = work?.acceptanceConvention?.readiness;
   // It is read of the newest delivery on the Task as it now stands: what was last read of each is kept, for the one being looked at may be older.
   const [readied, setReadied] = useState<Readonly<Record<string, boolean>>>({});
@@ -282,7 +285,9 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const readRevisions = holding && live.revision.id !== detail.revision.id && revisions ? revisions.filter(item => item.createdAt <= detail.revision.createdAt) : revisions;
   const stillWaiting = live.proposal?.acceptancePrecondition && live.proposal.acceptancePrecondition !== "none" && readiness !== "ready"
     ? preconditionText[live.proposal.acceptancePrecondition] : null;
-  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone);
+  // Whether anybody has it the Task itself does not say: its row in the list and the team do.
+  const row = work?.phase ? rowOf(work, standing, stops.some(each => each.taskId === taskId)) : null;
+  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row);
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const results = resultsOf(detail, conditions), { unseen } = results;
@@ -412,7 +417,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
       {full && <Full key={turned} detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(live, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
           asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null)}
-        people={peopleOf(detail, readRevisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(map.data, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
+        people={peopleOf(detail, readRevisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(stands, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );
 }

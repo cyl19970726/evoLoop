@@ -402,7 +402,9 @@ export async function buildServer(options: {
     // The caller only gets requestId, so the original code has to be findable by it. The route is its pattern: no IDs, query, body or parameters.
     // A request ID starts over with every service start; the time tells two of them apart.
     (options.faultLine ?? (line => console.error(line)))(`Request unconfirmed: requestId=${request.id} code=${faultCode(error)} route=${request.method} ${request.routeOptions.url ?? "unmatched"} at=${new Date().toISOString()}`);
-    return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
+    // Read, there is no operation to keep and nothing whose outcome is open: asking again does no harm.
+    const read = request.method === "GET" || request.method === "HEAD";
+    return reply.code(503).send({ code: "RESULT_UNCONFIRMED", message: read ? "这次没读出来，过一会儿再试。" : "暂时无法确认结果。写操作请保留原操作 ID 并查询记录。", requestId: request.id });
   });
   const who = (p: Principal | null) => { if (!p) throw new DomainError("FORBIDDEN", "未认证"); return p; };
   const messageRecoverySession = async (principal:Principal,projectId:string,sessionId:string,

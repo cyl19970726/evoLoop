@@ -84,7 +84,7 @@ async function many(count: number, make: (n: number) => Promise<unknown>): Promi
   await Promise.all(Array.from({ length: 6 }, async () => { while (next < count) await make(next++); }));
 }
 const now = new Date().toISOString(), soon = new Date(Date.now() + 14 * 864e5).toISOString();
-const proposal = (title: string, firstTaskId: string, projectId: string) => ({ title, roleClass: "business", templateKey: "functional-development", goal: `${title}：做完并回报结果。`, independentResponsibility: "在本职责内自己判断。", ownerScope: "试用",
+const proposal = (title: string, firstTaskId: string, projectId: string) => ({ title, roleClass: "business", templateKey: "functional-development", goal: `${title}：做完并回报结果。`, independentResponsibility: "在本职责内自己判断。", ownerScope: "导出和报表这一块",
   inputs: ["任务"], writableAssets: ["文档"], deliverables: ["交付"], triggers: ["收到任务"], workflow: "读任务，做完，登记。", handoffBoundary: "跨职责的交给统筹。",
   evidence: ["backlog", "effect", "cost"].map(kind => ({ kind, observation: "造的数据。", sourceRef: `project:${projectId}`, observedAtUtc: now })),
   alternatives: ["method", "knowledge", "another-instance", "temporary-assignment"].map(kind => ({ kind, assessment: "造的数据。", estimatedCost: "低" })),
