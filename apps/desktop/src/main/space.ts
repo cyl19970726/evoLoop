@@ -26,6 +26,8 @@ import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
 import { documentPictures, taskPictures, type PictureDeps } from "./pictures";
+import { findDocuments } from "./docs";
+import type { DocFound } from "../shared/docs";
 import { SeatChats, seatTargetKey } from "./seat-chat";
 import { withdrawFromSeat } from "./seat-send";
 import { affectedBy, sources } from "./resources";
@@ -97,9 +99,9 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }];
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ResourceRef[] = [{ name: "zone" }, { name: "health" }];
+const untold: ResourceRef[] = [{ name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const untoldEveryMs = 300_000;
@@ -329,7 +331,7 @@ export class Space {
     }
     found.listeners.add(listener);
     // The disk fills while nobody looks: whoever begins to look has it read, whatever the copy here says of itself.
-    const looks = ref.name === "health" && found.listeners.size === 1;
+    const looks = (ref.name === "health" || ref.name === "routines" || ref.name === "schedules") && found.listeners.size === 1;
     if (this.mayRead() && (!found.held || found.held.stale || looks || this.link.view.state === "stopped")) this.schedule(found, 0);
     listener(this.snapshot(found));
     return () => {
@@ -654,6 +656,11 @@ export class Space {
       }
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** 文档's search and 看全部: asked of the service each time (main/docs.ts). */
+  findDocuments(asked: { search?: string; kind?: "report"; cursor?: string }): Promise<Reply<DocFound>> {
+    if (!this.mayRead()) return Promise.resolve({ ok: false, error: { code: "OFFLINE", message: "现在连不上服务。" } });
+    return findDocuments(this.deps.api, this.deps.info.projectId, asked).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error: failureOf(error) }));
   }
   /** A web-format Document, read for a view of its own (main/webdoc.ts). */
   webdoc(documentId: string, revisionId: string): Promise<WebdocRead> {

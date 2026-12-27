@@ -19,6 +19,7 @@ import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUn
 import { ownSessionCreateRequest, ownSessionEndRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding } from "@evoloop/contracts/own-sessions";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 import { copiedPictureLimit } from "./picture";
+import type { DocFound } from "./docs";
 
 // ---- What went wrong, always in this shape -------------------------------------------------------------------------------------
 
@@ -272,6 +273,8 @@ export const requestSchemas = {
   "task.pictures": z.strictObject({ spaceId, taskId: z.uuid() }),
   /** The words of one fixed revision of a Document: what was handed in, as it was then. One page from the start; `whole` false says there is more. Not kept on this computer. */
   "document.words": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  /** 文档: a title search over every document, or (`kind`) every report; `cursor` as the last answer gave it (main/docs.ts). */
+  "documents.find": z.strictObject({ spaceId, search: z.string().trim().min(1).max(200).optional(), kind: z.literal("report").optional(), cursor: z.string().min(1).max(512).optional() }),
   /** The pictures attached to that revision, as `task.pictures` gives a Task's. */
   "document.pictures": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
   /**
@@ -442,6 +445,7 @@ export interface RequestValues {
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
   "document.words": { words: string; html: boolean; whole: boolean };
+  "documents.find": DocFound;
   "document.pictures": TaskPictures;
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
   "chat.send": { operationId: string; messageId: string; state?: OutgoingMessage["state"]; error?: Failure | null };

@@ -18,7 +18,11 @@ const most = 16_000;
  * Said to the one who gives the others their work, with whom it is about. It is that chat it is in from then on, which is not shown here: the words are
  * written down with the operation they go with, and said to be there once the service has them. Left while on the way, they are not said twice.
  */
-export function Tell({ about, lead, onOpenAgent }: { about: About; lead: TeamMember; onOpenAgent: (id: string) => void }) {
+export function Tell({ about, lead, onOpenAgent, compose, onSent }: { about: About; lead: TeamMember; onOpenAgent: (id: string) => void;
+  /** The message the words go as; absent: they go after the name of what they are about. */
+  compose?: (words: string) => string;
+  /** The service has them. */
+  onSent?: () => void }) {
   const { id: spaceId } = useSpace(), link = useLink().state, offline = link === "offline" || link === "stopped", box = `about:${about.key}`;
   const [words, setWords] = useDraft(box), [kept, keep] = useKept(aboutSentKey(about.key));
   const [trouble, setTrouble] = useState<string | null>(null), [went, setWent] = useState(false);
@@ -34,15 +38,16 @@ export function Tell({ about, lead, onOpenAgent }: { about: About; lead: TeamMem
     if (fate === "pending" || settling.current === kept.operationId) return;
     settling.current = kept.operationId;
     if (fate === "refused" && standing.state === "refused") { void back(said, `没发出去：${refusalWords(standing.error)}`); return; }
-    if (fate === "said") { keep(null); setWent(true); return; }
+    if (fate === "said") { keep(null); setWent(true); onSent?.(); return; }
     // Not to be put back where one press would say it again: it is told, with the words.
     void tellLost(spaceId, box, { line: `跟${lead.name}说的一句话，${unsureWords}，到对话里看一眼`, words: said }).then(told => { if (told) keep(null); else settling.current = ""; });
   });
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
-    const said = words.trim(), content = `关于“${about.name}”：${said}`;
+    const said = words.trim();
     // With no connection the words stay in the box: the head of the page says it, and the button is dimmed.
     if (!said || pressed.current || kept !== null || !lead.chat || offline) return;
+    const content = compose ? compose(said) : `关于“${about.name}”：${said}`;
     if (content.length > most) { setTrouble("太长了，删短一点。"); return; }
     pressed.current = true; setTrouble(null); setWent(false); setDoubt(false);
     const target = lead.chat, whenBusy = lead.state === "blocked" ? "queue" as const : "interject" as const;

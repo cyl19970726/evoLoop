@@ -39,9 +39,9 @@ import type { ServerOptions, Shared } from "./shared.js";
  * what is due again, and the alerts that leave the workbench. The last also hold whether the instance can work (`work`, said by /health),
  * and what runs on a timer outside the service (`outsideSchedules`, read by the page of the schedules).
  */
-export function noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog }:
+export function noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings }:
   Pick<Shared, "pool" | "uow" | "lease" | "clock" | "service" | "messageService" | "runner" | "integrations" | "currentIdentity" | "currentProjectWriter" | "currentSessionExecutionAuthority" | "sessionCommunicationGrant"
-    | "engineTroubles" | "scheduling" | "reconciliationLog">) {
+    | "engineTroubles" | "scheduling" | "reconciliationLog" | "unreadableSettings">) {
   const leaderPacketPorts = pgLeaderPacketPorts(pool, uow);
   const leaderResultNoticePump = new LeaderResultNoticePump({
     packets: leaderPacketPorts,
@@ -176,7 +176,7 @@ export function noticePumps({ pool, uow, lease, clock, service, messageService, 
   };
   const serviceStartedAt = new Date();
   const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince, runsNotStarted: runner?.runsNotStarted() ?? [] }),
-    able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available,
+    able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available, unreadable: unreadableSettings,
     onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
   const outsideSchedules = new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), runs: entries => outsideRuns(pool, entries), log: line => console.warn(line) });
   const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work, outside: new OutsideWatch({ pool, schedules: outsideSchedules }),
