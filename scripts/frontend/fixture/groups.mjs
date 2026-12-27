@@ -13,7 +13,7 @@ const health = (customerMessages, replied, unanswered, waitedMinutes, lastReplyM
   lastReplyAt: ago(lastReplyMinutes), problem });
 const group = (n, label, audience, state, value, more = {}) => ({ projectId, id: id(1300 + n), provider: "wechat", connectionId: "wx-cli-macmini",
   conversationId: `group-${n}@chatroom`, label, conversationKind: "group", audience, ownerActorId: actorId, sessionId: id(1200 + n), wake: "doorbell",
-  reporterActorId: "wechat-doorbell", replyLimitMinutes: 10, connectionLabel: "wx-cli · Mac mini", state, trialUntil: null, stateNote: null, changedBy: "leader-actor",
+  reporterActorId: "wechat-doorbell", replyLimitMinutes: 10, connectionLabel: "wx-cli · Mac mini", state, trialUntil: null, heldFrom: null, stateNote: null, changedBy: "leader-actor",
   health: value, healthReportedAt: ago(1), healthReportedBy: "wechat-doorbell", registeredBy: "leader-actor", version: 1,
   createdAt: ago(60 * 24 * (10 - n)), updatedAt: ago(60 * 24 * (10 - n)), ...more });
 
