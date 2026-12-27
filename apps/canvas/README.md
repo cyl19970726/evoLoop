@@ -37,7 +37,7 @@ mkdir -p ~/.agents/skills && cp -R . ~/.agents/skills/canvas    # Codex
 
 一个文件夹：`canvas.json` 记每块放在哪，每块画板是一个 HTML 文件，`.canvas/` 里是版本和说过的话。你在页面上改、智能体同时写同一个文件，两边的都在；放不到一起的，当场说一句，那份留在 `.canvas/` 里。只有一种看不见：一个程序把文件开着超过十分钟才写。能放进 git，能打包发给人。给智能体读的说明用英文写，它画出来的字跟着你说的话走。写法见[文件怎么写](references/format.md)，要讲架构、讲原理先看[怎么找出机制](references/mechanism.md)，画法见[怎么画，人才看得懂](references/drawing.md)、[怎么画得好看](references/looks.md)和[画结构、画流程](references/diagrams.md)，里面有[五块样板](references/looks/all.png)，只看怎么摆，颜色按你要讲的事来定。
 
-讲原理的一面墙是这样的，打开它用 `open examples/knowledge --show`：
+讲原理的一面墙是这样的，打开它用 `node bin/canvas.mjs open examples/knowledge --show`：
 
 ![示例画布：一个知识库怎么转。上面一排讲分几层：五层各管一件事，资料来的时候就想清楚，每句话指到原文的那一段；下面一排讲怎么转起来：写进去要过门，研究一件事排成一张表，用完记回去](examples/knowledge.png)
 
@@ -75,7 +75,7 @@ src/service/       画布的文件夹，和只给本机开的网页服务
 src/picture/       用 Chrome 截图、自查、导出
 src/web/           墙：base 状态和小件，wall 墙面，edit 改东西，side 旁边的面板
 references/        给智能体读的画法和文件写法
-examples/          两面示例墙，里面的公司、数字和事都是编的
+examples/          两面示例墙，里面的公司、日期、数字和事都是编的
 test/              node --test test/*.test.mjs
 ```
 
