@@ -4,10 +4,11 @@
  * logged in. The login belongs to the directory (on macOS it is in the keychain, found by the directory's path): the stand neither copies nor removes
  * it, and `down` leaves the directory.
  *
- * The engine runs commands with full access, so it runs under `sandbox-exec`. It writes only the stand, the config directory and `/dev`, signals only
- * processes of its own, does not run `launchctl`, and cannot connect to the port an instance uses by default nor to those given with `--closed`. In the
- * home directory it reads only what it needs to start (the stand, the config directory, this repository, Node and the keychain); outside it, it reads
- * what anybody on the machine can.
+ * The engine runs commands with full access, so it runs under `sandbox-exec`, one profile for each seat. It writes only the stand, the config directory
+ * and `/dev`, but not what processes outside the cage run or read from the stand; it signals only its own processes and asks nothing outside to run
+ * anything. It reads neither the home directory (except what it needs to start) nor the temporary directories, and of the identities only its own.
+ * It cannot connect to the port an instance uses by default, the stand's database, or those given with `--closed`. It keeps accidents in; it is not
+ * proof against somebody who means to get out (README.md says what is open).
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -24,6 +25,13 @@ export interface Claude { program: string; config: string; model: string; names:
 const keptOut = [".codex", ".claude", ".claude.json", ".ssh", ".config", ".local/share", ".aws", ".netrc"];
 /** What a seat may not see of the stand itself: the other identities and the way into the database. */
 const secrets = ["tokens.json", "stand.json", "integrations.json", "agents.json", "identity", "database"];
+/**
+ * What processes in no cage run or read from the stand: the engine's wrapper, the stand's programs, the list of processes `down` ends, git's settings and
+ * hooks. The profiles and every dot entry at the stand's root (the service's home, and the mark `down` asks for) are kept the same way.
+ */
+const guarded = ["claude", "bin", "pids", "gitconfig", "remote.git/config", "remote.git/hooks", "repo/.git/hooks", "online/.git/config", "online/.git/hooks"];
+/** What holds the above: moved away, the rules would no longer name what is in it. */
+const holding = ["repo", "repo/.git", "remote.git", "online", "online/.git"];
 const used = ".evoloop-stand";
 /** Who the stand's identity file holds besides the seats. */
 export const reserved = ["项目所有者", "另一个人", "只看小项目的人", "系统通知", "自己开的会话"];
@@ -33,19 +41,34 @@ const value = (options: string[], name: string) => { const at = options.indexOf(
 /** As a shell takes it: whatever the path holds, it is one word. */
 const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
-/** The sandbox profile. A later rule wins over an earlier one. `closed`: ports of this machine it cannot connect to, besides the instance's default. */
-export function cage({ home, stand, config, readable, closed = [] }: { home: string; stand: string; config: string; readable: string[]; closed?: number[] }): string {
+/**
+ * The sandbox profile. A later rule wins over an earlier one. `closed`: ports of this machine it cannot connect to, besides the instance's default.
+ * `who`: the Session whose identity it may read.
+ */
+export function cage({ home, stand, config, readable, closed = [], who }: { home: string; stand: string; config: string; readable: string[]; closed?: number[]; who?: string }): string {
   const paths = (list: string[]) => list.map(path => `(subpath ${JSON.stringify(path)})`).join(" ");
+  const themselves = (list: string[]) => list.map(path => `(literal ${JSON.stringify(path)})`).join(" ");
+  const inStand = (names: string[]) => names.map(name => join(stand, name));
+  const pattern = stand.replace(/[.\\+*?()[\]{}^$|]/g, "\\$&");
   return ["(version 1)", "(allow default)",
-    // A seat that says `pkill node` stops its own programs and no one else's; `launchctl` would reach the services of the machine another way.
+    // A seat that says `pkill node` stops its own programs and no one else's.
     "(deny signal)", "(allow signal (target same-sandbox))",
-    '(deny process-exec (literal "/bin/launchctl"))',
+    // Nothing outside is asked to run something for it: not by `launchctl`, `open`, Apple events, the preferences daemon, or a socket of this machine (tmux, a database).
+    '(deny process-exec (literal "/bin/launchctl"))', "(deny lsopen appleevent-send user-preference-write)",
+    "(deny network-outbound (remote unix-socket))",
+    `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")) (remote unix-socket ${paths([join(stand, "tmp")])}))`,
     "(deny file-write*)",
-    `(deny file-read* ${paths([home])})`,
+    // The temporary directories hold what every program of this user keeps for a while.
+    `(deny file-read* ${paths([home, "/private/tmp"])} (regex #"^/private/var/folders/[^/]+/[^/]+/T(/|$)"))`,
+    // Apple's `git` and `python3` in /usr/bin look up the real program in this cache; read only, or a seat could point them elsewhere.
+    '(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db$"))',
     `(allow file-read* ${paths(readable)})`,
     `(allow file-read* file-write* ${paths([stand, config])})`,
     '(allow file-write* (subpath "/dev"))',
-    `(deny file-read* file-write* ${paths([...keptOut.map(name => join(home, name)), ...secrets.map(name => join(stand, name))])})`,
+    `(deny file-write-unlink ${themselves([stand, config, ...inStand(holding)])})`,
+    `(deny file-write* ${paths(inStand(guarded))} (regex #"^${pattern}/(engine[^/]*\\.sb$|\\.)"))`,
+    `(deny file-read* file-write* ${paths([...keptOut.map(name => join(home, name)), ...inStand(secrets)])})`,
+    ...who ? [`(allow file-read* ${themselves(inStand([`identity/${who}`, `identity/${who}.project`]))})`] : [],
     "(allow file-read-metadata)",
     // 4318 is the port an instance serves on unless told otherwise, and where `evoloop` goes when it is given no address.
     ...[4318, ...closed].map(port => `(deny network-outbound (remote ip "localhost:${port}"))`),
@@ -63,10 +86,10 @@ export function closedPorts(options: string[]): number[] {
 /** Temporary files have to be somewhere it may write: what reads `TMPDIR`, zsh's here-documents and the engine's own. */
 const temporary = (dir: string) => ({ TMPDIR: dir, TMPPREFIX: join(dir, "zsh"), CLAUDE_CODE_TMPDIR: dir });
 
-function caged(repository: string, stand: string, config: string, home: string, closed: number[]): string {
+function caged(repository: string, stand: string, config: string, home: string, closed: number[], who?: string): string {
   const node = dirname(dirname(realpathSync(process.execPath)));
   // `node_modules` may be a link to another checkout's, and the engine and `evoloop` are read from where it really is.
-  return cage({ home, stand, config, closed, readable: [repository, realpathSync(join(repository, "node_modules")), node, join(home, "Library/Keychains"), join(home, "Library/Preferences")] });
+  return cage({ home, stand, config, closed, who, readable: [repository, realpathSync(join(repository, "node_modules")), node, join(home, "Library/Keychains"), join(home, "Library/Preferences")] });
 }
 
 /** macOS's `mktemp` goes to the user's own temporary directory whatever `TMPDIR` says, where a seat cannot write; told with `-p` it stays. */
@@ -127,19 +150,26 @@ export interface Identities {
  * Writes what a seat finds in the stand, the program the coordinator is to start, and each seat's `evoloop` as the service calls it to see that the
  * seat signs for itself (`runtime.materialCli`).
  */
-export function makeClaudeEngine(root: string, repository: string, { program, config, closed }: Claude, { origin, seats, others }: Identities): { executable: string; cli: (sessionId: string) => string } {
-  const home = realpathSync(process.env.HOME!), repo = realpathSync(repository), bin = join(root, "bin"), profile = join(root, "engine.sb"), executable = join(root, "claude", "claude");
+export function makeClaudeEngine(root: string, repository: string, { program, config, closed }: Pick<Claude, "program" | "config" | "closed">, { origin, seats, others }: Identities): { executable: string; cli: (sessionId: string) => string } {
+  const home = realpathSync(process.env.HOME!), repo = realpathSync(repository), bin = join(root, "bin"), executable = join(root, "claude", "claude");
   const user = userInfo().username, identity = join(root, "identity"), state = join(root, "xdg/evoloop");
   const tmp = join(root, "tmp");
   for (const dir of [dirname(executable), identity, state, tmp]) mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(config, used), "A trial stand's engine has used this directory. apps/desktop/scripts/stand/claude.ts\n");
-  writeFileSync(profile, caged(repo, root, config, home, closed));
+  const profile = (who: string) => join(root, `engine-${who}.sb`);
+  for (const who of [...seats.map(seat => seat.sessionId), "others"]) writeFileSync(profile(who), caged(repo, root, config, home, closed, who));
   writeFileSync(join(root, "gitconfig"), "[user]\n\tname = 试场\n\temail = stand@example.invalid\n[commit]\n\tgpgsign = false\n");
   // A login shell puts the system's directories in front again; the stand's `gh` stays first.
   for (const name of [".zprofile", ".zshrc", ".bash_profile"]) writeFileSync(join(root, name), `export PATH=${quoted(bin)}:"$PATH"\n`);
   const evoloop = `exec ${quoted(process.execPath)} ${quoted(join(repo, "apps/cli/dist/main.js"))} "$@"\n`;
   const set = (values: Record<string, string>) => Object.entries(values).map(([name, text]) => `export ${name}=${quoted(text)}`).join("\n");
-  writeFileSync(join(bin, "evoloop"), `#!/bin/sh\n${evoloop}`, { mode: 0o755 });
+  // The credential is given to this one command and to nothing that lasts: what a process has in its environment, others of this user can read.
+  writeFileSync(join(bin, "evoloop"), `#!/bin/sh
+who=${quoted(identity)}/"\${EVOLOOP_SESSION_ID:-others}"
+[ -f "$who" ] || who=${quoted(join(identity, "others"))}
+[ -n "\${EVOLOOP_TOKEN:-}" ] || EVOLOOP_TOKEN="$(cat "$who")" || exit 1
+export EVOLOOP_TOKEN
+${evoloop}`, { mode: 0o755 });
   writeFileSync(join(bin, "mktemp"), mktemp, { mode: 0o755 });
   const cli = (sessionId: string) => join(bin, `cli-${sessionId}`);
   for (const [name, { projectId, token }] of [...seats.map(seat => [seat.sessionId, seat] as const), ["others", others] as const]) {
@@ -153,7 +183,7 @@ export EVOLOOP_TOKEN
 ${evoloop}`, { mode: 0o755 });
   }
   const note = `import { note } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL("pids.mjs", import.meta.url))).href)}; note(process.argv[1], Number(process.argv[2]), "Claude 引擎");`;
-  // The credential is read here, outside the cage, so that a seat has its own and no other. The process keeps its id through both `exec`s.
+  // Which project a Session is of is read here, outside the cage, and which profile it runs under. The process keeps its id through both `exec`s.
   writeFileSync(executable, `#!/bin/sh
 ${quoted(process.execPath)} --input-type=module -e ${quoted(note)} ${quoted(root)} $$
 ${set({ HOME: home, USER: user, LOGNAME: user, SHELL: "/bin/zsh", ZDOTDIR: root,
@@ -162,14 +192,14 @@ ${set({ HOME: home, USER: user, LOGNAME: user, SHELL: "/bin/zsh", ZDOTDIR: root,
     GIT_CONFIG_GLOBAL: join(root, "gitconfig"), GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "试场", GIT_AUTHOR_EMAIL: "stand@example.invalid", GIT_COMMITTER_NAME: "试场", GIT_COMMITTER_EMAIL: "stand@example.invalid",
     DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", EVOLOOP_API_URL: origin, ...temporary(tmp) })}
 export PATH=${quoted(bin)}:"$PATH"
+unset EVOLOOP_TOKEN
 session="\${EVOLOOP_SESSION_ID:-others}"
-who=${quoted(identity)}/"$session"
-[ -f "$who" ] || who=${quoted(join(identity, "others"))}
-EVOLOOP_TOKEN="$(cat "$who")" || exit 1
-EVOLOOP_PROJECT="$(cat "$who.project")" || exit 1
+who="$session"
+[ -f ${quoted(identity)}/"$who" ] || who=others
+EVOLOOP_PROJECT="$(cat ${quoted(identity)}/"$who".project)" || exit 1
 EVOLOOP_STATE_DIR=${quoted(state)}/"$session"
-export EVOLOOP_TOKEN EVOLOOP_PROJECT EVOLOOP_STATE_DIR
-exec /usr/bin/sandbox-exec -f ${quoted(profile)} ${quoted(program)} "$@"
+export EVOLOOP_PROJECT EVOLOOP_STATE_DIR
+exec /usr/bin/sandbox-exec -f ${quoted(root)}/engine-"$who".sb ${quoted(program)} "$@"
 `, { mode: 0o755 });
   return { executable, cli };
 }
