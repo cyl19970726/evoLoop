@@ -16,13 +16,14 @@ export const waitingWords = (rows: readonly Row[], outgoing: ReadonlyArray<{ sta
 
 /**
  * What a release would take up again: the words the stopped Turn began with, not what was put into it later. Nothing is quoted when that is
- * not sure: they are above what has been read (`more`), or they are the client's own "go on".
+ * not sure: they are above what has been read (`more`), or they are the client's own "go on". A Task's run began with no words of anybody: its Task is named.
  */
 export function stoppedWork(rows: readonly Row[], failure: Failure | null, more: boolean): Stopped | null {
   if (!failure) return null;
+  const run = failure.turn.origin?.kind === "run" ? failure.turn.origin : null;
   const first = rows.find(row => row.kind === "input" && row.entry.turnId === failure.turn.id && row.entry.state !== "pending");
-  const began = first?.kind === "input" && !(more && rows.indexOf(first) === 0) && first.entry.body.trim() !== goOnWords ? first.entry.body : null;
+  const began = first?.kind === "input" && !(more && rows.indexOf(first) === 0) && first.entry.body.trim() !== goOnWords && !run ? first.entry.body : null;
   const step = failure.last?.kind === "tool" ? failure.last.state : null;
-  return { turnId: failure.turn.id, words: began,
+  return { turnId: failure.turn.id, words: began, taskId: run?.taskId ?? null,
     halfDone: step === "running" || step === "interrupted" || step === "unknown" || step === "pending" };
 }

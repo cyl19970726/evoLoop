@@ -141,10 +141,10 @@ test("a field has a 1px strong line on the card, the form card and the shell, in
     await search.waitFor();
     await check(`${theme} 任务左栏 搜索`, search, "--surface-sunken", 32);
 
-    // 4. A file field (保存文档's 原件): the same line, and still 38px with it counted in (its button and 5px above and below).
+    // 4. A file field (新建文档's 原件): the same line, and still 38px with it counted in (its button and 5px above and below).
     await page.goto(`${fixture.base}${root}/documents`);
     await page.getByLabel("访问令牌").fill(token); await page.getByRole("button", { name: "进入", exact: true }).click();
-    await page.getByRole("button", { name: "保存文档" }).click();
+    await page.getByRole("button", { name: "新建文档" }).click();
     const file = page.getByRole("form", { name: "导入过程文档" }).getByLabel("原件");
     await file.waitFor();
     const fileField = await measure(file);

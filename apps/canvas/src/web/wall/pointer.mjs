@@ -1,5 +1,5 @@
 // The mouse, the finger and the wheel on the wall: looking around, choosing, moving, changing size, drawing.
-import { blankBoard, bounds } from "../../board/format.mjs";
+import { blankBoard, blankTable, bounds } from "../../board/format.mjs";
 import { S, commit, emit, on, select, shownBoards, shownNotes } from "../base/store.mjs";
 import { fit, fitBoard, moveTo, pan, stageBox, toStage, toWorld, zoomAt } from "./camera.mjs";
 import { boxOf, docOf, elOf, hit, isGround, markOf, owner } from "./frames.mjs";
@@ -482,10 +482,8 @@ function make(tool, shape, file, area, at, from, points) {
   }
   const line = shape === "line" || shape === "arrow", box = area ?? { x: at.x, y: at.y, w: shape === "table" ? 480 : shape === "section" ? 1200 : line ? 200 : 160, h: shape === "table" ? 160 : shape === "section" ? 800 : line ? 0 : 120 };
   if (shape === "table") {
-    const cell = "border: 1px solid #d6d9df; padding: 0.6em 0.8em; height: 1.5em; text-align: left", row = (/** @type {string} */ tag, /** @type {string[]} */ words) => `<tr>${words.map(word => `<${tag} style="${cell}${tag === "th" ? "; font-weight: 600; background: #f3f4f6" : ""}">${word}</${tag}>`).join("")}</tr>`;
-    const table = `<table style="border-collapse: collapse; width: 100%; font-size: 15px; background: #ffffff; color: #1a1d24">\n<tbody>\n${row("th", ["一列", "二列", "三列"])}\n${row("td", ["", "", ""])}\n${row("td", ["", "", ""])}\n</tbody>\n</table>`;
-    if (file && board) return void addToBoard(file, table.replace('style="', `style="position: absolute; left: ${Math.round(box.x - board.x)}px; top: ${Math.round(box.y - board.y)}px; `).replace("width: 100%", `width: ${Math.round(Math.max(200, box.w))}px`).replace("font-size: 15px", `font-size: ${sizeOn(file, 15)}px`));
-    return void addBoard({ ...box, w: Math.max(320, box.w), h: Math.max(180, box.h) }, { title: "表格", html: blankBoard("表格", Math.round(Math.max(320, box.w)), Math.round(Math.max(180, box.h)), `\n${table}\n`) });
+    if (file && board) return void addToBoard(file, blankTable.replace('style="', `style="position: absolute; left: ${Math.round(box.x - board.x)}px; top: ${Math.round(box.y - board.y)}px; `).replace("width: 100%", `width: ${Math.round(Math.max(200, box.w))}px`).replace("font-size: 15px", `font-size: ${sizeOn(file, 15)}px`));
+    return void addBoard({ ...box, w: Math.max(320, box.w), h: Math.max(180, box.h) }, { title: "表格", html: blankBoard("表格", Math.round(Math.max(320, box.w)), Math.round(Math.max(180, box.h)), `\n${blankTable}\n`) });
   }
   if (shape === "section") { const id = addNote({ kind: "section", x: box.x, y: box.y, w: Math.round(Math.max(120, box.w)), h: Math.round(Math.max(120, box.h)), name: "一片" }); return void setTimeout(() => emit("name-section", id), 60); }
   if (line) {

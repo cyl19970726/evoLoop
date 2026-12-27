@@ -3,7 +3,7 @@ import { blankBoard, bounds, freeSpot, isBoard } from "../../board/format.mjs";
 import { previewSize } from "../../board/page.mjs";
 import { parse, styles } from "../../board/parse.mjs";
 import { insert, outer, replace, setStyle } from "../../board/change.mjs";
-import { S, commit, flush, pageId, select } from "../base/store.mjs";
+import { S, commit, flush, onItsWay, pageId, select } from "../base/store.mjs";
 import { stageBox, toWorld } from "../wall/camera.mjs";
 import { docOf, elOf, owner } from "../wall/frames.mjs";
 import { addBoard, addNote, addToBoard, askInstead, chosenLoose, spotOf, freeName, place, removeChosen, style, textOf, attribute } from "./edit.mjs";
@@ -179,6 +179,12 @@ export function pasteLook() {
   if (S.sel.els.length) style(look, "贴样子");
 }
 
+/** A picture is made of what the folder has: without what was just written it is not to be called done. @param {string[]} [files] these boards, else all of them */
+async function saved(files) {
+  if (await flush() || !(files ? files.some(file => onItsWay(file)) : onItsWay())) return true;
+  toast("刚才改的还没存上，等存上了再做");
+  return false;
+}
 /** Copies for elsewhere: a picture, a drawing that can be made larger, or the text. @param {"png" | "svg" | "html"} how */
 export async function copyAs(how) {
   const { board, els } = S.sel, file = board ?? [...S.sel.boards][0];
@@ -191,7 +197,7 @@ export async function copyAs(how) {
     const copyOf = /** @type {Element} */ (svg.cloneNode(true)); copyOf.setAttribute("xmlns", "http://www.w3.org/2000/svg"); for (const one of [copyOf, ...copyOf.querySelectorAll("*")]) one.removeAttribute("data-cv");
     return copyWords(copyOf.outerHTML, "SVG 已复制");
   }
-  await flush();
+  if (!await saved([file])) return;
   try { await navigator.clipboard.write([new ClipboardItem({ "image/png": net.picture({ format: "png", files: [file], el: board && els.length === 1 ? els[0] : undefined, scale: 2 }).then(made => made.blob) })]); toast("图片已复制"); }
   catch (error) {
     // Refused where the page is shown inside another program: a picture has no second way there.
@@ -201,7 +207,7 @@ export async function copyAs(how) {
 }
 /** Made by the service, kept beside the canvas, and given to the browser to save: it never says whether it did, and a page shown inside another program often may not. @param {any} ask */
 export async function save(ask) {
-  await flush();
+  if (!await saved(ask.files)) return;
   toast(ask.format === "pdf" ? "在做 PDF" : ask.format === "zip" ? "在打包" : "在画图", null, 60_000);
   try {
     const { blob, name, kept } = await net.picture({ page: S.page ?? S.index.pages[0]?.id, keep: true, ...ask }), url = URL.createObjectURL(blob), link = document.createElement("a");

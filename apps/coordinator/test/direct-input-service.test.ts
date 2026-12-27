@@ -208,6 +208,13 @@ test("capability: a held provider offers no idle start, with the reason named", 
   const service = new DirectInputService({ store, runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding });
   const result = await service.capability(principal, projectId, sessionId);
   assert.equal(result.available, false); assert.equal(result.reasonCode, "PROVIDER_HELD"); assert.match(result.detail!, /paused/);
+  // The Session's own gate is open; the model service is paused all the same, and it says for what.
+  assert.equal("pausedFor" in result, false); assert.equal("canRelease" in result, false);
+  for (const pausedFor of ["quota", "login"] as const) {
+    const named = await new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: null, pausedFor }), providerHeld: async () => true } as never,
+      runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
+    assert.deepEqual([named.reasonCode, named.pausedFor], ["PROVIDER_HELD", pausedFor]);
+  }
   const running = new DirectInputService({ store: { inspect: async () => ({ state: "running", turnId, used: 0 }), providerHeld: async () => true } as never,
     runtime: () => ({ ...(runtime as object), listTurns: async () => ({ data: [{ id: turnId, status: "inProgress" }], nextCursor: null }) }) as never,
     canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding });
@@ -442,13 +449,20 @@ test("when authorization changed or the input was a repeat, no attachment is cop
 
 test("capability: a stopped Session offers no idle start and says it waits for release", async () => {
   const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true), registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "ok", fingerprint: "a".repeat(64) }) } as never;
-  const stopped = (phase: string) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase }) }), providerHeld: async () => false } as never,
+  const stopped = (phase: string, providerHold: string | null = null) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase, providerHold }) }), providerHeld: async () => false } as never,
     runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
   const blocked = await stopped("blocked");
   assert.deepEqual([blocked.available, blocked.mode, blocked.reasonCode], [false, null, "RECOVERY_BLOCKED"]);
   assert.match(blocked.detail!, /要放行/);
-  assert.equal((await stopped("message_pending")).reasonCode, "RECOVERY_IN_PROGRESS");
-  assert.equal((await stopped("open")).reasonCode, "READY_TO_START");
+  assert.deepEqual([blocked.canRelease, "recovers" in blocked], [true, false]);
+  const going = await stopped("message_pending");
+  assert.deepEqual([going.reasonCode, going.canRelease, going.recovers], ["RECOVERY_IN_PROGRESS", false, true]);
+  assert.equal("recovers" in await stopped("awaiting_acceptance"), false, "that one waits for a person");
+  assert.equal("pausedFor" in blocked, false);
+  const paused = await stopped("blocked", "authentication_failed");
+  assert.deepEqual([paused.reasonCode, paused.canRelease, paused.pausedFor], ["PROVIDER_HELD", false, "login"]);
+  const open = await stopped("open");
+  assert.equal(open.reasonCode, "READY_TO_START"); assert.equal("recovers" in open, false);
 });
 
 test("capability: a stopped Session says why even while a retried message holds the short lock", async () => {

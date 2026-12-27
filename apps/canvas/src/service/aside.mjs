@@ -98,7 +98,7 @@ export async function put(root, path, was, next, hand = false) {
       const had = readFileSync(old);
       if (!isText(had, was)) {
         // Known from here on: only what is written into it later is news. `new` goes first: it never looks again as it did before anything was moved.
-        const back = place(old, full); writeFileSync(about, say(had, stampOf(old)));
+        plain(root, path); const back = place(old, full); writeFileSync(about, say(had, stampOf(old)));
         unlinkSync(to); if (back === "same") unlinkSync(old); return false;
       }
     }

@@ -33,10 +33,12 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
   let used = Date.now(), last = await folder.read(), origin = "", leaving = false;
   /** What pages wrote since `last` was read. A text by its hash, null for a board taken away. @type {{ files: Map<string, string | null>, index: string | null }} */
   const saved = { files: new Map(), index: null };
+  /** Whether a page knows the list as one that cannot be read, or has a board that can only be saved once it can be: it is told when that is so. */
+  let waits = false;
   const studio = new Studio(folder, () => origin, pass);
   const tell = (/** @type {string} */ kind, /** @type {unknown} */ data) => { for (const answer of open) answer.write(`event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`); };
 
-  const state = async () => { const { now, seq } = await folder.inTurn(async () => ({ now: await folder.read(), seq: folder.saves })), [comments, versions, chosen] = await Promise.all([folder.comments(), folder.versions(), folder.looking()]); return { pass, seq, name: now.index.title || basename(folder.root) || "画布", root: folder.root, index: now.index, indexHash: now.indexHash, files: now.files, trouble: now.trouble, broken: now.broken, threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest), page: chosen?.page ?? null }; };
+  const state = async () => { const { now, seq } = await folder.inTurn(async () => ({ now: await folder.read(), seq: folder.saves })), [comments, versions, chosen] = await Promise.all([folder.comments(), folder.versions(), folder.looking()]); waits ||= now.broken; return { pass, seq, name: now.index.title || basename(folder.root) || "画布", root: folder.root, index: now.index, indexHash: now.indexHash, files: now.files, trouble: now.trouble, broken: now.broken, threads: comments.threads, versions: versions.map(({ index: _index, ...rest }) => rest), page: chosen?.page ?? null }; };
   const news = async (/** @type {{ files: boolean, side: boolean }} */ what) => {
     // Between two saves, never beside one: what is told is then newer or older than a save, and says which.
     if (what.files) await folder.guard().catch(error => log(`没有护住人改的：${error.message}`));
@@ -46,7 +48,8 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
       for (const path of Object.keys(last.files)) if (!now.files[path]) files[path] = null;
       // Written by a page and undone by someone else before it was looked at: nothing seems to have changed, but the page thinks it stands.
       for (const [path, wrote] of saved.files) if ((now.files[path]?.hash ?? null) !== wrote) files[path] = now.files[path] ?? null;
-      const moved = now.indexHash !== last.indexHash || saved.index !== null && saved.index !== now.indexHash || Object.values(files).some(file => file === null) || Object.keys(files).some(path => !last.files[path]) || now.broken !== last.broken;
+      const moved = now.indexHash !== last.indexHash || saved.index !== null && saved.index !== now.indexHash || Object.values(files).some(file => file === null) || Object.keys(files).some(path => !last.files[path]) || now.broken !== last.broken || waits && !now.broken;
+      if (!now.broken) waits = false;
       last = now; saved.files.clear(); saved.index = null;
       if (moved || Object.keys(files).length) tell("files", { seq: folder.saves, files, ...moved ? { index: now.index, indexHash: now.indexHash } : {}, trouble: now.trouble, broken: now.broken });
     });
@@ -66,7 +69,7 @@ export async function serve(folder, { port = 0, idleMs = 0, log = () => undefine
 
   /** @type {Record<string, (body: any, url: URL) => Promise<any>>} */
   const writes = {
-    "/api/save": async body => { const said = await folder.save(body); for (const [path, wrote] of Object.entries(said.hashes)) saved.files.set(path, wrote); if (body.index && said.indexHash) saved.index = said.indexHash; return said; },
+    "/api/save": async body => { const said = await folder.save(body); waits ||= Object.keys(said.held).length > 0; for (const [path, wrote] of Object.entries(said.hashes)) saved.files.set(path, wrote); if (body.index && said.indexHash) saved.index = said.indexHash; return said; },
     "/api/say": body => folder.say(body, "使用者"),
     "/api/reply": body => folder.reply(Number(body.id), String(body.text ?? ""), "使用者"),
     "/api/settle": body => folder.settle(Number(body.id), body.state === "done" ? "done" : "open"),
