@@ -86,3 +86,6 @@ export function stateOfStop(known: ResourceTypes["recovery"] | null, mayRelease:
   if (!known.hold && mayRelease === false && known.gate?.causeState !== "unknown") return "unpermitted";
   return stopState(known.hold?.code ?? null, known.gate?.causeState ?? null, mayRelease, known.hold?.canRelease);
 }
+
+/** That it stands still, and what stopped it in a few words: the one sentence for every place in 团队, and for a Task. Without a cause it says no more than that. */
+export const stopWords = (cause: string | null | undefined): string => cause ? `停住了：${cause.replace(/^停了，/u, "")}` : "停住了";

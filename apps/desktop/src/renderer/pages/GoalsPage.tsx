@@ -11,6 +11,7 @@ import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { anchorOf, anchorsOf, remember, restored, spotsOf } from "./goals/anchor";
 import { useCalm } from "./goals/calm";
+import { useStands } from "./goals/useStands";
 import { Canvas, room, roomFor, type MiniBox } from "./goals/Canvas";
 import "./goals/goals.css";
 import { byGoal, isShown, leastWhole, overviewFor, zoomed, type Box, type Overview, type Zoomed } from "./goals/layout";
@@ -81,7 +82,7 @@ export function GoalsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void
   return first ? <Page first={first} onOpenTask={onOpenTask} /> : null;
 }
 function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string) => void }) {
-  const { id: spaceId } = useSpace(), zone = useZone(), read = useResource("goalMap"), [map, region, until] = useCalm(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
+  const { id: spaceId } = useSpace(), zone = useZone(), read = useResource("goalMap"), [calm, region, until] = useCalm(read.data), map = useStands(calm), live = useStands(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
   const [find, setFind] = useState<string | null>(null), { list, onlyOpen } = where;
   // Where 卡住的 is opened from in a narrow window: in the head, so it lies over nothing of the canvas.
   const [stuckAt, setStuckAt] = useState<HTMLElement | null>(null);
@@ -110,7 +111,7 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
       {!map ? <NothingYet read={read} thing="任务" /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">
           {list ? <Listed map={map} where={where} change={change} find={find ?? ""} byKeys={byKeys} onOpenTask={openPage} />
-            : <Drawn map={map} live={read.data ?? map} where={where} change={change} write={write} mover={mover} byKeys={byKeys} found={found} stuckAt={stuckAt} onOpenTask={openPage} onTask={openHere} />}
+            : <Drawn map={map} live={live ?? map} where={where} change={change} write={write} mover={mover} byKeys={byKeys} found={found} stuckAt={stuckAt} onOpenTask={openPage} onTask={openHere} />}
         </div>
       )}
     </div>
