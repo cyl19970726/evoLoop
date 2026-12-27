@@ -268,6 +268,8 @@ test("a pending revision says what the choice will do before it is made, and an 
   assert.equal(decisionNote("defer", revised, now), "暂缓后这一版继续待定；智能体仍按现在的生效版做。");
   assert.equal(reviewDatePassed(at(8), now), false);
   assert.equal(reviewDatePassed(at(-1), now), true);
-  assert.equal(decisionNote("defer", { ...revised, reviewAtUtc: at(-1) }, now), "回看日 12-11 已过，接受不了：改过回看日再提一版。暂缓后这一版继续待定；智能体仍按现在的生效版做。");
+  // Past the date nothing is chosen for the person: putting it off would end the way to send it again with a new date.
+  assert.equal(decisionNote(null, { ...revised, reviewAtUtc: at(-1) }, now), "回看日 12-11 已过，接受不了：改过回看日再提一版。");
+  assert.equal(decisionNote("defer", { ...revised, reviewAtUtc: at(-1) }, now), "回看日 12-11 已过，接受不了：改过回看日再提一版。暂缓以后就不能再提修订，只剩不采纳。");
   assert.equal(decisionNote("reject", { revised: false, deferred: true, reviewAtUtc: at(-1) }, now), "回看日 12-11 已过，接受不了：先不采纳，改过回看日再提。不采纳后这项职责结束，只保留历史。");
 });

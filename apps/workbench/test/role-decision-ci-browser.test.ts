@@ -55,13 +55,17 @@ test("an accept without a reason says so and sends nothing", { skip }, async t =
   assert.deepEqual(errors, []);
 });
 
-test("past the review date the accept is not offered, and the page says why", { skip }, async t => {
+test("past the review date the accept is not offered, nothing is chosen for the person, and the page says why", { skip }, async t => {
   const { common, open } = await start(t);
   const { page, errors, sent } = await open(`roles?role=${common.roles.docs.id}`, common.NOW + 6 * day);
   const pending = page.getByRole("region", { name: "等你定的修订" });
   await pending.getByText(/回看日 .+ 已过，接受不了：改过回看日再提一版。/).waitFor({ timeout: 30000 });
   assert.equal(await pending.getByRole("radio", { name: "接受" }).isDisabled(), true);
+  // A reason written and a click sends nothing until one of the choices left has been picked.
   await pending.getByLabel("你的理由（会写进这一版）").fill("等改过日期");
+  assert.equal(await pending.getByRole("radio", { checked: true }).count(), 0);
+  assert.equal(await pending.getByRole("button", { name: "决定这一版", exact: true }).isDisabled(), true);
+  await pending.getByRole("radio", { name: "暂缓" }).click();
   await pending.getByRole("button", { name: "暂缓", exact: true }).click();
   for (let i = 0; i < 100 && !sent.length; i++) await page.waitForTimeout(100);
   assert.deepEqual([sent[0]?.type, sent[0]?.decision], ["role.decide", "defer"]);
@@ -85,7 +89,7 @@ test("versions that could not be read are said to be unread, not absent", { skip
   const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW, page =>
     page.route(/\/roles\/[^/]+\/(revisions|standing)(\?.*)?$/, (route: Browserless) => route.fulfill({ status: 500, json: { code: "INTERNAL", message: "unavailable" } })));
   const duty = page.locator("[data-duty-page]");
-  await duty.getByText("这次没读到这项职责的各版，谁确认的、哪一版在生效看不出来。").waitFor({ timeout: 60000 });
+  await duty.getByText("这次没读到这项职责的记录，谁确认的、哪一版在生效看不出来。").waitFor({ timeout: 60000 });
   assert.doesNotMatch(await duty.innerText(), /还没有人接受|还没有生效的版本/);
   assert.deepEqual(errors, []);
 });
@@ -141,5 +145,33 @@ test("keeping my text after somebody else changed the duty asks for a new previe
   assert.match(await editor.inputValue(), /交付前多读一遍/);
   await duty.getByRole("button", { name: "预览", exact: true }).click();
   await duty.getByText("文件照抄的是第 3 版，职责现在是第 4 版：先看看别人改了什么，再按新版本重新导出").waitFor({ timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
+
+test("review records that could not be read are said to be unread, and nothing is classified without them", { skip }, async t => {
+  const { common, open } = await start(t);
+  const { page, errors } = await open(`roles?role=${common.roles.dev.id}`, common.NOW, page =>
+    page.route(/\/roles\/[^/]+\/reviews(\?.*)?$/, (route: Browserless) => route.fulfill({ status: 500, json: { code: "INTERNAL", message: "unavailable" } })));
+  const duty = page.locator("[data-duty-page]");
+  await duty.getByText("回看记录这次没读到，走到哪一步先不写。").waitFor({ timeout: 60000 });
+  await duty.getByText("回看记录这次没读到，各版是哪一类先不写。").waitFor({ timeout: 30000 });
+  assert.equal(await duty.getByLabel("职责的各版").count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test("the YAML cannot be changed while it is being checked, so what is sent is what was checked", { skip }, async t => {
+  const { common, open } = await start(t);
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW, page =>
+    page.route(/\/api\/projects\/[^/]+\/tasks\/[^/?]+(\?.*)?$/, async (route: Browserless) => { await held; await route.continue(); }));
+  const duty = page.locator("[data-duty-page]");
+  const editor = await openEditor(page);
+  await duty.getByRole("button", { name: "预览", exact: true }).click();
+  await duty.getByRole("button", { name: "正在核对…", exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await editor.isEditable(), false);
+  release();
+  await duty.locator("[data-yaml-preview]").waitFor({ timeout: 30000 });
+  assert.equal(await editor.isEditable(), true);
   assert.deepEqual(errors, []);
 });

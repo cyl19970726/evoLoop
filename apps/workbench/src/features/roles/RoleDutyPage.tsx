@@ -106,6 +106,9 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const settled = !reads.revisions.isLoading && !reads.reviews.isLoading && !reads.standing.isLoading;
   // Versions that could not be read are not versions that do not exist: nothing is then worked out from an empty list.
   const unread = !reads.revisions.isLoading && !Array.isArray(reads.revisions.data);
+  // Without the review records a version that made a duty last, or gave it longer, cannot be told from a filing change.
+  const unreviewed = !reads.reviews.isLoading && !Array.isArray(reads.reviews.data);
+  const blind = (unread || unreviewed) && !standing;
   const textRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
   // A revision left half-written is what the person comes back to.
@@ -134,19 +137,19 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
           force.pending ? `第 ${force.pending.version} 版${force.pending.state === "deferred" ? "暂缓" : "等人定"}` : ""].filter(Boolean).join(" · ")}</span>
       </div>
       <p className="max-w-[60rem] text-body text-foreground" data-duty-sentence="">{!settled ? "正在读取这项职责现在的情况…"
-        : unread && !standing ? "这次没读到这项职责的各版，谁确认的、哪一版在生效看不出来。" : sentence}</p>
+        : blind ? "这次没读到这项职责的记录，谁确认的、哪一版在生效看不出来。" : sentence}</p>
     </header>
     {failed && <Notice tone="error" title={reads.standing.error && !reads.revisions.error && !reads.reviews.error
       ? "各智能体收到的版本和最近的工作没有读到；谁确认的按各版记录写" : "职责的各版或回看记录没有读到"}>{failureOf(failed).text}{unread && force.pending ? "有一版在等人决定，读到各版才能决定。" : ""}<ErrorDetails failure={failureOf(failed)} /></Notice>}
     {force.pending && pendingRevision && <PendingDecision context={context} role={role} info={force.pending} pending={pendingRevision}
       before={effectiveRevision} name={name} now={now} onShowAll={() => { setTextTab("diff"); textRef.current?.scrollIntoView({ block: "start" }); }} />}
-    {!(unread && !standing) && <div className="grid gap-3 compact:grid-cols-2 wide:grid-cols-4" data-duty-tiles="">
+    {!blind && <div className="grid gap-3 compact:grid-cols-2 wide:grid-cols-4" data-duty-tiles="">
       {tiles.map(tile => <HeadTile key={tile.label} tile={tile} avatars={tile.label === "有没有生效" ? lines : null} look={look} />)}
     </div>}
-    {reads.revisions.isLoading ? <LoadingState lines={4} label="正在读取职责的各版" /> : unread ? null : <>
-      <ConfirmBlock context={context} role={role} revisions={revisions} kinds={kinds} force={force} name={name} now={now}
+    {reads.revisions.isLoading || reads.reviews.isLoading ? <LoadingState lines={4} label="正在读取职责的各版" /> : unread ? null : <>
+      <ConfirmBlock context={context} role={role} revisions={revisions} kinds={kinds} unreviewed={unreviewed} force={force} name={name} now={now}
         reviewRef={reviewRef} reviewOpen={action === "review"} onAction={onAction} />
-      <TookBlock revisions={revisions} kinds={kinds} force={force} standing={standing} lines={lines} look={look} now={now}
+      <TookBlock revisions={revisions} kinds={kinds} unreviewed={unreviewed} force={force} standing={standing} lines={lines} look={look} now={now}
         agentHref={sessionId => sessionHref(projectId, `owned:${sessionId}`, hereOrigin(me))} />
       {standing && (standing.effective || worked(standing)) && <EffectBlock projectId={projectId} standing={standing} onReview={() => onAction("review")} live={roleActions(role.state).review} />}
       <TextBlock ref={textRef} context={context} role={role} settings={settings} revisions={revisions} kinds={kinds} force={force} tab={textTab} onTab={setTextTab}
@@ -232,10 +235,11 @@ function PendingDecision({ context, role, info, pending, before, name, now, onSh
   const [reason, setReason] = useState("");
   const [unreasoned, setUnreasoned] = useState(false);
   const passed = reviewDatePassed(role.reviewAtUtc, now);
-  const decision = passed && picked === "accept-trial" ? "defer" : picked;
+  // Past the date nothing is chosen for the person: putting it off would close the way to send it again (decisionNote).
+  const decision = passed && picked === "accept-trial" ? null : picked;
   const missing = unreasoned && !reason.trim();
   const command = useCommand(context, { roleVersion: role.version }, { onStale: context.onChanged, onApplied: () => setReason("") });
-  const label = decision === "accept-trial" ? "接受这一版" : decision === "defer" ? "暂缓" : "不采纳";
+  const label = decision === "accept-trial" ? "接受这一版" : decision === "defer" ? "暂缓" : decision === "reject" ? "不采纳" : "决定这一版";
   const waited = Math.max(0, Math.floor((now - Date.parse(info.proposedAtUtc)) / 3_600_000));
   return <section aria-label="等你定的修订" data-pending-revision="" className="flex flex-col gap-3 rounded-lg border border-accent-strong bg-accent p-5">
     <div className="flex flex-wrap items-center gap-3">
@@ -255,7 +259,8 @@ function PendingDecision({ context, role, info, pending, before, name, now, onSh
       {before && !changes.length && <Chip tone="ink">内容和生效版一样</Chip>}
     </div>
     <CommandFrame context={context} command={command} label="决定这一版修订" submitLabel={label} dirty={!!reason.trim()} permission="management" decision
-      surface="plain" onKeep={() => command.rebase()} onRefill={() => { command.rebase(); setReason(""); }} onSubmit={() => {
+      surface="plain" unready={!decision} onKeep={() => command.rebase()} onRefill={() => { command.rebase(); setReason(""); }} onSubmit={() => {
+        if (!decision) return;
         if (!reason.trim()) { setUnreasoned(true); return; }
         void command.submit(seen => ({ type: "role.decide", roleId: role.id, expectedVersion: Number((seen as { roleVersion: number }).roleVersion), decision, reason: reason.trim() }));
       }} actions={<Button size="compact" variant="ghost" type="button" onClick={onShowAll}><Eye size={14} aria-hidden="true" />看全部改动</Button>}>
@@ -275,8 +280,8 @@ function PendingDecision({ context, role, info, pending, before, name, now, onSh
 // ---------------------------------------------------------------------------------------------------------------
 // 确认
 
-function ConfirmBlock({ context, role, revisions, kinds, force, name, now, reviewRef, reviewOpen, onAction }: {
-  context: MutationContext; role: RoleRecord; revisions: RoleRevision[]; kinds: ReturnType<typeof revisionKinds>; force: InForce;
+function ConfirmBlock({ context, role, revisions, kinds, unreviewed, force, name, now, reviewRef, reviewOpen, onAction }: {
+  context: MutationContext; role: RoleRecord; revisions: RoleRevision[]; kinds: ReturnType<typeof revisionKinds>; unreviewed: boolean; force: InForce;
   name(actorId: string): string; now: number; reviewRef: React.RefObject<HTMLDivElement | null>; reviewOpen: boolean; onAction(action: DutyAction): void;
 }) {
   const flow = confirmation(role, revisions, kinds, force, name, now);
@@ -284,9 +289,9 @@ function ConfirmBlock({ context, role, revisions, kinds, force, name, now, revie
   const actions = roleActions(role.state);
   const p = role.proposal;
   const roleContext = { ...context, draftScope: `role:${role.id}`, draftBaseline: String(role.version) };
-  return <Block tag="确认" title="这份职责书怎么定下来的" aside={flow.outline}>
-    <Steps steps={flow.steps} current={flow.current} />
-    {decision ? <div className={cn(cardSurface, "flex gap-3 p-4")} data-confirm-decision="">
+  return <Block tag="确认" title="这份职责书怎么定下来的" aside={unreviewed ? "" : flow.outline}>
+    {unreviewed ? <p className="m-0 text-small text-text-secondary">回看记录这次没读到，走到哪一步先不写。</p> : <Steps steps={flow.steps} current={flow.current} />}
+    {unreviewed && !force.live ? null : decision ? <div className={cn(cardSurface, "flex gap-3 p-4")} data-confirm-decision="">
       <Icon name="check" size={18} className="mt-0.5 shrink-0 text-primary" />
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-small font-semibold text-foreground">{name(decision.actorId)} {decisionText[decision.decision]}
@@ -326,8 +331,8 @@ function ConfirmBlock({ context, role, revisions, kinds, force, name, now, revie
 // ---------------------------------------------------------------------------------------------------------------
 // 生效
 
-function TookBlock({ revisions, kinds, force, standing, lines, look, now, agentHref }: {
-  revisions: RoleRevision[]; kinds: ReturnType<typeof revisionKinds>; force: InForce; standing: RoleStanding | null; lines: SessionLine[];
+function TookBlock({ revisions, kinds, unreviewed, force, standing, lines, look, now, agentHref }: {
+  revisions: RoleRevision[]; kinds: ReturnType<typeof revisionKinds>; unreviewed: boolean; force: InForce; standing: RoleStanding | null; lines: SessionLine[];
   look: ReturnType<Duties["lookOf"]>; now: number;
   /** An agent's own page; its row is the way there. */
   agentHref(sessionId: string): string;
@@ -341,11 +346,13 @@ function TookBlock({ revisions, kinds, force, standing, lines, look, now, agentH
   const closed = sessionLines(standing?.closedSessions ?? [], force.version);
   const hasMinor = track.points.some(point => point.minor);
   return <Block tag="生效" title="现在谁按哪一版在做" aside="职责书不在智能体的系统提示词里，是送到它对话里的一条消息">
+    {unreviewed ? <p className="m-0 text-small text-text-secondary">回看记录这次没读到，各版是哪一类先不写。</p> : <>
     <Waypoints label="职责的各版" minPointWidth="5.5rem" points={track.points.map(point => ({ label: point.label, note: point.note, tone: point.tone, filled: point.filled,
       description: point.minor ? "只是一条记录，内容和上一版一样" : undefined }))} />
     <p className={cn(mutedText, "m-0")}>{[track.hidden ? `更早的 ${track.hidden} 版收在“历次修订”` : "", hasMinor ? "灰色空心的是绑定、交接这类记录：内容和上一版一样" : "",
       force.pending ? `待定的第 ${force.pending.version} 版不会发给任何智能体，直到有人接受` : "",
       !force.live && force.version !== null ? `第 ${force.version} 版生效是按各版记录推出的` : ""].filter(Boolean).join("；") || "每一版都写了是什么。"}</p>
+    </>}
     {!standing ? <div className="rounded-lg border border-dashed border-line-strong p-4 text-small text-text-secondary" data-sessions-unread="">
       <b className="text-foreground">各智能体收到哪一版，这次没读到</b>
       <p className="m-0 mt-1">读不到不等于没有送到；稍后重新读取，或在“可以查的 → 运行时与 skill”里看职责说明送达情况。</p>
@@ -535,11 +542,11 @@ function YamlRevise({ context, role, settings, initial, base, onDone }: { contex
     <div className="flex flex-wrap items-center gap-2"><Chip tone="blue">修订</Chip><h3 className="text-label font-semibold text-foreground">用 YAML 提一次修订</h3>
       <span className={cn(mutedText, "ml-auto")}>走的还是“提修订 → 有人接受”，YAML 只是写法</span></div>
     <Steps compact steps={steps} current={parsed?.ready ? 2 : parsed ? 1 : 0} />
-    <Textarea aria-label="职责书 YAML" rows={18} value={text} spellCheck={false} className="font-mono text-caption"
+    <Textarea aria-label="职责书 YAML" rows={18} value={text} spellCheck={false} className="font-mono text-caption" readOnly={checking}
       onChange={event => { write(event.target.value); setParsed(null); setProblem(null); }} />
     <div className="flex flex-wrap gap-2">
       <Button size="compact" variant="secondary" disabled={checking} onClick={() => void preview()}>{checking ? "正在核对…" : "预览"}</Button>
-      <Button size="compact" variant="ghost" onClick={() => { drop(); setParsed(null); setProblem(null); }}>还原</Button>
+      <Button size="compact" variant="ghost" disabled={checking} onClick={() => { drop(); setParsed(null); setProblem(null); }}>还原</Button>
       <Button size="compact" variant="ghost" onClick={done}>放弃</Button>
     </div>
     {problem && <Notice tone="error" title="这份 YAML 还不能提交">{problem}</Notice>}
