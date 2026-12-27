@@ -8,9 +8,11 @@ import { useMediaUrl } from "./bytes";
 import { captionsOf } from "./Markdown";
 
 /** A picture is called what its author wrote for it, never by its file name. */
-type Named = TimelineMediaRef & { caption: string };
+type Named = Kept & { caption: string };
+/** `sessionKey`: where this one is read from, when that is not the Session of the rest: a seat may have changed its main Session since it went up. */
+type Kept = TimelineMediaRef & { sessionKey?: SessionKey };
 
-export function Media({ sessionKey, media: kept, words = "", align = "start" }: { sessionKey: SessionKey; media: TimelineMediaRef[]; /** The words they came with. */ words?: string; align?: "start" | "end" }) {
+export function Media({ sessionKey, media: kept, words = "", align = "start" }: { sessionKey: SessionKey; media: Kept[]; /** The words they came with. */ words?: string; align?: "start" | "end" }) {
   const captions = captionsOf(words), media: Named[] = kept.map(item => ({ ...item, caption: captions.get(item.name) ?? "" }));
   const pictures = media.filter(item => item.kind === "image" && item.state === "stored");
   const [shown, setShown] = useState<number | null>(null);
@@ -29,7 +31,7 @@ export function Media({ sessionKey, media: kept, words = "", align = "start" }: 
 }
 
 function Thumb({ sessionKey, item, onOpen }: { sessionKey: SessionKey; item: Named; onOpen: () => void }) {
-  const picture = useMediaUrl(sessionKey, item.mediaId, "thumb");
+  const picture = useMediaUrl(item.sessionKey ?? sessionKey, item.mediaId, "thumb");
   // The space it takes is known before it arrives, so nothing moves when it does.
   const height = 176, width = item.width && item.height ? Math.max(96, Math.min(320, Math.round(height * item.width / item.height))) : 240;
   const frame = "overflow-hidden rounded-lg border border-line-strong bg-field";
@@ -59,7 +61,7 @@ function Lost({ why, retry, style, className = "" }: { why: string | null; retry
 
 function Viewer({ sessionKey, pictures, start, onClose }: { sessionKey: SessionKey; pictures: Named[]; start: number; onClose: () => void }) {
   const [at, setAt] = useState(start);
-  const item = pictures[at]!, picture = useMediaUrl(sessionKey, item.mediaId, "original"), close = useRef<HTMLButtonElement>(null);
+  const item = pictures[at]!, picture = useMediaUrl(item.sessionKey ?? sessionKey, item.mediaId, "original"), close = useRef<HTMLButtonElement>(null);
   const step = useCallback((by: number) => setAt(value => (value + by + pictures.length) % pictures.length), [pictures.length]);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;

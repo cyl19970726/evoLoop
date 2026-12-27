@@ -88,7 +88,21 @@ const bridge = `function (given) {
     "chat.away": nothingBack,
     "chat.withdraw": nothingBack,
     "chat.retry": nothingBack,
-    "chat.edit": () => ({ text: "" }),
+    // Words put back into a box: a test says which, and what they carried. As the main process does, their drafts are written before it answers.
+    "chat.edit": () => {
+      const back = window.back;
+      if (!back) return { text: "" };
+      drafts.set("chat:seat:" + back.seatId, back.text);
+      drafts.set("media:chat:seat:" + back.seatId, JSON.stringify(back.attachments.map(item => Object.assign({ uploadedAt: new Date().toISOString() }, item))));
+      return { text: back.text, attachments: back.attachments };
+    },
+    // Numbered as they go up. Held until the test lets the next one through, where it says so.
+    "chat.attach": input => {
+      const number = window.uploads = (window.uploads || 0) + 1;
+      const made = { mediaId: "00000000-0000-4000-8000-" + String(700 + number).padStart(12, "0"), sessionId: "00000000-0000-4000-8000-000000000200", kind: input.bytes[0] === 137 ? "image" : "file",
+        name: input.name, byteSize: input.bytes.length, width: 1, height: 1 };
+      return window.holdUploads ? new Promise(done => { (window.uploading ||= []).push(() => done(made)); }) : made;
+    },
     "chat.send": () => {
       const ids = { operationId: crypto.randomUUID(), messageId: crypto.randomUUID() };
       // Held until the test says how the service answered.

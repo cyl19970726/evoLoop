@@ -2,7 +2,7 @@
  * One conversation and the box under it, for every page that talks to an agent: the agent's page and one's own session page. What it did folds
  * into a line, what it waits for is chosen with one press. The head of the page is the caller's: it is handed what the conversation knows.
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import type { ClosedDecision } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView, SessionTrouble } from "@evoloop/contracts/session-observation";
 import { ArrowDown, CornerDownRight } from "lucide-react";
@@ -18,6 +18,8 @@ import "./agent.css";
 import { Withdraw, withdrawHeld, withdrawMessage } from "./Withdraw";
 import { refusalWords } from "./words";
 import { Composer, type ComposerExtras } from "./Composer";
+import { dropped, HangingBox } from "../../data/tray";
+import { Media } from "./Media";
 import { WayIcon } from "./HowToSend";
 import { useRise } from "./rise";
 import { Standing, usePlaces } from "./Standing";
@@ -207,8 +209,31 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
 
   const outgoing = (view?.outgoing ?? []).filter(item => !placed.has(item.operationId));
   const nothing = view && !rows.length && !pending.length && !outgoing.length;
+
+  // ---- Files let go over this half of the page go onto the box --------------------------------------------------------------------------------
+  // Only words to a seat carry anything, and only where there is a box.
+  const carrying = "seatId" in target && !footer && maySpeak ? target.seatId : null;
+  const [dragging, setDragging] = useState(false);
+  const holdsFiles = (event: DragEvent) => carrying !== null && event.dataTransfer.types.includes("Files");
+  const over = (event: DragEvent) => {
+    if (!holdsFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDragging(true);
+  };
+  const drop = {
+    onDragEnter: over, onDragOver: over,
+    onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); },
+    onDrop: (event: DragEvent) => {
+      if (!holdsFiles(event)) return;
+      event.preventDefault();
+      setDragging(false);
+      void HangingBox.of(spaceId, chatDraftKey(target), carrying!).offer(dropped(event.dataTransfer), { closed: offline ? "offline" : null, takesImages: view?.uploadsTo?.takesImages }, false);
+    },
+  };
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}>
+    <div className="flex min-h-0 flex-1 flex-col" {...drop}>
       {head({ offline, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -237,8 +262,10 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
       {/* Without the reading, a question of its Turns could be waiting and nothing on this page would say so. */}
       {unread && <p role="status" className={`${column} pb-1.5 text-label text-warning`}>{offline ? "离线，看不到它有没有新的事要你定" : "没读到它有没有在问你"}</p>}
       {footer ?? (maySpeak
-        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer} />
+        ? <Composer target={target} name={who.name} busy={busy} hold={hold} stop={stops} stopping={stopping.phase !== "ready"} sessionId={sessionId} onSent={() => list.current?.toEnd()} {...composer}
+          carry={carrying ? { sessionId: view?.uploadsTo?.sessionId ?? null, takesImages: view?.uploadsTo?.takesImages, outgoing: view?.outgoing ?? [], dragging } : undefined} />
         : <p className={`${column} pb-4 text-body`}>你没有给它发话的权限。要发话，找项目管理员开。</p>)}
+    </div>
     </Standing.Provider></Changed.Provider></ChatContext.Provider>
   );
 }
@@ -267,6 +294,12 @@ function Placeholder({ chat }: { chat: Snapshot<ChatView> }) {
   );
 }
 
+/** The pictures and files that went with words still on their way, under them: each read from the Session it went up to. */
+function carriedBy({ attachments }: OutgoingMessage, align: "start" | "end" = "start"): ReactNode {
+  if (!attachments?.length) return null;
+  return <Media sessionKey={`owned:${attachments[0]!.sessionId}`} align={align} media={attachments.map(item => ({ mediaId: item.mediaId, kind: item.kind, state: "stored",
+    name: item.name, width: item.width, height: item.height, byteSize: item.byteSize, reason: null, sessionKey: `owned:${item.sessionId}` as const }))} />;
+}
 const sendStates: Record<Exclude<OutgoingMessage["state"], "waiting">, string> = { sending: "正在发", unconfirmed: "还没确认收到", refused: "没有发出去" };
 /** `begun`: the Turn these words began is under way, so they are not waiting. */
 function Outgoing({ message, target, begun = false, releasable, ownStop, halting, onWithdrawn }: {
@@ -295,12 +328,14 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
     <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={13} aria-hidden="true" />别人发来</header>
       <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-[1.7]">{message.content}</p>
+      {carriedBy(message)}
       <p role="status" className={`px-3 pb-2 text-label ${state === "waiting" ? "text-text-secondary" : "text-warning"}`}>{status}</p>
     </section>
   );
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
-      below={!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going || state === "waiting" ? "text-text-secondary" : "text-warning"}`}>
+      below={<>{carriedBy(message, "end")}
+      {!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going || state === "waiting" ? "text-text-secondary" : "text-warning"}`}>
         {inQueue && <WayIcon way="queue" size={14} className="text-warning" />}
         <span>{status}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {
@@ -308,14 +343,14 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
           // Said anew under another operation: what waits to hear of this one is let go. The same operation again is still heard of.
           void (state === "refused" || unsure ? takingBack(spaceId, operationId, again) : again());
         }}>{unsure ? "再说一遍" : "再发一次"}</button>}
-        {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void takingBack(spaceId, operationId, () => editMessage(spaceId, target, operationId))}>改一改</button>}
+        {(state === "refused" || unsure) && <button type="button" className={action} onClick={() => void takingBack(spaceId, operationId, () => editMessage(spaceId, target, operationId, message.error ?? undefined))}>改一改</button>}
         {message.held && "seatId" in target ? <Withdraw className={action} run={async () => {
           const trouble = await withdrawHeld(spaceId, target.seatId, messageId);
           if (!trouble) onWithdrawn(message);
           return trouble;
         }} />
           : waits && (!("seatId" in target) || message.queued || unsaid) && <Withdraw className={action} run={() => withdrawMessage(spaceId, messageId)} />}
-      </p>}>
+      </p>}</>}>
       <Said text={message.content} />
     </Bubble>
   );
