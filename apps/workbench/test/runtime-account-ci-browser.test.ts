@@ -24,18 +24,20 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
 async function pageState(page: any): Promise<string> {
   try {
     const asked = Date.now();
-    if (await within(page.evaluate("1"), 10_000) === undefined) return "主线程 10 秒没应声";
+    if (await within(page.evaluate("1"), 10_000) === undefined) return "页面 10 秒没应声";
     const answered = Date.now() - asked;
-    // A string, so that nothing the test runner adds to functions goes to the page. The timer ends the second even when no frame comes.
+    // A string, so that nothing the test runner adds to functions goes to the page. The timer ends the counting even when no frame comes; a held thread makes
+    // it late, so the time it really took is said. Only tasks over 50ms are reported as holding it.
     const seen = await within<any>(page.evaluate(`new Promise(done => {
       let frames = 0, held = 0;
+      const from = performance.now();
       new PerformanceObserver(list => { for (const one of list.getEntries()) held = Math.max(held, one.duration); }).observe({ type: "longtask", buffered: true });
       const count = () => { frames++; requestAnimationFrame(count); };
       requestAnimationFrame(count);
-      setTimeout(() => done({ frames, held: Math.round(held), visible: document.visibilityState,
+      setTimeout(() => done({ frames, held: Math.round(held), ms: Math.round(performance.now() - from), visible: document.visibilityState,
         animations: document.getAnimations().filter(one => one.playState === "running").map(one => one.animationName || one.constructor.name) }), 1000);
     })`), 5_000);
-    return `主线程 ${answered}ms 应声` + (seen ? `，最长一次被占住 ${seen.held}ms；1 秒出了 ${seen.frames} 帧；页面 ${seen.visible}；在跑的动画 ${seen.animations.join("、") || "没有"}` : "，但 5 秒没答出帧数");
+    return `主线程 ${answered}ms 应声` + (seen ? `，${seen.held ? `最长一次被占住 ${seen.held}ms` : "没有超过 50ms 的占用"}；${seen.ms}ms 里出了 ${seen.frames} 帧；页面 ${seen.visible}；在跑的动画 ${seen.animations.join("、") || "没有"}` : "，但 5 秒没答出帧数");
   } catch (error) {
     return `问不出来：${String((error as Error).message).split("\n")[0]}`;
   }
@@ -98,8 +100,12 @@ test("the runtime and collaboration account pages have their own navigation and 
           assert.equal(await rail.locator("[data-today-rail]").count(), 0);
           if (managed) await rail.getByRole("link", { name: "运行总览与新建", exact: true }).waitFor();
           else assert.equal(await rail.getByRole("navigation", { name: "受管智能体" }).count(), 0);
-          if (mobile) await page.getByRole("button", { name: "关闭导航", exact: true }).click().catch(async (error: unknown) => {
-            console.log(`点不到“关闭导航”时的页面：${await pageState(page)}`);
+          if (mobile) await page.getByRole("button", { name: "关闭导航", exact: true }).click().catch(async (error: Error) => {
+            const state = `点不到“关闭导航”时的页面：${await pageState(page)}`;
+            console.log(state);
+            // The runs that repeat a test show the error's stack alone, and only its first lines: the line goes right under the first.
+            const [first, ...rest] = String(error.stack).split("\n");
+            error.stack = [first, state, ...rest].join("\n");
             throw error;
           });
         };
