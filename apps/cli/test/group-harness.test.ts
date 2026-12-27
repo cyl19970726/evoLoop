@@ -17,6 +17,23 @@ function client() {
   return { calls, get: async (path: string) => { calls.push(["GET", path]); return {}; }, post: async (path: string, body: unknown) => { calls.push(["POST", path, body]); return {}; } };
 }
 
+test("group find looks for one word as it is written, over every group unless one is named", async () => {
+  const c = client(), group = "50000000-0000-4000-8000-000000000001", base = `/api/projects/${projectId}/group-harness/find`;
+  await groupCommand(args(["find"], { has: " 50% & a_b " }), c, projectId);
+  await groupCommand(args(["find"], { has: "A-1", group, since: "2026-12-20T00:00:00+08:00", until: "2026-12-21T00:00:00+08:00", limit: "5" }), c, projectId);
+  assert.deepEqual(c.calls.map(([method, path]) => [method, new URL(path, "http://local").pathname, Object.fromEntries(new URL(path, "http://local").searchParams)]), [["GET", base, { has: "50% & a_b" }],
+    ["GET", base, { has: "A-1", groupId: group, since: "2026-12-20T00:00:00+08:00", until: "2026-12-21T00:00:00+08:00", limit: "5" }]]);
+  await assert.rejects(groupCommand(args(["find"]), c, projectId), GroupUsageError);
+  await assert.rejects(groupCommand(args(["find"], { has: "x", group: "群一" }), c, projectId), GroupUsageError);
+  const asked: string[] = [], said = { items: [], notes: ["n"] };
+  const { mock } = await import("node:test");
+  const intercepted = mock.method(globalThis, "fetch", async (url: string | URL | Request) => { asked.push(String(url)); return new Response(JSON.stringify(said), { status: 200 }); });
+  let stdout = "";
+  try { assert.equal(await runCli(["group", "find", "--has", "A-1"], { EVOLOOP_TOKEN: "t", EVOLOOP_PROJECT: projectId, EVOLOOP_API_URL: "http://127.0.0.1:4318" }, { stdout: s => { stdout += s; }, stderr: () => {} }), 0); }
+  finally { intercepted.mock.restore(); }
+  assert.deepEqual([asked.map(url => url.endsWith(`${base}?has=A-1`)), JSON.parse(stdout)], [[true], said]);
+});
+
 test("group commands read and write the harness routes of one project", async () => {
   const c = client();
   await groupCommand(args(["cards"], { all: true }), c, projectId);

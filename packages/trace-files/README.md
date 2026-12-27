@@ -114,6 +114,8 @@ npm run --silent traces -- --config /ABS/private/traces.json read claude:aaaaaaa
 
 所以打开的内容照样当私密材料看，别往外贴。
 
+只要遮、不要收记录的，从 `@evoloop/trace-files/mask` 导入，它不读文件。协调服务按词找群助手发的话（`evoloop group find`）用的就是它，只许用它。`maskKeeping(话, 登记过的单号)` 跟 `mask` 一样，只多留一样：单号跟邮箱、密码写在一起，本来会被当成密码遮掉，登记过的留着；写成“密码：单号”、紧跟在邮箱后面、或者长得像密钥的，照样遮。
+
 ## 接下来
 
 接进协调服务、管谁能读、数次数，都还没做。

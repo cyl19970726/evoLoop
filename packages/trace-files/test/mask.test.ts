@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { COVER, IMAGE, mask } from "../src/index.ts";
-import { UNSHOWN, coverTogether, knownIn, maskAfter, maskPart, maskValue, type Masked } from "../src/mask.ts";
+import { UNSHOWN, coverTogether, knownIn, maskAfter, maskKeeping, maskPart, maskValue, type Masked } from "../src/mask.ts";
 import { partsOf } from "../src/rows.ts";
 import { alphabets, leaked, random } from "./records.ts";
 
@@ -290,4 +290,19 @@ test("the words that open a wallet are covered however they are listed; an ordin
 
 test("the password of an archive is covered when it is packed and when it is opened", () => {
   const secret = `q7${random("base62", 9)}`; for (const command of ["zip", "unzip", "unzip -o"]) assert.equal(mask(`${command} -P ${secret} a.zip`), `${command} -P ${COVER} a.zip`);
+});
+
+test("the number of an order on record stays beside an address or a password, and only that number", () => {
+  const kept = new Set(["7730021", "A-7730021"]), none = new Set<string>(), address = "someone@example.com";
+  for (const text of [`${address} 单号 7730021 退了吗`, `${address}\n单号7730021，退了吗`, `${address} 看下 #7730021`, `${address} 单号 A-7730021 到了`, "单号 7730021\n密码另发"]) {
+    assert.ok(mask(text).includes(COVER), text);
+    assert.equal(maskKeeping(text, kept), text);
+    assert.equal(maskKeeping(text, none), mask(text), "as mask when nothing is on record");
+  }
+  assert.equal(maskKeeping(`${address} 单号 7730021 和 7730022`, kept), `${address} 单号 7730021 和 ${COVER}`);
+  assert.equal(maskKeeping(`${address} 单号 7730021 密码 Abc12345!`, kept), `${address} 单号 7730021 密码 ${COVER}`);
+  // Written as the password itself, right after the address as an account is handed over, or of the shape of a key: covered whatever is on record.
+  for (const [text, word] of [["密码：7730021", "7730021"], [`${address} A-7730021`, "A-7730021"], ["密码是 7730021 吧", "7730021"], [`token ${issued().github}`, issued().github!]] as const) assert.equal(leaked(word, maskKeeping(text, new Set([word]))), false, text);
+  const plain = "单号 7730021 已出，A-7730021 还在等";
+  assert.equal(maskKeeping(plain, none), plain);
 });

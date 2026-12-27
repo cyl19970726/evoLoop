@@ -1261,7 +1261,8 @@ export async function buildServer(options: {
   if (options.groupAdd) registerGroupAddRoutes(app, { ...options.groupAdd, service: options.service });
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
-  if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings);
+  if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
+    async (projectId, ids, actorId) => await ownSessions?.hidden(projectId, ids, actorId) ?? []);
   if (options.groupHarnessPool && options.groupAnswers) registerDecisionAnswerRoutes(app, options.service, options.groupHarnessPool, options.groupAnswers);
   if (options.objectJumpPool) registerObjectJumpRoutes(app, options.service, options.objectJumpPool);
   if (options.goalMapPool) registerGoalMapRoutes(app, options.service, options.goalMapPool, options.personsOf, options.projectTimeZone);

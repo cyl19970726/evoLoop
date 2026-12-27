@@ -645,6 +645,10 @@ const outboundOf = (r: Record<string, any>): GroupOutbound => ({
   sendState: r.send_state ?? null, sendDetail: r.send_detail ?? null, sentAt: iso(r.sent_at), version: Number(r.version),
 });
 
+/** One message of a group's assistant that holds a word, as stored. `place`: where the next page goes on. */
+export type OutboundHolding = Pick<GroupOutbound, "outboundId" | "groupId" | "sessionId" | "kind" | "verdict" | "sendState" | "text" | "createdAt"> &
+  { groupLabel: string | null; turnId: string | null; place: string };
+
 export class PgGroupOutbound {
   constructor(private readonly pool: Pool, private readonly projectId: string) {}
 
@@ -732,6 +736,37 @@ export class PgGroupOutbound {
     await this.pool.query(`UPDATE group_outbound SET send_state=$3, send_detail=$4, sent_at=$5, version=version+1 WHERE project_id=$1 AND outbound_id=$2 AND send_state='pending'`,
       [this.projectId, id, result.sent ? "sent" : "failed", result.detail?.slice(0, 500) ?? null, result.at]);
     return this.outbound(id);
+  }
+  /** The Sessions, each with the group, that sent or tried to send anything in a time: a reader is asked about them before a word of theirs is read. */
+  async senders(filter: { groupId?: string | undefined; since: string; until: string }): Promise<Array<{ groupId: string; sessionId: string }>> {
+    const r = await this.pool.query(`SELECT DISTINCT group_id, session_id FROM group_outbound WHERE project_id=$1 AND ($2::uuid IS NULL OR group_id=$2) AND created_at>=$3 AND created_at<$4
+      ORDER BY group_id, session_id`, [this.projectId, filter.groupId ?? null, filter.since, filter.until]);
+    return r.rows.map(x => ({ groupId: x.group_id, sessionId: x.session_id }));
+  }
+  /**
+   * What these Sessions sent, or tried to, with `word` in it as written (no pattern, either case), newest first, after `place`. As stored: nothing is covered,
+   * so the caller masks it before anybody sees it.
+   */
+  async holding(filter: { word: string; sessionIds: readonly string[]; groupId?: string | undefined; since: string; until: string; place?: string | undefined; limit: number }): Promise<OutboundHolding[]> {
+    const [at, id] = filter.place?.split("|") ?? [];
+    // The page is picked first: the group and the Turn are looked up for it alone, not for all that hold the word.
+    const r = await this.pool.query(`WITH x AS MATERIALIZED (SELECT * FROM group_outbound
+        WHERE project_id=$1 AND session_id=ANY($2::uuid[]) AND ($3::uuid IS NULL OR group_id=$3) AND created_at>=$4 AND created_at<$5
+          AND strpos(lower(text),lower($6))>0 AND ($7::timestamptz IS NULL OR (created_at,outbound_id)<($7,$8::uuid))
+        ORDER BY created_at DESC, outbound_id DESC LIMIT $9)
+      SELECT x.outbound_id, x.group_id, x.session_id, x.text, x.kind, x.verdict, x.send_state, x.created_at, x.created_at::text || '|' || x.outbound_id AS place, g.label, t.turn_id
+      FROM x
+      LEFT JOIN message_group g ON g.project_id=x.project_id AND g.group_id=x.group_id
+      LEFT JOIN LATERAL (SELECT o.turn_id FROM group_turn_observation o WHERE o.project_id=x.project_id AND o.session_id=x.session_id
+          AND o.turn_started_at<=x.created_at AND o.turn_settled_at>=x.created_at ORDER BY o.turn_settled_at, o.turn_id LIMIT 1) t ON true
+      ORDER BY x.created_at DESC, x.outbound_id DESC`,
+      [this.projectId, filter.sessionIds, filter.groupId ?? null, filter.since, filter.until, filter.word, at ?? null, id ?? null, filter.limit]);
+    return r.rows.map(x => ({ outboundId: x.outbound_id, groupId: x.group_id, groupLabel: x.label ?? null, sessionId: x.session_id, turnId: x.turn_id ?? null, createdAt: iso(x.created_at)!,
+      kind: x.kind, verdict: x.verdict, sendState: x.send_state ?? null, text: x.text, place: x.place }));
+  }
+  /** The numbers these Sessions have on record as orders, open and done. */
+  async orderRefs(sessionIds: readonly string[]): Promise<string[]> {
+    return (await this.pool.query(`SELECT DISTINCT order_ref FROM group_order WHERE project_id=$1 AND session_id=ANY($2::uuid[])`, [this.projectId, sessionIds])).rows.map(x => x.order_ref);
   }
   async list(filter: { groupId?: string | undefined; verdict?: OutboundVerdict | undefined; since?: string | undefined; limit?: number | undefined } = {}): Promise<GroupOutbound[]> {
     const r = await this.pool.query(`SELECT * FROM group_outbound WHERE project_id=$1 AND ($2::uuid IS NULL OR group_id=$2) AND ($3::text IS NULL OR verdict=$3)

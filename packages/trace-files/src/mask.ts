@@ -306,6 +306,14 @@ const COLOUR = /\u001b\[[0-9;?]*[A-Za-z]/g;
 export const UNSHOWN = "这条命令提到了密码，没给看";
 
 export function mask(text: string, known?: Known, command = false): Masked { return atLast(maskPart(text, known, command)); }
+/**
+ * As `mask`, but what is exactly one of `kept` is not covered for standing near an address or a password: the number of an order that is on record as one.
+ * What has a reason of its own to be covered (it is written as somebody's password, it looks like a key) is covered all the same.
+ */
+export function maskKeeping(text: string, kept: ReadonlySet<string>): Masked {
+  const covered = byThemselves(text);
+  return atLast(replaced(covered, nearSpans(covered).filter(([from, to]) => !kept.has(covered.slice(from, to).replace(/^#/, ""))), () => COVER) as Masked);
+}
 /** As `mask`, for what goes on to `coverTogether`, which looks at what stands around it before the last is added. */
 export function maskPart(text: string, known?: Known, command = false): Masked {
   const covered = byThemselves(text, known, command);
