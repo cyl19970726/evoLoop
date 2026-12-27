@@ -76,7 +76,7 @@ import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
 import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, findReaderProblems, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
-import { readRoleCompositions, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
+import { readRoleCompositions, unreadableProjects, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -143,6 +143,7 @@ import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { nominatorClass, senderClassesFrom, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientConfig, resolveLineRecipient } from "./session-line/recipient.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
+import { besideConfiguration, OutsideSchedules } from "./outside-schedules/service.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -203,12 +204,14 @@ const drain = new DrainControl(pool);
 // from the private file (./team-composition.ts). The snapshot refreshes every 5 seconds; each change of source is logged.
 let teamSnapshot: TeamComposition[] = [];
 let unreadableTeams: UnreadableTeam[] = [];
+/** The projects with a team or a Role whose settings this version cannot read. */
+let unreadableSettings: string[] = [];
 let roleSnapshot: RoleComposition[] = [];
 let teamSourcesLogged = "";
 const refreshTeams = async () => {
   const unreadable: UnreadableTeam[] = [], unreadableRoles: UnreadableRole[] = [];
   try { [teamSnapshot, roleSnapshot] = await Promise.all([readTeamCompositions(pool, unreadable), readRoleCompositions(pool, unreadableRoles)]); } catch { return; }
-  unreadableTeams = unreadable;
+  unreadableTeams = unreadable; unreadableSettings = unreadableProjects(unreadable, unreadableRoles);
   const report = compositionReport(teamSnapshot);
   const roleSources = roleSourceLines(roleSnapshot, unreadableRoles);
   const line = JSON.stringify([report, roleSources, unreadable]);
@@ -964,7 +967,7 @@ schedRetentionStart.unref();
 const schedRetention = setInterval(runSchedRetention, 6 * 3600 * 1000);
 schedRetention.unref();
 const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, opsAlertPump } =
-  noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog });
+  noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings: () => unreadableSettings });
 improvementProblems = () => improvementPump.problems();
 const businessBeforeMessage = sessionMessageCanStart({ workflow: service, service: messageService, principals: currentIdentity,
   onError: () => console.error("Task answer continuation requires review; inspect the saved queue and message reason.") });
@@ -1380,6 +1383,7 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   terminals,
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
+  outsideSchedules: new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), log: line => console.warn(line) }),
   capabilityTrials,
   ...taskRoutes({ pool, clock, service, personsOf }),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,

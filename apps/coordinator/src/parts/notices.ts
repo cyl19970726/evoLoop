@@ -35,9 +35,9 @@ import type { ServerOptions, Shared } from "./shared.js";
  * The loops that tell somebody something: the Leader's notices, what is ready to be closed, what was handed over, 改进任务, a Role's changed description,
  * what is due again, and the alerts that leave the workbench. The last also hold whether the instance can work (`work`, said by /health).
  */
-export function noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog }:
+export function noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings }:
   Pick<Shared, "pool" | "uow" | "lease" | "clock" | "service" | "messageService" | "runner" | "integrations" | "currentIdentity" | "currentProjectWriter" | "currentSessionExecutionAuthority" | "sessionCommunicationGrant"
-    | "engineTroubles" | "scheduling" | "reconciliationLog">) {
+    | "engineTroubles" | "scheduling" | "reconciliationLog" | "unreadableSettings">) {
   const leaderPacketPorts = pgLeaderPacketPorts(pool, uow);
   const leaderResultNoticePump = new LeaderResultNoticePump({
     packets: leaderPacketPorts,
@@ -172,7 +172,7 @@ export function noticePumps({ pool, uow, lease, clock, service, messageService, 
   };
   const serviceStartedAt = new Date();
   const work = new WorkWatch({ read: (now, engineGoneSince) => readWorkingSessions(pool, { now, startedAt: serviceStartedAt, engineGoneSince, runsNotStarted: runner?.runsNotStarted() ?? [] }),
-    able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available,
+    able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available, unreadable: unreadableSettings,
     onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
   const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work,
     notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },

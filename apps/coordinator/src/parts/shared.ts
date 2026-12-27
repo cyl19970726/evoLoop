@@ -76,6 +76,8 @@ export interface Shared {
   roleBusinessSkillPaths: (projectId: string, roleId: string) => Promise<string[]>;
   /** Says a line that would come back every round once a minute. */
   reconciliationLog: (line: string) => void;
+  /** The projects with a team or a Role whose settings this version cannot read, as they were read last. */
+  unreadableSettings: () => string[];
   /** The project's owner; null when the settings name none that can be. */
   configuredOwner: (projectId: string) => Promise<string | null>;
   /** Says something in a Session, as the project's configured notice sender. */

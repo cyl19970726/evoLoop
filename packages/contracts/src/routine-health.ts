@@ -56,6 +56,55 @@ export interface RoutineHealth {
   observedAt: string;
   /** False when the timed series were cut at the read limit. */
   complete: boolean;
+  /** What runs on a timer of the computer, outside the service (docs/architecture/outside-schedules.md). Not there: an older service, which cannot say. */
+  outside?: OutsideRoutines;
+}
+
+/**
+ * How it went, as far as it can be seen. `ran`: it wrote itself that it went well, or was called. `seen`: something moved in time, and nothing says whether
+ * it went well; never shown as `ran`. `unknown`: it cannot be read, `why` says more. `waiting`: due, and not late yet (only in `slots`).
+ */
+export type OutsideState = "ran" | "failed" | "missed" | "running" | "seen" | "unknown";
+export interface OutsideSlot { expectedAtUtc: string; state: OutsideState | "waiting"; /** When it was seen; null when nothing says when. */ atUtc: string | null }
+export interface OutsideRoutine {
+  id: string;
+  title: string;
+  /** Who looks after it, as the list says. */
+  keeper: string;
+  when: { kind: "daily"; localTime: string; timezone: string } | { kind: "interval"; everyMinutes: number } | { kind: "always" };
+  /** So long after it was due it counts as missed; for `always`, so long after its program was gone. */
+  lateMinutes: number;
+  state: OutsideState;
+  /**
+   * Only with `unknown`. `unreadable`: what it is read from is not there, makes no sense or did not answer in time; `nothing_yet`: nothing is written of it
+   * yet; `muted`: its bell is told to keep quiet and sent nothing; `not_said`: its bell is done with it and does not say that it was sent; `list_changed`:
+   * the list changed after it was due; `list_behind`: another time was called that the list does not have, so the time was probably moved; `gone`: its
+   * program is not there, and nobody has watched long enough to say for how long.
+   */
+  why: "unreadable" | "nothing_yet" | "muted" | "not_said" | "list_changed" | "list_behind" | "gone" | null;
+  /** The last time it was seen to run; null when nothing says so. */
+  atUtc: string | null;
+  /** The last time it went well, where it writes that itself. */
+  lastGoodAtUtc: string | null;
+  /**
+   * Since when nothing came of it: the first time that was due after it was last seen, seven days back at most. With `failed` only where its program ended
+   * badly after it wrote that it went well: it broke down before it wrote anything, or did not run at all, and the timers do not say which.
+   */
+  missedSinceUtc: string | null;
+  /** What the system's timers say of its program; null when nobody asked them or they did not answer. */
+  program: { running: boolean; lastExit: "good" | "bad" | null } | null;
+  nextAtUtc: string | null;
+  /** The times it was due in the last seven days, as far as they can be told, oldest first. Only for `daily`. */
+  slots: OutsideSlot[];
+}
+export interface OutsideRoutines {
+  /** `none`: no list was put there; `unreadable`: there is one, and it makes no sense. */
+  list: "none" | "read" | "unreadable";
+  /** Entries of the list with a mistake: they are not in `items`. */
+  wrong: number;
+  /** Times that were called in the last day and are not on the list. */
+  notListed: string[];
+  items: OutsideRoutine[];
 }
 
 /** What the store reads for one schedule: its last trigger record with the Task it made, and the skips at the tail. */

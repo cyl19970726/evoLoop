@@ -29,7 +29,7 @@ export async function applyLeaderNoticePacket(tx: Transaction, principal: Princi
       return ok(packet.id, 1);
     }
     case "leader.notice.handle": {
-      const item = await store.handleLeaderNoticeItem({ noticeId: command.noticeId, expectedVersion: command.expectedVersion, disposition: command.disposition,
+      const item = await store.handleLeaderNoticeItem({ noticeId: command.noticeId, packetId: command.packetId ?? null, expectedVersion: command.expectedVersion, disposition: command.disposition,
         reason: command.reason, notBefore: command.notBefore ?? null, actorId: principal.actorId, operationId: command.operationId, at: now });
       return ok(item.noticeId, item.version);
     }

@@ -4,7 +4,7 @@
 
 `GET /api/projects/:projectId/goal-map?timeZone=<IANA 时区，可省>` 一次给全：目标、阶段、每个任务归哪、停在哪、等谁、从什么时候起。
 不带 `timeZone` 时按[项目的时区](../development/runtime-operations.md#项目的时区)算今天，项目没写就按 UTC。
-类型在 `packages/contracts/src/goal-map.ts`（`@evoloop/contracts/goal-map`）。只读，不加迁移。
+类型在 `packages/contracts/src/goal-map.ts`（`@evoloop/contracts/goal-map`）。只读。
 CLI：`evoloop goal map --project <id> [--time-zone <名>]`，原样打印这份 JSON。
 
 ## 停在哪
@@ -81,6 +81,33 @@ PR 合了是事实，不看任务上现在写着什么：会话那一行记着�
 ## 阶段等不等回看
 
 阶段的 `reviewForYou`：等回看，且读的人能做回看。等回看只有一条规则 `stageAwaitsReview`（`packages/contracts/src/stage-projection.ts`），和网页工作台目标页的“等你回看”一样：到期了还没回看；或者里面的任务都关了、还没回看，没到期也算。没到期时取消的任务不算在里面，只有取消的任务的阶段不等回看。`status` 不跟着变。任务多到没读全（`truncated`）时，关了的先被截掉，只剩这种任务的阶段会少说一次等回看。
+
+## 目标看哪个数
+
+每个目标的 `measure` 说三样：看哪个数、要到多少（`target`、`better`、`dueOn`），读到过多少（`readings`）。都是人写的，服务不去算，也不去别的平台取。没登记是 null。旧版服务也一律是 null：答复里有 `measures: true` 的，null 才是“还没定看哪个数”；没有这一格的是旧版，说不出定没定。
+
+两条命令写它，都要任务的决定权，都只加不改：
+
+| 命令 | 写什么 | 不收的 |
+| --- | --- | --- |
+| `goal.measure.set` | `goalId`、`measureId`、`what`（一句话）、`unit`（可省）、`target`、`better`（`higher` 或 `lower`）、`dueOn`（可省） | 跟现在登记的一字不差 |
+| `goal.reading.record` | `goalId`、`readingId`、`measureId`、`value`、`readOn`（哪天读的）、`source`（从哪读的，一句话或一个链接）、`corrects`（可省） | `readOn` 那天在哪个时区都还没到（只拦这一种，所以写的人自己看准是哪天）；`measureId` 填错：记新的，填现在这条登记的编号；改旧的，填那条读数自己的 `measureId` |
+
+- **要改就再写一条。** 登记以最新一条为准，每次写全，省掉就是没有：没带 `unit` 算换了一个数，没带 `dueOn` 就没有日期。读数写错了，再写一条，`corrects` 填写错那条的编号，`measureId` 填那条读数自己的（`readings[].measureId`）；`readings` 里只剩改后的，写错的留在库里。哪天读的没改，改后的那条就排在原来的位置，不会因为后写就变成“现在”；改了哪天，照新的那天排。一条只能改一次，再要改就改后写的那条。
+- **换了数，线就重新开始。** 看的还是同一个数（`what` 和 `unit` 都没变），只改了要到多少、哪天前、越大还是越小越好，以前读到的接着用。换成另一个数，以前的不混进来；换回去，原来那条线还在。
+- **`readings` 按哪天读的从旧到新**，同一天读了几次，后写的在后；最后一条就是“现在”。最多最近 100 次，更早的还有时 `more` 为真。
+- **久了没读要说。** 最近一次到今天满三天，`unreadDays` 是几天，留给页面写“N 天没读了”。今天按这份答复的 `timeZone` 算。
+
+登记和记读数都报成这个目标变了（`object.changed`，不带版本）。
+
+```bash
+evoloop command run reading.json
+```
+
+```json
+{ "type": "goal.reading.record", "projectId": "…", "operationId": "…", "goalId": "…", "readingId": "…", "measureId": "…",
+  "value": 38, "readOn": "2026-12-26", "source": "运营后台首页" }
+```
 
 ## 目标落后（桌面端“目标与任务”）
 
