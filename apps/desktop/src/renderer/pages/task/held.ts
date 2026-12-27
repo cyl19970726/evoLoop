@@ -39,12 +39,12 @@ export function useWhenCurrent<A>(current: Current, now: Situation, run: (args: 
     // Not to be had: the page says that where the button stands.
     if (current !== "current") return;
     const what = changed(held.at, now);
-    if (what) setStopped(`${what}，没有发。看一眼再点。`);
+    if (what) setStopped(`没发：${what}`);
     else latest.current(held.args);
   }, [held, current, now]);
   useEffect(() => {
     if (!held) return undefined;
-    const timer = setTimeout(() => { setHeld(null); setStopped("等了 5 秒还没读到最新的，没有发。可以再点一次。"); }, longestWaitMs);
+    const timer = setTimeout(() => { setHeld(null); setStopped("没发出去，再点一次"); }, longestWaitMs);
     return () => clearTimeout(timer);
   }, [held]);
   const press = (args: A) => {
@@ -52,5 +52,6 @@ export function useWhenCurrent<A>(current: Current, now: Situation, run: (args: 
     if (current === "current") run(args);
     else if (current === "checking") setHeld({ at: now, args });
   };
-  return { holding: held !== null, note: held ? "正在核对最新的" : stopped, press };
+  // While a press is held a mark turns where it was made: nothing is written of it.
+  return { holding: held !== null, note: held ? null : stopped, press };
 }

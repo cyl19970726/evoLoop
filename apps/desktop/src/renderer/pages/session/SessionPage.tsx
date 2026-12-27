@@ -7,6 +7,8 @@ import { useFloating } from "../scene/cover";
 import { firstTab, tabsOf } from "../scene/entry";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
+import { NotDone } from "../../shell/NotDone";
+import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
@@ -31,7 +33,7 @@ export function SessionPage({ id, ...props }: Props & { id: string }) {
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="会话" back={props.back} />
-      <p role="status" className="flex flex-1 items-center justify-center px-7 text-heading text-text-secondary">{list.data || list.error ? "这个会话读不到" : "正在读会话"}</p>
+      {list.data || list.error ? <p role="status" className="flex flex-1 items-center justify-center px-7 text-heading">这个会话读不到</p> : <div className="flex flex-1 items-center justify-center"><Reading what="正在读会话" /></div>}
     </div>
   );
 }
@@ -89,8 +91,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
         : session.state !== "open" ? null : !committedToEnd.has(session.sessionId) ? <PrAgain session={session} />
           : !ending && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>接着结束</Button>}
     </div>}
-    {left && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
-      <p role="status" className="min-w-0 flex-1 text-label text-warning">上一次已经建成了，这就是它。新改的字还没发，{left === "box" ? "在下面的框里" : "还在新会话页的框里"}。</p>
+    {left && left !== "box" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
+      <p role="status" className="min-w-0 flex-1 text-label">新改的字没发，还在新会话页的框里</p>
       <Button variant="ghost" size="compact" onClick={() => setLeft(undefined)}>知道了</Button>
     </div>}
     {ending && <EndDialog session={session} working={working || session.activity === "working"} onClose={() => setEnding(false)} />}
@@ -104,12 +106,13 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
           {head}
           {opening}
           <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
-            <p role="status" className={session.state === "failed" ? "text-warning" : "text-text-secondary"}>{session.state === "failed" ? `没建成${session.problem ? `：${session.problem}` : ""}` : "正在准备"}</p>
+            {session.state === "failed" ? <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone> : <p role="status" className="text-text-secondary">正在准备</p>}
             {session.state === "failed" && <Act session={session} what="own.retry" label="再试" />}
           </div>
         </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
-            <p role="status" className="text-text-secondary">{over === "kept" ? "先留着了，接着做以后能继续说。" : over === "ending" ? "正在结束。" : "已经结束。要接着做，开一个新会话。"}</p>
+            {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
+              : <p role="status" className="text-text-secondary">{over === "ending" ? "正在结束。" : "已经结束"}</p>}
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}

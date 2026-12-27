@@ -76,7 +76,7 @@ function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { s
       <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(member.id)}>{member.name}</button>
       <div className="min-w-0 flex-[1_1_240px] text-label text-text-secondary">
         <p className="select-text text-pretty">{words}</p>
-        {note && <p role="alert" className="text-warning">{note}</p>}
+        {note && <p role="alert" className="flex items-center gap-1.5 text-foreground"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />{note}</p>}
       </div>
       {percent !== undefined && <Memory percent={percent} />}
       <button type="button" className={small} onClick={() => onOpenAgent(member.id)}>去看</button>

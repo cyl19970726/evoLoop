@@ -174,12 +174,13 @@ export const wordsOf = (item: Pick<ConsumerObservation, "reason" | "evidence">):
  * Why a Task that is in a Session's queue has not started, in the service's own terms. Null: it is in none. The queue writes `CODE: sentence`;
  * what is lacking or cannot be tried stands in the sentence before its first full stop.
  */
-export function queuedWords(entry: Pick<SessionLineEntry, "state" | "suspendReason"> | null | undefined): { words: string; waits: boolean } | null {
+/** `more`: the whole of it, for who rests the pointer on the words. */
+export function queuedWords(entry: Pick<SessionLineEntry, "state" | "suspendReason"> | null | undefined): { words: string; dot: string; more?: string; waits: boolean } | null {
   if (!entry || entry.state === "started" || entry.state === "withdrawn") return null;
-  if (entry.state !== "suspended") return { words: "已经排进队伍，等开工", waits: true };
-  if (!/^CAPABILITY_(LACKING|UNTRIED):/.test(entry.suspendReason ?? "")) return { words: "开工停住了，要统筹处理", waits: false };
+  if (entry.state !== "suspended") return { words: "排队中", dot: "bg-running", waits: true };
+  if (!/^CAPABILITY_(LACKING|UNTRIED):/.test(entry.suspendReason ?? "")) return { words: "停住了", dot: "bg-destructive", more: "开工停住了，要统筹处理", waits: false };
   const said = entry.suspendReason!.split("。")[0]!, lacking = Object.values(capabilityName).filter(name => said.includes(name));
-  return { words: `在等：${lacking.join("、") || "能力"}`, waits: true };
+  return { words: "缺能力", dot: "bg-warning", more: `在等：${lacking.join("、") || "能力"}`, waits: true };
 }
 
 /**
@@ -221,13 +222,14 @@ export const othersSaw = (detail: Facts, me: string): ConsumerObservation[] =>
  * it saw, as the service asks of it.
  */
 const pressedGood = "没写字，按了‘好用’";
-export function recordOf(result: "good" | "bad", typed: string, human: boolean, unserved = false): { words: string } | { missing: string } {
+/** `inBox`: what is missing is words, and it is said by the empty box itself. */
+export function recordOf(result: "good" | "bad", typed: string, human: boolean, unserved = false): { words: string } | { missing: string; inBox?: true } {
   const words = typed.trim();
   // Written under 哪里不对, the words are a complaint: they are never recorded as what served.
   if (words && unserved && result === "good") return { missing: "框里写的是哪里不对，清掉再按“好用”" };
   if (words) return { words };
-  if (result === "bad") return { missing: "写一句哪里不对，再按" };
-  return human ? { words: pressedGood } : { missing: "写一句你看到了什么，再按" };
+  if (result === "bad") return { missing: "写一句哪里不对，再按", inBox: true };
+  return human ? { words: pressedGood } : { missing: "写一句你看到了什么，再按", inBox: true };
 }
 /** Of words on their way or come back: those the person wrote. What stood in for them never goes into their box. */
 export const ownWords = (words: string): string => words === pressedGood ? "" : words;

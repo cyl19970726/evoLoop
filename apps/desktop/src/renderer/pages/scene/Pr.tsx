@@ -43,7 +43,6 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
         {own.state !== "ended" && offersPr(own, sent, pressed !== undefined, button.again) && press}
       </> : (
         <div>
-          <p className="text-small">这条分支还没有 PR。</p>
           <p className="pt-1 font-mono text-label text-text-secondary">{own.branch}{files}{check?.passed === false ? " · 检查没过" : ""}</p>
           {press}
         </div>

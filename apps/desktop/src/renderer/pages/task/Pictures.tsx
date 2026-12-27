@@ -4,7 +4,7 @@
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ImageOff, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ExternalLink, ImageOff, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Reply, TaskPicture, TaskPictures } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
 import { Link, picturesNamed, PlaceImage } from "../agent/Markdown";
@@ -43,9 +43,9 @@ function Frame({ picture, alt, label, missing }: { picture: Shown | null | undef
 function Placed({ src, alt }: { src: string; alt: string }) {
   const { read, fixed } = useContext(Pictures), local = !external(src);
   const found = local && read ? pictureFor(src, read.pictures) : null;
-  if (!local) return <Link href={src}><span>图：{alt || "图片"}（网址，不在这里打开）</span></Link>;
+  if (!local) return <Link href={src}><span className="inline-flex items-center gap-1">图：{alt || "图片"}<ExternalLink size={12} aria-label="网址" /></span></Link>;
   // Known before anything is read: there is nothing this could be.
-  if (!fixed) return <span className="text-text-secondary">图：{alt || "图片"}（没有附上）</span>;
+  if (!fixed) return <span>图：{alt || "图片"}（没有附上）</span>;
   return <Frame label="" alt={alt} picture={!read ? undefined : found} missing={read?.unlisted ? "图还没读过" : "附件里没有这张图"} />;
 }
 const place = (src: string, alt: string) => <Placed src={src} alt={alt} />;

@@ -10,11 +10,11 @@ import { standingOf } from "../task/model";
 import { taskFacts, type TaskStep } from "../task";
 import { since } from "./order";
 
-/** `count`: only when it is the total. `note`: what about them needs saying. */
-export function Section({ name, count, note, children }: { name: string; count?: number; note?: string | undefined; children: ReactNode }) {
+/** `count`: only when it is the total. */
+export function Section({ name, count, children }: { name: string; count?: number; children: ReactNode }) {
   return (
     <section aria-label={name} className="flex flex-col gap-2">
-      <h2 className="flex items-baseline gap-2 font-semibold">{name}{count !== undefined && <span className="text-label font-normal text-muted-foreground">{count} 件</span>}{note && <span className="text-label font-normal text-warning">{note}</span>}</h2>
+      <h2 className="flex items-baseline gap-2 font-semibold">{name}{count !== undefined && <span className="text-label font-normal text-muted-foreground">{count} 件</span>}</h2>
       {children}
     </section>
   );

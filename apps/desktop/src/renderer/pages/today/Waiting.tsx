@@ -158,7 +158,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
         {head}
         <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold"><span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" /><span className="min-w-0 flex-1 select-text">{item.item.title}</span></h3>
         {item.item.detail && <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{item.item.detail}</p>}
-        <p className="mt-auto border-t border-border px-3 py-2 text-label text-warning">要到工作台里处理</p>
+        <p className="mt-auto border-t border-border px-3 py-2 text-label">要到工作台里处理</p>
       </section>
     );
     const id = waitingId(item);

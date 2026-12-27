@@ -25,7 +25,7 @@ import { TaskList } from "./goals/TaskList";
 import { fit, focusOn, toWorld, type Point, type Size, type View } from "./goals/view";
 import { keep, recall, recalled, type Where } from "./goals/where";
 import { Whole } from "./goals/Whole";
-import { Age, NothingYet } from "./ReadState";
+import { Age, AsOf, NothingYet } from "./ReadState";
 
 /** Narrower than this, 卡住的 is opened over the canvas instead of standing beside it: what is left beside it has to hold the whole at `leastWhole`. */
 const besideFrom = 1000;
@@ -106,7 +106,7 @@ function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string
           <button type="button" aria-pressed={!list} onClick={() => change({ list: false })} className={toggle}>画布</button>
           <button type="button" aria-pressed={list} onClick={() => change({ list: true, only: null })} className={toggle}>列表</button>
         </div>}
-        {until ? <span role="status" className="whitespace-nowrap text-caption text-warning">{zone ? `内容截至 ${readTime(until, zone)}` : "没读到最新的"}</span> : <Age read={read} />}
+        {until ? <AsOf words={zone ? `截至 ${readTime(until, zone)}` : "没读到最新的"} /> : <Age read={read} />}
       </PageHead>
       {!map ? <NothingYet read={read} thing="任务" /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">
@@ -249,7 +249,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
       {hover && <span className="pointer-events-none absolute z-10 max-w-[300px] -translate-x-1/2 -translate-y-full truncate rounded-md border border-line-strong bg-card px-2.5 py-1.5 text-label shadow-md" style={{ left: hover.x, top: hover.y - 6 }}>{hover.task.title}</span>}
       {task && <Pop key={task.id} focus={byKeys.current} task={task} map={live} now={now} members={members} onOpen={() => onOpenTask(task.id)} onTask={onTask} onClose={close} />}
       {goal === undefined && all && (wide || open) && <StuckList items={items} lit={lit} onLight={light} onTask={id => { const found = map.tasks.find(item => item.id === id); if (found) onTask(found); }} onGoal={toGoal} />}
-      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span className="font-normal tabular-nums text-warning">{items.length}</span></button>, stuckAt)}
+      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" /><span className="font-normal tabular-nums">{items.length}</span></button>, stuckAt)}
     </div>
   );
 }

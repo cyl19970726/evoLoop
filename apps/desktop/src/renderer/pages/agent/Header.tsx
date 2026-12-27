@@ -41,7 +41,7 @@ function Gone({ heard, steps }: { heard: string; steps: Row[] }) {
     <div className="group flex min-w-0 items-center gap-2">
       <Status dot="bg-idle" words={heard ? `离线 ${heard}` : "离线"} steps={steps} />
       <button type="button" onClick={() => void ask("link.retry", { spaceId })}
-        className="window-still flex-none rounded-sm px-1 text-foreground opacity-0 transition-opacity duration-150 hover:underline focus-visible:opacity-100 group-hover:opacity-100">重试</button>
+        className="window-still flex-none rounded-sm px-1 text-foreground opacity-0 transition-opacity duration-150 hover:underline focus-visible:opacity-100 group-hover:opacity-100">再试</button>
     </div>
   );
 }

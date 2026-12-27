@@ -3,7 +3,7 @@
  * the goals. A block with no facts behind it is not drawn.
  */
 import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
-import { AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, Check, CircleHelp } from "lucide-react";
 import { askedNow, stillWaiting, type TeamMember } from "../../shared/team";
 import { circling } from "../../shared/troubles";
 import { carded, forThePerson } from "../../shared/waiting";
@@ -22,6 +22,7 @@ import { useWaitingTasks } from "./today/useWaitingTasks";
 import { cameBack, leaveFor, leftAt } from "./today/returning";
 import type { TaskRow } from "./today/TaskRows";
 import { Doing, Section } from "./today/Work";
+import { Reading } from "../shell/Reading";
 import { Shipped, type ShippedItem } from "./today/Shipped";
 import { useTaskDetails } from "./today/useTaskDetails";
 import { newest } from "./task/model";
@@ -51,7 +52,7 @@ function More({ rest, more, open, onToggle }: { rest: number; more: boolean; ope
 
 /** Never read and not going to be for now: without a word, the block would look like there is nothing. */
 const missed = (read: Snapshot<unknown>): boolean => !read.data && (read.freshness === "failed" || read.freshness === "saved");
-const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-warning">{what}</p>;
+const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-foreground">{what}</p>;
 /** What is shown was read before, and reading it again failed. */
 const stale = (read: Snapshot<unknown>): boolean => !!read.data && read.freshness === "failed";
 
@@ -156,8 +157,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const owners = new Set(inProgress.filter(task => !liveIds.has(task.id)).map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
   // The number is of what is listed; how many of those stand, and for whom, is said beside it.
-  const doing = underWay.length + others.length, held = underWay.filter(task => stoppedRole(task.owner));
-  const holders = [...new Set(held.flatMap(task => members.filter(member => member.roleId === task.owner).map(member => member.name)))];
+  const doing = underWay.length + others.length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
   // One still standing as a line among the cards is not said again down here.
@@ -236,6 +236,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const shippedSide = shipped.length > 0 || shippedMore || shippedMissed || shippedOld;
   const busySide = busy || shippedSide || saidToday.length > 0;
   const aimsSide = aims.length > 0 || missed(goalsRead);
+  const progressUnread = missed(stagesRead) || missed(milestonesRead);
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -243,7 +244,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
       <div ref={scroll} className="flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
           {/* "Nothing waits for you" only with everything known: who is stopped is part of that. */}
-          {nothingWaits && teamTrust === "old" && <Missed what="没读到有没有停住的" />}
+          {nothingWaits && teamTrust === "old" && <Missed what="停住的没读到" />}
           {nothingWaits && teamTrust === "fresh" && (
             <div role="status" className="appear flex items-center gap-4 rounded-lg border border-border bg-card px-5 py-6">
               {standing.length || stuck.length
@@ -264,10 +265,10 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
             now={now} memberOf={memberOf} onOpenAgent={openSpeaker}
             tasks={{ row: taskRow, waiting: askedIds.length, counted: countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" }), onOpen: openTask, onSeen: key => onSeen(key.slice("task:".length)) }} />
           {/* Below the cards, so that saying it moves none of them. */}
-          {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事"
-            : decisions.freshness === "saved" ? rowIds.length ? "离线，决定和提问还没读过" : "离线，这一页还没读过" : "正在读"}</p>}
+          {!decisions.data && (decisions.freshness === "failed" || decisions.freshness === "saved"
+            ? <p role="status">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事" : "还没读过"}</p> : <Reading />)}
           {open && trust === "old" && <Missed what={waiting.length || rowIds.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
-          {open && !waiting.length && trust === "unknown" && <p role="status" className="text-text-secondary">正在读</p>}
+          {open && !waiting.length && trust === "unknown" && <Reading />}
           {/* Old for both is said once, above. */}
           {unread && !(trust === "old" && mapRead.data) && <Missed what={unread} />}
           {standing.length + stuck.length > 0 && <Section name="停住了"><StoppedList stuck={stuck} stops={standing} onOpenAgent={onOpenAgent} /></Section>}
@@ -277,8 +278,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shipped.length > 0 && <Shipped items={shippedShown} details={details} now={now} onSeen={onSeen} onOpen={openShipped} />}
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
-              {busy && <Section name="正在做" count={workWhole ? doing : undefined}
-                note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
+              {busy && <Section name="正在做" count={workWhole ? doing : undefined}>
                 {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
@@ -304,10 +304,13 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                     <li key={goal.id} className={`flex flex-col gap-1 px-3.5 py-3 ${busySide ? "border-t border-border first:border-t-0" : ""}`}>
                       <p className="line-clamp-2 select-text font-semibold">{goal.outcome}</p>
                       {stage && <p className="line-clamp-2 text-label text-text-secondary">{stage.deliverable}</p>}
-                      {counted && counted.total > 0 && (
+                      {(counted && counted.total > 0 || progressUnread) && (
                         <div className="mt-1 flex items-center gap-2.5">
-                          <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.count / counted.total}%` }} /></span>
-                          <span className="flex-none text-caption tabular-nums text-muted-foreground">{counted.word} {counted.count} / {counted.total}</span>
+                          {counted && counted.total > 0 && <>
+                            <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.count / counted.total}%` }} /></span>
+                            <span className="flex-none text-caption tabular-nums text-muted-foreground">{counted.word} {counted.count} / {counted.total}</span>
+                          </>}
+                          {progressUnread && <span role="status" aria-label="进度没读到" title="进度没读到" className="flex flex-none text-muted-foreground"><CircleHelp size={14} aria-hidden="true" /></span>}
                         </div>
                       )}
                     </li>
@@ -315,7 +318,6 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 })}
               </ul>}
               {goals?.nextCursor && <p className="text-label text-text-secondary">还有更多</p>}
-              {aims.length > 0 && (missed(stagesRead) || missed(milestonesRead)) && <Missed what="进度没读到" />}
             </Section>}
           </div>
         </div>

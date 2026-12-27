@@ -9,6 +9,7 @@ import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import type { TaskDetail } from "@evoloop/contracts";
 import { ask, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { Markdown, PlaceImage } from "../agent/Markdown";
+import { Reading } from "../../shell/Reading";
 import { Drawing } from "./Drawing";
 import { DocumentImages } from "./Pictures";
 import { headingOf, referenceOf, type Piece } from "./pieces";
@@ -21,11 +22,11 @@ function Outside({ url, called }: { url: string; called: string }) {
   return <>
     <button type="button" className={button} onClick={() => void ask("external.open", { url }).then(reply => setShut(!reply.ok))}>
       <ExternalLink size={14} aria-hidden="true" />{called}</button>
-    {shut && <><span role="alert" className="text-warning">{shutWords}</span><CopyButton text={url} /></>}
+    {shut && <><span role="alert">{shutWords}</span><CopyButton text={url} /></>}
   </>;
 }
 
-function Named({ name, how, children }: { name?: string | undefined; how?: string; children?: ReactNode }) {
+function Named({ name, how, children }: { name?: string | undefined; how?: ReactNode; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card px-3.5 py-3">
       {name && <b className="select-text font-semibold [overflow-wrap:anywhere]">{name}</b>}
@@ -68,14 +69,15 @@ function DocumentWords({ documentId, revisionId, under, given, onLook }: { docum
   const title = useResource("document", documentId).data?.document.title ?? "交来的文档";
   const mine = useWords(given === undefined ? documentId : null, given === undefined ? revisionId : null), read = given === undefined ? mine : given;
   const own = under === undefined ? title : undefined;
-  if (!read) return <Named name={own} how="正在读" />;
-  if (read.problem) return <Named name={own} how={read.problem}>{online && <button type="button" className={button} onClick={read.retry}>再试</button>}</Named>;
+  if (!read) return <Named name={own}><Reading /></Named>;
+  // Why it was not read is on the words, for who rests on them.
+  if (read.problem) return <Named name={own} how={<span title={read.problem}>没读到</span>}>{online && <button type="button" className={button} onClick={read.retry}>重读</button>}</Named>;
   if (read.html) return <Named name={title === under ? undefined : title}><button type="button" className={button} onClick={onLook}><Frame size={14} aria-hidden="true" />看画稿</button></Named>;
   return (
     <article aria-label={under ?? title} className={`flex flex-col gap-3 ${under === undefined ? "" : "rounded-lg border border-border bg-card px-3.5 py-3"}`}>
       {own && <h3 className="select-text text-heading">{own}</h3>}
       <div className="text-body"><DocumentImages documentId={documentId} revisionId={revisionId} words={read.words}><Markdown source={read.words} /></DocumentImages></div>
-      {!read.whole && <p role="status" className="text-text-secondary">后面还有。整份在网页工作台的“文档”里看。</p>}
+      {!read.whole && <p role="status">后面还有。整份在网页工作台的“文档”里看。</p>}
     </article>
   );
 }
@@ -83,7 +85,7 @@ function DocumentWords({ documentId, revisionId, under, given, onLook }: { docum
 type Pull = { number: number; url: string | null };
 
 function PullRequest({ pull, called = `PR ${pull.number}` }: { pull: Pull; called?: string }) {
-  return <Named name={called} how={pull.url ? undefined : "它的地址没有读到，到代码仓库里按号找。"}>
+  return <Named name={called} how={pull.url ? undefined : "没读到地址"}>
     {pull.url && <><Outside url={pull.url} called={`打开 PR ${pull.number}`} /><CopyButton text={pull.url} /></>}
   </Named>;
 }
@@ -94,8 +96,8 @@ function Thing({ delivery, pull, under, given, onLook }: { delivery: Pick<Delive
   // The pull request is below, with its own button: the same address is not offered twice.
   if (pull && number === pull.number) return null;
   if (ref?.kind === "web") return <Named name={ref.artifactRef} {...under !== undefined && { how: `版本 ${delivery.artifactRevision}` }}><Outside url={ref.artifactRef} called="在浏览器打开" /><CopyButton text={ref.artifactRef} /></Named>;
-  if (ref?.kind === "project") return <Named name={ref.artifactRef} how="这一项在网页工作台里看：打开这件任务，从交付点进去。"><CopyButton text={ref.artifactRef} /></Named>;
-  return <Named name={delivery.artifactRef} how={`在代码仓库里找它，版本 ${delivery.artifactRevision}。`}><CopyButton text={delivery.artifactRef} /></Named>;
+  if (ref?.kind === "project") return <Named name={ref.artifactRef} how="在网页工作台看"><CopyButton text={ref.artifactRef} /></Named>;
+  return <Named name={delivery.artifactRef} how={`版本 ${delivery.artifactRevision}`}><CopyButton text={delivery.artifactRef} /></Named>;
 }
 
 /** A piece of several, under its own name. */
@@ -154,7 +156,6 @@ export function Handed({ delivery, pull, linked, who, when, pieces, to, listed, 
 
   const pulls = linked.length > 0 && <section aria-label="这件任务关联的 PR" className="flex flex-col gap-2 border-t border-border pt-3.5">
     <h3 className="font-semibold">这件任务关联的 PR</h3>
-    <p className="text-text-secondary">这次交付没写明是哪个 PR。</p>
     {linked.map(item => <PullRequest key={item.number} pull={item} />)}
   </section>;
   // One not among the pieces, as one whose address was not read: said here as in the list.

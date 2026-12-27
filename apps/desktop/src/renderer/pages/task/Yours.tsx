@@ -8,7 +8,7 @@ function Outcome({ item, flowName }: { item: ConsumerObservation; flowName: stri
   const word = "flex flex-none items-center gap-1 font-semibold";
   if (item.result === "used") return <span className={word}><Check size={15} aria-hidden="true" className="text-(--role-green)" />通过</span>;
   if (returns(item, flowName)) return <span className={word}><X size={15} aria-hidden="true" className="text-destructive" />没通过</span>;
-  return <span className={`${word} text-text-secondary`}>{item.reviewVerdict === "owner" ? "交给使用者定" : "没核完，没有退回"}</span>;
+  return <span className={word}>{item.reviewVerdict === "owner" ? "等使用者定" : "没核完"}</span>;
 }
 
 export function Yours({ observations, opinion, flowName }: { observations: NonNullable<TaskDetail["observations"]>; opinion: boolean; flowName: string | null | undefined }) {

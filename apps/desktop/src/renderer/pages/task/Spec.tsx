@@ -10,7 +10,8 @@ import { resultsOf, type Mark, type Results, type Seen } from "./results";
 
 export function Story({ detail, big = false }: { detail: Facts; /** A short first paragraph is set larger, where it stands. */ big?: boolean }) {
   // The table the service writes into the body is drawn by `Acceptance`, once.
-  const words = useMemo(() => stripAcceptanceBlock(detail.revision.content), [detail.revision.content]);
+  // "关闭后下一步：无" is written by the service into the text of a Task it registers for a pull request: with nothing after, it says nothing.
+  const words = useMemo(() => stripAcceptanceBlock(detail.revision.content).replace(/^关闭后下一步：无\n?/m, ""), [detail.revision.content]);
   return <div className={`text-body ${big && leadFirst(words) ? "[&>div>p:first-child]:text-[17px] [&>div>p:first-child]:text-text-secondary" : ""}`}><Markdown source={words} /></div>;
 }
 
@@ -133,7 +134,7 @@ export function Acceptance({ detail, name, onRecords }: { detail: Facts; name: (
             </li>
           ))}
         </ol>
-      ) : conditions?.length === 0 ? <p className="text-text-secondary">还没写怎样算完成</p>
+      ) : conditions?.length === 0 ? <p>还没写怎样算完成</p>
         : <div className="text-body"><Markdown source={detail.revision.acceptance} /></div>}
       {notPass && (
         <div className="border-l-2 border-destructive pl-4">

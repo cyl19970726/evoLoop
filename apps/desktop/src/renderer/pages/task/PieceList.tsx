@@ -9,7 +9,8 @@ const icons = { pull_request: GitBranch, prototype: Frame, document: FileText, l
 export const states = { open: ["开着", "text-running"], merged: ["已合并", "text-(--role-green)"], closed: ["已关闭", "text-text-secondary"] } as const;
 
 export const button = "flex h-8 flex-none items-center gap-1.5 rounded-md border border-line-strong px-2.5 font-semibold hover:bg-selected";
-export const shutWords = "这里只打开 https 的地址，复制到浏览器里开";
+/** Said with 复制地址 beside it. */
+export const shutWords = "打不开";
 
 export function CopyButton({ text }: { text: string }) {
   const [copied, copy] = useCopied();
@@ -41,7 +42,7 @@ function Row({ piece, stacked, onShow }: { piece: Piece; stacked: boolean; onSho
         {piece.name && <span className={`min-w-0 [overflow-wrap:anywhere] ${stacked ? "" : "flex-1"}`}>{piece.name}</span>}
         {!stacked && to}
       </button>
-      {shut && url && <span className="flex flex-wrap items-center gap-2"><span role="alert" className="text-warning">{shutWords}</span><CopyButton text={url} /></span>}
+      {shut && url && <span className="flex flex-wrap items-center gap-2"><span role="alert">{shutWords}</span><CopyButton text={url} /></span>}
     </li>
   );
 }

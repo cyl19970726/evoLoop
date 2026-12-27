@@ -16,6 +16,7 @@ import { pointedFromDiff, rangeNames, samePointed } from "./pointed";
 import { Rows } from "./Rows";
 import { SayBox, useBoxed } from "./SayBox";
 import { useSteadyRead } from "./steady";
+import { Reading } from "../../shell/Reading";
 
 type Row =
   | { type: "file"; key: string; file: TurnDiffFile; open: boolean; unread: boolean }
@@ -188,9 +189,9 @@ export function Changes({ props, range, picked, bare, choose, read: fresh, focus
       </div>
       {fresh.error && <NotDone className="flex-none px-4 py-2 text-small">{fresh.error}</NotDone>}
       {!!focus && lost?.of === focus && lost.say && !data?.files.some(file => file.path === focus.path) && !notRead(focus.path) && <p role="status" className="flex-none px-4 py-2 text-small">现在的改动里没有 {focus.path.slice(focus.path.lastIndexOf("/") + 1)}</p>}
-      {!data ? <p className="px-4 py-3 text-small text-text-secondary">{fresh.error ? null : "正在读改动…"}</p>
+      {!data ? <div className="px-4 py-3">{!fresh.error && <Reading what="正在读改动" />}</div>
         : data.unavailable ? <p className="px-4 py-3 text-small text-text-secondary">{data.unavailable}</p>
-        : !data.files.length && !unread.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small text-text-secondary">这一段没有改动。</p>
+        : !data.files.length && !unread.length ? <p className="min-h-0 flex-1 px-4 py-3 text-small">没有改动</p>
         : <div className="flex min-h-0 flex-1 flex-col" {...handlers}><Rows label="改了哪些行" items={list} keyOf={keyOf} heightOf={heightOf} placeOf={placeOf} render={render} width={width} to={top} /></div>}
       {more && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-text-secondary">{more}</p>}
       <Foot props={props} data={fresh.data ?? data} again={fresh.again} />
@@ -276,7 +277,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
       {trouble && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
       {asked && undo && (
         <div role="group" aria-label="撤销本轮前" className="border-b border-border px-4 py-2.5">
-          <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部。" : "会退回这些文件。"}这一轮期间变过的，包括你自己在这段时间改的。</p>
+          <p className="pb-1.5 text-small">{asked.unlisted ? "只退下面这些，不是全部，也有你自己改的" : "会退回这些，也有你自己改的"}</p>
           {/* Why new and changed files stay, in the service's words: without it the names below read as all there was. */}
           {asked.unlisted && <NotDone className="pb-1.5 text-small">{asked.unlisted}</NotDone>}
           <div className="max-h-48 overflow-y-auto">
@@ -287,7 +288,6 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
                     <span className="min-w-0 truncate font-mono">{line.label}</span>{mark(line)}</label>}
               </li>
             ))}</ul>
-            {alone && <p className="pt-1 text-small">这几个不能单独留下。</p>}
             {!!asked.kept.length && <>
               <p className="pb-1 pt-2 text-small">这几个不退：</p>
               <ul aria-label="不会跟着退的文件">

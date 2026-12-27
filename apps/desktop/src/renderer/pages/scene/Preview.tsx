@@ -15,6 +15,7 @@ import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
 import { useEvery, useSteadyRead } from "./steady";
+import { Reading } from "../../shell/Reading";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
 const notOurs = "只能看这个会话在本机开的服务。";
@@ -277,7 +278,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
             className="absolute right-3 top-full z-10 flex w-[min(420px,calc(100%-24px))] flex-col gap-3 rounded-lg bg-card px-4 py-3.5 text-body leading-[1.6] shadow-[var(--shadow-overlay)]">
             <strong id="outside-title" className="font-semibold">在你自己的浏览器里打开？</strong>
-            <span id="outside-words">那边没有预览这层隔离：这一页能连外网，也可能读到本机别的网页存下的登录信息。</span>
+            <span id="outside-words">它能连外网，也可能读到你别的网页的登录。</span>
             <div className="flex justify-end gap-2.5">
               <Button autoFocus className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => openLeaving(false)}>不打开</Button>
               <Button variant="primary" className="h-[34px] px-[18px] @max-[260px]:px-2.5" onClick={() => { openLeaving(false); void openOutside(true); }}>打开</Button>
@@ -293,12 +294,12 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
-          {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>再试一次</Button>}
+          {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重读</Button>}
         </div>
       )}
       <div ref={pane} className={`relative flex min-h-0 flex-1 p-3 ${shownPort === null ? "justify-center" : ""}`}>
         {shownPort === null ? processes.data && !processes.data.unavailable && !processes.error ? <NoService props={props} />
-          : <p className="self-start text-small text-text-secondary">{processes.data?.unavailable ?? processes.error ?? "正在读…"}</p> : (<>
+          : processes.data?.unavailable || processes.error ? <p className="self-start text-small">{processes.data?.unavailable ?? processes.error}</p> : <Reading className="self-start" /> : (<>
           <div aria-hidden="true" className="min-w-0 flex-1" />
           <div ref={frame} aria-label="预览画面" role="region" className="relative h-full max-w-full border border-border" style={{ width: width === null ? "100%" : width + 2 }}>
             {still && (

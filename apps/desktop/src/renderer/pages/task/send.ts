@@ -12,7 +12,7 @@ import { everyMinute } from "../../../shared/day";
 import { stillWaiting } from "../../../shared/team";
 
 export const checking = "还没确认收到，正在核对。";
-export const notReceived = "服务没有收到，可以再交一次。";
+export const notReceived = "没送到，再点一次";
 
 /** Undefined while it is being read: nothing is sent then. */
 export function useKept(key: string): [kept: Kept | null | undefined, keep: (kept: Kept | null) => void] {
