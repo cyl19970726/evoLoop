@@ -53,7 +53,7 @@ export async function openDraft(key) {
   // What it is about is looked for on the board itself, which may only just come up.
   for (let i = 0; i < 40 && at.file && S.index.boards[at.file] && !docOf(at.file); i++) await new Promise(done => setTimeout(done, 50));
   const now = begunAt(at); if (!now || !S.drafts.has(key)) return;
-  const { one, said = [], ...rest } = at, things = said.flatMap((/** @type {any} */ thing) => { if (thing.file || thing.note) return [thing.file ? { file: thing.file } : { note: thing.note }]; const el = found({ ...thing, file: at.file }); return el ? [{ el: markOf(el) }] : []; });
+  const { mark, one = !!mark, said = mark ? [{ el: mark }] : [], ...rest } = at, things = said.flatMap((/** @type {any} */ thing) => { if (thing.file || thing.note) return [thing.file ? { file: thing.file } : { note: thing.note }]; const el = found({ ...thing, file: at.file }); return el ? [{ el: markOf(el) }] : []; });
   const text = drafts.get(key) ?? "", place = { ...rest, el: one && things[0] ? elOf(at.file, things[0].el) : null, ...at.ring ? { things } : {}, x: now.x, y: now.y }, spot = toStage(place.x + (at.ring?.w ?? 0), place.y), room = stageBox();
   if (spot.x < 0 || spot.y < 0 || spot.x > room.width - 320 || spot.y > room.height) fit(at.file ? S.index.boards[at.file] : at.ring ? { x: place.x, y: place.y, ...at.ring } : { x: place.x - 400, y: place.y - 250, w: 800, h: 500 }, { most: 1 });
   S.drafts.delete(key); drafts.delete(key); sayAt(place);
