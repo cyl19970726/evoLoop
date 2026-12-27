@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { hasDecisionAuthority } from "@evoloop/contracts";
 import type { ConnectorRoute, ConnectorRoutePage, ConnectorRouteRecord } from "@evoloop/contracts/message-connectors";
-import { ApiError, errorDiagnostic, errorText } from "../../shared/api";
+import { ApiError, errorDiagnostic, errorText, isUnconfirmed } from "../../shared/api";
+import { errorCode } from "../../shared/errorPresentation";
+import { operationNotFoundText } from "../../shared/submissionOutcome";
 import { RefreshCw } from "lucide-react";
 import { Button, EmptyState, ErrorState, Field, Input, ListRow, LoadingState, Notice, RefreshingIndicator, Select, StatusTag, Textarea, cn } from "@evoloop/ui";
 import { date, href } from "../../shared/ui/shared";
@@ -130,7 +132,10 @@ export function ConnectorPage({ context }: { context: MutationContext }) {
       const operation = await client.operation(pending);
       if (operation.id !== pending || operation.result.projectId !== projectId) throw new Error("操作回执范围不匹配");
       forget(); setNotice(reconciledNotice(operation.result.conversationLabel, operation.result.version)); setReadAgain(value => value + 1);
-    } catch (cause) { setError(`原操作仍未确认：${errorText(cause)}。保留原 ID 和原请求，稍后再查回。`); }
+    } catch (cause) {
+      // The service answered that it has no record of it, or the read itself failed and found nothing out.
+      setError(errorCode(cause) === "CONNECTOR_OPERATION_UNCONFIRMED" ? operationNotFoundText : `原操作仍未确认：${errorText(cause)}。保留原 ID 和原请求，稍后再查回。`);
+    }
     finally { setBusy(false); }
   }
   async function create(event: FormEvent) {
@@ -168,7 +173,7 @@ export function ConnectorPage({ context }: { context: MutationContext }) {
       forget(); setForm(previous => ({ ...previous, bindingId: crypto.randomUUID() }));
       setNotice(createdNotice(saved.conversationLabel)); setReadAgain(value => value + 1);
     } catch (cause) {
-      if (!accepted && cause instanceof ApiError && cause.status > 0) { forget(); setError(`创建被拒绝：${errorText(cause)}`); }
+      if (!accepted && cause instanceof ApiError && !isUnconfirmed(cause)) { forget(); setError(`创建被拒绝：${errorText(cause)}`); }
       else setError(`创建结果未确认：${errorText(cause)}。原操作已保存，请先按原 ID 查回。`);
     }
     finally { setBusy(false); }
@@ -191,7 +196,7 @@ export function ConnectorPage({ context }: { context: MutationContext }) {
       if (saved.version !== result.route.version || saved.state !== state) throw new Error("更新结果尚未读回");
       forget(); setNotice(stateChangedNotice(saved.conversationLabel, saved.state, saved.version)); setReadAgain(value => value + 1);
     } catch (cause) {
-      if (!operationId || !accepted && cause instanceof ApiError && cause.status > 0) {
+      if (!operationId || !accepted && cause instanceof ApiError && !isUnconfirmed(cause)) {
         forget(); setError(`状态变更未提交：${errorText(cause)}`); setReadAgain(value => value + 1);
       } else setError(`状态变更结果未确认：${errorText(cause)}。原操作已保存，请先按原 ID 查回。`);
     }

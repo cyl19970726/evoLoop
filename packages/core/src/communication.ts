@@ -27,8 +27,8 @@ export async function communicationRule(reader: Reader, request: CommunicationRe
   sessionSigner?(sessionId: string): Promise<string | null>;
   identityDiagnostic?: string | undefined;
   /**
-   * Present when the project's team.yml declares channels: whether this sender may message this receiver inside a Task
-   * both take part in. Absent, any two participants may (the rule before team channels).
+   * Present when the project's team.yml declares channels, or cannot be read (then no pair may): whether this sender may message this
+   * receiver inside a Task both take part in. Absent, any two participants may (the rule before team channels).
    */
   taskChannel?(sender: string, receiver: string): boolean;
 }) {

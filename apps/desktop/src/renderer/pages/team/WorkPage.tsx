@@ -154,7 +154,7 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
     return seat?.sessionId ? { ...task, at: { ...task.at, by: seat.sessionId } } : task;
   });
   const flow = flowOf(work?.tasks ?? [], stops.map(({ id, member, since, taskId }) => ({ id, memberId: member.id, since, ...taskId !== undefined && { taskId } })),
-    { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
+    { map: places, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" }, now);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   // Of those that wait too long, as many as are listed at first: each is one more thing to ask for.

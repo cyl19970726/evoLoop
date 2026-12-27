@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import type { Command } from "@evoloop/contracts";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { RoleSettingsRevision, RoleSettingsSpec } from "@evoloop/contracts/role-settings";
-import type { Team } from "@evoloop/contracts/team-spec";
+import { teamChannels, type Team } from "@evoloop/contracts/team-spec";
 import { flowProblems, type FlowRevision, type FlowSpec } from "@evoloop/contracts/flow";
 import { RequestInputError } from "./requests.js";
 import { readManifest } from "./team-manifest.js";
@@ -63,8 +63,8 @@ const teamOf = (files: ProjectFile[]) => files.find(f => f.kind === "team");
 /**
  * What the files ask of each other and of the applied project: every member's Role exists (in the directory or the
  * project); every Flow step names a member bound to a Session; no two Flows claim a task kind; the notice target is a
- * member; and, where channels are declared, every member with a Session can receive work (a channel, a Flow step or the
- * notices).
+ * member; and, where channels are declared, every member with a Session can receive work (a channel, a line its squad
+ * brings, a Flow step or the notices).
  */
 export function projectProblems(files: ProjectFile[], applied: AppliedState): ProjectProblem[] {
   const problems: ProjectProblem[] = [];
@@ -94,7 +94,7 @@ export function projectProblems(files: ProjectFile[], applied: AppliedState): Pr
   }
   if (team?.channels) {
     const reached = new Set<string>();
-    for (const c of team.channels) ("between" in c ? c.between : [c.to]).forEach(n => reached.add(n));
+    for (const c of teamChannels(team)) ("between" in c ? c.between : [c.to]).forEach(n => reached.add(n));
     if (team.notices) reached.add(team.notices.to);
     for (const f of flowFiles) for (const c of (f.manifest.intent as { spec: FlowSpec }).spec.checks) c.to.forEach(n => reached.add(n));
     for (const m of team.members) if (m.sessionId && !reached.has(m.name))

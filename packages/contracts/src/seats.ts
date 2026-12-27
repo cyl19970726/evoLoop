@@ -212,7 +212,8 @@ export interface SeatReader {
   /** Work of a Task done in this Session between the two times, newest first. */
   work(sessionId: string, from: string | null, to: string | null, before: string | null, limit: number): Promise<SeatWorkItem[]>;
   /** Every applied team.yml, oldest first. */
-  teamHistory(): Promise<Array<{ version: number; spec: import("./team-spec.js").Team | null; actorId: string; reason: string; at: string }>>;
+  /** Every team revision, oldest first. One this version cannot read keeps its place, with `unreadable` naming the part (team-spec.ts, readTeam). */
+  teamHistory(): Promise<Array<{ version: number; spec: import("./team-spec.js").Team | null; unreadable: string | null; actorId: string; reason: string; at: string }>>;
   liveSessions(): Promise<Array<{ sessionId: string; roleId: string; state: string }>>;
   /** A Turn is under way in the Session (a message or a Run). */
   busy(sessionId: string): Promise<boolean>;
@@ -280,5 +281,7 @@ export interface SeatPlan {
   seats: SeatPlanEntry[];
   /** Ready Sessions no seat would hold: register them by hand if they are resident agents. */
   unseatedSessions: Array<{ sessionId: string; roleId: string; state: string }>;
+  /** Team revisions this version cannot read: main Sessions that changed in them are not in the past shown here. Absent when there are none. */
+  unreadableTeam?: Array<{ version: number; part: string }>;
   hash: string;
 }

@@ -253,15 +253,18 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
 /** Whether it is theirs by that name: their role's, or one of their Sessions'. */
 export const isSeatOf = (member: Pick<TeamMember, "roleId" | "sessionIds">, id: string | null | undefined): boolean => !!id && (member.roleId === id || member.sessionIds.includes(id));
 
-/** Who is at what, by the Turns that have no end, whenever they began: the Tasks who has them is at, and those that are being tried. */
-export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state" | "lead">>): Pick<Known, "tried" | "made" | "away"> {
+/**
+ * Who is at what, by the Turns that have no end, whenever they began: the Tasks who has them is at, and those that are being tried. `fresh`: the Turns
+ * were read just now. Else the goal map may be the newer of the two, and that somebody is at another Task takes nothing back of what it says.
+ */
+export function atNow(tasks: ReadonlyArray<{ id: string; at: StandsAt }>, turns: readonly DayTurn[], members: ReadonlyArray<Pick<TeamMember, "id" | "roleId" | "sessionId" | "sessionIds" | "state" | "lead">>, fresh = true): Pick<Known, "tried" | "made" | "away"> {
   const memberOf = (id: string | null) => members.find(member => id !== null && member.sessionIds.includes(id)), at = new Map(tasks.map(task => [task.id, task.at]));
   const tried = new Set<string>(), made = new Set<string>(), busy = new Set<string>();
   for (const { taskId, sessionId, to, waits } of turns) {
     const task = taskId ? at.get(taskId) : undefined, who = memberOf(sessionId);
     // The state is the one of the Session it is talked to in; another of its Sessions is at work while its Turn has no end.
     if (!taskId || to !== null || waits || who && who.sessionId === sessionId && who.state !== "working") continue;
-    busy.add(sessionId);
+    if (fresh) busy.add(sessionId);
     if (!task) continue;
     const of = (id: string | null) => id === sessionId || !!who && isSeatOf(who, id);
     if (task.waits !== "try") { if (of(task.by)) made.add(taskId); }

@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { Team } from "@evoloop/contracts/team-spec";
+import { runCli } from "../src/application.ts";
+import { squadWords } from "../src/squad-words.ts";
 import { projectHash, projectPlan, projectProblems, readProjectDirectory, type AppliedState } from "../src/project-manifest.ts";
 
 const example = (name: string) => fileURLToPath(new URL(`../../../examples/teams/${name}/`, import.meta.url));
@@ -82,4 +85,80 @@ test("a changed Leader text plans role.revise without a first Task, since the bo
   assert.throws(() => projectPlan(business, applied(intent.proposal)), /keeps templateKey lead and roleClass system/);
   // A Role that has a first Task still has to name it in the file.
   assert.throws(() => projectPlan(files, applied({ ...intent.proposal, firstTaskId: "00000000-0000-4000-8000-000000000996" })), /needs a firstTaskId/);
+});
+
+test("a team with squads: the plan says who leads whom and what reaches whom, and a leader's lines count as a way to be reached", async t => {
+  const root = await mkdtemp(join(tmpdir(), "project-squads-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await cp(example("evoloop-dev"), root, { recursive: true });
+  const file = join(root, "team.yml"), text = await readFile(file, "utf8");
+  const words = async (squads: string) => {
+    await writeFile(file, text + squads);
+    return squadWords((await readProjectDirectory(root)).files.find(f => f.kind === "team")!.manifest.intent.spec as Team);
+  };
+  assert.deepEqual(await words(""), [], "a team without squads: nothing more is said");
+
+  const alone = await words("  squads:\n    - { name: checks, title: 检查组, members: [check, check-2] }\n");
+  assert.deepEqual(alone, ["检查组（checks）：check、check-2。没有组长，只是归在一起看，谁能找谁、通知到谁都不变。", "不在组里的：impl、impl-hard、architecture。照旧。"]);
+
+  const led = (await words("  squads:\n    - name: dev\n      title: 开发组\n      lead: architecture\n      members: [impl, impl-hard]\n      decides: [assign, rework]\n      up: { stuck: 30m, done: now }\n")).join("\n");
+  assert.match(led, /开发组（dev）：architecture 带 impl、impl-hard。/);
+  assert.match(led, /architecture 能定的，只对本组的任务：开工、派给组里的人、收回；退回重做。/);
+  assert.match(led, /卡住，30 分钟没管就告诉 leader；又没过，4 小时没管就告诉 leader，管着的一天说一次；真用过，马上也告诉 leader。/);
+  assert.match(led, /不在组里的：check、check-2。照旧。/);
+  assert.match(led, /有组长的组现在只能检查、看计划，还写不进去/);
+
+  // impl-hard and architecture are in no channel, but architecture leads impl-hard.
+  const quiet = text.replace("between: [impl, impl-hard, check, check-2, architecture]", "between: [impl, check, check-2]");
+  const codes = async (squads: string) => { await writeFile(file, quiet + squads); return projectProblems((await readProjectDirectory(root)).files, empty).map(p => `${p.code} ${p.message.split(" ")[1]}`); };
+  assert.deepEqual(await codes(""), ["MEMBER_UNREACHABLE impl-hard"]);
+  assert.deepEqual(await codes("  squads:\n    - { name: dev, lead: architecture, members: [impl-hard] }\n"), []);
+  assert.deepEqual(await codes("  squads:\n    - { name: dev, members: [impl-hard, architecture] }\n"), ["MEMBER_UNREACHABLE impl-hard"], "without a leader it brings no line");
+});
+
+test("a squad written wrong is refused with the field and the reason, not the field alone", async t => {
+  const root = await mkdtemp(join(tmpdir(), "project-squad-wrong-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await cp(example("evoloop-dev"), root, { recursive: true });
+  const file = join(root, "team.yml"), text = await readFile(file, "utf8");
+  await writeFile(file, text + "  squads:\n    - { name: dev, title: 开发组, lead: leader, members: [impl, nobody] }\n");
+  await assert.rejects(readProjectDirectory(root), (error: Error) => /spec\.squads\.0\.members \(「开发组」的 nobody 不是团队成员/.test(error.message) &&
+    /spec\.squads\.0\.lead \(leader 是统筹/.test(error.message));
+});
+
+test("a squad with a leader is planned but not applied yet: refused before the first Role is touched", async t => {
+  const root = await mkdtemp(join(tmpdir(), "project-squad-apply-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, "files");
+  await cp(example("evoloop-dev"), dir, { recursive: true });
+  const file = join(dir, "team.yml"), text = await readFile(file, "utf8"), projectId = "10000000-0000-4000-8000-000000000301";
+  const sent: string[] = [];
+  const http = mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/api/session") return Response.json({ principal: { actorId: "owner", projectIds: [projectId] } });
+    if (path === "/api/commands") { const c = JSON.parse(String(init!.body)); sent.push(c.type); return Response.json({ status: "applied", operationId: c.operationId, version: 1, entityId: projectId }); }
+    return path.endsWith("/team") ? Response.json(null) : Response.json({ items: [] });
+  });
+  t.after(() => http.mock.restore());
+  const run = async (...args: string[]) => {
+    let out = "", err = "";
+    const code = await runCli([...args, "--create-operation", "00000000-0000-4000-8000-000000000999"], { EVOLOOP_TOKEN: "fixture", EVOLOOP_PROJECT: projectId, EVOLOOP_STATE_DIR: join(root, "state") },
+      { stdout: s => out += s, stderr: s => err += s });
+    return { code, data: out && JSON.parse(out), err };
+  };
+  assert.equal("squads" in (await run("project", "plan", dir)).data, false, "a directory without squads is planned as it always was");
+
+  await writeFile(file, text + "  squads:\n    - { name: dev, lead: architecture, members: [impl, impl-hard] }\n");
+  const led = await run("project", "plan", dir);
+  assert.equal(led.code, 0, led.err);
+  assert.match(led.data.squads[0], /dev：architecture 带 impl、impl-hard/);
+  const early = await run("project", "apply", dir, "--hash", led.data.hash);
+  assert.equal(early.code, 2);
+  assert.match(early.err, /有组长的组现在只能检查、看计划/);
+  assert.equal(sent.length, 0, "nothing was applied");
+
+  await writeFile(file, text + "  squads:\n    - { name: dev, members: [impl, impl-hard] }\n");
+  const alone = await run("project", "plan", dir), applied = await run("project", "apply", dir, "--hash", alone.data.hash);
+  assert.equal(applied.code, 0, applied.err);
+  assert.ok(sent.includes("team.configure"));
 });
