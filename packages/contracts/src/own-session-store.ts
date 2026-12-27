@@ -12,6 +12,8 @@ export const ownSessionScope = (id: string) => `own-session:${id}`;
 export const ownSessionIsDoingIt = "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。";
 /** The same once the Session does not go on: the Leader is told why. */
 export const ownSessionIsStuck = "会话接着做不下去，原因由服务发给组长，等组长定。";
+/** The same once its pull request was merged with nothing handed in that holds: nobody is at it any more. The Leader is told first, where he can be. */
+export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，等组长收。";
 export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");
 
 /** What the service keeps about an own Session. `own-sessions.ts` is what clients see of it. */

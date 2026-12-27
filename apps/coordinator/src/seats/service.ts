@@ -5,7 +5,7 @@ import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } fr
 import type { OwnSessionAskable } from "@evoloop/contracts/own-session-questions";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { teamUnreadable } from "@evoloop/contracts/team-spec";
-import { sessionSendBlock, waitCodeOf, whileReadOnly, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { clearsByItself, holdMarks, sessionSendBlock, waitCodeOf, whileReadOnly, whileReadOnlyHeld, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { toMediaRef } from "@evoloop/contracts/session-media";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
@@ -133,13 +133,13 @@ export class SeatService {
    * their order and reason show. A Turn running now can still be spoken into.
    */
   private async stopped(reader: Reader, sessionId: string): Promise<SeatBlock | null> {
-    const held = await seats(reader).recoveryHold(sessionId, this.deps.readOnly);
+    const { held } = await seats(reader).stop(sessionId, this.deps.readOnly);
     return held ? recoveryBlock(held, !!held.providerWide && await seats(reader).otherProvider(sessionId)) : null;
   }
   /** What is said of a Turn still being checked: by nobody, where the service can only be read. */
   private async unsettled(reader: Reader, sessionId: string) {
     const held = await seats(reader).unsettled(sessionId);
-    return held && { ...held, reason: whileReadOnly(held.reason, this.deps.readOnly) };
+    return held && whileReadOnlyHeld(held, this.deps.readOnly);
   }
   private async summary(reader: Reader, seat: SeatRecord, messagesEnabled: boolean, held: SeatMessageRecord[]): Promise<SeatSummary> {
     const current = (await seats(reader).tenures(seat.seatId, null, 1))[0];
@@ -314,23 +314,28 @@ export class SeatService {
       if (message?.state === "queued") {
         // The reason is shown only while it still holds: once the Turn is over, nothing claims the agent is busy.
         const unsettled = await this.unsettled(reader, row.sessionId);
-        const stopped = unsettled ?? await seats(reader).recoveryHold(row.sessionId, this.deps.readOnly);
+        const stop = await seats(reader).stop(row.sessionId, this.deps.readOnly), stopped = unsettled ?? stop.held;
+        let again: { blockedReason: string | null } | null = null;
         const code: SeatWaitCode | null = stopped?.code ??
           (waitCodeOf(message.blockedReason) === "PROVIDER_HELD" ? "PROVIDER_HELD" :
             await seats(reader).busy(row.sessionId) ? row.waitCode ?? "SESSION_BUSY" :
-              await seats(reader).retrying(row.sessionId) ? "RATE_LIMITED" : null);
+              (again = await seats(reader).retrying(row.sessionId)) ? "RATE_LIMITED" : null);
+        // Sent again by itself: not in a service that can only be read, nor while the model service is paused or somebody has to act on one of the two.
+        const alone = !this.deps.readOnly && !stop.pausedFor && clearsByItself(message.blockedReason) && clearsByItself(again?.blockedReason);
         // The queue found out at their turn that what they carry cannot go: they wait for their sender, whatever else is going on.
         const media = attachments.length ? /^(MEDIA_NOT_STORED|IMAGE_INPUT_UNSUPPORTED): (.+)$/s.exec(message.blockedReason ?? "") : null;
         if (media) waiting = { code: media[1] as SeatAttachmentCode, canRelease: false,
           reason: media[1] === "MEDIA_NOT_STORED" ? `${media[2]}先把排着的这句撤回。` : WAITING.IMAGE_INPUT_UNSUPPORTED };
         else if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
-          canRelease: stopped.canRelease } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
+          canRelease: stopped.canRelease, ...holdMarks(stopped) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly),
+          ...(code === "RATE_LIMITED" ? { canRelease: false, ...(alone ? { recovers: true } : {}) } : {}),
+          ...(code === "PROVIDER_HELD" ? holdMarks(stop) : {}) };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
       content: row.content, context: row.context, ...(attachments.length ? { attachments } : {}), state: row.state, delivery: open ? null : row.delivery, sending, unconfirmed,
       sessionKey: row.sessionId ? sessionKey(row.sessionId) : null, sessionMessageId: row.state === "sent" ? row.sessionMessageId : null,
-      held: row.state === "held" ? row.held && { ...row.held, reason: whileReadOnly(row.held.reason, this.deps.readOnly) } : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
+      held: row.state === "held" ? row.held && whileReadOnlyHeld(row.held, this.deps.readOnly) : null, waiting, version: row.version, createdAt: row.createdAt, updatedAt: row.updatedAt };
   }
   private read(projectId: string, row: SeatMessageRecord) {
     return this.deps.uow.read(projectId, reader => this.view(reader, row));
@@ -474,7 +479,7 @@ export class SeatService {
   }
   /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
   private keep(row: SeatMessageRecord, block: SeatBlock) {
-    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease &&
+    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease && row.held.recovers === block.recovers && row.held.pausedFor === block.pausedFor &&
       row.held.actions.join() === block.actions.join()
       ? Promise.resolve(row)
       : this.save(row, { held: block, waitCode: null });

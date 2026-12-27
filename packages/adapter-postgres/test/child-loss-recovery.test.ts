@@ -548,12 +548,12 @@ test("a person who sent the message is never answered this way, not even through
 
 test("the stop sign waits only while the system may still open the gate; then a person can release it", async () => {
   const { s } = await interruptedByLoss("stdout_closed");
-  assert.equal((await readRecoveryHold(pool, p, s))?.canRelease, false);
+  const soon = await readRecoveryHold(pool, p, s); assert.deepEqual([soon?.canRelease, soon?.recovers], [false, true]);
   const later = await readRecoveryHold(pool, p, s, 0); // as it reads once the wait is over
-  assert.equal(later?.canRelease, true);
+  assert.equal(later?.canRelease, true); assert.equal("recovers" in later!, false);
   assert.doesNotMatch(later!.reason, /自动恢复/);
   // Where the service can only be read the wait is not over before another version is installed, and that one opens it.
-  const reading = await readRecoveryHold(pool, p, s, 0, true); assert.equal(reading?.canRelease, false); assert.match(reading!.reason, /要等装上新版才会恢复.*不会重做/);
+  const reading = await readRecoveryHold(pool, p, s, 0, true); assert.equal(reading?.canRelease, false); assert.equal("recovers" in reading!, false); assert.match(reading!.reason, /要等装上新版才会恢复.*不会重做/);
 });
 
 test("a message sent again after a service without room is a new attempt: a later interruption of it is not taken for the old loss", async () => {
