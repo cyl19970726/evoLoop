@@ -45,7 +45,7 @@ function mapsOf(moved, then, n) {
 }
 /** @param {number} n */
 export async function compare(n) {
-  await flush();
+  if (!await flush() && onItsWay()) return void toast("刚才改的还没存上，先不比");
   const then = await net.version(n), was = then.files, all = [...new Set([...then.index.order ?? [], ...S.index.order])], pairs = all.filter(path => was[path]?.text !== S.files.get(path)?.text || (then.index.boards[path]?.title ?? "") !== (S.index.boards[path]?.title ?? "") || then.index.boards[path]?.w !== S.index.boards[path]?.w || then.index.boards[path]?.h !== S.index.boards[path]?.h);
   const narrow = innerWidth <= 720, room = (/** @type {boolean} */ big) => (Math.min(innerWidth - 56, 1320) - (narrow ? 42 : 80)) / (big || narrow ? 1 : 2);
   const view = (/** @type {string} */ path, /** @type {any} */ board, /** @type {number | undefined} */ version, /** @type {boolean} */ here, /** @type {string[]} */ rings) => {

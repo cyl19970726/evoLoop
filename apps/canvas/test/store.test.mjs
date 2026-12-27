@@ -69,6 +69,18 @@ test("what waits does not give way while the list is wrong, when nothing could k
   await mends(); await till(() => !page.S.saving, "it is settled"); assert.deepEqual([await text(N), page.S.files.get(N).text, await texts()], [again, again, [put, mine]]);
   assert.equal(page.says().includes(WAITS), false); assert.ok(page.says().some(one => one.includes("带走")), page.says().join());
 });
+test("what waited does not give way either when it is sent and does not arrive: the service is gone in that moment, or the list goes wrong again and the page reads everything anew", async t => {
+  for (const path of [N, B]) for (const how of ["gone", "wrong again"]) {
+    const { page, at, text, folder, breaks, mends } = await begun(t), mine = its.replace("领走", "带走"), again = its.replace("领走", "拿走"), said = `${path} ${how}`;
+    if (path === B) { page.commit("改字", { files: { [B]: put } }); assert.equal(await page.flush(), true); }
+    await breaks(); await writeFile(at(path), its); await till(() => page.S.broken && page.S.files.get(path).text === its, "the page has heard of both"); page.commit("改字", { files: { [path]: mine } }); assert.equal(await page.flush(), false);
+    const heard = page.news.length; await writeFile(at(path), again); await till(() => page.news.length > heard, "both wrote in one place"); let went = false;
+    page.sending = async () => { page.sending = null; went = true; if (how === "gone") throw new Error("gone"); await breaks(); await page.refresh(); };
+    await mends(); await till(() => went, "it is sent"); if (how === "gone") await till(() => page.says().some(one => one.startsWith("没有存上")), "it did not arrive"); await page.refresh(); await pause(100);
+    assert.equal(page.S.files.get(path).text, mine, said); assert.equal(page.S.saving, true, said); assert.equal(page.says().includes("用我的"), false, said);
+    await mends(); await page.flush(); await till(() => !page.S.saving, "it is settled"); const all = [await text(path)]; for (const { n } of await folder.versions()) all.push((await folder.version(n)).texts[path]?.text); for (const one of [mine, again]) assert.ok(all.includes(one), `${said}: ${one}`); page.close();
+  }
+});
 test("what was written and taken back while it waited waits no more, and what the agent wrote meanwhile comes with the list", async t => {
   const { page, at, text, breaks, mends, writes } = await begun(t), again = its.replace("领走", "拿走");
   await breaks(); await writeFile(at(N), its); await till(() => page.S.broken && page.S.files.get(N).text === its, "the page has heard of both");
@@ -89,10 +101,15 @@ test("both writing in one place while no version can be kept waits as well, and 
   await page.hears(); await mends(); await till(() => !page.S.saving, "it is settled"); assert.deepEqual([await text(new_), await text(N)], [its, its]);
   const all = []; for (const { n } of await folder.versions()) all.push(...Object.entries((await folder.version(n)).texts).map(([path, file]) => `${path} ${file.text}`)); for (const one of [`${new_} ${more}`, `${N} ${put}`, `${N} ${its.replace("领走", "带走")}`]) assert.ok(all.includes(one), one);
 });
-test("the canvas does not go back to an older version over what waits", async t => {
-  const { page, folder, at, breaks, mends, writes, texts } = await begun(t, { own: true }), { backTo } = await import("../src/web/side/compare.mjs"), { n } = await folder.keep("先留一版", "使用者");
+test("the canvas does not go back to an older version over what waits, and makes no picture without it", async t => {
+  const { page, folder, at, breaks, mends, writes, texts } = await begun(t, { own: true }), { backTo, compare } = await import("../src/web/side/compare.mjs"), { copyAs, save } = await import("../src/web/edit/clip.mjs"), { net } = await import("../src/web/base/net.mjs"), { n } = await folder.keep("先留一版", "使用者");
   await breaks(); await writeFile(at(N), its); await till(() => page.S.broken && page.S.files.get(N).text === its, "the page has heard of both"); writes(more); await page.flush();
   await backTo(n); assert.equal(page.S.files.get(N).text, more); assert.ok(page.says().includes("刚才改的还没存上，先不回去"), page.says().join());
+  await compare(n); assert.ok(page.says().includes("刚才改的还没存上，先不比"), page.says().join());
+  // A picture is made from the folder: it would not have what was just written, and be called done. Of another board it can be made.
+  let made = []; net.picture = async ask => { made.push(ask.files); throw new Error("nothing is drawn here"); }; page.S.sel.boards.add(N);
+  await copyAs("png"); await save({ format: "png", files: [N] }); await save({ format: "pdf" }); assert.deepEqual(made, []); assert.ok(page.says().includes("刚才改的还没存上，等存上了再做") && !page.says().some(one => one.startsWith("没有复制上")), page.says().join());
+  await save({ format: "png", files: [B] }); assert.deepEqual(made, [[B]]); page.S.sel.boards.clear();
   await mends(); await till(() => !page.S.saving, "it is saved"); await backTo(n); assert.equal(page.S.files.get(N).text, put); assert.equal((await texts()).at(-1), more); assert.equal(await page.flush(), true);
 });
 test("a board taken away while the list cannot be read goes once it can be, and one the agent took away while the person wrote on it comes back with that", async t => {
@@ -125,6 +142,12 @@ test("what goes away with a board that somebody else wrote in that very moment i
     await till(() => !page.S.saving, "it is settled"); await assert.rejects(text(path), { code: "ENOENT" });
     const all = []; for (const { n } of await folder.versions()) all.push(...Object.values((await folder.version(n)).texts).map(file => file.text)); assert.ok(all.includes(more), list); assert.ok(all.includes(put), list); assert.ok(page.says().includes("放回来"), page.says().join()); page.close();
   }
+});
+test("nor while it has not read anew what the next run has: once more is enough", async t => {
+  const { page, folder, at, breaks, writes, text, mends, service } = await begun(t); for (let i = 0; i < 5; i++) { writes(put.replace("周一", `周一 ${i}`)); await page.flush(); }
+  await till(() => page.news.at(-1)?.seq > 5, "it has heard how far the first has got"); page.close(); await service.close(); await breaks(); await writeFile(at(N), its); const next = await serve(await Folder.open(folder.root)); t.after(() => next.close()); page.url = next.url;
+  const sent = page.saves; writes(more); await page.flush(); await pause(1500); assert.ok(page.saves <= sent + 2, `${page.saves - sent} times`); assert.equal(page.S.saving, true);
+  await page.refresh(); await page.hears(); await mends(); await till(() => !page.S.saving, "it is settled"); const all = [await text(N)]; for (const { n } of await folder.versions()) all.push((await folder.version(n)).texts[N]?.text); assert.ok(all.includes(more) && all.includes(its), "both are there");
 });
 test("another run of the service counts anew: a page that has saved much with the one before does not send again and again either", async t => {
   const { page, folder, at, breaks, writes, text, texts, mends, service } = await begun(t); for (let i = 0; i < 5; i++) { writes(put.replace("周一", `周一 ${i}`)); await page.flush(); }

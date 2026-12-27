@@ -1,5 +1,6 @@
 // The page's own way of saving, without a browser: its store as it is, on the real service, with the little it needs of a page put there. What is said at
-// the bottom of the page can be read; how often it saves is counted; an answer can be held back.
+// the bottom of the page can be read; how often it saves is counted; an answer can be held back, and
+// something can be done as a save goes out, or keep it from going (`sending`).
 const real = globalThis.fetch;
 /** @type {any} */ let now = null;
 const made = () => {
@@ -9,8 +10,8 @@ const made = () => {
   Object.defineProperty(el, "firstElementChild", { get: () => el.children[0] ?? null });
   return el;
 };
-Object.assign(globalThis, { window: globalThis, location: { origin: "" }, document: { createElement: made, body: made(), activeElement: null } });
-globalThis.fetch = async (path, given) => { const page = now; if (path === "/api/save") page.saves++; const answer = await real(new URL(String(path), page.url), given); if (path === "/api/save") await page.held; return answer; };
+Object.assign(globalThis, { window: globalThis, addEventListener() {}, location: { origin: "" }, document: { createElement: made, body: made(), activeElement: null } });
+globalThis.fetch = async (path, given) => { const page = now; if (path === "/api/save") { page.saves++; await page.sending?.(); } const answer = await real(new URL(String(path), page.url), given); if (path === "/api/save") await page.held; return answer; };
 // A word that stays at the bottom for minutes is not what a test waits for in the end.
 const later = globalThis.setTimeout; let longest = 0;
 globalThis.setTimeout = /** @type {any} */ ((work, ms, ...more) => { longest = Math.max(longest, ms ?? 0); const timer = later(work, ms, ...more); if (ms > 5000) timer.unref(); return timer; });
