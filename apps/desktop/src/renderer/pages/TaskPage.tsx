@@ -105,7 +105,9 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const queue = notThere(line) ? { trust: "fresh" as const, entry: null } : { trust: lineTrust, entry: line.data?.entry ?? null };
   // What a press goes by: the Task and how it stands, who has it, and where the goal map puts it.
   const taskRead = useResource("task", taskId), meRead = useResource("me");
-  const current = useCurrent(taskRead, assigned, map), pulls = useResource("taskPullRequests", taskId).data;
+  const current = useCurrent(taskRead, assigned, map), pullsRead = useResource("taskPullRequests", taskId);
+  // What is still held of a reading that could not be had again is of then: each is taken as one the service failed to read.
+  const pulls = useTrust(pullsRead) === "old" && pullsRead.data ? { ...pullsRead.data, items: pullsRead.data.items.map(item => ({ ...item, stale: true })) } : pullsRead.data;
   // What holds the page still goes by less: the Task is the service's, and what decides its time has been asked for, whether or not it was had.
   const heard = (read: { freshness: string }) => read.freshness === "current" || read.freshness === "failed";
   const asRead = taskRead.freshness === "current" && heard(map) && heard(meRead);
