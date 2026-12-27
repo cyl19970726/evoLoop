@@ -4,7 +4,7 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@evoloop/ui";
-import { ChevronDown, ChevronRight, FileDiff } from "lucide-react";
+import { ChevronDown, ChevronRight, FileDiff, FolderTree } from "lucide-react";
 import type { SceneChanges, SceneTree, SceneTreeEntry } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { columns, diffLines, type Placed } from "./diff";
@@ -40,7 +40,7 @@ function Directory({ path, got }: { path: string; got(path: string, value: Scene
 export interface Folds { open: ReadonlySet<string>; to: string | null }
 type Fold = (change: (now: Folds) => Folds) => void;
 
-function Tree({ chosen, choose, folds, fold, changed, untold }: { chosen: string | null; choose(path: string): void; folds: Folds; fold: Fold; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null; untold: string | null }) {
+function Tree({ className, chosen, choose, folds, fold, changed, untold }: { className: string; chosen: string | null; choose(path: string): void; folds: Folds; fold: Fold; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null; untold: string | null }) {
   const [only, setOnly] = useState(false);
   const { open, to } = folds;
   // Down to the one that is open, once for each file: a folder shut by hand stays shut until another file is.
@@ -82,7 +82,7 @@ function Tree({ chosen, choose, folds, fold, changed, untold }: { chosen: string
     <button type="button" aria-pressed={on} onClick={() => setOnly(value)} className={`h-7 flex-1 rounded-[5px] text-label ${on ? "bg-selected" : "text-text-secondary"}`}>{name}</button>
   );
   return (
-    <nav aria-label="文件" className="flex w-[212px] flex-none flex-col border-r border-border p-2">
+    <nav aria-label="文件" className={`flex w-[212px] flex-none flex-col border-r border-border p-2 ${className}`}>
       <div className="mb-2 flex rounded-[7px] border border-border p-0.5">{tab(changed ? `改过的 ${changed.length}` : "改过的", only, true)}{tab("全部", !only, false)}</div>
       {!only && ["", ...open].map(path => <Directory key={path} path={path} got={got} />)}
       {only && (untold ?? (changed?.length === 0 ? "还没改过文件。" : null)) && <p role="status" className="px-2 py-1 text-small text-text-secondary">{untold ?? "还没改过文件。"}</p>}
@@ -174,7 +174,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   const note = fresh.error && !data ? fresh.error : !data ? "正在读…" : data.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : null;
   return (
     <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex h-11 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5">
+      <div className="flex h-11 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5 @max-[360px]:h-auto @max-[360px]:flex-wrap @max-[360px]:py-1.5">
         <h3 className="min-w-0 truncate font-mono text-small" title={path}>{path}</h3>
         {saying && !!fresh.data && (fresh.data.kind === "text" || fresh.data.kind === "html") && fresh.data.text !== text && <Button variant="secondary" size="compact" onClick={() => setPick(null)}>有新改动</Button>}
         <span className="flex-1" />
@@ -204,10 +204,17 @@ export function Files({ props, read: { data: listed, error }, chosen, choose, fo
   const picture = chosen !== null && patch?.change !== "delete" && isPicture(chosen) ? chosen : null;
   const around = useSteadyRead("scene.tree", picture === null ? null : { path: folderOf(picture) });
   const beside = picture === null || !around.data ? [] : picturesIn(folderOf(picture), around.data.items);
+  // Where the side cannot hold the list and 360 for a file, it shows one of the two: the file once one is open, the list when asked back to it.
+  // The other stays laid out, unseen, so that it is where it was left.
+  const [listing, setListing] = useState(false), reading = chosen !== null && !listing;
+  const aside = "@max-[572px]:invisible @max-[572px]:absolute @max-[572px]:inset-0";
   return (
-    <div className="flex min-h-0 flex-1">
-      <Tree chosen={chosen} choose={choose} folds={folds} fold={fold} changed={changed} untold={untold} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="@container relative flex min-h-0 flex-1">
+      <Tree className={`@max-[572px]:w-full @max-[572px]:border-r-0 ${reading ? aside : ""}`} chosen={chosen} choose={path => { setListing(false); choose(path); }}
+        folds={folds} fold={fold} changed={changed} untold={untold} />
+      <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${reading ? "" : aside}`}>
+        {chosen !== null && <div className="flex-none border-b border-border px-2 py-1.5 @min-[572px]:hidden">
+          <Button variant="secondary" size="compact" onClick={() => setListing(true)}><FolderTree aria-hidden="true" />目录</Button></div>}
         {chosen === null ? <p className="px-4 py-3 text-small text-text-secondary">点一个文件来看。</p>
           : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p>{!isRaster(chosen) && <Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button>}</div>
           : <View key={chosen} props={props} path={chosen} patch={patch} showChanges={showChanges} choose={choose} />}

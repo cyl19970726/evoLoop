@@ -246,6 +246,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.ok(box.x >= 0 && box.x + box.width <= width, `${said}: from ${box.x} to ${box.x + box.width} in a window ${width} wide`);
   };
 
+  const shot = async (page: any, name: string) => { if (process.env.EVOLOOP_SCENE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_SCENE_SHOTS}/${name}.png` }); };
+
   await t.test("a narrow window shows the list of files or the file, and the file is inside the window", async t => {
     // The right side has less than the list and 360 for the file at 760, 900 and 1000, and both at 1440.
     for (const [width, narrow] of [[760, true], [900, true], [1000, true], [1440, false]] as const) {
@@ -255,9 +257,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       for (const button of await body.getByRole("button").all()) await inside(button, width, `at ${width} a button of the file`);
       assert.equal(await list.isVisible(), !narrow, `at ${width} the list`);
       assert.equal(await back.isVisible(), narrow, `at ${width} the way back to the list`);
+      if (width === 760) await shot(page, "narrow-760-file");
       if (!narrow) continue;
       await back.click();
       await list.waitFor({ timeout: 5_000 });
+      if (width === 760) await shot(page, "narrow-760-list");
       await inside(list, width, `at ${width} the list`);
       assert.equal(await body.isVisible(), false, `at ${width} both at once`);
       await list.getByRole("button", { name: /notes\.md/ }).click();
@@ -274,6 +278,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.ok((await side.boundingBox())!.width >= before + 300, "no wider than it was");
     await inside(side, 760, "the right side");
     await inside(body.getByText(step), 760, "the words");
+    await shot(page, "narrow-760-widened");
     // Wider still, there is room for both beside each other.
     await page.setViewportSize({ width: 900, height: 700 });
     await list.waitFor({ timeout: 5_000 });
