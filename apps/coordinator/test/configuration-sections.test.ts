@@ -5,7 +5,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { improvementSenderProblems, improvementSettings, loadIntegrations, templatesAtStart } from "../src/configuration.js";
+import { findReaderProblems, improvementSenderProblems, improvementSettings, loadIntegrations, templatesAtStart } from "../src/configuration.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "../src/configuration-sections.js";
 import { buildServer } from "../src/server.js";
 import { nominatorClass, senderClassesFrom } from "../src/session-messages/sender.js";
@@ -37,6 +37,7 @@ const right = () => ({
   staffing: { enabled: true, projectIds: [projectId] },
   methodResultReviewers: [{ projectId, actorId: "owner" }],
   improvementTasks: [{ projectId }],
+  numbers: [{ projectId, readerActorIds: ["reader"] }],
   automaticAcceptance: [{ projectId, sessionId, recipient: "worker", sender: "acceptance" }],
   flowCheckSenders: [{ projectId, sender: "flow" }],
   leaderResultNotices: { enabled: true, targets: [{ projectId, sessionId, receiverRoleId: roleId, receiverActorId: "lead", senderActorId: "notifier" }] },
@@ -56,7 +57,7 @@ const changed = (path: string, value: unknown): File => {
   return whole;
 };
 const load = async (content: unknown, options: { allowedRoots?: readonly string[] | null } = { allowedRoots: null }) => { const path = file(); await put(path, content); return loadIntegrations(path, options); };
-const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "improvementTasks", "automaticAcceptance",
+const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "improvementTasks", "numbers", "automaticAcceptance",
   "flowCheckSenders", "leaderResultNotices", "runtime.browserRead", "runtime.delegationTemplates", "runtime.grants"];
 const READ = [...CLOSED, "sessionStallMinutes", "alerts", "staffing", "projectOwners", "orchestration", "runtime.materialCli", "runtime.dailyBudget", "runtime.contextBudget", "runtime.nativeUserInputRoles"];
 
@@ -272,4 +273,19 @@ test("improvementTasks: a project that is not listed has nothing settled; a list
   }
   const wrong = await load(changed("improvementTasks", [{ projectId }, { projectId }]));
   assert.throws(() => improvementSettings(wrong, projectId, people), /improvementTasks/, "wrong is not off: it is not known");
+});
+
+test("somebody named for 按词找 whom nobody can be, or who may not open a Session, is said by /health, without the name", async () => {
+  const people = [{ actorId: "reviewer", projectIds: [projectId], permissions: ["session"] }, { actorId: "mute", projectIds: [projectId], permissions: ["task"] },
+    { actorId: "elsewhere", projectIds: [randomUUID()], permissions: ["session"] }] as Principal[];
+  const entry = (...findReaderActorIds: string[]) => load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds }] });
+  for (const names of [[], ["reviewer"]]) { const loaded = await entry(...names); assert.equal(loaded.groupHarness?.length, 1, loaded.groupHarnessError ?? ""); assert.deepEqual(findReaderProblems(loaded, people), []); }
+  assert.deepEqual(findReaderProblems(await load({}), people), []);
+  for (const name of ["reviewre", "mute", "elsewhere"]) {
+    const problems = findReaderProblems(await entry("reviewer", name), people), health = await configurationReport([], async () => ({ problems }), () => {})();
+    assert.deepEqual(health, { state: "partly", sections: [{ section: "groupHarness", state: "partly" }] });
+    assert.match(problems[0]!.detail, /^0\.findReaderActorIds\.1: /); assert.doesNotMatch(JSON.stringify(problems), new RegExp(name));
+  }
+  const wrong = await load({ groupHarness: [{ projectId, enabled: true, actorId: "harness", defect: { owner: "dev" }, findReaderActorIds: "reviewer" }] });
+  assert.deepEqual([wrong.groupHarness, wrong.problems.map(({ section }) => section)], [undefined, ["groupHarness"]]);
 });

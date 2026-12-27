@@ -19,6 +19,8 @@ test("each team section shows its own view, whatever address is on screen when t
 test("old team links open their current place; a managed agent stays in 运行与接入", () => {
   const id = "22222222-2222-4222-8222-222222222222";
   assert.equal(legacyTeamAddress(`/p/a/runtime?view=roles&role=${id}`), `/p/a/roles?role=${id}`);
+  assert.equal(legacyTeamAddress("/p/a/roles"), "/p/a/team");
+  assert.equal(legacyTeamAddress("/p/a/roles?all=1"), null, "the duty page's 还有 N 项 opens the whole list of duties");
   assert.equal(legacyTeamAddress("/p/a/runtime?view=discussions"), "/p/a/discussions");
   assert.equal(legacyTeamAddress(`/p/a/runtime?view=execution&session=${id}`), `/p/a/runtime?session=${id}`);
   assert.equal(legacyTeamAddress("/p/a/runtime?view=execution"), "/p/a/runtime");

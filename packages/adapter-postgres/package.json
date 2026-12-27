@@ -43,9 +43,11 @@
     "./session-attention": "./dist/session-attention.js",
     "./group-add": "./dist/group-add.js",
     "./terminal": "./dist/terminal.js",
+    "./group-find": "./dist/group-find.js",
     "./group-harness": "./dist/group-harness.js",
     "./group-notice": "./dist/group-notice.js",
     "./task-origin": "./dist/task-origin.js",
+    "./numbers": "./dist/numbers.js",
     "./own-sessions": "./dist/own-sessions.js"
   },
   "dependencies": {

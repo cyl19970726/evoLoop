@@ -27,6 +27,8 @@ export interface TurnFacts {
   incoming: IncomingEvent[];
   /** Commands that sent to the group directly, not through the send gate. */
   directSends: number;
+  /** Of those that ended well, when each was sent: when the command started, else when it ended, null when the runtime said neither. */
+  directSentAt: Array<string | null>;
 }
 export interface WechatCommands { readCommand: string; sendCommand: string }
 
@@ -59,7 +61,8 @@ export function commandOf(item: unknown): CommandRecord | null {
   const output = typeof x.aggregatedOutput === "string" ? x.aggregatedOutput : "";
   const exitCode = typeof x.exitCode === "number" && Number.isSafeInteger(x.exitCode) ? x.exitCode : null;
   // The start, else the end: a message the read returned was there no later than either, so neither makes a reply look later than it was read.
-  const ms = [x.startedAtMs, x.completedAtMs].find(v => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < 8.64e15) as number | undefined;
+  // Before the year 10000: a later one is no time, and the database would not take how it is written.
+  const ms = [x.startedAtMs, x.completedAtMs].find(v => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < 253_402_300_800_000) as number | undefined;
   return { command, output, exitCode, startedAt: ms === undefined ? null : new Date(ms).toISOString() };
 }
 
@@ -271,6 +274,7 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
   const platform: PlatformResult[] = [];
   const incoming = new Map<string, IncomingEvent>();
   let directSends = 0;
+  const directSentAt: Array<string | null> = [];
   const read = wechat ? new RegExp(wechat.readCommand, "u") : null, send = wechat ? new RegExp(wechat.sendCommand, "u") : null;
   for (const record of commands) {
     const standard = envelopeResults(record.output);
@@ -290,8 +294,8 @@ export function recognizeTurn(items: readonly unknown[], recognizers: readonly P
         else if (verified && !seen.verified) incoming.set(event.cursor, { ...event, readAt: seen.readAt ?? null, verified });
       }
     }
-    if (send?.test(record.command)) directSends++;
+    if (send?.test(record.command)) { directSends++; if (record.exitCode === 0) directSentAt.push(record.startedAt ?? null); }
   }
   const ordered = [...incoming.values()].sort((a, b) => a.cursor.localeCompare(b.cursor, undefined, { numeric: true }));
-  return { itemCount: items.length, commands, platform, incoming: ordered, directSends };
+  return { itemCount: items.length, commands, platform, incoming: ordered, directSends, directSentAt };
 }

@@ -344,8 +344,8 @@ test("ledger: each Turn counts its gate messages by time, its takeovers and its 
   const late = turnAt("ledger-1", "2027-01-05T15:50:00Z", "2027-01-05T16:10:00Z");   // 23:50–00:10 in Beijing: settles on 01-06
   const next = turnAt("ledger-2", "2027-01-06T02:00:00Z", "2027-01-06T02:05:00Z");
   const old = turnAt("ledger-0", "2027-01-05T01:00:00Z", "2027-01-05T01:01:00Z");
-  await store.recordObservation({ turn: late, readState: "read", itemCount: 9, platformResults: 3, platformWrites: 2, bypassSends: 1, rejections: [reject("LEDGER_X", "L-1")], observedAt: t("2027-01-05T16:11:00Z") }, 99);
-  await store.recordObservation({ turn: next, readState: "unreadable", itemCount: 0, platformResults: 0, platformWrites: 5, bypassSends: 5, rejections: [], observedAt: t("2027-01-06T02:06:00Z") }, 99);
+  await store.recordObservation({ turn: late, readState: "read", itemCount: 9, platformResults: 3, platformWrites: 2, bypassSends: 1, bypassSentAt: [t("2027-01-05T15:55:00Z")], rejections: [reject("LEDGER_X", "L-1")], observedAt: t("2027-01-05T16:11:00Z") }, 99);
+  await store.recordObservation({ turn: next, readState: "unreadable", itemCount: 0, platformResults: 0, platformWrites: 5, bypassSends: 5, bypassSentAt: [t("2027-01-06T02:01:00Z")], rejections: [], observedAt: t("2027-01-06T02:06:00Z") }, 99);
   // An observation from before migration 197 has no writes or bypass counts.
   await pool.query(`INSERT INTO group_turn_observation(project_id,session_id,turn_id,group_id,message_id,turn_started_at,turn_settled_at,read_state,item_count,platform_results,platform_rejections,observed_at)
     VALUES($1,$2,$3,$4,$5,$6,$7,'read',1,0,0,$7)`, [p, old.sessionId, old.turnId, old.groupId, old.messageId, old.startedAt, old.settledAt]);
@@ -382,6 +382,15 @@ test("ledger: each Turn counts its gate messages by time, its takeovers and its 
   await pool.query("UPDATE group_turn_observation SET turn_settled_at=$3 WHERE project_id=$1 AND turn_id=$2", [p, "ledger-1", t("2027-02-01T00:00:00Z")]);
   assert.deepEqual(await ledger.lastBypass(sessions[1]!), { turnId: "ledger-1", bypassSends: 1, settledAt: t("2027-02-01T00:00:00Z") });
   await assert.rejects(pool.query("UPDATE group_turn_observation SET bypass_sends=2 WHERE project_id=$1 AND turn_id=$2", [p, "ledger-2"]), /check/);
+  // When they were sent: of a Turn that could be read, one for each that went well, empty where nothing says it. An old Turn does not know.
+  const three = turnAt("ledger-3", "2027-03-01T00:00:00Z", "2027-03-01T00:09:00Z"), none = turnAt("ledger-4", "2027-03-01T01:00:00Z", "2027-03-01T01:01:00Z"), untold = turnAt("ledger-5", "2027-03-01T01:10:00Z", "2027-03-01T01:11:00Z");
+  for (const [turn, bypassSends, bypassSentAt] of [[three, 3, [t("2027-03-01T00:02:00Z"), null]], [none, 0, []], [untold, 1, undefined]] as const)
+    await store.recordObservation({ turn, readState: "read", itemCount: 1, platformResults: 0, bypassSends, bypassSentAt, rejections: [], observedAt: t("2027-03-01T02:00:00Z") }, 99);
+  const sentAt = (await pool.query("SELECT turn_id,bypass_sent_at FROM group_turn_observation WHERE project_id=$1 AND turn_id LIKE 'ledger-%' ORDER BY turn_id", [p])).rows;
+  assert.deepEqual(sentAt.map(x => [x.turn_id, x.bypass_sent_at && x.bypass_sent_at.map((at: Date | null) => at && at.toISOString())]),
+    [["ledger-0", null], ["ledger-1", [t("2027-01-05T15:55:00Z")]], ["ledger-2", null], ["ledger-3", [t("2027-03-01T00:02:00Z"), null]], ["ledger-4", []], ["ledger-5", null]], "none is known where none was given, which is not that none went well");
+  for (const [turnId, times] of [["ledger-2", []], ["ledger-4", [null]], ["ledger-0", [null]]] as const)
+    await assert.rejects(pool.query("UPDATE group_turn_observation SET bypass_sent_at=$3::timestamptz[] WHERE project_id=$1 AND turn_id=$2", [p, turnId, times]), /bypass_sent_at/, "none of a Turn that could not be read, and no more than were counted");
 });
 
 test("the harness's start: the first observation's time; a look-back floor; quiet occurrences count without asking for a Task", async () => {
