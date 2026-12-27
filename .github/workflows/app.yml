@@ -55,19 +55,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       # Only react/rules-of-hooks, over apps/workbench/src, apps/desktop/src and packages/ui/src (every .tsx in the repo): a hook after a condition or early return fails here (PR #386 / React #310).
-      - run: npm run lint:hooks
-      - run: npm run build
+      - if: ${{ !cancelled() }}
+        run: npm run lint:hooks
+      - if: ${{ !cancelled() }}
+        run: npm run build
       # Types and bundles of the Mac client. Electron itself is not downloaded: its npm package fetches the 128 MB binary only when it is first started.
-      - run: npm run build --workspace @evoloop/desktop
-      - run: sudo mv /usr/bin/git /usr/bin/realgit && sudo cp scripts/trial-git.sh /usr/bin/git && sudo chmod 755 /usr/bin/git && git --version
-      - run: npm run test:unit
+      - if: ${{ !cancelled() }}
+        run: npm run build --workspace @evoloop/desktop
+      - if: ${{ !cancelled() }}
+        run: sudo mv /usr/bin/git /usr/bin/realgit && sudo cp scripts/trial-git.sh /usr/bin/git && sudo chmod 755 /usr/bin/git && git --version
+      - if: ${{ !cancelled() }}
+        run: npm run test:unit
         env:
           EVOLOOP_TEST_GROUP: ${{ matrix.group }}/${{ strategy.job-total }}
       - if: always()
         run: |
           echo "all calls: $(wc -l < /tmp/git-calls.log)"
-          echo "calls in or about the checkout:"
-          grep -E "^$GITHUB_WORKSPACE|-C $GITHUB_WORKSPACE|$GITHUB_WORKSPACE/.git" /tmp/git-calls.log | sed "s|$GITHUB_WORKSPACE|<repo>|g" | grep -vE '^[^|]*\|[^|]*\|.* -C /tmp/' | sort | uniq -c | sort -rn | head -150
+          echo "calls that ask the checkout itself:"
+          awk -F' [|] ' -v r="$GITHUB_WORKSPACE" '{ own = ($1 == r || index($1, r "/") == 1) && $2 == "" && $3 !~ /-C \/tmp|--git-dir|^(init|clone) / ; if (own || index($3, "-C " r)) { gsub(r, "<repo>"); print } }' /tmp/git-calls.log | sed -E 's/[0-9a-f]{40}/<sha>/g; s#^/tmp/[^|]*#/tmp/… #' | sort | uniq -c | sort -rn | head -150
 
   integration-shard:
     runs-on: ubuntu-latest
@@ -94,8 +99,8 @@ jobs:
       - if: always()
         run: |
           echo "all calls: $(wc -l < /tmp/git-calls.log)"
-          echo "calls in or about the checkout:"
-          grep -E "^$GITHUB_WORKSPACE|-C $GITHUB_WORKSPACE|$GITHUB_WORKSPACE/.git" /tmp/git-calls.log | sed "s|$GITHUB_WORKSPACE|<repo>|g" | grep -vE '^[^|]*\|[^|]*\|.* -C /tmp/' | sort | uniq -c | sort -rn | head -150
+          echo "calls that ask the checkout itself:"
+          awk -F' [|] ' -v r="$GITHUB_WORKSPACE" '{ own = ($1 == r || index($1, r "/") == 1) && $2 == "" && $3 !~ /-C \/tmp|--git-dir|^(init|clone) / ; if (own || index($3, "-C " r)) { gsub(r, "<repo>"); print } }' /tmp/git-calls.log | sed -E 's/[0-9a-f]{40}/<sha>/g; s#^/tmp/[^|]*#/tmp/… #' | sort | uniq -c | sort -rn | head -150
 
   # The built workbench over the screenshot fixture, in a real browser: the pages a hook-order mistake breaks must read back.
   # Playwright stays out of the dependencies (docs/frontend/architecture.md); it is installed beside the checkout, and the
