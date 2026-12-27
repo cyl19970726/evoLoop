@@ -5,12 +5,14 @@ import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } 
 import type { OwnSession, OwnSessionEndRequest } from "@evoloop/contracts/own-sessions";
 import type { Ending } from "../../../shared/bridge";
 import { ask, useLink, useSpace } from "../../data/hooks";
+import { Why } from "../../shell/Why";
 import { committedToEnd } from "../scene/asked";
 import { operationFor } from "./operation";
 
 type How = OwnSessionEndRequest["how"];
 /** Said of a directory whose changes are more than are named one by one (`ownSessionPartialDirectory` of the service's contract). */
 const partly = "这个目录里还有别的改动，没一一列出";
+const unreachable = "现在连不上服务，结束不了。";
 
 export function EndDialog({ session, working = false, onClose }: { session: OwnSession; working?: boolean; onClose: () => void }) {
   const { id: spaceId } = useSpace(), link = useLink(), offline = link.state === "offline" || link.state === "stopped";
@@ -59,18 +61,20 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
   const stands = seen?.stands, changes = stands?.changes?.files ? stands.changes : null;
   // Without its working directory (`changes` is null) nothing can be committed or pushed there.
   const request = !!session.branch && session.state !== "failed" && !!stands?.changes && !!(changes || stands.unpushed);
-  const off = !seen || busy || offline;
+  const off = !seen || busy;
+  // Ending takes the service: said on the buttons themselves. It also stops what is at work, whichever way is pressed.
+  const blocked = offline ? unreachable : null;
   const waiting = stands?.unsent?.length ?? 0, gone = stands?.ignored, goneCount = (gone?.names.length ?? 0) + (gone?.more ?? 0), partial = gone?.partial ?? [];
   // What was not read is said so: left out, it would be taken for there being none. Only one with code of its own has a copy of it.
   const code = !!session.repository && session.state !== "failed", unread = (what: "checks" | "services" | "terminals") => !!stands?.unread?.includes(what);
   // What is saved before the changes are thrown away does not take in what git is told to ignore.
-  const left = [working ? "它正在干活，会被打断。" : "", waiting ? `排着的 ${waiting} 句话不会发出去。` : "", goneCount || partial.length ? "被忽略的文件不在存的那份里。" : ""].join("");
-  if (discarding && changes) return <ConfirmDialog open danger title={`丢掉 ${changes.files} 个文件的改动？`} description={`丢掉前会存一份，留 7 天。${left}`} confirmLabel="丢掉并结束"
+  const left = [waiting ? `排着的 ${waiting} 句话不会发出去。` : "", goneCount || partial.length ? "被忽略的文件不在存的那份里。" : ""].join("");
+  if (discarding && changes) return <ConfirmDialog open danger title={`丢掉 ${changes.files} 个文件的改动？`} description={`丢掉前会存一份，留 7 天。${left}`} confirmLabel={working ? "打断并丢掉" : "丢掉并结束"}
     onConfirm={() => { setDiscarding(false); void end("discard"); }} onCancel={() => setDiscarding(false)} />;
   // On the one that was pressed, in place of what it says at its side.
   const under = (how: How) => doing === how && (working ? "正在停它" : "正在办");
   const reread = <Way icon={RotateCw} name="再读一次" first={!stands} disabled={busy} onClick={() => { setTrouble(null); setUnreadable(null); setAgain(value => value + 1); }} />;
-  const keep = (side: string) => session.state === "open" && <Way icon={Clock} name="先留着，下次接着改" side={under("keep") || side} disabled={busy || offline} onClick={() => void end("keep")} />;
+  const keep = (side: string) => session.state === "open" && <Way icon={Clock} name={working ? "打断，先留着" : "先留着，下次接着改"} side={under("keep") || side} disabled={busy} blocked={blocked} onClick={() => void end("keep")} />;
   return (
     // Not closed while the service has it: what it answers, such as that nothing was done, is said here and nowhere else. With no connection none comes.
     <Dialog open onOpenChange={next => { if (!next && (!busy || offline)) onClose(); }}>
@@ -78,10 +82,6 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
       <DialogContent className="max-h-[calc(100vh-32px)] w-[min(520px,calc(100vw-32px))] overflow-y-auto [&>*]:flex-none">
         <DialogTitle>{changes ? "结束前，这些改动怎么办" : "结束这个会话"}</DialogTitle>
         <DialogDescription className="sr-only">结束前要处理的事</DialogDescription>
-        {/* Why it is open again after ending was asked: what changed, to be looked at before it is asked once more. */}
-        {session.problem && session.state !== "failed" && <p role="status" className="text-pretty break-keep text-label text-warning [overflow-wrap:anywhere]">{session.problem}</p>}
-        {working && <p role="status" className="text-label text-warning">它正在干活，结束会打断它。</p>}
-        {offline && <p role="status" className="text-label text-warning">现在连不上服务，结束不了。</p>}
         {!stands && !unreadable && <p role="status" className="text-text-secondary">正在看还有什么没处理</p>}
         {!stands && unreadable && <>
           <NotDone>{trouble}{unreadable}</NotDone>
@@ -126,10 +126,10 @@ export function EndDialog({ session, working = false, onClose }: { session: OwnS
           <div className="flex flex-col gap-2">
             {/* What is listed is from before: it could not be read since. */}
             {unreadable && reread}
-            {request && <Way icon={GitBranch} name={session.pullRequest?.state === "open" ? "提交并更新 PR" : "提交并创建 PR"} side={under("pull_request") || <span className="font-mono">{session.branch}</span>} first disabled={off} onClick={() => void end("pull_request")} />}
-            {!changes && <Way icon={X} name="结束会话" side={under("plain")} first={!request} disabled={off} onClick={() => void end("plain")} />}
+            {request && <Way icon={GitBranch} name={`${working ? "打断，" : ""}${session.pullRequest?.state === "open" ? "提交并更新 PR" : "提交并创建 PR"}`} side={under("pull_request") || <span className="font-mono">{session.branch}</span>} first disabled={off} blocked={blocked} onClick={() => void end("pull_request")} />}
+            {!changes && <Way icon={X} name={working ? "打断并结束" : "结束会话"} side={under("plain")} first={!request} disabled={off} blocked={blocked} onClick={() => void end("plain")} />}
             {keep("在“接着做”里")}
-            {changes && <Way icon={X} name="丢掉这些改动" side={under("discard") || "会再问一次"} danger disabled={off} onClick={() => setDiscarding(true)} />}
+            {changes && <Way icon={X} name={working ? "打断并丢掉这些改动" : "丢掉这些改动"} side={under("discard") || "会再问一次"} danger disabled={off} blocked={blocked} onClick={() => setDiscarding(true)} />}
           </div>
         </>}
       </DialogContent>
@@ -177,13 +177,16 @@ function Unread({ icon, name }: { icon: LucideIcon; name: string }) {
   return <Stands icon={icon} name={name}><span className="text-warning">没读到</span></Stands>;
 }
 
-function Way({ icon: Icon, name, side, first = false, danger = false, disabled, onClick }: { icon: LucideIcon; name: string; side?: ReactNode; first?: boolean; danger?: boolean; disabled: boolean; onClick: () => void }) {
+/** `blocked`: why it cannot be pressed now; the keyboard still reaches it, and the reason is read there. */
+function Way({ icon: Icon, name, side, first = false, danger = false, disabled, blocked, onClick }: { icon: LucideIcon; name: string; side?: ReactNode; first?: boolean; danger?: boolean; disabled: boolean; blocked?: string | null; onClick: () => void }) {
   return (
-    <button type="button" disabled={disabled} onClick={onClick}
-      className={`flex h-[50px] items-center gap-3 rounded-lg border px-4 text-left text-small hover:bg-selected disabled:cursor-default disabled:opacity-50 ${first ? "border-foreground font-semibold" : "border-line-strong"} ${danger ? "text-destructive" : ""}`}>
-      <Icon size={15} aria-hidden="true" className="flex-none" />
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {side && <span className="min-w-0 max-w-[55%] flex-none truncate text-label font-normal text-text-secondary">{side}</span>}
-    </button>
+    <Why words={blocked ?? null}>
+      <button type="button" disabled={!blocked && disabled} aria-disabled={!!blocked || undefined} onClick={blocked ? undefined : onClick}
+        className={`flex h-[50px] items-center gap-3 rounded-lg border px-4 text-left text-small hover:bg-selected disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent ${first ? "border-foreground font-semibold" : "border-line-strong"} ${danger ? "text-destructive" : ""}`}>
+        <Icon size={15} aria-hidden="true" className="flex-none" />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {side && <span className="min-w-0 max-w-[55%] flex-none truncate text-label font-normal text-text-secondary">{side}</span>}
+      </button>
+    </Why>
   );
 }

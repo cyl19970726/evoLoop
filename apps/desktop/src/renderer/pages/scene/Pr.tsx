@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import { ExternalLink } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import { Failed } from "../../shell/Failed";
 import { offersPr, prButton, useAskedForPr } from "./asked";
 import { refused, useIO } from "./io";
 import { useSteadyRead } from "./steady";
@@ -27,7 +28,7 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
   const press = (
     <>
       <div className="pt-3"><Button variant="primary" size="compact" disabled={busy || button.off} onClick={() => void ask()}>{button.words}</Button></div>
-      {trouble && <p role="alert" className="pt-2 text-small text-warning">{trouble}</p>}
+      {trouble && <Failed className="pt-2 text-small">{trouble}</Failed>}
     </>
   );
   return (

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useLink, useSpace } from "../../data/hooks";
+import { Failed } from "../../shell/Failed";
 import { prButton, useAskedForPr } from "../scene/asked";
 import { operationFor } from "./operation";
 
@@ -21,7 +22,7 @@ export function PrAgain({ session }: { session: OwnSession }) {
   };
   return (
     <>
-      {trouble && <span role="alert" className="text-label text-warning">{trouble}</span>}
+      {trouble && <Failed className="text-label">{trouble}</Failed>}
       <Button variant="secondary" size="compact" disabled={busy || button.off || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{button.words}</Button>
     </>
   );

@@ -4,9 +4,11 @@
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
-import { ArrowLeft, Check, ChevronDown, ExternalLink, MousePointer2, RotateCw } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
 import { readAddress } from "./address";
 import type { SceneProps } from "../session/slot";
+import { Failed } from "../../shell/Failed";
+import { dimmed, Why } from "../../shell/Why";
 import { drawn, isCovered, registerView, useFloating, useUnderDialogs } from "./cover";
 import { refused, useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
@@ -15,6 +17,9 @@ import { SayBox, useBoxed } from "./SayBox";
 import { useEvery, useSteadyRead } from "./steady";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
+const notOurs = "只能看这个会话在本机开的服务。";
+/** What 让它开起来 says for the person, in the chat as if typed. */
+const startWords = "把能在预览里看的服务开起来，开好告诉我地址。";
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
@@ -41,6 +46,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const [leaving, openLeaving] = useFloating();
   const [unopened, setUnopened] = useState<{ at: string; why: string } | null>(null);
   const [elsewhere, setElsewhere] = useState(false);
+  // Why an address was refused is shown at once, the cursor being in the box, and again wherever it is pointed at or stood on.
+  const [told, setTold] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
   const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), aside = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
   /** Read inside callbacks that outlive a drawing. */
@@ -201,6 +208,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     setTyped(null);
     // What cannot be read as a place here is another machine's: said, not silently put back.
     setElsewhere(!to && !!address.trim());
+    setTold(!to && !!address.trim());
     if (!to || !to.port) return;
     setPort(to.port);
     preview?.go(to);
@@ -215,9 +223,13 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
         <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
-        <input aria-label="地址" value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
-          onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
-          className="h-7 min-w-16 flex-[1_1_64px] rounded-md border border-border bg-transparent px-2.5 font-mono text-label outline-none focus-visible:border-figure-rest" />
+        <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>
+          <input aria-label="地址" aria-invalid={elsewhere || undefined} value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
+            onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
+            className={`h-7 min-w-16 flex-[1_1_64px] rounded-md border bg-transparent px-2.5 font-mono text-label outline-none ${elsewhere ? "border-destructive" : "border-border focus-visible:border-figure-rest"}`} />
+        </Why>
+        {/* The box only turns red to the eye: it is said once, too. */}
+        {elsewhere && <span role="alert" className="sr-only">{notOurs}</span>}
         <div className="ml-auto flex max-w-full flex-none flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
         {preview.outside && (
           <span className="relative flex-none">
@@ -273,11 +285,11 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           </div>
         )}
       </div>
-      {elsewhere && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">只能看这个会话在本机开的服务。</p>}
-      {unopened && <p role="alert" className="flex-none border-b border-border px-4 py-1.5 text-label text-warning">{unopened.why}</p>}
+      {unopened && <Failed className="flex-none border-b border-border px-4 py-1.5 text-label">{unopened.why}</Failed>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
-        <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label text-warning">
+        <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label">
+          {state?.state === "failed" && <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
@@ -285,7 +297,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         </div>
       )}
       <div ref={pane} className={`relative flex min-h-0 flex-1 p-3 ${shownPort === null ? "justify-center" : ""}`}>
-        {shownPort === null ? <p className="self-start text-small text-text-secondary">{processes.data?.unavailable ?? processes.error ?? (processes.data ? "它还没开能看的服务。" : "正在读…")}</p> : (<>
+        {shownPort === null ? processes.data && !processes.data.unavailable && !processes.error ? <NoService props={props} />
+          : <p className="self-start text-small text-text-secondary">{processes.data?.unavailable ?? processes.error ?? "正在读…"}</p> : (<>
           <div aria-hidden="true" className="min-w-0 flex-1" />
           <div ref={frame} aria-label="预览画面" role="region" className="relative h-full max-w-full border border-border" style={{ width: width === null ? "100%" : width + 2 }}>
             {still && (
@@ -319,6 +332,56 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** When 让它开起来 was pressed, and whether a Turn has been seen since: kept while the window lives, so that turning away and back does not ask twice. */
+const startAsked = new Map<string, { at: number; seen: boolean }>();
+/** For the Turn to show as under way, and, once one was seen, for a next one to follow it (words that waited their turn). */
+const unseenMs = 30_000, seenMs = 5_000;
+
+/** Whether the start of a service is still being waited for, how to say it was asked, and how to take that back. */
+function useAskedToStart(sessionId: string, working: boolean): [boolean, () => void, () => void] {
+  const [, draw] = useState(0);
+  const redraw = useCallback(() => draw(count => count + 1), []);
+  const was = useRef(working);
+  let now = startAsked.get(sessionId);
+  // While it works, and as it stops, the wait starts over from here.
+  if (now && (working || was.current)) { now = { at: Date.now(), seen: true }; startAsked.set(sessionId, now); }
+  was.current = working;
+  const left = now && !working ? now.at + (now.seen ? seenMs : unseenMs) - Date.now() : null;
+  if (left !== null && left <= 0) { startAsked.delete(sessionId); now = undefined; }
+  useEffect(() => {
+    if (left === null || left <= 0) return;
+    const timer = setTimeout(redraw, left);
+    return () => clearTimeout(timer);
+  }, [now?.at, working, redraw]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [!!now, () => { startAsked.set(sessionId, { at: Date.now(), seen: working }); redraw(); }, () => { startAsked.delete(sessionId); redraw(); }];
+}
+
+/** Nothing to look at yet: one button that asks for it, in the words the person would have typed. */
+function NoService({ props }: { props: SceneProps }) {
+  const working = useIO().useWorking();
+  const [waiting, asked, takeBack] = useAskedToStart(props.sessionId, working);
+  const [trouble, setTrouble] = useState<string | null>(null);
+  const start = async () => {
+    if (waiting) return;
+    setTrouble(null);
+    asked();
+    const failure = await props.say(startWords);
+    if (failure === null) return;
+    takeBack();
+    setTrouble(failure);
+  };
+  return (
+    <div className="flex flex-col items-center gap-3 self-start">
+      <p className="text-small">还没有能看的服务</p>
+      {/* No button where nothing can be said: offline, not permitted, or the Session is not one to talk to. */}
+      {!props.sayBlocked && <Button variant="primary" size="compact" className={dimmed} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
+        {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
+      </Button>}
+      {trouble && <Failed className="text-small">{trouble}</Failed>}
     </div>
   );
 }

@@ -66,6 +66,8 @@ export interface Preview {
 
 export interface SceneIO {
   useRead<N extends keyof Reads>(name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]>;
+  /** Whether the agent has a Turn under way. */
+  useWorking(): boolean;
   /** The whole of one command: its output as far as the service keeps it. */
   command(turnId: string, nativeItemId: string): Promise<{ output: string; cut: boolean } | Refused>;
   /** `noExclude`: refused because the service does not know yet how to leave a file out; nothing was undone. */

@@ -597,9 +597,9 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await enter(page, "核对口径");
     await page.getByRole("button", { name: "结束会话" }).click();
     const dialog = page.getByRole("dialog", { name: "结束前，这些改动怎么办" });
-    for (const [way, how] of [["丢掉这些改动", "discard"], ["先留着，下次接着改", "keep"]] as const) {
+    for (const [way, how] of [["打断并丢掉这些改动", "discard"], ["打断，先留着", "keep"]] as const) {
       await dialog.getByRole("button", { name: new RegExp(way) }).click();
-      if (how === "discard") await page.getByRole("alertdialog").getByRole("button", { name: "丢掉并结束" }).click();
+      if (how === "discard") await page.getByRole("alertdialog").getByRole("button", { name: "打断并丢掉" }).click();
       await dialog.getByRole("button", { name: `${way} 正在停它` }).waitFor({ timeout: 5_000 });
       assert.equal(await dialog.getByRole("button", { name: /正在停它/ }).count(), 1, "only the one that was pressed");
       await page.waitForFunction(() => !!(window as any).answer);
@@ -675,7 +675,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "去结束" }).click();
     const dialog = page.getByRole("dialog", { name: "结束这个会话" });
     await dialog.getByRole("list", { name: "还在的" }).waitFor({ timeout: 5_000 });
-    await dialog.getByText("看完以后又有改动，没有结束。").waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByText("看完以后又有改动，没有结束。").count(), 0, "said twice");
     const shown = (await dialog.getByRole("list", { name: "还在的" }).innerText()).replace(/\s+/g, " ");
     for (const words of ["2 个提交不在任何分支上", "还排着 2 句话没发出去", "检查 没读到", "里面另有的仓库，删之前整个存一份，留 7 天 tools/inner 另有 2 个", "子模块里没推的提交，删之前存一份，留 7 天 vendor/lib",
       "结束会删掉，不留底 .env dist/ node_modules/ 这个目录里还有别的改动，没一一列出 另有 3 个"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
@@ -685,10 +685,10 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.deepEqual((await sent("own.end"))[0].end.dropUnsent, [uuid(11), uuid(12)]);
   });
 
-  await t.test("what was not read is said so; a failed check has no tick; working, offline and the branch are written out", async t => {
+  await t.test("what was not read is said so; a failed check has no tick; working and offline are on the buttons", async t => {
     const stands = { changes: { files: 1, added: 1, removed: 0 }, unpushed: 0, unbranched: 0, unsent: [], ignored: { names: [], more: 0, partial: ["build/"] },
       checks: { command: "npm test", passed: false, staleSinceChange: false }, services: [], terminals: [], unread: ["services", "terminals"], tree: "abc" };
-    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { activity: "working" })]) } });
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径", { activity: "working" })]) } });
     await ends(page, stands);
     await enter(page, "核对口径");
     await page.getByRole("button", { name: "结束会话" }).click();
@@ -697,11 +697,18 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const shown = (await list.innerText()).replace(/\s+/g, " ");
     for (const words of ["检查 没过", "开发服务 没读到", "终端 没读到", "build/ 这个目录里还有别的改动，没一一列出"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
     assert.equal(await list.getByRole("listitem").filter({ hasText: "检查" }).locator("svg.lucide-check").count(), 0);
-    await dialog.getByRole("status").filter({ hasText: "结束会打断它" }).waitFor({ timeout: 5_000 });
-    await dialog.getByRole("button", { name: /提交并创建 PR fix\/x/ }).waitFor({ timeout: 5_000 });
+    for (const name of [/打断，提交并创建 PR fix\/x/, /打断，先留着/, /打断并丢掉这些改动/]) await dialog.getByRole("button", { name }).waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByText("它正在干活").count(), 0, "a sentence beside the buttons");
     await push(page, "link", { state: "offline", since: at(0), heardAt: at(0), error: { code: "UNREACHABLE", message: "连不上服务。" } });
-    await dialog.getByRole("status").filter({ hasText: "结束不了" }).waitFor({ timeout: 5_000 });
-    assert.ok(await dialog.getByRole("button", { name: /提交并创建 PR/ }).isDisabled());
+    const commit = dialog.getByRole("button", { name: /提交并创建 PR/ });
+    await dialog.locator('button[aria-disabled="true"]').filter({ hasText: "提交并创建 PR" }).waitFor({ timeout: 5_000 });
+    assert.equal(await dialog.getByText("结束不了").count(), 0, "written out");
+    // Grey, the keyboard still reaches it and reads why; pressing sends nothing.
+    await commit.focus();
+    await page.getByRole("tooltip").filter({ hasText: "现在连不上服务，结束不了。" }).waitFor({ timeout: 5_000 });
+    assert.equal(await commit.getAttribute("aria-description"), "现在连不上服务，结束不了。");
+    await page.keyboard.press("Enter");
+    assert.equal((await sent("own.end")).length, 0);
     // A service that says nothing of a thing has not said there is none.
     await push(page, "link", { state: "online", since: at(0) });
     await dialog.getByRole("button", { name: "关闭" }).click();

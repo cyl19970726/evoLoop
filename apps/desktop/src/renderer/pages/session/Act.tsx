@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { ask, useLink, useSpace } from "../../data/hooks";
+import { Failed } from "../../shell/Failed";
 import { operationFor } from "./operation";
 
 export function Act({ session, what, label }: { session: OwnSession; what: "own.retry" | "own.resume"; label: string }) {
@@ -17,7 +18,7 @@ export function Act({ session, what, label }: { session: OwnSession; what: "own.
   };
   return (
     <>
-      {trouble && <span role="alert" className="text-label text-warning">{trouble}</span>}
+      {trouble && <Failed className="text-label">{trouble}</Failed>}
       <Button variant="secondary" size="compact" disabled={busy || link.state === "offline" || link.state === "stopped"} onClick={() => void press()}>{label}</Button>
     </>
   );

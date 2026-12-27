@@ -6,7 +6,7 @@ import { useMemo, useRef } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { isLocal } from "../../../shared/local";
 import type { SceneRead } from "../../../shared/scene";
-import { useDraft, useSceneRead, useSpace } from "../../data/hooks";
+import { useDraft, useResource, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
 import type { Preview, Read, Reads, Refused, SceneIO, Terminals } from "./io";
 
@@ -98,6 +98,10 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
       },
       openExternal: url => { void ask("external.open", { url }); },
       useKept: useDraft,
+      useWorking: () => {
+        const sessions = useResource("ownSessions").data, team = useResource("team").data;
+        return ownId ? sessions?.find(item => item.id === ownId)?.activity === "working" : !!team?.members.some(member => member.sessionId === sessionId && member.state === "working");
+      },
       terminals,
       preview: previewOf(spaceId, sessionId, isLocal(origin)),
     } satisfies SceneIO;
