@@ -10,7 +10,6 @@ import { revisionReasonText } from "./rolePresentation";
 
 const dayMs = 86_400_000;
 const pad = (value: number) => String(value).padStart(2, "0");
-/** `12-19` in the reader's calendar. */
 /** The service refuses an accept once the agreed review date has passed. */
 export const reviewDatePassed = (reviewAtUtc: string, now: number) => Date.parse(reviewAtUtc) <= now;
 export type PendingChoice = "accept-trial" | "defer" | "reject";
@@ -27,6 +26,7 @@ export function decisionNote(choice: PendingChoice | null, pending: { revised: b
   return choice === "defer" && !pending.deferred ? `${head}暂缓以后就不能再提修订，只剩不采纳。` : `${head}${does}`;
 }
 
+/** `12-19` in the reader's calendar. */
 export const monthDay = (iso: string | null | undefined) => {
   const at = iso ? new Date(iso) : null;
   return at && Number.isFinite(at.getTime()) ? `${pad(at.getMonth() + 1)}-${pad(at.getDate())}` : "—";
