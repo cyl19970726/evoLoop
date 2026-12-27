@@ -18,7 +18,7 @@ import pg from "pg";
 import { migrate, PostgresUnitOfWork } from "@evoloop/adapter-postgres";
 import { RuntimeWorkflowService, WorkflowService } from "@evoloop/core";
 import { EngineTroubles } from "../../apps/coordinator/src/runtime/engine-troubles.js";
-import { OpsAlertPump, type AlertSettings, type SchedulingProbe } from "../../apps/coordinator/src/ops-alerts/pump.js";
+import { MAX_DELIVERY_ATTEMPTS, OpsAlertPump, type AlertSettings, type SchedulingProbe } from "../../apps/coordinator/src/ops-alerts/pump.js";
 import type { AlertOutletConfig } from "../../apps/coordinator/src/ops-alerts/outlet.js";
 import { fixtureRoleId, seedFixtureRole } from "./role-fixture.test.js";
 
@@ -196,6 +196,7 @@ test("a server error or a command that fails is a recorded failure, not an excep
   await pump.tick();
   const message = JSON.parse(await readFile(out, "utf8"));
   assert.deepEqual([message.kind, message.event, message.facts.category], ["provider_hold", "opened", "authentication_failed"]);
+  await h.pump().tick(); assert.equal((await h.alerts()).length, 1, "it said the login already");
   assert.match(message.text, /认证失败/);
   assert.ok((await h.alerts())[0]!.open_delivered_at);
   // A command that exits non-zero, and one that is not there, are failures too.
@@ -416,6 +417,65 @@ test("while a provider is paused, a delivery only its paused consumer can accept
   h.state.offsetMs = 2 * 3600_000; await h.pump().tick();
   const stall = h.received.find(message => message.kind === "stall");
   assert.deepEqual(stall?.facts.pending, { ready: 0, queued: 0, awaitingAcceptance: 1 });
+});
+
+test("a pause that opened for a spent quota and turns out to need a login is told once more, once, and ends with the one release message", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const failing = await h.run("running"), pump = h.pump();
+  await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", "Native failure; category=quota_exhausted", { completedAtUtc: new Date().toISOString(), failureCategory: "quota_exhausted" });
+  await pump.tick();
+  const [hold] = await h.holds(), now = (category: string) => h.pool.query("UPDATE runtime_provider_hold SET category=$2 WHERE hold_id=$1", [hold!.hold_id, category]);
+  assert.equal(h.received.length, 1);
+  await now("authentication_failed"); await pump.tick();
+  assert.equal(h.received.length, 2);
+  const told = h.received[1]!;
+  assert.deepEqual([told.kind, told.event, told.key, told.facts.category], ["provider_hold", "opened", `hold:${hold!.hold_id}:login`, "authentication_failed"]);
+  assert.match(told.text, /Codex 提供方还停着.*打开时是额度用完.*登录也失效了.*先重新登录/); assert.match(told.text, /1 个 Session 受影响/);
+  await pump.tick(); await now("quota_exhausted"); await pump.tick(); await now("authentication_failed"); await pump.tick(); await h.pump().tick();
+  assert.equal(h.received.length, 2, "back and forth, or after a restart, it is not said again");
+  const release = await h.workflow.execute(h.reviewer, { type: "runtime.providerHold.release", projectId: h.projectId, operationId: randomUUID(), provider: "codex", holdId: hold!.hold_id,
+    expectedVersion: hold!.version, evidenceRef: "ops://logged-in", reason: "Logged in" } as never);
+  assert.equal(release.status, "applied"); await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.slice(2).map(m => `${m.event} ${m.key}`), [`resolved hold:${hold!.hold_id}`], "one end for both");
+  assert.equal(h.state.errors, 0);
+});
+
+/** A pause for a spent quota, seen by the pump; `now`: what a later try finds it to be. */
+const quotaPause = async (h: Awaited<ReturnType<typeof harness>>, outlet: string) => {
+  h.state.outlet = { kind: "webhook", url: outlet, headers: {}, timeoutMs: 1000 };
+  const failing = await h.run("running"), pump = h.pump();
+  await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", "Native failure; category=quota_exhausted", { completedAtUtc: new Date().toISOString(), failureCategory: "quota_exhausted" });
+  await pump.tick();
+  const [hold] = await h.holds(), key = `hold:${hold!.hold_id}`;
+  return { pump, key, now: (category: string) => h.pool.query("UPDATE runtime_provider_hold SET category=$2 WHERE hold_id=$1", [hold!.hold_id, category]),
+    out: (url: string) => { h.state.outlet = { kind: "webhook", url, headers: {}, timeoutMs: 1000 }; }, told: () => h.received.map(m => `${m.event} ${m.key}`),
+    release: async () => assert.equal((await h.workflow.execute(h.reviewer, { type: "runtime.providerHold.release", projectId: h.projectId, operationId: randomUUID(), provider: "codex", holdId: hold!.hold_id,
+      expectedVersion: hold!.version, evidenceRef: "ops://logged-in", reason: "Logged in" } as never)).status, "applied") };
+};
+const CLOSED = "http://127.0.0.1:1/closed";
+
+test("a late login that did not get through is taken back once it is no longer so: nobody is told to log in after the login, or after the release", async t => {
+  const h = await harness(t), open = await h.receiver(), p = await quotaPause(h, open), waiting = async () => (await h.alerts()).filter(a => a.alert_key === `${p.key}:login`).map(a => a.open_attempts);
+  assert.deepEqual(p.told(), [`opened ${p.key}`]);
+  p.out(CLOSED); await p.now("authentication_failed"); await p.pump.tick(); assert.deepEqual(await waiting(), [1], "it is tried");
+  await p.now("quota_exhausted"); await p.pump.tick(); assert.deepEqual(await waiting(), [], "somebody logged in, and only the quota is left");
+  await p.now("authentication_failed"); await p.pump.tick(); assert.deepEqual(await waiting(), [1], "it was never told, so it may be told now");
+  await p.release(); p.out(open); h.state.offsetMs = 3600_000; await p.pump.tick(); await p.pump.tick();
+  assert.deepEqual(p.told(), [`opened ${p.key}`, `resolved ${p.key}`]); assert.equal((await h.alerts()).length, 1); assert.equal(h.state.errors, 0);
+});
+
+test("a late login never overtakes the message that the pause opened with, and is still told where that one was given up on", async t => {
+  const h = await harness(t), open = await h.receiver(), p = await quotaPause(h, CLOSED);
+  await p.now("authentication_failed"); await p.pump.tick(); assert.deepEqual((await h.alerts()).map(a => a.alert_key), [p.key]);
+  p.out(open); await p.pump.tick(); assert.deepEqual(p.told(), [], "the first one waits for its next try, and so does what comes after it");
+  h.state.offsetMs = 3600_000; await p.pump.tick(); await p.pump.tick(); await p.pump.tick();
+  assert.deepEqual(p.told(), [`opened ${p.key}`, `opened ${p.key}:login`]);
+
+  const g = await harness(t), q = await quotaPause(g, CLOSED);
+  await g.pool.query("UPDATE ops_alert SET open_attempts=$2 WHERE project_id=$1", [g.projectId, MAX_DELIVERY_ATTEMPTS]);
+  await q.now("authentication_failed"); q.out(await g.receiver()); await q.pump.tick(); await q.pump.tick();
+  assert.deepEqual(q.told(), [`opened ${q.key}:login`]);
 });
 
 test("Task 70da6d67: a scheduling stall (state=error, or a stale last tick) is announced once with the project, state, the start of lastError and lastTickAt; a healthy scheduler with nothing due is not a stall; recovery is announced once", async t => {

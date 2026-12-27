@@ -26,11 +26,15 @@ import type { TeamView } from "./team";
 import type { HostHealth } from "./health";
 import type { StandsAt } from "./steps";
 import type { TeamFile } from "./heard";
+import type { DocShelf } from "./docs";
+import type { RoutineHealth } from "@evoloop/contracts/routine-health";
+import type { Occurrence, ScheduleDefinition } from "@evoloop/contracts/scheduling";
 import type { TeamDay } from "./team-day";
 
 export interface OpenWork {
   /** The most urgent first: at most 1000. */
-  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState; /** Where it stands among the five steps. */ at: StandsAt }>;
+  tasks: Array<{ id: string; title: string; owner: string | null; state: TaskState; /** Where it stands among the five steps. */ at: StandsAt;
+    /** The days set on it for beginning and for being due. Absent: none set. */ planned?: { startAt?: string; dueAt?: string } }>;
   /** There are more than these: no number counted here is a total. */
   more: boolean;
 }
@@ -73,6 +77,14 @@ export interface ResourceTypes {
   taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> & Partial<Pick<TaskAttentionFollowUp, "reason">> | null };
   documents: Page<Document>;
   document: DocumentDetail;
+  /** The documents under the tabs of 文档, read by kind (main/docs.ts). */
+  docShelf: DocShelf;
+  /** Every routine of the project: when it runs next, how it last went, what is overdue (日程). No event tells of it: read now and then. */
+  routines: RoutineHealth;
+  /** The registered schedules as they stand: who does each and what is done each time. */
+  schedules: ScheduleDefinition[];
+  /** Every record of one schedule, oldest first; the service refuses past a thousand. */
+  occurrences: Occurrence[];
   /** At most 500, in the order of their random IDs; `nextCursor` not null: there are more. */
   goals: Page<Goal>;
   goal: Goal;
@@ -133,9 +145,9 @@ export interface ResourceTypes {
 export type ResourceName = keyof ResourceTypes;
 
 /** Read by itself, without an id. */
-export const listNames = ["decisions", "team", "tasks", "documents", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills", "teamFile"] as const satisfies readonly ResourceName[];
+export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills", "teamFile"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

@@ -16,6 +16,7 @@ import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
 import { readClosings, readOpenWork, readZone } from "./today";
 import { readHealth } from "./health";
+import { readShelf } from "./docs";
 import { readTeamDay } from "./team-day";
 import { computerZone } from "../shared/day";
 
@@ -143,6 +144,10 @@ export const sources: Record<ResourceName, Source> = {
   taskRevisions: { read: from(id => `/tasks/${id}/revisions`) },
   taskHandoffs: { read: from(id => `/tasks/${id}/handoffs?limit=100`) },
   documents: { read: from(() => "/documents?limit=100") },
+  docShelf: { read: readShelf },
+  routines: { read: from(() => "/routine-health") },
+  schedules: { read: from(() => "/schedules") },
+  occurrences: { read: from(id => `/schedules/${id}/occurrences`) },
   taskWork: { read: from(id => `/work-management/tasks/${id}`) },
   taskFollowUp: { read: from(id => `/tasks/${id}/attention`) },
   document: { read: from(id => `/documents/${id}`), version: (body: { document: { version: number } }) => body.document.version },
@@ -205,7 +210,7 @@ function affectedByObject(event: StoredProjectEvent): Affected[] {
     // Where a Task stands and for whom it waits also changes with a decision, a stage, and the name of a role.
     // And where the pull request of one's own session has got to goes by its Task: the service works it out as that list is read.
     case "task": return stale({ name: "task", id }, { name: "taskAssignment", id }, { name: "taskLine", id }, { name: "taskPullRequests", id }, { name: "taskRevisions", id }, { name: "taskHandoffs", id }, { name: "taskWork", id }, { name: "taskFollowUp", id }, { name: "tasks" }, { name: "openWork" }, { name: "closings" }, { name: "milestones" }, { name: "goalMap" }, { name: "ownSessions" });
-    case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" })];
+    case "document": return [{ ref: { name: "document", id }, version }, ...stale({ name: "documents" }, { name: "docShelf" })];
     case "goal": return [{ ref: { name: "goal", id }, version }, ...stale({ name: "goals" }, { name: "goalMap" })];
     case "stage": return stale({ name: "stages" }, { name: "milestones" }, { name: "decisions" }, { name: "goalMap" });
     // A trial is asked for, begins and ends without a version of the role's own.
