@@ -14,8 +14,8 @@ const MINUTE = 60_000;
 const ALONE_MS = 60 * MINUTE;
 /** `source`: what it is read from and cannot be; null when it can. `unseen`: for so long that it is to be told. */
 interface FoundItem { item: OutsideRoutine; said: OutsideVerdict | null; source: string | null; unseen: boolean }
-/** What matters most and is not in order, by entry. `whole`: the list was known in full, so there is no more of it. */
-interface Troubled { at: number; whole: boolean; troubles: Map<string, Trouble & { title: string; keeper: string; toldAt: string | null }> }
+/** What matters most, by entry: null when it was in order. `whole`: the list was known in full, so there is no more of it. */
+interface Troubled { at: number; whole: boolean; troubles: Map<string, Trouble & { title: string; keeper: string; toldAt: string | null } | null> }
 interface Found extends Pick<OwnRoutines, "list" | "wrong" | "notListed" | "settled"> { items: FoundItem[]; troubles: Troubled["troubles"]; /** The list makes no sense, or some of it, for so long that it is to be told. */ tellUnreadable: boolean; tellWrong: boolean }
 /** One alert for each of these ways in which the list can be out of order. */
 type Cause = "unreadable" | "wrong";
@@ -65,8 +65,9 @@ export class OutsideWatch {
     }
     const of = (item: OutsideRoutine) => { const before = known.get(`${projectId} ${item.id}`); return before && { ...before, listedAt, silent: silent.has(item.id) }; }, fresh = items.flatMap(item => { const before = of(item); return before ? toWrite(item, before, now) : []; });
     await recordOutsideRuns(pool, projectId, fresh);
-    // Whoever starts anew knows of what is out of sight only from its alert; of the rest the rows speak. And who was told of it is asked before that alert may end.
-    const last = this.last.get(projectId), open = critical.size && (!last || last.troubles.size) ? await openOutsideAlerts(pool, projectId) : [];
+    const last = this.last.get(projectId), after = critical.size && fresh.length ? await outsideRuns(pool, entries) : known;
+    // What was not looked at since the service started is known from its alerts too. And who was told of it is asked before that alert may end.
+    const open = [...critical].some(id => last?.troubles.get(id) !== null) ? await openOutsideAlerts(pool, projectId) : [];
     for (const item of items) {
       const before = of(item), source = sources.get(item.id) ?? null, blind = this.since(`${projectId} ${item.id}`, source !== null, now, item.lateMinutes * MINUTE);
       // One of a project the database does not have is not written down, and nobody is there to be told.
@@ -74,9 +75,9 @@ export class OutsideWatch {
       const one = { item, source, said: verdict(item, before, now, this.lookingSince), unseen: !!blind && unseen(item, before, now, blind) };
       found.items.push(one);
       if (!critical.has(item.id)) continue;
-      const blindSince = last ? undefined : open.find(alert => namedIn(alert, item.id) && !before.runs.some(run => run.foundAt > foundAt(alert)));
-      const kept = last?.troubles.get(item.id), was = kept ?? (blindSince ? { what: "unseen" as const, dueAt: null, since: foundAt(blindSince), lastRunAt: null } : null), is = trouble({ ...one, inSight: source === null }, before, was, now);
-      if (is) found.troubles.set(item.id, { ...is, title: item.title, keeper: item.keeper, toldAt: kept?.toldAt ?? toldOf(open, item.id, is.since) });
+      const kept = last?.troubles.get(item.id), told = kept === undefined ? open.filter(alert => isOf(alert, item.id)).map(asTrouble) : [];
+      const is = trouble({ ...one, inSight: source === null }, after.get(`${projectId} ${item.id}`) ?? before, { kept, told }, now);
+      found.troubles.set(item.id, is && { ...is, title: item.title, keeper: item.keeper, toldAt: (kept && kept.since >= is.since ? kept.toldAt : null) ?? toldOf(open, item.id, is.since) });
     }
     return found;
   }
@@ -91,10 +92,10 @@ export class OutsideWatch {
   async troubles(projectId: string): Promise<OutsideTrouble[] | undefined> {
     const last = this.last.get(projectId), now = this.now();
     if (!last || now - last.at > NO_GAP_MS) return undefined;
-    const due = [...last.troubles].filter(([, { since }]) => now - Date.parse(since) >= ALONE_MS);
+    const due = [...last.troubles].flatMap(([id, one]) => one && now - Date.parse(one.since) >= ALONE_MS ? [{ id, ...one }] : []);
     if (!due.length) return last.whole ? [] : undefined;
     const open = await openOutsideAlerts(this.deps.pool, projectId);
-    return due.map(([id, { title, keeper, what, dueAt, since, toldAt }]) => ({ id, title, keeper, what, dueAtUtc: dueAt, foundAtUtc: since, toldAtUtc: toldAt ?? toldOf(open, id, since) }));
+    return due.map(({ id, title, keeper, what, dueAt, since, toldAt }) => ({ id, title, keeper, what, dueAtUtc: dueAt, foundAtUtc: since, toldAtUtc: toldAt ?? toldOf(open, id, since) }));
   }
 
   /** Null when it is in order now. A longer gap between two looks than this begins it anew: nobody knows what was in between. */
@@ -158,8 +159,9 @@ export class OutsideWatch {
 const whole = ({ list, wrong }: Pick<Found, "list" | "wrong">): boolean => list === "none" || list === "read" && !wrong;
 type OpenAlert = Awaited<ReturnType<typeof openOutsideAlerts>>[number];
 const foundAt = (alert: OpenAlert): string => (alert.details as OutsideAlertDetails).foundAt ?? "";
-/** Of those out of sight together, this is one. */
-const namedIn = (alert: OpenAlert, id: string): boolean => alert.kind === "outside_schedule" && alert.details.run === "unseen" && (alert.details.ids as string[]).includes(id);
+/** It speaks of this entry: alone, or of it with others that are out of sight together. */
+const isOf = (alert: OpenAlert, id: string): boolean => alert.kind === "outside_schedule" && (alert.details.run === "unseen" ? (alert.details.ids as string[]).includes(id) : alert.subject === id);
+const asTrouble = (alert: OpenAlert): Trouble => { const { run, dueAt, lastRunAt } = alert.details as OutsideAlertDetails; return { what: run!, dueAt: dueAt ?? null, since: foundAt(alert), lastRunAt: lastRunAt ?? null }; };
 /** When the on-call was first told of it. An alert from before it last went well, which nobody ended because none is configured any more, is not of this. */
 const toldOf = (open: OpenAlert[], id: string, since: string): string | null =>
-  open.filter(alert => (alert.kind === "outside_schedule" && alert.subject === id || namedIn(alert, id)) && foundAt(alert) >= since).flatMap(alert => alert.toldAt ?? []).sort()[0] ?? null;
+  open.filter(alert => isOf(alert, id) && foundAt(alert) >= since).flatMap(alert => alert.toldAt ?? []).sort()[0] ?? null;

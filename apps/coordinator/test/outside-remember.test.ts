@@ -13,7 +13,10 @@ const slot = (due: string, state: OutsideSlot["state"], seen: string | null = nu
 const item = (when: OutsideRoutine["when"], state: OutsideRoutine["state"], more: Partial<OutsideRoutine> = {}): OutsideRoutine => ({ id: "one", title: "每天备份", keeper: "值守", when, lateMinutes: 60, state, why: null,
   atUtc: null, lastGoodAtUtc: null, missedSinceUtc: null, program: null, nextAtUtc: null, slots: [], ...more });
 const run = (due: string, state: OutsideRun["state"], seen: string | null = null, found = due): OutsideRun => ({ scheduleId: "one", dueAt: iso(due), state, seenAt: seen && iso(seen), foundAt: iso(found) });
-const known = (since: string, ...runs: OutsideRun[]): OutsideKnown => ({ since: at(since), runs });
+const known = (since: string, ...runs: OutsideRun[]): OutsideKnown => {
+  const well = runs.findIndex(({ state }) => state !== "missed" && state !== "failed"), bad = well < 0 ? runs : runs.slice(0, well);
+  return { since: at(since), runs, badSince: bad.map(({ foundAt }) => foundAt).filter(found => Date.parse(found) >= at(since)).sort()[0] ?? null };
+};
 /** Looked at all the time, if nothing else is said. */
 const verdict = (of: OutsideRoutine, on: Parameters<typeof verdictOf>[1], now: number, lookingSince = 0) => verdictOf(of, on, now, lookingSince);
 const brief = (runs: OutsideRun[]) => runs.map(({ dueAt, state }) => [dueAt.slice(8, 16), state]);
@@ -181,7 +184,7 @@ test("the words: which one, when it was due, when it was found, who looks after 
 
 test("wrong since the first time that it was, whatever it is now, until it is seen to go well", () => {
   const missed = run("26T05:30:00", "missed", null, "26T06:31:00"), failed = run("27T05:30:00", "failed", "27T05:32:00", "27T05:33:00"), now = at("27T08:00:00");
-  const look = (what: OutsideRoutine, on: OutsideKnown, before: Trouble | null, of: { out?: boolean; unseen?: boolean } = {}) => trouble({ item: what, said: of.out ? null : verdict(what, on, now), inSight: !of.out, unseen: of.unseen ?? false }, on, before, now);
+  const look = (what: OutsideRoutine, on: OutsideKnown, before: Trouble | null, of: { out?: boolean; unseen?: boolean } = {}) => trouble({ item: what, said: of.out ? null : verdict(what, on, now), inSight: !of.out, unseen: of.unseen ?? false }, on, { kept: before }, now);
   const bad = item(daily, "failed", { atUtc: iso("27T05:32:00"), slots: [slot("26T05:30:00", "missed"), slot("27T05:30:00", "failed", "27T05:32:00")] });
   const is: Trouble = { what: "failed", dueAt: iso("27T05:30:00"), since: iso("26T06:31:00"), lastRunAt: iso("27T05:32:00") };
   assert.deepEqual(look(bad, known("20T00:00:00", failed, missed), null), is, "from the rows, when nobody remembers");
@@ -197,5 +200,17 @@ test("wrong since the first time that it was, whatever it is now, until it is se
   assert.deepEqual([look(door, fine, null, { out: true }), look(door, fine, null, { out: true, unseen: true })], [null, blind]);
   const longer = { ...blind, since: iso("27T06:00:00") }; assert.deepEqual(look(door, fine, longer, { out: true }), longer, "after a start it is not yet long enough to be told anew");
   assert.deepEqual([look(item(always, "unknown", { why: "gone" }), fine, longer), look(item(always, "unknown", { why: "gone" }), fine, null)], [{ ...longer, what: "missed" }, null]);
-  assert.deepEqual([look(item(always, "running"), fine, longer), look(nothing, fine, longer)], [null, null]);
+  assert.deepEqual([look(item(always, "running"), fine, longer), look(item(always, "unknown", { why: "unreadable" }), fine, null)], [null, null]);
+  // It can be read again and does not say yet how it goes; nor does a run from before, which is only read now.
+  const unknown = item(daily, "unknown", { why: "list_changed" }), hid: Trouble = { ...blind, since: iso("27T06:31:00") };
+  assert.deepEqual([look(unknown, known("20T00:00:00"), hid), look(unknown, known("20T00:00:00", run("26T05:30:00", "ran", "26T09:00:00", "27T07:00:00")), hid)], [hid, hid]);
+  assert.equal(look(unknown, known("20T00:00:00", run("27T05:30:00", "ran", "27T05:31:00", "27T07:00:00")), hid), null, "that is the one nobody could see");
+  // What an alert says that is still open, for a service that starts anew: the row was written over when it was run again, and went wrong again.
+  const told = (of: Partial<Trouble>, on: OutsideKnown, what = bad) => trouble({ item: what, said: verdict(what, on, now, now), inSight: true, unseen: false }, on, { told: [{ what: "missed", dueAt: iso("26T05:30:00"), since: iso("26T06:31:00"), lastRunAt: iso("25T05:31:00"), ...of }] }, now);
+  assert.deepEqual(told({}, known("20T00:00:00", failed)), is);
+  assert.equal(told({}, known("20T00:00:00", failed, run("26T05:30:00", "ran", "26T07:00:00")))?.since, iso("27T05:33:00"), "nobody ended it, though it went well afterwards");
+  assert.equal(told({}, known("20T00:00:00", failed, run("25T05:30:00", "ran", "25T05:31:00")))?.since, iso("26T06:31:00"), "it went well before");
+  assert.equal(told({ lastRunAt: null }, known("20T00:00:00", failed, run("25T05:30:00", "ran", "25T05:31:00")))?.since, iso("26T06:31:00"), "before it was due, though nobody knew of any run");
+  assert.equal(told({ dueAt: iso("26T05:30:00"), lastRunAt: iso("26T05:40:00") }, known("20T00:00:00", failed, run("26T05:30:00", "seen", "26T05:40:00")))?.since, iso("26T06:31:00"), "the same run");
+  assert.equal(look(bad, known("20T00:00:00", failed, run("26T05:30:00", "ran", "26T07:00:00")), { ...is, what: "missed", dueAt: iso("25T05:30:00"), since: iso("25T06:31:00"), lastRunAt: null })?.since, iso("27T05:33:00"), "it went well while nobody looked");
 });
