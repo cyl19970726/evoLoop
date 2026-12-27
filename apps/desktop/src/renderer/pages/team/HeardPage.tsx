@@ -37,7 +37,7 @@ function Levels({ rows, squads, untold, asked, nameOf }: { rows: HeardRow[]; squ
   const columns = ([["own", "组里自己说的"], ["others", squads ? "发给组外的" : "跟别人说的"], ["lead", "报给统筹的"], ["you", "到你的"]] as const)
     .filter(([of]) => of === "own" ? squads : of === "others" ? !squads || rows.some(row => row.others) : of === "you" ? asked : true);
   return (
-    <section aria-label="今天的消息停在哪一层" className="@container rounded-lg border border-line-strong bg-card">
+    <section aria-label="今天的消息停在哪一层" className="@container overflow-hidden rounded-lg border border-line-strong bg-card">
       <table className="w-full table-fixed border-collapse">
         <thead><tr className="h-9 text-label text-text-secondary"><td className="w-[92px] @[560px]:w-[150px]" />{columns.map(([of, name]) => <th key={of} scope="col" className={`px-1.5 text-left font-normal leading-[1.3] @[560px]:px-3 ${of === "you" ? "@[560px]:w-[104px]" : ""}`}>{name}</th>)}</tr></thead>
         <tbody>
