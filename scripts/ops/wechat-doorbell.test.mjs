@@ -878,7 +878,7 @@ test('an omitted sender list keeps the old read contract and an empty list still
   }
 });
 
-test('Chell incident: 352–353 wake once and never enter unanswered health, retry or decision', t => {
+test('group-3 incident: 352–353 wake once and never enter unanswered health, retry or decision', t => {
   const at = time => Date.parse('2026-12-14T' + time + 'Z');
   const f = fixture(t, 'live', undefined, {
     at: at('09:01:39'), autoTick: false, unansweredSeconds: 600, internalSenderIds: [ownerSender],
