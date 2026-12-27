@@ -187,10 +187,11 @@ test("a board that waits to be taken away does not come back because the canvas 
 });
 test("but what an agent has written anew on it since then stays, with a word of the person's put back into it or not", async t => {
   const typed = put.replace("三号柜", "三号柜小间"), older = put.replace("</body>", "<p>智能体加的一句</p></body>"), fuller = older.replace("</body>", "<p>又写了整整一段</p></body>");
-  for (const anew of [its, fuller]) {
-    const { page, at, text, index, breaks, mends, writes } = await begun(t); writes(typed); assert.equal(await page.flush(), true);
+  // Written before the list is good, or right after the word was put back and before the page heard of that.
+  for (const [anew, late] of [[its, false], [fuller, false], [its, true]]) {
+    const { page, at, text, folder, index, breaks, mends, writes } = await begun(t); writes(typed); assert.equal(await page.flush(), true);
     await breaks(); await writeFile(at(N), older); await till(() => page.S.broken && page.S.files.get(N).text === older, "the page has heard of both");
-    page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300); await writeFile(at(N), anew); await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400);
+    page.commit("拿掉", { files: { [N]: null } }); await page.flush(); await pause(300); if (late) { const { guard } = folder; folder.guard = async () => { folder.guard = guard; await folder.guard(); assert.match(await text(N), /三号柜小间/); await writeFile(at(N), anew); }; } else await writeFile(at(N), anew); await mends(); await till(() => !page.S.saving && !page.S.broken, "it is settled"); await pause(400);
     const now = await text(N); assert.ok(now.includes(anew === its ? "先登记再领走" : "又写了整整一段"), now); assert.equal(page.S.files.get(N)?.text, now); assert.ok((await index()).boards[N]); page.close();
   }
 });
