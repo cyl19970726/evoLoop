@@ -29,10 +29,13 @@ test("of a read that failed only what cannot change since is still said of how i
   const of = (state: string, stale: boolean) => readOf(status(state, stale), main);
   assert.deepEqual(of("open", false), { title: "订单按月导出", state: "open" });
   // It may have been merged, or opened again, since it was last read.
-  assert.deepEqual(of("open", true), { title: "订单按月导出", state: null });
-  assert.deepEqual(of("closed", true), { title: "订单按月导出", state: null });
+  assert.deepEqual(of("open", true), { title: "订单按月导出", state: "unread" });
+  assert.deepEqual(of("closed", true), { title: "订单按月导出", state: "unread" });
   assert.deepEqual(of("merged", true), { title: "订单按月导出", state: "merged" });
   assert.equal(readOf(status("merged", false), { number: 12, url: "https://github.com/example/other/pull/12" }), null);
+  // Asked after and not had at all is said; not asked after yet is not.
+  assert.deepEqual(readOf([{ number: 12, stale: true, snapshot: null }] as never, main), { title: null, state: "unread" });
+  assert.equal(readOf([], main), null);
 });
 
 test("a title not read, or read of another repository's number, leaves the number", () => {

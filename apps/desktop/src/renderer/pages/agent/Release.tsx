@@ -11,6 +11,7 @@ import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } fr
 import { refusalWords, serviceWords, asksToGoOn } from "./words";
 import { stopTitle } from "./rows";
 import { sinceStop } from "../today/useStops";
+import { comingBack } from "../../../shared/waiting";
 import { outdated, stopState, type StopState } from "./stop";
 
 export interface Hold {
@@ -76,8 +77,8 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const busy = useRef(false);
   const cause = gate?.causeId ?? null;
   const blocked = gate ? gate.phase === "blocked" : held;
-  // The service marks what comes back by itself; the three phases it is coming back in are plain without a mark. Not read is not "will not".
-  const phase = gate?.phase, resuming = blocked && !!stop?.recovers || phase === "retrying" || phase === "reworking" || phase === "message_pending";
+  // Not read is not "will not".
+  const phase = gate?.phase, resuming = comingBack(phase, blocked, stop?.recovers);
   const unread = blocked && !recovery?.onWords && (!recovery || !!recovery.unread);
   const [late, setLate] = useState(false);
   useEffect(() => {

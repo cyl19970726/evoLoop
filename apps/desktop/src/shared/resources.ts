@@ -26,6 +26,7 @@ import type { TeamView } from "./team";
 import type { HostHealth } from "./health";
 import type { StandsAt } from "./steps";
 import type { TeamFile } from "./heard";
+import type { Told } from "./told";
 import type { DocShelf } from "./docs";
 import type { RoutineHealth } from "@evoloop/contracts/routine-health";
 import type { Occurrence, ScheduleDefinition } from "@evoloop/contracts/scheduling";
@@ -77,6 +78,8 @@ export interface ResourceTypes {
   taskWork: LeaderWorkTask;
   /** What was last written on how the Task is being seen to, by whom, and when it is looked at again. `followUp` null: nothing was. */
   taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> & Partial<Pick<TaskAttentionFollowUp, "reason">> | null };
+  /** What the service told somebody of it. `id` is the Task's. No event says that a notice arrived. */
+  taskTold: Told;
   documents: Page<Document>;
   document: DocumentDetail;
   /** The documents under the tabs of 文档, read by kind (main/docs.ts). */
@@ -118,7 +121,7 @@ export interface ResourceTypes {
   /** `id` is the Session's id, not its key. */
   session: SessionSnapshot;
   /** Why the service holds a Session after a stop, if it does. `id` is the Session's id. */
-  recovery: { /** False: the service would refuse this reader's stop, so none is offered. */ mayInterrupt?: false; gate: SessionRecoveryGate | null; /** The Task it stopped in. Null: none. Left out: not read. */ causeTaskId?: string | null; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null; /** It comes back by itself. */ recovers?: true; /** Which pause of the model: left out by a service that does not say. */ pausedFor?: "quota" | "login" } | null; /** The reason could not be read now. */ unread?: true; /** The one signed in stopped it: what they say next sets it going. */ onWords?: true;
+  recovery: { /** False: the service would refuse this reader's stop, so none is offered. */ mayInterrupt?: false; gate: SessionRecoveryGate | null; /** The Task it stopped in. Null: none. Left out: not read. */ causeTaskId?: string | null; /** Whether somebody asked for that Turn to be stopped, which is not that it did stop. Left out with the Task. */ halted?: boolean; hold: { code: string; reason: string | null; /** Null: the service is one that does not say. */ canRelease: boolean | null; /** It comes back by itself. */ recovers?: true; /** Which pause of the model: left out by a service that does not say. */ pausedFor?: "quota" | "login" } | null; /** The reason could not be read now. */ unread?: true; /** The one signed in stopped it: what they say next sets it going. */ onWords?: true;
     /** The model and how hard it thinks, `effort` null when never set. Missing from a service that does not say, or a copy from before it was read. */ profile?: { model: string | null; effort: string | null } };
   /** Whether words can go into the running Turn, asked while the Session is busy. `id` is the Session's id. Null: not known. */
   interjectable: { can: boolean | null };
@@ -149,7 +152,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills", "teamFile"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskAssignmentHistory", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskAssignmentHistory", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "taskTold", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 
