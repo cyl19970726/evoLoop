@@ -32,7 +32,7 @@ jobs:
     steps:
       # One commit, as in the browser job: the history of every branch, some thousand of them, has taken more than ten of the fifteen minutes.
       - uses: actions/checkout@v4
-      # The two commits that the migration checks below compare a pull request with: the base it says it has, and main as it is now. Without them the checks are red.
+      # The two commits that the migration checks below compare a pull request with: its base as GitHub names it, and main as it is now. Without them the checks are red.
       - if: github.event_name == 'pull_request'
         run: |
           get() { git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main "$MIGRATION_BASE_SHA"; }
@@ -73,9 +73,8 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://evoloop:test-only-password@127.0.0.1:5432/evoloop_ci_test
     steps:
+      # One commit here too: what the tests ask of this checkout is about the commit itself, never about what came before it.
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/test-postgres
       - uses: actions/setup-node@v4
         with:
