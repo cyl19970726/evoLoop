@@ -472,5 +472,4 @@ function goOn({ files, index }) {
   }
   take({ files: news, index: there, indexHash: S.indexHash, broken: S.broken });
   emit("index"); emit("texts", { files: files.map(({ path }) => path), drawn: false, was });
-  soon();
 }

@@ -30,7 +30,7 @@ test("while the list is wrong it goes on waiting, and is said to; once it is goo
 });
 test("what an agent has written in the same place since stands, and the person's is in a version and on offer; elsewhere both stand", async t => {
   const away = page => { gone(page); page.commit("改字", { files: { [A]: hers } }); };
-  { const { opens, text, at } = await shut(t, away, false), then = put.replace("三号柜", "一号柜"); await writeFile(at(A), then); const page = await opens(); assert.equal(await page.flush(), true); assert.equal(await text(A), then.replace("五号柜", "八号柜")); }
+  { const { opens, text, at } = await shut(t, away, false), then = put.replace("三号柜", "一号柜"); await writeFile(at(A), then); const page = await opens(); assert.equal(page.S.files.get(A).text, then.replace("五号柜", "八号柜"), "seen at once"); assert.equal(await page.flush(), true); assert.equal(await text(A), then.replace("五号柜", "八号柜")); }
   const { opens, text, texts, at } = await shut(t, away, false), then = put.replace("五号柜", "九号柜"); await writeFile(at(A), then); const page = await opens(); await page.flush(); await till(() => !page.S.saving, "it is settled");
   assert.deepEqual([await text(A), page.S.files.get(A).text], [then, then]); assert.ok((await texts()).includes(hers)); assert.match(page.says().join(), /同一处刚有人改过.*八号柜/);
 });
