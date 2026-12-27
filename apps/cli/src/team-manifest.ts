@@ -50,7 +50,8 @@ export async function readManifest(path: string, kind: "role" | "team" | "flow")
   }
   const parsed = manifestSchema.safeParse(value);
   if (!parsed.success) {
-    const fields = parsed.error.issues.slice(0, 4).map(i => i.path.join(".") || "(root)");
+    // Each field with its reason: what is wrong is otherwise a guess. A reason names keys, member names and what was expected; other values in the file are not repeated.
+    const fields = parsed.error.issues.slice(0, 4).map(i => `${i.path.join(".") || "(root)"} (${i.message})`);
     throw new RequestInputError("Invalid manifest fields: " + fields.join(", ") + ". Check the matching command schema.");
   }
   const m = parsed.data;

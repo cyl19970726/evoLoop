@@ -6,7 +6,7 @@ import type { z } from "zod";
 
 /** Closed when wrong. Nothing written in one of them allows nothing. */
 const CLOSES = new Set(["sessionMessages", "directInputs", "residentQueue", "scheduling", "automaticAcceptance", "flowCheckSenders", "methodResultReviewers",
-  "leaderResultNotices", "repositories", "feishu", "knowledge", "messageConnectors"]);
+  "leaderResultNotices", "repositories", "feishu", "knowledge", "messageConnectors", "improvementTasks"]);
 const RUNTIME_CLOSES = new Set(["grants", "delegationTemplates", "browserRead"]);
 /** Without a last good one they are not there: ten minutes, and no alert goes out. */
 const KEEPS = new Set(["sessionStallMinutes", "alerts"]);

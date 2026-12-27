@@ -4,7 +4,7 @@ import type { Goal, Stage, StageMilestone, StageReview } from "@evoloop/contract
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { PgReader } from "./index.js";
-import { leaderWorkTaskFromRow, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
+import { leaderWorkTaskFromRow, ownSessionHasIt, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
 
 export interface GoalMapTaskFacts {
   task: LeaderWorkTask;
@@ -19,6 +19,14 @@ export interface GoalMapTaskFacts {
   myResult: string | null;
   /** An open decision request or unanswered named question on the Task: the reader's own first, else the oldest. */
   ask: { from: string; at: string; mine: boolean } | null;
+  /** The Session it is given to has a Turn under way about it that is not a Run (a message, as on the work board). */
+  hasTurn: boolean;
+  /** An own Session has it and has not handed in: it is given to nobody, and no Run says so. */
+  ownSessionHasIt: boolean;
+  /** The Session whose Run the current delivery came from; null when no Run made it, or there is none. */
+  ranBy: string | null;
+  /** When the current delivery was last looked at (`task.delivery.observationActorId` says by whom). */
+  checkedAt: string | null;
 }
 
 export interface GoalMapFacts {
@@ -49,8 +57,9 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
     const deliveries = items.flatMap(item => item.delivery ? [item.delivery.deliveryId] : []);
     const query = async (sql: string, values: unknown[]) => (await client.query(sql, values)).rows;
 
-    const artifacts = new Map((await query("SELECT delivery_id,artifact_ref FROM delivery WHERE project_id=$1 AND delivery_id=ANY($2::uuid[])",
-      [projectId, deliveries])).map(row => [row.delivery_id as string, row.artifact_ref as string]));
+    const delivered = new Map((await query(`SELECT d.delivery_id,d.artifact_ref,r.session_id::text AS session_id FROM delivery d
+      LEFT JOIN runtime_run r ON r.project_id=d.project_id AND r.run_id=d.run_id WHERE d.project_id=$1 AND d.delivery_id=ANY($2::uuid[])`,
+      [projectId, deliveries])).map(row => [row.delivery_id as string, { ref: row.artifact_ref as string, ranBy: row.session_id as string | null }]));
     const mine = new Map((await query(`SELECT DISTINCT ON (delivery_id) delivery_id,result FROM consumer_observation
       WHERE project_id=$1 AND observer=$2 AND delivery_id=ANY($3::uuid[]) ORDER BY delivery_id,sequence DESC`,
       [projectId, reader.actorId, deliveries])).map(row => [row.delivery_id as string, row.result as string]));
@@ -77,6 +86,11 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
       if (!held || own && !held.mine) asks.set(row.task_id, { from: row.recipient, at: iso(row.created_at)!, mine: own });
     }
 
+    const turns = new Set((await query(`SELECT DISTINCT m.context_task_id::text AS task_id,p.session_id::text AS session_id
+      FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
+      WHERE p.project_id=$1 AND p.state IN ('dispatching','running','unknown') AND m.context_task_id IS NOT NULL`, [projectId]))
+      .map(row => `${row.task_id} ${row.session_id}`));
+
     const tasks = rows.map((row, index): GoalMapTaskFacts => {
       const task = items[index]!;
       return {
@@ -87,9 +101,13 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
         handedAt: iso(row.live_use_handed_at),
         useBy: row.live_use_by ?? null,
         useDueAt: iso(row.live_use_due_at),
-        artifactRef: task.delivery ? artifacts.get(task.delivery.deliveryId) ?? null : null,
+        artifactRef: task.delivery ? delivered.get(task.delivery.deliveryId)?.ref ?? null : null,
         myResult: task.delivery ? mine.get(task.delivery.deliveryId) ?? null : null,
         ask: asks.get(task.taskId) ?? null,
+        hasTurn: task.assignment !== null && task.assignment.state !== "released" && turns.has(`${task.taskId} ${task.assignment.targetId}`),
+        ownSessionHasIt: ownSessionHasIt(row, task.phase),
+        ranBy: task.delivery ? delivered.get(task.delivery.deliveryId)?.ranBy ?? null : null,
+        checkedAt: iso(row.observation_created_at),
       };
     });
 

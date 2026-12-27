@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { Occurrence, ScheduleDefinition, ScheduleRevision, ScheduleStore } from "@evoloop/contracts/scheduling";
+import { takesNewWork } from "@evoloop/core/roles";
 
+import { PgRoleQueries } from "./roles.js";
 import { rowDefinition, rowOccurrence } from "./scheduling-rows.js";
 const deterministicId = (value: string): string => {
   const hex = createHash("sha256").update(value).digest("hex");
@@ -138,7 +140,9 @@ export class PgSchedulingStore implements ScheduleStore {
       if (!uuid.test(current.revision.template.owner)) throw new ScheduleStoreConflict("scheduled Task needs a real Role owner");
       if (roleIds.length) {
         const roles = await client.query("SELECT role_id,state FROM role_definition WHERE project_id=$1 AND role_id=ANY($2::uuid[]) FOR SHARE", [definition.projectId, roleIds]);
-        if (!roles.rows.some(role => role.role_id === current.revision.template.owner && ["trial", "active"].includes(role.state)) ||
+        // The rows are held, so nothing is decided about the Role before the Task is there.
+        const owner = roles.rows.find(role => role.role_id === current.revision.template.owner);
+        if (!owner || !await takesNewWork({ id: owner.role_id, state: owner.state }, new PgRoleQueries(client, definition.projectId)) ||
           roles.rows.some(role => role.state === "retired")) throw new ScheduleStoreConflict("scheduled Task owner Role must be active or trial");
       }
       const overlap = await client.query(`SELECT 1 FROM schedule_occurrence o JOIN task t ON t.project_id=o.project_id AND t.task_id=o.task_id

@@ -3,6 +3,7 @@
 // settings keep the file. Identities, work directories, repositories and tokens are never taken from here.
 import type { Pool } from "pg";
 import { roleSettingsSpecSchema, roleSkillPath, type RoleSettingsSpec } from "@evoloop/contracts/role-settings";
+import { unreadableParts } from "@evoloop/contracts/team-spec";
 
 export interface RoleComposition { projectId: string; roleId: string; settings: RoleSettingsSpec }
 
@@ -18,9 +19,10 @@ interface ComposableConfig {
 
 /**
  * @param memberRoles the Roles an actor holds in a project (team members), besides the Role actors of the file.
+ * @param unreadable the projects whose team this version cannot read: there an actor with no known Role may be one that a `can` narrows.
  */
 export function composeRoles<C extends ComposableConfig>(config: C, roles: readonly RoleComposition[],
-  memberRoles: ReadonlyArray<{ projectId: string; actorId: string; roleId: string }> = []): C {
+  memberRoles: ReadonlyArray<{ projectId: string; actorId: string; roleId: string }> = [], unreadable: ReadonlySet<string> = new Set()): C {
   if (!roles.length) return config;
   const settingsOf = new Map(roles.map(r => [r.projectId + "\n" + r.roleId, r.settings]));
   const at = (projectId: string, roleId: string) => settingsOf.get(projectId + "\n" + roleId);
@@ -41,10 +43,11 @@ export function composeRoles<C extends ComposableConfig>(config: C, roles: reado
     for (const r of [...residentQueue.roleActors, ...memberRoles])
       held.set(r.projectId + "\n" + r.actorId, (held.get(r.projectId + "\n" + r.actorId) ?? new Set()).add(r.roleId));
     // A grant stays usable while one of the actor's Roles declares no `can` or lists its category; an actor with no
-    // known Role keeps the file's grants.
+    // known Role keeps the file's grants, except where the team that would name it cannot be read and a Role declares a `can`.
+    const narrowed = new Set(roles.filter(r => r.settings.can && unreadable.has(r.projectId)).map(r => r.projectId));
     const allowed = (g: { projectId: string; actorId: string; actionType: string }) => {
       const mine = [...held.get(g.projectId + "\n" + g.actorId) ?? []];
-      return !mine.length || mine.some(roleId => {
+      return !mine.length ? !narrowed.has(g.projectId) : mine.some(roleId => {
         const can = at(g.projectId, roleId)?.can;
         return !can || (can as readonly string[]).includes(g.actionType);
       });
@@ -54,12 +57,35 @@ export function composeRoles<C extends ComposableConfig>(config: C, roles: reado
   return { ...config, ...(runtime ? { runtime } : {}), ...(residentQueue ? { residentQueue } : {}) };
 }
 
-/** The current settings of every Role that has them, read for the coordinator's snapshot. */
-export async function readRoleCompositions(pool: Pool): Promise<RoleComposition[]> {
-  const { rows } = await pool.query<{ project_id: string; role_id: string; spec: unknown }>(
-    "SELECT project_id, role_id, spec FROM role_settings_current WHERE spec IS NOT NULL");
+/** A Role whose latest settings this version cannot read, as a newer one may have written them. `narrows`: a `can` stands in them. */
+export interface UnreadableRole { projectId: string; roleId: string; version: number; part: string; narrows: boolean }
+
+/** Where the settings of each Role come from, as the service's log says it: what cannot be read apart, and never as one that uses the private file. */
+export function roleSourceLines(roles: readonly RoleComposition[], unreadable: readonly UnreadableRole[]): { warnings: string[]; summary: string } {
+  const key = (r: { projectId: string; roleId: string }) => `${r.projectId}/${r.roleId}`, unread = new Set(unreadable.map(key));
+  const read = roles.filter(r => !unread.has(key(r))).map(r => `${key(r)}:${Object.keys(r.settings).sort().join("+")}`).sort();
+  const apart = unread.size ? ", except those named above whose settings cannot be read" : "";
+  return {
+    warnings: unreadable.map(u => `Role settings for project ${u.projectId}, Role ${u.roleId}: revision ${u.version} has a part this version cannot read (${u.part}); ` +
+      "until the service runs on a version that can read it, its skills and models come from the private file" +
+      (u.narrows ? ", and its `can` lets no action grant through." : ". It declares no `can`: its action grants stay as they are.")),
+    summary: read.length ? `Role settings from role.yml (project/Role: fields): ${read.join(", ")}; other Roles use the private file${apart}.`
+      : `Role settings: every Role uses the private integrations file for skills, models and action grants${apart}.`,
+  };
+}
+
+/**
+ * The current settings of every Role that has them, read for the coordinator's snapshot. Of settings it cannot read, the private file stands for
+ * the skills and models; their `can` narrowed something, so it lets nothing through until they can be read again. Nothing older stands in.
+ */
+export async function readRoleCompositions(pool: Pool, unreadable?: UnreadableRole[]): Promise<RoleComposition[]> {
+  const { rows } = await pool.query<{ project_id: string; role_id: string; version: number; spec: unknown }>(
+    "SELECT project_id, role_id, version, spec FROM role_settings_current WHERE spec IS NOT NULL");
   return rows.flatMap(r => {
-    const parsed = roleSettingsSpecSchema.safeParse(r.spec);
-    return parsed.success ? [{ projectId: r.project_id, roleId: r.role_id, settings: parsed.data }] : [];
+    const parsed = roleSettingsSpecSchema.safeParse(r.spec), role = { projectId: r.project_id, roleId: r.role_id };
+    if (parsed.success) return [{ ...role, settings: parsed.data }];
+    const narrows = (r.spec as { can?: unknown } | null)?.can !== undefined;
+    unreadable?.push({ ...role, version: r.version, part: unreadableParts(parsed.error), narrows });
+    return narrows ? [{ ...role, settings: { can: [] } }] : [];
   });
 }

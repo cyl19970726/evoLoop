@@ -4,7 +4,6 @@
 import React from "react";
 import { acceptanceConditions, hasDecisionAuthority, hasPermission, type ConditionResult, type DocumentDetail, type RuntimeRunRecord, type TaskDetail } from "@evoloop/contracts";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
-import type { RoleRecord } from "@evoloop/contracts/roles";
 import {
   leaderWorkDependenciesCommandSchema, leaderWorkPlanCommandSchema, leaderWorkReviewCommandSchema,
   type LeaderWorkDependenciesCommand, type LeaderWorkPlanCommand, type LeaderWorkReviewCommand, type LeaderWorkTask,
@@ -15,13 +14,14 @@ import type { MutationContext } from "../../shared/ActionForm";
 import { acceptanceMemberKind, acceptanceMemberNeed } from "../../shared/memberPresentation";
 import { MemberChoice } from "../../shared/ui/MemberChoice";
 import { useProjectPages, useProjectQuery } from "../../shared/query";
-import { roleClient } from "../../shared/roleClient";
+import { dutyChoiceText, type OwnerDuty } from "../../shared/duties";
 import { runtimeClient } from "../../shared/runtimeClient";
 import { date, href } from "../../shared/ui/shared";
 import { actorText } from "../../shared/actorPresentation";
 import { preconditionStatus } from "./acceptanceConventionPresentation";
 import { CommandForm, CommandFrame, commandDrafts, draftKeyFor, overLimitText, useCommand, type FormField } from "../../shared/command";
 import { attributableRuns } from "./deliveryRun";
+import { readOwnerRoles } from "./journeyRead";
 import { runStateName } from "./taskExperience";
 import {
   acceptanceResponsibilityCommand, closableDelivery, deliveryRecordCommand, dependenciesCommand, leaderSeen, localInput,
@@ -70,27 +70,11 @@ function conditionResultFields(conditions: readonly string[], deliveryId: string
   return reviewedConditions(values.result, conditionResults);
 }
 
-/** Every Role of the project, read in pages; a partial list is never offered as complete. */
-async function readRoles(projectId: string): Promise<RoleRecord[]> {
-  const result: RoleRecord[] = [], seen = new Set<string>();
-  let cursor: string | undefined;
-  for (let page = 0; page < 20; page++) {
-    const next = await roleClient("", projectId).list(cursor);
-    if (next.items.some(role => role.projectId !== projectId)) throw new Error("职责响应与当前项目不符");
-    result.push(...next.items);
-    if (!next.nextCursor) return [...new Map(result.map(role => [role.id, role])).values()];
-    if (seen.has(next.nextCursor)) throw new Error("职责列表分页游标重复");
-    seen.add(next.nextCursor); cursor = next.nextCursor;
-  }
-  throw new Error("职责超过自动读取上限，无法完整选择；请先缩小项目范围");
-}
-
 /** The roles a task may be handed to. Until the directory is read, only the current owner is offered. */
-export function ownerOptions(owner: string, read: { data?: RoleRecord[] | undefined; error?: unknown; isPending?: boolean }) {
+export function ownerOptions(owner: string, read: { data?: OwnerDuty[] | undefined; error?: unknown; isPending?: boolean }) {
   if (!read.data || read.error) return [{ value: owner, label: "当前负责者（职责目录待核对）" }];
-  const roles = read.data.filter(role => role.state === "active" || role.state === "trial")
-    .map(role => ({ value: role.id, label: `${role.proposal.title} · ${role.state === "trial" ? "试行" : "使用中"}` }));
-  return roles.some(role => role.value === owner) ? roles : [{ value: owner, label: "当前负责者（未核为使用中的职责）" }, ...roles];
+  const roles = read.data.map(role => ({ value: role.id, label: dutyChoiceText(role) }));
+  return roles.some(role => role.value === owner) ? roles : [{ value: owner, label: "当前负责者（未核为正式或试行的职责）" }, ...roles];
 }
 
 export function TaskActionsTab({ context, detail, leader, leaderState, documents, documentsPending, documentsFailed = false, onRereadDocuments, onRereadLeader, missingOpinionQuestion = false, handledByFollowUp = false, humanReviewBlock, open }: {
@@ -107,7 +91,7 @@ export function TaskActionsTab({ context, detail, leader, leaderState, documents
   const may = (need: TaskNeed) => need === "write"
     ? hasPermission(context.principal, projectId, "task")
     : hasDecisionAuthority(context.principal, projectId, "task");
-  const roles = useProjectQuery(projectId, ["roles", "choices"], () => readRoles(projectId));
+  const roles = useProjectQuery(projectId, ["roles", "task-owner-choices"], () => readOwnerRoles(projectId));
   const owners = ownerOptions(task.owner, roles);
   const deliveries = detail.deliveries ?? [];
   const latest = deliveries.at(-1);

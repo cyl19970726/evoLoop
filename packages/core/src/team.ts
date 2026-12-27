@@ -1,9 +1,12 @@
 import { hasDecisionAuthority, mayAccessSession, type Command, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { TeamCommand, Handoff, Member } from "@evoloop/contracts/team";
+import { squadsTooEarly } from "@evoloop/contracts/team-spec";
 import type { WorkflowDependencies } from "./index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
+import { assertImprovementAgreed } from "./improvement-gate.js";
+import { takesNewWork } from "./roles/index.js";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -12,7 +15,7 @@ const active = (h: Handoff | null | undefined) => h?.state === "assigned" || h?.
 export async function checkNamedDispatch(tx: Transaction, principal: Principal, projectId: string,
   taskId: string, to: Member, deps: WorkflowDependencies) {
   const role = await tx.getRole(to.roleId);
-  if (!role || !["active", "trial"].includes(role.state)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
+  if (!await takesNewWork(role, tx)) fail("ROLE_UNAVAILABLE", "The recipient Role is unavailable");
   if (to.sessionId) {
     const session = await tx.getRuntimeSession(to.sessionId);
     if (session?.state !== "ready" || session.roleId !== to.roleId ||
@@ -99,8 +102,10 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     effects: [{ kind: c.type, entityId, version }],
   });
   if (c.type === "team.configure") {
-    const previous = await store.current();
-    if ((previous?.version ?? 0) !== c.expectedVersion) fail("VERSION_CONFLICT", "Team changed. Read team show.");
+    // By number only: a revision a newer version wrote can be replaced from here without being readable here.
+    if ((await store.version() ?? 0) !== c.expectedVersion) fail("VERSION_CONFLICT", "Team changed. Read team show.");
+    const early = squadsTooEarly(c.spec);
+    if (early) fail("SQUAD_LEAD_TOO_EARLY", early);
     for (const m of c.spec?.members ?? []) {
       const role = await tx.getRole(m.roleId);
       if (!role || !["trial", "active"].includes(role.state)) fail("ROLE_UNAVAILABLE", "Approve every Role before binding members");
@@ -151,6 +156,8 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     if (!tx.sessionLines) fail("CAPABILITY_UNAVAILABLE", "Session lines unavailable");
     await tx.sessionLines.assertNotQueuedInLine(task.id, operationId);
     await assertTaskDispatchAvailable(tx, task, operationId);
+    // One that a Flow took over has no parts from its method page, so the refusal above does not see it.
+    await assertImprovementAgreed(tx, task, operationId);
     await store.append({ projectId, taskId: task.id, taskRevisionId: task.currentRevisionId, version,
       teamVersion: current.version, recipientActorId: to.actorId, assignedBy: actorId, actorId, at, state: "assigned", note: c.reason });
   } else {
