@@ -212,6 +212,13 @@ test("the words on a box and what hangs there are one thing not yet sent, to who
   assert.deepEqual(unsentInCopy(path), { unsent: 2, unreadable: false, with: ["开发甲", "开发乙"], unnamed: false });
 });
 
+// Pressed to wait for an upload, the words go later: where they go is asked again then, of the service.
+test("where a seat's words would go is read from the service when it is asked", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
+  const spaceId = await signedIn(app, from), request = requestHandler(app, async () => undefined);
+  assert.deepEqual(await request("chat.uploadsTo", { spaceId, seatId: seat.seatId }), { ok: true, value: { sessionId: seat.session } });
+});
+
 test("a Session's own chat takes no pictures, and nothing larger than the service keeps leaves the computer", async t => {
   const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
   const spaceId = await signedIn(app, from), request = requestHandler(app, async () => undefined);

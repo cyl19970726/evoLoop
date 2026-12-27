@@ -259,6 +259,84 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     }
   });
 
+  // Words turned back hang their pictures on the box again beside those already there: together more than one message takes.
+  await t.test("more than one message takes: nothing is sent, and the line goes once enough are taken off", async t => {
+    const nine = JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ ...hanging(n, `第${n}份.csv`), uploadedAt: new Date().toISOString() })));
+    const { page, sent } = await open(t, dist, scene({ drafts: { [`media:${box}`]: nine, [box]: "九份一起看" } }));
+    await tray(page).getByRole("button", { name: "移除 第9份.csv" }).waitFor({ timeout: 5_000 });
+    const line = page.getByRole("alert").filter({ hasText: "一次最多 8 个，拿掉几个" });
+    await send(page).click();
+    await line.waitFor({ timeout: 5_000 });
+    await composer(page).press("Enter");
+    assert.equal((await sent("chat.send")).length, 0);
+    await tray(page).getByRole("button", { name: "移除 第9份.csv" }).click();
+    await line.waitFor({ state: "detached", timeout: 5_000 });
+    await send(page).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.send"))[0].attachments.length, 8);
+  });
+
+  /** Lets the upload numbered `number` through, once it has been asked for. */
+  const through = async (page: any, number: number) => {
+    await page.waitForFunction((n: number) => (window as any).uploads === n && (window as any).uploading?.length === 1, number, { timeout: 5_000 });
+    await page.evaluate(() => (window as any).uploading.shift()());
+  };
+  /** Send is pressed while pictures go up, and the seat takes another main Session before the first of them is up. */
+  const movedWhileWaiting = async (t: any, more: Partial<Scene> = {}, names = ["甲.png", "乙.png"]) => {
+    const opened = await open(t, dist, scene(more)), { page } = opened;
+    await page.evaluate(() => { (window as any).holdUploads = true; });
+    await choose(page, ...names.map(name => file(name, "image/png", png)));
+    await composer(page).fill("对着看");
+    await send(page).click();
+    await page.getByRole("button", { name: "传完就发" }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).uploading?.length === 1, undefined, { timeout: 5_000 });
+    await page.evaluate((next: string) => { (window as any).seatNow = next; }, uuid(201));
+    return opened;
+  };
+  const words_ = (said: any[]) => said.map(item => item.attachments.map((one: any) => [one.name, one.sessionId]));
+
+  await t.test("the seat changed while send waited: what is in the old Session goes up again, and the words go once", async t => {
+    const { page, sent } = await movedWhileWaiting(t);
+    await through(page, 1);
+    await through(page, 2);
+    await page.waitForFunction(() => (window as any).uploads === 3, undefined, { timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await page.getByRole("button", { name: "传完就发" }).count(), 1, "still waiting, and can still be taken back");
+    await through(page, 3);
+    await through(page, 4);
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.deepEqual(words_(await sent("chat.send")), [[["甲.png", uuid(201)], ["乙.png", uuid(201)]]]);
+  });
+
+  await t.test("pressed again while they go up again, the words are not sent; pressed once more, they go once", async t => {
+    const { page, sent } = await movedWhileWaiting(t);
+    await through(page, 1);
+    await through(page, 2);
+    await page.waitForFunction(() => (window as any).uploads === 3, undefined, { timeout: 5_000 });
+    await page.getByRole("button", { name: "传完就发" }).click();
+    await through(page, 3);
+    await through(page, 4);
+    await page.waitForTimeout(300);
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await composer(page).inputValue(), "对着看");
+    // The chat has caught up by now.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat({ uploadsTo: { sessionId: uuid(201), takesImages: true } })) });
+    await send(page).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual(words_(await sent("chat.send")), [[["甲.png", uuid(201)], ["乙.png", uuid(201)]]]);
+  });
+
+  await t.test("the seat changed while send waited and one that is elsewhere has no bytes here: it is marked, and nothing is sent", async t => {
+    const kept = JSON.stringify([{ ...hanging(9, "旧图.png"), uploadedAt: new Date().toISOString() }]);
+    const { page, sent } = await movedWhileWaiting(t, { drafts: { [`media:${box}`]: kept } }, ["新图.png"]);
+    await through(page, 1);
+    await tray(page).getByRole("status").filter({ hasText: "图没了，重贴" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await page.getByRole("button", { name: "传完就发" }).count(), 0);
+    assert.equal(await composer(page).inputValue(), "对着看");
+  });
+
   await t.test("a new session's first sentence takes no picture yet, and says so", async t => {
     const options = read({ allowed: true, reason: null, repositories: [], models: [], terminal: false });
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:ownOptions": options, "resource:ownSessions": read([]) } });

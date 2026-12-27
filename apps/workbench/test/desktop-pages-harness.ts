@@ -101,10 +101,12 @@ const bridge = `function (given) {
     // Numbered as they go up. Held until the test lets the next one through, where it says so.
     "chat.attach": input => {
       const number = window.uploads = (window.uploads || 0) + 1;
-      const made = { mediaId: "00000000-0000-4000-8000-" + String(700 + number).padStart(12, "0"), sessionId: "00000000-0000-4000-8000-000000000200", kind: input.bytes[0] === 137 ? "image" : "file",
+      const made = { mediaId: "00000000-0000-4000-8000-" + String(700 + number).padStart(12, "0"), sessionId: window.seatNow || "00000000-0000-4000-8000-000000000200", kind: input.bytes[0] === 137 ? "image" : "file",
         name: input.name, byteSize: input.bytes.length, width: 1, height: 1 };
       return window.holdUploads ? new Promise(done => { (window.uploading ||= []).push(() => done(made)); }) : made;
     },
+    // The seat's main Session as the service has it this moment: a test that changes it says which.
+    "chat.uploadsTo": () => ({ sessionId: window.seatNow || "00000000-0000-4000-8000-000000000200" }),
     "chat.send": () => {
       const ids = { operationId: crypto.randomUUID(), messageId: crypto.randomUUID() };
       // Held until the test says how the service answered.
