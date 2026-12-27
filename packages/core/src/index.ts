@@ -27,7 +27,8 @@ import { assertAcceptanceComplete, assertAgreedUse, contentWithAcceptance, liveU
 export { beijing, sendsBack } from "./live-use.js";
 export { AGREE, IMPROVEMENT_METHOD, MOVED_ON, NOT_NOW } from "./improvement-gate.js";
 export { nextChase } from "./improvement-chase.js";
-export type { ImprovementChase, ImprovementWatch } from "./improvement-watch.js";
+export { improvementInShort, plainHeadings } from "./improvement-tasks.js";
+export type { ImprovementChase, ImprovementWatch, LastTry } from "./improvement-watch.js";
 export * from "./usage.js";
 export * from "./context-budget.js";
 import { reserveRuntime } from "./runtime/reserve.js";

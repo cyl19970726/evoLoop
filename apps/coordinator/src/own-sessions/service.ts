@@ -9,7 +9,7 @@ import { ownSessionPullRequestText, type OwnSession, type OwnSessionBranch, type
 import { DomainError, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import type { RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { SceneCheck, SceneService } from "@evoloop/contracts/scene";
-import type { SeatMessage, SeatSendRequest } from "@evoloop/contracts/seats";
+import type { SeatHoldCode, SeatMessage, SeatMessageRecord, SeatSendRequest } from "@evoloop/contracts/seats";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import { releaseOwnStop } from "@evoloop/core";
 import { applyOwnSessionRole } from "@evoloop/core/roles";
@@ -95,6 +95,8 @@ const titleOf = (text: string) => {
   return first.length > 40 ? `${first.slice(0, 39)}…` : first;
 };
 const ACTIVE_TURN = ["dispatching", "running", "unknown"];
+/** Why words were kept while their Session was still being made. Once it is ready the reason is out of date, and the next round sends them. */
+const NOT_MADE_YET: readonly SeatHoldCode[] = ["SEAT_NO_SESSION", "SESSION_NEEDS_WAKE", "SESSION_STARTING"];
 /** Ignored files named in the end dialog; the rest are counted. */
 const IGNORED_NAMED = 100;
 const OUT_OF_REACH = "工作目录现在读不到，可能是盘没挂上，或者没有权限。什么都没删";
@@ -221,17 +223,26 @@ export class OwnSessionService {
   private async record(projectId: string, id: string): Promise<OwnSessionRecord> {
     return await this.read(projectId, records => records.get(id)) ?? fail("NOT_FOUND", "找不到这个会话。");
   }
+  /** What was said first is on its way and no Turn was ever begun for it: the Session does not rest, it has not started. Words that something keeps are not on their way. */
+  private async toBegin(reader: Parameters<Parameters<UnitOfWork["read"]>[1]>[0], first: SeatMessageRecord | null | undefined): Promise<boolean> {
+    if (first?.state === "held") return !first.held || NOT_MADE_YET.includes(first.held.code);
+    if (first?.state !== "sent") return false;
+    const message = await reader.sessionMessages?.getSessionMessage(first.sessionMessageId!);
+    return message?.state === "queued" && message.blockedReason === null && !await reader.sessionMessages!.getSessionMessageProcessing(message.id);
+  }
   private async view(record: OwnSessionRecord): Promise<OwnSession> {
-    const facts = await this.read(record.projectId, async (records, reader) => ({
-      activity: await records.activity(record.sessionId), waiting: await records.waiting(record.sessionId),
-      first: await reader.seats?.message(record.firstMessageId), lastSaid: await records.lastSaid(record.seatId) }));
+    const facts = await this.read(record.projectId, async (records, reader) => {
+      const activity = await records.activity(record.sessionId), first = await reader.seats?.message(record.firstMessageId);
+      return { activity, waiting: await records.waiting(record.sessionId), first, lastSaid: await records.lastSaid(record.seatId),
+        toBegin: record.state === "open" && activity === "idle" && await this.toBegin(reader, first) };
+    });
     let changes: OwnSession["changes"] = null;
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
       changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
     // Not written on the record: it is over by itself once the engine will do.
     const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
     const problem = waits ?? (changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem);
-    const starting = record.state === "preparing" && facts.activity !== "working";
+    const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record);
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,

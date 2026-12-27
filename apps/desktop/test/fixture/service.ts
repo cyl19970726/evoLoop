@@ -72,11 +72,13 @@ export interface FakeService {
   /** Refuses the next write with this. */
   refuse: { status: number; code: string; currentVersion?: number } | null;
   /** Routes a test adds, by the path after the project. Null: not one of them. */
-  routes: ((method: string, path: string, body: Record<string, any> | null) => { status: number; body: unknown } | null) | null;
+  routes: ((method: string, path: string, body: Record<string, any> | null, query?: URLSearchParams) => { status: number; body: unknown } | null) | null;
   /** A WebSocket asked for; null: there is none to be had. */
   upgrade: ((request: IncomingMessage, socket: Duplex) => void) | null;
   /** Null: a service from before there was one. */
   goalMap: GoalMap | null;
+  /** What /health says beside `status`: open to everyone, and with no event when it changes. */
+  health: Record<string, unknown>;
   head: number;
   /** Positions below this one get a reset. */
   floor: number;
@@ -149,6 +151,11 @@ export async function fakeService(port = 0): Promise<FakeService> {
     const url = new URL(req.url!, "http://fixture"), answer = (status: number, body: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };
     service.requests.push(url.pathname + url.search);
     if (service.stranger) { res.writeHead(service.stranger.status, { "content-type": "application/json" }); res.end(service.stranger.body); return; }
+    if (url.pathname === "/health") {
+      const failing = service.broken.get("/health");
+      // As the coordinator does: the same answer with another status and word, and no code.
+      return answer(failing?.status ?? 200, { status: failing ? "unavailable" : "ok", capabilities: {}, ...service.health });
+    }
     const who = service.tokens.get(req.headers.authorization?.replace(/^Bearer /, "") ?? "");
     if (!who) return answer(401, { code: "UNAUTHENTICATED", message: "需要有效的本机访问令牌。" });
     if (url.pathname === "/api/session") {
@@ -195,7 +202,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
       return;
     }
     if (path === "/goal-map" && service.goalMap) { const map = service.goalMap; await service.late.get(path); return answer(200, map); }
-    const added = service.routes?.("GET", path, null);
+    const added = service.routes?.("GET", path, null, url.searchParams);
     if (added) return answer(added.status, added.body);
     if (path === "") return answer(200, { id, title: id === projectId ? service.title : "另一个项目", createdAt: at });
     if (path === "/decisions-for-me") return answer(200, { observedAt: now(), items: service.decisionsOf.get(id) ?? service.decisions });
@@ -221,7 +228,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
   const service: FakeService = {
     origin: "", title: "示例项目", requests: [], broken: new Map(), hold: new Map(), late: new Map(), stranger: null, mute: false, head: 40, floor: 0,
     decisionsOf: new Map(), chats: new Map(), whole: new Map(), media: new Map(), epoch: 1, direct: null, doubt: false, inputs, written: [], loseAnswer: false, loseRequest: false, lost: [],
-    arrive() { const { path, body } = service.lost.shift()!; return written(path, body); }, refuse: null, routes: null, upgrade: null, goalMap: null,
+    arrive() { const { path, body } = service.lost.shift()!; return written(path, body); }, refuse: null, routes: null, upgrade: null, goalMap: null, health: {},
     tokens: new Map([["fixture-owner-token", { actorId: "项目所有者", permissions: ["document", "management", "session", "task"], projectIds: [projectId] }]]),
     decisions: [
       { kind: "decision_request", id: uuid(301), title: "导出里要不要包含被拒绝的申请", detail: "", proposedBy: "开发", at, taskId: null, options: ["包含", "不包含"], version: 1, sessionId: uuid(201) },
