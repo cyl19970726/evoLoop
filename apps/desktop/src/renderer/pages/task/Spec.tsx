@@ -66,8 +66,11 @@ function Table({ detail, results, mergedAt, name, onRecords }: { detail: Facts; 
   const after = notPass ? layout.after.split("\n").filter(line => line.trim() !== said).join("\n").trim() : layout.after;
   const { columns, rows } = results;
   const current = columns.find(column => column.current)?.deliveryId;
-  const stages = current && mergedAt
-    ? stagesOf({ ...detail, observations: detail.observations?.filter(record => record.deliveryId === current) }, acceptanceConditions(detail.revision.acceptance), mergedAt) : [];
+  // Only of one handed in by the time of the merge, and only by records that went condition by condition: of another the second column would say
+  // "not tried" of what was tried, or of what there was nothing to try yet.
+  const since = current && mergedAt && detail.deliveries!.find(delivery => delivery.id === current)!.createdAt <= mergedAt ? mergedAt : null;
+  const stages = since ? stagesOf({ ...detail, observations: detail.observations?.filter(record => record.deliveryId === current && record.conditionReview?.results.length) },
+    acceptanceConditions(detail.revision.acceptance), since) : [];
   const split = stages.length === 2;
   const all: Column[] = columns.flatMap((column, at): Column[] => {
     const { deliveryId } = column;

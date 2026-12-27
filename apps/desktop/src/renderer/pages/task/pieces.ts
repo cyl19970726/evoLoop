@@ -33,17 +33,18 @@ export function readOf(pulls: readonly PullRequestStatus[], pull: { number: numb
 
 /**
  * When what was handed in was merged: the latest of its pull requests' times. Null where it names none, or one of them is not merged, has no
- * time on record, or was written as another repository's than the one the number read here is.
+ * time on record, or was written as another repository's than the one the number read here is, or as an address that names no repository.
  */
 export function mergedAtOf(delivery: Pick<Delivery, "artifactRef" | "parts">, /** The Task's own, for a hand-in that names none. */ own: number | null,
   pulls: readonly PullRequestStatus[]): string | null {
   const named = [delivery, ...delivery.parts ?? []].flatMap(held => {
     const number = pullRequestNumberOf(held.artifactRef);
-    return number === null ? [] : [{ number, url: addressIn(held.artifactRef) }];
+    const url = addressIn(held.artifactRef);
+    return number === null ? [] : [{ number, url, known: !!url || /^#\d+$/.test(held.artifactRef.trim()) }];
   });
-  const times = (named.length || own === null ? named : [{ number: own, url: null }]).map(({ number, url }) => {
+  const times = (named.length || own === null ? named : [{ number: own, url: null, known: true }]).map(({ number, url, known }) => {
     const snapshot = pulls.find(item => item.number === number)?.snapshot;
-    if (snapshot?.state !== "merged" || !snapshot.mergedAt || url && repository(url) !== repository(snapshot.url)) return null;
+    if (!known || snapshot?.state !== "merged" || !snapshot.mergedAt || url && repository(url) !== repository(snapshot.url)) return null;
     // Written one way, so that it compares with the times of the records.
     return new Date(snapshot.mergedAt).toISOString();
   });
