@@ -140,6 +140,14 @@ const confirm = async (taskId: string) => { const assignment = (await workflow.g
   const now = await task(taskId);
   await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: assignment.version, expectedTaskVersion: now.version, evidence: "读过这一版正文", verdict: "confirm", plan: "照正文改",
     expectedRevisionId: now.currentRevisionId }, night); };
+/** The run it was started in is over: until then the Task cannot be cancelled. */
+async function ended(taskId: string) {
+  const runId = (await entryOf(taskId)).run_id;
+  await runtime.beginDispatch(projectId, runId);
+  const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
+  await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
+  await runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() });
+}
 /** `run`: the paper is written in that run, which has to be over before it is handed in. */
 async function installed(taskId: string, run?: { runId: string; end(): Promise<unknown> }) {
   const documentId = randomUUID(), body = "装在夜班的交接页，昨天装的。", saved = await apply({ type: "document.create", documentId, title: "装在哪", body, kind: "discussion" }, night);
@@ -372,12 +380,7 @@ test("through a line: the entry keeps who gave it out, and the Task starts on th
   await confirm(taskId);
   for (let i = 0; i < 3; i++) await pump.tick();
   assert.equal((await task(taskId)).state, "in_progress", (await entryOf(taskId)).suspend_reason);
-  const runId = (await entryOf(taskId)).run_id;
-  await runtime.beginDispatch(projectId, runId);
-  const stored = (await uow.read(projectId, reader => reader.getRuntimeRun(runId)))!;
-  await runtime.bindTurn(projectId, runId, { id: `turn-${runId}` }, { kind: "startReply", operationId: stored.operationId });
-  await runtime.recordTurn(projectId, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() });
-  await pump.tick();
+  await ended(taskId); await pump.tick();
   await cancel(taskId);
 });
 
@@ -465,7 +468,7 @@ test("two that already waited when it was turned on do not hold each other up: t
   for (let i = 0; i < 3; i++) await pump.tick();
   assert.equal((await task(one)).state, "in_progress", (await entryOf(one)).suspend_reason);
   assert.equal((await task(two)).state, "todo");
-  await clear(two); await clear(one);
+  await clear(two); await ended(one); await pump.tick(); await cancel(one);
 });
 
 /** Those two Sessions serve a chat group each, while `work` runs: before and after it nobody is on the roster, and every one takes up everything. */

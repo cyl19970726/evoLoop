@@ -961,12 +961,12 @@ test("nobody to tell first: the Leader hears why", async () => {
   await cancel(unchecked);
 
   const spec = (await pool.query("SELECT spec FROM team_revision WHERE project_id=$1 AND version=1", [projectId])).rows[0].spec;
-  const team = (version: number, members: unknown[]) => pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) VALUES($1,$2,$3,'owner','seed',now())", [projectId, version, { ...spec, members }]);
-  await team(2, [...spec.members, { name: "late", roleId: deskRole, actorId: "late-actor", sessionId: randomUUID() }]);
+  const team = (members: unknown[]) => pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) SELECT $1,max(version)+1,$2,'owner','seed',now() FROM team_revision WHERE project_id=$1", [projectId, { ...spec, members }]);
+  await team([...spec.members, { name: "late", roleId: deskRole, actorId: "late-actor", sessionId: randomUUID() }]);
   const shared = await create();
   await apply(await start(shared)); toMorning(2);
   const [whose] = await told();
-  await team(3, spec.members);
+  await team(spec.members);
   assert.equal(whose!.to, "lead"); assert.match(whose!.text, /看不出它现在在谁手上/); assert.doesNotMatch(whose!.text, /派出去/);
 });
 
