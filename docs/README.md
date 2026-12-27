@@ -159,7 +159,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。希望减�
 ## 依据与状态
 
 - [研究与探索](research/README.md)：统一收录候选调查、设计审阅与运行时研究。原验证目录已合并到这里，后续探索也使用此入口。
-- [路线图历史](references/roadmap-history.md)：2026-10-20 至 10-29 的按日实施与验收记录，原文保留；当前状态以[阶段路线](roadmap.md)为准。
+- [路线图历史](references/roadmap-history.md)：2026-10-20 至 10-29 的按日实施与验收记录，以及从阶段路线移出的 11-09 至 12-26 记录，原文保留；当前状态以[阶段路线](roadmap.md)为准。
 - [Task 定时复制：实施前分析](references/task-timing-copy-design.md)：普通 Task 一次与每日复制在实施前的字段、授权与时间分析；现行规则见[接口与协作合同](architecture/contracts.md#普通-task-的一次与每日复制)。
 - [来源与演进](references/lineage.md)：觉察、工作台协作经历与本轮方向之间的关系，以及哪些旧方案被替换。
 
