@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Occurrence, ScheduleDefinition, ScheduleStore } from "@evoloop/contracts/scheduling";
+import { TaskTimingTickPartialError } from "@evoloop/adapter-postgres/task-timing";
 import type { AuthConfig } from "../src/auth.js";
 import { SchedulingPump, type ScheduleGrant, type TaskTimingGrant } from "../src/scheduling/pump.js";
 
@@ -173,4 +174,72 @@ test("Role timing capability works for new Task IDs without authorizing legacy S
   assert.equal((await f.pump.tickOnce()).state,"no-authority");
   f.setTimingGrants([]);
   assert.equal((await f.pump.tickOnce()).state,"no-authority");
+});
+
+/** Two grants, each with its own schedules; `fails` says for which of them no Task can be made, as when its Role is on its way out. */
+function several(options: { fails?: string[]; withdrawn?: boolean; dispatch?: (scopes: string[]) => Promise<void>; timing?: (scopeId: string) => Promise<{ created: boolean }[]>; daily?: (scopeId: string) => Promise<void> } = {}) {
+  const scopes = ["scope:first", "scope:second"]; let grants = scopes.map(scopeId => ({ ...grant, scopeId }));
+  const schedules = scopes.flatMap(scopeId => ["one", "two"].map((name): ScheduleDefinition => { const id = randomUUID(); return { ...definition, id,
+    revision: { ...definition.revision, scheduleId: id, template: { ...definition.revision.template, title: `${scopeId}/${name}` }, authorization: { ...definition.revision.authorization, scopeId } } }; }));
+  const titleOf = (id: string) => schedules.find(item => item.id === id)!.revision.template.title;
+  const made: string[] = [], dispatched: string[][] = [];
+  const store: ScheduleStore = { create: async value => value, revise: async value => value, get: async (_project, id) => schedules.find(item => item.id === id)!, listActive: async () => { if (options.withdrawn) { grants = []; throw new Error("the list cannot be read"); } return schedules; },
+    materialize: async (value, plannedAtUtc, observedAtUtc, state, reason): Promise<Occurrence> => {
+      const title = titleOf(value.id); if (options.fails?.includes(title)) throw new Error(`no Task for ${title}`);
+      made.push(title); return { projectId, scheduleId: value.id, revisionId, plannedAtUtc, observedAtUtc, state, taskId: randomUUID(), operationId: randomUUID(), reason }; },
+    getOccurrence: async () => null, hasOpenOccurrence: async () => false, listQueued: async () => [], advanceWatermark: async () => undefined };
+  const pump = new SchedulingPump({ store, canWrite: () => true, credentials: () => credentials, grants: () => grants, enabled: () => true, now: () => at,
+    directDispatch: { process: async () => { dispatched.push([...made]); await options.dispatch?.(made); } },
+    ...options.timing ? { taskTiming: { tick: async (_project, _now, _actor, _role, scopeId) => options.timing!(scopeId) } } : {},
+    ...options.daily ? { dispatchDailyTasks: async (_project, _principal, _role, scopeId) => options.daily!(scopeId) } : {} });
+  return { pump, made, dispatched };
+}
+
+test("a schedule that fails holds up neither what its own grant made, nor the grants after it; the round still ends as an error that says so", async () => {
+  const asked: string[] = [];
+  const f = several({ fails: ["scope:first/one"], timing: async scopeId => { asked.push(scopeId); return [{ created: true }]; } });
+  await assert.rejects(f.pump.tickOnce(), /no Task for scope:first\/one/);
+  assert.deepEqual(f.made, ["scope:first/two", "scope:second/one", "scope:second/two"]);
+  assert.deepEqual(f.dispatched, [["scope:first/two"], f.made], "each grant's round goes on to the lines, with what was made");
+  assert.deepEqual(asked, ["scope:first", "scope:second"]);
+  const status = f.pump.status();
+  assert.deepEqual([status.state, status.lastTickAt, status.lastCreated], ["error", at, 5], "three Tasks of schedules and two copies were made");
+  assert.match(status.lastError!, /no Task for scope:first\/one/); assert.doesNotMatch(status.lastError!, /errors in this round/);
+});
+
+test("the first of several errors is told, with how many there were, and none of them is lost", async () => {
+  const f = several({ fails: ["scope:first/one", "scope:second/two"], dispatch: async made => { if (made.length === 1) throw new Error("no line to put it in"); },
+    timing: async scopeId => { throw scopeId === "scope:first" ? new TaskTimingTickPartialError([{ seriesId: "s", taskId: "t", plannedAtUtc: at, created: true }], [{ seriesId: "x", reason: "y" }]) : new Error("no copies"); },
+    daily: async scopeId => { if (scopeId === "scope:first") throw new Error("no daily line"); } });
+  const thrown = await f.pump.tickOnce().then(() => null, error => error as AggregateError);
+  assert.ok(thrown instanceof AggregateError);
+  const said = thrown.errors.map(error => (error as Error).message);
+  assert.equal(said.length, 6);
+  for (const [index, words] of [/scope:first\/one/, /no line to put it in/, /1 Task timing series/, /no daily line/, /scope:second\/two/, /no copies/].entries()) assert.match(said[index]!, words);
+  const status = f.pump.status();
+  assert.equal(status.state, "error"); assert.equal(status.lastError, `6 errors in this round, the first: ${said[0]}`); assert.equal(thrown.message, status.lastError);
+  assert.equal(status.lastCreated, 3, "two Tasks of schedules, and the copy made before its own round failed");
+});
+
+test("a grant that is withdrawn in the middle does nothing more, whatever failed before", async () => {
+  const f = several({ withdrawn: true, timing: async () => { throw new Error("must not be asked"); } });
+  await assert.rejects(f.pump.tickOnce(), /the list cannot be read/);
+  assert.deepEqual([f.made, f.dispatched], [[], []]); assert.doesNotMatch(f.pump.status().lastError!, /errors in this round/, "nothing after it was asked any more");
+});
+
+test("a daily-copy grant whose turn comes while the grants cannot be read does not hold up the next one", async () => {
+  const roles = ["role:first", "role:second"], copied: string[] = []; let reads = 0;
+  const pump = new SchedulingPump({ store: {} as ScheduleStore, canWrite: () => true, credentials: () => credentials, grants: () => [], enabled: () => true, now: () => at,
+    taskTimingGrants: () => { if (++reads === 2) throw new Error("the file cannot be read"); return roles.map(roleId => ({ projectId, actorId: grant.actorId, roleId })); },
+    taskTiming: { tick: async (_project, _now, _actor, roleId) => { copied.push(roleId); return [{ created: true }]; } } });
+  await assert.rejects(pump.tickOnce(), /the file cannot be read/);
+  assert.deepEqual([copied, pump.status().state, pump.status().lastCreated], [["role:second"], "error", 1]);
+});
+
+test("copies that fail as the write lease is lost are not sent on to a line", async () => {
+  let writable = true; const sent: string[] = [];
+  const pump = new SchedulingPump({ store: {} as ScheduleStore, canWrite: () => writable, credentials: () => credentials, grants: () => [], enabled: () => true, now: () => at,
+    taskTimingGrants: () => [{ projectId, actorId: grant.actorId, roleId: grant.roleId }], taskTiming: { tick: async () => { writable = false; throw new Error("the lease is gone"); } },
+    dispatchDailyTasks: async () => { sent.push("sent"); } });
+  await assert.rejects(pump.tickOnce(), /the lease is gone/); assert.deepEqual(sent, []);
 });
