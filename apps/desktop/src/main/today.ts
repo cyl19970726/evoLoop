@@ -6,6 +6,7 @@ import type { SchedEventsPage } from "@evoloop/contracts/work-board";
 import type { LeaderWorkPage, LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { computerZone, dayOf, midnightOf, writtenZone } from "../shared/day";
 import type { DayClosings, OpenWork } from "../shared/resources";
+import { standsAt } from "../shared/steps";
 import { projectPath, ServiceError, type Api } from "./api";
 
 /** 100 to a page: 1000 open Tasks. */
@@ -21,7 +22,7 @@ export async function readOpenWork(api: Api, projectId: string): Promise<OpenWor
       let cursor = "";
       for (let page = 0; page < maxWorkPages; page += 1) {
         const answer = await api.read<LeaderWorkPage<LeaderWorkTask>>(projectPath(projectId, `/work-management/index?view=tasks&includeClosed=false&limit=100${cursor}`));
-        tasks.push(...answer.items.map(item => ({ id: item.taskId, title: item.title, owner: item.owner ?? null, state: item.taskState })));
+        tasks.push(...answer.items.map(item => ({ id: item.taskId, title: item.title, owner: item.owner ?? null, state: item.taskState, at: standsAt(item) })));
         if (!answer.nextCursor) return { tasks, more: false };
         cursor = `&cursor=${encodeURIComponent(answer.nextCursor)}`;
       }
@@ -44,14 +45,15 @@ export async function readZone(api: Api, projectId: string): Promise<string | nu
 
 const states = new Set(["todo", "in_progress", "done", "cancelled"]);
 
-/** The Tasks that are done now and became so today. A Task that was done, sent back and done again is one, by where it stands last. */
+/** How many Tasks were made today, and those that are done now and became so today. A Task that was done, sent back and done again is one, by where it stands last. */
 export async function readClosings(api: Api, projectId: string, written: string | null, now = new Date()): Promise<DayClosings> {
   const zone = written ?? computerZone(), from = encodeURIComponent(midnightOf(now, zone).toISOString());
-  const last = new Map<string, { state: string; title: string; at: string }>();
+  const last = new Map<string, { state: string; title: string; at: string }>(), came = new Set<string>();
   let after = "", more = false;
   for (let page = 1; ; page += 1) {
     const answer = await api.read<SchedEventsPage>(projectPath(projectId, `/work-board/events?category=task&limit=500&from=${from}${after}`));
     for (const event of answer.items) {
+      if (event.kind === "task.created" && event.taskId) came.add(event.taskId);
       if (event.subject.kind === "task" && event.taskId && event.next && states.has(event.next)) last.set(event.taskId, { state: event.next, title: event.subject.title ?? "", at: event.at });
     }
     if (!answer.more) break;
@@ -60,5 +62,5 @@ export async function readClosings(api: Api, projectId: string, written: string 
     after = `&after=${answer.cursor}`;
   }
   const tasks = [...last].filter(([, seen]) => seen.state === "done").map(([id, seen]) => ({ id, title: seen.title, at: seen.at }));
-  return { day: dayOf(now, zone), zone, tasks: tasks.sort((a, b) => b.at.localeCompare(a.at)), more };
+  return { day: dayOf(now, zone), zone, tasks: tasks.sort((a, b) => b.at.localeCompare(a.at)), came: came.size, more };
 }

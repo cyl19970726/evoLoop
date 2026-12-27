@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { COVER, IMAGE, mask } from "../src/index.ts";
-import { UNSHOWN, coverTogether, knownIn, maskAfter, maskValue, type Masked } from "../src/mask.ts";
+import { UNSHOWN, coverTogether, knownIn, maskAfter, maskPart, maskValue, type Masked } from "../src/mask.ts";
 import { partsOf } from "../src/rows.ts";
 import { alphabets, leaked, random } from "./records.ts";
 
@@ -231,4 +231,63 @@ test("long and strange lines cost time in proportion", () => {
 test("only mask.ts declares text safe", () => {
   const folder = new URL("../src/", import.meta.url);
   for (const name of readdirSync(folder)) if (name !== "mask.ts") assert.doesNotMatch(readFileSync(new URL(name, folder), "utf8"), /as (?:unknown as )?Masked/, name);
+});
+
+test("a short key handed over in words, with no sign between it and its name, is covered, and only the key", () => {
+  const names = ["token", "API key", "AccessKeySecret", "client_secret", "cookie", "密钥", "密码"], ways = ["填", "填成", "换成", "换成了", "改成", "写", "设成", "用", "先用", "给你", "贴"], secret = `q7${random("base62", 9)}`;
+  for (const name of names) for (const way of ways) for (const gap of ["", " "]) for (const [open, close] of [["", ""], ["`", "`"], ["\"", "\""], ["“", "”"], ["「", "」"]]) {
+    const say = (value: string): string => `把 ${name}${gap}${way}${gap}${open}${value}${close}，然后重启服务`; assert.equal(mask(say(secret)), say(COVER), say("X"));
+  }
+  for (const [say, name] of [[(v: string) => `change the token to ${v}, then restart`, "to"], [(v: string) => `run it with the api key as ${v}.`, "as"], [(v: string) => `replace client_secret with "${v}" (both places)`, "with"]] as const) assert.equal(mask(say(secret)), say(COVER), name);
+  assert.equal(mask(`token 换成 ${secret} 给 web01-prod 用`), `token 换成 ${COVER} 给 web01-prod 用`); assert.equal(mask(`token 是用 ${secret} 的`), `token 是用 ${COVER} 的`);
+  assert.equal(mask(JSON.stringify({ text: `token 换成 ${secret}`, next: "v1.2-beta3" })), JSON.stringify({ text: `token 换成 ${COVER}`, next: "v1.2-beta3" }));
+});
+
+test("of a key changed from one to another both are covered", () => {
+  const [old, now] = [`a1${random("base62", 9)}`, `b2${random("base62", 9)}`];
+  assert.equal(mask(`token 从 ${old} 换成 ${now} 了`), `token 从 ${COVER} 换成 ${COVER} 了`); assert.equal(mask(`change the token from ${old} to ${now} now`), `change the token from ${COVER} to ${COVER} now`); assert.equal(mask(`token 从 old 换成 ${now}`), `token 从 old 换成 ${COVER}`);
+  for (const [open, close] of [["`", "`"], ["\"", "\""], ["'", "'"], ["“", "”"], ["「", "」"]] as const) for (const [say, name] of [[(a: string, b: string) => `token 从 ${open}${a}${close} 换成 ${open}${b}${close} 了`, "从"], [(a: string, b: string) => `change the token from ${open}${a}${close} to ${open}${b}${close} now`, "from"], [(a: string, b: string) => `token 从 ${open}${a}${close}，换成 ${open}${b}${close} 了`, "，"]] as const)
+    assert.equal(mask(say(old, now)), say(COVER, COVER), `${name}${open}`);
+  assert.equal(mask(`token 从 ${old}，换成 ${now} 了`), `token 从 ${COVER}，换成 ${COVER} 了`);
+});
+
+test("a sign or a line end after the word, and what stands right behind the key, change nothing", () => {
+  const secret = `q7${random("base62", 9)}`;
+  for (const say of [(v: string) => `把 token 换成：${v}`, (v: string) => `把 token 换成这个：${v}`, (v: string) => `change the token to: ${v}`, (v: string) => `把 token 换成\n${v}`, (v: string) => `把 token 换成这个：\n${v}\n好了`, (v: string) => `密钥：换成 ${v}`, (v: string) => `token 更新为 ${v}`, (v: string) => `change the token to ${v},then restart web01`,
+    (v: string) => `token 换成 ${v}(旧的别删)`, (v: string) => `token 换成 ${v};然后重启`, (v: string) => `token 换成 "${v},(1)"`]) { const shown = mask(say(secret)); assert.equal(leaked(secret, shown), false, say("X")); if (!say("").includes('"')) assert.equal(shown, say(COVER)); }
+  assert.equal(mask("token 换成 12k-kpxqzm 了"), `token 换成 ${COVER} 了`, "begins like an amount");
+  assert.equal(mask(`token 换成 "${secret},(1)" 了`), `token 换成 "${COVER}" 了`); assert.equal(mask(`token 从 ${random("base62", 40)} 换成 ${secret} 了`), `token 从 ${COVER} 换成 ${COVER} 了`);
+});
+
+test("covering what was handed over takes nothing away from what the other rules see", () => {
+  for (const text of ["把 token 换成 db_password2 那一份\nkp7x2m9q", "token 用 passwd2 那个，值是 kp7x2m9q", "把 token 换成 admin2@example.com 的\nkp7x2m9q", `助记词：${"apple river stone cloud tiger lemon chair ocean metal rocket silver garden"}\npassword 也换了，用 kp7x2m9q`, "unzip -P password1 a.zip\nkp7x2m9q", `token换成 ${random("base62", 20)}: kp7x2m9q 密码`]) assert.equal(mask(text).includes("kp7x2m9q"), false, text);
+  const parts = coverTogether([{ text: maskPart("把 token 换成 db_password2 那一份"), words: true }, { text: maskPart("kp7x2m9q\n好") }]); assert.equal(parts[1]!.includes("kp7x2m9q"), false); assert.equal(parts[0], `把 token 换成 ${COVER} 那一份`);
+});
+
+test("a long line of units, blanks or names is read at once", () => {
+  for (const text of [`token 用 1/${"ms/".repeat(300_000)}ms_`, `token?${" ".repeat(100_000)}x`, `token 从 a${" ".repeat(100_000)}x`, `token 从 a：${" ".repeat(100_000)}x`, `token 换成${" ".repeat(200_000)}x`, "token?to:".repeat(110_000),
+    ...["token from ", "token 从 ", "token从", "token从 a", "token?to:", "token 从 `a` ", "从 a ", "token 换成 a1", "助记词 ", "unzip -P "].flatMap(part => [part.repeat(20_000), `token ${part.repeat(20_000)}`]), `token 用 ${"1k-".repeat(300_000)}!`, `token 用 ${"9".repeat(900_000)}_a`, `助记词：${"apple ".repeat(10)}${"\n".repeat(400_000)}`]) { const start = performance.now(); mask(text); assert.ok(performance.now() - start < 3000, text.slice(0, 20)); }
+});
+
+test("a name inside what was handed over still covers what follows it", () => {
+  for (const [text, value] of [["token with api_key2=\"abc def\" now", "abc def"], ["把 token 换成 client_secret2: 'open sesame' 这个", "open sesame"], ["token from db_password1=\"abc def\" to x", "abc def"]] as const) assert.equal(mask(text).includes(value), false, text);
+});
+
+test("how many tokens were used, and what is plainly no key, stays", () => {
+  for (const text of ["token 用到 200k", "token 用到 200k/1.2M 了", "上下文给 128k，token 用了 128k-200k", "tokens 用了 1,250k 左右", "token 给到 350ktokens", "token 用 100k/min", "set the token budget to 128k/200k", "token 用到 1.25M~2.5M", "token 用了 85.5%/100%",
+    "把 token 换成 新的那个", "token 用 refresh_token 换", "密钥 写 /etc/app/key-v2.pem", "密钥 用 config-v2.json 里的", "token 改成 2026-12-27 过期", "cookie 设成 https://example.com/v2/login 的", "把 token 换成 your-token-here", "token 用 sha256", "token 用 v2", "token 用 2026122707", "token 用 1234_5678",
+    "output token 用 $15/1M 的价", "tokens from $0.30/1M to $15.00/1M", "token 用了 $12.50/5h", "token 用了 **1.2M**", "token 用了 **200k/1M** 左右", "token 用了 __85%/5h__", "token 用了 200k(16%)", "token 用到 1.2M/5M(24%)", "token 给了 200k,1.2M 两档", "token 给了 200k|1.2M 两档", "token 给到 200k/turn", "token 用 40k/task", "token 用量 claude-opus-5-6 最多", "token 费用按 gpt-5.6-mini 算", "token 使用 claude-opus-5-6 最多"]) assert.equal(mask(text), text);
+});
+
+test("the words that open a wallet are covered however they are listed; an ordinary sentence after the name stays", () => {
+  const words = "apple river stone cloud tiger lemon chair ocean metal rocket silver garden".split(" "), numbered = words.map((word, i) => `${i + 1}. ${word}`);
+  for (const list of [words.join(" "), words.join(", "), words.join("、"), words.join("，"), words.join("\n"), numbered.join("\n"), numbered.join(" "), words.map((word, i) => `${i + 1}) ${word}`).join("\n"), `${words.slice(0, 6).join(" ")}\n${words.slice(6).join(" ")}`])
+    for (const lead of ["助记词：", "助记词是 ", "助记词换成 ", "助记词如下：\n", "助记词如下：\n\n", "seed phrase: ", "my recovery phrase is ", "MNEMONIC=\""]) { const shown = mask(`${lead}${list}`); for (const word of words) assert.equal(shown.includes(word), false, JSON.stringify([lead, list.slice(0, 20), word])); }
+  const inside = mask(JSON.stringify({ text: `助记词：\n${numbered.join("\n")}` })); for (const word of words) assert.equal(inside.includes(word), false, `${word}, inside JSON`);
+  const near = mask(`助记词：\n${words.join("\n")}\npassword 也在这`); for (const word of words) assert.equal(near.includes(word), false, `${word}, the last of them covered for another reason`);
+  for (const text of ["助记词报错：the phrase is not valid, check that it has 12 words in it", "mnemonic: expected a list of words but got a number instead", "助记词：apple river stone 这三个是举例"]) assert.equal(mask(text), text);
+});
+
+test("the password of an archive is covered when it is packed and when it is opened", () => {
+  const secret = `q7${random("base62", 9)}`; for (const command of ["zip", "unzip", "unzip -o"]) assert.equal(mask(`${command} -P ${secret} a.zip`), `${command} -P ${COVER} a.zip`);
 });
