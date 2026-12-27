@@ -354,10 +354,13 @@ test("words the person changed on the agent's board, taken up by the agent and d
   { const one = await over(hers), whole = await one.text(LIST); await writeFile(one.at(LIST), "{ 写了一半"); await writeFile(one.at(A), up); await one.folder.guard(); await writeFile(one.at(LIST), whole); assert.deepEqual((await came(one, up, A)).kept, [hers]); }
 });
 test("what the person wrote on a note on the wall is in a version too, when the agent has it in its list and drops it later; where they put things makes none", async () => {
-  const one = await canvas(), had = await one.index(), value = { ...had, notes: { n1: { kind: "sticky", x: 10, y: 20, w: 200, h: 120, text: "先问仓库" } } }, put = async (now, was) => assert.equal((await one.folder.save({ index: { value: now, base: hash(was), from: was } })).ok, true);
-  await put(value, await one.text(LIST)); const listed = await one.index(), its = { ...listed, title: "智能体起的名" }; await writeFile(one.at(LIST), JSON.stringify(its)); await one.folder.guard(); assert.equal((await one.folder.versions()).length, 1);
-  await writeFile(one.at(LIST), JSON.stringify({ ...its, notes: {} })); await one.folder.guard(); assert.equal((await one.folder.version(1)).index.notes.n1.text, "先问仓库"); assert.deepEqual((await one.index()).notes, {});
-  const stands = await one.text(LIST), moved = JSON.parse(stands); moved.boards[A].x += 40; await put(moved, stands); await writeFile(one.at(LIST), JSON.stringify({ ...await one.index(), title: "又一个名" })); await one.folder.guard(); assert.equal((await one.folder.versions()).length, 1);
+  const one = await canvas(), put = async (now, was) => assert.equal((await one.folder.save({ index: { value: now, base: hash(was), from: was } })).ok, true), count = async () => (await one.folder.versions()).length;
+  const agent = async change => { await writeFile(one.at(LIST), JSON.stringify({ ...await one.index(), ...change })); await one.folder.guard(); }, move = async () => { const stands = await one.text(LIST), moved = JSON.parse(stands); moved.boards[A].x += 40; await put(moved, stands); };
+  await move(); await agent({ title: "一个名" }); assert.equal(await count(), 0);
+  // One that has not these words is not enough.
+  await one.folder.keep("开头", "智能体"); await put({ ...await one.index(), notes: { n1: { kind: "sticky", x: 10, y: 20, w: 200, h: 120, text: "先问仓库" } } }, await one.text(LIST)); await agent({ title: "智能体起的名" }); assert.equal(await count(), 2);
+  await agent({ notes: {} }); assert.equal((await one.folder.version(2)).index.notes.n1.text, "先问仓库"); assert.deepEqual((await one.index()).notes, {});
+  await move(); await agent({ title: "又一个名" }); assert.equal(await count(), 2);
 });
 test("where only little of it is gone, or it says the same in another way, it is kept all the same: the page is quiet, and the agent hears what is gone", async () => {
   const quiet = async (one, then, says) => { const { said, page, kept, now } = await came(one, then); assert.equal(said, says ? said : ""); if (says) assert.match(said, says); assert.deepEqual([page, kept, now], [[], [lockers], then]); };
