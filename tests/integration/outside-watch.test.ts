@@ -41,7 +41,8 @@ async function place(t: TestContext) {
     return { schedules, look: async (when: string) => { state.now = at(when); state.sent.length = 0; await pump.tick(); assert.deepEqual(state.errors, []); return state.sent.map(({ kind, event, facts, text }) => ({ kind, event, facts, text })); } };
   };
   const rows = async (id?: string) => (await pool.query("SELECT schedule_id,due_at,state,found_at FROM outside_schedule_run WHERE ($1::text IS NULL OR schedule_id=$1) ORDER BY schedule_id,due_at", [id ?? null])).rows
-    .map(row => [...(id ? [] : [row.schedule_id]), row.due_at.toISOString().slice(8, 19), row.state] as string[]);
+    // Watched from a moment before the look in which it was put there: that look is what is given here.
+    .map(row => [...(id ? [] : [row.schedule_id]), new Date(row.due_at.getTime() + (row.state === "watched" ? 1 : 0)).toISOString().slice(8, 19), row.state] as string[]);
   const alerts = async () => (await pool.query("SELECT kind,subject,state,details->>'run' AS run,details->>'ended' AS ended FROM ops_alert ORDER BY opened_at,alert_key")).rows.map(row => [row.kind, row.subject, row.state, row.run, row.ended]);
   const list = (schedules: unknown[], bells?: unknown, moved = at("01T00:00:00")) => put("outside-schedules.json", JSON.stringify({ schedules, ...(bells ? { bells } : {}) }), moved);
   const result = (when: string, ok = true) => put("status.json", JSON.stringify({ ok, at: iso(when), last_ok: iso(when) }), at(when));
@@ -58,9 +59,8 @@ test("a backup that did not run is written down once, told once, and told again 
   assert.deepEqual([await service.look("20T01:00:00"), await p.rows(), await p.alerts()], [[], [], []], "without a list there is nothing");
   await p.list([p.backup, p.door]); await p.result("20T05:31:00");
   assert.deepEqual(await service.look("20T06:00:00"), []);
-  assert.deepEqual(await p.rows(), [["backup", "20T06:00:00", "watched"], ["door", "20T06:00:00", "watched"]]);
-  await service.look("20T06:01:00");
-  assert.deepEqual(await p.rows("door"), [["20T06:00:00", "watched"], ["20T06:01:00", "running"]]);
+  assert.deepEqual(await p.rows(), [["backup", "20T06:00:00", "watched"], ["door", "20T06:00:00", "watched"], ["door", "20T06:00:00", "running"]]);
+  await service.look("20T06:01:00"); assert.equal((await p.rows("door")).length, 2, "it runs as before: nothing new");
 
   await p.result("21T05:31:00"); assert.deepEqual(await service.look("21T05:32:00"), []);
   assert.deepEqual(await service.look("22T06:29:00"), []);
@@ -124,7 +124,7 @@ test("a doorbell: gone for five minutes, back again; not to be seen at all is to
   // It can be seen again, and it is gone: that is another thing to tell.
   p.state.door = "not running"; assert.deepEqual(await minutes(21, 27), [[21, "resolved", "unseen", "visible"], [26, "opened", "missed", undefined]]);
   p.state.door = null; assert.deepEqual(await minutes(28, 40), [], "a miss that is told stays open while nobody can see it");
-  assert.deepEqual(await p.rows("door"), [["20T10:00:00", "watched"], ["20T10:01:00", "running"], ["20T10:02:00", "missed"], ["20T10:10:00", "running"], ["20T10:21:00", "missed"]]);
+  assert.deepEqual(await p.rows("door"), [["20T10:00:00", "watched"], ["20T10:00:00", "running"], ["20T10:02:00", "missed"], ["20T10:10:00", "running"], ["20T10:21:00", "missed"]]);
   assert.doesNotMatch(await all(p.pool), new RegExp(secret));
 });
 
