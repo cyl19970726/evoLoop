@@ -100,6 +100,18 @@ test("with no menu open, the page still moves to keep the whole composer in view
   assert.deepEqual(errors, []);
 });
 
+test("once the ··· menu is closed again, the page moves to keep the composer in view as before", { skip }, async t => {
+  const { page, errors, answer, dots, item } = await openWaiting(t);
+  await dots.click();
+  await item.waitFor();
+  await page.keyboard.press("Escape");
+  await item.waitFor({ state: "detached" });
+  const { before, after } = await answer();
+  assert.ok(after.scrolled > before.scrolled, `the page moved on: ${before.scrolled} then ${after.scrolled}`);
+  assert.ok(after.composerEnd <= viewport.height + 1, `the composer ends at ${after.composerEnd}`);
+  assert.deepEqual(errors, []);
+});
+
 /** The agent's page reached from another page of the app, so that Back has somewhere in the app to go: visited pages stay mounted, hidden. */
 async function arriveFromDocuments(t: TestContext) {
   const opened = await openWaiting(t, { width: 1280, height: 840 });

@@ -373,16 +373,14 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   useEffect(() => { setRound(null); setReach(null); setPhoneTab("talk"); }, [sessionKey, projectId]);
   // Below 1100 the page scrolls as one, and the conversation (with the composer at its foot) takes the rest of the first screen under the
   // header, the tiles and the tabs (at least 440px, and 260px for the conversation itself): so the composer is on the first screen and
-  // nothing covers the newest lines. Where that does not fit, the page scrolls just enough to show the whole composer, until the reader scrolls
-  // or opens ···: that menu hangs from the header and holds the scrolling, so a page that moved then would take it off the screen for good.
+  // nothing covers the newest lines. Where that does not fit, the page scrolls just enough to show the whole composer, until the reader scrolls.
+  // Not while ··· is open: that menu hangs from the header and holds the scrolling, so a page that moved then would take it off the screen.
   const hasSnapshot = !!snapshot;
-  const pageTaken = useRef(false), menuOpen = useRef(false);
+  const menuOpen = useRef(false);
   useEffect(() => {
     const page = pageRef.current;
     if (wideLayout || phoneTab !== "talk" || !page || typeof ResizeObserver === "undefined") return;
-    let seen: HTMLElement | null = null;
-    // A window made narrower begins anew; not under a menu that is open.
-    pageTaken.current = menuOpen.current;
+    let done = false, seen: HTMLElement | null = null;
     const fit = () => {
       const talk = page.querySelector<HTMLElement>("[data-talk-panel]"), composer = talk?.querySelector<HTMLElement>(".session-composer-host");
       if (!talk || !composer) return;
@@ -396,14 +394,14 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
       const rest = talk.getBoundingClientRect().height - (flow?.clientHeight ?? 0);
       const height = `${Math.max(440, Math.ceil(rest) + 260, Math.floor(frame.height - top - 8))}px`;
       if (talk.style.height !== height) talk.style.height = height;
-      if (pageTaken.current) return;
+      if (done || menuOpen.current) return;
       const box = composer.getBoundingClientRect();
       const short = Math.min(box.bottom - frame.bottom, box.top - frame.top - 8);
       if (short > 1) page.scrollTop += Math.ceil(short);
     };
     // The reader taking the page: a wheel, a touch or a scrolling key (a click that brings something into view is not).
-    const stop = () => { pageTaken.current = true; };
-    const key = (event: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key) && event.target === page) stop(); };
+    const stop = () => { done = true; };
+    const key = (event: KeyboardEvent) => { if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key) && event.target === page) done = true; };
     const watch = new ResizeObserver(fit);
     watch.observe(page);
     for (const child of Array.from(page.children)) watch.observe(child);
@@ -827,7 +825,7 @@ export function SessionWorkspace({ context, sessionKey, active, refresh, queue }
   const chat = <div ref={pageRef} data-ui="" className={cn("session-workspace agent-page mx-auto flex min-h-0 w-full min-w-0 max-w-[1480px] flex-1 flex-col px-3 compact:px-8 compact:pb-2", !wideLayout && "overflow-y-auto",
     reading && wideLayout && "max-w-none compact:px-5")}>
     {source && <ReturnLink projectId={projectId} href={source.href} place={source.place} label={source.label} className="mb-1 w-fit" />}
-    <AgentHeader name={name} look={look} line={headerLine} chip={headChip} menu={menu} onMenu={open => { menuOpen.current = open; if (open) pageTaken.current = true; }} switcher={switcher} />
+    <AgentHeader name={name} look={look} line={headerLine} chip={headChip} menu={menu} onMenu={open => { menuOpen.current = open; }} switcher={switcher} />
     <div className="flex min-w-0 shrink-0 flex-col gap-2.5 pt-3">
       <AgentStateLine chip={headChip} />
       {/* Which group it serves and what waits on the group's owner (canvas board GroupAgent); nothing for a session that serves none. */}
