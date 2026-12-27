@@ -4,9 +4,10 @@
  */
 import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
-import { Check, Copy, FileText } from "lucide-react";
-import { ask } from "../../data/hooks";
+import { FileText } from "lucide-react";
+import { ask } from "../../data/store";
 import { localAddress } from "../scene/address";
+import { CopiedIcon, useCopied } from "./Bar";
 import { Changed, OpenFile } from "./context";
 import { linkedFile, namedFile } from "./files";
 
@@ -57,14 +58,17 @@ export function FileButton({ onClick, className = "", children }: { onClick: () 
   );
 }
 
+/** Where the page opens addresses in the person's browser some other way than asking for it itself. */
+export const OpenOutside = createContext<((url: string) => void) | null>(null);
+
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
-  const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed);
+  const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed), outside = useContext(OpenOutside);
   if (!openable(href)) {
     const path = openFile && linkedFile(href, changed);
     return path ? <FileButton onClick={() => openFile(path)}>{children}</FileButton> : <span>{children}</span>;
   }
-  const open = () => address ? here!(address) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
+  const open = () => address ? here!(address) : outside ? outside(href) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
     <a href={href} className="text-primary underline-offset-4 hover:underline" onClick={event => { event.preventDefault(); open(); }}>{children}</a>
     {shut && <span role="alert" className="text-label text-warning">（打不开：只打开 https 链接）</span>}
@@ -80,14 +84,13 @@ function Code({ words }: { words: string }) {
 const codeClass = "rounded-sm bg-selected px-[5px] py-px font-mono text-label";
 
 function CodeBlock({ code, language }: { code: string; language: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => void navigator.clipboard.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
+  const [copied, copy] = useCopied();
   return (
     <figure className="group/code overflow-hidden rounded-lg border border-border bg-field">
       <figcaption className="flex h-8 items-center gap-2 border-b border-border px-3 text-caption text-muted-foreground">
         <span className="min-w-0 flex-1 truncate font-mono">{language}</span>
-        <button type="button" onClick={copy} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
-          {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}{copied ? "已复制" : "复制"}
+        <button type="button" onClick={() => copy(null, code)} className="flex h-6 items-center gap-1.5 rounded-sm px-1.5 text-text-secondary hover:bg-selected hover:text-foreground">
+          <CopiedIcon done={copied} size={13} />{copied === null ? "复制" : copied ? "已复制" : "没复制成"}
         </button>
       </figcaption>
       <pre className="max-h-[420px] select-text overflow-auto px-3 py-2.5 font-mono text-label leading-[1.6]" tabIndex={0}><code>{code}</code></pre>

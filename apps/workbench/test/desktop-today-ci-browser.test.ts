@@ -75,7 +75,7 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     await page.getByRole("region", { name: "今天定过的" }).getByText("第 1 件要定的事").waitFor({ timeout: 1_000 });
   });
 
-  await t.test("today: a second press on 让它接着做 does not set another agent going", async t => {
+  await t.test("today: a second press on 接着做 does not set another agent going", async t => {
     const other = uuid(201), member = (id: string, name: string, session: string, state: string) =>
       ({ id, name, roleId: uuid(100), chat: { sessionKey }, sessionId: session, state, sessionIds: [session] });
     const team = (first: string) => read({ members: [member("m1", "开发甲", sessionId, first), member("m2", "开发乙", other, "blocked")] });
@@ -84,9 +84,9 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     await toToday(page);
     const card = page.getByRole("region", { name: "开发甲停住了" });
     await page.getByRole("region", { name: "开发乙停住了" }).waitFor();
-    await card.getByRole("button", { name: "让它接着做" }).waitFor();
+    await card.getByRole("button", { name: "接着做", exact: true }).waitFor();
     await page.waitForTimeout(700);
-    const [x, y] = await spot(card.getByRole("button", { name: "让它接着做" }));
+    const [x, y] = await spot(card.getByRole("button", { name: "接着做", exact: true }));
     await page.mouse.click(x, y);
     await push(page, "resource:team", team("idle"));
     await page.waitForTimeout(200);
@@ -202,7 +202,7 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
       const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:openWork": read({ tasks: [], more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
         "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
       await toToday(page);
-      const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "让它接着做" });
+      const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "接着做", exact: true });
       await release.waitFor();
       await stood(page);
       await page.evaluate("window.lost = true");
@@ -317,7 +317,7 @@ test("a press on the desktop pages chooses only what was aimed at", { skip, time
     const { page, sent } = await open(t, dist, { clock: now(), chat: failedChat(), recovery: stopped(true), resources: { ...quiet, "resource:team": team(0),
       ...Object.fromEntries(ids.slice(1).map(id => [`resource:recovery:${id}`, read(stopped(true))])) } });
     await toToday(page);
-    const release = (name: string) => page.getByRole("region", { name: `${name}停住了` }).getByRole("button", { name: "让它接着做" });
+    const release = (name: string) => page.getByRole("region", { name: `${name}停住了` }).getByRole("button", { name: "接着做", exact: true });
     await release("开发丙").waitFor();
     await page.waitForTimeout(700);
     const second = await spot(release("开发乙"));
@@ -419,7 +419,7 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
   await t.test("today: an agent not heard of for a moment, then stopped as before, keeps its card", async t => {
     const { page } = await open(t, dist, { clock: now(), chat: failedChat(), recovery: stopped(true), resources: { ...quiet, "resource:team": team("blocked") } });
     await toToday(page);
-    const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "让它接着做" });
+    const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "接着做", exact: true });
     await release.waitFor();
     await stood(page);
     await page.evaluate("window.lost = true");
@@ -478,7 +478,7 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     const unread = { kind: "snapshot", snapshot: { data: null, readAt: null, freshness: "checking", error: null } };
     const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), decisions: [asks(1)], resources: { ...quiet, chat: unread, "resource:team": team("blocked") } });
     await toToday(page);
-    const card = page.getByRole("region", { name: "开发甲停住了" }), release = card.getByRole("button", { name: "让它接着做" });
+    const card = page.getByRole("region", { name: "开发甲停住了" }), release = card.getByRole("button", { name: "接着做", exact: true });
     await release.waitFor();
     await stood(page);
     await page.mouse.move(...await spot(yesOf(page, 1)));
@@ -553,7 +553,7 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     const again = { gate: { ...gate("blocked"), causeId: uuid(10), version: 5 }, hold: stopped(true).hold };
     const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { ...quiet, "resource:team": team("blocked") } });
     await toToday(page);
-    const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "让它接着做" });
+    const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "接着做", exact: true });
     await release.waitFor();
     await stood(page);
     await page.mouse.click(...await spot(release));
@@ -583,7 +583,7 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     for (const lost of [false, true]) {
       const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { ...quiet, "resource:team": team("blocked") } });
       await toToday(page);
-      const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "让它接着做" });
+      const release = page.getByRole("region", { name: "开发甲停住了" }).getByRole("button", { name: "接着做", exact: true });
       const kept = page.locator("[data-kept]");
       await release.waitFor();
       await stood(page);
@@ -636,13 +636,21 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
 
   await t.test("who may not send or release: no first word is asked for, and who can set it going is named", async t => {
     const none = read({ mayRelease: false, mayMessage: false });
-    const { page } = await open(t, dist, { chat: chatOf([], []), recovery: { gate: gate("blocked"), hold: null }, resources: { ...quiet, "resource:team": team("blocked") } });
+    const held = read({ gate: gate("blocked"), hold: null }), free = read({ gate: null, hold: null }), recovery = `resource:recovery:${sessionId}`;
+    const { page } = await open(t, dist, { chat: chatOf([], []), resources: { ...quiet, "resource:team": team("blocked") } });
+    await page.getByText("跟开发甲说第一句话").waitFor({ timeout: 2_000 });
+    // Held with nothing said yet: the card of the stop stands where the first words are asked for.
+    await push(page, recovery, held);
+    await page.getByRole("region", { name: "停住了" }).waitFor({ timeout: 2_000 });
+    assert.equal(await page.getByText("跟开发甲说第一句话").count(), 0);
+    await push(page, recovery, free);
     await page.getByText("跟开发甲说第一句话").waitFor({ timeout: 2_000 });
     await push(page, "resource:me", none);
     await page.getByText("跟开发甲说第一句话").waitFor({ state: "detached", timeout: 2_000 });
+    await push(page, recovery, held);
     await toToday(page);
     await push(page, "resource:me", none);
-    await page.getByRole("list", { name: "停住的" }).getByText("要统筹来点“让它接着做”。").waitFor({ timeout: 2_000 });
+    await page.getByRole("list", { name: "停住的" }).getByText("要统筹来点“接着做”。").waitFor({ timeout: 2_000 });
   });
 });
 

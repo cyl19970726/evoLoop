@@ -4,7 +4,7 @@ import type { Goal, Stage, StageMilestone, StageReview } from "@evoloop/contract
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import { PgReader } from "./index.js";
-import { leaderWorkTaskFromRow, ownSessionHasIt, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
+import { leaderWorkTaskFromRow, ownSessionHasIt, readMerged, readSchema, readTimingEvents, taskPageSql, withReadSnapshot } from "./work-index.js";
 
 export interface GoalMapTaskFacts {
   task: LeaderWorkTask;
@@ -49,7 +49,8 @@ export async function readGoalMapFacts(pool: Pool, projectId: string, reader: { 
     const client = db as PoolClient;
     const schema = await readSchema(client);
     const page = await client.query(taskPageSql(true, schema), [projectId, limit + 1, 0]);
-    const rows: QueryResultRow[] = page.rows.slice(0, limit);
+    const shown: QueryResultRow[] = page.rows.slice(0, limit), merged = await readMerged(client, projectId, shown, schema);
+    const rows = shown.map((row): QueryResultRow => ({ ...row, own_merged: merged.get(row.task_id) }));
     const ids = rows.map(row => row.task_id as string);
     const events = await readTimingEvents(client, projectId, ids);
     const observedAt = new Date().toISOString();

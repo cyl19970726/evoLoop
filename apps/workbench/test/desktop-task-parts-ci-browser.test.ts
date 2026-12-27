@@ -46,7 +46,12 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
     assert.deepEqual((await sent("external.open")).map(input => input.url), [pull]);
     await list.getByRole("button", { name: listed[3]! }).click();
     await list.getByRole("alert").getByText("这里只打开 https 的地址，复制到浏览器里开").waitFor({ timeout: 5_000 });
-    assert.equal(await list.getByRole("button", { name: "复制地址" }).count(), 1);
+    const copy = list.getByRole("button", { name: "复制地址" });
+    assert.equal(await copy.count(), 1);
+    await page.evaluate(() => { const set = DataTransfer.prototype.setData; DataTransfer.prototype.setData = function (type: string, value: string) { (window as any).copied = value; set.call(this, type, value); }; });
+    await copy.click();
+    await list.getByRole("button", { name: "已复制" }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.evaluate(() => (window as any).copied), trial);
 
     await list.getByRole("button", { name: listed[2]! }).click();
     const main = page.locator("main");

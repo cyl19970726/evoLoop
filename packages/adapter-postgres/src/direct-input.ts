@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { DirectInputCommand, DirectInputRecord, DirectInputGrant } from "@evoloop/contracts/direct-input";
 import { DomainError, type Transaction } from "@evoloop/contracts/ports";
 import { attachMedia } from "./chat-media.js";
+import { questionAsks } from "./own-session-questions.js";
 import { PgSeats } from "./seats.js";
 
 const iso = (v: string | Date): string => v instanceof Date ? v.toISOString() : v;
@@ -149,6 +150,8 @@ export class PgDirectInputs {
           source.content!==command.content||(source.context_task_id??null)!==(command.context?.taskId??null)||
           (source.context_task_revision_id??null)!==(command.context?.taskRevisionId??null))
           throw new DomainError("INTERJECT_SOURCE_INVALID","the queued message is gone, was already sent or cancelled, or its words differ; nothing was sent");
+        // Asked from an own Session: it waits its turn, for its answer is what that Turn says, and nothing that is running is disturbed for it.
+        if(await questionAsks(client,projectId,command.fromMessageId))throw new DomainError("INTERJECT_REFUSED","这句是问它的，排着等它忙完，不插进去。");
       }
       const session=(await client.query(`SELECT * FROM runtime_session WHERE project_id=$1 AND session_id=$2 FOR UPDATE`,
         [projectId,sessionId])).rows[0];

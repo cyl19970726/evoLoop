@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as change from "../src/board/change.mjs";
+import { follower } from "../src/board/follow.mjs";
 import * as format from "../src/board/format.mjs";
 import * as merging from "../src/board/merge.mjs";
 import * as parsing from "../src/board/parse.mjs";
@@ -97,6 +98,24 @@ test("whatever two do to one list at the same time, nothing lands on the wrong c
   assert.equal(source.merge("<ul><li>甲<li>乙</ul>", '<ul><li class="red">甲<li>乙</ul>', "<ul><li>乙</ul>"), null);
 });
 
+test("what was spoken of is followed also when it says something else now; what cannot be told apart is not guessed", () => {
+  const page = (...all) => `<div class="a">${all.map(one => `<p>${one}</p>`).join("")}</div>`, went = (was, now, n) => { const all = html => [...parsing.parse(html).byId.values()].filter(el => el.tag === "p"), found = follower(was, now)(all(was)[n].id), i = found ? all(now).findIndex(el => el.id === found.id) : -1; return found ? found.changed ? `${i} changed` : `${i}` : "gone"; };
+  const was = page("退款三天到账", "这一段说的是谁来核对", "联系我们");
+  for (const [now, expected] of [
+    [page("加一", "加二", "退款三天到账", "这一段说的是谁来核对", "联系我们"), "3"],
+    // Said another way, with more put in above it: by its words, though the ones round it were styled anew.
+    [page("加一", "加二", "退款三天到账", "谁来核对，这一段说清楚", "联系我们"), "3 changed"], [page("加一", "加二", "退款三天到账", "谁来核对，这一段说清楚", "联系我们").replaceAll("<p>", '<p class="big">'), "3 changed"],
+    // Nothing in it is as it was: between the two that stayed there is one place for it. With more in that place nobody can tell; nor when it is gone.
+    [page("加一", "退款三天到账", "财务点头才算", "联系我们"), "2 changed"], [page("退款三天到账", "加一", "加二", "财务点头才算", "联系我们"), "gone"], [page("加一", "加二", "退款三天到账", "联系我们"), "gone"], [page("加一", "联系我们"), "gone"],
+    // Moved into another box, and to the end.
+    [`${page("退款三天到账", "联系我们")}<section><p>这一段说的是谁来核对</p></section>`, "2"], [page("联系我们", "退款三天到账", "这一段说的是谁来核对"), "2"],
+  ]) assert.equal(went(was, now, 1), expected, now);
+  // Several that say the same: the second is the second, also when only it was written anew; with one left nobody can tell which it was.
+  const same = page("甲", "打开", "打开", "乙"); assert.deepEqual([went(same, page("加一", "甲", "打开", "打开", "乙"), 2), went(same, page("加一", "甲", "打开", "点这里", "乙"), 2), went(same, page("加一", "甲", "点这里", "打开", "乙"), 2), went(same, page("甲", "打开", "乙"), 2)], ["3", "3 changed", "3", "gone"]);
+  // A picture says how it is written.
+  const drawn = extra => `<div>${extra}<svg><rect x="1" y="2" width="30"/><circle r="4"/></svg></div>`, id = [...parsing.parse(drawn("")).byId.values()].find(el => el.tag === "circle").id; assert.deepEqual(follower(drawn(""), drawn("<p>加</p><svg><circle r=\"9\"/></svg>"))(id)?.changed, false);
+});
+
 test("a piece is found again after someone wrote around it, and is not mistaken for another when it is gone", () => {
   const was = board(), p = idOf(was, "p"), more = was.replace("  <p>一共", "  <h2>新加的</h2>\n  <p>一共");
   assert.equal(source.refind(was, more, p), idOf(more, "p"));
@@ -120,4 +139,12 @@ test("a board is called by the number its title starts with, and no two by the s
   const index = { pages: [], order: files, boards: Object.fromEntries(files.map((file, i) => [file, { x: i * 200, y: 0, w: 100, h: 100, title: titles[i] }])), notes: {} };
   assert.deepEqual([...format.numbers(index)], files.map((file, i) => [file, [67, 1, 3, 4, 2, 6, 5, 7][i]]), "read from left to right");
 });
-
+test("a board with things in one another by the thousand is read, each where it stands: what is changed on it damages nothing", () => {
+  for (const deep of [600, 9000]) for (const tag of ["div", "span"]) {
+    const html = format.blankBoard("深的", 600, 300, `\n${`<${tag}>`.repeat(deep)}里面${`</${tag}>`.repeat(deep)}<p>后面的话</p>\n`), { scope } = parsing.parse(html), ground = parsing.elements(scope).find(el => el.tag === "div"), all = [...parsing.walk(scope)], after = all.find(el => el.tag === "p");
+    assert.deepEqual([ground.closeStart, after.parent === ground, parsing.words(ground)], [html.lastIndexOf("</div>"), true, "里面 后面的话"]);
+    // Things go into one another as they stand in the file, and each ends where its own closing tag does.
+    for (const el of all.filter(one => one.tag === tag && one !== ground)) assert.equal(html.slice(el.start, el.end).split(`<${tag}>`).length, html.slice(el.start, el.end).split(`</${tag}>`).length);
+    assert.ok(all.length < 600, String(all.length));
+  }
+});

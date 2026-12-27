@@ -12,7 +12,7 @@ import { shortIds } from "@evoloop/core/group-answer";
 import { PgDecisionGroupAnswers, type GroupAnswerSettleContext, type GroupSpeakerBinding } from "@evoloop/adapter-postgres/decision-group-answers";
 import { PgGroupTakeovers, stableUuid } from "@evoloop/adapter-postgres/group-harness";
 import type { GroupHarnessEntry } from "./configuration.js";
-import { groupHarnessReader, mayWriteForGroup } from "./routes.js";
+import { groupHarnessReader, mayWriteForGroup, readsGroupWords } from "./routes.js";
 
 /** The senders of one group that the private configuration binds to an identity. Only an enabled entry counts: the harness stores the messages. */
 export function groupSpeakersOf(entries: readonly Pick<GroupHarnessEntry, "projectId" | "enabled" | "groups">[], projectId: string, groupId: string): GroupSpeakerBinding[] {
@@ -153,9 +153,11 @@ export function registerDecisionAnswerRoutes(app: FastifyInstance, service: Pick
   });
   app.get("/api/projects/:projectId/group-harness/decision-answers", async request => {
     const p = z.strictObject({ projectId: uuid }).parse(request.params);
-    await groupHarnessReader(service, request.principal, p.projectId);
+    const who = await groupHarnessReader(service, request.principal, p.projectId);
     const q = z.strictObject({ groupId: uuid.optional(), state: z.enum(["waiting", "answered", "clarify", "resolved", "lapsed", "refused"]).optional(),
       since: z.iso.datetime({ offset: true }).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(request.query);
+    // The message itself is in each.
+    await readsGroupWords(pool, who, p.projectId, q.groupId);
     return { items: await store(p.projectId).list(q) };
   });
 }

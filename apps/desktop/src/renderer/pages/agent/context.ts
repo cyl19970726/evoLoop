@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { SessionKey } from "@evoloop/contracts/session-work";
+import type { Pointed } from "../../../shared/pointed";
 import type { Step } from "./rows";
 
 /** What a row can do. The value stays the same while one chat is open, so rows are not drawn again for it. */
@@ -17,7 +18,7 @@ export interface ChatActions {
   byYou: ReadonlySet<string>;
   /** There is a button on this page that sets it going. */
   releasable: boolean;
-  /** The box is below, with the line that says why it is stopped: the button to set it going is there. */
+  /** The box is below: what is asked about goes above it, and the button of a stop can stand in it. */
   boxed: boolean;
   /** The one reading stopped it: what they say next sets it going. */
   ownStop: boolean;
@@ -31,6 +32,9 @@ export interface ChatActions {
   say(content: string): void;
   /** The agent whose chat this is. */
   agentId: string;
+  agentName: string;
+  /** Points at a sentence of the conversation: it goes above the box with the next words. */
+  askAbout(pointed: Pointed): void;
   /** Goes to a Task's page. Null: there is nowhere to go, or this is that page. */
   openTask(taskId: string): (() => void) | null;
   /** The agent whose Session this is, when it is another one than the open chat. */

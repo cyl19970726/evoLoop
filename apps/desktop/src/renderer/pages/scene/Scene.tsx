@@ -2,8 +2,11 @@
 import type { SceneProps } from "../session/slot";
 import { useBridgeIO } from "./bridge";
 import { SceneIOProvider } from "./io";
-import { SceneView } from "./SceneView";
+import { SceneView, type WorkAt } from "./SceneView";
+import { Work } from "./Work";
 
 export function Scene(props: SceneProps) {
-  return <SceneIOProvider value={useBridgeIO(props.sessionId, props.own)}><SceneView {...props} /></SceneIOProvider>;
+  const { own } = props;
+  const workPanel = own?.work ? (at: WorkAt) => <Work own={own} work={own.work!} {...at} onOpenTask={props.onOpenTask} onOpenAgent={props.onOpenAgent} /> : undefined;
+  return <SceneIOProvider value={useBridgeIO(props.sessionId, own)}><SceneView {...props} workPanel={workPanel} /></SceneIOProvider>;
 }

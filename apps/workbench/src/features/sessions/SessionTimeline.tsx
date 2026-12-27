@@ -76,7 +76,9 @@ const messageStates: Record<SessionMessageRecord["state"], string> = { queued: "
 const originKinds: Record<string, string> = { run: "任务运行", message: "普通消息", native: "原生来源" };
 type ReadingPosition = { top: number; height: number; id: string | null; offset: number; pageTop: number | null; listTop: number; pageScroll: number; follow: boolean;
   /** The entries under it, in case it is not there when the list is put back: earlier entries that join its row take its name with them. */
-  after: { id: string; pageTop: number }[] };
+  after: { id: string; pageTop: number }[];
+  /** Where the list stood up the page, and the page's own scroll, the last time the list's move was made up for: when noted, and at every put-back. */
+  seen: { list: number; page: number } };
 const readingPositions = new Map<string, ReadingPosition>();
 /** The reader's own open / fold choice per tool entry; a group nobody touched follows its round (open when latest or in progress). */
 const expandedTools = new Map<string, Map<string, boolean>>();
@@ -107,7 +109,14 @@ function readingPosition(node: HTMLElement, follow: boolean): ReadingPosition {
   return { top: node.scrollTop, height: node.scrollHeight, id: entry?.dataset.workspaceEntry ?? null,
     offset: entry ? entry.getBoundingClientRect().top - top : 0,
     pageTop: entry ? pageTopOf(node, entry) : null, listTop: pageTopOf(node, node), pageScroll: agentPage(node)?.scrollTop ?? 0, follow,
-    after: entry ? [...under.slice(0, 5), ...beyond ? [beyond] : []].map(item => ({ id: item.dataset.workspaceEntry!, pageTop: pageTopOf(node, item) })) : [] };
+    after: entry ? [...under.slice(0, 5), ...beyond ? [beyond] : []].map(item => ({ id: item.dataset.workspaceEntry!, pageTop: pageTopOf(node, item) })) : [],
+    seen: standing(node) };
+}
+const standing = (node: HTMLElement) => ({ list: pageTopOf(node, node), page: agentPage(node)?.scrollTop ?? 0 });
+/** How far the list moved up or down the page, less the part that is the page scrolling back by itself: that part leaves the text where the eye is. */
+function listMove(node: HTMLElement, from: { list: number; page: number }) {
+  const now = standing(node), list = now.list - from.list, page = now.page - from.page;
+  return { list, carried: list * page > 0 ? Math.sign(page) * Math.min(Math.abs(list), Math.abs(page)) : 0 };
 }
 /** Keeps the reading place of an agent, for the two opened last. */
 function keepPlace(scope: string, node: HTMLElement, follow: boolean) {
@@ -144,9 +153,9 @@ function restorePosition(node: HTMLElement, prior: ReadingPosition) {
     return entry ? [{ entry, pageTop: noted.pageTop! }] : [];
   });
   if (!kept) { node.scrollTop = prior.top; return; }
-  const listMoved = pageTopOf(node, node) - prior.listTop, pageMoved = (agentPage(node)?.scrollTop ?? 0) - prior.pageScroll;
-  const carried = listMoved * pageMoved > 0 ? Math.sign(pageMoved) * Math.min(Math.abs(listMoved), Math.abs(pageMoved)) : 0;
+  const { carried } = listMove(node, { list: prior.listTop, page: prior.pageScroll });
   node.scrollTop += pageTopOf(node, kept.entry) - (kept.pageTop + carried);
+  prior.seen = standing(node);
 }
 /** Agent replies read as prose: the shared reading type (body size, reading line height), as AgentMessage draws them. */
 const replyProse = cn(readingBase, bandTables, "[&_:is(h2,h3)]:mt-5 [&_:is(h2,h3)]:text-body [&_:is(h4,h5,h6)]:mt-4");
@@ -810,7 +819,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   };
   const followToEnd = (node: HTMLElement) => {
     if (held(node)) { setNearBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 90); return; }
-    node.scrollTop = node.scrollHeight; setNearBottom(true);
+    node.scrollTop = node.scrollHeight; followedTo.current = node.scrollTop; setNearBottom(true);
   };
   useEffect(() => () => window.clearTimeout(userTimer.current), []);
   const scroll = useRef<HTMLDivElement | null>(null);
@@ -821,6 +830,8 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
   const cacheGeneration = useRef(viewCacheGeneration);
   /** Where the list was last put back to after a change of size: the scroll event that follows is the page's own, not the reader's. */
   const putBack = useRef<number | null>(null);
+  /** Where following the end last put the list, until a place is noted again: a move is read from here while the end is moving away frame by frame. */
+  const followedTo = useRef<number | null>(null);
   /** Whether a reading place may be kept now: the list is drawn, reading is allowed, and the kept places were not cleared since (a sign-out). */
   const mayKeep = useRef<(node: HTMLElement) => boolean>(() => false);
   mayKeep.current = node => !!node.clientHeight && !timeline.denied && cacheGeneration.current === viewCacheGeneration;
@@ -861,7 +872,7 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       }, 300);
     };
     const observer = new ResizeObserver(() => {
-      if (node.clientHeight === 0) { hidden = true; return; }
+      if (node.clientHeight === 0) { hidden = true; viewportSize.current = { width: 0, height: 0 }; return; }
       const position = readingPositions.get(scope);
       const changed = viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight;
       // On the way to a message (a link, 还没选): the size change is the page's own doing (回到最新内容 appearing, the 现在 card folding), not a
@@ -1201,8 +1212,48 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       }} onPointerLeave={() => { pointerAt.current = null; pointerXY.current = { x: -1, y: -1 }; }} onScroll={event => {
       const node = event.currentTarget;
       if (!mayKeep.current(node)) return;
-      // A resize may scroll the viewport before ResizeObserver restores its prior reading position (or, on the way to a message, aims again).
-      if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) return;
+      // A scroll is heard before the observers run. What the list moved in this very frame (the 现在 card folding) is made up for here, under the reader's
+      // own move, or the place noted below would keep it for good: on a slow machine one frame holds much of the card.
+      const noted = readingPositions.get(scope);
+      if (noted && !noted.follow && !follow.current && node.dataset.revealing === undefined && !travelling(node) && !restore.current
+        && viewportSize.current.width === node.clientWidth) {
+        // Up the page always; down only when the list's own size changed, as the observers have it.
+        const { list, carried } = listMove(node, noted.seen), moved = list - carried;
+        if (moved < -.5 || moved > .5 && viewportSize.current.height !== node.clientHeight) {
+          const from = putBack.current ?? noted.top, was = node.scrollTop;
+          // Grown at its end, the list may have taken the reader up part of that way by itself: only the rest is left to make up. A reader who came
+          // down to the end in this very frame is at it, and nothing is made up for: it would take them off the end again.
+          const taken = moved < 0 && node.scrollHeight - was - node.clientHeight < 1 ? was < from ? Math.max(moved, was - from) : was - from > .5 ? moved : 0 : 0;
+          node.scrollTop = was + moved - taken;
+          // Where the page would have them without a move of their own: what is measured from below.
+          putBack.current = from + taken + node.scrollTop - was; followedTo.current = null;
+          scrollMemory.current.top += node.scrollTop - was;
+          noted.seen = standing(node);
+        }
+      }
+      // A resize may scroll the viewport before ResizeObserver restores its prior reading position (or, on the way to a message, aims again), so the
+      // place is not read as usual then. But the 现在 card folds and opens over many frames and a reader goes on scrolling: while only the height changes,
+      // a list standing anywhere but where the page put it was moved (a wheel, a key, the scroll bar), so the place is noted anew and kept from there.
+      // Not while the width changes, a message is being reached or an opened step brought into sight, nor when a list that grew is drawn back from its end.
+      if (viewportSize.current.width !== node.clientWidth || viewportSize.current.height !== node.clientHeight) {
+        const from = followedTo.current ?? putBack.current ?? readingPositions.get(scope)?.top, end = node.scrollHeight - node.scrollTop - node.clientHeight;
+        if (viewportSize.current.width !== node.clientWidth || from === undefined || Math.abs(node.scrollTop - from) < 1 || node.dataset.revealing !== undefined
+          || travelling(node) || end < 1 && node.scrollTop < from) return;
+        // Going down never stops following: the end moves away as the list shrinks, and whoever was heading there is still there.
+        const down = node.scrollTop > from;
+        follow.current = end < 4 || follow.current && down;
+        putBack.current = followedTo.current = null; keepPlace(scope, node, follow.current);
+        scrollMemory.current = { top: node.scrollTop, run: 0 };
+        if (anchor.current) anchor.current = readingPosition(node, anchor.current.follow && follow.current);
+        // The top and the end act here as below: what the change of size does to the list afterwards brings no further scroll of the reader's to act on.
+        if (userScroll.current) {
+          if (node.scrollTop < 48 && (timeline.nextCursor || timeline.messagesCursor) && !timeline.moreBusy && !timeline.reconciling) {
+            userScroll.current = false; void more();
+          } else if (node.scrollTop < 8) { userScroll.current = false; onReadingDownRef.current?.(false); }
+          else if (end < 90 && down) onReadingDownRef.current?.(false);
+        }
+        return;
+      }
       const left = node.scrollHeight - node.scrollTop - node.clientHeight, near = left < 90;
       // Scrolled up to the top by the reader: the earlier part is read by itself, and the reading position stays (item 12).
       if (node.scrollTop < 48 && userScroll.current && (timeline.nextCursor || timeline.messagesCursor) && !timeline.moreBusy && !timeline.reconciling) {
@@ -1218,11 +1269,14 @@ export function SessionTimeline({ context, snapshot, onApplied, taskHref, titleO
       // Folding the 现在 card: once the reader has moved 40px away from the live end (either way) it folds to one line; the live end and the very top open it again. Scrolls the page makes itself do not count.
       const delta = node.scrollTop - scrollMemory.current.top; scrollMemory.current.top = node.scrollTop;
       // Those include bringing an opened step into sight, which often follows a key or the wheel closely enough to look like the reader's.
+      const own = putBack.current !== null && Math.abs(node.scrollTop - putBack.current) < 1;
       if (!userScroll.current || node.dataset.revealing !== undefined) scrollMemory.current.run = 0;
       // Folding gives the list the card's height back, which can clamp the scroll position to the live end; only reading down to it opens the card, and a list with nothing to read does not fold it.
       else if (node.scrollTop < 8 || near && delta > 0) { scrollMemory.current.run = 0; onReadingDownRef.current?.(false); }
+      // The page putting the reading place back is not the reader moving away: counted, it folded the card again as soon as it had opened at the top.
+      else if (own) scrollMemory.current.run = 0;
       else if (!near) { scrollMemory.current.run += Math.abs(delta); if (scrollMemory.current.run > 40 && node.scrollHeight - node.clientHeight > 220) onReadingDownRef.current?.(true); }
-      if (putBack.current === null || Math.abs(node.scrollTop - putBack.current) >= 1) { putBack.current = null; keepPlace(scope, node, follow.current); }
+      if (!own) { putBack.current = followedTo.current = null; keepPlace(scope, node, follow.current); }
     }}>
       {(timeline.nextCursor || timeline.messagesCursor) && <Button variant="ghost" size="compact" className="h-auto self-center px-3 py-1 text-caption font-normal text-primary hover:bg-accent hover:text-primary disabled:text-muted-foreground disabled:opacity-100" disabled={timeline.moreBusy || timeline.reconciling} onClick={() => void more()}>{timeline.reconciling ? "正在校准历史…" : timeline.moreBusy ? "正在读取更早内容…" : "加载更早的消息与活动"}</Button>}
       {/* What this read could not reach sits where it is missing: at the top, above the earliest entry (item 13). */}

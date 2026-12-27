@@ -6,7 +6,7 @@ import type { z } from "zod";
 
 /** Closed when wrong. Nothing written in one of them allows nothing. */
 const CLOSES = new Set(["sessionMessages", "directInputs", "residentQueue", "scheduling", "automaticAcceptance", "flowCheckSenders", "methodResultReviewers",
-  "leaderResultNotices", "repositories", "feishu", "knowledge", "messageConnectors", "improvementTasks"]);
+  "leaderResultNotices", "repositories", "feishu", "knowledge", "messageConnectors", "improvementTasks", "numbers"]);
 const RUNTIME_CLOSES = new Set(["grants", "delegationTemplates", "browserRead"]);
 /** Without a last good one they are not there: ten minutes, and no alert goes out. */
 const KEEPS = new Set(["sessionStallMinutes", "alerts"]);
@@ -155,11 +155,10 @@ export function configurationReport(atStart: readonly SectionProblem[], load: ()
       result = { state: "refused", sections: error instanceof ConfigurationRefused ? error.sections.map(section => ({ section, state: "wrong" as const })) : [] };
     }
     const line = result.sections.map(({ section, state }) => `${section} ${state}`).join(", ");
-    if (said !== result.state + line) {
-      if (result.state !== "ok") log(`Private configuration ${result.state}${line ? `: ${line}` : ""}.${problems.map(({ section, detail }) => ` ${section}: ${detail}`).join("")}${refusal}`);
-      else if (said) log("Private configuration: every section is right again.");
-      said = result.state + line;
-    }
+    // Another reason is a change too, though the state is the same: only the log has it.
+    const now = result.state === "ok" ? "" : `Private configuration ${result.state}${line ? `: ${line}` : ""}.${problems.map(({ section, detail }) => ` ${section}: ${detail}`).join("")}${refusal}`;
+    if (said !== now) log(now || "Private configuration: every section is right again.");
+    said = now;
     return result;
   };
 }

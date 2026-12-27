@@ -42,8 +42,17 @@ export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
       const reading = !!on?.closest(chat) && !on.closest("button,a,summary,label,[role=button]");
       writing();
       clearTimeout(timer);
-      timer = setTimeout(() => { give(); if (reading && document.activeElement === element) element.dataset.reading = ""; });
+      // Only from where the press left it. On a busy machine a key can come first (Esc shuts the large view and the picture has the focus
+      // again), and what it gave the focus to keeps it.
+      const at = document.activeElement;
+      timer = setTimeout(() => {
+        if (document.activeElement === at || document.activeElement === document.body) give();
+        if (reading && document.activeElement === element) element.dataset.reading = "";
+      });
     };
+    // The box takes the focus back a moment after a press. On a busy machine that moment can come after the next press, and focus taken then
+    // takes away what is being marked: what still waits is let go, and this press brings its own.
+    const again = () => clearTimeout(timer);
     // What had the focus is gone from the page: a card that was answered, a button that did its work.
     const left = (event: FocusEvent) => { if (!event.relatedTarget) setTimeout(() => { if (document.activeElement === document.body) give(); }); };
     const typed = (event: KeyboardEvent) => {
@@ -55,9 +64,11 @@ export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
     };
     element.focus({ preventScroll: true });
     element.addEventListener("keydown", read); element.addEventListener("input", writing); element.addEventListener("blur", writing);
+    document.addEventListener("pointerdown", again);
     document.addEventListener("click", pressed); document.addEventListener("focusout", left); document.addEventListener("keydown", typed);
     return () => {
       clearTimeout(timer); element.removeEventListener("keydown", read); element.removeEventListener("input", writing); element.removeEventListener("blur", writing);
+      document.removeEventListener("pointerdown", again);
       document.removeEventListener("click", pressed); document.removeEventListener("focusout", left); document.removeEventListener("keydown", typed);
     };
   }, [box]);

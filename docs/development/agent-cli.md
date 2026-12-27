@@ -393,6 +393,7 @@ npm run --silent cli -- work status "$SESSION_KEY" --project "$PROJECT_ID" --mes
 npm run --silent cli -- work history "$SESSION_KEY" --project "$PROJECT_ID" --limit 20
 npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --source both --limit 25
 npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --source both --cursor "$NATIVE_CURSOR" --messages-cursor "$MESSAGES_CURSOR"
+npm run --silent cli -- work timeline "$SESSION_KEY" --project "$PROJECT_ID" --turn-id "$NATIVE_TURN_ID"
 npm run --silent cli -- work item "$SESSION_KEY" "$NATIVE_ITEM_ID" --project "$PROJECT_ID" --turn-id "$NATIVE_TURN_ID"
 npm run --silent cli -- work updates "$SESSION_KEY" --project "$PROJECT_ID" --after "$LIVE_CURSOR"
 npm run --silent cli -- work updates "$SESSION_KEY" --project "$PROJECT_ID" --after "$LIVE_CURSOR" --wait-ms 10000
@@ -427,7 +428,7 @@ npm run --silent cli -- request work.review.set --project "$PROJECT_ID" --id "$T
 
 Agent 间发送含中文、引号或换行的正文时，用 `work send` 从私有 UTF-8 文件或 stdin 读取，不把正文拼进 shell 参数，也不要用界面自动键入转交正文。CLI 按字节严格解码 UTF-8，按服务端同样规则去掉首尾空白，拒绝空正文、无效 UTF-8、替换字符、超过 16000 字符或没有字母／数字的疑似截断正文，再提交 `session.message.post`。提交后必须回读该消息；只有响应中的 `readbackVerified: true` 且 `message.content` 与发送正文逐字一致才算本命令成功。回读失败或内容不一致分别报 `MESSAGE_READBACK_FAILED`／`MESSAGE_CONTENT_MISMATCH`，保留原 `messageId`、`operationId` 和回执，不能按聊天末句推断已送达。保存仍不等于接收方处理或已读，后续按原消息 ID 核 processing、Turn 和本人 read。
 
-`work timeline` 读取与工作台同一条受权 Session 时间线；`--source` 可选 `both`（默认）、`native` 或 `messages`。响应的 `nextCursor` 与 `messagesCursor` 分别续读原生历史和已保存消息；仅传回实际返回的游标，不把两者合为一个位置。`partial`、`limitations`、`unsupportedKinds`、每条记录的时间与来源都原样保留。`work item` 用返回的 `nativeItemId` 和 `turnId` 选择单条原生记录；公开 Agent 正文和工具原始证据由服务分别按现行权限判断，CLI 不另开原生连接。`work updates` 的 `--after` 使用本服务返回的 `live.cursor`；默认带 `waitMs=0` 即时读取，可用 `--wait-ms 0..10000` 有界等待新更新，默认 CLI 请求期限 15 秒可覆盖最多 10 秒的服务等待与回包。`resetRequired` 表示应重新读时间线，更新流不是跨进程可重放的完整历史。服务拒绝或不可用时，CLI 将其错误正文放在 stderr 的 `error.data`，不改写为“空历史”。
+`work timeline` 读取与工作台同一条受权 Session 时间线；`--source` 可选 `both`（默认）、`native` 或 `messages`。响应的 `nextCursor` 与 `messagesCursor` 分别续读原生历史和已保存消息；仅传回实际返回的游标，不把两者合为一个位置。`partial`、`limitations`、`unsupportedKinds`、每条记录的时间与来源都原样保留。`--turn-id` 只读那一轮的原生记录，配 `--cursor` 往下翻时要一起带上；轮次号从 `group find`、`group ledger --by turn`、`group takeovers` 或时间线里来。`work item` 用返回的 `nativeItemId` 和 `turnId` 选择单条原生记录；公开 Agent 正文和工具原始证据由服务分别按现行权限判断，CLI 不另开原生连接。`work updates` 的 `--after` 使用本服务返回的 `live.cursor`；默认带 `waitMs=0` 即时读取，可用 `--wait-ms 0..10000` 有界等待新更新，默认 CLI 请求期限 15 秒可覆盖最多 10 秒的服务等待与回包。`resetRequired` 表示应重新读时间线，更新流不是跨进程可重放的完整历史。服务拒绝或不可用时，CLI 将其错误正文放在 stderr 的 `error.data`，不改写为“空历史”。
 
 `work leader` 是 Leader 的当前工作入口。它从 Task 四态、assignment、最近 Run、当前 TaskRevision 的 Delivery、声明消费者的使用观察、待复核依据、依赖和队列 hold 派生阶段与下一责任；返回值含当前 Task version/revision、创建／业务变化／实际开始／完成时间和可选的计划开始、截止、优先级。依赖只在其前置 Task 的当前修订有 Task closure 或同修订 accepted release 时视为满足，Run 结束不能替代。计划字段不决定实际排序，结果按风险阶段、截止、显式优先级和稳定对象次序读取。
 
@@ -742,7 +743,9 @@ Leader 收到的是“Leader 通知包”消息：先 `get /api/projects/PROJECT
 
 发起人自行改简报或撤回时，沿用创建请求的身份来源。旧请求缺少发起主体时，由项目 Task 决定权持有者办理。方法回看暂缺收件资格时，决定权持有者从 `decisions-for-me` 的 `pendingMethodReviews` 读取请求编号和版本，核对原收件人及当前身份后，用 `command schema decision.request.recipient.resolve` 准备请求，填写当前 `expectedVersion` 及具体核验理由。恢复后由原收件人从自己的待决定事项回答。
 
-**群里作答。** 被问的人在群里直接回了（“A”“可以”“确认”），群助手不要让对方去工作台：用 `evoloop group answer --project P --group G --cursor C` 报那条消息（游标照读群输出里的 `cursor`；Leader 自己经发送闸发进群的答复用 `--outbound OUTBOUND_UUID`）。读群只用单独一条 `wechat.py read`（`python3 -B …/wechat.py read --id … --after … --limit 50` 这样就行，可以加 `2>/dev/null`）：不接管道、不加 `;` 或 `&&`、不存文件、不写注释，`--id` 写这个群自己的会话号；否则读到的消息不能当答复。这时上报留在 `waiting`（`waitingFor: plain_read`）：在这一轮里从这条之前的游标起，用单独一条 `wechat.py read --id <本群会话号>` 再读一次群就行，这一轮结束后服务自己结算并给你发结果消息，不用再报。满 24 小时还没被单纯读到才拒绝为 `MESSAGE_NOT_VERIFIED`，那时按同样的办法重读后可以再报同一条，最多 5 次；重读也找不到这条，才请本人在工作台答复。可以加 `--request 短号` 说明你认为它答哪一条，服务只拿它核对，不拿它挑。服务自己从群记录读发言人、正文和发送时间：发言人要是这个群配置里绑了身份的发言人，按标识认，不按昵称。结果 `claim.state`：`answered` 已关闭（在群里回一句已记下）；`clarify` 对不上唯一一条（包括这个群没收到过那条请求的短号），返回的 `send.text` 是那句“是指哪一条”，命令会经发送闸替你发一次（`--no-send` 时自己用 `send.command` 发，操作号不变），等对方回短号后把那条回复也这样报上来；已经问过时不会再问；`waiting` 这一轮的读群记录还没存下，服务稍后结算并给你发结果消息（你再报同一条拿到结果，就不再另发）；`refused` 带 `refusal.code`，例如 `NOT_AN_ANSWER` / `ANSWER_NOT_AN_OPTION`（不是整句对得上的答复；返回的 `send.text` 是给群里的一句提示，命令替你经发送闸发一次；同一个人、同一条请求一天至多一句）、`QUESTION_NOT_ANSWER`（问话，不发提示）、`SPEAKER_NOT_REGISTERED`、`MESSAGE_TIME_UNKNOWN`（没有发送时间又没点名短号）、`PENDING_ANSWERS_DIFFER`（请对方回“短号 + 答案”）、`NOT_ANSWERABLE_IN_GROUP`（只有标了 `routine` 的请求能在群里答；`spend`、`outbound`、`irreversible`、没标类别的请求和加群批准，请本人在 evoLoop 答）、`ANSWER_NOT_AN_OPTION`、`LETTER_WITHOUT_OPTIONS`。只有请求带选项时，单个字母才算选项。整条消息要恰好是：至多一个短号（开头或结尾），加上没有选项时表里的一个词（可以、可以的、同意、确认、好、好的、行、没问题、就这样、照办，可以连着两个；不行、不可以、不同意、不用、不要、先别、算了，只能一个），或者有选项时的选项字母或原文；中间只能有空白和 ， , 。 . ！ ! ～ ~，句末只能有空白和至多一个 。 . ！ ! ～ ~（“可以……”“好～～～”不收）。称呼、括号、表情、语气字、重复都不认（“好的呢”“可以[OK]”“不用了”“Leader：可以”都不收）。同一条消息再报只读回原来的结果（例外：被拒为 `MESSAGE_NOT_VERIFIED` 的可以再报，见上）。`evoloop group answers --project P [--group G] [--state …]` 读上报记录。请求上会记 `answerRelay`（哪个群、哪条消息、谁代录），不会像本人在工作台答的。
+**按词找群里的话。** `evoloop group find --project P --has 词 [--group G] [--since T] [--until T] [--limit N] [--after NEXT]` 在看得到的所有群里一起找，群助手发的和群里来的都找，单号也是词。只有私有配置点了名的身份能用，每次找都留一行记录。密钥和密码先遮再找。引擎会截长输出，一次少要几条、分几次翻：还有没给完的，照回答里的 `next`、`since`、`until` 接着找。[找什么、谁能找](../architecture/group-assistant-harness.md#55-发送闸)
+
+**群里作答。** 被问的人在群里直接回了（“A”“可以”“确认”），群助手不要让对方去工作台：用 `evoloop group answer --project P --group G --cursor C` 报那条消息（游标照读群输出里的 `cursor`；Leader 自己经发送闸发进群的答复用 `--outbound OUTBOUND_UUID`）。读群只用单独一条 `wechat.py read`（`python3 -B …/wechat.py read --id … --after … --limit 50` 这样就行，可以加 `2>/dev/null`）：不接管道、不加 `;` 或 `&&`、不存文件、不写注释，`--id` 写这个群自己的会话号；否则读到的消息不能当答复。这时上报留在 `waiting`（`waitingFor: plain_read`）：在这一轮里从这条之前的游标起，用单独一条 `wechat.py read --id <本群会话号>` 再读一次群就行，这一轮结束后服务自己结算并给你发结果消息，不用再报。满 24 小时还没被单纯读到才拒绝为 `MESSAGE_NOT_VERIFIED`，那时按同样的办法重读后可以再报同一条，最多 5 次；重读也找不到这条，才请本人在工作台答复。可以加 `--request 短号` 说明你认为它答哪一条，服务只拿它核对，不拿它挑。服务自己从群记录读发言人、正文和发送时间：发言人要是这个群配置里绑了身份的发言人，按标识认，不按昵称。结果 `claim.state`：`answered` 已关闭（在群里回一句已记下）；`clarify` 对不上唯一一条（包括这个群没收到过那条请求的短号），返回的 `send.text` 是那句“是指哪一条”，命令会经发送闸替你发一次（`--no-send` 时自己用 `send.command` 发，操作号不变），等对方回短号后把那条回复也这样报上来；已经问过时不会再问；`waiting` 这一轮的读群记录还没存下，服务稍后结算并给你发结果消息（你再报同一条拿到结果，就不再另发）；`refused` 带 `refusal.code`，例如 `NOT_AN_ANSWER` / `ANSWER_NOT_AN_OPTION`（不是整句对得上的答复；返回的 `send.text` 是给群里的一句提示，命令替你经发送闸发一次；同一个人、同一条请求一天至多一句）、`QUESTION_NOT_ANSWER`（问话，不发提示）、`SPEAKER_NOT_REGISTERED`、`MESSAGE_TIME_UNKNOWN`（没有发送时间又没点名短号）、`PENDING_ANSWERS_DIFFER`（请对方回“短号 + 答案”）、`NOT_ANSWERABLE_IN_GROUP`（只有标了 `routine` 的请求能在群里答；`spend`、`outbound`、`irreversible`、没标类别的请求和加群批准，请本人在 evoLoop 答）、`ANSWER_NOT_AN_OPTION`、`LETTER_WITHOUT_OPTIONS`。只有请求带选项时，单个字母才算选项。整条消息要恰好是：至多一个短号（开头或结尾），加上没有选项时表里的一个词（可以、可以的、同意、确认、好、好的、行、没问题、就这样、照办，可以连着两个；不行、不可以、不同意、不用、不要、先别、算了，只能一个），或者有选项时的选项字母或原文；中间只能有空白和 ， , 。 . ！ ! ～ ~，句末只能有空白和至多一个 。 . ！ ! ～ ~（“可以……”“好～～～”不收）。称呼、括号、表情、语气字、重复都不认（“好的呢”“可以[OK]”“不用了”“Leader：可以”都不收）。同一条消息再报只读回原来的结果（例外：被拒为 `MESSAGE_NOT_VERIFIED` 的可以再报，见上）。`evoloop group answers --project P --group G [--state …]` 读这个群的上报记录；不写 `--group` 是读所有的群，只给管项目的人。请求上会记 `answerRelay`（哪个群、哪条消息、谁代录），不会像本人在工作台答的。
 
 写给日报读者的短文可在创建时用 `readerBrief` 提交。把要决定的事写成一句 `question`（单行，最多 96 字），把影响及可选做法写入最多三个单行 `facts`（每条最多 100 字）。用普通文字写，技术依据和全文留在原 `question`。开放请求缺短稿时，发起人或持有本项目 Task 决定权的人可以用 `decision.request.brief.set` 提交 `requestId`、`expectedVersion` 和 `readerBrief`。读回短稿、原全文及新版本。旧请求缺稿时，日报提示待补并保留全文入口。
 
@@ -761,6 +764,19 @@ evoloop get '/api/projects/PROJECT/decision-requests/waiting-at?requestedBy=lead
 `coverage.matchedRequests` 给出截至截点、符合两端身份的全部存档件数。`coverage.countKind` 为 `exact` 时可报这个范围内的确数。有主体或时间证据缺口时，它为 `lower_bound`，应说“至少”几项，最久一项限于已核样本。逐条回查 `items` 的 `link`，并用 `nextAfter` 作为 `after` 继续同一截点和身份的证据分页，直到它为空。件数和最长样本覆盖全部匹配记录。
 
 入口沿用单条请求的读取权限，结果含事件时间与回执引用。沿原链接阅读正文仍需具备原有权限。
+
+## 改前改后的数
+
+装了一处改进，想知道有没有用，先问同一件坏事改前改后各出了几次：
+
+```sh
+evoloop numbers platform-rejections --code EXAMPLE_CODE --project PROJECT \
+  --installed 2026-12-09T08:00:00+08:00 --checked 2026-12-12T08:00:00+08:00
+```
+
+`--installed` 是装上的时间，`--checked` 是没参与的人核过“真装上了”的时间，都要带时区。能数的还有 `deliveries-sent-back`、`work-stalled`、`bad-use`、`group-first-reply`（群里对方开口以后，群助手第一句几分钟）；`pull-requests` 只答“库里没有，看账”。先看 `words`，那几句就是结论；`before`、`after` 里有出了几次（`hit`）、一共几回（`of`）和是哪几件（`items`）。`work-stalled` 另有 `unstarted`，是没能开工的几件，跟 `hit` 可能有同一件，别相加。`hit` 是空，就是数不出来，原因在 `state`，别当成 0；“还没碰上”是这段里一回也没有，没法比，不是坏事没再出。
+
+谁能问、每一种怎么数，见[合同](../architecture/contracts.md#改前改后的数)。没给你开的时候，回答跟问一个不存在的地址一样。
 
 ## 群名册
 

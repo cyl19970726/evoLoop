@@ -7,13 +7,21 @@ import type { Failure } from "../../../shared/bridge";
  * or else for its code. Only what is shown changes: nothing is decided by these words.
  */
 const theirs = /会话|放行|插话/;
-const goOn = "要你点“让它接着做”";
-/** By the whole sentence, where one code says several things. */
-const sentences: Record<string, string> = {
+const goOn = "要你点“接着做”";
+/** By the service's whole sentence: those for which ours asks the person to set it going. Told apart by being here, not by what they say. */
+const asking: Record<string, string> = {
   "会话停住了，要放行。": `它停住了，${goOn}。`,
   "会话上次因模型额度用完停住了，确认额度恢复后要放行。": `它上次因模型额度用完停住了，确认额度恢复后${goOn}。`,
   "会话上次因模型服务登录失效停住了，确认登录恢复后要放行。": `它上次因模型服务登录失效停住了，确认登录恢复后${goOn}。`,
   "会话上次因模型服务没有容量停住了，到点没自己恢复，要放行。": `它上次因模型服务没有容量停住了，到点没自己恢复，${goOn}。`,
+  "上一轮出错停了，正在核对，最多等约 10 分钟，之后会话会停住，要你放行。": `上一轮出错停了，正在核对，最多等约 10 分钟，之后它会停住，${goOn}。`,
+  "上一轮中断了，正在核对，最多等约 10 分钟，之后会话会停住，要你放行。": `上一轮中断了，正在核对，最多等约 10 分钟，之后它会停住，${goOn}。`,
+  "上一轮中断了，正在核对它是否真的停了，核对完会话会停住，要你放行。": `上一轮中断了，正在核对它是否真的停了，核对完它会停住，${goOn}。`,
+  "会话停住了，要放行；话已经排队，放行后按顺序读。": `它停住了，${goOn}；话已经排队。`,
+};
+/** By the whole sentence, where one code says several things. */
+const sentences: Record<string, string> = {
+  ...asking,
   "会话停住了：上一轮结果不明，要先核对。": "它停住了：上一轮结果不明，要先核对。",
   "会话停住了：一项任务失败了，要先在会话页决定是否重试。": "它停住了：一项任务失败了，要先在工作台决定是否重试。",
   "会话停住了：它的模型设置还没确认，要先在会话页核对。": "它停住了：它的模型设置还没确认，要先在工作台核对。",
@@ -23,10 +31,6 @@ const sentences: Record<string, string> = {
   "模型额度或登录暂停了，会话停着。": "模型额度或登录暂停了，它停着。",
   "会话在等交付验收。": "它在等交付验收。",
   "会话已经放行，正在恢复。": "它可以接着做了，正在恢复。",
-  "上一轮出错停了，正在核对，最多等约 10 分钟，之后会话会停住，要你放行。": `上一轮出错停了，正在核对，最多等约 10 分钟，之后它会停住，${goOn}。`,
-  "上一轮中断了，正在核对，最多等约 10 分钟，之后会话会停住，要你放行。": `上一轮中断了，正在核对，最多等约 10 分钟，之后它会停住，${goOn}。`,
-  "上一轮中断了，正在核对它是否真的停了，核对完会话会停住，要你放行。": `上一轮中断了，正在核对它是否真的停了，核对完它会停住，${goOn}。`,
-  "会话停住了，要放行；话已经排队，放行后按顺序读。": `它停住了，${goOn}；话已经排队。`,
   "会话放行后还在恢复中；话已经排队，恢复好就读。": "它正在恢复；话已经排队，恢复好就读。",
   "发消息需要本项目的会话权限。": "你没有给它发话的权限，找项目管理员开。",
 };
@@ -41,12 +45,19 @@ const byCode: Record<string, string> = {
   DELIVERY_UNCONFIRMED: "这句话还没确认对方收到没有。",
 };
 
+const plain = (message: string | null | undefined): string => (message ?? "").replace(/^[A-Z][A-Z0-9_]{2,}\s*[:：]\s*/, "");
+/** A wait's reason is the stop's sentence with the queue said after it. */
+const ours = (table: Record<string, string>, words: string): string | undefined => table[words] ?? table[words.split("话已经排队")[0]!];
+
+/** The sentences of the service that ask for a press, and whether this is one: where there is nothing to press, it must not be said. */
+export const askingSentences: readonly string[] = Object.keys(asking);
+export const asksToGoOn = (message: string | null | undefined): boolean => ours(asking, plain(message)) !== undefined;
+
 /** What the service said of something, for a person. Empty: neither it nor its code says anything readable. */
 export function serviceWords(code: string | null | undefined, message: string | null | undefined): string {
-  const words = (message ?? "").replace(/^[A-Z][A-Z0-9_]{2,}\s*[:：]\s*/, ""), chinese = /[\u4e00-\u9fff]/.test(words);
+  const words = plain(message), chinese = /[\u4e00-\u9fff]/.test(words);
   if (chinese && !theirs.test(words)) return words;
-  // A wait's reason is the stop's sentence with the queue said after it.
-  const known = chinese ? sentences[words] ?? sentences[words.split("话已经排队")[0]!] : undefined;
+  const known = chinese ? ours(sentences, words) : undefined;
   return known ?? (code ? byCode[code] : undefined) ?? "";
 }
 /** Why something was not taken. */

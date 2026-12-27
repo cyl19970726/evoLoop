@@ -15,7 +15,13 @@ export function sessionWorkPath(words: string[], options: Map<string, string | b
     case "snapshot": path = `/session-work/${key()}`; allowed = []; break;
     case "changes": path = "/session-work/changes"; allowed = ["limit", "cursor"]; if (words[1]) query.set("key", decodeURIComponent(key())); break;
     case "history": path = `/session-work/${key()}/activities`; allowed = ["limit", "cursor", "task", "importance"]; break;
-    case "timeline": path = `/session-work/${key()}/timeline`; allowed = ["source", "limit", "cursor", "messages-cursor"]; break;
+    case "timeline": path = `/session-work/${key()}/timeline`; allowed = ["source", "limit", "cursor", "messages-cursor", "turn-id"];
+      // One Turn is asked of the native record: the saved messages are not told apart by Turn, and would come back as if they belonged to it.
+      if (options.has("turn-id")) {
+        if (options.has("messages-cursor") || (options.has("source") && options.get("source") !== "native")) throw new Error("work timeline --turn-id reads the native record of that Turn only.");
+        query.set("source", "native");
+      }
+      break;
     case "item": {
       const itemId=z.string().min(1).max(256).refine(value=>value!=='.'&&value!=='..').parse(words[2]);
       path = `/session-work/${key()}/timeline/items/${encodeURIComponent(itemId)}`;

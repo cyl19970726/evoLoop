@@ -10,7 +10,8 @@ import type { Snapshot } from "../src/shared/bridge";
 import type { GoalMap, GoalMapTask } from "../src/shared/goal-map";
 import type { ResourceTypes } from "../src/shared/resources";
 import type { TeamView } from "../src/shared/team";
-import { settledTasks, sinceStop, stateOfStop, todayCount } from "../src/shared/waiting";
+import { settledTasks, sinceStop, stateOfStop, stopWords, todayCount, type StopState } from "../src/shared/waiting";
+import { notFromHere } from "../src/renderer/pages/team/GoOn";
 import { goalMap } from "./fixture/goal-map";
 import { otherProjectId, projectId, uuid, type FakeService } from "./fixture/service";
 import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
@@ -248,7 +249,7 @@ test("answered, and gone to the other project before it is done", async t => {
 const agreed = (from: FakeService, useDueAt: string): GoalMapTask => ({ ...from.goalMap!.tasks[0]!, id: uuid(704), place: "handed_over", forYou: false, closed: false, useDueAt });
 
 /** No silence long enough to connect again within a test: whatever is read again was asked for by the client itself. */
-const quiet = () => ({ tuning: { ...tuned(5).tuning, link: { firstWaitMs: 20, silenceMs: 600_000 }, overAgainMs: 150 } });
+const quiet = (more: object = {}) => ({ tuning: { ...tuned(5).tuning, link: { firstWaitMs: 20, silenceMs: 600_000 }, ...more } });
 
 test("the day agreed for real use comes with nothing else happening: the map is read again then, and the Task counted", async t => {
   const from = await waits(t), app = client(t, tempDir(t), testCipher, quiet()), seen = seeApp(app), spaceId = await signedIn(app, from);
@@ -256,11 +257,14 @@ test("the day agreed for real use comes with nothing else happening: the map is 
   await pause(300);
   // Agreed while the client is open: only the map is read again for it, and nothing after that says the day has come.
   const soon = Date.now() + 1500, before = from.goalMap!.tasks, task = agreed(from, new Date(soon).toISOString());
-  from.goalMap = { ...from.goalMap!, asOf: new Date().toISOString(), tasks: [...before, task] };
+  const map: GoalMap = { ...from.goalMap!, asOf: new Date().toISOString(), tasks: [...before, task] };
+  let given = false;
+  from.goalMap = { ...map, toJSON: () => { given = true; return map; } } as GoalMap;
   from.emit({ kind: "object.changed", objectType: "goal", objectId: uuid(6000), revision: 2, seatId: null, sessionId: null } as never);
-  await pause(300);
+  // The next map is put in place once this one has been given: however long that takes, it is this one that says the day.
+  for (let tries = 0; !given; tries += 1) { assert.ok(tries < 1000, "the map is read again for the event"); await pause(5); }
   const read = maps(from, projectId);
-  from.goalMap = { ...from.goalMap, asOf: new Date(soon + 1).toISOString(), tasks: [...before, { ...task, forYou: true }] };
+  from.goalMap = { ...map, asOf: new Date(soon + 1).toISOString(), tasks: [...before, { ...task, forYou: true }] };
   await seen.until(item => item.waiting[spaceId] === all + 1, "its day has come");
   assert.ok(Date.now() >= soon, "read at the day, not before");
   assert.equal(maps(from, projectId), read + 1, "once");
@@ -269,7 +273,7 @@ test("the day agreed for real use comes with nothing else happening: the map is 
 test("a service whose clock is behind is asked again in a while for a day it has not reached, not without end", async t => {
   const from = await waits(t), due = new Date(Date.now() - 1000).toISOString();
   from.goalMap = { ...from.goalMap!, asOf: new Date(Date.now() - 3_600_000).toISOString(), tasks: [...from.goalMap!.tasks, agreed(from, due)] };
-  const app = client(t, tempDir(t), testCipher, quiet()), seen = seeApp(app), spaceId = await signedIn(app, from);
+  const app = client(t, tempDir(t), testCipher, quiet({ overAgainMs: 150 })), seen = seeApp(app), spaceId = await signedIn(app, from);
   await seen.until(item => item.waiting[spaceId] === all);
   const first = maps(from, projectId);
   await pause(1200);
@@ -277,4 +281,15 @@ test("a service whose clock is behind is asked again in a while for a day it has
   // After 150, 300 and 600 more, not every 150.
   assert.ok(more >= 2 && more <= 4, `asked ${more} more times`);
   assert.equal(seen.last!.waiting[spaceId], all, "and the number stays meanwhile");
+});
+
+test("that an agent stands still is one sentence, with what stopped it where that is known", () => {
+  assert.deepEqual([stopWords("连不上模型"), stopWords("停了，没有给出原因"), stopWords(null), stopWords(undefined)], ["停住了：连不上模型", "停住了：没有给出原因", "停住了", "停住了"]);
+});
+
+test("under it, where it cannot be set going from here, what it waits for: never to press what is not there, nor twice what stopped it", () => {
+  const says = (state: StopState | null, why: string | null, cause: string | null = "连不上模型") => notFromHere({ state, why, cause });
+  assert.deepEqual([says("ready", "它停住了，要你点“让它接着做”。"), says("provider", "模型额度用完了，它停着，要先等额度恢复。"), says("provider", null), says("stuck", "它停住了：上一轮结果不明，要先核对。"), says("unreleasable", "它停住了，要你点“让它接着做”。"), says("unreleasable", "连不上模型。")],
+    [null, "模型额度用完了，它停着，要先等额度恢复。", null, "上一轮结果不明，要先核对。", null, null]);
+  assert.deepEqual([says("outdated", null), says("unpermitted", "它停住了，要你点“让它接着做”。"), says(null, null, null), says(null, null)], ["服务版本旧，这里没法接着做，请先升级服务", "要统筹来点“接着做”。", "没读到原因", null]);
 });

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { at, chatOf, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
@@ -94,6 +95,17 @@ async function open(t: TestContext, given: Record<string, unknown>) {
 const calls = (page: any, name: string): Promise<any[][]> => page.evaluate((wanted: string) => (window as any).h.calls.filter((call: unknown[]) => call[0] === wanted).map((call: unknown[]) => call.slice(1)), name);
 const until = async (what: () => Promise<boolean>, said: string) => { for (let tries = 0; tries < 100; tries += 1) { if (await what()) return; await new Promise(done => setTimeout(done, 50)); } assert.fail(said); };
 const box = (page: any) => page.getByRole("group", { name: "对选中的说一句" });
+/** A reason that is not written out: the keyboard stands on the thing, and it is shown and read there. */
+async function reasonOf(page: any, on: any, words: string) {
+  await on.focus();
+  await page.getByRole("tooltip").filter({ hasText: words }).waitFor();
+  assert.equal(await on.getAttribute("aria-description"), words);
+}
+const yellow = (locator: any) => locator.evaluate((element: Element) => {
+  const probe = document.createElement("span"); probe.style.color = "var(--warning)"; document.body.append(probe);
+  const warning = getComputedStyle(probe).color; probe.remove();
+  return getComputedStyle(element).color === warning;
+});
 /** Presses on one line's number and lets go on another's. */
 async function drag(page: any, from: any, to: any) {
   const a = await from.boundingBox(), b = await to.boundingBox();
@@ -101,6 +113,59 @@ async function drag(page: any, from: any, to: any) {
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 }); await page.mouse.up();
 }
 const number = (page: any, path: string, words: string) => page.locator(`[data-group="${path}"]`, { hasText: words }).locator("[data-gutter]");
+
+test("the small box: what did not go through has a red cross; where nothing can be said, send is dimmed with the reason on it", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css]) }));
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await box(page).waitFor();
+  const words = box(page).getByRole("textbox"), send = box(page).getByRole("button", { name: "发送" });
+  await page.evaluate(() => { (window as any).h.refuse = "太长了，删短一点"; });
+  await words.fill("半句");
+  await send.click();
+  const said = box(page).getByRole("alert").filter({ hasText: "太长了" });
+  await said.waitFor();
+  assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await until(async () => await send.getAttribute("aria-disabled") === "true", "not dimmed");
+  // As the keyboard reaches it, from the words; and as the pointer does.
+  await words.focus();
+  await page.keyboard.press("Tab");
+  await page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }).waitFor();
+  assert.deepEqual([await send.getAttribute("aria-description"), await send.evaluate((element: Element) => element === document.activeElement)], ["离线，发不出去", true]);
+  await page.keyboard.press("Enter");
+  await words.focus();
+  await page.getByRole("tooltip").waitFor({ state: "detached" });
+  // The pointer has rested on 发送 since it pressed it: it comes back from elsewhere.
+  await page.mouse.move(0, 0);
+  await send.hover();
+  await page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }).waitFor();
+  assert.equal((await calls(page, "say")).length, 1);
+  assert.equal(await box(page).getByText("离线，发不出去").count(), 0, "written on the page");
+  assert.equal(await words.inputValue(), "半句");
+});
+
+test("a dimmed button says why when pressed, and keeps saying it until the pointer leaves", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css]) }));
+  await number(page, "src/login/login.css", "min-height: 100dvh").click();
+  await box(page).waitFor();
+  const words = box(page).getByRole("textbox"), send = box(page).getByRole("button", { name: "发送" });
+  const why = page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }), closed = async () => await send.getAttribute("data-state") === "closed";
+  await page.evaluate(() => { (window as any).h.refuse = "太长了，删短一点"; });
+  await words.fill("半句");
+  await send.click();
+  await box(page).getByRole("alert").filter({ hasText: "太长了" }).waitFor();
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await until(async () => await send.getAttribute("aria-disabled") === "true", "not dimmed");
+  // The pointer has not moved since it pressed: pressing again says why, and sends nothing. (`force`: the press on a dimmed button is the point.)
+  await send.click({ force: true });
+  await why.waitFor();
+  await send.click({ force: true });
+  assert.equal(await closed(), false, "put away by a press on it");
+  assert.equal((await calls(page, "say")).length, 1);
+  // In a few steps, as a pointer goes: the tooltip follows where it goes only from the move after the one that leaves.
+  await page.mouse.move(0, 0, { steps: 5 });
+  await page.getByRole("tooltip").waitFor({ state: "detached" });
+});
 
 test("changes: files of every kind, a pick of lines said in one sentence, and words that do not get through stay", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
@@ -207,10 +272,10 @@ test("a file asked for by name: a span that cannot be read or was cut short is s
   assert.equal(await list.evaluate((element: Element) => element.scrollTop), 0);
 
   // The branch was cut short: it may hold the file, so the page stands on it, where that is written.
-  await set("changes:branch", changes([css], { truncated: true }));
+  await set("changes:branch", changes(many(0), { truncated: true }));
   await asks("docs/elsewhere.md");
   await span("这条分支的").waitFor();
-  await page.getByText("改动太多，这里只列了一部分。").waitFor();
+  await page.getByText("还有", { exact: true }).waitFor();
   assert.equal(await none.count(), 0);
 
   // What is not committed cannot be read: the page stands there and says why.
@@ -240,13 +305,17 @@ test("a file asked for by name: asked again before the search is over keeps wher
 
   // The service says it did not read these: the page stands where that is written.
   await set("changes:uncommitted", { ...changes([css]), unread: ["docs/locked.md", "vendor/"] });
+  const locked = page.getByRole("note", { name: "docs/locked.md，没读到" });
   for (const path of ["docs/locked.md", "vendor/lib/a.js"]) {
     await asks(path);
     await page.waitForTimeout(300);
     await span("还没提交的").waitFor();
-    await page.getByText("没读到：docs/locked.md、vendor/").waitFor();
+    await locked.waitFor();
+    await page.getByRole("note", { name: "vendor/，没读到" }).waitFor();
     assert.equal(await none.count(), 0);
   }
+  await locked.focus();
+  await page.getByRole("tooltip").filter({ hasText: "没读到" }).waitFor();
 });
 
 test("the say box: 取消, and Esc, take what was written with them", { skip, timeout: 60_000 }, async t => {
@@ -317,7 +386,10 @@ test("preview: Esc from outside the say box takes its words only while the box i
 
 test("changes: 200 files and 10000 lines come at once, draw few rows, and the place being read does not move when lines are written above it", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { "changes:uncommitted": changes(many(0), { truncated: true }) }));
-  await page.getByText("改动太多，这里只列了一部分。").waitFor();
+  // The session's own count of what is not committed is 3: it gives no number beyond the 200 listed.
+  await page.getByText("还有", { exact: true }).waitFor();
+  await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, changes: { files: 212, added: 1, removed: 1 } });
+  await page.getByText("还有 12 个文件", { exact: true }).waitFor();
   const list = page.getByRole("region", { name: "改了哪些行" });
   assert.ok(await list.locator("[data-line]").count() < 120, "too many rows in the page");
   await list.evaluate((element: HTMLElement) => { element.scrollTop = 40 * 1 + 24 * 3000; });
@@ -410,12 +482,13 @@ test("changes: only a reason that can change by itself is asked about again, ten
   const withheld = (reason: string) => changed(page, { available: false, reason, restore: null });
   const asked = async () => (await calls(page, "again")).length;
   await withheld("这一轮没有改过文件。");
-  await page.getByRole("status").filter({ hasText: "没有改过文件" }).waitFor();
+  const grey = page.getByRole("button", { name: "撤销本轮" });
+  await until(async () => await grey.getAttribute("aria-description") === "这一轮没有改过文件。", "the reason is not on the button");
   let before = await asked();
   await page.clock.fastForward(60_000);
   assert.equal(await asked(), before, "a reason that stays was asked about again");
   await withheld("它开的命令还在跑：node（进程 123）。停掉以后才能撤销。");
-  await page.getByRole("status").filter({ hasText: "进程 123" }).waitFor();
+  await until(async () => /进程 123/.test(await grey.getAttribute("aria-description") ?? ""), "the reason is not on the button");
   before = await asked();
   await page.clock.runFor(1_000);
   assert.equal(await asked(), before, "asked at once");
@@ -447,7 +520,8 @@ test("changes: what stays is listed with why and what cannot be told apart can b
   await page.getByText("检查通过").waitFor();
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page);
-  for (const words of ["分不清是它改的还是你改的", "这一轮结束后又被改过", "没有原样可退", "它开的服务还开着（node :5173），撤完它可能又写文件。"]) await asked.getByText(words).waitFor();
+  for (const words of ["分不清是它改的还是你改的", "这一轮结束后又被改过", "没有原样可退", "它的服务还开着（node :5173），撤完可能又写文件"]) await asked.getByText(words).waitFor();
+  assert.equal(await yellow(asked.getByText("它的服务还开着")), false, "a sentence in yellow");
   const also = asked.getByRole("checkbox", { name: "a.ts 也退掉" });
   assert.deepEqual([await asked.getByRole("checkbox", { checked: false }).count(), await also.isChecked()], [1, false]);
   await also.check();
@@ -466,19 +540,24 @@ test("changes: what stays is listed with why and what cannot be told apart can b
   assert.deepEqual((await calls(page, "undo"))[1], [{ turnId: "turn-1", expectedTree: "tree-2", include: [] }]);
 });
 
-test("changes: where it cannot be undone the button stays, greyed, with why, asked again while shown; files not read are named", { skip, timeout: 60_000 }, async t => {
+test("changes: where it cannot be undone the button stays, greyed, with why on it, asked again while shown; files not read are marked", { skip, timeout: 60_000 }, async t => {
   const why = "它开的命令还在跑：node（进程 123）。停掉以后才能撤销或恢复。";
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { available: false, reason: why, restore: null }, unread: ["secret/key.pem"] }) }));
-  await page.getByText("没读到：secret/key.pem").waitFor();
-  await page.getByRole("status").filter({ hasText: why }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "撤销本轮" }).isDisabled(), true);
+  await page.getByRole("note", { name: "secret/key.pem，没读到" }).waitFor();
+  const undo = page.getByRole("button", { name: "撤销本轮" });
+  assert.equal(await undo.getAttribute("aria-disabled"), "true");
+  assert.equal(await page.getByText(why).count(), 0, "written out on the page");
+  // Grey, the keyboard still reaches it; pressing does nothing.
+  await reasonOf(page, undo, why);
+  await page.keyboard.press("Enter");
+  assert.equal(await asking(page).count(), 0);
   await page.clock.install();
   await changed(page, { available: false, reason: why, restore: null }, { tree: "tree-2" });
   const before = (await calls(page, "again")).length;
   await page.clock.fastForward(10_100);
   await until(async () => (await calls(page, "again")).length > before, "the reason was not asked about again");
   await changed(page, offered);
-  await until(async () => !await page.getByRole("button", { name: "撤销本轮" }).isDisabled(), "stayed greyed");
+  await until(async () => await undo.getAttribute("aria-disabled") === null, "stayed greyed");
 });
 
 test("提交并创建 PR: pressed once it stays pressed over the tabs until its Turn is over; changes not read are not none", { skip, timeout: 60_000 }, async t => {
@@ -505,6 +584,22 @@ test("提交并创建 PR: pressed once it stays pressed over the tabs until its 
   await page.clock.runFor(31_000);
   await page.getByRole("tab", { name: "PR" }).click();
   await tab.getByRole("button", { name: "提交并创建 PR" }).waitFor();
+});
+
+test("提交并创建 PR that was not done: a red cross and the service's words, not in yellow", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "pr" }));
+  await page.evaluate(() => { (window as any).h.refusePr = "推送被拒绝了。"; });
+  const tab = page.getByRole("region", { name: "PR" });
+  await tab.getByRole("button", { name: "提交并创建 PR" }).click();
+  const said = tab.getByRole("alert").filter({ hasText: "推送被拒绝了。" });
+  await said.waitFor();
+  assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
+  // No answer: it may have been done, so no cross says it was not.
+  await page.evaluate(() => { (window as any).h.refusePr = { message: "服务没有回话。", unanswered: true }; });
+  await tab.getByRole("button", { name: "提交并创建 PR" }).click();
+  const unsure = tab.getByRole("alert").filter({ hasText: "服务没有回话。" });
+  await unsure.waitFor();
+  assert.deepEqual([await unsure.locator("svg.lucide-x").count(), await unsure.locator('svg[class*="triangle"]').count()], [0, 1]);
 });
 
 test("files: the changed ones and the whole tree, a file in colour with its changed lines marked, lines to point at, and its changes", { skip, timeout: 60_000 }, async t => {
@@ -629,6 +724,8 @@ test("words marked by the mouse bring the box but not the cursor: they can still
   const page = await open(t, scene({ tab: "files" }));
   await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /LoginPage/ }).click();
   const words = page.getByRole("region", { name: "文件内容" }).locator('[data-line="4"] .select-text');
+  // The colours are a piece of their own: when they come the line's words are written again, and what was marked in them is lost.
+  await words.locator(".hljs-comment").waitFor();
   await sweep(page, words, 70);
   await box(page).waitFor();
   assert.equal(await focused(textbox(page)), false, "the box took the cursor");
@@ -700,13 +797,16 @@ test("terminal: what the network does to the typing is said: waiting, not sent o
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
   const push = (event: unknown) => page.evaluate((value: unknown) => (window as any).h.terminal("t1", value), event);
   const keys = page.locator(".xterm-helper-textarea"), pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+  const slow = page.getByRole("status", { name: "网络慢，正在等" });
   await push({ kind: "slow", waiting: true });
-  await page.getByText("网络慢，正在等").waitFor();
+  await slow.waitFor();
+  assert.equal(await slow.textContent(), "", "written out instead of turning");
   await push({ kind: "slow", waiting: false });
-  await page.getByText("网络慢，正在等").waitFor({ state: "detached" });
-  const alert = page.getByRole("alert"), shut = alert.filter({ hasText: "现在打不进去，停一秒再打" });
+  await slow.waitFor({ state: "detached" });
+  const alert = page.getByRole("alert"), shut = alert.filter({ hasText: "停一秒再打" });
   await push({ kind: "unsent", maybe: true });
-  await shut.filter({ hasText: "刚才打的可能没送到，没有补发。" }).waitFor();
+  await shut.filter({ hasText: "刚才打的可能没送到" }).waitFor();
+  assert.equal(await yellow(shut), false, "a sentence in yellow");
   // Typed on at once: thrown away too, so the second starts again, and what may have got there is still only maybe.
   await pause(700);
   await keys.press("a");
@@ -719,7 +819,7 @@ test("terminal: what the network does to the typing is said: waiting, not sent o
   await keys.press("a");
   await alert.waitFor({ state: "detached" });
   await push({ kind: "unsent", maybe: false });
-  await shut.filter({ hasText: "刚才打的没送到，没有补发。" }).waitFor();
+  await shut.filter({ hasText: "刚才打的没送到" }).waitFor();
   await shut.waitFor({ state: "detached" });
   // Half a line stays said until Enter or Ctrl-C ends it; other keys and a key that is thrown away do not.
   const half = page.getByText("这一行可能不完整");
@@ -746,7 +846,9 @@ test("changes: when new and changed files cannot be told apart the box says so a
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: { ...offered, files: 1, paths: ["src/gone.ts"], kept, unlisted } }) }));
   await page.getByRole("button", { name: "撤销本轮" }).click();
   const asked = asking(page);
-  await asked.getByRole("alert").filter({ hasText: unlisted }).waitFor();
+  const said = asked.getByRole("alert").filter({ hasText: unlisted });
+  await said.waitFor();
+  assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
   await asked.getByText("只退下面这些，不是全部。").waitFor();
   assert.deepEqual(await listed(page), ["src/gone.ts"]);
   await asked.getByRole("button", { name: "撤销这 1 个" }).click();
@@ -936,18 +1038,35 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
   const page = await open(t, scene({ tab: "terminal", terminals: [{ id: "t1", title: "终端 1", state: "open" }] }));
   await until(async () => (await calls(page, "terminal.watch")).length === 1, "not watched");
   await page.evaluate(() => (window as any).h.terminal("t1", { kind: "state", state: "elsewhere" }));
-  await page.getByText("这个终端在别处打开了").waitFor();
+  const take = page.getByRole("button", { name: "接回这里" });
+  await take.waitFor();
+  assert.equal(await page.getByText("这个终端在别处打开了").count(), 0, "written out on the page");
+  await reasonOf(page, take, "这个终端在别处打开了");
+  // It can be pressed: the press puts the reason away, as any tooltip. Let go beside it, so that nothing is done yet.
+  await take.hover();
+  await page.mouse.down();
+  assert.equal(await take.getAttribute("data-state"), "closed", "left standing over what was pressed");
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  // Watched afresh, as turning away and back would.
+  await page.keyboard.press("Enter");
+  await until(async () => (await calls(page, "terminal.watch")).length === 2, "not watched afresh");
+  assert.equal((await calls(page, "terminal.leave")).length, 1);
+  await take.waitFor({ state: "detached" });
   const say = (event: unknown) => page.evaluate((next: unknown) => (window as any).h.terminal("t1", next), event);
+  const turning = page.getByRole("status", { name: "正在接回" });
   await say({ kind: "state", state: "lost", reason: "服务正在重启。" });
   await page.getByText("服务正在重启。").waitFor();
+  await turning.waitFor();
   await say({ kind: "state", state: "open" });
+  await turning.waitFor({ state: "detached" });
   await say({ kind: "command", code: 1 });
   await page.getByText("要跑的那条命令结束了（退出码 1）").waitFor();
   // What was typed and lost is said, until something is typed again.
   await say({ kind: "unsent", maybe: true });
-  const lost = page.getByText("刚才打的可能没送到，没有补发。");
+  const lost = page.getByText("刚才打的可能没送到");
   await lost.waitFor();
-  await page.getByText("现在打不进去").waitFor({ state: "detached" });
+  await page.getByText("停一秒再打").waitFor({ state: "detached" });
   await page.locator(".xterm-helper-textarea").press("a");
   await lost.waitFor({ state: "detached" });
   // Nothing running inside: closed at once. Something running: named first.
@@ -963,8 +1082,50 @@ test("terminal: where none can be opened it says why, and one taken elsewhere sa
 
 test("preview: with nothing to look at, the width button names no height", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
-  await page.getByText("它还没开能看的服务。").waitFor();
+  await page.getByText("还没有能看的服务").waitFor();
   assert.equal((await page.getByRole("button", { name: "画面宽度" }).textContent())!.trim(), "390");
+});
+
+test("preview: with nothing to look at, one press asks for it in the chat and turns until the address comes or the Turn is over", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
+  await page.clock.install();
+  const start = page.getByRole("button", { name: "让它开起来" }), turning = () => start.getAttribute("aria-busy");
+  const work = async (value: boolean) => { await page.evaluate((next: boolean) => (window as any).h.work(next), value); await new Promise(done => setTimeout(done, 100)); };
+  await start.click();
+  // The sentence alone: not by the way that takes what is picked along, and the pick is left as it was.
+  assert.deepEqual(await calls(page, "tell"), [["把能在预览里看的服务开起来，开好告诉我地址。"]]);
+  assert.deepEqual([(await calls(page, "say")).length, (await calls(page, "point")).length], [0, 0]);
+  assert.equal(await turning(), "true");
+  // Turned away and back, it is still the one press, and another does nothing.
+  await page.getByRole("tab", { name: "改动" }).click();
+  await page.getByRole("tab", { name: "预览" }).click();
+  assert.equal(await turning(), "true");
+  await start.click({ force: true });
+  assert.equal((await calls(page, "tell")).length, 1);
+  // However long the Turn is, it turns; a little after the Turn is over it can be pressed again.
+  await work(true);
+  await page.clock.runFor(120_000);
+  assert.equal(await turning(), "true");
+  await work(false);
+  await page.clock.runFor(6_000);
+  await until(async () => await turning() === null, "still turning after the Turn");
+  // Not sent: said, and it can be pressed again at once.
+  await page.evaluate(() => { (window as any).h.refuse = "这一句没发出去。"; });
+  await start.click();
+  await page.getByRole("alert").filter({ hasText: "这一句没发出去。" }).waitFor();
+  assert.equal(await turning(), null);
+  // The address arrives: the frame stands where the button was.
+  await page.evaluate((next: unknown) => (window as any).h.set("processes", next), processes);
+  await page.getByRole("region", { name: "预览画面" }).waitFor();
+  assert.equal(await start.count(), 0);
+});
+
+test("preview: where nothing can be said there is no button, only that there is nothing", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({ tab: "preview" }, { processes: { ...processes, services: [] } }));
+  await page.getByRole("button", { name: "让它开起来" }).waitFor();
+  await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
+  await page.getByRole("button", { name: "让它开起来" }).waitFor({ state: "detached" });
+  await page.getByText("还没有能看的服务").waitFor();
 });
 
 test("an ended session says so in every tab, and the live page is put away", { skip, timeout: 60_000 }, async t => {
@@ -996,7 +1157,7 @@ test("changes: 这一轮还在跑 is left alone while the session works, and ask
   const become = async (activity: string) => { await page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity }); await new Promise(done => setTimeout(done, 200)); };
   await become("working");
   await changed(page, { available: false, reason: "这一轮还在跑，停下来以后才能撤销", restore: null });
-  await page.getByRole("status").filter({ hasText: "这一轮还在跑" }).waitFor();
+  await until(async () => await page.getByRole("button", { name: "撤销本轮" }).getAttribute("aria-description") === "这一轮还在跑，停下来以后才能撤销", "the reason is not on the button");
   let before = await asked();
   await page.clock.runFor(30_000);
   assert.equal(await asked(), before, "asked while it works");
@@ -1009,7 +1170,7 @@ test("changes: 这一轮还在跑 is left alone while the session works, and ask
   await page.clock.runFor(10_000);
   await until(async () => await asked() > before, "not asked every ten seconds");
   await changed(page, offered);
-  await page.getByRole("button", { name: "撤销本轮" }).and(page.locator(":enabled")).waitFor();
+  await page.getByRole("button", { name: "撤销本轮" }).and(page.locator(':not([aria-disabled="true"])')).waitFor();
   before = await asked();
   await page.clock.runFor(30_000);
   assert.equal(await asked(), before, "asked after the reason was gone");
@@ -1109,17 +1270,21 @@ test("preview: the agent's services come first, then those started in the termin
   assert.equal(await alone.getByRole("textbox", { name: "地址" }).inputValue(), "localhost:9999/");
 });
 
-test("preview: an address of another machine is refused in words", { skip, timeout: 60_000 }, async t => {
+test("preview: an address of another machine is refused: the box turns red, and why is said on it", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({ tab: "preview" }));
   const address = page.getByRole("textbox", { name: "地址" }), refused = page.getByRole("alert").filter({ hasText: "只能看这个会话在本机开的服务。" });
   await until(async () => await address.inputValue() === "localhost:5173/", "not shown");
   await address.fill("https://example.com/login");
   await address.press("Enter");
-  await refused.waitFor();
+  await refused.waitFor({ state: "attached" });
+  // The cursor is still in the box: why is shown under it, and is its description.
+  await page.getByRole("tooltip").filter({ hasText: "只能看这个会话在本机开的服务。" }).waitFor();
+  assert.deepEqual([await address.getAttribute("aria-invalid"), await address.getAttribute("aria-description")], ["true", "只能看这个会话在本机开的服务。"]);
   assert.equal(await address.inputValue(), "localhost:5173/");
   assert.equal((await calls(page, "go")).length, 0);
   await address.fill("/a");
   await refused.waitFor({ state: "detached" });
+  assert.equal(await address.getAttribute("aria-invalid"), null);
 });
 
 test("preview: where the view is, what it would not follow, and a dialog that opens over it", { skip, timeout: 60_000 }, async t => {
@@ -1372,4 +1537,418 @@ test("changes: a session without a branch has none to fall back on", { skip, tim
   const page = await open(t, scene({ own: { ...own, mode: "look", branch: null, changes: null } }, { "changes:uncommitted": changes([]) }));
   await page.getByText("这一段没有改动。").waitFor();
   await page.getByRole("button", { name: "看哪些改动：还没提交的" }).waitFor({ timeout: 5_000 });
+});
+
+// ---- Pictures, documents and vector pictures among the files ----
+
+/** A PNG of one colour with a darker band, made here: the test reads no file of anybody's. */
+function png(width: number, height: number, shade = 230): Buffer {
+  const rows = Buffer.alloc((width * 3 + 1) * height, shade);
+  for (let y = 0; y < height; y += 1) { rows[y * (width * 3 + 1)] = 0; if (y > height / 2 && y < height / 2 + height / 16) rows.fill(40, y * (width * 3 + 1) + 1, (y + 1) * (width * 3 + 1)); }
+  const chunk = (type: string, data: Buffer) => { const body = Buffer.concat([Buffer.from(type), data]), head = Buffer.alloc(4), tail = Buffer.alloc(4); head.writeUInt32BE(data.length); tail.writeUInt32BE(crc32(body)); return Buffer.concat([head, body, tail]); };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+const bytesOf = (width: number, height: number) => ({ base64: png(width, height).toString("base64") });
+const picture = (path: string, mediaId: string, width: number, height: number, byteSize = 212 * 1024) => ({ kind: "image", path, byteSize, mediaId, width, height });
+const words_ = (path: string, text: string, truncated = false) => ({ kind: "text", path, byteSize: text.length, text, truncated });
+const folder = (...names: string[]) => ({ items: names.map(name => ({ name, kind: name.includes(".") ? "file" : "directory", change: null })) });
+const media = { "m-tall": bytesOf(600, 1600), "m-tall2": bytesOf(600, 1600), "m-login": bytesOf(780, 1688), "m-wide": bytesOf(2400, 400), "m-icon": bytesOf(24, 24), "m-far": bytesOf(120, 80) };
+
+async function files(t: TestContext, reads: Record<string, unknown>, more: Record<string, unknown> = {}) {
+  const page = await open(t, scene({ tab: "files", media, ...more }, reads));
+  const tree = page.getByRole("navigation", { name: "文件" });
+  /** Opens the folders down to it, those still shut, and presses the file. */
+  const choose = async (path: string) => {
+    const parts = path.split("/");
+    for (const name of parts.slice(0, -1)) {
+      const item = tree.getByRole("treeitem", { name, exact: true });
+      if (await item.getAttribute("aria-expanded") === "false") await item.click();
+    }
+    await tree.getByRole("treeitem", { name: parts.at(-1)!, exact: true }).click();
+  };
+  const asked = () => page.evaluate(() => (window as any).h.asked() as string[]);
+  return { page, choose, asked, view: (path: string) => page.getByRole("region", { name: path, exact: true }) };
+}
+
+test("files: a picture is looked at, fitted, zoomed, pressed twice and dragged to its edges, then copied and kept", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, {
+    "tree:": folder("src", "shots"), "tree:shots": folder("icon.png", "tall.png", "wide.png"),
+    "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600), "file:shots/icon.png": picture("shots/icon.png", "m-icon", 24, 24, 90),
+  });
+  await choose("shots/tall.png");
+  const shown = view("shots/tall.png"), stage = shown.locator("[data-picture-stage]"), image = stage.locator("img");
+  await shown.getByRole("heading", { name: "tall.png" }).waitFor();
+  await shown.getByText("600 × 1600").waitFor();
+  await shown.getByText("212 KB").waitFor();
+  await image.waitFor();
+  // The row of small pictures takes its height out of the frame when it comes: the frame is measured only once it is there.
+  await page.getByRole("navigation", { name: "同一个文件夹里的图" }).waitFor();
+  const percent = async () => Number.parseInt(await shown.getByLabel("现在的大小").innerText(), 10);
+  // And the picture is fitted to the shorter frame a frame later: measured once the two agree.
+  await until(async () => Math.abs((await image.boundingBox())!.height - ((await stage.boundingBox())!.height - 32)) < 2, "it did not open fitted to the frame");
+  const frame = await stage.boundingBox(), fitted = await image.boundingBox();
+  assert.ok(Math.abs(fitted!.height - (frame!.height - 32)) < 2, "it opens fitted to the frame");
+  const fit = await percent();
+  assert.ok(fit < 100, `${fit}`);
+  await shown.getByRole("button", { name: "放大" }).click();
+  assert.ok(await percent() > fit);
+  await shown.getByRole("button", { name: "放到合适" }).click();
+  assert.equal(await percent(), fit);
+  await shown.getByRole("button", { name: "缩小" }).click();
+  assert.ok(await percent() < fit);
+  await shown.getByRole("button", { name: "放到合适" }).click();
+  await image.dblclick();
+  assert.equal(await percent(), 100);
+  // Dragged: it follows the pointer, and no edge of it comes inside the frame.
+  const middle = { x: frame!.x + frame!.width / 2, y: frame!.y + frame!.height / 2 };
+  const dragBy = async (dy: number) => { await page.mouse.move(middle.x, middle.y); await page.mouse.down(); await page.mouse.move(middle.x, middle.y + dy, { steps: 6 }); await page.mouse.up(); };
+  const before = await image.boundingBox();
+  await dragBy(-100);
+  assert.ok(Math.abs((await image.boundingBox())!.y - (before!.y - 100)) < 2);
+  await dragBy(420);
+  await dragBy(420);
+  assert.ok(Math.abs((await image.boundingBox())!.y - frame!.y) < 2, "the top edge stops at the frame's");
+  assert.equal(await percent(), 100, "a drag is not a press");
+  await image.dblclick();
+  assert.equal(await percent(), fit);
+  // A pinch comes as a wheel with ctrl held.
+  await page.mouse.move(middle.x, middle.y);
+  await page.keyboard.down("Control"); await page.mouse.wheel(0, -100); await page.keyboard.up("Control");
+  await until(async () => await percent() > fit, "a pinch did not zoom");
+  // Copy: the page draws it to PNG and hands the bytes over. Keep: the bytes as they are, under the file's name.
+  await shown.getByRole("button", { name: "复制" }).click();
+  await shown.getByRole("status").filter({ hasText: "已复制" }).waitFor();
+  const [[drawn, head]] = await calls(page, "copy");
+  assert.deepEqual(head, [137, 80, 78, 71]);
+  assert.ok(drawn > 100);
+  await shown.getByRole("button", { name: "存一份" }).click();
+  await shown.getByText("存到下载了").waitFor();
+  assert.deepEqual(await calls(page, "save"), [["tall.png", png(600, 1600).length]]);
+  await shown.getByRole("button", { name: "在访达里看" }).click();
+  assert.deepEqual(await calls(page, "reveal"), [["saved-1"]]);
+  await page.evaluate(() => { (window as any).h.saveFails = "超过 20 MB，没有存。"; });
+  await shown.getByRole("button", { name: "存一份" }).click();
+  await shown.getByRole("status").filter({ hasText: "超过 20 MB，没有存。" }).waitFor();
+  // A small one is never blown up to fill the frame.
+  await choose("shots/icon.png");
+  await view("shots/icon.png").getByText("24 × 24").waitFor();
+  assert.equal(await view("shots/icon.png").getByLabel("现在的大小").innerText(), "100%");
+});
+
+test("files: a picture whose size the service could not read is still shown, at its own", { skip, timeout: 60_000 }, async t => {
+  const { choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("photo.png"),
+    "file:shots/photo.png": { kind: "image", path: "shots/photo.png", byteSize: 4096, mediaId: "m-wide", width: null, height: null } });
+  await choose("shots/photo.png");
+  const shown = view("shots/photo.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  await shown.getByText("2400 × 400").waitFor();
+  assert.ok(Number.parseInt(await shown.getByLabel("现在的大小").innerText(), 10) < 100, "fitted by the size the picture itself gives");
+});
+
+test("files: a changed raster picture, deleted or not, has no way to its changes; a changed vector picture has one", { skip, timeout: 60_000 }, async t => {
+  const binary = (path: string, change = "update") => file(path, `diff --git a/${path} b/${path}\nBinary files a/${path} and b/${path} differ\n`, { change });
+  const drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/></svg>';
+  const { page, choose, view } = await files(t, {
+    "changes:uncommitted": changes([binary("shots/tall.png"), file("shots/mark.svg", patchOf(1, ["+<circle/>"])), binary("shots/gone.png", "delete")]),
+    "tree:": folder("shots"), "tree:shots": folder("mark.svg", "tall.png"),
+    "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600), "file:shots/mark.svg": words_("shots/mark.svg", drawing),
+  });
+  const toChanges = (path: string) => view(path).getByRole("button", { name: "看改动" });
+  await choose("shots/tall.png");
+  await view("shots/tall.png").locator("[data-picture-stage] img").waitFor();
+  assert.equal(await toChanges("shots/tall.png").count(), 0);
+  await choose("shots/mark.svg");
+  await view("shots/mark.svg").locator("[data-picture-stage] img").waitFor();
+  await toChanges("shots/mark.svg").waitFor();
+  await page.getByRole("button", { name: /^改过的/ }).click();
+  await page.getByRole("navigation", { name: "文件" }).getByRole("treeitem", { name: /gone\.png/ }).click();
+  await page.getByText("这个文件删掉了。").waitFor();
+  assert.equal(await page.getByRole("button", { name: "看改动" }).count(), 0);
+});
+
+test("files: at the width the panel has on a 1440 window, a picture's name, measures and tools are one line", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("登录页-390.png"),
+    "file:shots/登录页-390.png": picture("shots/登录页-390.png", "m-login", 780, 1688, 55 * 1024) });
+  await choose("shots/登录页-390.png");
+  const shown = view("shots/登录页-390.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  // Beside a chat of 420 px: the tree's 212 and 502 for the picture.
+  await page.setViewportSize({ width: 420 + 714, height: 900 });
+  assert.equal(Math.round((await shown.boundingBox())!.width), 502);
+  const boxes: { y: number; width: number; height: number }[] = [];
+  for (const one of [shown.getByRole("heading"), shown.getByText("780 × 1688"), ...await shown.getByRole("button").all()]) boxes.push((await one.boundingBox())!);
+  const middles = boxes.map(box => box.y + box.height / 2);
+  assert.ok(Math.max(...middles) - Math.min(...middles) < 4, `more than one line: ${middles.map(Math.round).join(" ")}; widths ${boxes.map(box => Math.round(box.width)).join(" ")}`);
+});
+
+test("files: what came of copying or keeping floats over the picture's corner, and nothing moves", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("登录页-390.png"),
+    "file:shots/登录页-390.png": picture("shots/登录页-390.png", "m-login", 780, 1688, 55 * 1024) });
+  await choose("shots/登录页-390.png");
+  const shown = view("shots/登录页-390.png"), stage = shown.locator("[data-picture-stage]");
+  await stage.locator("img").waitFor();
+  // The width the panel has on a 1440 window, where the tools only just fit on their line.
+  await page.setViewportSize({ width: 420 + 714, height: 900 });
+  const before = (await stage.boundingBox())!;
+  const floats = async (words: string) => {
+    const said = shown.getByRole("status").filter({ hasText: words });
+    await said.waitFor();
+    assert.deepEqual(await stage.boundingBox(), before, `the picture moved: ${words}`);
+    const at = (await said.boundingBox())!;
+    assert.ok(at.y >= before.y && at.x >= before.x && at.x + at.width <= before.x + before.width, `not over the picture: ${words}`);
+  };
+  await shown.getByRole("button", { name: "复制" }).click();
+  await floats("已复制");
+  await shown.getByRole("button", { name: "存一份" }).click();
+  await floats("存到下载了");
+  await shown.getByRole("button", { name: "在访达里看" }).click();
+  assert.equal((await calls(page, "reveal")).length, 1);
+});
+
+test("files: a picture too large to copy says so, and nothing is handed to the main process", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("tall.png"), "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600) });
+  await choose("shots/tall.png");
+  const shown = view("shots/tall.png"), copy = shown.getByRole("button", { name: "复制" });
+  await shown.locator("[data-picture-stage] img").waitFor();
+  const said = shown.getByRole("status").filter({ hasText: "太大，存一份" }), cross = copy.locator("svg.lucide-x");
+  // A drawing over the limit, without making one: the canvas is told what to answer.
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = done => done(new Blob([new Uint8Array(64 * 1024 * 1024 + 1)], { type: "image/png" })); });
+  await copy.click();
+  await said.waitFor();
+  await cross.waitFor();
+  assert.deepEqual(await calls(page, "copy"), []);
+  // The cross goes; what to do instead stays.
+  await cross.waitFor({ state: "detached" });
+  assert.equal(await said.count(), 1);
+  // Too large to be drawn at all.
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = done => done(null); });
+  await copy.click();
+  await cross.waitFor();
+  await said.waitFor();
+  assert.deepEqual(await calls(page, "copy"), []);
+});
+
+test("files: a copy or a keep that fails crosses its button for a moment, in few words and not in the warning colour", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("tall.png"), "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600) });
+  await choose("shots/tall.png");
+  const shown = view("shots/tall.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  const said = shown.getByRole("status");
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = () => { throw new Error("no canvas"); }; (window as any).h.saveFails = "没存成"; });
+  for (const [button, words] of [["复制", "没复制成"], ["存一份", "没存成"]] as const) {
+    const pressed = shown.getByRole("button", { name: button }), cross = pressed.locator("svg.lucide-x");
+    await pressed.click();
+    await said.filter({ hasText: words }).waitFor();
+    await cross.waitFor();
+    assert.doesNotMatch(await said.filter({ hasText: words }).innerHTML(), /warning/);
+    // Cross and words go together.
+    await cross.waitFor({ state: "detached" });
+    assert.equal(await said.filter({ hasText: words }).count(), 0);
+  }
+});
+
+test("files: in a column too narrow for them in a line, no control of a picture leaves the column", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("tall.png", "wide.png"),
+    "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600) });
+  await choose("shots/tall.png");
+  const shown = view("shots/tall.png");
+  await shown.locator("[data-picture-stage] img").waitFor();
+  // The row of small pictures is a piece of its own and comes after the large one: nothing below waits for it by itself.
+  const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
+  await strip.waitFor();
+  // The narrowest the panel gets beside the chat.
+  await page.setViewportSize({ width: 420 + 331, height: 700 });
+  const column = (await shown.boundingBox())!;
+  assert.ok(column.width < 140, `the column is narrow: ${column.width}`);
+  for (const control of [...await shown.getByRole("button").all(), ...await strip.getByRole("button").all()]) {
+    if (!await control.isVisible()) continue;
+    const at = (await control.boundingBox())!, name = await control.getAttribute("aria-label");
+    assert.ok(at.x >= column.x - 0.5 && at.x + at.width <= column.x + column.width + 0.5, `${name} at ${at.x}+${at.width}, column ${column.x}+${column.width}`);
+  }
+  // The arrows stay; the small pictures, which would be cut, are put away.
+  assert.equal(await strip.getByRole("button", { name: "下一张" }).isVisible(), true);
+  assert.equal(await strip.getByRole("button", { name: "tall.png" }).isVisible(), false);
+});
+
+test("files: the strip goes through the pictures of a folder without reading those not looked at; a newer picture keeps the size chosen", { skip, timeout: 60_000 }, async t => {
+  const { page, choose, asked, view } = await files(t, {
+    "tree:": folder("src", "shots"), "tree:shots": folder("icon.png", "tall.png", "wide.png", "note.md"),
+    "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600), "file:shots/wide.png": picture("shots/wide.png", "m-wide", 2400, 400),
+    "file:shots/icon.png": picture("shots/icon.png", "m-icon", 24, 24, 90),
+  });
+  await choose("shots/tall.png");
+  await view("shots/tall.png").locator("[data-picture-stage] img").waitFor();
+  const strip = page.getByRole("navigation", { name: "同一个文件夹里的图" });
+  await strip.waitFor();
+  assert.deepEqual(await strip.getByRole("button", { name: /\.png$/ }).evaluateAll((all: Element[]) => all.map(item => item.getAttribute("aria-label"))), ["icon.png", "tall.png", "wide.png"]);
+  assert.equal(await strip.getByRole("button", { name: "tall.png" }).getAttribute("aria-current"), "true");
+  // The one looked at is shown small; the others are a mark and a name, and nothing of them has been read.
+  await strip.getByRole("button", { name: "tall.png" }).locator("img").waitFor();
+  assert.equal(await strip.getByRole("button", { name: "wide.png" }).locator("img").count(), 0);
+  assert.equal((await asked()).filter(key => key.startsWith("file:shots/")).join(), "file:shots/tall.png");
+  assert.deepEqual([...new Set((await calls(page, "media")).map(call => call[0]))], ["m-tall"]);
+  await strip.getByRole("button", { name: "下一张" }).click();
+  const wide = view("shots/wide.png");
+  await wide.locator("[data-picture-stage] img").waitFor();
+  const frame = await wide.locator("[data-picture-stage]").boundingBox();
+  assert.ok(Math.abs((await wide.locator("[data-picture-stage] img").boundingBox())!.width - (frame!.width - 32)) < 2, "a wide one fits by its width");
+  await strip.getByRole("button", { name: "下一张" }).click();
+  await view("shots/icon.png").waitFor();
+  await strip.getByRole("button", { name: "上一张" }).click();
+  await wide.waitFor();
+  await strip.getByRole("button", { name: "tall.png" }).click();
+  // The same path with another picture behind it: it takes its place at the size chosen.
+  const tall = view("shots/tall.png"), image = tall.locator("[data-picture-stage] img");
+  await image.waitFor();
+  await tall.getByRole("button", { name: "放大" }).click();
+  const chosen = await tall.getByLabel("现在的大小").innerText(), address = await image.getAttribute("src");
+  await page.evaluate((next: unknown) => (window as any).h.set("file:shots/tall.png", next), picture("shots/tall.png", "m-tall2", 600, 1600));
+  await until(async () => await image.getAttribute("src") !== address, "the new picture did not come");
+  assert.equal(await tall.getByLabel("现在的大小").innerText(), chosen);
+});
+
+test("files: a newer picture that cannot be read leaves the old one on show and says so in its corner, not when offline", { skip, timeout: 60_000 }, async t => {
+  const drawing = (r: number) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="${r}"/></svg>`;
+  const kinds = [["shots/tall.png", picture("shots/tall.png", "m-tall", 600, 1600), picture("shots/tall.png", "m-tall2", 600, 1600)],
+    ["shots/mark.svg", words_("shots/mark.svg", drawing(8)), words_("shots/mark.svg", drawing(6))]] as const;
+  const { page, choose, view } = await files(t, { "tree:": folder("shots"), "tree:shots": folder("mark.svg", "tall.png"), "file:shots/tall.png": kinds[0][1], "file:shots/mark.svg": kinds[1][1] });
+  for (const [path, first, newer] of kinds) {
+    const set = (value: unknown) => page.evaluate(([key, next]: [string, unknown]) => (window as any).h.set(key, next), [`file:${path}`, value] as const);
+    const refused = (code: string, message = "") => set({ was: first, refused: { code, message } });
+    await choose(path);
+    const image = view(path).locator("[data-picture-stage] img"), old = view(path).getByText(/^旧图/);
+    await image.waitFor();
+    const address = await image.getAttribute("src");
+    assert.equal(await old.count(), 0);
+    await refused("MEDIA_REFUSED", "这个 Session 的图片和附件已达 256 MB 上限，没有保存");
+    const said = view(path).getByText("旧图：会话存的图满了", { exact: true });
+    await said.waitFor();
+    assert.equal(await image.getAttribute("src"), address);
+    const at = (await said.boundingBox())!, stage = (await view(path).locator("[data-picture-stage]").boundingBox())!;
+    assert.ok(at.x - stage.x < 24 && stage.y + stage.height - at.y - at.height < 24, `${path}: not in the bottom left corner`);
+    // Offline, the head of the page says so already, and whether the picture changed cannot be told.
+    await refused("OFFLINE", "现在连不上服务。");
+    await old.waitFor({ state: "detached" });
+    await image.waitFor();
+    // Gone from the folder, and nothing among the changes says so: a picture that was never committed.
+    await refused("NOT_FOUND", "读不到。");
+    await view(path).getByText("旧图：文件没了", { exact: true }).waitFor();
+    assert.equal(await image.getAttribute("src"), address);
+    await set(newer);
+    await old.waitFor({ state: "detached" });
+    await until(async () => await image.getAttribute("src") !== address, `${path}: the new picture did not come`);
+  }
+  // Once the changes say it was deleted, the whole place says so, and nothing speaks of an old picture.
+  await page.evaluate(([key, value]: [string, unknown]) => (window as any).h.set(key, value), ["changes:uncommitted", changes([file("shots/mark.svg", "", { change: "delete" })])] as const);
+  await page.getByText("这个文件删掉了。").waitFor();
+  assert.equal(await page.getByText(/^旧图/).count(), 0);
+});
+
+test("files: a picture that cannot be looked at says why in a sentence of ours", { skip, timeout: 60_000 }, async t => {
+  const refused = (code: string, message: string) => ({ refused: { code, message } });
+  const { page, choose, view } = await files(t, {
+    "tree:": folder("shots"), "tree:shots": folder("big.png", "full.png", "off.png", "over.png", "cut.png", "still.png"),
+    "file:shots/big.png": refused("TOO_LARGE", "图片有 11000000 字节，超过 10485760 字节上限"),
+    "file:shots/full.png": refused("MEDIA_REFUSED", "这个 Session 的图片和附件已达 256 MB 上限，没有保存"),
+    "file:shots/still.png": { kind: "binary", path: "shots/still.png", byteSize: 100, mediaType: "image/png" },
+    "file:shots/off.png": refused("OFFLINE", "现在连不上服务。"),
+    "file:shots/over.png": picture("shots/over.png", "m-over", 10, 10),
+    "file:shots/cut.png": picture("shots/cut.png", "m-cut", 24, 24),
+  }, { media: { "m-over": { code: "IMAGE_TOO_LARGE", message: "这张图太大，没有显示。" }, "m-cut": { code: "OFFLINE", message: "现在连不上服务，图片没有存在这台电脑上。" } } });
+  for (const [name, words] of [["big", "这张图超过 10 MB，这里看不了。"], ["full", "这个会话存的图满了（256 MB），新的图看不了。"], ["still", "服务现在只读，看不了新的图。"], ["off", "现在连不上服务，看不了。"], ["over", "这张图超过 10 MB，这里看不了。"]] as const) {
+    await choose(`shots/${name}.png`);
+    await view(`shots/${name}.png`).getByText(words, { exact: true }).waitFor();
+    assert.doesNotMatch(await view(`shots/${name}.png`).innerText(), /字节|附件已达|没有显示/, name);
+  }
+  await choose("shots/off.png");
+  await view("shots/off.png").getByRole("button", { name: "再试" }).click();
+  assert.deepEqual((await calls(page, "again")).at(-1), ["file:shots/off.png"]);
+  // The bytes did not come: said, and asked for again when the person says so.
+  await choose("shots/cut.png");
+  await view("shots/cut.png").getByText("现在连不上服务，看不了。").waitFor();
+  await page.evaluate((bytes: unknown) => { (window as any).h.media = { "m-cut": bytes }; }, bytesOf(24, 24));
+  await view("shots/cut.png").getByRole("button", { name: "再试" }).click();
+  await view("shots/cut.png").locator("[data-picture-stage] img").waitFor();
+});
+
+test("files: a document opens laid out with its pictures in place, read when near; an address stays a link; its source is where it was left", { skip, timeout: 60_000 }, async t => {
+  const note = ["---", "title: 说明", "kept_setting: yes", "---", "# 登录页怎么改的", "", "![改前](../shots/tall.png)", "",
+    ...Array.from({ length: 60 }, (_, n) => `第 ${n + 1} 段：容器高度换了写法，按钮跟着内容走。\n`), "![改后](img/far.png)", "",
+    "![外面的](https://example.com/x.png) ![逃出去](../../x.png)", "", "[说明在这里](https://example.com/page)", ""].join("\n");
+  const { page, choose, asked, view } = await files(t, {
+    "tree:": folder("docs", "shots"), "tree:docs": folder("img", "note.md", "long.md"), "tree:docs/img": folder("far.png"), "tree:shots": folder("tall.png"),
+    "file:docs/note.md": words_("docs/note.md", note), "file:docs/long.md": words_("docs/long.md", `# 很长\n\n${"长长的一行。".repeat(40_000)}\n`),
+    "file:docs/img/far.png": picture("docs/img/far.png", "m-far", 120, 80, 4096), "file:shots/tall.png": picture("shots/tall.png", "m-tall", 600, 1600),
+  });
+  await choose("docs/note.md");
+  const shown = view("docs/note.md"), laid = shown.getByRole("region", { name: "排好版" });
+  await laid.getByRole("heading", { name: "登录页怎么改的" }).waitFor();
+  assert.doesNotMatch(await laid.innerText(), /kept_setting|title: 说明/);
+  assert.equal(await shown.getByRole("button", { name: "排好版" }).getAttribute("aria-pressed"), "true");
+  await laid.getByRole("button", { name: "看大图 改前" }).waitFor();
+  // The one far down has not been read; scrolled to, it is.
+  assert.ok((await asked()).includes("file:shots/tall.png"));
+  assert.ok(!(await asked()).includes("file:docs/img/far.png"));
+  await laid.evaluate((element: HTMLElement) => { element.scrollTop = element.scrollHeight; });
+  await laid.getByRole("button", { name: "看大图 改后" }).waitFor();
+  await laid.getByText("图：外面的（网址，不在这里打开）").waitFor();
+  await laid.getByText("图：逃出去（不在这个会话的目录里）").waitFor();
+  assert.ok((await asked()).every(key => !key.includes("x.png")), "neither an address nor a path outside is read");
+  await laid.getByRole("link", { name: "说明在这里" }).click();
+  assert.deepEqual(await calls(page, "openExternal"), [["https://example.com/page"]]);
+  // A picture pressed is looked at; the document is as it was on coming back.
+  await laid.evaluate((element: HTMLElement) => { element.scrollTop = 0; });
+  await laid.getByRole("button", { name: "看大图 改前" }).click();
+  await view("shots/tall.png").getByText("600 × 1600").waitFor();
+  await choose("docs/note.md");
+  await view("docs/note.md").getByRole("heading", { name: "登录页怎么改的" }).waitFor();
+  // Its source: lines to point at, as any file's.
+  await view("docs/note.md").getByRole("button", { name: "源码" }).click();
+  await drag(page, view("docs/note.md").locator('[data-line="5"] [data-gutter]'), view("docs/note.md").locator('[data-line="7"] [data-gutter]'));
+  await box(page).waitFor();
+  assert.equal(((await calls(page, "point")).at(-1)![0] as any).label, "note.md，第 5–7 行");
+  await choose("shots/tall.png");
+  await view("shots/tall.png").waitFor();
+  await choose("docs/note.md");
+  assert.equal(await view("docs/note.md").getByRole("button", { name: "源码" }).getAttribute("aria-pressed"), "true");
+  // Past 20 万 characters it is not laid out unasked.
+  await choose("docs/long.md");
+  assert.equal(await view("docs/long.md").getByRole("button", { name: "源码" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await view("docs/long.md").getByRole("region", { name: "排好版" }).count(), 0);
+});
+
+test("files: a vector picture opens drawn, nothing in it runs, and turns to its code; one cut short has its code only", { skip, timeout: 60_000 }, async t => {
+  const mark = `<svg viewBox="0 0 24 24" onload="window.ran=1"><script>window.ran=2</script><rect id="drawn-by-the-file" x="2" y="2" width="20" height="20"/></svg>`;
+  const { page, choose, view } = await files(t, {
+    "tree:": folder("icons"), "tree:icons": folder("mark.svg", "half.svg", "bad.svg"),
+    "file:icons/mark.svg": words_("icons/mark.svg", mark), "file:icons/half.svg": words_("icons/half.svg", `<svg viewBox="0 0 2 2"><rect`, true),
+    "file:icons/bad.svg": words_("icons/bad.svg", `<svg viewBox="0 0 2 2"><rect></svg>`),
+  });
+  await choose("icons/mark.svg");
+  const shown = view("icons/mark.svg"), image = shown.locator("[data-picture-stage] img");
+  await image.waitFor();
+  await shown.getByText("480 × 480").waitFor();
+  // The size is read from the file's words and can be written before the drawing itself is there.
+  await image.evaluate((element: HTMLImageElement) => element.decode());
+  assert.equal(await image.evaluate((element: HTMLImageElement) => element.naturalWidth), 480);
+  assert.match(await image.getAttribute("src") as string, /^blob:/);
+  assert.equal(await shown.locator("script, #drawn-by-the-file").count(), 0, "nothing of the file is put into the page as markup");
+  assert.equal(await page.evaluate(() => (window as any).ran), undefined);
+  await shown.getByRole("button", { name: "复制" }).click();
+  await shown.getByRole("status").filter({ hasText: "已复制" }).waitFor();
+  assert.deepEqual((await calls(page, "copy"))[0]![1], [137, 80, 78, 71]);
+  await shown.getByRole("button", { name: "存一份" }).click();
+  await shown.getByText("存到下载了").waitFor();
+  assert.deepEqual(await calls(page, "save"), [["mark.svg", mark.length]], "what is kept is the file as it is");
+  await shown.getByRole("button", { name: "代码" }).click();
+  await shown.locator('[data-line="1"]', { hasText: "window.ran=2" }).waitFor();
+  await shown.getByRole("button", { name: "图", exact: true }).click();
+  await image.waitFor();
+  await choose("icons/half.svg");
+  await view("icons/half.svg").getByText("文件太大，只显示了前面的部分。").waitFor();
+  assert.equal(await view("icons/half.svg").getByRole("group", { name: "看法" }).count(), 0);
+  await choose("icons/bad.svg");
+  await view("icons/bad.svg").getByText("这张矢量图画不出来，看代码吧。").waitFor();
 });
