@@ -159,6 +159,12 @@ export function joinEntry(base, mine, theirs) {
 /** A stable text of the index: the same content is the same bytes. @param {Index} index */
 export const writeIndex = index => `${JSON.stringify(index, null, 2)}\n`;
 
+/** The head of the table that the page lays out for one to fill in. */
+export const COLUMNS = ["一列", "二列", "三列"];
+/** The script of a board that works nothing out. */
+export const IDLE = `class Component extends DCLogic {
+renderVals() { return {}; }
+}`;
 /** A new board's file. @param {string} title @param {number} w @param {number} h @param {string} [inside] */
 export const blankBoard = (title, w, h, inside = "") => `<!doctype html>
 <html lang="zh-CN">
@@ -177,9 +183,7 @@ body{margin:0}
 <div style="width: ${w}px; height: ${h}px; box-sizing: border-box; position: relative; background: #ffffff; color: #1a1d24; font-family: 'PingFang SC', system-ui, sans-serif">${inside}</div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":${w},"height":${h}}}'>
-class Component extends DCLogic {
-renderVals() { return {}; }
-}
+${IDLE}
 </script>
 </body>
 </html>
