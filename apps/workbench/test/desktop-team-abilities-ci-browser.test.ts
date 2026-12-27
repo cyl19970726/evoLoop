@@ -22,13 +22,14 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     assert.deepEqual(await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["今天", "组织", "能力page"]);
     assert.deepEqual(await table(page).getByRole("columnheader").allInnerTexts(), ["通用", "业务", "读写代码", "跑命令", "看图", "打开页面", "当场提问", "evoloop-workflow", "shop-lookup", "seat-browser", "shop-refund", "干活缺什么"]);
-    assert.deepEqual(await said(page, "开发甲"), ["试过，会：12-24 试的", "试过，会：12-24 试的", "试过，会：12-24 试的", "要用，没有：12-24 试的，没有配浏览器", "没试过", "还没试", "没有", "没有", "没有"]);
+    assert.deepEqual(await said(page, "开发甲"), ["试过，会：12-24 试的", "试过，会：12-24 试的", "试过，会：12-24 试的", "要用，没有：12-24 试的，没有配浏览器", "没说要不要用", "还没试", "没说要不要用", "没说要不要用", "没说要不要用"]);
+    assert.equal(await table(page).locator("td [role=img]").evaluateAll((all: Element[]) => all.every(one => one.getAttribute("title") === one.getAttribute("aria-label"))), true, "every mark says what it is under the pointer, the dot too");
     // Nobody said it is needed of this one: it is told, and not in red. What it needs and was never tried at is not said to be missing.
     assert.equal((await said(page, "复盘"))[2], "试过，不会：12-24 试的，没有配浏览器"); assert.equal((await said(page, "C 群助手"))[4], "还没试");
     const lacks = (name: string) => row(page, name).getByRole("cell").last().innerText();
     assert.deepEqual(await Promise.all(["开发甲", "开发乙", "C 群助手", "独立体验", "统筹", "B 群助手"].map(lacks)), ["打开页面", "打开页面", "shop-refund", "不缺", "", ""], "nothing is said of one that does not say what it needs");
     assert.deepEqual(await table(page).getByRole("row").last().getByRole("cell").allInnerTexts(), ["2", "4", "7", "1", "1", "", "", "", "", ""], "a skill nobody tries is not counted");
-    assert.deepEqual(await page.getByRole("list", { name: "记号" }).getByRole("listitem").allInnerTexts(), ["试过，会", "还没试", "试过，不会", "要用，没有"]);
+    assert.deepEqual(await page.getByRole("list", { name: "记号" }).getByRole("listitem").allInnerTexts(), ["试过，会", "还没试", "试过，不会", "要用，没有", "没说要不要用"]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.equal(await table(page).evaluate((one: Element) => one.scrollWidth > one.clientWidth), false, "nine columns fit beside the sidebar");
     const more = () => table(page).evaluate((one: Element) => getComputedStyle(one.querySelector("tr[aria-label=开发甲] > td:last-child")!, "::before").content !== "none"); assert.equal(await more(), false);
@@ -37,8 +38,29 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const inSight = () => table(page).evaluate((one: Element) => { const box = one.getBoundingClientRect(), last = one.querySelector("tr[aria-label=开发甲] > td:last-child")!.getBoundingClientRect(); return one.scrollWidth > one.clientWidth && last.right <= box.right + 1 && last.left > box.left + 200; });
     assert.equal(await inSight(), true); await table(page).evaluate((one: Element) => { one.scrollLeft = 120; }); assert.equal(await inSight(), true); assert.equal(await more(), true);
     await table(page).evaluate((one: Element) => { one.scrollLeft = one.scrollWidth; }); await page.waitForFunction(() => getComputedStyle(document.querySelector("section[aria-label=谁会什么] tr[aria-label=开发甲] > td:last-child")!, "::before").content === "none", undefined, { timeout: 3_000 });
-    // With hardly any room left it would cover them all.
-    await page.setViewportSize({ width: 780, height: 800 }); await table(page).evaluate((one: Element) => { one.scrollLeft = 0; }); assert.equal(await inSight(), false);
+    // In the smallest window as well, with room left for two of the columns; and at each side it can be seen that there are more, and gone to.
+    await page.emulateMedia({ reducedMotion: "reduce" }); await page.setViewportSize({ width: 760, height: 800 }); await table(page).evaluate((one: Element) => { one.scrollLeft = 0; });
+    const between = () => table(page).evaluate((one: Element) => { const line = one.querySelector("tr[aria-label=开发甲]")!, box = one.getBoundingClientRect(), last = line.lastElementChild!.getBoundingClientRect(); return [one.scrollWidth > one.clientWidth && Math.abs(last.right - box.right) < 2, last.left - line.firstElementChild!.getBoundingClientRect().right >= 170]; });
+    const right = table(page).getByRole("button", { name: "右边还有" }), left = table(page).getByRole("button", { name: "左边还有" }), at = () => table(page).evaluate((one: Element) => one.scrollLeft);
+    // The buttons are drawn anew after the table has moved: till they go by where it is, there is nothing to count.
+    const settled = () => page.waitForFunction(() => { const box = document.querySelector("section[aria-label=谁会什么]")!; return !!box.querySelector("[aria-label=左边还有]") === box.scrollLeft > 1 && !!box.querySelector("[aria-label=右边还有]") === box.scrollLeft + box.clientWidth < box.scrollWidth - 1; }, undefined, { timeout: 3_000 });
+    await settled();
+    assert.deepEqual(await between(), [true, true]); assert.deepEqual([await right.count(), await left.count()], [1, 0]);
+    // What goes on with a press lies over none of the words beside it.
+    const clear = () => table(page).evaluate((one: Element) => { const words = [...one.querySelectorAll("th[scope=colgroup] > span, th[scope=col] > button")].map(word => word.getBoundingClientRect()); return [...one.querySelectorAll("[aria-label=左边还有], [aria-label=右边还有]")].map(button => button.getBoundingClientRect()).every(at => words.every(word => word.right <= at.left || word.left >= at.right || word.bottom <= at.top || word.top >= at.bottom)); });
+    assert.equal(await clear(), true, "at the beginning");
+    // What one lacks is named whole there: a line ends between two names, not in the middle of one.
+    // Of the words alone: the box around them begins higher than they do, by as much as the font leaves. And as wide as they are drawn: a machine
+    // without a font that has them draws them narrower, and then they would fit into anything.
+    const linesOf = (who: string) => row(page, who).getByRole("cell").last().evaluate((one: HTMLElement) => {
+      const words = document.createTreeWalker(one, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange(); range.setStart(words, 0); range.setEnd(words, 4);
+      const wide = [...range.getClientRects()].reduce((sum, rect) => sum + rect.width, 0); one.style.letterSpacing = `${parseFloat(getComputedStyle(one).fontSize) - wide / 4}px`;
+      const lines = new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; one.style.letterSpacing = ""; return [range.toString(), lines];
+    });
+    assert.deepEqual([await linesOf("开发甲"), await linesOf("开发乙")], [["打开页面", 1], ["打开页面", 1]]);
+    await right.click(); await left.waitFor({ timeout: 3_000 }); await settled(); assert.deepEqual(await between(), [true, true]); assert.ok(await at() > 0); assert.equal(await clear(), true, "on the way");
+    for (let n = 0; n < 8 && await right.count(); n++) { const from = await at(); await right.click(); await page.waitForFunction((was: number) => document.querySelector("section[aria-label=谁会什么]")!.scrollLeft > was, from, { timeout: 3_000 }); await settled(); }
+    assert.deepEqual([await right.count(), await left.count()], [0, 1], "at the end there is nothing more to that side");
     // The words of a mark are there without the pointer, and what a skill is for on its name.
     assert.equal(await table(page).getByRole("columnheader", { name: "shop-lookup" }).getAttribute("title"), "给一个单号，说出这一单现在的状态");
   });
@@ -101,7 +123,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [settings]: waiting, [skills]: waiting } });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     assert.equal((await said(page, "开发甲"))[3], "试过，不会：12-24 试的，没有配浏览器", "whether it needs it is not known yet");
-    await page.getByText("谁要用什么，正在读").waitFor(); await page.getByText("谁带着哪些 Skill，正在读").waitFor(); assert.equal(await page.getByText("没读到").count(), 0);
+    assert.equal((await said(page, "开发甲"))[4], "要不要用，正在读"); await page.getByText("谁要用什么，正在读").waitFor(); await page.getByText("谁带着哪些 Skill，正在读").waitFor(); assert.equal(await page.getByText("没读到").count(), 0);
     await push(page, settings, scene.resources[settings]); await push(page, skills, scene.resources[skills]);
     await page.getByText("正在读").first().waitFor({ state: "detached", timeout: 3_000 }); assert.match((await said(page, "开发甲"))[3]!, /^要用，没有/);
   });
@@ -114,8 +136,8 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await push(page, standing, read({ ...held, lacks: [] })); await row(page, "开发甲").getByText("打开页面").waitFor({ state: "detached", timeout: 3_000 });
     assert.equal((await said(page, "开发甲"))[3], "还没试：12-24 试过，不会，现在不算数了"); assert.equal(await lacks(), "");
     // The one opened beside it says the same.
-    await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("region", { name: "会什么" }).getByText("还没试，以前的不算数了").waitFor({ timeout: 5_000 });
-    assert.equal(await page.getByRole("region", { name: "会什么" }).getByText("不行").count(), 0); await page.keyboard.press("Escape");
+    await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click(); await page.getByRole("region", { name: "会什么" }).getByText("12-24 试过，不会，现在不算数了").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "会什么" }).getByText("要用，没有").count(), 0); await page.keyboard.press("Escape");
     await push(page, standing, failed); await row(page, "开发甲").getByRole("img", { name: "试过，不会：12-24 试的，没有配浏览器" }).waitFor({ timeout: 3_000 }); assert.equal(await lacks(), "");
     // Opened, it is told in the same words.
     await push(page, standing, read({ ...held, lacks: [] })); await table(page).getByRole("button", { name: "打开页面", exact: true }).click();
@@ -128,7 +150,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, ...empty, "resource:roleSkills": read({ commit: null, items: [] }) } });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
     assert.deepEqual(await table(page).getByRole("columnheader").allInnerTexts(), ["通用", "读写代码", "跑命令", "看图", "打开页面", "当场提问"], "only what somebody has to be able to do");
-    assert.deepEqual([...new Set(await said(page, "开发甲"))], ["还没试", "没试过"]); assert.equal(await table(page).getByText("几个人真会").count(), 0);
+    assert.deepEqual([...new Set(await said(page, "开发甲"))], ["还没试", "没说要不要用"]); assert.deepEqual(await page.getByRole("list", { name: "记号" }).getByRole("listitem").allInnerTexts(), ["还没试", "没说要不要用"]); assert.equal(await table(page).getByText("几个人真会").count(), 0);
   });
 
   await t.test("more columns than there is room for: the table is moved sideways, the names stay, and the page does not", async t => {
@@ -140,6 +162,18 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await table(page).evaluate((one: Element) => { one.scrollLeft = 400; });
     assert.ok(await table(page).evaluate((one: Element) => one.scrollLeft) > 300); assert.ok(Math.abs(await left() - before) < 1.5);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  });
+
+  await t.test("what one lacks has a long name: there is room for the columns yet; with nobody lacking anything the edge fades all the way down", async t => {
+    const scene = itsAbilities(), long = `a_name_without_one_place_to_end_a_line_in_${"x".repeat(22)}`, many = Array.from({ length: 9 }, (_, n) => ({ name: `skill-${n}`, description: null }));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:roleSkills": read({ commit: null, items: [{ roleId: uuid(105), skills: many, missing: [long] }] }) } });
+    await page.setViewportSize({ width: 760, height: 800 }); await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    assert.ok(await row(page, "开发甲").evaluate((line: Element) => line.lastElementChild!.getBoundingClientRect().left - line.firstElementChild!.getBoundingClientRect().right) >= 170);
+    assert.equal(await row(page, "开发甲").getByRole("cell").last().evaluate((one: Element) => one.scrollWidth <= one.clientWidth), true);
+    for (let n = 0; n < 8; n++) await push(page, `resource:roleTrials:${uuid(100 + n)}`, read({ items: [] }));
+    await push(page, "resource:roleSettings", read({ items: [] })); await push(page, "resource:roleSkills", read({ commit: null, items: [{ roleId: uuid(105), skills: many, missing: [] }] }));
+    await table(page).getByRole("columnheader", { name: "干活缺什么" }).waitFor({ state: "detached", timeout: 3_000 }); await table(page).getByRole("button", { name: "右边还有" }).waitFor({ timeout: 3_000 });
+    assert.equal(await table(page).locator("tr").evaluateAll((lines: Element[]) => lines.every(line => getComputedStyle(line.lastElementChild!, "::before").content !== "none")), true);
   });
 
   await t.test("one of those that are tried is opened: how it is tried, who can and who cannot and why, and a box that goes to the lead", async t => {
@@ -194,7 +228,48 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     await how.getByRole("button", { name: "再读一次" }).click(); await how.getByText("先查有没有同一单，再登记。").waitFor({ timeout: 3_000 });
     const { spaceId: _, ...asked } = (await sent("skill.words")).at(-1); assert.deepEqual(asked, { roleId: uuid(103), name: "shop-refund", commit: "a".repeat(40), hash: "b".repeat(64) });
     await how.getByRole("button", { name: "收起" }).click(); assert.equal(await how.getByText("先查有没有同一单").count(), 0);
-    assert.deepEqual((await one.getByRole("region", { name: "谁带着" }).getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["C 群助手｜要用，没有", "B 群助手｜还没试"]);
+    assert.deepEqual((await one.getByRole("region", { name: "谁带着" }).getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["C 群助手｜找不到它的文件｜要用，没有", "B 群助手｜还没试"]);
+    assert.match(await one.getByRole("region", { name: "找不到它的文件" }).innerText(), /C 群助手配了这个 Skill，可它读得到的地方没有这份文件。/, "whose it is, though somebody else has it");
+  });
+
+  await t.test("a skill that is not there: who is to use it, that its file is not to be found, and whom to tell; not what it would be for", async t => {
+    const scene = itsAbilities(), skills = scene.resources["resource:roleSkills"] as { data: { items: Array<{ skills: Array<{ name: string }>; missing: string[] }> } }, gone = { ...skills, data: { ...skills.data, items: skills.data.items.map((item, n) => ({ ...item, skills: item.skills.filter(({ name }) => name !== "shop-refund"), missing: n === 4 || n === 6 ? ["shop-refund"] : [] })) } };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:roleSkills": gone } });
+    await toAbilities(page); await table(page).getByRole("button", { name: "shop-refund", exact: true }).click();
+    const one = page.getByRole("region", { name: "shop-refund这项能力" }), why = one.getByRole("region", { name: "找不到它的文件" }); await why.waitFor({ timeout: 5_000 });
+    assert.deepEqual((await why.getByRole("paragraph").allInnerTexts()), ["C 群助手、开发乙配了这个 Skill，可它们读得到的地方没有这份文件。", "要补上，在下面的框里跟统筹说。"]); await page.getByRole("textbox", { name: "shop-refund要怎么改" }).waitFor({ timeout: 1_000 });
+    assert.equal(await one.getByRole("region", { name: "怎么做" }).count(), 0); assert.equal(await one.getByText("登记一笔退款").count(), 0);
+    // With nobody to write to there is no box either, and it is not said that there is.
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: false, actorId: "me" })); await why.getByText("跟统筹说").waitFor({ state: "detached", timeout: 3_000 });
+  });
+
+  await t.test("one opened beside the table: as many, by the same names and in the same words as in its line, what is not there too", async t => {
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }); await page.setViewportSize({ width: 1440, height: 900 }); await toAbilities(page);
+    const names = (await table(page).getByRole("columnheader").allInnerTexts()).filter((name: string) => !["通用", "业务", "干活缺什么"].includes(name)), beside = page.getByRole("region", { name: "会什么", exact: true });
+    for (const who of ["C 群助手", "开发乙", "复盘"]) {
+      const cells = (await said(page, who)).map((words: string, n: number) => ({ name: names[n]!, word: words.split("：")[0]! })).filter(({ word }: { word: string }) => !word.startsWith("没说")), lacks = await row(page, who).getByRole("cell").last().innerText();
+      await row(page, who).getByRole("button", { name: new RegExp(who) }).click(); await page.getByRole("complementary").getByRole("heading", { name: who }).waitFor({ timeout: 5_000 }); await beside.waitFor({ timeout: 3_000 });
+      const lines = (await beside.getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").map(part => part.trim()).filter(Boolean)), has = lines.map((parts: string[]) => ({ name: parts[0]!, word: parts.at(-1)!.replace(/^12-24 /, "") }));
+      const sorted = (all: Array<{ name: string }>) => [...all].sort((a, b) => a.name.localeCompare(b.name)); assert.deepEqual(sorted(has), sorted(cells), who);
+      if (lacks) assert.deepEqual(has.filter(({ word }: { word: string }) => word === "要用，没有").map(({ name }: { name: string }) => name), lacks.split("、"));
+      await page.keyboard.press("Escape"); await beside.waitFor({ state: "detached", timeout: 3_000 });
+    }
+  });
+
+  await t.test("what could not be read is asked for again and again: meanwhile what was read stays beside the table as in it, and so does what was not", async t => {
+    const scene = itsAbilities(), standing = `resource:roleStanding:${uuid(106)}`, trials = `resource:roleTrials:${uuid(106)}`, skills = "resource:roleSkills";
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [standing]: failed } }), beside = page.getByRole("region", { name: "会什么", exact: true });
+    await page.setViewportSize({ width: 1440, height: 900 }); await toAbilities(page); await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click(); await beside.getByText("读写代码").waitFor({ timeout: 5_000 });
+    const drawn = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))), both = async () => [await beside.innerText(), await said(page, "开发乙")], before = await both();
+    await push(page, standing, waiting); await drawn(); assert.deepEqual(await both(), before, "what the service holds");
+    await push(page, skills, failed); await beside.getByText("带着哪些 Skill 没读到").waitFor({ timeout: 3_000 }); await push(page, skills, waiting); await drawn();
+    assert.equal(await beside.getByText("带着哪些 Skill 没读到").count(), 1); assert.equal(await page.getByText("谁带着哪些 Skill 没读到").count(), 1); assert.equal(await page.getByText("正在读").count(), 0);
+  });
+
+  await t.test("nothing of one is read yet, and it takes long: that is said beside the table too", async t => {
+    const scene = itsAbilities(), slow = Object.fromEntries([`resource:roleTrials:${uuid(106)}`, "resource:roleSettings", "resource:roleSkills"].map(key => [key, waiting]));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, ...slow } }); await page.setViewportSize({ width: 1440, height: 900 }); await toAbilities(page);
+    await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click(); await page.getByRole("region", { name: "会什么", exact: true }).getByText("还有的正在读").waitFor({ timeout: 4_000 });
   });
 
   await t.test("nobody tried and no skill given: that, and no empty table", async t => {

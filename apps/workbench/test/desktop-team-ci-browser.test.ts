@@ -241,7 +241,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.match((await one.locator("header").innerText()).replace(/\s+/g, " "), /开发甲 ChatGPT，入队 9 天 跟它聊/);
     assert.match(await part("管什么").innerText(), /自己跑过再交。[\s\S]*不碰生产数据。/);
     // Tried with another engine, or not to be tried just then: neither is among what it can do.
-    assert.deepEqual(await lines(part("会什么")), ["读写代码 12-23 试过", "跑命令 昨天试过", "打开页面 昨天试过，不行"]);
+    assert.deepEqual(await lines(part("会什么")), ["读写代码 12-23 试过，会", "跑命令 昨天试过，会", "打开页面 职责没有配浏览器 昨天试过，不会"]);
     // As many as in its line; the last it was at is first.
     const work = page.getByRole("region", { name: "开发甲今天的活" });
     assert.match(await work.getByRole("heading").innerText(), /3 件$/);
