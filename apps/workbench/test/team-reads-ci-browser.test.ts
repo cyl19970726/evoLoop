@@ -60,10 +60,11 @@ test("团队 does not conclude from a Task read that is missing, failed, or kept
 
 test("团队 calls no task 没人接 while the queues are not read, and splits them once they are", { skip }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
-  // A task of a duty that has nobody assigned to it: the duty's own row lists it.
+  // Two tasks of one duty with no one assigned: 整理旧文档 waits in another agent's line (the fixture's queue holds it); 验收新版外壳 was sent back
+  // two days ago and is in no line. While the queues are not read the page cannot tell them apart.
   Object.assign(tasks.find(task => task.title === "整理旧文档")!, { owner: "文档整理-role" });
-  // And one sent back two days ago that nobody is assigned to: an exception that stands whether or not the queues are read.
-  Object.assign(tasks.find(task => task.title === "验收新版外壳")!, { phase: "rework", timing: { current: { elapsedMs: 2 * 86_400_000 } } });
+  Object.assign(tasks.find(task => task.title === "验收新版外壳")!,
+    { owner: "文档整理-role", phase: "rework", timing: { current: { elapsedMs: 2 * 86_400_000 } } });
   const { base, fail } = await serve(t, { tasks: false, queues: true });
   const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
@@ -79,15 +80,17 @@ test("团队 calls no task 没人接 while the queues are not read, and splits t
   await team.locator("[data-team-queues-unread]").waitFor({ timeout: 30000 });
   await unheld.getByText("整理旧文档").waitFor({ timeout: 30000 });
   assert.match(await unheld.innerText(), /排队没读到/);
+  await unheld.getByText("验收新版外壳").waitFor();
   assert.doesNotMatch(await team.innerText(), /没人接|指定人|没有出状况的/);
   // The tile counts the return it can tell, and says the queues are missing from that count.
   assert.match(await team.locator("[data-team-tile]").filter({ hasText: "出了状况" }).innerText(), /1[\s\S]*被打回[\s\S]*排队情况没读到/);
 
-  // The queues back, read again from that sentence: the same task is now said to have nobody.
+  // The queues back, read again from that sentence: the one in a line leaves the list, the other is now said to have nobody.
   fail.queues = false;
   await team.locator("[data-team-queues-unread]").getByRole("button", { name: "重读" }).click();
   await team.locator('[data-team-flag="none"]').waitFor({ timeout: 30000 });
-  assert.match(await unheld.innerText(), /还没人接[\s\S]*没人接[\s\S]*等统筹指定人/);
+  await unheld.getByText("整理旧文档").waitFor({ state: "detached", timeout: 30000 });
+  assert.match(await unheld.innerText(), /还没人接[\s\S]*验收新版外壳[\s\S]*等统筹指定人/);
   assert.equal(await team.locator("[data-team-queues-unread]").count(), 0);
   assert.deepEqual(errors, []);
 });
