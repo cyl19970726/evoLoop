@@ -69,8 +69,9 @@ test("why a turn stopped is said in words, and going on is offered only when it 
   assert.equal(why("connection_lost", "request timed out").title, "等模型超时了");
   assert.deepEqual([why("quota_exhausted").title, why("quota_exhausted").retry], ["模型额度用完了", false]);
   assert.equal(why("a_new_category").title, "运行它的程序出错了");
-  assert.equal(stoppedWords({ state: "interrupted", failure: null }).title, "这一轮被停掉了");
-  // Where only what closed the Session is read, and not its Turn, it is called the same. How it ended is not known of every one: then nothing is said.
+  // Broken off and nothing says who or why: an engine that died is written down so too, so it is not said that somebody stopped it.
+  assert.equal(stoppedWords({ state: "interrupted", failure: null }).title, "这一轮中途断了");
+  // Where only what closed the Session is read, and that somebody asked for it to stop, it is said that it was stopped. How it ended is not known of every one: then nothing is said.
   const closed = (halted: boolean | undefined, causeState = "failed", failureCategory: string | null = null) => stopCause({ gate: { causeState, failureCategory } as never, halted });
   assert.deepEqual([closed(true), closed(true, "interrupted"), closed(undefined, "failed", "connection_lost"), closed(true, "failed", "connection_lost"), closed(false, "interrupted"), closed(undefined, "interrupted"), stopCause({ gate: null }), stopCause(null)], ["这一轮被停掉了", "这一轮被停掉了", "连不上模型", "连不上模型", null, null, null, null], "one that broke off without anybody stopping it is not said to have been stopped");
   assert.deepEqual([closed(true, "unknown"), closed(true, "completed"), closed(true, "failed", "never_started")], [null, null, null], "asked for is not done: it may go on, have come to its end all the same, or never have begun");

@@ -243,7 +243,7 @@ test("what it is at now began after what the person saw: that one is over, and n
 
 test("a stop of one's own is said as one's own, not as a failure", () => {
   const stopped = { state: "interrupted" as const, failure: null };
-  assert.equal(stoppedWords(stopped).title, "这一轮被停掉了");
+  assert.equal(stoppedWords(stopped).title, "这一轮中途断了");
   assert.deepEqual(stoppedWords(stopped, true), { title: "你让它停下了", next: "说一句，它就接着做。", retry: true });
   // Only a turn that was in fact stopped: one that broke down meanwhile keeps its own reason.
   const broke = { state: "failed" as const, failure: { category: "native_failure" as const, message: "", summary: "x", httpStatus: null, providerCode: null } };

@@ -355,6 +355,9 @@ test("an agent is working from the moment its Turn begins, before the stored sta
   send("running"); await team.until(() => state() === "working");
   send("completed"); await team.until(() => state() === "idle");
   send("running"); await team.until(() => state() === "working");
+  from.send({ kind: "chat.reset", at: "", sessionId: idle.sessionId!, sessionKey: `owned:${idle.sessionId!}`, seatId: null });
+  await team.until(() => state() === "idle", "the engine was lost: no end of the Turn will come");
+  send("running"); await team.until(() => state() === "working");
   from.drop(); await team.until(() => state() === "idle", "the end may have been missed");
 });
 
