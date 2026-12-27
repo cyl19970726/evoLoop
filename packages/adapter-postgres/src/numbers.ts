@@ -34,16 +34,18 @@ export interface SessionStall { sessionId: string; cause: string; from: string; 
   nextTaskId: string | null }
 /**
  * One stretch of a Run, or of the Turn of a message: `taskId`: the Task it is for. `until`: when it ended, or its end was lost; null: it goes on. `state`: what it
- * was from then on. `begun`: it ran; else it was reserved, and waited.
+ * was from then on. `begun`: it ran; else it was reserved, and waited. `since`: when what it is for came, the message or its place in the line.
  */
-export interface TurnSpan { id: string; sessionId: string; taskId: string | null; from: string; until: string | null; state: string; category: string | null; begun: boolean }
+export interface TurnSpan { id: string; sessionId: string; taskId: string | null; from: string; until: string | null; state: string; category: string | null; begun: boolean; since: string }
 /** Somebody stopped a Turn. `expected`: by a mark on the Run, so its end does not close the Session, which goes on with what comes next. */
 export interface TurnStop { turnId: string; sessionId: string; taskId: string | null; by: string; at: string; expected: boolean }
 /** Nothing of this Session's provider began: its quota was used up, or its login was refused. */
 export interface ProviderHeld { sessionId: string; category: string; from: string; until: string | null }
 /** A start of this Task that failed; `until`: when the next one did not. */
 export interface StartFailure { sessionId: string; taskId: string; cause: string; from: string; until: string | null }
-export interface WorkRecorded { steps: WorkStep[]; stalls: SessionStall[]; turns: TurnSpan[]; stops: TurnStop[]; holds: ProviderHeld[]; startFailures: StartFailure[]; titles: Map<string, string> }
+export interface WorkRecorded { steps: WorkStep[]; stalls: SessionStall[]; turns: TurnSpan[]; stops: TurnStop[]; holds: ProviderHeld[];
+  /** When somebody decided what a closed gate waits for: what comes next can begin. */
+  opened: Array<{ sessionId: string; at: string }>; startFailures: StartFailure[]; titles: Map<string, string> }
 /** The observations of a Task's Deliveries, for the caller to say which of them send back. */
 export interface JudgedStep { taskId: string; at: string; flowName: string | null; result: "used" | "failed" | "notUsed"; reviewVerdict: "pass" | "changes" | "reject" | "owner" | null; conditionReview: unknown }
 
@@ -56,6 +58,9 @@ const flowNameOf = (task: string) => `(SELECT a.flow_name FROM task_proposal a J
 const stalledSince = (i: string) => `${i}.project_id=$1 AND (${i}.resolved_at IS NULL OR ${i}.resolved_at>$2) AND NOT EXISTS (SELECT 1 FROM own_session o WHERE o.project_id=${i}.project_id AND o.session_id=${i}.session_id)`;
 
 const told = (key: "state" | "previousState") => `(CASE c.detail->>'${key}' WHEN 'dispatching' THEN 'running' ELSE c.detail->>'${key}' END)`;
+
+/** When the work that a Run, or the message asking whether to begin, is for came to the line of its Session. */
+const placeInLine = (of: "run_id" | "message_id") => `(SELECT ${of} AS id,min(appended_at) AS at FROM session_line_entry WHERE project_id=$1 GROUP BY ${of})`;
 
 export class PgNumbers {
   constructor(private readonly pool: Pool, private readonly projectId: string, private readonly queryMs = NUMBERS_QUERY_MS) {}
@@ -162,9 +167,11 @@ export class NumbersReads {
       had AS (SELECT COALESCE(c.run_id,c.message_id) AS id,c.session_id,COALESCE(r.task_id,m.context_task_id) AS task_id,c.began,CASE c.ended_as WHEN 'removed' THEN COALESCE(a.failed_at,c.ended) ELSE c.ended END AS ended,
           CASE c.ended_as WHEN 'removed' THEN 'failed' ELSE COALESCE(c.ended_as,c.state) END AS state,
           CASE c.ended_as WHEN 'removed' THEN a.failure_category WHEN 'failed' THEN COALESCE(r.failure_category,p.failure_category,
-            (SELECT f.cause FROM session_start_event f WHERE f.project_id=$1 AND f.run_id=c.run_id AND f.cause<>'OK' LIMIT 1)) END AS category,c.state<>'requested' AS begun
+            (SELECT f.cause FROM session_start_event f WHERE f.project_id=$1 AND f.run_id=c.run_id AND f.cause<>'OK' LIMIT 1)) END AS category,c.state<>'requested' AND c.ended_as IS DISTINCT FROM 'requested' AS begun,
+          LEAST(r.created_at,m.created_at,er.at,em.at) AS since
         FROM changed c LEFT JOIN runtime_run r ON r.project_id=$1 AND r.run_id=c.run_id LEFT JOIN session_message m ON m.project_id=$1 AND m.message_id=c.message_id
           LEFT JOIN session_message_processing p ON p.project_id=$1 AND p.processing_id=c.entity_id LEFT JOIN session_message_rate_limited_attempt a ON a.project_id=$1 AND a.processing_id=c.entity_id
+          LEFT JOIN ${placeInLine("run_id")} er ON er.id=c.run_id LEFT JOIN ${placeInLine("message_id")} em ON em.id=c.message_id
         WHERE c.state IN ('requested','running'))
       SELECT had.* FROM had JOIN spans USING(session_id) WHERE (had.ended IS NULL OR had.ended>$2)
         AND (had.id IN (SELECT source_id FROM stalled) OR spans.spans && tstzrange(had.began,GREATEST(had.began,COALESCE(had.ended,'infinity')))) ORDER BY had.began,had.ended`, from);
@@ -176,6 +183,7 @@ export class NumbersReads {
       FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id WHERE p.project_id=$1 AND p.interrupt_requested_at>=$2 AND p.interrupt_actor_id IS NOT NULL`, from);
     const holds = await this.rows(`SELECT s.session_id,h.category,h.opened_at,h.released_at FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider
       WHERE h.project_id=$1 AND (h.released_at IS NULL OR h.released_at>$2) AND s.session_id=ANY($3::uuid[]) ORDER BY h.opened_at`, from, [...new Set(stalls.map(x => x.session_id))]);
+    const opened = await this.rows("SELECT session_id,created_at FROM session_recovery_decision WHERE project_id=$1 AND created_at>=$2 ORDER BY created_at", from);
     const failures = await this.rows(`SELECT e.session_id,e.task_id,e.cause,e.occurred_at,(SELECT min(r.created_at) FROM runtime_run r WHERE r.project_id=e.project_id AND r.task_id=e.task_id
           AND r.created_at>e.occurred_at AND NOT EXISTS (SELECT 1 FROM session_start_event f WHERE f.project_id=r.project_id AND f.run_id=r.run_id AND f.cause<>'OK')) AS started
       FROM session_start_event e WHERE e.project_id=$1 AND e.cause<>'OK' AND e.occurred_at>=$2 ORDER BY e.seq`, from);
@@ -204,9 +212,10 @@ export class NumbersReads {
     const titles = await this.rows("SELECT task_id,title FROM task WHERE project_id=$1 AND task_id=ANY($2::uuid[])", tasks);
     const ended = (at: Date | null) => at ? iso(at) : null;
     return { stalls: stalls.map(x => ({ sessionId: x.session_id, cause: x.cause, from: iso(x.started_at), until: ended(x.resolved_at), sourceId: x.source_id, nextTaskId: x.next_task_id })),
-      turns: turns.map(x => ({ id: x.id, sessionId: x.session_id, taskId: x.task_id, from: iso(x.began), until: ended(x.ended), state: x.state, category: x.category, begun: x.begun })),
+      turns: turns.map(x => ({ id: x.id, sessionId: x.session_id, taskId: x.task_id, from: iso(x.began), until: ended(x.ended), state: x.state, category: x.category, begun: x.begun, since: iso(x.since) })),
       stops: stops.map(x => ({ turnId: x.id, sessionId: x.session_id, taskId: x.task_id, by: x.stopped_by, at: iso(x.at), expected: x.expected })),
       holds: holds.map(x => ({ sessionId: x.session_id, category: x.category, from: iso(x.opened_at), until: ended(x.released_at) })),
+      opened: opened.map(x => ({ sessionId: x.session_id, at: iso(x.created_at) })),
       startFailures: failures.map(x => ({ sessionId: x.session_id, taskId: x.task_id, cause: x.cause, from: iso(x.occurred_at), until: ended(x.started) })),
       titles: new Map(titles.map(x => [x.task_id, x.title])),
       steps: [...steps.map(x => ({ taskId: x.task_id, at: iso(x.at), kind: x.kind, ...(x.holder === null ? {} : { to: x.holder, session: x.session }) }) as WorkStep),

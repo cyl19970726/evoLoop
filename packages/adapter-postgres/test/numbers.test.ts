@@ -305,8 +305,8 @@ test("why nothing began: by the journal the service writes, whoever asks and whe
   // Reserved, and nothing dispatches it: it stands at that one, whatever waits behind.
   const runId = randomUUID();
   await row("runtime_run", { project_id: projectId, run_id: runId, task_id: ids.reserved, task_revision_id: randomUUID(), basis_set_id: randomUUID(), session_id: third, operation_id: randomUUID(), input: "x", input_hash: "a".repeat(64),
-    state: "requested", version: 1, interrupt_requested: false, actor_id: "worker", execution_profile_snapshot: "{}", created_at: day(17), updated_at: day(17) });
-  await journal("runtime_run", { run_id: runId, session_id: third, task_id: ids.reserved }, [["requested", day(17)]]);
+    state: "failed", version: 2, interrupt_requested: false, actor_id: "worker", execution_profile_snapshot: "{}", created_at: day(17), updated_at: day(17, 3) });
+  await journal("runtime_run", { run_id: runId, session_id: third, task_id: ids.reserved }, [["requested", day(17)], ["failed", day(17, 3)]]);
   await stall(third, "queue_overdue", day(17, 1), day(17, 2), asks, { message: asks });
   assert.deepEqual((await found())[0].slice(2), [["asks", "not_started", 1], ["held", "quota_exhausted", 1], ["tried", "rate_limited", 1], ["reserved", "not_started", 1]]);
   // A Run somebody asked to stop leaves the Session open: what comes next and does not begin stands. It came to the line before the message that is written down.
@@ -322,6 +322,21 @@ test("why nothing began: by the journal the service writes, whoever asks and whe
   await row("session_start_event", { project_id: projectId, session_id: third, cause: "TASK_CHANGED", source: "run", run_id: refused, task_id: ids.reserved, task_revision_id: randomUUID(), occurred_at: day(18, 1) });
   await stall(third, "recovery_blocked", day(18, 1), day(18, 2), refused);
   assert.deepEqual((await found())[0].slice(-2), [["reserved", "not_started", "TASK_CHANGED", 2], ["follows", "not_started", 1]]);
+  // Closed at a Turn while a message waited, and opened by a decision: from then on it is the message that does not begin.
+  const again = await message(ids.tried, third, day(18, 3));
+  await fails(ids.reserved, third, day(18, 3), day(18, 4), { failure_category: "native_failure" });
+  await row("session_recovery_decision", { project_id: projectId, decision_id: randomUUID(), session_id: third, kind: "resume", expected_gate_version: 1, cause_id: randomUUID(), resume_message_id: again, actor_id: "lead", reason: "x", evidence_ref: "x", created_at: day(18, 5) });
+  await stall(third, "queue_overdue", day(18, 3), day(18, 8), again, { message: again });
+  assert.deepEqual((await found())[0].slice(-3), [["tried", "rate_limited", "not_started", 2], ["reserved", "not_started", "TASK_CHANGED", "native_failure", 3], ["follows", "not_started", 1]]);
+  // A message about nothing waits for hours; what began meanwhile had come long before by its place in the line, or by when its message was sent, or only just.
+  const [before, beside] = await found(), entryOf = (more: Record<string, unknown>, at: string) => row("session_line_entry", { project_id: projectId, entry_id: randomUUID(), session_id: third, task_id: ids.asks, position: 90, state: "started", source: "leader",
+    source_actor_id: "lead", attempt: 0, step_try: 0, release_rule: "run_end", version: 2, appended_at: at, updated_at: at, ...more });
+  await stall(third, "queue_overdue", day(19), day(19, 9), randomUUID());
+  await entryOf({ run_id: await fails(ids.asks, third, day(19, 1), day(19, 2), { state: "completed", native_turn_id: "turn-n" }) }, day(18, 9));
+  await entryOf({ run_id: randomUUID(), message_id: await turn(ids.asks, third, day(19, 3), day(19, 4), { state: "completed", response: "x" }) }, day(18, 9));
+  await fails(ids.asks, third, day(19, 5), day(19, 6), { state: "completed", native_turn_id: "turn-o" });
+  await turn(ids.asks, third, day(19, 7), day(19, 9), { state: "completed", response: "x" });
+  assert.deepEqual(await found(), [before.map(([name, ...rest]) => name === "asks" ? ["asks", "not_started", 3] : [name, ...rest]), beside + 2]);
 });
 
 test("platform rejections: Turns that asked the platform, by when they started", async () => {
