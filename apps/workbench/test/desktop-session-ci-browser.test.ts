@@ -258,6 +258,17 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       assert.equal(await list.isVisible(), !narrow, `at ${width} the list`);
       assert.equal(await back.isVisible(), narrow, `at ${width} the way back to the list`);
       if (width === 760) await shot(page, "narrow-760-file");
+      // The box to say something of a line: all of it, with its two buttons.
+      await body.getByRole("button", { name: "源码", exact: true }).click();
+      await body.locator("[data-gutter]").first().click();
+      const say = body.getByRole("group", { name: "对选中的说一句" });
+      await say.waitFor({ timeout: 3_000 });
+      await stood(page);
+      for (const part of [say, say.getByRole("button", { name: "发送" }), say.getByRole("button", { name: "取消" })])
+        await inside(part, width, `at ${width} the box to say something`);
+      if (width === 760) await shot(page, "narrow-760-say");
+      await say.getByRole("button", { name: "取消" }).click();
+      await body.getByRole("button", { name: "排好版", exact: true }).click();
       if (!narrow) continue;
       await back.click();
       await list.waitFor({ timeout: 5_000 });
