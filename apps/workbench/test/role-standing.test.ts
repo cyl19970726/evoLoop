@@ -5,7 +5,7 @@ import test from "node:test";
 import type { RoleRecord, RoleRevision, RoleTrialReview, StoredRoleProposal } from "@evoloop/contracts/roles";
 import type { RoleDescriptionDelivery, RoleStanding } from "@evoloop/contracts/role-skills";
 import {
-  ago, confirmation, evidenceFigures, headSentence, headTiles, inForce, previousInForce, revisionKinds, sameText, sessionLines, stripDuties, textChanges,
+  ago, confirmation, decisionNote, reviewDatePassed, evidenceFigures, headSentence, headTiles, inForce, previousInForce, revisionKinds, sameText, sessionLines, stripDuties, textChanges,
   versionTrack, workText,
 } from "../src/features/roles/roleStanding.ts";
 import { parseRoleYaml, roleYaml, scalar } from "../src/features/roles/roleYaml.ts";
@@ -259,4 +259,15 @@ test("Role YAML: what role.yml set besides the text comes along and is read back
   assert.equal((await parseRoleYaml(empty.replace('reason: ""', 'reason: "改"'), role(), { ...facts, settings: none })).checks.some(check => check.ok === "warn"), false);
   // A repository role file carries them although this page never read any.
   assert.ok((await parseRoleYaml(yaml, role(), facts)).ready);
+});
+
+test("a pending revision says what the choice will do before it is made, and an accept the service would refuse is said instead", () => {
+  const revised = { revised: true, deferred: false, reviewAtUtc: at(8) };
+  assert.equal(decisionNote("accept-trial", revised, now), "接受以后从今天重新试行，到 12-20 回看；每个担这项职责的智能体会收到新的职责说明。");
+  assert.equal(decisionNote("accept-trial", { ...revised, revised: false }, now), "接受后它成为生效版，每个担这项职责的智能体会收到新的职责说明。");
+  assert.equal(decisionNote("defer", revised, now), "暂缓后这一版继续待定；智能体仍按现在的生效版做。");
+  assert.equal(reviewDatePassed(at(8), now), false);
+  assert.equal(reviewDatePassed(at(-1), now), true);
+  assert.equal(decisionNote("defer", { ...revised, reviewAtUtc: at(-1) }, now), "回看日 12-11 已过，接受不了：改过回看日再提一版。暂缓后这一版继续待定；智能体仍按现在的生效版做。");
+  assert.equal(decisionNote("reject", { revised: false, deferred: true, reviewAtUtc: at(-1) }, now), "回看日 12-11 已过，接受不了：先不采纳，改过回看日再提。不采纳后这项职责结束，只保留历史。");
 });

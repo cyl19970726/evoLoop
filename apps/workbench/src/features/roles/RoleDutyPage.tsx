@@ -40,7 +40,7 @@ import { SourceRef } from "./SourceRef";
 import { bindForm, decideForm, handoffForm, retireForm, reviewForm, type RoleForm } from "./roleForms";
 import { alternativeKindText, evidenceKindText, reviewDecisionText, roleActions, roleClassText, roleGroups, roleStateText } from "./rolePresentation";
 import {
-  confirmation, decisionText, evidenceFigures, excerpt, fieldLabels, headSentence, headTiles, inForce, monthDay, noVisibleSessions, previousInForce, reasonWords, revisionKinds,
+  confirmation, decisionText, evidenceFigures, excerpt, fieldLabels, headSentence, headTiles, inForce, decisionNote, monthDay, noVisibleSessions, reviewDatePassed, type PendingChoice, previousInForce, reasonWords, revisionKinds,
   sessionLines, stripDuties, textChanges, versionTrack, workText, workingFields, type FieldChange, type InForce, type PendingText, type SessionLine, type Tile,
 } from "./roleStanding";
 import { parseRoleYaml, roleYaml, type AppliedSettings, type ParsedRevision } from "./roleYaml";
@@ -174,7 +174,7 @@ function DutyStrip({ projectId, roles, selectedId, duties, now }: { projectId: s
             : <span data-role-trial={standing} className="inline-flex"><StatusDot tone={standing === "active" || standing === "trial" ? "running" : "idle"} label={standing === "other" ? roleStateText[role.state] : trialStandingText[standing]} /></span>}
       </a>;
     })}
-    {more > 0 && <a href={href(projectId, "roles")} className="flex h-10 items-center rounded-full border border-border px-3 text-small text-text-secondary hover:bg-selected">还有 {more} 项</a>}
+    {more > 0 && <a href={`${href(projectId, "roles")}?all=1`} className="flex h-10 items-center rounded-full border border-border px-3 text-small text-text-secondary hover:bg-selected">还有 {more} 项</a>}
     <a href={`${href(projectId, "roles")}?propose=1`} className="flex h-10 items-center gap-1 rounded-full border border-dashed border-line-strong px-3 text-small text-text-secondary hover:bg-selected">
       <Plus size={14} aria-hidden="true" />提一项新职责</a>
   </nav>;
@@ -223,8 +223,12 @@ function PendingDecision({ context, role, info, pending, before, name, now, onSh
   name(actorId: string): string; now: number; onShowAll(): void;
 }) {
   const changes = before ? textChanges(before.proposal, pending.proposal) : [];
-  const [decision, setDecision] = useState<"accept-trial" | "defer" | "reject">("accept-trial");
+  const [picked, setDecision] = useState<PendingChoice>("accept-trial");
   const [reason, setReason] = useState("");
+  const [unreasoned, setUnreasoned] = useState(false);
+  const passed = reviewDatePassed(role.reviewAtUtc, now);
+  const decision = passed && picked === "accept-trial" ? "defer" : picked;
+  const missing = unreasoned && !reason.trim();
   const command = useCommand(context, { roleVersion: role.version }, { onStale: context.onChanged, onApplied: () => setReason("") });
   const label = decision === "accept-trial" ? "接受这一版" : decision === "defer" ? "暂缓" : "不采纳";
   const waited = Math.max(0, Math.floor((now - Date.parse(info.proposedAtUtc)) / 3_600_000));
@@ -247,18 +251,18 @@ function PendingDecision({ context, role, info, pending, before, name, now, onSh
     </div>
     <CommandFrame context={context} command={command} label="决定这一版修订" submitLabel={label} dirty={!!reason.trim()} permission="management" decision
       surface="plain" onKeep={() => command.rebase()} onRefill={() => { command.rebase(); setReason(""); }} onSubmit={() => {
-        if (!reason.trim()) return;
+        if (!reason.trim()) { setUnreasoned(true); return; }
         void command.submit(seen => ({ type: "role.decide", roleId: role.id, expectedVersion: Number((seen as { roleVersion: number }).roleVersion), decision, reason: reason.trim() }));
       }} actions={<Button size="compact" variant="ghost" type="button" onClick={onShowAll}><Eye size={14} aria-hidden="true" />看全部改动</Button>}>
       <Segmented role="radiogroup" aria-label="决定">
         {([["accept-trial", "接受"], ["defer", "暂缓"], ["reject", "不采纳"]] as const).map(([value, text]) =>
-          <SegmentedItem key={value} selected={decision === value} role="radio" aria-checked={decision === value} onClick={() => setDecision(value)}>{text}</SegmentedItem>)}
+          <SegmentedItem key={value} selected={decision === value} role="radio" aria-checked={decision === value} disabled={passed && value === "accept-trial"}
+            onClick={() => setDecision(value)}>{text}</SegmentedItem>)}
       </Segmented>
       <label className="flex flex-col gap-1 text-small text-foreground">你的理由（会写进这一版）
-        <Textarea rows={2} value={reason} placeholder="例如：同意，先试两周" onChange={event => setReason(event.target.value)} /></label>
-      <p className={cn(mutedText, "m-0")}>{decision === "accept-trial" ? "接受后它成为生效版，每个担这项职责的智能体会收到新的职责说明。"
-        : decision === "defer" ? `暂缓后这一版继续待定；${before ? "智能体仍按现在的生效版做" : "不会发给任何智能体"}。`
-          : before ? "不采纳后职责回到现在的生效版，可以再提修订。" : "不采纳后这项职责结束，只保留历史。"}</p>
+        <Textarea rows={2} value={reason} placeholder="例如：同意，先试两周" aria-invalid={missing || undefined} onChange={event => setReason(event.target.value)} /></label>
+      {missing && <p role="alert" className="m-0 text-small text-destructive">先写理由。</p>}
+      <p className={cn(mutedText, "m-0")}>{decisionNote(decision, { revised: !!before, deferred: info.state === "deferred", reviewAtUtc: role.reviewAtUtc }, now)}</p>
     </CommandFrame>
   </section>;
 }

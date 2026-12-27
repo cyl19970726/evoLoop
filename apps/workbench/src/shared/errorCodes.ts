@@ -87,6 +87,7 @@ const known: Record<string, string> = {
   INVALID_FILTER: "筛选条件不符合要求",
   INVALID_STATE: "当前状态不允许这项操作",
   INVALID_SCHEDULE: "日程设置不符合要求",
+  INVALID_TRIAL: "回看日要晚于现在、且在试行天数以内",
   INVALID_TIME: "时间不符合要求",
   INVALID_REASON: "理由不符合要求",
   INPUT_LIMIT: "输入超过了允许的长度",

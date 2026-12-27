@@ -11,6 +11,19 @@ import { revisionReasonText } from "./rolePresentation";
 const dayMs = 86_400_000;
 const pad = (value: number) => String(value).padStart(2, "0");
 /** `12-19` in the reader's calendar. */
+/** The service refuses an accept once the agreed review date has passed. */
+export const reviewDatePassed = (reviewAtUtc: string, now: number) => Date.parse(reviewAtUtc) <= now;
+export type PendingChoice = "accept-trial" | "defer" | "reject";
+/** What the chosen decision on a pending revision does, said before it is made. `revised`: a text of this duty is already in force. */
+export function decisionNote(choice: PendingChoice, pending: { revised: boolean; deferred: boolean; reviewAtUtc: string }, now: number): string {
+  const review = monthDay(pending.reviewAtUtc);
+  const does = choice === "accept-trial" ? `${pending.revised ? `接受以后从今天重新试行，到 ${review} 回看；` : "接受后它成为生效版，"}每个担这项职责的智能体会收到新的职责说明。`
+    : choice === "defer" ? `暂缓后这一版继续待定；${pending.revised ? "智能体仍按现在的生效版做" : "不会发给任何智能体"}。`
+      : pending.revised ? "不采纳后职责回到现在的生效版，可以再提修订。" : "不采纳后这项职责结束，只保留历史。";
+  if (!reviewDatePassed(pending.reviewAtUtc, now)) return does;
+  return `回看日 ${review} 已过，接受不了：${pending.deferred ? "先不采纳，改过回看日再提。" : "改过回看日再提一版。"}${does}`;
+}
+
 export const monthDay = (iso: string | null | undefined) => {
   const at = iso ? new Date(iso) : null;
   return at && Number.isFinite(at.getTime()) ? `${pad(at.getMonth() + 1)}-${pad(at.getDate())}` : "—";

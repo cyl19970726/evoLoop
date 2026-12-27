@@ -1,0 +1,81 @@
+// Built-app regression for deciding a duty's pending revision (CI: build the workbench, then set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE):
+// an accept without a reason says so, one the service would refuse for its review date is not offered, and 还有 N 项 reaches every duty.
+// Every duty here is invented: the screenshot fixture (scripts/frontend/fixture/) answers the reads.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
+const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
+const skip = !modulePath && "Set EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE after building the workbench";
+const dist = resolve(import.meta.dirname, "../dist");
+const fixtureDir = resolve(import.meta.dirname, "../../../scripts/frontend/fixture");
+// Playwright is not a dependency (it is loaded from the module path above), so its pages and routes go untyped here.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Browserless = any;
+const day = 86_400_000;
+
+async function start(t: { after: (fn: () => unknown) => void }) {
+  const { chromium } = (await import(pathToFileURL(modulePath!).href)).default;
+  const { startFixtureServer } = await import(pathToFileURL(`${fixtureDir}/server.mjs`).href);
+  const common = await import(pathToFileURL(`${fixtureDir}/common.mjs`).href);
+  const team = await import(pathToFileURL(`${fixtureDir}/team.mjs`).href);
+  const fixture = await startFixtureServer(dist); t.after(() => fixture.close());
+  const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) }); t.after(() => browser.close());
+
+  async function open(path: string, at: number, before?: (page: Browserless) => Promise<unknown>) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "zh-CN", timezoneId: "Asia/Shanghai", reducedMotion: "reduce" });
+    await context.clock.setFixedTime(at);
+    const page = await context.newPage();
+    const errors: string[] = []; page.on("pageerror", (error: Error) => errors.push(error.message));
+    const sent: Array<{ type: string; decision?: string }> = [];
+    await page.route("**/api/commands", (route: Browserless) => {
+      const body = route.request().postDataJSON(); sent.push(body);
+      return route.fulfill({ json: { status: "applied", projectId: body.projectId, operationId: body.operationId, entityId: body.roleId, version: 4 } });
+    });
+    if (before) await before(page);
+    await page.goto(`${fixture.base}/p/${common.projectId}/${path}`);
+    await page.getByLabel("访问令牌").fill(common.token);
+    await page.getByRole("button", { name: "进入", exact: true }).click();
+    return { page, errors, sent };
+  }
+  return { common, team, open };
+}
+
+test("an accept without a reason says so and sends nothing", { skip }, async t => {
+  const { common, open } = await start(t);
+  const { page, errors, sent } = await open(`roles?role=${common.roles.docs.id}`, common.NOW);
+  const pending = page.getByRole("region", { name: "等你定的修订" });
+  await pending.getByRole("button", { name: "接受这一版", exact: true }).click();
+  await pending.getByText("先写理由。").waitFor({ timeout: 30000 });
+  assert.equal(sent.length, 0);
+  await pending.getByLabel("你的理由（会写进这一版）").fill("同意，先试两周");
+  await pending.getByText("先写理由。").waitFor({ state: "detached", timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
+
+test("past the review date the accept is not offered, and the page says why", { skip }, async t => {
+  const { common, open } = await start(t);
+  const { page, errors, sent } = await open(`roles?role=${common.roles.docs.id}`, common.NOW + 6 * day);
+  const pending = page.getByRole("region", { name: "等你定的修订" });
+  await pending.getByText(/回看日 .+ 已过，接受不了：改过回看日再提一版。/).waitFor({ timeout: 30000 });
+  assert.equal(await pending.getByRole("radio", { name: "接受" }).isDisabled(), true);
+  await pending.getByLabel("你的理由（会写进这一版）").fill("等改过日期");
+  await pending.getByRole("button", { name: "暂缓", exact: true }).click();
+  for (let i = 0; i < 100 && !sent.length; i++) await page.waitForTimeout(100);
+  assert.deepEqual([sent[0]?.type, sent[0]?.decision], ["role.decide", "defer"]);
+  assert.deepEqual(errors, []);
+});
+
+test("还有 N 项 on a duty's page reaches the list of every duty", { skip }, async t => {
+  const { common, team, open } = await start(t);
+  const records = Object.keys(common.roles).map(key => team.roleRecord(key));
+  const items = [...records, ...Array.from({ length: 6 }, (_, n) => ({ ...records[0], id: crypto.randomUUID(), proposal: { ...records[0].proposal, title: `多出来的职责 ${n + 1}` } }))];
+  const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW, page =>
+    page.route(/\/api\/projects\/[^/]+\/roles(\?.*)?$/, (route: Browserless) => route.fulfill({ json: { items, nextCursor: null, observedAt: new Date(common.NOW).toISOString() } })));
+  await page.getByRole("link", { name: /^还有 \d+ 项$/ }).click();
+  await page.getByRole("heading", { name: "全部职责" }).waitFor({ timeout: 30000 });
+  await page.getByRole("list", { name: /.+/ }).getByText("多出来的职责 6").first().waitFor({ timeout: 30000 });
+  assert.deepEqual(errors, []);
+});
