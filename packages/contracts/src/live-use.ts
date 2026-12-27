@@ -129,8 +129,12 @@ export interface LiveUseStore {
   handoverCandidates(limit: number, after: string | null): Promise<string[]>;
   /** The Tasks of this method that take up their place: started and not found good yet, and then those that wait in a Session line to be started. */
   onTrial(method: string): Promise<{ taskId: string; title: string; content: string; started: boolean }[]>;
-  /** The Tasks of this method that are not closed, oldest first; and since the oldest of them, each time that one gave up its place, with what it said while it had it. */
-  improvements(method: string): Promise<{ open: OpenImprovement[]; freed: { taskId: string; content: string; at: string }[] }>;
+  /**
+   * The Tasks of this method that are not closed, oldest first. And since the oldest of them, in order: `freed`, each time that one gave up its place, with what it
+   * said while it had it and who was in the team when it did; `moved`, each time that one nobody had started was written anew or cancelled, with what it said before.
+   */
+  improvements(method: string): Promise<{ open: OpenImprovement[]; freed: { taskId: string; content: string; at: string; members: { name: string; sessionId?: string }[] }[];
+    moved: { taskId: string; createdAt: string; content: string; at: string }[] }>;
   /** Every effective acceptance arrangement of the Delivery has its linked use (what the closure trigger asks). */
   acceptanceRelaysUsed(taskId: string, deliveryId: string): Promise<boolean>;
 }

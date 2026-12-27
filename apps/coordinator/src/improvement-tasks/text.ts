@@ -38,7 +38,7 @@ const LOOK_FIRST = "以前说装上过，取消以前先看一眼装的地方，
 /** To the Leader. `asked`: it already stands with the user. */
 export function leaderText(projectId: string, chase: ImprovementChase, reached: boolean, asked: boolean): string {
   const wake = chase.first && !reached ? "先把这个席位开起来，或者换一个叫得到的人。" : "";
-  const decide = chase.stage === "undo" ? "请看一眼撤了没有：撤了就取消这件任务，取消了下一件才能开始；没撤就催，或者换个人撤。"
+  const decide = chase.stage === "undo" ? `请看一眼撤了没有：撤了就取消这件任务，取消了${chase.place.groups ? these(chase.place.groups) : "各个群"}的下一件才能开始；没撤就催，或者换个人撤。`
     : chase.stage === "look" ? "请你定：催一个结论，或者改约一个人。还看不出，就写下一个看的日子，写清理由。"
     : chase.first ? "请你定：换个人、改日子，还是收掉。开了工要改日子，先退回待办，改完再派一次。"
     : { not_given_out: "请你定：现在派、改日子，还是收掉。", not_started: "开工要统筹或者使用者来点，手上有它的人点不了。请你定：现在开工、改日子，还是收掉。",
@@ -68,7 +68,8 @@ const happened = (chase: ImprovementChase, now: string): string => ({ install: (
 /** Whether the Leader hears the answer now. */
 const heard = (leader: Leader, you = ""): string => leader?.ready ? "统筹去办。" : leader ? `统筹现在没开，${you}等它开了再告诉它。` : `系统叫不到统筹，${you}要自己去告诉它。`;
 const stays = (chase: ImprovementChase): string => { const { groups } = chase.place;
-  return `它就一直停着${notBegun(chase) ? "" : !groups ? "，哪个群的下一件改进都开始不了" : `，${groups.length > 1 ? "这几个群" : "这个群"}的下一件改进也开始不了`}。`; };
+  return `它就一直停着${notBegun(chase) ? "" : !groups ? "，哪个群的下一件改进都开始不了" : `，${these(groups)}的下一件改进也开始不了`}。`; };
+const these = (groups: readonly string[]): string => groups.length > 1 ? "这几个群" : "这个群";
 
 /** To the user, in 等你处理. What they answer goes to the Leader. `same`: the Leader is the one who has it, and was told as such. */
 export function userQuestion(chase: ImprovementChase, reached: { first: boolean; leader: boolean; same: boolean }, leader: Leader, now: string): Question {

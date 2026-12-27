@@ -484,6 +484,7 @@ test("one group at a time: another group can start, and what shares a group or t
   for (const [who, why] of [["所有人", "改到所有人"], ["night-b、leader", "改到统筹"], ["night-b、retro", "改到复盘"], ["night-b、dev", "群名册里没有「dev」"], ["nobody", "团队里没有「nobody」"]] as const)
     assert.ok((await refused("IMPROVEMENT_ON_TRIAL", await start(await about(who)), user)).includes(`这件占全部（${why}），「第一件」还没有结论`), who);
   await apply(await start(other));
+  assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(await about("所有人")), user), /前面一共 2 件，都要等/);
   await cancel(first);
   assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(await about("night-b、night-a")), user), /「另一个群」也改到「night-b」/);
   await cancel(other);
@@ -570,6 +571,8 @@ test("one that waits for more than one group is not passed again and again: once
   await becomes(text({ who: "dev", day: day(2) })); await goes(next); // Its day may move, and it says so.
   for (const content of [text({ who: "dev", ...due }).replace("一周里重复问了 7 次", "待定"), text({ who: "所有人", ...due })]) { await becomes(content); await goes(await late()); } // Not complete; the user's to agree to, and they have not.
   await becomes(text({ who: "dev", ...due })); const again = await late(); await refused("IMPROVEMENT_ON_TRIAL", await start(again));
+  const unsaid = [{ how: "打开交接页", expect: "" }], written = [{ how: "打开交接页", expect: "第一行就是已经问过什么" }], checks = async (acceptanceItems: unknown) => apply(await update(waits, { acceptanceItems, notPass: "只改了一处" }));
+  await checks(unsaid); await goes(await late()); await checks(written); await refused("IMPROVEMENT_ON_TRIAL", await start(again)); // It would be refused itself, whatever is on trial.
   await cancel(waits); await goes(again);
   const same = await about("night-a", "也日子到了，等的是另一个群", due); await goes(await late()); await cancel(same);
 
@@ -578,6 +581,7 @@ test("one that waits for more than one group is not passed again and again: once
   await apply(await update(third, { content: text({ who: "dev", ...due }) }));
   await pump.tick(); await pump.tick();
   assert.equal((await entryOf(last)).step, "confirm", `it was in a line before: ${(await entryOf(last)).suspend_reason}`);
+  const straight = await run(await start(last)); assert.notEqual((straight as { code?: string }).code, "IMPROVEMENT_ON_TRIAL", "nor when the Leader starts it without waiting for its turn");
   await clear(last);
   const small = await late(); await refused("IMPROVEMENT_ON_TRIAL", await start(small));
   await cancel(trial);

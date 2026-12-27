@@ -5,8 +5,8 @@
 import type { ImprovementSettings, LiveUsePlan, LiveUseRecord, OpenImprovement, Task } from "@evoloop/contracts";
 import type { Reader } from "@evoloop/contracts/ports";
 import { chaseFrom, DAY_MS, type ChaseStage } from "./improvement-chase.js";
-import { asksInNameOf, goesFirst, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, onTrial, userSaid } from "./improvement-gate.js";
-import { meets, placeOf, readImprovement, sameChange, whoAgrees, type Place } from "./improvement-tasks.js";
+import { asksInNameOf, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, isReady, onTrial, seatsThen, userSaid } from "./improvement-gate.js";
+import { dayHasCome, meets, placeOf, readImprovement, sameChange, whoAgrees, type Place } from "./improvement-tasks.js";
 import { judgingObservation, liveUseStore } from "./live-use.js";
 
 export interface ImprovementChase {
@@ -45,11 +45,15 @@ export interface ImprovementWatch {
 const latest = (...times: (string | null | undefined)[]): string => times.filter((time): time is string => !!time).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1)!;
 
 export async function watchImprovements(reader: Reader, settings: ImprovementSettings, hash: (text: string) => string, now: string): Promise<ImprovementWatch | null> {
-  const { seats, leaders, leaderNames } = await improvementTeam(reader, settings), sender = asksInNameOf(settings, leaders);
+  const team = await improvementTeam(reader, settings), { seats, leaders, leaderNames } = team, sender = asksInNameOf(settings, leaders);
   if (!sender) return null;
-  const everyMs = settings.everyMs ?? DAY_MS, liveUse = liveUseStore(reader), { open, freed } = await liveUse.improvements(IMPROVEMENT_METHOD);
-  const placed = (content: string) => placeOf(readImprovement(content).members, seats), trial = await onTrial(reader, seats), left = freed.map(({ content, ...one }) => ({ ...one, place: placed(content) }));
-  /** What was told to go this round, and what those registered after it let go first. */
+  const everyMs = settings.everyMs ?? DAY_MS, liveUse = liveUseStore(reader), { open, freed, moved } = await liveUse.improvements(IMPROVEMENT_METHOD), trial = await onTrial(reader, seats);
+  const left: { taskId: string; at: string; place: Place }[] = [];
+  for (const one of freed) left.push({ taskId: one.taskId, at: one.at, place: placeOf(readImprovement(one.content).members, await seatsThen(reader, seats, one.members)) });
+  /** Those that may have gone first until then: their day had come, and they were written anew or cancelled. */
+  const gaveWay = moved.map(({ content, ...one }) => ({ ...one, change: readImprovement(content) })).filter(one => dayHasCome(one.change, one.at, settings.timeZone))
+    .map(({ change, ...one }) => ({ ...one, place: placeOf(change.members, seats) }));
+  /** What those registered after it leave free this round: `told`, for one that was told to go, or would keep the rest waiting once that one went; `ahead`, for one that goes first. */
   const told: Place[] = [], ahead: Place[] = [];
   const members = (await reader.team?.current())?.spec?.members ?? [];
   const watch: ImprovementWatch = { sender, owner: settings.owner!, everyMs, ask: [], standing: [], chase: [], turns: [] };
@@ -123,15 +127,21 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     // With the user, or turned down by them: nobody else has to move, and the Leader was told what they said.
     if (answer && ["ask", "open", "refused"].includes(answer.said)) continue;
     // Behind another one it is not late, whatever its day says.
-    const others = trial.filter(one => one.taskId !== task.id), behind = !entry && ahead.some(one => meets(one, place));
-    if (goesFirst({ place, change, lacks, by, said: answer?.said }, others, now, settings.timeZone)) ahead.push(place);
-    if (behind || others.some(one => meets(one.place, place))) continue;
+    const since = <T extends { taskId: string; at: string; place: Place }>(all: readonly T[]) => all.filter(one => one.taskId !== task.id && Date.parse(one.at) > Date.parse(item.createdAt) && meets(one.place, place));
     // Only what stood in its own way, and since it was registered: another group's place says nothing about it, and changes nothing about how long it stands still.
-    const freedAt = left.filter(one => one.taskId !== task.id && Date.parse(one.at) > Date.parse(item.createdAt) && meets(one.place, place)).at(-1)?.at ?? null;
+    const kept = trial.some(one => one.taskId !== task.id && meets(one.place, place)), behind = !entry && ahead.some(one => meets(one, place)), frees = since(left), freedAt = frees.at(-1)?.at ?? null;
+    if (!entry && await isReady(reader, task, change, settings, team, now, hash)) {
+      // Also once nothing keeps it any more, until it went: those that let it go first could not have moved, so they are not late the moment that it can.
+      if (kept || frees.some(one => dayHasCome(change, one.at, settings.timeZone))) ahead.push(place);
+      else if (told.some(one => meets(one, place))) told.push(place);
+    }
+    if (kept || behind) continue;
     if (freedAt && !lacks && !entry && answer?.said !== "unasked" && !told.some(one => meets(one, place))) { told.push(place); watch.turns.push({ taskId: task.id, title: task.title, freedAt }); }
     // In a line it is with that Session. Only assigned it is still the Leader's to start; whoever has it cannot.
     const held = await holding(task);
-    add(entry ? named(entry.sessionId) : null, held.given ? "not_started" : "not_given_out", latest(revision?.createdAt ?? item.createdAt, freedAt, entry?.appendedAt ?? item.line.leftAt, answer?.at,
+    // Not part of what the wait is known by: it only waits a while longer, and what stands with the user stays there.
+    const gave = since(gaveWay.filter(one => Date.parse(one.createdAt) < Date.parse(item.createdAt))).at(-1)?.at;
+    add(entry ? named(entry.sessionId) : null, held.given ? "not_started" : "not_given_out", latest(revision?.createdAt ?? item.createdAt, freedAt, gave, entry?.appendedAt ?? item.line.leftAt, answer?.at,
       ...held.at), null, entry?.id, item.line.entries, held.mark, freedAt);
   }
   return watch;
