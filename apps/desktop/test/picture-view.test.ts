@@ -101,7 +101,7 @@ test("a picture that cannot be looked at is said in a sentence of ours, one for 
   assert.equal(said("MEDIA_REFUSED", "整个实例的图片和附件已达 8192 MB 上限，没有保存").short, "服务存的图满了");
   assert.equal(said("MEDIA_REFUSED", "磁盘剩余空间不足，暂时不保存图片和附件，先清理磁盘").short, "服务那台电脑磁盘不够了");
   for (const code of ["TOO_LARGE", "IMAGE_TOO_LARGE"]) assert.equal(said(code).short, "新的超过 10 MB");
-  assert.equal(said("NOT_FOUND").short, "文件不在了");
+  assert.equal(said("NOT_FOUND").short, "文件没了");
   assert.equal(said("FORBIDDEN").short, "没有权限看新的");
   for (const code of ["MEDIA_REFUSED", "NOT_AN_IMAGE", "SOMETHING_NEW", null]) assert.equal(said(code).short, "新的没读到");
   for (const code of ["OFFLINE", "UNREACHABLE"]) assert.equal(said(code).short, null);

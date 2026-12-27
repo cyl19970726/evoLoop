@@ -1661,12 +1661,18 @@ test("files: a newer picture that cannot be read leaves the old one on show and 
     await refused("OFFLINE", "现在连不上服务。");
     await old.waitFor({ state: "detached" });
     await image.waitFor();
-    await refused("TOO_LARGE");
-    await view(path).getByText("旧图：新的超过 10 MB", { exact: true }).waitFor();
+    // Gone from the folder, and nothing among the changes says so: a picture that was never committed.
+    await refused("NOT_FOUND", "读不到。");
+    await view(path).getByText("旧图：文件没了", { exact: true }).waitFor();
+    assert.equal(await image.getAttribute("src"), address);
     await set(newer);
     await old.waitFor({ state: "detached" });
     await until(async () => await image.getAttribute("src") !== address, `${path}: the new picture did not come`);
   }
+  // Once the changes say it was deleted, the whole place says so, and nothing speaks of an old picture.
+  await page.evaluate(([key, value]: [string, unknown]) => (window as any).h.set(key, value), ["changes:uncommitted", changes([file("shots/mark.svg", "", { change: "delete" })])] as const);
+  await page.getByText("这个文件删掉了。").waitFor();
+  assert.equal(await page.getByText(/^旧图/).count(), 0);
 });
 
 test("files: a picture that cannot be looked at says why in a sentence of ours", { skip, timeout: 60_000 }, async t => {

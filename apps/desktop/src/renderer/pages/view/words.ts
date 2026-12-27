@@ -30,7 +30,7 @@ export function unreadable(code: string | null | undefined, message = ""): Unrea
     case "READ_ONLY": return said("服务现在只读，看不了新的图。", true);
     // The head of the page says that the service cannot be reached.
     case "OFFLINE": case "UNREACHABLE": return said("现在连不上服务，看不了。", true, null);
-    case "NOT_FOUND": return said("找不到这个文件。", true, "文件不在了");
+    case "NOT_FOUND": return said("找不到这个文件。", true, "文件没了");
     case "MEDIA_UNAVAILABLE": return said("这张图不在服务里，看不了。", false);
     case "MEDIA_NOT_STORED": return said("这张图没有存下来。", false);
     case "NOT_AN_IMAGE": return said("这个文件不是能显示的图片。", false);
