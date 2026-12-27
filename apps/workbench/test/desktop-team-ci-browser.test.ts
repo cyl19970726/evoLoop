@@ -337,7 +337,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.equal(await one.getByRole("button", { name: "关上" }).evaluate((element: Element) => element === document.activeElement), true);
     await one.getByRole("button", { name: "关上" }).click();
     await row(page, "开发甲").waitFor({ timeout: 3_000 });
-    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.member), uuid(105));
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.opens), uuid(105));
     // Who stands still is said on its own page too.
     await row(page, "开发乙").getByRole("button", { name: /开发乙/ }).click();
     await page.getByRole("region", { name: "开发乙这个人" }).getByRole("list", { name: "停住的" }).getByText("开发乙 停了 2 小时").waitFor({ timeout: 3_000 });
