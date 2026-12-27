@@ -21,7 +21,7 @@ export function stuck(map: GoalMap, now: number): Stuck[] {
   const of = (tasks: readonly GoalMapTask[]) => tasks.map(task => task.id), at = (place: TaskPlace) => longestFirst(map.tasks.filter(task => task.place === place));
   const count = (tasks: readonly GoalMapTask[]) => counted(tasks.length, map.truncated);
   const yours = at("waiting_you"), handed = at("handed_over"), forYou = handed.filter(task => task.forYou).length, unseen = handed.filter(task => task.closed).length;
-  // Sent back, or come to nothing by itself: the ones longest at it by name, the rest as a number. What it is, each says as everywhere.
+  // Sent back, or begun with nobody making it: the ones longest at it by name, the rest as a number. What it is, each says as everywhere.
   const lasting = (id: string, tasks: GoalMapTask[], between: string, what: string): Stuck[] => {
     const over = tasks.filter(task => task.since !== null && now - Date.parse(task.since) > dayMs), rest = over.slice(named);
     return [...over.slice(0, named).map((task): Stuck => ({ id: `${id}:${task.id}`, place: "rework", title: task.title, more: `${placeOf(task)}${between}${since(task.since!, now)}${task.owner ? "" : "，还没有人负责"}`, taskIds: [task.id], taskId: task.id })),
@@ -38,7 +38,7 @@ export function stuck(map: GoalMap, now: number): Stuck[] {
     ...group("waiting_you", "waiting_you", yours, `${count(yours)}${placeNames.waiting_you}`, yours[0]?.since ? `最久的等了 ${since(yours[0].since, now)}` : null),
     ...group("handed_over", "handed_over", handed, `${count(handed)}${placeNames.handed_over}`, [forYou && `${counted(forYou, map.truncated)}等你去用`, unseen && `${counted(unseen, map.truncated)}关了，没有真用记录`].filter(Boolean).join("；") || null),
     ...lasting("rework", at("rework"), " ", placeNames.rework),
-    ...lasting("again", at("doing").filter(task => task.again), "，", "没做成"),
+    ...lasting("again", at("doing").filter(task => task.again), "，", "没人在做"),
     ...reviews,
     ...group("no_goal", null, loose, `${count(loose)}没归目标`, null),
   ];

@@ -157,24 +157,40 @@ test("started, and nobody is at work on it: the place stays, and the Task says s
 
 const run = (state: string, stopped = false) => ({ latestRun: { runId: "x", state, stopped: stopped ? { by: "lead", at: "2026-12-01T00:00:00.000Z", reason: null } : null } }) as never as Partial<LeaderWorkTask>;
 const failedCheck = { delivery: { deliveryId: "d", taskRevisionId: revision, technicalResult: "failed" } } as never as Partial<LeaderWorkTask>;
-test("rework is what somebody sent back, also when making it again came to nothing; what nobody sent back is under way, and says that it came to nothing", () => {
-  const theirs = { assignment: assigned("accepted"), sentBack: false }, back = { ...theirs, sentBack: true };
+test("rework is what somebody sent back, until it is handed over anew or made again; what nobody sent back is under way, and says why nobody is at it", () => {
+  const theirs = { assignment: assigned("accepted"), sentBack: false }, back = { ...theirs, sentBack: true }, stopped = run("interrupted", true);
+  // A Run writes the Task anew: who took it before that has it of the revision before, and who had not is asked to take it once more.
+  const before = { ...theirs, assignment: assigned("accepted", { taskRevisionId: "older" }) }, asked = { ...theirs, assignment: assigned("assigned") };
   const seen = (phase: string, change: Partial<LeaderWorkTask>, rest: Partial<GoalMapTaskFacts> = {}) => { const { place, again, working } = doing(phase, change, rest); return [place, again, working]; };
   for (const [what, got, want] of [
-    ["stopped", seen("ready", { ...theirs, ...run("interrupted", true) }), ["doing", "broke", false]],
+    ["stopped", seen("ready", { ...theirs, ...stopped }), ["doing", "broke", false]],
+    ["stopped, taken before it began", seen("unassigned", { ...before, ...stopped }), ["doing", "broke", false]],
+    ["stopped, begun out of a line and not taken", seen("awaiting_assignment", { ...asked, ...stopped }), ["doing", "broke", false]],
+    ["reworded, and to be given out anew", seen("unassigned", before), ["doing", "nobody", false]],
+    ["given to nobody", seen("ready", { assignment: null, sentBack: false }), ["doing", "nobody", false]],
+    ["given to nobody, and an own Session has it", seen("ready", { assignment: null, sentBack: false }, { ownSessionHasIt: true }), ["doing", undefined, true]],
+    ["given out, and not taken yet", seen("awaiting_assignment", asked), ["doing", undefined, false]],
     ["broke off", seen("rework", { ...theirs, ...run("failed") }), ["doing", "broke", false]],
     ["lost", seen("rework", { ...theirs, ...run("interrupted") }), ["doing", "broke", false]],
     ["its check failed", seen("rework", { ...theirs, ...run("completed"), ...failedCheck }), ["doing", "check", false]],
     ["sent back", seen("rework", { ...back, ...run("completed") }), ["rework", undefined, false]],
     ["sent back, and the next Run broke off", seen("rework", { ...back, ...run("failed") }), ["rework", undefined, false]],
-    ["sent back, and the next Run was stopped", seen("ready", { ...back, ...run("interrupted", true) }), ["rework", undefined, false]],
-    ["sent back, stopped, and given back", seen("unassigned", { assignment: null, sentBack: true, ...run("interrupted", true) }), ["rework", undefined, false]],
+    ["sent back, and the next Run was stopped", seen("ready", { ...back, ...stopped }), ["rework", undefined, false]],
+    ["sent back, and stopped, taken before it began", seen("unassigned", { ...before, sentBack: true, ...stopped }), ["rework", undefined, false]],
+    ["sent back, stopped, and given back", seen("unassigned", { assignment: null, sentBack: true, ...stopped }), ["rework", undefined, false]],
+    ["sent back, and only reworded since", seen("unassigned", { ...before, sentBack: true }), ["rework", undefined, false]],
+    ["sent back, and given out again", seen("awaiting_assignment", { ...asked, sentBack: true }), ["rework", undefined, false]],
+    ["sent back, and in a line again", seen("ready", { ...back, sessionLine: { sessionId: "s1", state: "queued" } as never }), ["rework", undefined, false]],
+    ["sent back, made again, and not handed over", seen("awaiting_delivery", { ...back, ...run("completed") }), ["rework", undefined, false]],
+    ["sent back, and an own Session makes it again", seen("rework", back, { ownSessionHasIt: true }), ["doing", undefined, true]],
+    ["sent back, and it waits for another Task", seen("blocked", back), ["waiting_other", undefined, false]],
+    ["sent back, given out again, and I am asked something", seen("ready", back, { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false]],
     ["sent back, and made again now", seen("running", { ...back, ...run("running") }), ["doing", undefined, true]],
-    ["stopped, and given back", seen("unassigned", { assignment: null, sentBack: false, ...run("interrupted", true) }), ["doing", undefined, false]],
-    ["stopped, and in a line again", seen("ready", { ...theirs, ...run("interrupted", true), sessionLine: { sessionId: "s1", state: "queued" } as never }), ["doing", undefined, false]],
+    ["stopped, and given back", seen("ready", { assignment: assigned("released"), sentBack: false, ...stopped }), ["doing", "nobody", false]],
+    ["stopped, and in a line again", seen("unassigned", { ...before, ...stopped, sessionLine: { sessionId: "s1", state: "queued" } as never }), ["doing", undefined, false]],
     ["broke off, and an own Session has it", seen("rework", { ...theirs, ...run("failed") }, { ownSessionHasIt: true }), ["doing", undefined, true]],
     ["broke off, and I am asked something", seen("rework", { ...theirs, ...run("failed") }, { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false]],
-    ["rework that nothing explains", seen("rework", { ...theirs, ...run("completed") }), ["rework", undefined, false]],
+    ["to be made again, and nothing says why", seen("rework", { ...theirs, ...run("completed") }), ["doing", "redo", false]],
     ["a database that cannot tell", seen("rework", { ...theirs, sentBack: null, ...run("failed") }), ["rework", undefined, false]],
   ] as const) assert.deepEqual(got, want, what);
 });

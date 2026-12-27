@@ -2,8 +2,8 @@
 import type { GoalMap as Served, GoalMapGoal, GoalMapTask as ServedTask, TaskPlace } from "@evoloop/contracts/goal-map";
 
 export type { GoalMapGoal, GoalMapStage, TaskPlace } from "@evoloop/contracts/goal-map";
-/** `undone`: of what came to nothing (`again`), how it is said, and whether in red. Put there by `withStops` (steps.ts). */
-export type GoalMapTask = ServedTask & { undone?: { words: string; red: boolean } };
+/** `stopped`: of what nobody is making (`again`), what is said of the one who stands still in it. Put there by `withStops` (steps.ts). */
+export type GoalMapTask = ServedTask & { stopped?: string };
 export type GoalMap = Omit<Served, "tasks"> & { tasks: GoalMapTask[] };
 
 /** The places a Task is still on its way in, in the order they are listed; then those where the work is over. */

@@ -4,22 +4,27 @@
  */
 import type { LeaderWorkTask } from "./work-index.js";
 
-type Row = Pick<LeaderWorkTask, "sentBack" | "phase" | "latestRun" | "delivery" | "assignment" | "personalHandoff" | "sessionLine">;
-/** Somebody who tried it, or really used it, sent it back, and nothing was handed over since. Rework that nothing else explains is that too: so is all of it where the service does not say. */
-export const wasSentBack = (row: Row): boolean => row.sentBack === true || row.phase === "rework" && cameToNothing(row) === null;
+type Row = Pick<LeaderWorkTask, "sentBack" | "phase" | "taskState" | "latestRun" | "delivery" | "assignment" | "personalHandoff" | "sessionLine">;
+/** Somebody who tried it, or really used it, sent it back, and nothing was handed over since. Only a service that does not say has its phase taken for that. */
+export const wasSentBack = (row: Pick<Row, "sentBack" | "phase">): boolean => row.sentBack ?? row.phase === "rework";
+
+const withPerson = (row: Row): boolean => !!row.personalHandoff && ["assigned", "accepted"].includes(row.personalHandoff.state);
+/** It was given to somebody, or stands in the line of a Session. One of an older revision is somebody's too: whether it still holds the phase says. */
+export const somebodyHas = (row: Row): boolean => !!row.assignment && row.assignment.state !== "released" || withPerson(row) || !!row.sessionLine;
 
 /**
- * Why nobody is making it though it was begun: `broke`, the last Run broke off or was stopped; `check`, what was handed over failed its check. Null:
- * neither, or the service is from before `sentBack`. Whether somebody sent it back is asked apart: making it again may come to nothing as well.
+ * Why nobody is making it though it was begun: `broke`, the last Run broke off or was stopped; `check`, what was handed over failed its check; `redo`,
+ * it is to be made again, and the service does not say why; `nobody`, it is still to be given to somebody. Null: none of these, or the service is from
+ * before `sentBack`. Whether somebody sent it back is asked apart: making it again may come to nothing as well.
  */
-export function cameToNothing(row: Row): "broke" | "check" | null {
-  if (row.sentBack === undefined || row.sentBack === null) return null;
+export function cameToNothing(row: Row): "broke" | "check" | "redo" | "nobody" | null {
+  if (row.sentBack === undefined || row.sentBack === null || row.taskState === "todo") return null;
   const run = row.latestRun, ended = run?.state === "failed" || run?.state === "interrupted";
-  if (row.phase === "rework") return ended && !run?.stopped ? "broke" : row.delivery?.technicalResult === "failed" ? "check" : null;
-  // Stopped on request it is no rework to the service. In a line, or in a person's hands, making it again is on its way.
-  const onItsWay = row.sessionLine?.state === "queued" || row.sessionLine?.state === "starting" || !!row.personalHandoff && ["assigned", "accepted"].includes(row.personalHandoff.state);
-  if (!ended || !run?.stopped || onItsWay) return null;
-  // With nobody it is to be given out first, unless it was sent back: that it stays.
-  const theirs = row.assignment?.state === "accepted" && row.assignment.targetKind === "owned";
-  return row.phase === "ready" && (theirs || row.sentBack) || row.phase === "unassigned" && row.sentBack ? "broke" : null;
+  if (row.phase === "rework") return ended && !run?.stopped ? "broke" : row.delivery?.technicalResult === "failed" ? "check" : row.sentBack ? null : "redo";
+  if (!["ready", "unassigned", "awaiting_assignment"].includes(row.phase)) return null;
+  // Stopped on request it is no rework to the service. A Run writes the Task anew, so who had it may have it of the revision before, or be asked to take
+  // it once more: it is still theirs until it is taken back. In a line, or in a person's hands, making it again is on its way.
+  const onItsWay = row.sessionLine?.state === "queued" || row.sessionLine?.state === "starting" || withPerson(row);
+  if (ended && run?.stopped && !onItsWay && row.assignment?.targetKind === "owned" && row.assignment.state !== "released") return "broke";
+  return row.phase === "unassigned" && !row.sessionLine || row.phase === "ready" && !somebodyHas(row) ? "nobody" : null;
 }

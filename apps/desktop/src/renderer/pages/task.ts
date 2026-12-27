@@ -23,7 +23,7 @@ const newest = <T extends { createdAt: string }>(items: readonly T[] | undefined
   items?.reduce<T | undefined>((best, item) => !best || item.createdAt >= best.createdAt ? item : best, undefined);
 
 export function taskFacts(detail: Pick<TaskDetail, "task" | "revision" | "proposal" | "deliveries" | "observations" | "closures" | "completion">,
-  standing: Pick<GoalMapTask, "place" | "closed" | "forYou" | "again" | "undone"> | null): TaskFacts {
+  standing: Pick<GoalMapTask, "place" | "closed" | "forYou" | "again" | "stopped"> | null): TaskFacts {
   const { task } = detail, delivery = newest(detail.deliveries), closure = newest(detail.closures);
   const used = standing?.place === "used", checkFailed = delivery?.technicalResult === "failed";
   // What was tried of an older delivery says nothing about a newer one.

@@ -301,7 +301,7 @@ test("every Task is in one place, the one it was built for, and the task list's 
     assert.equal(task.place, want.person, `${want.kind} for the person (${listedTask.phase})`);
     assert.equal(other.place, want.lead, `${want.kind} for the lead (${listedTask.phase})`);
     assert.ok(allowed[listedTask.phase].includes(task.place), `${want.kind}: phase ${listedTask.phase} but place ${task.place}`);
-    assert.equal(task.again, want.kind === "failed_run" ? "broke" : undefined, want.kind);
+    assert.equal(task.again, want.kind === "failed_run" ? "broke" : want.kind === "doing" ? "nobody" : undefined, want.kind);
     assert.equal(listedTask.sentBack, want.kind === "rework", want.kind);
     assert.equal(task.stageId, listedTask.stage?.stageId ?? null);
     assert.equal(task.goalId, listedTask.goal?.goalId ?? null);
@@ -491,6 +491,46 @@ test("whether anybody is at work on a Task, whose work it was, and who looked at
   await apply({ type: "task.close", taskId, deliveryId, expectedVersion: await version(taskId), acceptanceResult: "met", acceptanceEvidence: "Used", reason: "Close" });
   assert.deepEqual(await one(taskId), { place: "handed_over", working: false, now: null, of: sessionId, checkedBy: checker.actorId });
   assert.deepEqual((await read("person")).tasks.find(item => item.id === taskId)!.checkedBy!.name, null, "nobody gave them a name");
+});
+
+test("stopped, however it was given out; and sent back, whatever was written of it since", async () => {
+  const one = async (taskId: string) => { const { place, again, working } = (await read("person")).tasks.find(task => task.id === taskId)!; return [place, again, working]; };
+  const phaseOf = async (taskId: string) => (await list()).find(task => task.taskId === taskId)!.phase;
+  const give = async (taskId: string, had = 0) => apply({ type: "task.assignment.set", taskId, expectedTaskVersion: await version(taskId), target: { kind: "owned", sessionId }, recipientActorId: worker.actorId, expectedVersion: had, reason: "Assign" });
+  const take = async (taskId: string, had = 1) => apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: had, expectedTaskVersion: await version(taskId), evidence: "Read it" }, worker);
+  const start = async (taskId: string) => apply({ type: "task.start", taskId, expectedVersion: await version(taskId), reason: "Start" });
+  const stopped = async (taskId: string) => { const runId = randomUUID();
+    await apply({ type: "runtime.run.reserve", runId, taskId, sessionId, expectedVersion: await version(taskId), input: "Do it." });
+    await apply({ type: "runtime.run.stop", runId, expectedVersion: 1, reason: "Not now" }); };
+
+  // Taken before the Run began, which wrote the Task anew: the service has it as to be given out anew, and nobody took it back.
+  const taken = await create("stopped", "doing", "doing"); await give(taken); await take(taken); await start(taken); await stopped(taken);
+  assert.deepEqual([await phaseOf(taken), ...await one(taken)], ["unassigned", "doing", "broke", false]);
+  // Not taken: the assignment goes with the Run to the new revision.
+  const asked = await create("stopped", "doing", "doing"); await start(asked); await give(asked); await stopped(asked);
+  assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["awaiting_assignment", "doing", "broke", false]);
+  // Taken once more since: nobody is at it all the same.
+  await take(asked, 2);
+  assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["ready", "doing", "broke", false]);
+  await apply({ type: "task.assignment.release", taskId: asked, expectedVersion: 3, reason: "Hand back" });
+  assert.deepEqual([await phaseOf(asked), ...await one(asked)], ["ready", "doing", "nobody", false], "taken back: to be given to somebody");
+
+  // Sent back; then only its title is written anew, then it is given out again and stopped.
+  const back = await create("back", "rework", "rework"); await observe(back, await deliver(back), checker, "failed");
+  assert.deepEqual(await one(back), ["rework", undefined, false]);
+  const { task } = await workflow.getTask(lead, projectId, back);
+  await apply({ type: "task.update", taskId: back, expectedVersion: task.version, title: `${task.title} 改名`, content: "做一件事。", acceptanceItems: items, notPass: "打不开", owner: roleId, reason: "Title" });
+  assert.notEqual(await phaseOf(back), "rework");
+  assert.deepEqual(await one(back), ["rework", undefined, false], "reworded");
+  await redo(back); await start(back); await give(back); await stopped(back);
+  assert.deepEqual([await phaseOf(back), ...await one(back)], ["awaiting_assignment", "rework", undefined, false], "given out again, and stopped");
+
+  // Who is to accept it said no; that somebody else found it good settles nothing, not after it was given out again either.
+  const said = await create("back", "rework", "rework"), first = await deliver(said); await observe(said, first, checker, "failed"); await observe(said, first, lead, "used");
+  assert.deepEqual([(await list()).find(item => item.taskId === said)!.sentBack, ...await one(said)], [true, "rework", undefined, false]);
+  await redo(said); await run(said, "failed", await session(randomUUID()));
+  assert.deepEqual([(await list()).find(item => item.taskId === said)!.sentBack, ...await one(said)], [true, "rework", undefined, false]);
+  await sameAsTheOtherLists();
 });
 
 test("past the limit the reading says it is not all of them", async () => {

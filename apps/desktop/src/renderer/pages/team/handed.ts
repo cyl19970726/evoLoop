@@ -54,13 +54,13 @@ export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, title
     case "turn": return item.place ? `排在第 ${item.place} 个` : item.step === "写清" ? `等${it}开工` : `在${it}手上`;
     case "unsure": return "说不准做没做完";
     case "hand": return "跑完没交";
-    case "again": return item.back ? "退回重改" : undoneWords[item.why === "unsound" ? "check" : "broke"];
+    case "again": return item.back ? "退回重改" : undoneWords[item.why === "unsound" ? "check" : item.why === "redo" ? "redo" : "broke"];
     case "try": return item.going ? "正在试" : to ? `等${to.name ?? it}试` : nobodyTries;
     case "release": return "试过了，等上线";
     case "close": return "试过了，等关掉";
     case "use": return !item.since ? "还没约谁用" : late ? "过了说好的那天" : "还没到说好的那天";
     case "check": return `等${it}核对`;
     case "answer": return `等${it}回答`;
-    default: return item.why && item.why !== "unsound" ? held[item.why] : "停在队里";
+    default: return item.why && item.why !== "unsound" && item.why !== "redo" ? held[item.why] : "停在队里";
   }
 }

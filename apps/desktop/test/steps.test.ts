@@ -75,9 +75,10 @@ const whole = (more: { state?: string; [key: string]: unknown } = {}) => {
 const made = { id: "d1", taskRevisionId: "r1", technicalResult: "passed", createdAt: day(3) };
 const said = (result: string, at = 4) => ({ deliveryId: "d1", observer: "role-try", createdAt: day(at), result });
 const run = (state: string) => ({ latestRun: { runId: "x", state } }), tried = [{ stage: "awaiting_acceptance", startedAt: ago(50), id: "role-try" }], again = [...tried, { stage: "rework", startedAt: ago(40), id: null }];
+const had = { state: "accepted", targetKind: "owned", targetId: "s-dev", recipientActorId: null }, halted = { latestRun: { runId: "x", state: "interrupted", stopped: { by: "lead" } } };
 const twice: Array<[string, Facts, LeaderWorkTask, Partial<GoalMapTask>]> = [
   ["nobody was asked", whole({ state: "todo" }), row("unassigned", { taskState: "todo" }), { place: "not_started" }],
-  ["begun, and nobody has it any more", whole(), row("ready", { assignment: null }), { place: "doing" }],
+  ["begun, and nobody has it any more", whole(), row("ready", { assignment: null }), { place: "doing", again: "nobody" }],
   ["begun, given back, and waits for another Task", whole(), row("blocked", { assignment: null, dependencies: [{ taskId: "t9", title: "测试库", state: "in_progress", acceptanceSatisfied: false }] }), { place: "waiting_other" }],
   ["begun, given to nobody, and a Session of the person's own is at it", whole(), row("ready", { assignment: null }), { place: "doing", working: true }],
   ["sent back, and nobody has it any more", whole({ deliveries: [made], observations: [said("notUsed")] }), row("rework", { sentBack: true, assignment: null, delivery: sentBack }), { place: "rework" }],
@@ -89,7 +90,13 @@ const twice: Array<[string, Facts, LeaderWorkTask, Partial<GoalMapTask>]> = [
   ["held in the middle", whole(), row("blocked"), { place: "waiting_other" }],
   ["the Run broke off", whole(), row("rework", run("failed")), { place: "doing", again: "broke" }],
   ["the check failed", whole({ deliveries: [{ ...made, technicalResult: "failed" }] }), row("rework", { delivery: handed({ technicalResult: "failed" }) }), { place: "doing", again: "check" }],
-  ["stopped", whole(), row("ready", { latestRun: { runId: "x", state: "interrupted", stopped: { by: "lead" } } }), { place: "doing", again: "broke" }],
+  ["stopped", whole(), row("ready", halted), { place: "doing", again: "broke" }],
+  ["stopped, taken before it began", whole(), row("unassigned", { ...halted, assignment: { ...had, taskRevisionId: "r0" } }), { place: "doing", again: "broke" }],
+  ["stopped, begun out of a line and not taken", whole(), row("awaiting_assignment", { ...halted, assignment: { ...had, state: "assigned" } }), { place: "doing", again: "broke" }],
+  ["stopped, and taken back", whole(), row("ready", { ...halted, assignment: { ...had, state: "released" } }), { place: "doing", again: "nobody" }],
+  ["reworded, and to be given out anew", whole(), row("unassigned", { assignment: { ...had, taskRevisionId: "r0" } }), { place: "doing", again: "nobody" }],
+  ["to be made again, and nothing says why", whole(), row("rework"), { place: "doing", again: "redo" }],
+  ["sent back, and only reworded since", whole({ revision: { id: "r2", createdAt: day(5), acceptance: "1. 甲" }, deliveries: [made], observations: [said("failed")] }), row("unassigned", { sentBack: true, currentRevisionId: "r2", assignment: { ...had, taskRevisionId: "r1" }, delivery: handed() }), { place: "rework" }],
   ["sent back, given out again, and that Run broke off", whole({ revision: { id: "r2", createdAt: day(5), acceptance: "1. 甲" }, deliveries: [made], observations: [said("failed")] }), row("rework", { sentBack: true, currentRevisionId: "r2", ...run("failed"), delivery: handed() }), { place: "rework" }],
   ["sent back, and at work on it by a new Run", whole({ revision: { id: "r2", createdAt: day(5), acceptance: "1. 甲" }, deliveries: [made], observations: [said("failed")] }), row("running", { sentBack: true, currentRevisionId: "r2", ...run("running"), delivery: handed() }), { place: "doing", working: true }],
   ["handed over", whole({ deliveries: [made] }), row("awaiting_acceptance", { delivery: handed() }), { place: "waiting_other" }],
@@ -101,7 +108,7 @@ const twice: Array<[string, Facts, LeaderWorkTask, Partial<GoalMapTask>]> = [
   ["sent back by a step of its Flow, and another step let it pass since", whole({ proposal: { consumer: "role-try", acceptanceMode: "independent_agent", flowName: "改代码" }, deliveries: [made], observations: [said("failed"), { ...said("used", 5), observer: "role-else" }] }),
     row("rework", { sentBack: true, flowSteps: [{ name: "试", state: "failed", required: true, actorId: "role-try" }, { name: "架构", state: "passed", required: true, actorId: "role-else" }], delivery: handed({ observationResult: "used", observationActorId: "role-else" }) }), { place: "rework" }],
   ["sent back, and at work on it", whole({ deliveries: [made], observations: [said("failed")] }), row("running", { sentBack: true, ...run("running"), delivery: handed({ observationResult: "failed" }), before: again }), { place: "doing" }],
-  ["reworded since it was handed over, and with nobody", whole({ deliveries: [{ ...made, taskRevisionId: "r0" }] }), row("ready", { assignment: null, delivery: handed({ taskRevisionId: "r0" }), before: tried }), { place: "doing" }],
+  ["reworded since it was handed over, and with nobody", whole({ deliveries: [{ ...made, taskRevisionId: "r0" }] }), row("ready", { assignment: null, delivery: handed({ taskRevisionId: "r0" }), before: tried }), { place: "doing", again: "nobody" }],
   ["reworded since it was handed over", whole({ deliveries: [{ ...made, taskRevisionId: "r0" }] }), row("ready", { delivery: handed({ taskRevisionId: "r0" }), before: tried }), { place: "doing" }],
   ["accepted, not merged", whole({ deliveries: [made], observations: [said("used")], completion: { boundary: "merged", pullRequest: 12, fact: { state: "not_merged" } } }), row("awaiting_close", { delivery: passed }), { place: "waiting_other" }],
   ["somebody else found it good, and who is to try it has not said, while another Run goes on", whole({ deliveries: [made], observations: [{ ...said("used"), observer: "role-else" }] }), row("running", { ...run("running"), delivery: handed({ observationResult: "used", observationActorId: "role-else" }), before: tried }), { place: "doing" }],
@@ -117,7 +124,12 @@ for (const [name, detail, item, standing] of twice) test(`the list and the Task'
   // What the list says was sent back is 返工 there, and nothing else is; of what came to nothing without that, both say the same.
   if (step?.name === "做") assert.equal(/返工$/.test(step.note), line.back);
   if (standing.place === "rework") assert.deepEqual([line.back, placeOf(place)], [true, "返工"]);
-  if (standing.again) assert.deepEqual([step!.note, placeOf(place)], [waitWords(line, null, () => undefined, false), waitWords(line, null, () => undefined, false)]);
+  if (standing.again) {
+    const words = waitWords(line, null, () => undefined, false);
+    assert.deepEqual([step!.note, step!.tone, placeOf(place)], [standing.again === "nobody" ? words : `role-dev，${words}`, "still", words]);
+  }
+  // In a colour of its own only while somebody is at it.
+  if (standing.place === "rework") assert.equal(step!.tone, "still");
 });
 test("who stands still is in the lists wherever that is, also at a Task that waits for its day of use", () => {
   const use = task("use", row("awaiting_live_use", { delivery: passed, liveUse: { by: "小林", dueAt: ago(-3000), where: "订单页" } })), stop = (minutes: number) => [{ id: "s1", memberId: "m1", since: ago(minutes), taskId: "use", cause: "连不上模型" }];
@@ -158,9 +170,9 @@ test("sent back: since it was, by who did it; where neither is told, neither is 
   const at = (more: Record<string, unknown>) => { const { since, from, back } = standsAt(row("rework", more)); return [since, from, back]; };
   assert.deepEqual(at({ sentBack: true, delivery: sentBack }), [ago(10), "role-try", true]);
   // Bad in real use: the time line still stands at the day it was accepted, by who tried it.
-  assert.deepEqual(at({ stage: "awaiting_acceptance", since: ago(2880), delivery: passed }), [null, null, true]);
+  assert.deepEqual(at({ stage: "awaiting_acceptance", since: ago(2880), sentBack: true, delivery: passed }), [null, null, true]);
   // Who was asked said no, and somebody else yes after that.
-  assert.deepEqual(at({ stage: "awaiting_acceptance", since: ago(5), consumerAnswer: "notUsed", before: again, delivery: handed({ observationResult: "used", observationActorId: "role-else" }) }), [ago(40), "role-try", true]);
+  assert.deepEqual(at({ stage: "awaiting_acceptance", since: ago(5), sentBack: true, consumerAnswer: "notUsed", before: again, delivery: handed({ observationResult: "used", observationActorId: "role-else" }) }), [ago(40), "role-try", true]);
 });
 
 test("found good though its check had failed: to be handed over anew by who made it, which is no question asked of the lead", () => {
@@ -412,6 +424,11 @@ test("a line says what is waited for, in words", () => {
   assert.deepEqual([words(row("rework", { sentBack: true, delivery: sentBack })), words(row("rework", { latestRun: { runId: "x", state: "failed" } }))], ["退回重改", "没做成，等重做"]);
   assert.deepEqual([row("blocked", { pendingImpactCount: 1 }), row("blocked", { queueHold: "budget_exhausted" }), row("blocked", { queueHold: "occupied" })].map(item => words(item)), ["等依据复核", "额度用完了", "停在队里"]);
   assert.equal(words(row("ready", { taskState: "todo", sessionLine: { sessionId: "s-dev", position: 3, state: "queued" } })), "排在第 3 个");
+  // In a line before it is assigned: the service still has it as given to nobody, or as given out before it was written anew.
+  for (const taskState of ["todo", "in_progress"]) for (const assignment of [null, { ...had, targetId: "s-else", taskRevisionId: "r0" }]) {
+    const lined = row("unassigned", { taskState, assignment, sessionLine: { sessionId: "s-dev", position: 2, state: "queued" } });
+    assert.deepEqual([words(lined), standsAt(lined).by, rowOf(lined, null, false).unasked], ["排在第 2 个", "s-dev", false]);
+  }
   assert.deepEqual([20_000, 45 * minute, 167 * minute, 120 * minute, 50 * 60 * minute].map(waitedFor), ["不到 1 分钟", "45 分钟", "2 小时 47 分", "2 小时", "2 天"]);
 });
 

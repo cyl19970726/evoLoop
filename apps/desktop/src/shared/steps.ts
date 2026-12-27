@@ -4,7 +4,7 @@
  * the two together. What the row does not say is not said here either.
  */
 import type { AcceptancePrecondition } from "@evoloop/contracts/acceptance-convention";
-import { cameToNothing, wasSentBack } from "@evoloop/contracts/came-to-nothing";
+import { cameToNothing, somebodyHas, wasSentBack } from "@evoloop/contracts/came-to-nothing";
 import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { GoalMap, GoalMapTask } from "./goal-map";
 import type { TeamMember } from "./team";
@@ -43,9 +43,9 @@ export interface StandsAt {
   dueAt?: string;
   /**
    * Of `held`: why. `ended`: it was to wait for another Task before it was tried, and that one is over; the last are what has to be done before it
-   * can be tried. Of `again`: `unsound`, its check failed. Of `turn`: which in the line it is.
+   * can be tried. Of `again`: `unsound`, its check failed; `redo`, it is not told why. Of `turn`: which in the line it is.
    */
-  why?: "unsound" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
+  why?: "unsound" | "redo" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
   place?: number;
   /** It was given to a person by hand, and they have it. */
   person?: true;
@@ -56,16 +56,16 @@ type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "o
 
 /** Null where either is not told. */
 const later = (a: string | null, b: string | null): string | null => a && b ? Date.parse(a) > Date.parse(b) ? a : b : null;
-/** Who does it, or did it last. `person`: it was given to them by hand; whatever Session had it before gave it back first. `had`: somebody has it, also where it is not told who. */
-function holderOf(row: Row): { holder: string | null; person: boolean; had: boolean } {
+/** Who does it, or did it last. `person`: it was given to them by hand; whatever Session had it before gave it back first. */
+function holderOf(row: Row): { holder: string | null; person: boolean } {
   const { assignment, personalHandoff, sessionLine } = row;
-  if (assignment && assignment.state !== "released") return { holder: assignment.targetKind === "owned" ? assignment.targetId : assignment.recipientActorId, person: false, had: true };
-  if (personalHandoff && ["assigned", "accepted"].includes(personalHandoff.state)) return { holder: personalHandoff.recipientActorId ?? null, person: true, had: true };
-  return { holder: sessionLine?.sessionId ?? null, person: false, had: !!sessionLine };
+  if (assignment && assignment.state !== "released") return { holder: assignment.targetKind === "owned" ? assignment.targetId : assignment.recipientActorId, person: false };
+  if (personalHandoff && ["assigned", "accepted"].includes(personalHandoff.state)) return { holder: personalHandoff.recipientActorId ?? null, person: true };
+  return { holder: sessionLine?.sessionId ?? null, person: false };
 }
 
 export function standsAt(row: Row): StandsAt {
-  const { phase, delivery, responsible, taskState, timing } = row, { holder, person, had } = holderOf(row), owner = row.owner ?? null;
+  const { phase, delivery, responsible, taskState, timing } = row, { holder, person } = holderOf(row), had = somebodyHas(row), owner = row.owner ?? null;
   const named = responsible.id ?? (responsible.kind === "leader" ? LEAD : null);
   // Handed over as the Task is written now, and what was said of it. An older one says nothing about it.
   const current = delivery?.taskRevisionId === row.currentRevisionId ? delivery : null, answer = current?.observationResult ?? null;
@@ -73,7 +73,7 @@ export function standsAt(row: Row): StandsAt {
   const intervals = timing.rounds.at(-1)?.intervals ?? [], tried = intervals.findLast(part => part.stage === "awaiting_acceptance" || part.stage === "rework");
   const flow = row.flowSteps?.filter(each => each.required) ?? [], turned = flow.find(each => ["failed", "changes", "reject"].includes(each.state));
   // Whether it was sent back, and why it came to nothing where it was not, the goal map asks in the same words.
-  const returned = wasSentBack(row), nothing = cameToNothing(row), unsound = { ...!returned && nothing === "check" && { why: "unsound" as const } };
+  const returned = wasSentBack(row), nothing = cameToNothing(row), because = returned ? null : nothing === "check" ? "unsound" as const : nothing === "redo" ? "redo" as const : null;
   const at = (step: StepName, waits: Waits, by: string | null, from: string | null = null, more: Partial<StandsAt> = {}): StandsAt =>
     ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...person && by === holder && { person }, ...more });
 
@@ -111,7 +111,7 @@ export function standsAt(row: Row): StandsAt {
     case "rework": {
       // Real use is not on the time line: it still stands where it was accepted then. What was said by who was asked is there, also under what others said later.
       const since = timing.current.stage === "rework" ? timing.current.startedAt : row.consumerAnswer ? intervals.findLast(part => part.stage === "rework")?.startedAt ?? null : null;
-      return at("做", "again", holder ?? named, returned ? sender : null, { since, ...unsound });
+      return at("做", "again", holder ?? named, returned ? sender : null, { since, ...because && { why: because } });
     }
   }
 
@@ -121,6 +121,7 @@ export function standsAt(row: Row): StandsAt {
   const step: StepName = passed ? accepted ? "上线" : "试" : taskState === "todo" ? "写清" : "做", before = returned ? sender : null;
   // Begun or not, what nobody has is still to be given to somebody. What was sent back stays where it is to be done again: that is where it was sent.
   const free = step === "做" && !returned, given: StepName = free ? "写清" : step, begun = { ...free && { begun: true as const } };
+  const inLine = (line: NonNullable<Row["sessionLine"]>, by: string | null = line.sessionId): StandsAt => at(step, "turn", by, before, line.state === "queued" && line.position ? { place: line.position } : {});
   if (row.personalHandoff?.reviewBy !== undefined && phase !== "running" && phase !== "unknown") return at(step, "check", named, row.personalHandoff.recipientActorId ?? null);
   if (phase === "blocked") {
     const unmet = row.dependencies.filter(each => !each.acceptanceSatisfied), ended = (each: { state: string }) => each.state === "cancelled" || each.state === "done" ? each.state : null;
@@ -134,17 +135,16 @@ export function standsAt(row: Row): StandsAt {
     return toTry(wait, { kind: "consumer", id: wait?.waitingFor.id ?? asked });
   }
   if (step === "上线") return at(step, "close", LEAD, by);
+  // Stopped, whoever had it: theirs until it is taken back.
+  if (nothing === "broke") return at("做", "again", holder, before);
   switch (phase) {
-    case "unassigned": return at(given, "assign", LEAD, before, begun);
+    // In a line it was given to somebody, before anything else says so.
+    case "unassigned": return row.sessionLine ? inLine(row.sessionLine) : at(given, "assign", LEAD, before, begun);
     case "awaiting_assignment": return at(step, "take", holder ?? named, before);
     case "awaiting_delivery": return at(step, "hand", holder ?? named, before);
     case "running": return at(step, "work", holder ?? named, before);
-    case "ready": {
-      const line = row.sessionLine;
-      if (had && nothing) return at("做", "again", holder, before);
-      // Nobody has it: begun, and given back since. Taken, it is for whoever took it to begin.
-      return had ? at(step, "turn", holder, before, line?.state === "queued" && line.position ? { place: line.position } : {}) : at(given, "assign", LEAD, before, begun);
-    }
+    // Nobody has it: begun, and given back since. Taken, it is for whoever took it to begin.
+    case "ready": return row.sessionLine ? inLine(row.sessionLine, holder) : had ? at(step, "turn", holder, before) : at(given, "assign", LEAD, before, begun);
     default: return at(step, "unsure", holder ?? named, before);
   }
 }
@@ -164,16 +164,12 @@ export const longWait = 30 * 60_000;
 /** Who stands still may go on by itself in a moment, or be set going: only from here on it is too long. */
 export const longStop = 10 * 60_000;
 
-/** It came to nothing, and nobody sent it back: 协作, the goal map and the page of the Task say it in these words. */
-export const undoneWords: Record<NonNullable<GoalMapTask["again"]>, string> = { broke: "没做成，等重做", check: "检查没过，等重交" };
-/** Who stands still in it says why; where nobody does, it is red once it waits too long. The same map where nothing came to nothing. */
-export function withStops(map: GoalMap, stops: ReadonlyArray<Pick<Stopped, "taskId" | "cause">>, now: number): GoalMap {
-  if (!map.tasks.some(task => task.again)) return map;
-  return { ...map, tasks: map.tasks.map(task => {
-    if (!task.again) return task;
-    const stop = stops.find(each => each.taskId === task.id);
-    return { ...task, undone: { words: stop ? stopWords(stop.cause) : undoneWords[task.again], red: !!stop || !!task.since && now - Date.parse(task.since) > longWait } };
-  }) };
+/** Nobody is making it, and nobody sent it back: 协作, the goal map and the page of the Task say it in these words. */
+export const undoneWords: Record<NonNullable<GoalMapTask["again"]>, string> = { broke: "没做成，等重做", check: "检查没过，等重交", redo: "等重做", nobody: "还没派人" };
+/** Of what nobody is making, who stands still in it says why. */
+export function withStops(map: GoalMap, stops: ReadonlyArray<Pick<Stopped, "taskId" | "cause">>): GoalMap {
+  const stopOf = (task: GoalMapTask) => task.again && stops.find(each => each.taskId === task.id);
+  return map.tasks.some(stopOf) ? { ...map, tasks: map.tasks.map(task => { const stop = stopOf(task); return stop ? { ...task, stopped: stopWords(stop.cause) } : task; }) } : map;
 }
 
 /** One that stands still (`useStops`). `cause`: what stopped it, in a few words. `taskId` null: it was at none; undefined: not read. `reading`: what is known of it is still on its way. */

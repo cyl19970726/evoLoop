@@ -55,11 +55,14 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   }
   if (facts.ask?.mine) mine = true;
 
-  // `rework` to the service is also a Run that broke off and a check that failed, which nobody sent back; and what was sent back still is, when making
-  // it again came to nothing, however that ended.
-  const nothing = cameToNothing(task), back = wasSentBack(task) && (phase === "rework" || nothing !== null);
+  const cancelled = phase === "cancelled" || task.taskState === "cancelled";
+  // A Run nothing was heard from may still be going: under way here as on the work board. Its turn in a line having come is not a Run yet.
+  const atWork = !cancelled && !closed && (phase === "running" || phase === "unknown" || facts.hasTurn || facts.ownSessionHasIt);
+  // `rework` to the service is also a Run that broke off and a check that failed, which nobody sent back. And what was sent back is so until it is handed
+  // over anew, whatever its phase became since: given out again, reworded, stopped. Only while somebody is making it again it is under way.
+  const back = wasSentBack(task) && !atWork && (phase === "rework" || !personPhase && !facts.ask && !stuckPhases.has(phase));
   let place: TaskPlace;
-  if (phase === "cancelled" || task.taskState === "cancelled") place = "cancelled";
+  if (cancelled) place = "cancelled";
   else if (facts.usedForReal) place = "used";
   else if (closed || phase === "awaiting_live_use") place = "handed_over";
   else if (back) place = "rework";
@@ -96,10 +99,10 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const open = place !== "cancelled" && !closed;
   const toUse = place === "handed_over" && !closed && facts.useBy === reader.actorId && facts.useDueAt !== null && Date.parse(facts.useDueAt) <= Date.parse(asOf);
   const toAccept = place === "waiting_you" && phase === "awaiting_acceptance" && !byAsk && task.reader?.kind !== "opinion";
-  // A Run nothing was heard from may still be going: under way here as on the work board. Its turn in a line having come is not a Run yet.
-  const atWork = open && (phase === "running" || phase === "unknown" || facts.hasTurn || facts.ownSessionHasIt);
   // Nothing here sees what somebody outside does once they have taken it: not said, rather than that nobody is at it.
   const outside = open && task.assignment?.targetKind === "external" && task.assignment.state === "accepted";
+  // Under way, and nobody is at it.
+  const nothing = place === "doing" && !atWork ? cameToNothing(task) : null;
   const checkedBy = task.delivery?.observationActorId, checker = checkedBy ? lookup.name(checkedBy) : null;
   return {
     id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,
@@ -111,7 +114,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
       (task.assignment && task.assignment.state !== "released" && task.assignment.targetKind === "owned" ? task.assignment.targetId : null),
     workSessionId: facts.ranBy ?? (task.assignment?.targetKind === "owned" && task.assignment.state !== "released" ? task.assignment.targetId : null),
     ...atWork || !outside ? { working: atWork } : {},
-    ...place === "doing" && nothing && !atWork ? { again: nothing } : {},
+    ...nothing ? { again: nothing } : {},
     checkedBy: checkedBy && facts.checkedAt ? { id: checkedBy, name: checker === checkedBy ? null : checker, at: facts.checkedAt } : null,
     pullRequest: facts.artifactRef ? pullRequestUrl(facts.artifactRef) : null,
     dependsOn: task.dependencies.map(dependency => dependency.taskId),

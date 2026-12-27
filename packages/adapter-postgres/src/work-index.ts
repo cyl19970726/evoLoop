@@ -151,12 +151,18 @@ const handedOverPrerequisite = (schema: Schema): string =>
   schema.liveUse ? "task_prerequisite_handed_over(d.project_id,d.task_id,d.depends_on_task_id)" : "false";
 
 /**
- * Whether the Task's newest Delivery was sent back: `task_delivery_sent_back` (migration 200), or a step its Flow requires. Newest is the order of
- * `task_handed_over_delivery`, of any revision: every Run begins a new one, and what was handed over before it is no `effective_delivery` any more.
+ * Whether the Task's newest Delivery was sent back: `task_delivery_sent_back` (migration 200), a step its Flow requires, or, with no Flow, the last word of
+ * its declared consumer, which nobody else's settles (`consumer_conclusion`). Newest is the order of `task_handed_over_delivery`, of any revision: every
+ * Run begins a new one, and what was handed over before it is no `effective_delivery` any more.
  */
 const sentBackSql = (schema: Schema): string => !schema.liveUse ? "NULL::boolean" : `CASE WHEN t.state='in_progress' THEN (
         SELECT task_delivery_sent_back(t.project_id,newest.delivery_id) OR COALESCE(CASE WHEN effective_delivery.delivery_id IS NOT NULL THEN flow_gate.returned
-            ELSE ${schema.flows ? "(SELECT bool_or(s.required AND s.state IN ('failed','changes','reject')) FROM flow_delivery_steps(t.project_id,newest.delivery_id) s)" : "NULL"} END,false)
+            ELSE ${schema.flows ? "(SELECT bool_or(s.required AND s.state IN ('failed','changes','reject')) FROM flow_delivery_steps(t.project_id,newest.delivery_id) s)" : "NULL"} END,
+          (SELECT o.result IN ('notUsed','failed') AND o.review_verdict IS DISTINCT FROM 'owner' AND (${uncheckedOnlySql("o")}) IS NOT TRUE FROM consumer_observation o
+            WHERE o.project_id=t.project_id AND o.delivery_id=newest.delivery_id
+              AND o.observer=(SELECT p.consumer FROM task_proposal p JOIN task_revision r ON r.project_id=p.project_id AND r.task_id=p.task_id
+                AND r.revision_id=p.task_revision_id WHERE p.project_id=t.project_id AND p.task_id=t.task_id ORDER BY r.version DESC LIMIT 1)
+            ORDER BY o.sequence DESC LIMIT 1),false)
         FROM (SELECT COALESCE(effective_delivery.delivery_id,(SELECT d.delivery_id FROM delivery d
             JOIN task_revision r ON r.project_id=d.project_id AND r.task_id=d.task_id AND r.revision_id=d.task_revision_id
             WHERE d.project_id=t.project_id AND d.task_id=t.task_id ORDER BY r.version DESC,d.created_at DESC,d.delivery_id DESC LIMIT 1)) AS delivery_id) newest
