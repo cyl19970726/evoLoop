@@ -27,6 +27,12 @@ export function mayWriteForGroup(principal: Principal, projectId: string, sessio
   if (!hasPermission(principal, projectId, "task")) return false;
   return principal.actorId === sessionActorId || hasPermission(principal, projectId, "management");
 }
+/** Who reads what was said in a group: whoever may write there. Of all groups at once: a project manager. */
+export async function readsGroupWords(pool: Pool, who: Principal, projectId: string, groupId: string | undefined): Promise<void> {
+  const group = groupId ? await new PgGroupTakeovers(pool, projectId).groupSession(groupId) : null;
+  if (!mayWriteForGroup(who, projectId, group?.sessionActorId ?? null))
+    throw new DomainError("FORBIDDEN", groupId ? "Only this group's assistant or a project manager reads what was said in it" : "Only a project manager reads what was said in every group: name one with groupId (--group)");
+}
 const conflict = async <T>(work: () => Promise<T>): Promise<T> => {
   try { return await work(); }
   catch (error) { if (error instanceof GroupHarnessConflict) throw new DomainError(error.code, error.message); throw error; }
@@ -80,12 +86,7 @@ export function registerGroupHarnessRoutes(app: FastifyInstance, service: Workfl
   /** `ownSessionsOfOthers`: of these Sessions, those somebody opened for themselves and this reader is not that person. */
   find: FindAccess & { ownSessionsOfOthers(projectId: string, sessionIds: string[], actorId: string): Promise<readonly string[]> } = { ...NOBODY_FINDS, ownSessionsOfOthers: async () => [] }): void {
   const project = (raw: unknown) => z.strictObject({ projectId: uuid }).parse(raw);
-  /** Who reads what was said in a group: whoever may write there. Of all groups at once: a project manager. */
-  const readsWords = async (who: Principal, projectId: string, groupId: string | undefined): Promise<void> => {
-    const group = groupId ? await new PgGroupTakeovers(pool, projectId).groupSession(groupId) : null;
-    if (!mayWriteForGroup(who, projectId, group?.sessionActorId ?? null))
-      throw new DomainError("FORBIDDEN", groupId ? "Only this group's assistant or a project manager reads what was said in it" : "Only a project manager reads what was said in every group: name one with groupId (--group)");
-  };
+  const readsWords = (who: Principal, projectId: string, groupId: string | undefined) => readsGroupWords(pool, who, projectId, groupId);
   app.get("/api/projects/:projectId/group-harness/problem-cards", async request => {
     const p = project(request.params);
     await groupHarnessReader(service, request.principal, p.projectId);

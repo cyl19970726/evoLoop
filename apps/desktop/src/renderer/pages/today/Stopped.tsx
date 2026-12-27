@@ -57,7 +57,7 @@ export function StopCard({ stop, chat, slots, onOpenAgent }: { stop: Stop; chat:
 /** Why it stands, for one the person here cannot set going. */
 export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "cause">): string => state === null ? "没读到原因"
   : state === "outdated" ? outdated
-  : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“让它接着做”。`
+  : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“接着做”。`
   : why ?? cause ?? "没读到原因";
 
 /** Works and gets nowhere: `since`, `words` and `percent` are the service's (canvas board 92). */

@@ -12,7 +12,7 @@ const groupId = "50000000-0000-4000-8000-000000000001";
 const otherGroup = "50000000-0000-4000-8000-000000000002";
 const entry = (more: Record<string, unknown> = {}): GroupHarnessEntry => groupHarnessConfigurationSchema.parse([{ projectId, enabled: true, mode: "act", actorId: "ops-harness", defect: { owner: "dev" },
   groups: [{ groupId: otherGroup, dailyTodo: false }], ...more }])[0]!;
-const order = (ref: string, more: Partial<GroupOrder> = {}): GroupOrder => ({ groupId, groupLabel: "JUN 群", orderRef: ref, sessionId: "s-1", accountRef: null, step: null,
+const order = (ref: string, more: Partial<GroupOrder> = {}): GroupOrder => ({ groupId, groupLabel: "1 号群", orderRef: ref, sessionId: "s-1", accountRef: null, step: null,
   stepSince: "2026-12-20T02:00:00.000Z", lastProgressAt: "2026-12-20T02:00:00.000Z", consecutiveFailures: 0, lastFailureAt: null, lastErrorCode: null, waitingOn: null,
   remindAt: null, remindNote: null, note: null, state: "open", doneAt: null, doneBy: null, createdAt: "x", updatedAt: "x", version: 1, ...more });
 
@@ -42,7 +42,7 @@ test("local time follows the configured zone; durations read as people say them"
 test("the daily list shows the longest stuck first, at most the limit, split by who acts", () => {
   const orders = Array.from({ length: 10 }, (_, i) => order(`O-${i}`, { stepSince: `2026-12-${String(10 + i).padStart(2, "0")}T02:00:00.000Z`, step: i % 2 ? "等 KYC" : null,
     waitingOn: i % 3 === 0 ? "them" : i % 3 === 1 ? "us" : null, remindAt: i === 0 ? "2026-12-21T07:00:00.000Z" : null }));
-  const message = dailyTodoMessage({ groupLabel: "JUN 群", groupId, day: "2026-12-21", orders: [...orders, order("X", { state: "done" })], now: "2026-12-21T02:00:00.000Z", timeZone: "Asia/Shanghai", limit: 8 });
+  const message = dailyTodoMessage({ groupLabel: "1 号群", groupId, day: "2026-12-21", orders: [...orders, order("X", { state: "done" })], now: "2026-12-21T02:00:00.000Z", timeZone: "Asia/Shanghai", limit: 8 });
   assert.equal(message.listed, 8);
   const text = message.text!;
   assert.match(text, /本群 10 单没办完，下面是卡得最久的 8 单/);
@@ -51,7 +51,7 @@ test("the daily list shows the longest stuck first, at most the limit, split by 
   assert.ok(!/O-8|O-9|\bX\b/.test(text), "the most recent and the closed are left out");
   assert.deepEqual(dailyTodoMessage({ groupLabel: "g", groupId, day: "d", orders: [order("X", { state: "done" })], now: "n", timeZone: "UTC", limit: 8 }), { text: null, listed: 0 });
   assert.match(stalledText(order("A-1", { step: "等 KYC", waitingOn: "them" }), "2026-12-22T02:00:00.000Z", "Asia/Shanghai"), /单 A-1 已 2 天没有进展（卡在「等 KYC」，等对方；上次进展 12-20 10:00）/);
-  assert.match(remindAtMessage(order("A-1", { remindAt: "2026-12-21T07:00:00.000Z", remindNote: "催对方补 KYC 照片" }), "JUN 群", "Asia/Shanghai"),
+  assert.match(remindAtMessage(order("A-1", { remindAt: "2026-12-21T07:00:00.000Z", remindNote: "催对方补 KYC 照片" }), "1 号群", "Asia/Shanghai"),
     /约定 12-21 15:00 提醒对方[\s\S]*催对方补 KYC 照片[\s\S]*--group 50000000-0000-4000-8000-000000000001/);
   assert.deepEqual(reminderLines([]), []);
 });
@@ -81,7 +81,7 @@ function orderStore(state: { orders: GroupOrder[]; reminders: OrderReminder[]; t
     },
     remindersAwaitingPost: async () => state.reminders.filter(r => r.reason === "remind_at" && !r.messageId && !r.refusal),
     markReminderPost: async (id, result) => { const r = state.reminders.find(x => x.reminderId === id)!; if ("messageId" in result) { r.messageId = result.messageId; r.deliveredAt = result.at; } else r.refusal = result.refusal; },
-    dutyGroups: async (): Promise<DutyGroup[]> => [{ groupId, sessionId: "s-1", label: "JUN 群" }, { groupId: otherGroup, sessionId: "s-2", label: "内部群" }],
+    dutyGroups: async (): Promise<DutyGroup[]> => [{ groupId, sessionId: "s-1", label: "1 号群" }, { groupId: otherGroup, sessionId: "s-2", label: "内部群" }],
     dailyTodo: async (g, day) => state.todos.find(t => t.groupId === g && t.day === day) ?? null,
     orders: async filter => state.orders.filter(o => o.groupId === filter.groupId && (!filter.state || o.state === filter.state)),
     recordDailyTodo: async todo => { const saved: DailyTodo = { ...todo, createdAt: todo.at, messageId: null, postedAt: null, refusal: null }; state.todos.push(saved); return saved; },
@@ -136,7 +136,7 @@ test("the daily list goes out once per local day from 10:00, only to groups on d
   await pump.dailyTodos(entry());
   assert.deepEqual(state.todos.map(t => [t.groupId, t.day, t.listed]), [[groupId, "2026-12-21", 1]], "the internal group is configured off");
   assert.equal(posts.length, 1);
-  assert.match(posts[0]!.content, /12-21 10:00 待办单 · JUN 群[\s\S]*等对方做：\n- A-1/);
+  assert.match(posts[0]!.content, /12-21 10:00 待办单 · 1 号群[\s\S]*等对方做：\n- A-1/);
   now.at = "2026-12-22T02:30:00.000Z";
   state.orders[0]!.state = "done";
   await pump.dailyTodos(entry());
@@ -147,7 +147,7 @@ test("the daily list goes out once per local day from 10:00, only to groups on d
 });
 
 test("reminders reach the next Turn between the takeovers and the practice book, and are not taken when there is no room", async () => {
-  const store = { sessionGroup: async () => ({ groupId, label: "JUN 群", state: "active", sessionActorId: "assistant" }),
+  const store = { sessionGroup: async () => ({ groupId, label: "1 号群", state: "active", sessionActorId: "assistant" }),
     practices: async () => [{ practiceId: "p", groupId, text: "KYC 失败直接换号", keywords: [], sourceKind: "leader" as const, sourceRef: null, writtenBy: "l", writtenAt: "t",
       retiredAt: null, retiredBy: null, retireReason: null, version: 1 }], takeovers: async () => [] };
   let taken = 0;

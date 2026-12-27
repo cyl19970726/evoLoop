@@ -26,22 +26,22 @@ const metadata = { generatedAt: stamp, sourceObservedAt: stamp, partial: false, 
 const unavailable = { available: false, reason: "未开放" };
 const resources = Object.fromEntries(["configuredModel", "actualModel", "inputTokens", "outputTokens", "cost", "processMemory"]
   .map(key => [key, { value: null, unit: "", source: null, scope: "session", observedAt: null, interval: null, unavailableReason: "未记录" }]));
-const agent = { key: `owned:${sessionId}`, target: { kind: "owned", sessionId }, aliases: [], title: "群助手 · Chell", profile: null, identity: null, kind: "owned",
-  roles: [{ id: id(21), title: "群助手", state: "active", roleClass: "business", templateKey: null, responsibility: "守着 Chell 群" }],
+const agent = { key: `owned:${sessionId}`, target: { kind: "owned", sessionId }, aliases: [], title: "群助手 · 3 号群", profile: null, identity: null, kind: "owned",
+  roles: [{ id: id(21), title: "群助手", state: "active", roleClass: "business", templateKey: null, responsibility: "守着 3 号群" }],
   membership: "current", membershipReason: "fixture", runtimeState: "ready", busy: false, currentTask: null, latestBusinessRun: null, lastProgressAt: stamp,
   capabilities: { observe: { available: true, reason: null }, send: { available: true, reason: null, mode: "owned-conversation" }, open: { ...unavailable, ref: null }, interrupt: unavailable, close: unavailable,
     ordinaryExecution: { state: "unverified", reasonCode: "fixture", reason: "执行前仍须核验。", observedAt: stamp } },
   source: { kind: "session", id: sessionId, revision: null, evidence: "project-record", href: "" }, metadata };
 
-const rules = ["# Chell 群下单规则", "", "群助手给 Chell 群下单时照这份办。上次改动：把一次的上限从 3 单提到 5 单。", "", "## 什么时候可以直接准备", "",
+const rules = ["# 3 号群下单规则", "", "群助手给 3 号群下单时照这份办。上次改动：把一次的上限从 3 单提到 5 单。", "", "## 什么时候可以直接准备", "",
   "- 对象是群里已登记过的账号；新账号先问。", "- 一次不超过 5 单，总额不超过 1,000。", "", "## 价目", "", "| 套餐 | 价 | 周期 |", "|---|---|---|", "| 基础 | 150 | 30 天 |", "| 标准 | 200 | 30 天 |", "",
   "## 撤单和退款", "", "提交后 10 分钟内可以撤；超过 10 分钟要走退款，退款要你点头。", ""].join("\n");
 const revision = { projectId, documentId, id: revisionId, body: rules, format: "markdown", mediaType: "text/markdown", originalName: "rules.md", payloadRef: null, entrypoint: null,
-  assetsManifest: [], contentHash: "x", author: "群助手 · Chell", createdAt: stamp, previousRevisionId: null, reason: "", revisionNumber: 3 };
-const documentDetail = { document: { id: documentId, projectId, title: "Chell 群下单规则", kind: "process", status: "active", version: 3, currentRevisionId: revisionId, adoptedRevisionId: null,
+  assetsManifest: [], contentHash: "x", author: "群助手 · 3 号群", createdAt: stamp, previousRevisionId: null, reason: "", revisionNumber: 3 };
+const documentDetail = { document: { id: documentId, projectId, title: "3 号群下单规则", kind: "process", status: "active", version: 3, currentRevisionId: revisionId, adoptedRevisionId: null,
   createdAt: stamp, updatedAt: stamp }, current: revision, adopted: null };
 const page = "<title>12-15 对账页</title><h1>550</h1><p>今日下单 3 单，都对上了。<a href=\"https://example.com/\">明细</a></p>";
-const reply = `规则在这份文档里：[Chell 群下单规则](/p/${projectId}/documents/${documentId})。今天的对账页也一起给你：\n\n\`\`\`html\n${page}\n\`\`\`\n\n撤单那条在第三节，选中要改的那句，点“引用着问它”。`;
+const reply = `规则在这份文档里：[3 号群下单规则](/p/${projectId}/documents/${documentId})。今天的对账页也一起给你：\n\n\`\`\`html\n${page}\n\`\`\`\n\n撤单那条在第三节，选中要改的那句，点“引用着问它”。`;
 const longOutput = Array.from({ length: 60 }, (_, index) => `ok ${index + 1} - case ${index + 1}`).join("\n");
 const turn = "turn-1";
 const entries: WorkspaceEntry[] = [
@@ -69,7 +69,7 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
         totals: { current: 1, historical: 0, unclassified: 0 }, attention: { unansweredQuestions: 0, pendingMessages: 0, pendingAcceptance: null, unclassifiedSessions: 0 } };
       else if (/\/session-work\/[^/]+$/.test(url.pathname)) value = { session: agent, observationCursor: "1", currentWork: null, assignments: [], roleTasks: [], queue: [], results: [], questions: [], activity: [],
         resources: { ...resources }, metadata };
-      else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "群助手 · Chell", entries,
+      else if (/\/session-work\/[^/]+\/timeline$/.test(url.pathname)) value = timelinePage(`owned:${sessionId}`, { title: "群助手 · 3 号群", entries,
         turns: [{ id: turn, state: "completed", startedAt: stamp, completedAt: stamp, origin: { kind: "message", id: "m1", taskId: null, taskRevisionId: null, initiatingActorId: "reader" } } as never],
         liveTurns: [], activeTurnId: null });
       else if (url.pathname.endsWith("/timeline/updates")) value = { cursor: "1", resetRequired: false, entries: [], turns: [], freshness: "live", limitations: [], activeTurnId: null };
@@ -98,7 +98,7 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     if (await page.getByLabel("访问令牌").isVisible().catch(() => false)) {
       await page.getByLabel("访问令牌").fill("fixture-token"); await page.getByRole("button", { name: "进入", exact: true }).click();
     }
-    await page.getByRole("heading", { name: "群助手 · Chell" }).waitFor();
+    await page.getByRole("heading", { name: "群助手 · 3 号群" }).waitFor();
     if (viewport.width < 760) await page.getByRole("tab", { name: "对话" }).click();
     const shot = async (name: string) => { if (shots) { await page.waitForTimeout(300); await page.screenshot({ path: join(shots, `reader-${name}-${viewport.width}.png`) }); } };
     const width = (selector: string) => page.locator(selector).first().evaluate((el: HTMLElement) => Math.round(el.getBoundingClientRect().width));
@@ -117,7 +117,7 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     const card = page.locator(`[data-given-card='${documentId}']`);
     await card.waitFor();
     await card.getByText("实例里的文档 · 第 3 版", { exact: true }).waitFor({ timeout: 10000 });
-    assert.match(await card.innerText(), /Chell 群下单规则[\s\S]*实例里的文档 · 第 3 版[\s\S]*在旁边打开/);
+    assert.match(await card.innerText(), /3 号群下单规则[\s\S]*实例里的文档 · 第 3 版[\s\S]*在旁边打开/);
     assert.equal(await page.locator("[data-reader-column]").count(), 0, "nothing opens by itself");
     await page.locator("[data-html-page] [data-page-open]").waitFor();   // the reply's page is a card where a reply has one
     assert.equal(await page.locator("[data-html-page] iframe").count(), 0, "the reply's page is shown only in the reading column");
@@ -194,7 +194,7 @@ test("reader: cards open beside the conversation, both rails fold, the line drag
     await bar.getByRole("button", { name: "引用着问它" }).click();
     const quote = page.locator("[data-composer-quote]");
     await quote.waitFor();
-    assert.match(await quote.innerText(), /引用自 Chell 群下单规则 · 撤单和退款[\s\S]*提交后 10 分钟内可以撤/);
+    assert.match(await quote.innerText(), /引用自 3 号群下单规则 · 撤单和退款[\s\S]*提交后 10 分钟内可以撤/);
     await page.waitForTimeout(200);
     assert.equal(await page.evaluate(() => `${document.activeElement?.tagName}`), "TEXTAREA", await page.evaluate(() => `the box takes the caret: ${document.activeElement?.outerHTML.slice(0, 200)}`));
     // The quoted words stay marked in the text until the quote is sent or taken off (where the column stays beside the conversation).

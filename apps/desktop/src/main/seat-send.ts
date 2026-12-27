@@ -14,7 +14,7 @@ export const seatIdOf = (target: string): string | null => {
 const path = (projectId: string, seatId: string, rest = "") => projectPath(projectId, `/seats/${seatId}/messages${rest}`);
 
 /** The same IDs again are the same words: the service keeps them once. */
-export const sayToSeat = (api: Api, projectId: string, seatId: string, body: { operationId: string; messageId: string; content: string; whenBusy: "interject" | "queue" }): Promise<SeatMessage> =>
+export const sayToSeat = (api: Api, projectId: string, seatId: string, body: { operationId: string; messageId: string; content: string; whenBusy: "interject" | "queue"; attachmentIds?: string[] }): Promise<SeatMessage> =>
   api.write<SeatMessage>(path(projectId, seatId), body, 30_000);
 export const readSeatMessage = (api: Api, projectId: string, seatId: string, messageId: string): Promise<SeatMessage> =>
   api.read<SeatMessage>(path(projectId, seatId, `/${messageId}`));

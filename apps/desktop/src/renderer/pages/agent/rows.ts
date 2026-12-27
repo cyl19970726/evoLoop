@@ -2,7 +2,7 @@
  * The conversation as the rows the list draws. Pure: what is on screen follows from the timeline, what the person opened, and what they
  * answered. A row that did not change is the same object as last time, so the list only draws what moved.
  */
-import { serviceWords } from "./words";
+import { serviceWords, asksToGoOn } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
@@ -92,17 +92,17 @@ export interface Receipt { id: string; at: string; question: string; answer: str
 
 /** Why a Turn stopped and what happens now, for the person. `retry`: saying "go on" can help. */
 export interface Stopped { title: string; next: string; retry: boolean }
-const goOn = "这一轮到此结束。可以让它接着做。";
+const goOn = "这一轮到此结束。可以接着做。";
 const stops: Record<string, Stopped> = {
   quota_exhausted: { title: "模型额度用完了", next: "要给模型账号充值，或等额度恢复；在那之前再发也会停在这里。", retry: false },
   budget_exceeded: { title: "这次的预算用完了", next: "要放宽预算才能接着做。", retry: false },
   authentication_failed: { title: "模型账号的登录失效了", next: "要重新授权；在那之前再发也会停在这里。", retry: false },
   unsupported_model: { title: "这个账号用不了现在的模型", next: "要换一个模型才能接着做。", retry: false },
-  rate_limited: { title: "被模型服务限流了", next: "过一会儿再让它接着做。", retry: true },
+  rate_limited: { title: "被模型服务限流了", next: "过一会儿再接着做。", retry: true },
   connection_lost: { title: "连不上模型", next: goOn, retry: true },
   provider_unavailable: { title: "模型服务暂时不可用", next: goOn, retry: true },
   provider_rejected: { title: "模型服务没接受这次请求", next: "原因在详情里。可以换一种办法。", retry: true },
-  context_window_exceeded: { title: "对话太长，超过了模型的上限", next: "让它接着做时会先压缩记忆。", retry: true },
+  context_window_exceeded: { title: "对话太长，超过了模型的上限", next: "接着做时会先压缩记忆。", retry: true },
   native_failure: { title: "运行它的程序出错了", next: goOn, retry: true },
   unreported: { title: "停了，没有给出原因", next: goOn, retry: true },
 };
@@ -126,13 +126,13 @@ const waits: Record<string, string> = { RUNTIME_NOT_READY: "对方的运行环�
 /**
  * Why a saved message still waits: the known codes in words; other reasons as written when a person can read them. `releasable`: there is a
  * button to set it going; without one, a reason that asks for the button says only that it stands. `own`: the reader stopped it, which
- * the line above the box says, with what ends it.
+ * the card of that stop says.
  */
 export function waitReason(code: string | null | undefined, reason: string | null | undefined, releasable = true, own = false): string {
   if (own && code === "RECOVERY_BLOCKED") return "";
   if (code && waits[code]) return waits[code];
   const said = serviceWords(code, reason);
-  return !releasable && said.includes("让它接着做") ? "它停着" : said;
+  return !releasable && asksToGoOn(reason) ? "它停着" : said;
 }
 
 export type Row =
@@ -156,7 +156,9 @@ export type Row =
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
-  | { kind: "working"; id: string };
+  | { kind: "working"; id: string }
+  /** The card of a Session that is held with no stopped Turn to say it on. */
+  | { kind: "held"; id: string };
 
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
@@ -316,6 +318,14 @@ const turnOf = (row: Row): string | null => row.kind === "input" || row.kind ===
 
 /** What the chat had when words just sent were first seen: the Turns, and whether one of them was running. */
 export interface SentAt { turns: ReadonlySet<string>; idle: boolean }
+
+/** That card stands after what was done, and before the words that wait for the Session to be let go. */
+export function withHeld(rows: readonly Row[]): Row[] {
+  const waits = (row: Row) => row.kind === "day" || row.kind === "input" && row.entry.state === "pending";
+  let at = rows.length;
+  while (at > 0 && waits(rows[at - 1]!)) at -= 1;
+  return [...rows.slice(0, at), { kind: "held", id: "held" }, ...rows.slice(at)];
+}
 
 /**
  * Words sent to an agent with nothing running begin a Turn, and its steps are read before the words are. They stand above it from the start,
