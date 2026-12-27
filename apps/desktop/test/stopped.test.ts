@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { recoveryHold } from "@evoloop/contracts/session-messages";
 import { requestHandler } from "../src/main/requests";
 import { stopLine, stopState } from "../src/renderer/pages/agent/stop";
+import { serviceWords } from "../src/renderer/pages/agent/words";
 import type { ResourceTypes } from "../src/shared/resources";
 import { stateOfStop } from "../src/shared/waiting";
 import { turn, minute, uuid } from "./fixture/service";
@@ -185,4 +187,11 @@ test("that the service would refuse this reader's stop is passed on, and nothing
   mayInterrupt = true;
   from.emit({ kind: "session.state", sessionId, seatId: null, state: "working" } as never);
   await read.until(item => !!item.data && item.data.mayInterrupt === undefined, "allowed");
+});
+
+test("whatever the service says of a stop that a button ends is said in the person's words, and says why it stopped", () => {
+  for (const [why, gate] of [["额度", { failureCategory: "quota_exhausted" }], ["登录", { failureCategory: "authentication_failed" }], ["没有容量", { failureCategory: "rate_limited", roomOverdue: true }]] as const) {
+    const hold = recoveryHold({ phase: "blocked", ...gate })!, said = serviceWords(hold.code, hold.reason);
+    assert.ok(hold.canRelease); assert.match(said, new RegExp(`它上次因.*${why}.*要你点“.+”。`)); assert.doesNotMatch(said, /会话|放行/);
+  }
 });

@@ -196,6 +196,7 @@ test("a server error or a command that fails is a recorded failure, not an excep
   await pump.tick();
   const message = JSON.parse(await readFile(out, "utf8"));
   assert.deepEqual([message.kind, message.event, message.facts.category], ["provider_hold", "opened", "authentication_failed"]);
+  await h.pump().tick(); assert.equal((await h.alerts()).length, 1, "it said the login already");
   assert.match(message.text, /认证失败/);
   assert.ok((await h.alerts())[0]!.open_delivered_at);
   // A command that exits non-zero, and one that is not there, are failures too.
@@ -416,6 +417,28 @@ test("while a provider is paused, a delivery only its paused consumer can accept
   h.state.offsetMs = 2 * 3600_000; await h.pump().tick();
   const stall = h.received.find(message => message.kind === "stall");
   assert.deepEqual(stall?.facts.pending, { ready: 0, queued: 0, awaitingAcceptance: 1 });
+});
+
+test("a pause that opened for a spent quota and turns out to need a login is told once more, once, and ends with the one release message", async t => {
+  const h = await harness(t);
+  h.state.outlet = { kind: "webhook", url: await h.receiver(), headers: {}, timeoutMs: 2000 };
+  const failing = await h.run("running"), pump = h.pump();
+  await h.runtime.recordTurn(h.projectId, failing.runId, `turn-${failing.runId}`, "failed", "Native failure; category=quota_exhausted", { completedAtUtc: new Date().toISOString(), failureCategory: "quota_exhausted" });
+  await pump.tick();
+  const [hold] = await h.holds(), now = (category: string) => h.pool.query("UPDATE runtime_provider_hold SET category=$2 WHERE hold_id=$1", [hold!.hold_id, category]);
+  assert.equal(h.received.length, 1);
+  await now("authentication_failed"); await pump.tick();
+  assert.equal(h.received.length, 2);
+  const told = h.received[1]!;
+  assert.deepEqual([told.kind, told.event, told.key, told.facts.category], ["provider_hold", "opened", `hold:${hold!.hold_id}:login`, "authentication_failed"]);
+  assert.match(told.text, /Codex 提供方还停着.*额度用完.*登录也失效了.*先重新登录/); assert.match(told.text, /1 个 Session 受影响/);
+  await pump.tick(); await now("quota_exhausted"); await pump.tick(); await now("authentication_failed"); await pump.tick(); await h.pump().tick();
+  assert.equal(h.received.length, 2, "back and forth, or after a restart, it is not said again");
+  const release = await h.workflow.execute(h.reviewer, { type: "runtime.providerHold.release", projectId: h.projectId, operationId: randomUUID(), provider: "codex", holdId: hold!.hold_id,
+    expectedVersion: hold!.version, evidenceRef: "ops://logged-in", reason: "Logged in" } as never);
+  assert.equal(release.status, "applied"); await pump.tick(); await pump.tick();
+  assert.deepEqual(h.received.slice(2).map(m => `${m.event} ${m.key}`), [`resolved hold:${hold!.hold_id}`], "one end for both");
+  assert.equal(h.state.errors, 0);
 });
 
 test("Task 70da6d67: a scheduling stall (state=error, or a stale last tick) is announced once with the project, state, the start of lastError and lastTickAt; a healthy scheduler with nothing due is not a stall; recovery is announced once", async t => {

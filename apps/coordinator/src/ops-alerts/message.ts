@@ -7,6 +7,8 @@ export interface AffectedSession { sessionId: string; role: string | null }
 export interface AlertDetails {
   sessionIds?: string[]; since?: string;
   provider?: string; category?: string; reason?: string; heldAt?: string;
+  /** A provider pause that was told as a spent quota, and turned out to need a login. */
+  loginFoundLate?: true;
   releasedBy?: string; releaseReason?: string;
   sessions?: AffectedSession[]; sessionTotal?: number; pending?: PendingWork;
   lastRunAt?: string | null; stallMinutes?: number;
@@ -63,6 +65,8 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     text = event === "opened"
       ? `【evoLoop 告警】结果通知停发。从 ${details.since} 起有多个统筹会话同时就绪，已满五分钟。请确认保留哪个接收会话：${details.sessionIds?.join("、")}。`
       : `【evoLoop 恢复】项目 ${projectId} 的双统筹阻塞告警已于 ${resolvedAt} 解除。`;
+  } else if (kind === "provider_hold" && event === "opened" && details.loginFoundLate) {
+    text = `【evoLoop 告警】${providerName(details.provider)} 提供方还停着：先前说的是额度用完，后来试出登录也失效了，要先重新登录，光等额度恢复没有用。${sessionsText(details)}；现在${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
   } else if (kind === "provider_hold" && event === "opened") {
     text = `【evoLoop 告警】${providerName(details.provider)} 提供方已暂停（${categoryText(details.category)}）。从 ${openedAt} 起不再开始新的 Turn；${sessionsText(details)}；当时${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
   } else if (kind === "provider_hold") {

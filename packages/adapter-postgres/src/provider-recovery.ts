@@ -138,6 +138,7 @@ interface HoldNotice { holdId: string; provider: "codex" | "claude"; messageId: 
 export interface LongStop extends HoldNotice { category: string; openedAt: string; nextProbeAt: string | null;
   /** What waits for this provider and goes on by itself with it: Tasks in a Session's queue, and messages. What stands there for a person does not count. */
   tasks: number; messages: number }
+export interface LoginFoundLate extends HoldNotice { openedAt: string; nextProbeAt: string | null }
 export interface LongStopOver extends HoldNotice {
   /** The Leader was told that it stopped. */
   told: boolean;
@@ -147,11 +148,15 @@ export interface LongStopOver extends HoldNotice {
   leftBehind: number }
 
 const stoppedNoticeSql = (h: string) => derivedUuidSql("provider-stopped-message", `${h}.hold_id::text`);
+const loginNoticeSql = (h: string) => derivedUuidSql("provider-login-message", `${h}.hold_id::text`);
 const overNoticeSql = (h: string) => derivedUuidSql("provider-over-message", `${h}.hold_id::text`);
 /** SQL: a notice with this id was posted. The message is the only record of it, so a restart tells nothing twice. */
 const postedSql = (h: string, id: string) => `EXISTS(SELECT 1 FROM session_message n WHERE n.project_id=${h}.project_id AND n.message_id=${id})`;
 const holdNotice = (row: Record<string, any>): HoldNotice =>
   ({ holdId: row.hold_id, provider: row.provider, messageId: row.notice_message_id, operationId: row.notice_operation_id });
+
+/** What every notice to the Leader says where the login has ended: that is how it is known whether it was told. */
+export const LOGIN_ENDED = "登录失效了";
 
 /** The pauses open for an hour that the Leader was not told of, whoever has the alert: that it got through is not yet somebody who looked at it. */
 export async function listLongStops(db: Queryable, projectId: string, now: string): Promise<LongStop[]> {
@@ -172,6 +177,16 @@ export async function listLongStops(db: Queryable, projectId: string, now: strin
     ORDER BY h.opened_at,h.hold_id`, [projectId, now])).rows;
   return rows.map(row => ({ ...holdNotice(row), category: row.category, openedAt: row.opened_at.toISOString(),
     nextProbeAt: row.next_probe_at?.toISOString() ?? null, tasks: row.tasks, messages: row.messages }));
+}
+
+/** The stops the Leader was told of as a spent quota, where a later try found that the login has ended too: told once for each, whatever it says after that. */
+export async function listLoginsFoundLate(db: Queryable, projectId: string): Promise<LoginFoundLate[]> {
+  const rows = (await db.query(`SELECT h.hold_id,h.provider,h.opened_at,h.next_probe_at,${loginNoticeSql("h")} AS notice_message_id,
+      ${derivedUuidSql("provider-login-operation", "h.hold_id::text")} AS notice_operation_id
+    FROM runtime_provider_hold h JOIN session_message told ON told.project_id=h.project_id AND told.message_id=${stoppedNoticeSql("h")}
+    WHERE h.project_id=$1 AND h.state='held' AND h.category='authentication_failed' AND position($2 in told.content)=0 AND NOT ${postedSql("h", loginNoticeSql("h"))}
+    ORDER BY h.opened_at,h.hold_id`, [projectId, LOGIN_ENDED])).rows;
+  return rows.map(row => ({ ...holdNotice(row), openedAt: row.opened_at.toISOString(), nextProbeAt: row.next_probe_at?.toISOString() ?? null }));
 }
 
 /** That a stop is over is news for so long to a Leader that was not told of the stop; after it, and at the first start of a version that tells, it is not. */

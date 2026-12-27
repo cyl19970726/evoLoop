@@ -21,6 +21,21 @@ export async function openProviderHoldAlert(db: Queryable, value: { projectId: s
     [value.projectId, value.alertKey, value.provider, value.openedAt, JSON.stringify(value.details)]);
 }
 
+/** What the alerts of these pauses said they are for, by key; one that has none is not in it. */
+export async function providerHoldAlertsSaid(db: Queryable, projectId: string, keys: string[]): Promise<Map<string, string | null>> {
+  const rows = (await db.query("SELECT alert_key,details->>'category' AS category FROM ops_alert WHERE project_id=$1 AND alert_key=ANY($2)", [projectId, keys])).rows;
+  return new Map(rows.map(row => [row.alert_key, row.category]));
+}
+
+/**
+ * One more message about a pause whose alert is out: it needs a login after all. It is over when it is written, so only its opening message is sent, and the
+ * alert of the pause alone says when that is released. The key is the pause's, so it is said once.
+ */
+export async function recordProviderHoldLogin(db: Queryable, value: { projectId: string; alertKey: string; provider: string; at: string; details: unknown }): Promise<void> {
+  await db.query(`INSERT INTO ops_alert(project_id,alert_key,kind,subject,state,opened_at,resolved_at,resolved_delivered_at,details)
+    VALUES($1,$2,'provider_hold',$3,'resolved',$4,$4,$4,$5::jsonb) ON CONFLICT DO NOTHING`, [value.projectId, value.alertKey, value.provider, value.at, JSON.stringify(value.details)]);
+}
+
 /** Resolves an open provider-pause alert and replaces its details. */
 export async function resolveProviderHoldAlert(db: Queryable, value: { projectId: string; alertKey: string; resolvedAt: string; details: unknown }): Promise<void> {
   await db.query("UPDATE ops_alert SET state='resolved',resolved_at=$3,details=$4::jsonb,updated_at=now() WHERE project_id=$1 AND alert_key=$2 AND state='open'",
