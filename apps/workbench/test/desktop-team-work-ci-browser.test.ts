@@ -57,8 +57,10 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const follow = (nextCheckAt: string | null) => push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt, publication: null, actorId: uuid(100), updatedAt: at("12:41") } })), stopped = lines(page, "等太久了").filter({ hasText: "导出改版" });
     await toWork(page); await follow(at("14:00")); await stopped.getByText("说好 14:00 再看，还没有新的").waitFor({ timeout: 5_000 }); assert.deepEqual(await titles(page, "等太久了"), ["团队交接报错修复", "导出改版", "退款几天到账，怎么答"]);
     await follow(null); await stopped.getByRole("button", { name: "看它怎么处理" }).click(); await page.getByRole("heading", { name: "统筹", level: 1 }).waitFor({ timeout: 5_000 });
-    await toWork(page); await late.click({ position: { x: 700, y: 20 } });
-    await column(page, "团队交接报错修复").waitFor({ timeout: 5_000 }); // Anywhere on a line opens it.
+    // Anywhere on a line opens it: the bar too, which lies on top of it.
+    await toWork(page); await late.waitFor({ timeout: 5_000 });
+    const bar = (await late.locator("span.bg-border").boundingBox())!; await page.mouse.click(bar.x + bar.width * 0.7, bar.y + bar.height / 2);
+    await column(page, "团队交接报错修复").waitFor({ timeout: 5_000 });
   });
 
   await t.test("成员 says how much of it waits, by the same count, and leads there; what was not read is not said to be nothing", async t => {

@@ -75,12 +75,13 @@ const Cell = ({ first, children }: { first: boolean; children: ReactNode }) => <
 function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
   const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, late = long && !item.stop, ink = item.stop && !item.again ? "bg-destructive" : !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
   return (
-    <span aria-hidden="true" className="relative block h-[22px]">
+    // The pointer goes through it to the line, which it would lie on top of; the mark keeps its words.
+    <span aria-hidden="true" className="pointer-events-none relative block h-[22px]">
       <span className="absolute inset-x-0 top-[7px] h-2 overflow-hidden rounded-[3px] bg-border">
         <span className={`absolute inset-y-0 left-0 ${late ? "bg-text-secondary/40" : ink}`} style={{ width: part(late ? longWait : ms) }} />
         {late && <span className={`absolute inset-y-0 ${ink}`} style={{ left: part(longWait), right: `calc(100% - ${part(ms)})` }} />}
       </span>
-      {toTakeUp(item) && !unasked(item) && <span title={item.waits === "hand" ? "该在 30 分钟内交" : "该在 30 分钟内接"} className="absolute top-0.5 h-[18px] w-0.5 bg-text-secondary" style={{ left: part(longWait) }} />}
+      {toTakeUp(item) && !unasked(item) && <span title={item.waits === "hand" ? "该在 30 分钟内交" : "该在 30 分钟内接"} className="pointer-events-auto absolute top-0.5 h-[18px] w-0.5 bg-text-secondary" style={{ left: part(longWait) }} />}
     </span>
   );
 }
