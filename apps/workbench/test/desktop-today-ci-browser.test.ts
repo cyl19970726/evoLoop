@@ -1233,11 +1233,11 @@ test("today: one only closed has the dot too once its record is read and is neve
 test("today: that whoever made it stands still is not said of a Task that is out of their hands", { skip, timeout: 60_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
-  // What the map calls 等别人, and whether it is in somebody else's hands.
+  // What the map calls 等别人, and whether it is in somebody else's hands. 「开发」 is the maker's role, 「开发甲」 the maker.
   const cases: Array<{ title: string; waitingOn: string; more?: object; handed?: true; said: RegExp; why: string }> = [
     { title: "把导出改对", waitingOn: "开发乙", handed: true, said: /开发甲 · 等开发乙/, why: "handed in, for another to try" },
-    { title: "订单金额靠右对齐", waitingOn: "开发", more: { working: true }, handed: true, said: /开发甲 · 停住了/, why: "how its Run ended is not known: it waits for its maker" },
-    { title: "按钮按下去有反应", waitingOn: "开发", said: /开发甲 · 停住了/, why: "nothing handed in: held for something of its maker's" },
+    { title: "订单金额靠右对齐", waitingOn: "开发", handed: true, said: /开发甲 · 停住了/, why: "handed in, then its basis changed: the maker looks it over" },
+    { title: "按钮按下去有反应", waitingOn: "开发甲", said: /开发甲 · 停住了/, why: "the maker was asked" },
     { title: "对账单加合计", waitingOn: "导出带上备注", more: { waitingTaskId: uuid(599) }, said: /开发甲 · 等导出带上备注/, why: "another Task is waited for" },
   ];
   const tasks = cases.map((one, n) => ({ id: uuid(500 + n), title: one.title, owner: uuid(100), state: "in_progress" }));
@@ -1248,6 +1248,7 @@ test("today: that whoever made it stands still is not said of a Task that is out
     deliveries: one.handed ? [{ id: uuid(600 + n), taskRevisionId: "rev", technicalResult: "passed", technicalEvidence: "", createdAt: at(3), artifactRef: "repo:a.md", artifactRevision: "1", projectId: uuid(1), actorId: uuid(100) }] : [],
     observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null })]));
   const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { ...details, "resource:goalMap": goalMap, "resource:openWork": read({ tasks, more: false }),
+    [`resource:role:${uuid(100)}`]: read({ id: uuid(100), proposal: { title: "开发" } }),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }), "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
   await toToday(page);
   await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
