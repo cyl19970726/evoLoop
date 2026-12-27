@@ -2,7 +2,7 @@
 // See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, uuid, sessionId, at, read, words, turn, chatOf, open, pages, push, pass, now, type Scene } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, at, read, words, turn, chatOf, open, pages, push, pass, now, toToday, type Scene } from "./desktop-pages-harness";
 
 const seatId = uuid(500), box = `chat:seat:${seatId}`;
 /** A one-pixel picture: enough of a header to be known for one. */
@@ -126,11 +126,96 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     assert.equal((await sent("chat.edit")).length, 1);
     assert.equal(await composer(page).inputValue(), "带着图的话");
     assert.equal(await tray(page).getByTitle("附件「乙.png」不在了").count(), 1);
+    // Pointing is not the only way to it.
+    assert.equal(await tray(page).getByRole("button", { name: "移除 乙.png" }).getAttribute("aria-description"), "附件「乙.png」不在了");
     assert.equal(await send(page).isDisabled(), true);
     await composer(page).press("Enter");
     await tray(page).getByRole("button", { name: "移除 乙.png" }).click();
     assert.equal(await send(page).isDisabled(), false);
     assert.equal((await sent("chat.send")).length, 0);
+  });
+
+  const turnedBackWith = async (page: any, error: { code: string; message: string }, back: Record<string, unknown> = {}) => {
+    const carried = [hanging(1, "甲.png")];
+    await page.evaluate((given: unknown) => { (window as any).back = given; }, { seatId, text: "带着图的话", attachments: carried, ...back });
+    const message = { operationId: uuid(811), messageId: uuid(812), content: "带着图的话", state: "refused", error, createdAt: at(3), attachments: carried };
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat({ outgoing: [message] })) });
+  };
+
+  await t.test("a service from before pictures: the paperclip goes, and is back once the connection has been away", async t => {
+    const { page } = await open(t, dist, scene());
+    await turnedBackWith(page, { code: "INVALID_INPUT", message: "请求里带了这个接口不认识的内容。" });
+    await tray(page).getByRole("status").filter({ hasText: "这个服务收不了图" }).waitFor({ timeout: 5_000 });
+    const clip = page.getByRole("button", { name: "带图或文件" });
+    assert.equal(await clip.count(), 0);
+    await push(page, "link", { state: "offline" });
+    await push(page, "link", { state: "online", chat: true });
+    await clip.waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("what was turned back hangs on the box even when another upload wrote over the note of it", async t => {
+    const { page } = await open(t, dist, scene());
+    await turnedBackWith(page, { code: "MEDIA_NOT_STORED", message: "这句话带的图或文件已经不在了，没有送出。" }, { overwritten: true });
+    await tray(page).getByRole("button", { name: "移除 甲.png" }).waitFor({ timeout: 5_000 });
+    // And it is written down again, for the next start.
+    await page.waitForFunction(() => (window as any).sent.some(([name, input]: [string, any]) => name === "draft.write" && input.key.startsWith("media:") && input.text.includes("甲.png")), undefined, { timeout: 5_000 });
+  });
+
+  await t.test("one that cannot be read after send was pressed: the words are not sent without it", async t => {
+    const { page, sent } = await open(t, dist, scene());
+    await page.evaluate(() => {
+      (window as any).holdUploads = true;
+      const whole = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = function (this: File) {
+        return this.name === "坏.csv" ? new Promise<ArrayBuffer>((_, refuse) => { (window as any).failRead = () => refuse(new Error("gone")); }) : whole.call(this);
+      };
+    });
+    await choose(page, file("甲.png", "image/png", png), file("坏.csv", "text/csv", "a,b\n"));
+    await composer(page).fill("两个对着看");
+    await send(page).click();
+    await page.getByRole("button", { name: "传完就发" }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => !!(window as any).uploading?.length && !!(window as any).failRead, undefined, { timeout: 5_000 });
+    await page.evaluate(() => (window as any).uploading.shift()());
+    await page.evaluate(() => (window as any).failRead());
+    await tray(page).getByRole("status").filter({ hasText: "读不出来" }).waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await page.getByRole("button", { name: "传完就发" }).count(), 0);
+    assert.equal(await composer(page).inputValue(), "两个对着看");
+  });
+
+  /** A place pointed at is above the box; send is pressed while a picture goes up; the person looks elsewhere and comes back. */
+  const waitingWithAPlace = async (t: any) => {
+    const pointed = { kind: "file", label: "登录页.tsx，第 3 行", where: ["src/登录页.tsx:3"], quote: "const a = 1" };
+    const opened = await open(t, dist, scene({ places: { agent: JSON.stringify({ open: false, wide: false, tab: null, pointed }) } })), { page } = opened;
+    const chip = page.getByRole("group", { name: "带着选中的一处" });
+    await chip.waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).holdUploads = true; });
+    await choose(page, file("甲.png", "image/png", png));
+    await composer(page).fill("看这一处");
+    await send(page).click();
+    await page.getByRole("button", { name: "传完就发" }).waitFor({ timeout: 5_000 });
+    await toToday(page);
+    await page.getByRole("button", { name: /^开发甲/ }).first().click();
+    await chip.waitFor({ timeout: 5_000 });
+    const release = async (): Promise<string> => {
+      await page.evaluate(() => (window as any).uploading.shift()());
+      await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+      return (await opened.sent("chat.send"))[0].content;
+    };
+    return { chip, release };
+  };
+
+  await t.test("the place taken off while send waits for an upload does not go with the words", async t => {
+    const { chip, release } = await waitingWithAPlace(t);
+    await chip.getByRole("button", { name: "移除" }).click();
+    assert.equal(await release(), "看这一处");
+  });
+
+  await t.test("the place left on goes with them, and leaves the box the person is looking at", async t => {
+    const { chip, release } = await waitingWithAPlace(t);
+    assert.match(await release(), /登录页\.tsx/);
+    await chip.waitFor({ state: "detached", timeout: 5_000 });
   });
 
   await t.test("after a restart what hangs is there; after the seat changed its main Session, without its bytes it has to be pasted again", async t => {

@@ -4,6 +4,7 @@ import test from "node:test";
 import { cleared, fitName, goUpAgain, imageTypeOf, pasteAttaches, pastedName, readHanging, refused, turnedBack, writeHanging, type Attached, type Hanging } from "../src/shared/attach";
 import { inTurn } from "../src/main/attach";
 import { requestHandler } from "../src/main/requests";
+import { Store, unsentInCopy } from "../src/main/store";
 import { minute, projectId, uuid, type FakeService } from "./fixture/service";
 import { client, seeChat, service, signedIn, tempDir } from "./fixture/setup";
 
@@ -72,9 +73,11 @@ test("words turned back say what is wrong with what they carried, and which of i
   assert.deepEqual(turnedBack({ code: "MEDIA_NOT_STORED", message: "「订单.csv」已经不在了，这句没有送。重新加一次再发。" }, held), { said: "图没了，重贴", bad: ["b"] });
   assert.deepEqual(turnedBack({ code: "MEDIA_NOT_STORED", message: "这句话带的图或文件已经不在了，没有送出。" }, held), { said: "图没了，重贴", bad: ["a", "b"] });
   assert.deepEqual(turnedBack({ code: "IMAGE_INPUT_UNSUPPORTED", message: "这个会话的引擎看不了图" }, held), { said: "它看不了图", bad: ["a"] });
-  assert.deepEqual(turnedBack({ code: "INVALID_REQUEST", message: "请求里带了这个接口不认识的内容" }, held), { said: "这个服务收不了图", bad: ["a", "b"] });
-  assert.equal(turnedBack({ code: "INVALID_REQUEST", message: "内容太长了，最多 16000 个字" }, held), null);
-  assert.equal(turnedBack({ code: "INVALID_REQUEST", message: "请求里带了这个接口不认识的内容" }, []), null);
+  // As a service from before pictures says it: the sentence its route gives, closed with a full stop where the answer is put together.
+  const unknown = { code: "INVALID_INPUT", message: "请求里带了这个接口不认识的内容。" };
+  assert.deepEqual(turnedBack(unknown, held), { said: "这个服务收不了图", bad: ["a", "b"] });
+  assert.equal(turnedBack({ code: "INVALID_INPUT", message: "内容太长了，最多 16000 个字。" }, held), null);
+  assert.equal(turnedBack(unknown, []), null);
 });
 
 test("what hangs on a box reads back as it was written; anything else reads as nothing", () => {
@@ -182,10 +185,32 @@ for (const code of ["MEDIA_NOT_STORED", "IMAGE_INPUT_UNSUPPORTED", "INVALID_REQU
     const value = sent.ok ? sent.value as { operationId: string; state?: string; error?: { code: string; message: string } } : assert.fail(sent.error.message);
     assert.deepEqual([value.state, value.error], ["refused", { code, message: "服务的原话" }]);
     const back = await request("chat.edit", { spaceId, operationId: value.operationId });
-    assert.deepEqual(back, { ok: true, value: { text: "带着图的话", attachments: [one] } });
-    assert.deepEqual(readHanging(app.opened(spaceId)!.store.draft(`media:chat:seat:${seat.seatId}`)).map(item => item.mediaId), [one.mediaId]);
+    // What hangs on the box again is answered as it was written down, so that the page need not read it back.
+    const hung = readHanging(app.opened(spaceId)!.store.draft(`media:chat:seat:${seat.seatId}`));
+    assert.deepEqual(back, { ok: true, value: { text: "带着图的话", attachments: hung } });
+    assert.deepEqual(hung.map(({ uploadedAt: _, ...item }) => item), [one]);
   });
 }
+
+// What the sign-out box says is counted and named from what is written down on this computer.
+test("the words on a box and what hangs there are one thing not yet sent, to whoever the box talks to", t => {
+  const path = `${tempDir(t)}/a.sqlite`, store = new Store(path);
+  const box = (seat: number) => `chat:seat:${uuid(seat)}`, hung = writeHanging([{ mediaId: uuid(701), sessionId: uuid(201), kind: "image", name: "甲.png", byteSize: 4, width: 1, height: 1, uploadedAt: minute(29) }]);
+  store.putResource("team", "", { body: { members: [{ name: "开发甲", chat: { seatId: uuid(500) } }, { name: "开发乙", chat: { seatId: uuid(501) } }] }, version: 1, stale: false });
+  store.setDraft(box(500), "照这张改");
+  store.setDraft(`media:${box(500)}`, hung);
+  // Nobody's words: a note of what was stopped from here names nobody, and keeps nobody's name from being said.
+  store.setDraft(`stopped:${uuid(201)}`, "[\"t1\"]");
+  assert.equal(store.unsent().unsent, 1);
+  assert.deepEqual(store.addressees(), { with: ["开发甲"], unnamed: false });
+  // A picture alone on another box is words to that one too.
+  store.setDraft(`media:${box(501)}`, hung);
+  assert.equal(store.unsent().unsent, 2);
+  assert.deepEqual(store.addressees(), { with: ["开发甲", "开发乙"], unnamed: false });
+  store.close();
+  // The same of a copy nobody has open.
+  assert.deepEqual(unsentInCopy(path), { unsent: 2, unreadable: false, with: ["开发甲", "开发乙"], unnamed: false });
+});
 
 test("a Session's own chat takes no pictures, and nothing larger than the service keeps leaves the computer", async t => {
   const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);

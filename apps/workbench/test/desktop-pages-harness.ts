@@ -93,8 +93,10 @@ const bridge = `function (given) {
       const back = window.back;
       if (!back) return { text: "" };
       drafts.set("chat:seat:" + back.seatId, back.text);
-      drafts.set("media:chat:seat:" + back.seatId, JSON.stringify(back.attachments.map(item => Object.assign({ uploadedAt: new Date().toISOString() }, item))));
-      return { text: back.text, attachments: back.attachments };
+      const hung = back.attachments.map(item => Object.assign({ uploadedAt: new Date().toISOString() }, item));
+      // back.overwritten: an upload that finished just then wrote its own note of the box over this one.
+      if (!back.overwritten) drafts.set("media:chat:seat:" + back.seatId, JSON.stringify(hung));
+      return { text: back.text, attachments: hung };
     },
     // Numbered as they go up. Held until the test lets the next one through, where it says so.
     "chat.attach": input => {
