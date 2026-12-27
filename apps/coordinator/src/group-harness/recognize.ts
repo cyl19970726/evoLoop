@@ -61,7 +61,8 @@ export function commandOf(item: unknown): CommandRecord | null {
   const output = typeof x.aggregatedOutput === "string" ? x.aggregatedOutput : "";
   const exitCode = typeof x.exitCode === "number" && Number.isSafeInteger(x.exitCode) ? x.exitCode : null;
   // The start, else the end: a message the read returned was there no later than either, so neither makes a reply look later than it was read.
-  const ms = [x.startedAtMs, x.completedAtMs].find(v => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < 8.64e15) as number | undefined;
+  // Before the year 10000: a later one is no time, and the database would not take how it is written.
+  const ms = [x.startedAtMs, x.completedAtMs].find(v => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v < 253_402_300_800_000) as number | undefined;
   return { command, output, exitCode, startedAt: ms === undefined ? null : new Date(ms).toISOString() };
 }
 
