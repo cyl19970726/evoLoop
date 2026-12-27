@@ -241,11 +241,11 @@ test("the report reads the file each time, names what is wrong and what waits fo
 test("whatever section is wrong, its reason holds nothing that changes by itself: asked again hours later, the log has its one line", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-01T00:00:00Z") });
   const path = file(), twice = { projectId, timeZone: "Asia/Shanghai" };
-  const contents: Array<[string, unknown]> = [...READ.map((section): [string, unknown] => [section, changed(section, "not this")]), ["projectTimeZones", changed("projectTimeZones", [twice, twice, { projectId: randomUUID(), timeZone: "nowhere" }])],
+  const contents: Array<[string, unknown, (readonly string[])?]> = [...[...READ, "groupHarness"].map((section): [string, unknown] => [section, changed(section, "not this")]), ["directories outside the allowed roots", right(), [join(directory, "elsewhere")]], ["projectTimeZones", changed("projectTimeZones", [twice, twice, { projectId: randomUUID(), timeZone: "nowhere" }])],
     ["ownSessions", { ...changed("projectOwners", [{ projectId, actorId: "somebody" }]), ownSessions: { projects: [{ projectId, actorId: "lead", ownerActorId: "another", root: join(directory, "own"), repositories: [{ id: "app", name: "app", path: join(directory, "app"), defaultBranch: "main" }], models: [{ model: "m", name: "m", runtime: "codex", default: true }] }] } }],
     ["the whole file", "{"]];
-  for (const [section, content] of contents) {
-    const lines: string[] = [], report = configurationReport([], () => loadIntegrations(path, { allowedRoots: null }), line => lines.push(line));
+  for (const [section, content, allowedRoots = null] of contents) {
+    const lines: string[] = [], report = configurationReport([], () => loadIntegrations(path, { allowedRoots }), line => lines.push(line));
     await put(path, content);
     for (let asked = 0; asked < 5; asked++) { assert.notEqual((await report()).state, "ok", section); t.mock.timers.tick(3_661_001); }
     assert.equal(lines.length, 1, `${section}: ${lines.join("\n")}`);
