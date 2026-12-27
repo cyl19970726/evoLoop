@@ -2,7 +2,7 @@
 import { midnightOf, clockTime, type Zone } from "../../../shared/day";
 import { runsSaid, type Row } from "../../../shared/schedules";
 import { Face } from "../team/Face";
-import { dotLook, dotText, saidOf, saidOutside, squareLook, wentWrong } from "./look";
+import { dotLook, dotText, saidOf, saidOutside, squareLook, stretchWords, wentWrong } from "./look";
 
 export interface Who { id: string; name: string }
 
@@ -21,7 +21,7 @@ function Times({ row, zone, now }: { row: Row; zone: Zone; now: number }) {
   // One time of a day is named where it stands; several are read off the hours above.
   const named = ticks.length === 1;
   const stretch = ([first, last]: [number, number]) => ({ left: along(first, from), width: `${(last - first) / day * 100}%` });
-  const between = ([first, last]: [number, number]) => `${clockTime(first, zone)} 到 ${clockTime(last, zone)}`;
+  const between = ([first, last]: [number, number]) => stretchWords(clockTime(first, zone), clockTime(last, zone));
   return (
     <span className="relative block h-full min-h-10 w-full" aria-hidden="true">
       {band && <>

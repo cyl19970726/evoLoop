@@ -34,3 +34,6 @@ export const squareLook = (ran: Ran): string => `h-4 w-3 flex-none rounded-[2px]
  */
 export const room = (width: number | null): { hours: boolean; across: boolean; recent: boolean; step: 3 | 6 } =>
   ({ hours: !width || width >= 760, across: !width || width >= 640, recent: !width || width >= 480, step: width && width < 900 ? 6 : 3 });
+
+/** A stretch by its two times of day; one record, or two within a minute, by the one. */
+export const stretchWords = (first: string, last: string): string => first === last ? first : `${first} 到 ${last}`;

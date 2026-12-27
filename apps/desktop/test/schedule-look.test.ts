@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dotLook, dotText, room, saidOf, squareLook } from "../src/renderer/pages/schedule/look";
+import { dotLook, dotText, room, saidOf, squareLook, stretchWords } from "../src/renderer/pages/schedule/look";
 
 const green = /--role-green/;
 
@@ -38,4 +38,9 @@ test("the day is drawn along the rows only where its hours can be read: in a win
   assert.deepEqual(room(1100), { hours: true, across: true, recent: true, step: 3 });
   assert.deepEqual(room(470), { hours: false, across: false, recent: false, step: 6 });
   assert.deepEqual(room(null), { hours: true, across: true, recent: true, step: 3 }, "not measured yet");
+});
+
+test("a stretch of a band with one record in it is said by that one time", () => {
+  assert.equal(stretchWords("23:32", "23:40"), "23:32 到 23:40");
+  assert.equal(stretchWords("23:40", "23:40"), "23:40");
 });
