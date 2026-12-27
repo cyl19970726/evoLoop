@@ -8,6 +8,7 @@ import { ArrowRight, ArrowUp, ChevronRight, LoaderCircle } from "lucide-react";
 import { everyMinute, midnightOf } from "../../../shared/day";
 import { heardToday, leftOutWords, squadOf } from "../../../shared/heard";
 import { betweenSquads, halfway, loadOf, organised, squadsAt, type Between, type Load, type Named, type SquadShown } from "../../../shared/squads";
+import type { Item } from "../../../shared/steps";
 import { sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
 import { useLink, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -36,9 +37,9 @@ function inRows<T>(all: readonly T[], width: number): T[][] {
   return Array.from({ length: rows }, (_, row) => all.slice(row * each + Math.min(row, over), (row + 1) * each + Math.min(row + 1, over)));
 }
 
-/** From the squads under it up to the one they report to. */
-function Up({ width, count, gap }: { width: number; count: number; gap: number }) {
-  const each = (width - gap * (count - 1)) / count, at = Array.from({ length: count }, (_, n) => each / 2 + n * (each + gap)), middle = width / 2;
+/** From the squads under it up to the one they report to. `gaps`: between each and the next. */
+function Up({ width, gaps }: { width: number; gaps: readonly number[] }) {
+  const sum = (some: readonly number[]) => some.reduce((all, one) => all + one, 0), each = (width - sum(gaps)) / (gaps.length + 1), at = [0, ...gaps].map((_, n) => each / 2 + n * each + sum(gaps.slice(0, n))), middle = width / 2;
   return (
     <svg aria-hidden="true" width={width} height={30} className="block text-muted-foreground">
       <path d={`${at.map(x => `M${x} 30V15`).join("")}M${at[0]} 15H${at.at(-1)}M${middle} 15V3M${middle - 3.5} 6.5 ${middle} 3l3.5 3.5`} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -64,7 +65,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped", [clock, setClock] = useState(Date.now);
   useEffect(() => everyMinute(setClock), []);
   const fileRead = useResource("teamFile"), { read: dayRead, day: today } = useOfToday("teamDay", clock), meRead = useResource("me"), me = meRead.data, decisions = useResource("decisions").data, own = useResource("team"), forYou = useForYou();
-  const { workRead, work, team, stops, settled, missing, flow, now } = useFlow(clock), workOld = useTrust(workRead) === "old", { own: held } = useStops();
+  const { workRead, work, team, stops, settled, missing, flow, now, byOf } = useFlow(clock), workOld = useTrust(workRead) === "old", { own: held } = useStops();
   const members = team?.members, one = members?.find(member => member.id === person)?.id ?? null, shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   const [box, width] = useTrack();
   // From before the messages were kept, it is being read again as well as one of another day.
@@ -79,8 +80,8 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   const { top, squads } = organised(members, file), lead = members.find(member => member.lead) ?? null, of = squadOf(members, file), at = squadsAt(members, file), waiting = sessionsWaitingForYou(decisions);
   // Counted only when the day was read to its end: a part of it would look like all.
   const heard = squads.length && day?.whole && zone && me ? heardToday({ day, members, file, decisions: null, me: me.actorId ?? "", since: midnightOf(clock, zone).toISOString() }) : null;
-  const leftOut = heard && leftOutWords(heard), { pairs, up } = betweenSquads(heard?.all ?? [], of, lead?.id ?? null), known = !!work && settled && !missing;
-  const loads = known ? loadOf([...flow.long, ...flow.fine], at) : null, stuck = known ? halfway(flow.long, at) : [], titles = new Map(squads.map(({ name, title }) => [name, title])), title = (name: string) => titles.get(name) ?? name;
+  const leftOut = heard && leftOutWords(heard), { pairs, up } = betweenSquads(heard?.all ?? [], of, lead?.id ?? null), known = !!work && settled && !missing, seated = (items: readonly Item[]) => items.map(item => ({ ...item, by: byOf(item.taskId, item) }));
+  const loads = known ? loadOf(seated([...flow.long, ...flow.fine]), at) : null, stuck = known ? halfway(seated(flow.long), at) : [], titles = new Map(squads.map(({ name, title }) => [name, title])), title = (name: string) => titles.get(name) ?? name;
   const memberOf = (id: string | null) => members.find(member => member.id === id), nowOf = (member: TeamMember) => memberNow(member, waiting, held, offline);
 
   const mate = ({ id, name }: Named, named: boolean) => {
@@ -92,12 +93,14 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   /** What there is to say of some of them now: how much they are at, who stands still, who waits for the person. */
   const stands = (ids: readonly string[], load: Load | null) => {
     const still = stops.filter(stop => ids.includes(stop.member.id)), names = (some: readonly TeamMember[]) => [...new Set(some.map(each => each.name))].join("、");
-    const asking = members.filter(member => ids.includes(member.id) && nowOf(member).asks && !still.some(stop => stop.member.id === member.id)), parts: Array<[key: string, words: ReactNode]> = [];
+    const all = members.filter(member => ids.includes(member.id)), asking = all.filter(member => nowOf(member).asks && !still.some(stop => stop.member.id === member.id)), works = all.filter(member => nowOf(member).now === "working" && !offline), parts: Array<[key: string, words: ReactNode]> = [];
     if (load?.going) parts.push(["going", `${counted(load.going, work!.more)}在办`]);
+    // At something that is no Task, as answering somebody is. Of a list of everybody the dots say it.
+    else if (load && works.length) parts.push(["works", `${names(works)}在忙`]);
     if (load?.waiting) parts.push(["waiting", `${counted(load.waiting, work!.more)}等着接`]);
     if (still.length) parts.push(["still", <span className="text-destructive">{names(still.map(stop => stop.member))}停住了</span>]);
     if (asking.length) parts.push(["asks", <span className="text-warning">{names(asking)}在等你</span>]);
-    if (!parts.length && load && !work!.more) parts.push(["none", "手上没有活"]);
+    if (!parts.length && load && all.length && all.every(member => nowOf(member).now === "idle")) parts.push(["idle", all.length > 1 ? "都空着" : "空着"]);
     return parts.map(([key, words], n) => <span key={key}>{n > 0 && "，"}{words}</span>);
   };
   const card = ({ name, title: called, lead: head, people }: SquadShown, besides: readonly string[]) => {
@@ -117,7 +120,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   };
 
   const rows = squads.length && width ? inRows(squads, width) : [], longest = stuck[0], since = longest?.item.since ? Math.max(0, now - Date.parse(longest.item.since)) : null;
-  const gapOf = (row: readonly SquadShown[]) => row.some((each, n) => { const next = row[n + 1]; return next && pairs.some(({ from, to }) => from === each.name && to === next.name || from === next.name && to === each.name); }) ? wide : narrow;
+  const way = (from: SquadShown, to: SquadShown) => pairs.find(pair => pair.from === from.name && pair.to === to.name), gapsOf = (row: readonly SquadShown[]) => row.slice(1).map((next, n) => way(row[n]!, next) || way(next, row[n]!) ? wide : narrow);
   const above = squads.length ? top : top.filter(id => id === lead?.id), rest = squads.length ? [] : top.filter(id => id !== lead?.id), called = (id: string): Named => ({ id, name: memberOf(id)!.name });
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -133,15 +136,15 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
                   {!!forYou && <button type="button" onClick={onToday} className="ml-auto flex flex-none items-center gap-1 rounded-sm text-warning hover:underline">等你 {forYou} 件<ChevronRight size={14} aria-hidden="true" /></button>}
                 </section>}
                 {rows.map((row, line) => {
-                  const gap = gapOf(row);
+                  const gaps = gapsOf(row);
                   return (
                     <div key={line}>
-                      {line === 0 && above.length > 0 && width >= 560 ? <Up width={width} count={row.length} gap={gap} /> : <div className="h-3.5" />}
+                      {line === 0 && above.length > 0 && width >= 560 ? <Up width={width} gaps={gaps} /> : <div className="h-3.5" />}
                       <div className="flex items-stretch">
                         {row.map((each, n) => {
-                          const next = row[n + 1], way = (from: SquadShown, to: SquadShown) => pairs.find(pair => pair.from === from.name && pair.to === to.name);
+                          const next = row[n + 1];
                           return [card(each, [row[n - 1], next].flatMap(beside => beside ? [beside.name] : [])),
-                            next && (gap === wide ? <Sides key={`${each.name}>`} there={way(each, next)} back={way(next, each)} title={title} /> : <span key={`${each.name}>`} style={{ width: gap }} className="flex-none" />)];
+                            next && (gaps[n] === wide ? <Sides key={`${each.name}>`} there={way(each, next)} back={way(next, each)} title={title} /> : <span key={`${each.name}>`} style={{ width: gaps[n] }} className="flex-none" />)];
                         })}
                       </div>
                     </div>

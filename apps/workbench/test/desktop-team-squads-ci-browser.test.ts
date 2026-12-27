@@ -25,7 +25,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsSquads() }); await page.setViewportSize({ width: 1440, height: 900 });
     await toSquads(page); await squad(page, "卡在两个组中间").waitFor({ timeout: 5_000 });
     assert.match(await words(squad(page, "统筹")), /^统筹 复盘 等你 \d+ 件$/);
-    assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 B 群助手在等你");
+    assert.equal(await words(squad(page, "接待组")), "接待组 今天报统筹 12 条 A 群助手 组长 A 群助手在忙，B 群助手在等你");
     assert.equal(await words(squad(page, "开发组")), "开发组 今天报统筹 4 条 开发甲 组长 1 件在办，1 件等着接，开发乙停住了");
     assert.equal(await words(squad(page, "体验组")), "体验组 独立体验 统筹直接管 1 件在办，1 件等着接 接待组 3 条", "to one that does not stand beside it, in its own words");
     assert.deepEqual(await mates(page, "接待组"), ["A 群助手，运行中", "B 群助手，在等你", "C 群助手，空闲"]); assert.deepEqual(await mates(page, "开发组"), ["开发甲，运行中", "开发乙，卡住"]);
@@ -59,7 +59,7 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     await push(page, "resource:teamDay", { ...said, data: { ...said.data, whole: false } }); await page.getByRole("status", { name: "今天的还没读全" }).waitFor({ timeout: 3_000 }); assert.equal(await page.getByText(/\d 条/).count(), 0);
     await push(page, "resource:teamDay", failed); await page.getByText("今天谁跟谁说过话没读到").waitFor({ timeout: 3_000 });
     await push(page, "resource:openWork", failed); await page.getByText("哪个组手上有几件没读全").waitFor({ timeout: 3_000 });
-    assert.equal(await words(squad(page, "开发组")), "开发组 开发甲 组长 开发乙停住了"); assert.equal(await page.getByText("手上没有活").count() + await squad(page, "卡在两个组中间").count(), 0);
+    assert.equal(await words(squad(page, "开发组")), "开发组 开发甲 组长 开发乙停住了", "how much they are at is not guessed"); assert.equal(await page.getByText("空着").count() + await squad(page, "卡在两个组中间").count(), 0);
     await push(page, "resource:teamFile", failed); await page.getByText("没读到", { exact: true }).waitFor({ timeout: 3_000 }); assert.equal(await page.getByText("还没分组").count(), 0);
     await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button", { name: "今天" }).click(); await page.getByRole("region", { name: "谁在做什么" }).waitFor({ timeout: 3_000 });
   });
@@ -69,6 +69,6 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsSquads([one("甲", "A 群助手", "B 群助手"), one("乙", null, "C 群助手"), one("丙", "开发甲", "开发乙"), one("丁", null, "独立体验"), one("戊", "没开的", "复盘")]) }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquads(page);
     await squad(page, "戊").waitFor({ timeout: 5_000 }); const top = async (name: string) => Math.round((await squad(page, name).boundingBox())!.y);
     assert.equal(await top("甲"), await top("丙")); assert.equal(await top("丁"), await top("戊")); assert.ok(await top("丁") > await top("甲"));
-    assert.equal(await words(squad(page, "戊")), "戊 今天报统筹 2 条 没开的 组长 手上没有活"); assert.equal(await words(squad(page, "统筹")).then((all: string) => all.startsWith("统筹 等你")), true); assert.equal(await runsOver(page), false);
+    assert.equal(await words(squad(page, "戊")), "戊 今天报统筹 2 条 没开的 组长 空着"); assert.equal(await words(squad(page, "统筹")).then((all: string) => all.startsWith("统筹 等你")), true); assert.equal(await runsOver(page), false);
   });
 });
