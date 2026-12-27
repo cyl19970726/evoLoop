@@ -5,12 +5,12 @@ import { search } from "../../board/parse.mjs";
 import { fit, fitBoard } from "../wall/camera.mjs";
 import { areaOf, kindOf } from "../wall/notes.mjs";
 import { boxOf, elOf } from "../wall/frames.mjs";
-import { h, icon, iconButton, later, toast } from "../base/ui.mjs";
+import { h, icon, iconButton, later, toast, unlessPressed } from "../base/ui.mjs";
 
 /** @type {HTMLElement | null} */ let box = null;
 export const finding = () => !!box;
 let again = () => {};
-on("texts", () => again()); on("index", () => again());
+const anew = unlessPressed(() => [box], () => again()); on("texts", anew); on("index", anew);
 export function closeFind() { again = () => {}; box?.remove(); box = null; document.querySelector(/** @type {any} */ (".stage"))?.focus({ preventScroll: true }); }
 export function openFind(/** @type {HTMLElement} */ stage) {
   if (box) { const field = box.querySelector("input"); field?.focus(); field?.select(); return; }
