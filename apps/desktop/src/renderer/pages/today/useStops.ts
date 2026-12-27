@@ -4,7 +4,7 @@
  */
 import type { TeamMember } from "../../../shared/team";
 import { useResource, useResources } from "../../data/hooks";
-import { stopTitle } from "../agent/rows";
+import { stopCause } from "../agent/rows";
 import { serviceWords } from "../agent/words";
 import { sinceStop, stateOfStop, type StopState } from "../../../shared/waiting";
 export { sinceStop };
@@ -22,7 +22,7 @@ export function useStops() {
     // Read now, and nothing holds it any more.
     if (known?.gate && known.gate.phase !== "blocked") return [];
     const hold = known?.hold ?? null;
-    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopTitle(known?.gate?.failureCategory), since: known?.gate?.blockedSince ?? null, taskId: known?.causeTaskId,
+    return [{ member, sessionId, id: `stop:${sessionId}:${read?.data?.gate?.causeId ?? ""}`, why: hold && serviceWords(hold.code, hold.reason) || null, cause: stopCause(known), since: known?.gate?.blockedSince ?? null, taskId: known?.causeTaskId,
       state: stateOfStop(known, mayRelease) }];
   });
   const own = new Set(stops.filter(stop => stop.state === "words").map(stop => stop.sessionId));
