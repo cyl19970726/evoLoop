@@ -1,6 +1,6 @@
 {
   "mode": "dry-run",
-  "groupKey": "jun",
+  "groupKey": "group-1",
   "groupId": "00000000-0000-4000-8000-000000000003",
   "conversationId": "replace-with-wechat-conversation-id",
   "projectId": "00000000-0000-4000-8000-000000000001",

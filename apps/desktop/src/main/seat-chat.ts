@@ -212,7 +212,8 @@ class SeatRoom {
       // Not here and no connection to read it over: nothing is being read.
       : last && !last.data ? last.freshness === "saved" ? "more" : "loading" : last || this.revealed < segments.length || this.olderSeq() !== null ? "more" : "end";
     if (this.paused && older === "more") { if (this.first(stretches) === this.paused.first) older = "paused"; else this.paused = null; }
-    return { title: data.detail.seat.name, segments: stretches, older, outgoing: this.outgoing(stretches), session: head?.data?.session ?? null };
+    return { title: data.detail.seat.name, segments: stretches, older, outgoing: this.outgoing(stretches), session: head?.data?.session ?? null,
+      uploadsTo: { sessionId: current?.sessionId ?? null, takesImages: data.detail.seat.takesImages ?? null } };
   }
 
   /** What is on its way, what the service keeps for the seat, and what nobody can confirm: each once, and not what is already shown. */
@@ -235,6 +236,7 @@ class SeatRoom {
     const others = [...kept.values()].filter(message => !listed.has(message.messageId) && !there.has(message.messageId)).map((message): OutgoingMessage => {
       const { state, error } = seatOutcome(message);
       return { operationId: message.messageId, messageId: message.messageId, content: message.content, createdAt: message.createdAt, state: state === "sending" ? "sending" : "waiting", error,
+        ...message.attachments ? { attachments: message.attachments.map(({ mediaId, sessionId, kind, name, byteSize, width, height }) => ({ mediaId, sessionId, kind, name, byteSize, width, height })) } : {},
         ...takeable(message), ...message.senderActorId === this.deps.me ? {} : { other: true as const } };
     });
     // Said to one of its Sessions from this computer, as from the card of a question, and not through yet: the seat's words all the same.

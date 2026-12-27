@@ -147,7 +147,7 @@ export function Sidebar({ app, place, onPlace, onOpenSession, onAdd }: { app: Ap
         </nav>
       </div>
 
-      <LinkLine link={link} />
+      <LinkLine link={link} headed={at.kind === "agent"} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button type="button" className="flex h-9 flex-none items-center gap-2 rounded-md px-2.5 text-left text-label text-text-secondary hover:bg-selected-on-shell">

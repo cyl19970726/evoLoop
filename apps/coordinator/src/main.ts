@@ -29,7 +29,7 @@ import { listLeaderEventRecords } from "@evoloop/adapter-postgres/leader-event-r
 import { authConfigSchema, localDecisionPrincipal, hasCurrentStudyReviewer, isProjectPerson, isProjectWriter, personsWhereReadable, readIdentities } from "./auth.js";
 import { idSchema, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession } from "@evoloop/contracts";
 import { buildServer } from "./server.js";
-import { groupsSignedBy, numbersAccess, ownPeople, whoStopped } from "./numbers/access.js";
+import { groupsSignedBy, GroupSigners, numbersAccess, ownPeople, whoStopped } from "./numbers/access.js";
 import { PgNumbers } from "@evoloop/adapter-postgres/numbers";
 import { codexWorkInFlight } from "./runtime/codex-work.js";
 import { createChildDetailSink, createRefusalSink } from "./runtime/child-detail-log.js";
@@ -289,11 +289,14 @@ const integrations = whatStands(loadedAtStart);
 const closedAtStart = (section: string) => loadedAtStart.problems.some(problem => problem.section === section && problem.state === "closed");
 /** What the rounds of the 改进任务 found, once they go. */
 let improvementProblems: () => import("./configuration-sections.js").SectionProblem[] = () => [];
+/** Of the projects where somebody is named for 按词找. */
+const groupSigners = new GroupSigners({ projects: async () => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).groupHarness?.filter(entry => entry.enabled && entry.findReaderActorIds.length).map(entry => entry.projectId) ?? [],
+  groupSessions: projectId => new PgNumbers(pool, projectId).groupSessions(), signer: (projectId, sessionId) => sessionLineBusinessActor(projectId, sessionId) });
 const configurationState = configurationReport(loadedAtStart.problems, async () => {
   const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   // Without the identity file nobody gets in at all: that is not said of this configuration.
   const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
-  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people)] : [], ...improvementProblems()] };
+  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people, groupSigners.of)] : [], ...improvementProblems()] };
 }, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
@@ -1751,6 +1754,7 @@ loops.watch("taskAttention", taskAttentionPump, "tick"); loops.watch("sessionAtt
 loops.watch("decisionDelivery", decisionDeliveryPump, "tick"); loops.watch("groupHarness", groupHarnessPump, "tick"); loops.watch("groupNotices", groupNoticePump, "tick");
 loops.watch("trialReview", trialReviewPump, "tick"); loops.watch("capabilityTrials", capabilityTrials, "tick"); loops.watch("providerRecovery", providerRecoveryPump, "tick");
 loops.watch("collaboration", feishu?.enabled ? collaboration : null, "pump");
+loops.watch("groupSigners", groupSigners, "look"); void groupSigners.look(); setInterval(() => { void groupSigners.look(); }, 30_000).unref();
 const groupsServedBy = async (projectId: string, actorId: string) => groupsSignedBy(await new PgNumbers(pool, projectId).groupSessions(), sessionId => sessionLineBusinessActor(projectId, sessionId), actorId);
 const numbersReads = { configuration: () => loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), identities: currentIdentity };
 const app = await buildServer({ service, seats: seatService, ownSessions, ownSessionQuestions, credentials, observeAcceptanceIdentity: acceptanceIdentity.observe, canWrite: lease.canWrite, newerMigrations, ordinarySubmissions, hubIdentity,

@@ -1,4 +1,4 @@
-# JUN 群门铃
+# 1 号群门铃
 
 将同目录的 `wechat-doorbell.example.json` 复制到运营机的私有目录。填入群 ID、运营项目 ID、群助手会话 ID、门铃身份专用 CLI、微信 skill 脚本和门铃专属状态目录的绝对路径。`owner` 填该群负责人的项目身份。`groupKey` 用来标识群，首次启用后保持稳定。轮询默认 30 秒，未回时限必填。样例的 600 秒仅供演练，正式值由使用者和群负责人确定。
 
@@ -78,7 +78,7 @@ N 必须是群助手这一批实际读到的最后一条事件的游标，不能
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>local.wechat-doorbell.jun</string>
+  <key>Label</key><string>local.wechat-doorbell.group-1</string>
   <key>ProgramArguments</key>
   <array>
     <string>/absolute/path/to/node</string>
