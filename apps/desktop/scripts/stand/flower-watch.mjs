@@ -5,9 +5,12 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { note } from "./pids.mjs";
 
 const [, , root, helper] = process.argv, at = name => join(root, name), read = name => JSON.parse(readFileSync(at(name), "utf8"));
 let said = 0, pending = null;
+// So that `down` can end it with the rest.
+note(root, process.pid, "花店的来信");
 
 async function tick() {
   if (!existsSync(at("stand.json"))) process.exit(0);

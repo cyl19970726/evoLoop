@@ -9,7 +9,6 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { note } from "./pids.mjs";
 import type { Repository } from "./repo.ts";
 
 export const shop: Record<string, string> = {
@@ -82,7 +81,6 @@ function main(where: string | undefined, options: string[]): void {
   const out = openSync(at("group/watch.log"), "a");
   const child = spawn(process.execPath, [fileURLToPath(new URL("flower-watch.mjs", import.meta.url)), root, helper], { cwd: at("group"), detached: true, stdio: ["ignore", out, out], env: { PATH: process.env.PATH } });
   child.unref();
-  note(root, child.pid!, "花店的来信");
   console.log(`花店摆好了。来信：echo '客人甲：……' >> ${at("group/来信.txt")}\n发出的话：${at("group/发出.txt")}\n来信递给 ${helper}；线上那一份的工具：${join(stand.own.online, "shop/arrive.mjs")}`);
 }
 
