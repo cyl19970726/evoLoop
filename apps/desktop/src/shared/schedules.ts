@@ -5,7 +5,7 @@
  */
 import { routineOverdueGraceMinutes, type RoutineHealthItem } from "@evoloop/contracts/routine-health";
 import { dailyRuleInstant, scheduleWallClock, scheduleZoneFormat, type MisfirePolicy, type Occurrence } from "@evoloop/contracts/scheduling";
-import { clockTime, dayOf, midnightOf, type Zone } from "./day";
+import { clockTime, dayOf, midnightOf, readTime, type Zone } from "./day";
 
 const MINUTE = 60_000, DAY = 86_400_000;
 /** Closer together than this, today's times are one band: they are not told apart at the width of a row. */
@@ -77,32 +77,51 @@ export function whenWords(item: RoutineHealthItem, zone: Zone, now: number): str
   return often ? `${often} ${main}` : main;
 }
 
-/** `done`, `doing`, `skipped`: what the last record says of that time; `late`: done, but opened too long after it to be called on time. `missed`: due and no record. `past` / `ahead`: nothing more is known. The rest are what is said of one outside the service. */
-export type Look = "done" | "late" | "doing" | "skipped" | "missed" | "past" | "ahead" | "failed" | "seen" | "unsure" | "waiting";
-export interface Tick { at: number; look: Look }
+/**
+ * What a record says of its own time: `done`, `late` (done, but opened too long after to be called on time), `doing`, `cancelled`, `skipped`, `queued`.
+ * Of a time with no record: `missed` (the service calls it overdue), `waiting` (just passed, the service has not looked yet), `past` (an older service: nothing
+ * more is known), `unsure`, `ahead`. The rest are what is said of one outside the service.
+ */
+export type Look = "done" | "late" | "doing" | "cancelled" | "skipped" | "queued" | "missed" | "past" | "ahead" | "failed" | "seen" | "unsure" | "waiting";
+export interface Tick { at: number; look: Look; /** The record's own words, where there is a record. */ said?: string }
 
 /** Opened longer after its time than the service waits before it calls one overdue. */
 const cameLate = (planned: string, observed: string | null): boolean => observed !== null && Date.parse(observed) - Date.parse(planned) > routineOverdueGraceMinutes * MINUTE;
+
+const lookOf: Record<Ran, Look> = { done: "done", late: "late", open: "doing", cancelled: "cancelled", skipped: "skipped", queued: "queued", unknown: "unsure", failed: "failed", missed: "missed", seen: "seen" };
 
 export function dayTicks(item: RoutineHealthItem, zone: Zone, now: number): { band: boolean; ticks: Tick[] } {
   if (!zone) return { band: false, ticks: [] };
   if (item.rule?.kind === "interval" && item.rule.everyMinutes < bandBelow) return { band: item.state === "active", ticks: [] };
   const [from, to] = todayIn(zone, now), last = item.lastTrigger, ticks: Tick[] = [];
   const near = (a: number, b: number) => Math.abs(a - b) < MINUTE;
-  const recorded = last ? Date.parse(last.plannedAtUtc) : NaN, ran = recorded >= from && recorded < to && recorded <= now;
-  const state = last?.outcome === "created" ? last.task?.state : undefined;
-  const came: Look = last?.outcome === "skipped" ? "skipped" : state === "done" ? (cameLate(last!.plannedAtUtc, last!.observedAtUtc) ? "late" : "done") : state && state !== "cancelled" ? "doing" : "past";
-  for (const at of slots(item, from, to)) {
-    if (ran && near(recorded, at)) ticks.push({ at, look: came });
-    else if (item.state === "active") {
-      const missed = !!item.overdue && near(Date.parse(item.overdue.expectedAtUtc), at);
-      // A series makes its next Task only when it is due, and the last one made is on record: nothing there at a passed time means nothing ran (its first may be another day).
-      if (at <= now && !missed && item.kind === "timed_series") continue;
-      ticks.push({ at, look: missed ? "missed" : at <= now ? "past" : "ahead" });
+  // Every record of today is drawn by what it says itself. An older service and a timed series give only the last one.
+  const listed = listedOf(item);
+  const records = (listed ?? (last ? [{ plannedAtUtc: last.plannedAtUtc, observedAtUtc: last.observedAtUtc, state: last.outcome, task: last.task }] : []))
+    .map(record => runOf(record, zone)).filter(run => run.at >= from && run.at < to && run.at <= now);
+  const drawn = (run: Run, at: number): Tick => ({ at, look: lookOf[run.ran], said: run.said });
+  // Fewer records than the service lists at most are all there are: nothing is known to have been due before the first of them.
+  const first = listed && listed.length < recentListed ? Math.min(...listed.map(record => Date.parse(record.plannedAtUtc))) : -Infinity;
+  const overdue = item.overdue ? Date.parse(item.overdue.expectedAtUtc) : Infinity, checked = item.watermarkUtc ? Date.parse(item.watermarkUtc) : -Infinity;
+  /** What is drawn at a time of the rule that has no record; null: nothing. */
+  const unrecorded = (at: number): Look | null => {
+    if (at > now) return "ahead";
+    if (listed) {
+      if (at > overdue - MINUTE) return "missed";
+      if (now - at <= routineOverdueGraceMinutes * MINUTE && checked < at) return "waiting";
+      return at < first ? null : "unsure";
     }
+    if (near(overdue, at)) return "missed";
+    // A series makes its next Task only when it is due, and the last one made is on record: nothing there at a passed time means nothing ran (its first may be another day).
+    return item.kind === "timed_series" ? null : "past";
+  };
+  for (const at of slots(item, from, to)) {
+    const record = records.find(run => near(run.at, at));
+    if (record) ticks.push(drawn(record, at));
+    else if (item.state === "active") { const look = unrecorded(at); if (look) ticks.push({ at, look }); }
   }
   // It ran today at a time it no longer has: it stays where it ran.
-  if (ran && !ticks.some(tick => near(tick.at, recorded))) ticks.push({ at: recorded, look: came });
+  for (const run of records) if (!ticks.some(tick => near(tick.at, run.at))) ticks.push(drawn(run, run.at));
   return { band: false, ticks: ticks.sort((a, b) => a.at - b.at) };
 }
 
@@ -215,17 +234,29 @@ export type Ran = "done" | "late" | "open" | "cancelled" | "skipped" | "queued" 
 /** `said`: what became of it; `words`: the same after its day and time. */
 export interface Run { at: number; ran: Ran; said: string; words: string }
 
+/** So many of the last records the service lists at most. */
+const recentListed = 7;
+const listedOf = (item: RoutineHealthItem): Recent[] | undefined => (item as RoutineHealthItem & { recent?: Recent[] }).recent;
+
+/** One record as it is drawn and said, on the day's line and among the last times alike. `observedAtUtc` null: nothing says whether it was late. */
+function runOf({ plannedAtUtc, observedAtUtc, state, task }: Omit<Recent, "observedAtUtc"> & { observedAtUtc: string | null }, zone: string): Run {
+  const at = Date.parse(plannedAtUtc), late = state === "created" && cameLate(plannedAtUtc, observedAtUtc);
+  const ran: Ran = state !== "created" ? state : !task ? "unknown" : task.state === "done" ? (late ? "late" : "done") : task.state === "cancelled" ? "cancelled" : "open";
+  const said = ran === "late" ? "晚了才开，办完了" : ran === "open" && late ? "晚了才开，还没办完" : ran === "unknown" ? "开了任务，结果没读到" : outcomeWords(state, task?.state);
+  return { at, ran, said, words: `${dateWords(dayOf(at, zone))} ${clockTime(at, zone)} ${said}` };
+}
+
 /** The last seven of them, oldest first. */
 export function recentRuns(item: RoutineHealthItem, zone: Zone): Run[] {
-  const listed = (item as RoutineHealthItem & { recent?: Recent[] }).recent;
-  if (!zone || !listed) return [];
-  return listed.slice(-7).map(({ plannedAtUtc, observedAtUtc, state, task }) => {
-    const at = Date.parse(plannedAtUtc), late = state === "created" && cameLate(plannedAtUtc, observedAtUtc);
-    const ran: Ran = state !== "created" ? state : !task ? "unknown" : task.state === "done" ? (late ? "late" : "done") : task.state === "cancelled" ? "cancelled" : "open";
-    const said = ran === "late" ? "晚了才开，办完了" : ran === "open" && late ? "晚了才开，还没办完" : ran === "unknown" ? "开了任务，结果没读到" : outcomeWords(state, task?.state);
-    return { at, ran, said, words: `${dateWords(dayOf(at, zone))} ${clockTime(at, zone)} ${said}` };
-  });
+  const listed = listedOf(item);
+  return zone && listed ? listed.slice(-recentListed).map(record => runOf(record, zone)) : [];
 }
+
+/** The line that heads the last times of one that has no record where there should be one. */
+export const overdueLine = (item: RoutineHealthItem, zone: Zone, now: number): string | null => item.overdue && zone ? `${readTime(item.overdue.expectedAtUtc, zone, now)} 该跑，没有记录` : null;
+
+/** Why a time was skipped, where the record says it in words a person can read: nothing is made up for a code that is not known. */
+export const skipWords = (reason: string): string | null => reason === "overlap skipped" ? "上一次开的任务还没办完" : /[\u4e00-\u9fff]/.test(reason) ? reason : null;
 
 /** The squares of a row, said for who cannot see them: everything a square or its words tell apart is told apart here. */
 export function runsSaid(runs: readonly Run[]): string {
