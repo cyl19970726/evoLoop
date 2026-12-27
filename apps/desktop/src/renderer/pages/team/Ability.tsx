@@ -3,10 +3,10 @@
  * it uses, how far it may go, its versions and what work uses it are told by nothing yet, and not drawn.
  */
 import { useState, type ReactNode } from "react";
-import { BookOpen, Check, ChevronRight, type LucideIcon } from "lucide-react";
+import { BookOpen, Check, ChevronRight, FileX2, type LucideIcon } from "lucide-react";
 import { capabilityTried } from "@evoloop/contracts/capability-names";
 import type { TeamSkillsView } from "@evoloop/contracts/role-skills";
-import { generalOf, lapsedWords, type Cell, type Column, type Mark } from "../../../shared/abilities";
+import { generalOf, lapsedWords, lostWords, type Cell, type Column, type Mark } from "../../../shared/abilities";
 import type { Failure } from "../../../shared/bridge";
 import { shortDay, type Zone } from "../../../shared/day";
 import type { TeamMember } from "../../../shared/team";
@@ -28,10 +28,10 @@ export interface Has { member: TeamMember; cell: Cell | null; reading: boolean }
 const order: Mark[] = ["can", "missing", "cannot", "untried"];
 const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" } };
 
-function Card({ icon: Icon, name, children }: { icon: LucideIcon; name: string; children: ReactNode }) {
+function Card({ icon: Icon, name, ink = "text-(--running)", children }: { icon: LucideIcon; name: string; ink?: string; children: ReactNode }) {
   return (
     <section aria-label={name} className="flex min-w-0 flex-col gap-2 rounded-lg border border-line-strong bg-card px-4 py-3.5">
-      <h3 className="flex items-center gap-2 text-[15px] font-semibold"><Icon size={15} aria-hidden="true" className="flex-none text-(--running)" />{name}</h3>
+      <h3 className="flex items-center gap-2 text-[15px] font-semibold"><Icon size={15} aria-hidden="true" className={`flex-none ${ink}`} />{name}</h3>
       {children}
     </section>
   );
@@ -56,7 +56,7 @@ function Whole({ skill }: { skill: SkillRef }) {
   );
 }
 
-export function Ability({ column, all, skill, opened, zone, now, onBack, onPerson }: { column: Column; all: Has[]; skill: SkillRef | null; /** TeamMember.id of the one beside it. */ opened: string | null; zone: Zone; now: number; onBack: () => void; onPerson: (memberId: string) => void }) {
+export function Ability({ column, all, skill, tells, opened, zone, now, onBack, onPerson }: { column: Column; all: Has[]; skill: SkillRef | null; /** Who gets what is written in the box under it; null where there is none. */ tells: string | null; /** TeamMember.id of the one beside it. */ opened: string | null; zone: Zone; now: number; onBack: () => void; onPerson: (memberId: string) => void }) {
   const general = generalOf(column.key);
   const rows = [...all].sort((a, b) => (a.cell ? order.indexOf(a.cell.mark) : order.length) - (b.cell ? order.indexOf(b.cell.mark) : order.length));
   const many = (mark: Mark) => all.filter(({ cell }) => cell?.mark === mark).length, coming = all.filter(({ cell, reading }) => !cell && reading).length, unread = all.filter(({ cell, reading }) => !cell && !reading).length;
@@ -65,14 +65,17 @@ export function Ability({ column, all, skill, opened, zone, now, onBack, onPerso
     coming && `${coming} 个正在读`, unread && `${unread} 个没读到`].filter(Boolean).join("；");
   const how = general ? <Card icon={Check} name="怎么试"><ol className="flex flex-col gap-1.5">{capabilityTried[general].map(step => <li key={step}>{step}</li>)}</ol></Card>
     : (column.about || skill) && <Card icon={BookOpen} name="怎么做">{column.about && <p className="text-pretty">{column.about}</p>}{skill && <Whole key={skill.hash} skill={skill} />}</Card>;
+  // What it would be for is written in the file that is not there: nothing is said of that.
+  const lost = general ? [] : all.filter(({ cell }) => cell?.mark === "missing").map(({ member }) => member.name);
+  const gone = lost.length > 0 && <Card icon={FileX2} name={lostWords} ink="text-destructive"><p className="text-pretty">{lost.join("、")}的岗位写了要用它，可{lostWords}。</p>{tells && <p>要补上，在下面的框里跟{tells}说。</p>}</Card>;
   return (
     <section aria-label={`${column.name}这项能力`} className="flex flex-col gap-4">
       <h2 className="flex min-w-0 items-center gap-2 text-[17px] font-semibold">
         <button data-back type="button" onClick={onBack} className="flex-none rounded-sm text-body font-normal text-text-secondary hover:text-foreground">能力</button>
         <ChevronRight size={14} aria-hidden="true" className="flex-none text-muted-foreground" /><span className="truncate">{column.name}</span>
       </h2>
-      <div className={`grid items-start gap-3.5 ${how ? "grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))]" : ""}`}>
-        {how}
+      <div className={`grid items-start gap-3.5 ${how || gone ? "grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))]" : ""}`}>
+        {(how || gone) && <div className="flex min-w-0 flex-col gap-3.5">{gone}{how}</div>}
         <section aria-label={general ? "谁会" : "谁带着"} className="min-w-0 rounded-lg border border-line-strong bg-card px-4 pt-3.5">
           <h3 className="flex flex-wrap items-baseline gap-x-2.5 text-[15px] font-semibold">{general ? "谁会" : "谁带着"}<span className="text-label font-normal text-text-secondary">{counts}</span></h3>
           <ul className="mt-2">

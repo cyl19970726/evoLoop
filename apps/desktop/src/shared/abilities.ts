@@ -48,6 +48,8 @@ export type Mark = "can" | "missing" | "cannot" | "untried";
 export interface Cell { mark: Mark; at?: string; /** Why not, in the service's words. */ why?: string }
 /** Of an `untried` one with a day. */
 export const lapsedWords = (day: string) => `${day} 试过，不会，现在不算数了`;
+/** Of a `missing` skill: there is none where this one looks for it, or it is where what it runs on does not read. */
+export const lostWords = "找不到它的文件";
 export type Kind = "general" | "skill";
 export interface Column { key: string; name: string; kind: Kind; about: string | null; /** How many were seen to do it. Null: not known of all, or nobody was tried at it, which is not that nobody can. */ can: number | null }
 /** Which of the five that are tried a column is; null for a skill. */
@@ -64,7 +66,7 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
     }
     if (skills) {
       for (const { name } of skills.skills) cells.set(`skill:${name}`, { mark: "untried" });
-      for (const name of skills.missing) if (!cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "missing" });
+      for (const name of skills.missing) if (!cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "missing", why: lostWords });
     }
     return { id: member.id, facts, cells };
   });

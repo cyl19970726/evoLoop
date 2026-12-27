@@ -43,6 +43,7 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
         { provider: "codex", model: "gpt-5.6", results: [tried("run-commands", "has", 0), tried("open-pages", "lacks", 0, "职责没有配浏览器")] },
         { provider: "codex", model: "gpt-5.6", results: [tried("edit-code", "has", -8), tried("see-images", "unsure", -8)] },
         { provider: "claude", model: "claude-opus-5-6", results: [tried("ask-in-turn", "has", 0)] }] }),
+      [`resource:roleStanding:${uuid(105)}`]: read({ provider: "codex", model: "gpt-5.6", lacks: [{ capability: "open-pages", until: null }] }),
       [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
       [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", version: 3, causeId: uuid(600), causeState: "failed", resumeMessageId: null, blockedSince: at("12:36"), failureCategory: "connection_lost" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: true } }) } };
 }
