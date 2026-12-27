@@ -38,6 +38,9 @@
     },
     {
       "path": "../../packages/adapter-git-documents"
+    },
+    {
+      "path": "../../packages/trace-files"
     }
   ]
 }
