@@ -167,6 +167,24 @@ test("团队页: one return, one unheld task, and the cap of five rows", () => {
   assert.equal(flagRowLimit, 5);
 });
 
+// With the queues not read, a task no one is assigned to may be waiting in somebody's line.
+test("团队页: with the queues not read nothing is called 没人接 and nobody is asked to name a person", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const returned = openTask("a", "rework", 3 * dayMs, "dev"), waiting = openTask("f", "unassigned", 18 * hourMs, "use");
+  const groups = [duty("dev", "功能开发", [teamPerson("功能开发 · 实现", [])], [returned]), duty("use", "独立体验", [], [waiting])];
+  const one = flags(groups, [returned, waiting], [], now, true, new Map(), false);
+  assert.deepEqual(one.map(row => row.kind), ["back"], "no 没人接 row");
+  assert.equal(one[0]!.lead, "“任务 a”被打回后搁了 3 天。");
+  assert.equal(one[0]!.rest, "之后没有再交付。排队情况没读到，说不准在谁那里。");
+  const held = openTask("b", "rework", 2 * dayMs, "dev");
+  const two = flags([duty("dev", "功能开发", [teamPerson("功能开发 · 实现", [held])], [returned])], [returned], [], now, true, new Map(), false);
+  assert.equal(two[0]!.lead, "2 项任务被打回后搁了一天以上，最久的 3 天。");
+  assert.equal(two[0]!.rest, "其中 1 项排队情况没读到，其余是各自的事。");
+  const loose = flags([duty("dev", "功能开发", [], [returned, held])], [returned, held], [], now, true, new Map(), false);
+  assert.equal(loose[0]!.rest, "排队情况没读到，说不准在谁那里。");
+  for (const row of [...one, ...two, ...loose]) assert.doesNotMatch(row.lead + row.rest, /没人接|指定人/u);
+});
+
 test("团队页: an agent free for a day with one task says the look agreed for it; only those tasks and the unheld ones are asked", () => {
   const now = Date.parse("2026-12-12T12:00:00Z");
   const held = openTask("a", "awaiting_acceptance", 4 * dayMs + 16 * hourMs, "dev"), loose = openTask("b", "unassigned", dayMs, "dev"), busy = openTask("c", "running", hourMs, "dev");
