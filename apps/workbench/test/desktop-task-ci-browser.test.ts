@@ -200,14 +200,14 @@ test("the Task page: what was handed in opens, the times are the ones that happe
 
   await t.test("once it is out, before and after stand in columns of their own, and the pull request says how it stands", async t => {
     const address = "https://code.example/a/b/pull/12", conditions = ["导出对得上", "清除键点得到"];
-    const seen = (hour: number, words: string[]) => ({ deliveryId: uuid(302), observer: "owner", createdAt: at(hour), result: "used",
+    const seen = (hour: number, words: string[]) => ({ id: uuid(900 + hour), deliveryId: "d1", observer: "owner", createdAt: at(hour), result: "used", reason: "看到了", evidence: "看到了",
       conditionReview: { results: words.map((said, index) => ({ number: index + 1, condition: conditions[index], result: "passed", seen: said })) } });
     const base = detail();
     const task = detail({ task: { ...base.task, state: "in_progress" }, revision: { ...base.revision, acceptance: "1. 导出对得上\n2. 清除键点得到" },
       proposal: { ...base.proposal, acceptanceItems: undefined },
-      deliveries: [{ id: uuid(302), taskRevisionId: "rev", technicalResult: "passed", createdAt: at(3), artifactRef: address, artifactRevision: "a".repeat(40) }],
       observations: [seen(3, ["合并前就对", "合并前点得到"]), seen(6, ["线上也对", "线上点得到"])],
-      completion: { boundary: "used", met: false, handedOver: { deliveryId: uuid(302), handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } });
+      completion: { boundary: "used", met: false, handedOver: { deliveryId: "d1", handedOverAt: at(4) }, liveUse: { plan: { by: "owner", dueAt: at(50), where: "下一次对账" }, records: [] } } },
+      { createdAt: at(3), artifactRef: address, artifactRevision: "a".repeat(40) });
     const scened = scene(task), snapshot = { number: 12, title: "按钮跟着屏幕宽度走", url: address, state: "merged", headBranch: "fix", baseBranch: "main", headSha: "a".repeat(40), commitCount: 1, checks: [] };
     const { page } = await open(t, dist, { ...scened, resources: { ...scened.resources,
       [`resource:taskPullRequests:${taskId}`]: read({ items: [{ number: 12, snapshot, fetchedAt: at(9), stale: false, error: null }] }) } });

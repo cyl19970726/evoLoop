@@ -88,7 +88,8 @@ function PullRequest({ pull, read, called = `PR ${pull.number}` }: { pull: Pull;
   // Each is read by its number in this Project's repository: of an address in another one, what was read is some other pull request.
   const found = read?.find(item => item.number === pull.number)?.snapshot;
   const snapshot = found && (!pull.url || repository(found.url) === repository(pull.url)) ? found : null;
-  return <Named name={snapshot ? <>{called}<span className={`ml-2 text-label ${states[snapshot.state][1]}`}>{states[snapshot.state][0]}</span></> : called}
+  const state = snapshot && states[snapshot.state];
+  return <Named name={state ? <>{called}<span className={`ml-2 text-label ${state[1]}`}>{state[0]}</span></> : called}
     line={snapshot?.title} {...!pull.url && { how: "它的地址没有读到，到代码仓库里按号找。" }}>
     {pull.url && <><Outside url={pull.url} called={`打开 PR ${pull.number}`} /><CopyButton text={pull.url} /></>}
   </Named>;
