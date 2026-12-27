@@ -900,6 +900,36 @@ test("today: what waits for the person is listed once, under 等你, and is not 
   assert.equal(await listed.getByRole("listitem").count(), 3);
 });
 
+test("today: 件 are the Tasks somebody is on: not those that stand stopped, wait for others or are in use, nor an agent on none", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), dev = uuid(100), its = uuid(203), halted = uuid(103);
+  const given = [["在做的那件", "doing", dev], ["返工的那件", "rework", dev], ["等别人的那件", "waiting_other", dev], ["停住的那件", "doing", halted], ["早就用上没关的那件", "used", dev]]
+    .map(([title, place, owner], n) => ({ id: uuid(600 + n), title: title!, place: place!, owner: owner! }));
+  const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
+  const goal = { id: uuid(6000), outcome: "## 订单页让对账的人一次办完\n\n做到一半也能接着做", measure: null };
+  const { page } = await open(t, dist, { chat: chatOf([], []), resources: {
+    "resource:openWork": read({ tasks: given.map(({ id, title, owner }) => ({ id, title, owner, state: "in_progress" })), more: false }),
+    "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:goals": read({ items: [goal], nextCursor: null }),
+    "resource:team": read({ members: [seat("m1", "开发甲", dev, "working", sessionId), seat("m2", "整理", uuid(101), "working", uuid(202)), seat("m3", "独立体验", halted, "blocked", its)] }),
+    [`resource:recovery:${its}`]: read(stopped(false)),
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+      tasks: given.map(({ id, title, place, owner }, n) => ({ id, title, goalId: null, stageId: null, place, since: "2025-12-30T02:00:00.000Z", waitingOn: null, waitingTaskId: null, owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) }),
+  } });
+  await toToday(page);
+  const doing = page.getByRole("region", { name: "正在做" });
+  await doing.getByText("停住的那件").waitFor({ timeout: 5_000 });
+  await page.getByText("1 个停住了").waitFor({ timeout: 5_000 });
+  // Two are being made. The others that are still under way are listed with what holds them, and not counted.
+  assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件/);
+  assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2\b/);
+  for (const words of ["在做的那件", "返工的那件", "等别人的那件", "停住的那件", "整理"]) assert.equal(await doing.getByRole("listitem").filter({ hasText: words }).count(), 1, words);
+  // In use already: it is not being done, so it does not stand here.
+  assert.equal(await doing.getByText("早就用上没关的那件").count(), 0);
+  // A goal is written without the marks its heading was typed with.
+  assert.equal(await page.getByRole("region", { name: "目标" }).getByRole("listitem").innerText(), "订单页让对账的人一次办完");
+});
+
 test("today: back from a Task that no longer waits, its row says so in grey and is not in the number", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), { tasks, map, resources } = underWay();
