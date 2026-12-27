@@ -35,6 +35,10 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     for (const width of [1000, 700]) { await page.setViewportSize({ width, height: 860 }); assert.equal(await runsOver(page), false); assert.match(await words(squad(page, "开发组")), /开发乙停住了/); }
     // One under the other, what each said to the others stands in its own.
     assert.match(await words(squad(page, "接待组")), /开发组 6 条$/);
+    // At work and waiting for the person at once: said of it once.
+    const team = itsSquads().resources["resource:team"] as { data: { members: Array<{ name: string; state: string }> } };
+    await push(page, "resource:team", { ...team, data: { ...team.data, members: team.data.members.map(one => one.name === "B 群助手" ? { ...one, state: "working" } : one) } });
+    await squad(page, "接待组").getByRole("button", { name: "B 群助手，在等你" }).waitFor({ timeout: 3_000 }); await page.waitForTimeout(200); assert.match(await words(squad(page, "接待组")), /A 群助手在忙，B 群助手在等你 开发组/);
   });
 
   await t.test("a face opens that agent beside it and shut again the keyboard is back there; the one that lies between two squads leads to it on 协作", async t => {

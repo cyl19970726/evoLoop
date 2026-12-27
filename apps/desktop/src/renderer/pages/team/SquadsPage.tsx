@@ -93,7 +93,7 @@ export function SquadsPage({ person, onSide, onPart, onPerson, onOpenAgent, onWo
   /** What there is to say of some of them now: how much they are at, who stands still, who waits for the person. */
   const stands = (ids: readonly string[], load: Load | null) => {
     const still = stops.filter(stop => ids.includes(stop.member.id)), names = (some: readonly TeamMember[]) => [...new Set(some.map(each => each.name))].join("、");
-    const all = members.filter(member => ids.includes(member.id)), asking = all.filter(member => nowOf(member).asks && !still.some(stop => stop.member.id === member.id)), works = all.filter(member => nowOf(member).now === "working" && !offline), parts: Array<[key: string, words: ReactNode]> = [];
+    const all = members.filter(member => ids.includes(member.id)), asking = all.filter(member => nowOf(member).asks && !still.some(stop => stop.member.id === member.id)), works = all.filter(member => nowOf(member).now === "working" && !nowOf(member).asks && !offline), parts: Array<[key: string, words: ReactNode]> = [];
     if (load?.going) parts.push(["going", `${counted(load.going, work!.more)}在办`]);
     // At something that is no Task, as answering somebody is. Of a list of everybody the dots say it.
     else if (load && works.length) parts.push(["works", `${names(works)}在忙`]);
