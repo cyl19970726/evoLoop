@@ -38,6 +38,10 @@ function Side(props: Props) {
   const [focus, setFocus] = useState<{ path: string } | null>(null);
   const [port, setPort] = useState<number | null>(null);
   const [picked, setPicked] = useState<SceneRange | null>(null);
+  // Come from 看改动, all of the branch is looked at, for this once: what the person picked themselves is left as it was.
+  const [fromWork, setFromWork] = useState(false);
+  useEffect(() => { if (tab !== "changes") setFromWork(false); }, [tab]);
+  const wanted: SceneRange | null = fromWork && tab === "changes" ? "branch" : picked;
   const to = (next: SceneTab) => { setFocus(null); props.onTab(next); };
   // With somebody to try it the pull request is a Task, and its tab is called so.
   const work = props.workPanel && props.own?.pullRequest ? props.own.work ?? null : null;
@@ -67,11 +71,11 @@ function Side(props: Props) {
     : props.own?.state === "ended" && !(tab === "pr" && props.own.pullRequest) ? "这个会话已经结束。" : null;
   // One span for the number on the tab and the lists under it, read once here and handed down.
   const reading = !none && (tabs.includes("changes") || tab === "files");
-  const uncommitted = useSteadyRead("scene.changes", reading && (tab === "files" || (picked ?? "uncommitted") === "uncommitted") ? { range: "uncommitted" } : null);
+  const uncommitted = useSteadyRead("scene.changes", reading && (tab === "files" || (wanted ?? "uncommitted") === "uncommitted") ? { range: "uncommitted" } : null);
   const waiting = uncommitted.data && !uncommitted.data.unavailable ? uncommitted.data.files.length : props.own?.changes?.files;
   // A session of one's own without a branch, one that only looks or talks, has none to fall back on.
   const bare = !!props.own && !props.own.branch;
-  const range = bare ? picked ?? "uncommitted" : shownRange(picked, waiting);
+  const range = bare ? wanted ?? "uncommitted" : shownRange(wanted, waiting);
   const other = useSteadyRead("scene.changes", reading && range !== "uncommitted" ? { range } : null);
   const listed = range === "uncommitted" ? uncommitted : other;
   // The span picked holds for the changes, over other tabs too. The files are as they are now whatever it is: a turn's list is of how they were
@@ -104,11 +108,11 @@ function Side(props: Props) {
       <div role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className="flex min-h-0 flex-1 flex-col">
         {none ? <p className="px-4 py-3 text-small text-text-secondary">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
-          {tab === "changes" && <Changes props={props} range={range} picked={picked} bare={bare} choose={setPicked} read={listed} focus={focus} />}
+          {tab === "changes" && <Changes props={props} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
-          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { setPort(next); to("preview"); }, toChanges: () => { setPicked("branch"); to("changes"); }, open: url => io.openExternal(url) })
+          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { setPort(next); to("preview"); }, toChanges: () => { to("changes"); setFromWork(true); }, open: url => io.openExternal(url) })
             : <Pr sessionId={props.sessionId} own={props.own} />)}
         </>}
       </div>
