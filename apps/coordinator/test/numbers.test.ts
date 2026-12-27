@@ -79,7 +79,7 @@ type Turn = WorkRecorded["turns"][number]; type Stall = WorkRecorded["stalls"][n
 const turn = (id: string, from: string, until: string | null, more: Partial<Turn> = {}): Turn => ({ id, sessionId: session, taskId: task, from, until, state: until ? "failed" : "running", category: null, begun: true, ...more });
 const stall = (from: string, until: string | null, more: Partial<Stall> = {}): Stall => ({ sessionId: session, cause: "recovery_blocked", from, until, sourceId: "turn-1", nextTaskId: null, ...more });
 const waits = (from: string, until: string | null, more: Partial<Stall> = {}) => stall(from, until, { cause: "queue_overdue", sourceId: "message-1", ...more });
-const stop = (by: string, at: string, more: Partial<WorkRecorded["stops"][number]> = {}) => ({ turnId: "turn-1", sessionId: session, taskId: task, by, at, ...more });
+const stop = (by: string, at: string, more: Partial<WorkRecorded["stops"][number]> = {}) => ({ turnId: "turn-1", sessionId: session, taskId: task, by, at, expected: false, ...more });
 const stopper = (actorId: string): StoppedBy => actorId === "owner" || actorId === "leader" ? "hand" : actorId === "another-agent" ? "agent" : "unknown";
 const nothing = { stalls: [], turns: [], stops: [], holds: [], startFailures: [] };
 const work = (steps: WorkStep[], more: Partial<WorkRecorded> = {}, window = after) => stalledWork({ steps, ...nothing, ...more }, window, now, stopper);
@@ -94,7 +94,7 @@ test("a Session that stands still stands at one Task: the one its Turn was for, 
   // Which one cannot be told, or it is none of those in its hands: beside, and nobody guesses.
   for (const [name, turns, stalls] of [["no Turn", [], [stall(day(13), null)]], ["a Turn for no Task", [turn("turn-1", day(12), day(13), { taskId: null })], [stall(day(13), null)]],
     ["somebody else's Task", [turn("turn-1", day(12), day(13), { taskId: "task-z" })], [stall(day(13), null)]],
-    ["before it had it", [turn("turn-1", day(11), day(12))], [stall("2026-12-11T23:00:00.000Z", null)]]] as const)
+    ["before it had it", [turn("turn-1", day(11), "2026-12-11T22:59:00.000Z")], [stall("2026-12-11T23:00:00.000Z", null)]]] as const)
     assert.deepEqual([work(four, { turns: [...turns], stalls: [...stalls] }).hits.length, name], [0, name]);
   assert.deepEqual([work(four, { stalls: [stall(day(13), null)] }).idle, work(four, { stalls: [stall(day(11), null)] }).idle], [1, 0], "in the window it began in");
 });
@@ -124,6 +124,53 @@ test("what the user or the Leader stopped is no fault; what an agent stopped, or
   assert.deepEqual([work([step("dispatched", day(12))], { stops: [stop("owner", day(13))] }).stopped, work([step("dispatched", day(5))], { stops: [stop("owner", day(13))] }).stopped], [1, 0]);
 });
 
+test("the gate that closes at a Turn is written a little before the end of that Turn", () => {
+  const at = (ms: number) => new Date(Date.parse(day(13)) + ms).toISOString();
+  const found = (ms: number, more: Partial<Turn>, ...stops: Array<ReturnType<typeof stop>>) => { const all = work([step("dispatched", day(12))], { turns: [turn("turn-1", day(12), at(-60_000), { state: "running", begun: false }), turn("turn-1", at(-60_000), at(ms), more)], stops, stalls: [stall(day(13), null)] });
+    return [...said(all), all.stopped]; };
+  for (const ms of [0, 3, 4000]) {
+    assert.deepEqual(found(ms, { category: "quota_exhausted" }), [[[task, "quota_exhausted", 1]], 0, 0]);
+    assert.deepEqual(found(ms, { state: "unknown" }), [[[task, "outcome_unknown", 1]], 0, 0]);
+    assert.deepEqual(found(ms, { category: "quota_exhausted" }, stop("owner", at(-1000))), [[[task, "quota_exhausted", 1]], 0, 1]);
+    assert.deepEqual(found(ms, { state: "interrupted" }, stop("owner", at(-1000))), [[], 0, 1]);
+  }
+  // Lost, found, and lost again a day later: each time it stands for what was so then.
+  const again = [turn("turn-1", day(12), at(3), { state: "unknown" }), turn("turn-1", minute(60), day(14), { category: "native_failure" })];
+  assert.deepEqual(said(work([step("dispatched", day(12))], { turns: again, stalls: [stall(day(13), minute(60), { cause: "message_unknown" }), stall(day(14), null)] })), [[[task, "outcome_unknown", "native_failure", 2]], 0]);
+});
+
+test("one time a Session stood is one, however many wait behind and are written down after", () => {
+  // Four messages came one after the other, none could begin for an hour, then all did. Each is written down from when it came until it began.
+  const ids = ["task-a", "task-b", "task-c", "task-d"], hold = { sessionId: session, category: "quota_exhausted", from: day(13), until: minute(60) };
+  const queue = (about: Array<string | null>, more: Partial<WorkRecorded> = {}) => said(work(four, { holds: [hold], stalls: about.map((nextTaskId, n) => waits(minute(n), minute(61 + n * 5), { sourceId: `message-${n}`, nextTaskId })),
+    turns: about.map((taskId, n) => turn(`message-${n}`, minute(60 + n * 5), minute(65 + n * 5), { taskId, state: "completed" })), ...more }));
+  assert.deepEqual(queue(ids), [[["task-a", "quota_exhausted", 1]], 0]);
+  assert.deepEqual(queue(["task-a", null, null, null]), [[["task-a", "quota_exhausted", 1]], 0]);
+  assert.deepEqual(queue([null, "task-b", "task-c", "task-d"]), [[], 1], "what came next was about no Task");
+  // Nothing has begun so far: it is the one that waits by the record that is open.
+  assert.deepEqual(queue(ids, { turns: [], stalls: [waits(minute(0), minute(20), { nextTaskId: "task-b" }), waits(minute(1), null, { nextTaskId: "task-c" })] }), [[["task-c", "quota_exhausted", 1]], 0]);
+  // task-b was in the line before the message about task-c came, and began first.
+  const began = (taskId: string) => ({ turns: [turn("message-9", minute(60), minute(65), { taskId, state: "completed" })], stalls: [waits(minute(5), minute(70), { nextTaskId: "task-c" })] });
+  assert.deepEqual(queue([], began("task-b")), [[["task-b", "quota_exhausted", 1]], 0]);
+  // What began first was itself sent out only at the end: the other had waited.
+  const late = (at: string) => said(work([step("lined", day(12), session, "task-c"), step("dispatched", at, session, "task-d")], { ...began("task-d") }));
+  assert.deepEqual(late(minute(55)), [[["task-c", "not_started", 1]], 0]);
+  assert.deepEqual(late(minute(20)), [[["task-d", "not_started", 1]], 0], "it waited for forty minutes");
+  const gone = work([step("dispatched", day(13), session, "task-d")], { stalls: [waits(day(12), minute(5)), waits(day(13), null, { nextTaskId: "task-d" })] });
+  assert.deepEqual([gone.hits.map(hit => [hit.taskId, hit.times]), gone.idle], [[["task-d", 1]], 0], "as long as it was sent out");
+});
+
+test("after a Run that somebody asked to stop the Session goes on: what comes next and does not begin stands", () => {
+  const after = (expected: boolean, cause: string, more: Partial<Turn> = {}) => { const all = work(four, { turns: [turn("run-a", day(12), day(13), { state: "interrupted", ...more })], stops: [stop("owner", day(13), { turnId: "run-a", expected })],
+    stalls: [stall(cause === "idle_queue" ? day(13) : "2026-12-12T23:30:00.000Z", minute(180), { cause, sourceId: "message-1", nextTaskId: "task-b" })] }); return [...said(all), all.stopped]; };
+  for (const cause of ["queue_overdue", "idle_queue"]) assert.deepEqual(after(true, cause), [[["task-b", "not_started", 1]], 0, 1], cause);
+  // Interrupted in the middle, its Session is closed until somebody opens it: that is their doing, and nothing behind it is a fault.
+  assert.deepEqual(after(false, "queue_overdue"), [[], 0, 1]);
+  assert.deepEqual(after(true, "queue_overdue", { state: "unknown" }), [[], 0, 1], "asked to stop, and nobody knows whether it did");
+  // An idle Session is only written down as one while its gate is open.
+  assert.deepEqual(after(false, "idle_queue"), [[["task-b", "not_started", 1]], 0, 1]);
+});
+
 test("a message that waits behind a working Session is no standing still; each stretch in which nothing ran is", () => {
   const runs = (n: number, from: string, until: string | null, more: Partial<Turn> = {}) => turn(`turn-${n}`, from, until, { state: until ? "completed" : "running", ...more });
   const found = (turns: Turn[], ...stalls: Stall[]) => said(work([step("dispatched", day(12)), step("dispatched", day(12), session, "task-b")], { turns, stalls }));
@@ -136,8 +183,8 @@ test("a message that waits behind a working Session is no standing still; each s
   assert.deepEqual(found([runs(1, minute(0), minute(10), { sessionId: other })], waits(minute(5), minute(30))), [[], 1], "another Session's Turn");
   // The Turn before it failed: that is what closed the Session, and the Task it was for stands.
   assert.deepEqual(found([runs(1, minute(0), minute(10), { state: "failed", category: "native_failure" })], waits(minute(5), null)), [[[task, "native_failure", 1]], 0]);
-  // One record, two stretches: first nothing began, then a Turn for another Task ran out of quota.
-  assert.deepEqual(found([runs(2, minute(20), minute(70), { taskId: "task-b", state: "failed", category: "quota_exhausted" })], waits(minute(0), minute(490))), [[["task-b", "quota_exhausted", 1]], 1]);
+  // One record, two stretches: first another Task did not begin, then its Turn ran out of quota.
+  assert.deepEqual(found([runs(2, minute(20), minute(70), { taskId: "task-b", state: "failed", category: "quota_exhausted" })], waits(minute(0), minute(490))), [[["task-b", "not_started", "quota_exhausted", 2]], 0]);
 });
 
 test("a message put back in the queue again and again: what it ran is not standing still, and one stretch counts once", () => {
@@ -172,15 +219,15 @@ test("what comes next and does not begin stands still; the ones behind it do not
 test("ten minutes, as long as the work is in that hand", () => {
   const stands = (until: string, ...more: WorkStep[]) => { const all = work([step("dispatched", day(12)), ...more], { turns: [turn("turn-1", day(12), day(13))], stalls: [stall(day(13), until)] }); return [all.hits.length, all.idle]; };
   assert.deepEqual([stands(minute(10)), stands(minute(9))], [[1, 0], [0, 0]]);
-  assert.deepEqual(stands(minute(60), step("dispatched", minute(3), other)), [0, 0], "given to somebody else after three minutes");
+  assert.deepEqual(stands(minute(60), step("dispatched", minute(3), other)), [0, 1], "given to somebody else after three minutes: the Session stood, that Task did not");
   assert.deepEqual(stands(minute(60), step("dispatched", minute(30), other)), [1, 0]);
   const later = work([step("dispatched", day(12)), step("closed", day(14))], { turns: [turn("turn-1", day(12), day(13))], stalls: [stall(day(13), null)] });
   assert.deepEqual(later.hits.map(hit => hit.open), [false], "the Session still stands, the Task no longer waits for it");
 });
 
-test("a start that failed is standing still for the Task it was a start of, until that Task did start", () => {
+test("a start that failed is a number of its own: for the Task it was a start of, until that Task did start", () => {
   const failed = (from: string, until: string | null, taskId = task) => ({ sessionId: session, taskId, cause: "BUSINESS_IDENTITY_UNBOUND", from, until });
-  const hits = (failures: Array<ReturnType<typeof failed>>, sent = day(12)) => work([step("dispatched", sent)], { startFailures: failures }).hits.map(hit => [hit.causes, hit.times, hit.open]);
+  const hits = (failures: Array<ReturnType<typeof failed>>, sent = day(12)) => work([step("dispatched", sent)], { startFailures: failures }).unstarted.map(hit => [hit.causes, hit.times, hit.open]);
   assert.deepEqual(hits([failed(day(13), null)]), [[["BUSINESS_IDENTITY_UNBOUND"], 1, true]]);
   assert.deepEqual(hits([failed(day(13), minute(30)), failed(minute(5), minute(30)), failed(minute(9), minute(30))]), [[["BUSINESS_IDENTITY_UNBOUND"], 1, false]], "tried three times it stood once");
   assert.deepEqual(hits([failed(day(13), minute(5))]), [], "it began five minutes later");
@@ -188,12 +235,13 @@ test("a start that failed is standing still for the Task it was a start of, unti
   assert.equal(work([step("dispatched", day(12))], { startFailures: [failed(day(13), null, "task-b")] }).idle, 0);
   // Three Tasks failed once each: all three stand, not the third.
   const three = ["task-a", "task-b", "task-c"];
-  assert.equal(work(three.map(id => step("dispatched", day(12), session, id)), { startFailures: three.map(id => failed(day(13), null, id)) }).hits.length, 3);
+  assert.equal(work(three.map(id => step("dispatched", day(12), session, id)), { startFailures: three.map(id => failed(day(13), null, id)) }).unstarted.length, 3);
   // Refused before anything else was written about it: it was sent out, and stands.
   const refused = work([step("refused", day(13))], { startFailures: [failed(day(13), null)] });
-  assert.deepEqual([refused.of, refused.hits.length], [1, 1]);
-  // The start that failed closes the Session as well: one time.
-  assert.deepEqual(work([step("dispatched", day(12))], { startFailures: [failed(day(13), null)], turns: [turn("turn-1", day(12), day(13))], stalls: [stall(day(13), null)] }).hits.map(hit => [hit.causes, hit.times]), [[["unread", "BUSINESS_IDENTITY_UNBOUND"], 1]]);
+  assert.deepEqual([refused.of, refused.hits.length, refused.unstarted.length], [1, 0, 1]);
+  // The start that failed closes the Session as well: the Task is in both numbers, each with its own cause.
+  const both = work([step("dispatched", day(12))], { startFailures: [failed(day(13), null)], turns: [turn("turn-1", day(12), day(13))], stalls: [stall(day(13), null)] });
+  assert.deepEqual([both.of, both.hits.map(hit => [hit.taskId, hit.causes, hit.times]), both.unstarted.map(hit => [hit.taskId, hit.causes, hit.times])], [1, [[task, ["unread"], 1]], [[task, ["BUSINESS_IDENTITY_UNBOUND"], 1]]]);
 });
 
 test("both numbers go by when the work was sent out, and one is part of the other", () => {
@@ -205,7 +253,7 @@ test("both numbers go by when the work was sent out, and one is part of the othe
   const twice = [step("dispatched", day(5)), step("released", day(6)), step("dispatched", day(13)), step("released", day(14)), step("dispatched", day(15))];
   assert.deepEqual([work(twice, {}, before).of, work(twice).of], [1, 1]);
   const both = work(twice, { turns: [turn("turn-1", day(13), day(13)), turn("turn-2", day(15), day(16), { category: "native_failure" })], stalls: [stall(day(16), null, { sourceId: "turn-2" }), stall(day(13), day(14))] });
-  assert.deepEqual([both.of, both.hits], [1, [{ taskId: task, at: day(15), sessionId: session, causes: ["native_failure", "unread"], times: 2, open: true }]]);
+  assert.deepEqual([both.of, both.hits], [1, [{ taskId: task, at: day(15), sessionId: session, causes: ["unread", "native_failure"], times: 2, open: true }]]);
   // In the gap between the two it is in neither.
   assert.deepEqual([work([step("dispatched", day(10))], late).of, work([step("dispatched", day(10))], late, before).of], [0, 0]);
   // The first moment of a stretch is in it, its last is not.
@@ -287,13 +335,29 @@ test("a Turn is listed for whoever may open its Session; a Task without the Sess
   assert.doesNotMatch(JSON.stringify(one), /session-1|turn-1/);
   const reads: Fake = { stallsSince: async () => day(1), work: async () => ({ steps: [step("dispatched", day(13)), step("dispatched", day(13), other, "task-b"), step("dispatched", day(13), "person:somebody", "task-c")],
     turns: [turn("turn-1", day(13), day(14), { category: "quota_exhausted" }), turn("turn-2", day(13), day(14), { sessionId: other, taskId: "task-b" })], stops: [stop("owner", day(14), { turnId: "turn-2", sessionId: other, taskId: "task-b" })], holds: [],
-    stalls: [stall(day(14), null), stall(day(14), null, { sessionId: other, sourceId: "turn-2" }), stall(day(15), null, { sessionId: other, sourceId: "turn-3" })], startFailures: [], titles: new Map([[task, "改页面"]]) }) };
+    stalls: [stall(day(14), null), stall(day(14), null, { sessionId: other, sourceId: "turn-2" }), stall(day(15), null, { sessionId: "session-c", sourceId: "turn-3" })], startFailures: [], titles: new Map([[task, "改页面"]]) }) };
   const open = await answer({ measure: "work-stalled" }, reads), shut = await answer({ measure: "work-stalled" }, reads, { mayOpenSession: async () => false });
   const item = { at: day(13), taskId: task, title: "改页面", causes: ["quota_exhausted"], times: 1, stillStalled: true };
   assert.deepEqual([open.after!.items, shut.after!.items], [[{ ...item, sessionId: session }], [item]]);
   assert.deepEqual(open.after!.causes, [{ cause: "quota_exhausted", words: "额度用完", hit: 1 }]);
-  assert.equal(open.after!.words, "派出去 2 件，1 件停住过，共 1 回（额度用完 1 件），1 件还没解开；另有 1 件是人按停的；另有 1 回停住时没挂在活上；另有 1 件派给真人或外面的，没算");
-  assert.deepEqual([open.before!.words, "causes" in open.before!], ["还没碰上，这段里一回也没有，没法比", false]);
+  assert.equal(open.after!.words, "派出去 2 件，1 件停住过，共 1 回（额度用完 1 件），1 件还没解开；0 件没能开工；另有 1 件是人按停的；另有 1 回停住时没挂在活上；另有 1 件派给真人或外面的，没算");
+  assert.deepEqual([open.before!.words, "causes" in open.before!, "unstarted" in open.before!], ["还没碰上，这段里一回也没有，没法比", false, false]);
+});
+
+test("what failed to start is listed by itself, past the same doors, and the answer says that the two are no sum", async () => {
+  const failed = (taskId: string, sessionId: string) => ({ sessionId, taskId, cause: "BUSINESS_IDENTITY_UNBOUND", from: day(14), until: null });
+  const reads = (stalls: SessionStall[]): Fake => ({ stallsSince: async () => day(1), work: async () => ({ steps: [step("dispatched", day(13)), step("dispatched", day(13), other, "task-b")], turns: [turn("turn-1", day(13), day(14))], stops: [], holds: [], stalls,
+    startFailures: [failed(task, session), failed("task-b", other)], titles: new Map([[task, "改页面"], ["task-b", "改接口"]]) }) });
+  const open = (await answer({ measure: "work-stalled" }, reads([stall(day(14), null)]))).after!;
+  assert.deepEqual([open.of, open.hit, open.items.map(item => [item.taskId, item.causes])], [2, 1, [[task, ["unread"]]]]);
+  assert.deepEqual([open.unstarted!.hit, open.unstarted!.causes, open.unstarted!.items.map(item => [item.taskId, item.title, item.sessionId, item.causes])],
+    [2, [{ cause: "BUSINESS_IDENTITY_UNBOUND", words: "没绑业务身份", hit: 2 }], [[task, "改页面", session, ["BUSINESS_IDENTITY_UNBOUND"]], ["task-b", "改接口", other, ["BUSINESS_IDENTITY_UNBOUND"]]]]);
+  assert.equal(open.words, "派出去 2 件，1 件停住过，共 1 回（原因没读到 1 件），1 件还没解开；2 件没能开工，共 2 回（没绑业务身份 2 件），2 件还没解开。同一件可能两边都有，不能相加");
+  assert.doesNotMatch((await answer({ measure: "work-stalled" }, reads([]))).after!.words, /不能相加/);
+  const shut = (await answer({ measure: "work-stalled" }, reads([stall(day(14), null)]), { mayOpenTask: async (_who, _project, taskId) => taskId === task, mayOpenSession: async () => false })).after!;
+  assert.deepEqual([shut.hidden, shut.unstarted!.hit, shut.unstarted!.hidden, shut.unstarted!.items.map(item => [item.taskId, item.sessionId])], [0, 2, 1, [[task, undefined]]]);
+  assert.match(shut.words, /；没能开工的有 1 件你看不了$/);
+  assert.doesNotMatch(JSON.stringify(shut), /改接口|task-b/);
 });
 
 test("real use that went badly, out of the times it was written down", async () => {
@@ -309,6 +373,11 @@ test("only the newest are listed, and each Task is asked about once", async () =
   const found = await answer({ measure: "deliveries-sent-back" }, { deliveries: async window => inAfter(window) ? many : [] }, { mayOpenTask: async () => { times++; return true; } });
   assert.deepEqual([found.after!.hit, found.after!.items.length, found.after!.more, times], [SHOWN + 3, SHOWN, 3, 2]);
   assert.match(found.after!.words, /只列最近 50 件/);
+  const ids = Array.from({ length: SHOWN + 1 }, (_, n) => `task-${n}`);
+  const { unstarted, words } = (await answer({ measure: "work-stalled" }, { stallsSince: async () => day(1), work: async () => ({ steps: ids.map(id => step("dispatched", day(13), session, id)), turns: [], stops: [], holds: [], stalls: [],
+    startFailures: ids.map(taskId => ({ sessionId: session, taskId, cause: "AUTHORIZATION", from: day(14), until: null })), titles: new Map() }) })).after!;
+  assert.deepEqual([unstarted!.hit, unstarted!.items.length, unstarted!.more], [SHOWN + 1, SHOWN, 1]);
+  assert.match(words, /只列最近 50 件/);
 });
 
 test("too slow is no number at all; what is not in the database is not 0; a code belongs to the platform's rejections", async () => {

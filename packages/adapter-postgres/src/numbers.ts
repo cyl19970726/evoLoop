@@ -37,7 +37,8 @@ export interface SessionStall { sessionId: string; cause: string; from: string; 
  * was from then on. `begun`: it ran; else it was reserved, and waited.
  */
 export interface TurnSpan { id: string; sessionId: string; taskId: string | null; from: string; until: string | null; state: string; category: string | null; begun: boolean }
-export interface TurnStop { turnId: string; sessionId: string; taskId: string | null; by: string; at: string }
+/** Somebody stopped a Turn. `expected`: by a mark on the Run, so its end does not close the Session, which goes on with what comes next. */
+export interface TurnStop { turnId: string; sessionId: string; taskId: string | null; by: string; at: string; expected: boolean }
 /** Nothing of this Session's provider began: its quota was used up, or its login was refused. */
 export interface ProviderHeld { sessionId: string; category: string; from: string; until: string | null }
 /** A start of this Task that failed; `until`: when the next one did not. */
@@ -53,6 +54,8 @@ const flowNameOf = (task: string) => `(SELECT a.flow_name FROM task_proposal a J
 
 /** Written down as standing still after $2, and not one the owner opened for themself. */
 const stalledSince = (i: string) => `${i}.project_id=$1 AND (${i}.resolved_at IS NULL OR ${i}.resolved_at>$2) AND NOT EXISTS (SELECT 1 FROM own_session o WHERE o.project_id=${i}.project_id AND o.session_id=${i}.session_id)`;
+
+const told = (key: "state" | "previousState") => `(CASE c.detail->>'${key}' WHEN 'dispatching' THEN 'running' ELSE c.detail->>'${key}' END)`;
 
 export class PgNumbers {
   constructor(private readonly pool: Pool, private readonly projectId: string, private readonly queryMs = NUMBERS_QUERY_MS) {}
@@ -143,7 +146,7 @@ export class NumbersReads {
   async work({ from, to }: NumbersWindow, sentBack: (step: JudgedStep) => boolean): Promise<WorkRecorded> {
     // Of a message and work in the line, the older goes first (`hasOlderQueuedMessage`).
     const stalls = await this.rows(`SELECT i.session_id,i.cause,i.started_at,i.resolved_at,i.source_id,
-        CASE WHEN e.entry_id IS NULL OR i.cause<>'idle_queue' OR m.created_at<e.appended_at THEN m.context_task_id ELSE e.task_id END AS next_task_id
+        CASE WHEN e.entry_id IS NULL OR m.created_at<e.appended_at THEN m.context_task_id ELSE e.task_id END AS next_task_id
       FROM session_stall_incident i LEFT JOIN session_line_entry e ON e.project_id=i.project_id AND e.entry_id=i.cause_queue_entry_id
         LEFT JOIN session_message m ON m.project_id=i.project_id AND m.message_id=i.cause_message_id
       WHERE ${stalledSince("i")} ORDER BY i.started_at,i.attention_id`, from);
@@ -151,23 +154,25 @@ export class NumbersReads {
     const turns = await this.rows(`WITH stalled AS MATERIALIZED (SELECT i.session_id,i.source_id,tstzrange(i.started_at,GREATEST(i.started_at,COALESCE(i.resolved_at,'infinity'))) AS span
           FROM session_stall_incident i WHERE ${stalledSince("i")}),
       spans AS MATERIALIZED (SELECT session_id,range_agg(span) AS spans FROM stalled GROUP BY session_id),
-      changed AS (SELECT c.session_id,c.entity_id,c.run_id,c.message_id,c.detail->>'state' AS state,c.occurred_at AS began,lead(c.detail->>'state') OVER told AS ended_as,lead(c.occurred_at) OVER told AS ended
+      -- Being dispatched and running are one stretch.
+      changed AS (SELECT c.session_id,c.entity_id,c.run_id,c.message_id,${told("state")} AS state,c.occurred_at AS began,lead(${told("state")}) OVER told AS ended_as,lead(c.occurred_at) OVER told AS ended
         FROM session_observation_change c WHERE c.project_id=$1 AND c.session_id IN (SELECT session_id FROM spans) AND c.source_table IN ('runtime_run','session_message_processing')
-          AND c.detail->>'state' IS DISTINCT FROM c.detail->>'previousState' WINDOW told AS (PARTITION BY c.source_table,c.entity_id ORDER BY c.sequence)),
+          AND ${told("state")} IS DISTINCT FROM ${told("previousState")} WINDOW told AS (PARTITION BY c.source_table,c.entity_id ORDER BY c.sequence)),
       -- A message put back in the queue after a rate limit loses its row; what it had is kept as an attempt.
       had AS (SELECT COALESCE(c.run_id,c.message_id) AS id,c.session_id,COALESCE(r.task_id,m.context_task_id) AS task_id,c.began,CASE c.ended_as WHEN 'removed' THEN COALESCE(a.failed_at,c.ended) ELSE c.ended END AS ended,
           CASE c.ended_as WHEN 'removed' THEN 'failed' ELSE COALESCE(c.ended_as,c.state) END AS state,
-          CASE c.ended_as WHEN 'removed' THEN a.failure_category WHEN 'failed' THEN COALESCE(r.failure_category,p.failure_category) END AS category,c.state<>'requested' AS begun
+          CASE c.ended_as WHEN 'removed' THEN a.failure_category WHEN 'failed' THEN COALESCE(r.failure_category,p.failure_category,
+            (SELECT f.cause FROM session_start_event f WHERE f.project_id=$1 AND f.run_id=c.run_id AND f.cause<>'OK' LIMIT 1)) END AS category,c.state<>'requested' AS begun
         FROM changed c LEFT JOIN runtime_run r ON r.project_id=$1 AND r.run_id=c.run_id LEFT JOIN session_message m ON m.project_id=$1 AND m.message_id=c.message_id
           LEFT JOIN session_message_processing p ON p.project_id=$1 AND p.processing_id=c.entity_id LEFT JOIN session_message_rate_limited_attempt a ON a.project_id=$1 AND a.processing_id=c.entity_id
-        WHERE c.state IN ('requested','dispatching','running'))
+        WHERE c.state IN ('requested','running'))
       SELECT had.* FROM had JOIN spans USING(session_id) WHERE (had.ended IS NULL OR had.ended>$2)
         AND (had.id IN (SELECT source_id FROM stalled) OR spans.spans && tstzrange(had.began,GREATEST(had.began,COALESCE(had.ended,'infinity')))) ORDER BY had.began,had.ended`, from);
-    const stops = await this.rows(`SELECT r.run_id AS id,r.session_id,r.task_id,COALESCE(r.stop_requested_by,e.actor_id) AS stopped_by,COALESCE(r.stop_requested_at,e.created_at) AS at
+    const stops = await this.rows(`SELECT r.run_id AS id,r.session_id,r.task_id,COALESCE(r.stop_requested_by,e.actor_id) AS stopped_by,COALESCE(r.stop_requested_at,e.created_at) AS at,r.stop_requested_at IS NOT NULL AS expected
       FROM runtime_run r LEFT JOIN LATERAL (SELECT v.actor_id,v.created_at FROM runtime_record_event v WHERE v.project_id=r.project_id AND v.run_id=r.run_id AND v.kind='run.interruptRequested'
         ORDER BY v.sequence LIMIT 1) e ON r.interrupt_requested
       WHERE r.project_id=$1 AND (r.stop_requested_at>=$2 OR e.created_at>=$2)
-      UNION ALL SELECT p.message_id,p.session_id,m.context_task_id,p.interrupt_actor_id,p.interrupt_requested_at
+      UNION ALL SELECT p.message_id,p.session_id,m.context_task_id,p.interrupt_actor_id,p.interrupt_requested_at,false
       FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id WHERE p.project_id=$1 AND p.interrupt_requested_at>=$2 AND p.interrupt_actor_id IS NOT NULL`, from);
     const holds = await this.rows(`SELECT s.session_id,h.category,h.opened_at,h.released_at FROM runtime_provider_hold h JOIN runtime_session s ON s.project_id=h.project_id AND s.runtime_provider=h.provider
       WHERE h.project_id=$1 AND (h.released_at IS NULL OR h.released_at>$2) AND s.session_id=ANY($3::uuid[]) ORDER BY h.opened_at`, from, [...new Set(stalls.map(x => x.session_id))]);
@@ -200,7 +205,7 @@ export class NumbersReads {
     const ended = (at: Date | null) => at ? iso(at) : null;
     return { stalls: stalls.map(x => ({ sessionId: x.session_id, cause: x.cause, from: iso(x.started_at), until: ended(x.resolved_at), sourceId: x.source_id, nextTaskId: x.next_task_id })),
       turns: turns.map(x => ({ id: x.id, sessionId: x.session_id, taskId: x.task_id, from: iso(x.began), until: ended(x.ended), state: x.state, category: x.category, begun: x.begun })),
-      stops: stops.map(x => ({ turnId: x.id, sessionId: x.session_id, taskId: x.task_id, by: x.stopped_by, at: iso(x.at) })),
+      stops: stops.map(x => ({ turnId: x.id, sessionId: x.session_id, taskId: x.task_id, by: x.stopped_by, at: iso(x.at), expected: x.expected })),
       holds: holds.map(x => ({ sessionId: x.session_id, category: x.category, from: iso(x.opened_at), until: ended(x.released_at) })),
       startFailures: failures.map(x => ({ sessionId: x.session_id, taskId: x.task_id, cause: x.cause, from: iso(x.occurred_at), until: ended(x.started) })),
       titles: new Map(titles.map(x => [x.task_id, x.title])),

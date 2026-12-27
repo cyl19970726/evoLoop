@@ -771,7 +771,7 @@ evoloop numbers platform-rejections --code EXAMPLE_CODE --project PROJECT \
   --installed 2026-12-09T08:00:00+08:00 --checked 2026-12-12T08:00:00+08:00
 ```
 
-`--installed` 是装上的时间，`--checked` 是没参与的人核过“真装上了”的时间，都要带时区。能数的还有 `deliveries-sent-back`、`work-stalled`、`bad-use`；`pull-requests` 只答“库里没有，看账”。先看 `words`，那几句就是结论；`before`、`after` 里有出了几次（`hit`）、一共几回（`of`）和是哪几件（`items`）。`hit` 是空，就是数不出来，原因在 `state`，别当成 0；“还没碰上”是这段里一回也没有，没法比，不是坏事没再出。
+`--installed` 是装上的时间，`--checked` 是没参与的人核过“真装上了”的时间，都要带时区。能数的还有 `deliveries-sent-back`、`work-stalled`、`bad-use`；`pull-requests` 只答“库里没有，看账”。先看 `words`，那几句就是结论；`before`、`after` 里有出了几次（`hit`）、一共几回（`of`）和是哪几件（`items`）。`work-stalled` 另有 `unstarted`，是没能开工的几件，跟 `hit` 可能有同一件，别相加。`hit` 是空，就是数不出来，原因在 `state`，别当成 0；“还没碰上”是这段里一回也没有，没法比，不是坏事没再出。
 
 谁能问、每一种怎么数，见[合同](../architecture/contracts.md#改前改后的数)。没给你开的时候，回答跟问一个不存在的地址一样。
 

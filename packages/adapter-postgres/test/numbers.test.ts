@@ -18,8 +18,8 @@ if (!url || !/^\/evoloop(?:_[a-z0-9]+)*_test$/i.test(new URL(url).pathname)) thr
 const schema = `numbers_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
 const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
 const uow = new PostgresUnitOfWork(pool), projectId = randomUUID(), roleId = randomUUID();
-/** Three Sessions of the team that work, one the owner opened for themself, two of group assistants. */
-const [sessionId, second, third, own, groupSession, otherGroupSession] = Array.from({ length: 6 }, () => randomUUID()) as [string, string, string, string, string, string];
+/** Four Sessions of the team that work, one the owner opened for themself, two of group assistants. */
+const [sessionId, second, third, fourth, own, groupSession, otherGroupSession] = Array.from({ length: 7 }, () => randomUUID()) as [string, string, string, string, string, string, string];
 const groups = [randomUUID(), randomUUID()] as [string, string];
 
 const day = (n: number, hour = 0) => `2026-11-${String(n).padStart(2, "0")}T${String(hour).padStart(2, "0")}:00:00.000Z`;
@@ -27,7 +27,7 @@ const day = (n: number, hour = 0) => `2026-11-${String(n).padStart(2, "0")}T${St
 const asked = { installed: day(9), checked: day(12) }, today = day(20);
 let clock = day(1);
 const deps = { uow, clock: { now: () => clock }, ids: { next: randomUUID }, hasher: { hash: (text: string) => createHash("sha256").update(text).digest("hex") },
-  sessionLineBusinessActor: async (_project: string, id: string) => [sessionId, second, third].includes(id) ? worker.actorId : null };
+  sessionLineBusinessActor: async (_project: string, id: string) => [sessionId, second, third, fourth].includes(id) ? worker.actorId : null };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
 const lead: Principal = { actorId: "lead", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
 const worker: Principal = { actorId: "worker", projectIds: [projectId], permissions: ["task", "document", "session"], decisions: true };
@@ -133,7 +133,7 @@ before(async () => {
       VALUES($1,$2,$3,1,'trial','{}'::jsonb,'lead','trial',$4,'2027-01-01')`, [projectId, roleId, revisionId, day(1)]);
     await client.query("COMMIT");
   } finally { client.release(); }
-  for (const id of [sessionId, second, third]) {
+  for (const id of [sessionId, second, third, fourth]) {
     await apply({ type: "runtime.session.reserve", sessionId: id, roleId, cwd: `/tmp/numbers-${id}`, authorizationScope: "project", sandbox: "danger-full-access", approvalPolicy: "never" }, worker);
     await runtime.beginSessionCreate(projectId, id);
     const saved = (await uow.read(projectId, reader => reader.getRuntimeSession(id)))!;
@@ -249,21 +249,25 @@ test("work that stood still: by when it was sent out, at the Task the Turn was f
   await stall(sessionId, "recovery_blocked", day(13, 11), day(13, 12), await fails(ids.returned, sessionId, day(13, 10), day(13, 11)));
   const still = (await ask("work-stalled")).after!;
   const title = new Map<string, string>(names.map(name => [ids[name], name]));
-  assert.deepEqual(still.items.map(item => [title.get(item.taskId!), item.causes, item.times, item.stillStalled]), [["refused", ["BUSINESS_IDENTITY_UNBOUND"], 1, true], ["returned", ["unread"], 1, false], ["message", ["outcome_unknown"], 1, false],
-    ["unstarted", ["BUSINESS_IDENTITY_UNBOUND", "THREAD_UNAVAILABLE"], 1, false], ["waits", ["not_started"], 1, true], ["quota", ["quota_exhausted"], 1, false]]);
+  assert.deepEqual(still.items.map(item => [title.get(item.taskId!), item.causes, item.times, item.stillStalled]), [["returned", ["unread"], 1, false], ["message", ["outcome_unknown"], 1, false], ["waits", ["not_started"], 1, true], ["quota", ["quota_exhausted"], 1, false]]);
+  assert.deepEqual(still.unstarted!.items.map(item => [title.get(item.taskId!), item.causes, item.times, item.stillStalled]), [["refused", ["BUSINESS_IDENTITY_UNBOUND"], 1, true], ["unstarted", ["BUSINESS_IDENTITY_UNBOUND", "THREAD_UNAVAILABLE"], 1, false]]);
   assert.deepEqual(still.items.filter(item => item.taskId === ids.returned).map(item => item.at), [day(13, 10)], "sent out once more by the Run that followed");
-  assert.deepEqual([still.of, still.hit], [sent.of! + 1, 6]);
-  assert.match(still.words, /6 件停住过，共 6 回（.*额度用完 1 件.*），2 件还没解开；另有 2 件是人按停的；另有 1 回停住时没挂在活上；另有 4 件派给真人或外面的，没算$/);
+  assert.deepEqual([still.of, still.hit, still.unstarted!.hit], [sent.of! + 1, 4, 2]);
+  assert.match(still.words, /4 件停住过，共 4 回（.*额度用完 1 件.*），1 件还没解开；2 件没能开工，共 2 回（.*），1 件还没解开。同一件可能两边都有，不能相加；另有 2 件是人按停的；另有 1 回停住时没挂在活上；另有 4 件派给真人或外面的，没算$/);
 
   // Taken out of the line, it is in nobody's hands, and no longer stands.
   clock = day(19);
   const entry = (await uow.read(projectId, reader => reader.sessionLines!.getSessionLineEntry(first)))!;
   await apply({ type: "line.remove", entryId: first, expectedVersion: entry.version, reason: "先不做" });
-  assert.deepEqual((await ask("work-stalled")).after!.items.filter(item => item.stillStalled).map(item => item.taskId), [ids.refused]);
+  const out = (await ask("work-stalled")).after!;
+  assert.deepEqual([out.items.filter(item => item.stillStalled), out.of, out.hit], [[], still.of, still.hit], "what was sent out stays counted, whatever became of it");
+  // Nor does it when the Task is given up.
+  await apply({ type: "task.cancel", taskId: ids.behind, expectedVersion: await version(ids.behind), reason: "不做了" });
+  assert.equal((await ask("work-stalled")).after!.of, still.of);
 });
 
 test("why nothing began: by the journal the service writes, whoever asks and whenever", async () => {
-  const names = ["lost", "older", "asks", "held", "tried", "reserved"] as const, ids = Object.fromEntries(names.map(name => [name, randomUUID()])) as Record<typeof names[number], string>;
+  const names = ["lost", "older", "asks", "held", "tried", "reserved", "asked", "follows", "kept"] as const, ids = Object.fromEntries(names.map(name => [name, randomUUID()])) as Record<typeof names[number], string>;
   clock = day(12);
   for (const name of names) await create(ids[name], name);
   const found = async () => { const { items, words } = (await ask("work-stalled")).after!; return [names.flatMap(name => items.filter(item => item.taskId === ids[name]).map(item => [name, ...item.causes!, item.times])), Number(/另有 (\d+) 回停住时/.exec(words)?.[1] ?? 0)] as const; };
@@ -305,6 +309,19 @@ test("why nothing began: by the journal the service writes, whoever asks and whe
   await journal("runtime_run", { run_id: runId, session_id: third, task_id: ids.reserved }, [["requested", day(17)]]);
   await stall(third, "queue_overdue", day(17, 1), day(17, 2), asks, { message: asks });
   assert.deepEqual((await found())[0].slice(2), [["asks", "not_started", 1], ["held", "quota_exhausted", 1], ["tried", "rate_limited", 1], ["reserved", "not_started", 1]]);
+  // A Run somebody asked to stop leaves the Session open: what comes next and does not begin stands. It came to the line before the message that is written down.
+  await assign(ids.asked, fourth, day(17)); await assign(ids.kept, fourth, day(17));
+  clock = day(17, 1);
+  const follows = (await apply({ type: "line.append", sessionId: fourth, taskId: ids.follows, expectedTaskVersion: await version(ids.follows), reason: "排队" }) as unknown as { entityId: string }).entityId;
+  await fails(ids.asked, fourth, day(17, 2), day(17, 3), { state: "interrupted", native_turn_id: "turn-m", stop_requested_at: day(17, 2), stop_reason: "x", stop_requested_by: "lead" });
+  const kept = await message(ids.kept, fourth, day(17, 2));
+  await stall(fourth, "queue_overdue", day(17, 2), null, kept, { message: kept, entry: follows });
+  assert.deepEqual((await found())[0].slice(-1), [["follows", "not_started", 1]]);
+  // A Run that was turned away before it could begin says why where that was written down.
+  const refused = await fails(ids.reserved, third, day(18), day(18, 1));
+  await row("session_start_event", { project_id: projectId, session_id: third, cause: "TASK_CHANGED", source: "run", run_id: refused, task_id: ids.reserved, task_revision_id: randomUUID(), occurred_at: day(18, 1) });
+  await stall(third, "recovery_blocked", day(18, 1), day(18, 2), refused);
+  assert.deepEqual((await found())[0].slice(-2), [["reserved", "not_started", "TASK_CHANGED", 2], ["follows", "not_started", 1]]);
 });
 
 test("platform rejections: Turns that asked the platform, by when they started", async () => {

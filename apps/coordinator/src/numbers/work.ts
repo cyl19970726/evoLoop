@@ -1,6 +1,6 @@
 // Which work that was sent out stood still (docs/architecture/contracts.md, 改前改后的数).
 import type { StoppedBy } from "./access.js";
-import type { NumbersWindow, SessionStall, TurnSpan, WorkRecorded, WorkStep } from "@evoloop/adapter-postgres/numbers";
+import type { NumbersWindow, TurnSpan, WorkRecorded, WorkStep } from "@evoloop/adapter-postgres/numbers";
 
 /** One time a Task was sent out, and one stretch of it in somebody's hands: from when until when; null: it still is. */
 interface Held { taskId: string; to: string; session: boolean; sentAt: string; from: string; until: string | null;
@@ -13,6 +13,8 @@ export interface StalledWork {
   of: number;
   /** Of these, the ones that stood still while in hand, newest first. */
   hits: StalledTask[];
+  /** Of the same, the ones that failed to start and did not start for as long. A number of its own: a Task can be in both, so the two are no sum. */
+  unstarted: StalledTask[];
   /** Of these, the ones a Turn of which the owner or the Leader stopped. */
   stopped: number;
   /** How often in the window a Session stood still, and with none of the work it had in hand. */
@@ -70,49 +72,68 @@ export function inHand(steps: readonly WorkStep[]): { sent: Sent[]; held: Held[]
   return { sent, held };
 }
 
-/** One time a Session stood still: at which Task, why, and who had stopped its Turn. */
-interface Stood { sessionId: string; taskId: string | null; cause: string; at: string; until: string | null; stoppedBy: string | null }
+/**
+ * One stretch in which a Session stood still: the Tasks it may have stood at, the likeliest first; why; and who had stopped its Turn. `next`: it stood at what came
+ * next, which can have been sent out since.
+ */
+interface Stood { sessionId: string; taskIds: string[]; next: boolean; cause: string; at: string; until: string | null; stoppedBy: string | null }
 
-/** What one Session had while it stood still. */
-type Had = Pick<WorkRecorded, "turns" | "stops" | "holds">;
-const meets = (one: { from: string; until: string | null }, from: string, until: string | null) => (until === null || one.from < until) && (one.until === null || one.until > from);
+/** What one Session had, each the oldest first. */
+type Had = Pick<WorkRecorded, "stalls" | "turns" | "stops" | "holds">;
+interface Span { from: string; until: string | null }
+/** A stretch in which nothing ran, after `last` and up to `next`; null where the record of it begins or ends without a Turn. */
+interface Gap { at: string; until: string | null; last: TurnSpan | null; next: TurnSpan | null }
+const later = (a: string, b: string) => a > b ? a : b;
+const meets = (one: Span, from: string, until: string | null) => (until === null || one.from < until) && (one.until === null || one.until > from);
 
 /**
- * `had`: its Session's, the oldest first. A message that waits long enough is written down as a stall whatever the Session does meanwhile, and again each time it
- * is put back in the queue; the Session stands only where no Turn of its own runs, and each time that lasts is one.
+ * Where a Session stood. What waits is written down as a stall whatever the Session does meanwhile, again each time it is put back in the queue, and again for the
+ * next that waits, back to when that one came. So the records together say when to look, and each stretch among them in which no Turn ran is one.
  */
-export function stood(stall: SessionStall, had: Had, now: string): Stood[] {
-  const { sessionId } = stall;
-  /** Behind a Turn that failed, or whose end was lost: it stands at that one. */
-  const behind = (turn: TurnSpan, at: string, until: string | null): Stood => {
-    // A Turn that was stopped and failed by itself failed by itself; one stopped after it already stood was not what stood it still.
-    const stop = turn.category ? undefined : had.stops.find(stop => stop.turnId === turn.id && stop.at <= at);
-    return { sessionId, taskId: turn.taskId, at, until, stoppedBy: stop?.by ?? null, cause: turn.category ?? (stop ? "stopped" : turn.state === "unknown" ? "outcome_unknown" : "unread") };
-  };
-  /** Nothing failed, and what comes next does not begin: a Run that was reserved and waited as long, or else what waits. */
-  const before = (at: string, until: string | null): Stood => {
-    const reserved = had.turns.find(turn => !turn.begun && lasts(turn.from > at ? turn.from : at, earlier(turn.until, until) ?? now));
-    return { sessionId, taskId: reserved ? reserved.taskId : stall.nextTaskId, at, until, stoppedBy: null,
-      cause: had.holds.find(hold => meets(hold, at, until))?.category ?? (stall.cause === "connection_unavailable" ? stall.cause : "not_started") };
-  };
-  if (stall.cause === "idle_queue") return [before(stall.from, stall.until)];
-  if (stall.cause === "recovery_blocked" || stall.cause === "message_unknown") {
-    const mine = had.turns.filter(turn => turn.id === stall.sourceId);
-    // The end of a Turn can be lost, found and lost again: the one it stands at is the last before.
-    const turn = mine.findLast(turn => turn.until !== null && turn.until <= stall.from) ?? mine.at(-1);
-    return [turn ? behind(turn, stall.from, stall.until) : { sessionId, taskId: null, cause: "unread", at: stall.from, until: stall.until, stoppedBy: null }];
+function gapsOf({ stalls, turns }: Had, now: string): Gap[] {
+  const covers: Span[] = [], gaps: Gap[] = [];
+  for (const { from, until } of stalls.toSorted((a, b) => a.from < b.from ? -1 : 1)) {
+    const before = covers.at(-1);
+    if (before && (before.until === null || from <= before.until)) before.until = before.until === null || until === null ? null : later(before.until, until);
+    else covers.push({ from, until });
   }
-  const all: Stood[] = [];
-  let at = stall.from, last: TurnSpan | null = null;
-  const free = (until: string | null) => { if (lasts(at, until ?? now)) all.push(last && last.state !== "completed" ? behind(last, at, until) : before(at, until)); };
-  for (const turn of had.turns) {
-    if (!turn.begun || !meets(turn, stall.from, stall.until)) continue;
-    free(turn.from);
-    if (turn.until === null) return all;
-    if (turn.until > at) { at = turn.until; last = turn; }
+  for (const { from, until } of covers) {
+    let at = from, last: TurnSpan | null = null, runs = false;
+    const free = (until: string | null, next: TurnSpan | null) => { if (lasts(at, until ?? now)) gaps.push({ at, until, last, next }); };
+    for (const turn of turns) {
+      if (!turn.begun || !meets(turn, from, until)) continue;
+      free(turn.from, turn);
+      if (turn.until === null) { runs = true; break; }
+      if (turn.until >= at) { at = turn.until; last = turn; }
+    }
+    if (!runs) free(until, null);
   }
-  free(stall.until);
-  return all;
+  return gaps;
+}
+
+/** Each stretch in which it stood, and the one thing it stood at: the Turn that failed, or else what came next. What waits behind that is not standing. */
+export function stood(sessionId: string, had: Had, now: string): Stood[] {
+  return gapsOf(had, now).map((gap): Stood => {
+    const { at, until } = gap, one = { sessionId, at, until }, over = had.stalls.filter(stall => meets(stall, at, until));
+    // Its gate was closed at a Turn. By the beginning of the Turn: its end is written a little later than the gate, and can be lost, found and lost again.
+    const closed = over.find(stall => stall.cause === "recovery_blocked" || stall.cause === "message_unknown"), mine = had.turns.filter(turn => turn.id === closed?.sourceId);
+    const stoodAt = closed ? mine.findLast(turn => turn.from <= closed.from) ?? mine[0] : null;
+    // Only one stall of a Session is written down at a time, so while what waits is, a gate that closes at a Turn is not. It stays open after a Run that somebody
+    // asked to stop, unless nobody knows whether that ended; and it is open wherever an idle Session is written down.
+    const { last } = gap, open = !last || last.state === "completed" || last.state !== "unknown" && had.stops.some(stop => stop.turnId === last.id && stop.expected) || over.some(stall => stall.cause === "idle_queue");
+    const turn = closed ? stoodAt : open ? null : last;
+    if (turn) {
+      // A Turn that was stopped and failed by itself failed by itself; one stopped after it already stood was not what stood it still.
+      const stop = turn.category ? undefined : had.stops.find(stop => stop.turnId === turn.id && stop.at <= at);
+      return { ...one, taskIds: turn.taskId ? [turn.taskId] : [], next: false, stoppedBy: stop?.by ?? null, cause: turn.category ?? (stop ? "stopped" : turn.state === "unknown" ? "outcome_unknown" : "unread") };
+    }
+    if (closed) return { ...one, taskIds: [], next: false, stoppedBy: null, cause: "unread" };
+    // What came next is what did begin in the end, unless it came late itself; a Run that was reserved and waited as long; or what waits now.
+    const reserved = had.turns.find(turn => !turn.begun && lasts(later(turn.from, at), earlier(turn.until, until) ?? now)), waits = over.find(stall => stall.until === null) ?? over.toSorted((a, b) => a.until! < b.until! ? 1 : -1)[0];
+    const next = reserved ? [reserved.taskId] : !gap.next ? [waits?.nextTaskId] : gap.next.taskId ? [gap.next.taskId, waits?.nextTaskId] : [];
+    return { ...one, taskIds: next.filter(taskId => taskId != null), next: true, stoppedBy: null,
+      cause: had.holds.find(hold => meets(hold, at, until))?.category ?? (over.some(stall => stall.cause === "connection_unavailable") ? "connection_unavailable" : "not_started") };
+  });
 }
 
 /** When each time began: two records of one moment are one time. */
@@ -131,35 +152,30 @@ export function stalledWork(work: Omit<WorkRecorded, "titles">, window: NumbersW
   const turnsOf = by(work.turns, turn => turn.sessionId), stopsOf = by(work.stops, stop => stop.sessionId), holdsOf = by(work.holds, hold => hold.sessionId);
   const inWindow = sent.filter(sending => within(sending.at, window));
   const out = new Set(inWindow.filter(sending => sending.session).map(sending => sending.taskId));
-  const holding = (taskId: string | null, sessionId: string, at: string) =>
-    taskId === null ? undefined : heldOf.get(taskId)?.find(mine => mine.to === sessionId && mine.from <= at && (mine.until === null || at < mine.until));
-  const found = new Map<string, Array<Stood & { mine: Held }>>();
-  const idle: Stood[] = [];
-  const add = (one: Stood, isStall: boolean) => {
+  type Found = Map<string, Array<Stood & { mine: Held }>>;
+  const still: Found = new Map(), failed: Found = new Map(), idle: Stood[] = [];
+  const add = (one: Stood, found: Found) => {
     const by = one.stoppedBy === null ? null : who(one.stoppedBy);
-    if (by === "hand" || !lasts(one.at, one.until ?? now)) return;
-    const mine = holding(one.taskId, one.sessionId, one.at);
-    if (!mine) { if (isStall) idle.push(one); return; }
+    if (by === "hand") return;
     // As long as it was in hand: given to somebody else after a minute, it stood for a minute.
-    const until = earlier(one.until, mine.until);
-    if (within(mine.sentAt, window) && lasts(one.at, until ?? now)) (found.get(mine.taskId) ?? found.set(mine.taskId, []).get(mine.taskId)!).push({ ...one, cause: by === "unknown" ? "unread" : one.cause, until, mine });
+    const mine = one.taskIds.flatMap(taskId => heldOf.get(taskId) ?? []).find(mine => mine.to === one.sessionId && (one.next || mine.from <= one.at) && lasts(later(one.at, mine.from), earlier(one.until, mine.until) ?? now));
+    if (!mine) { if (found === still) idle.push(one); return; }
+    if (within(mine.sentAt, window)) (found.get(mine.taskId) ?? found.set(mine.taskId, []).get(mine.taskId)!).push({ ...one, cause: by === "unknown" ? "unread" : one.cause, at: later(one.at, mine.from), until: earlier(one.until, mine.until), mine });
   };
-  for (const stall of work.stalls) {
-    const had = { turns: turnsOf.get(stall.sessionId) ?? [], stops: stopsOf.get(stall.sessionId) ?? [], holds: holdsOf.get(stall.sessionId) ?? [] };
-    for (const one of stood(stall, had, now)) add(one, true);
-  }
+  for (const [sessionId, stalls] of by(work.stalls, stall => stall.sessionId))
+    for (const one of stood(sessionId, { stalls, turns: turnsOf.get(sessionId) ?? [], stops: stopsOf.get(sessionId) ?? [], holds: holdsOf.get(sessionId) ?? [] }, now)) add(one, still);
   // A start that failed: until the Task did start.
-  for (const failure of work.startFailures) add({ ...failure, at: failure.from, stoppedBy: null }, false);
-  const hits = [...found].map(([taskId, all]): StalledTask => {
+  for (const { taskId, from, ...failure } of work.startFailures) add({ ...failure, taskIds: [taskId], next: false, at: from, stoppedBy: null }, failed);
+  const tasks = (found: Found) => [...found].map(([taskId, all]): StalledTask => {
     // Sent out twice in the window it is one Task, shown by its last sending that stood still.
     const last = all.toSorted((a, b) => a.mine.sentAt < b.mine.sentAt ? 1 : -1)[0]!;
     return { taskId, at: last.mine.sentAt, sessionId: last.sessionId, causes: [...new Set(all.map(one => one.cause))], times: times(all, now).length, open: all.some(one => one.until === null) };
-  });
+  }).toSorted((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : a.taskId < b.taskId ? -1 : 1);
   const stopped = new Set(work.stops.filter(stop => who(stop.by) === "hand").flatMap(stop => {
-    const mine = holding(stop.taskId, stop.sessionId, stop.at);
+    const mine = stop.taskId === null ? undefined : heldOf.get(stop.taskId)?.find(mine => mine.to === stop.sessionId && mine.from <= stop.at && (mine.until === null || stop.at < mine.until));
     return mine && within(mine.sentAt, window) ? [mine.taskId] : [];
   }));
-  return { of: out.size, hits: hits.toSorted((a, b) => a.at < b.at ? 1 : a.at > b.at ? -1 : a.taskId < b.taskId ? -1 : 1), stopped: stopped.size,
-    idle: [...by(idle, one => one.sessionId).values()].flatMap(all => times(all, now)).filter(at => within(at, window)).length,
+  return { of: out.size, hits: tasks(still), unstarted: tasks(failed), stopped: stopped.size,
+    idle: idle.filter(one => within(one.at, window)).length,
     outside: new Set(inWindow.map(sending => sending.taskId).filter(taskId => !out.has(taskId))).size };
 }

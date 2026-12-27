@@ -17,10 +17,19 @@ export interface NumberItem {
   times?: number;
   /** Why it was sent back: the first line of each reason. */
   reasons?: string[];
-  /** Why it stood still; `causes` of its side says each in words. */
+  /** Why it stood still, or did not start; `causes` beside the list says each in words. */
   causes?: string[]; stillStalled?: boolean;
 }
-export interface NumberSide extends NumbersWindow {
+/** What is listed of the things counted. */
+interface Listed {
+  items: NumberItem[];
+  /** Of the newest `SHOWN`, how many the asker may not open. */
+  hidden: number;
+  /** How many more there are than the newest `SHOWN`. */
+  more: number;
+}
+type Causes = Array<{ cause: string; words: string; hit: number }>;
+export interface NumberSide extends NumbersWindow, Listed {
   /** `counted`; `notMet`: nothing it could have happened to; `unjudged`: there was, and nobody has looked; `unread`: it cannot be known. */
   state: "counted" | "notMet" | "unjudged" | "unread";
   /** To how many it could have happened; null when that is not known either. */
@@ -28,13 +37,10 @@ export interface NumberSide extends NumbersWindow {
   /** To how many of these it did; null when that is not known. */
   hit: number | null;
   /** Work that stood still, by why: to how many Tasks each happened. */
-  causes?: Array<{ cause: string; words: string; hit: number }>;
+  causes?: Causes;
+  /** Out of the same `of`, the work that failed to start. A number of its own: a Task can be in both, so it is not to be added to `hit`. */
+  unstarted?: Listed & { hit: number; causes: Causes };
   words: string;
-  items: NumberItem[];
-  /** Of the newest `SHOWN`, how many the asker may not open. */
-  hidden: number;
-  /** How many more there are than the newest `SHOWN`. */
-  more: number;
 }
 export interface NumbersAnswer {
   measure: Measure; code?: string; counts: string;
@@ -57,11 +63,13 @@ export const MOST_DAYS = 90, FEW_DAYS = 7, SHOWN = 50;
 /** Why a Turn ended, a start failed or nothing began; anything else is said by its own code. */
 const CAUSES: Record<string, string> = { quota_exhausted: "额度用完", authentication_failed: "登录失效", unsupported_model: "模型用不了", rate_limited: "被限流", provider_rejected: "被模型服务拒绝",
   provider_unavailable: "模型服务没有容量", connection_lost: "连接断了", context_window_exceeded: "上下文太长", budget_exceeded: "超出预算", native_failure: "引擎出错", never_started: "没跑起来", refused_at_start: "没跑起来",
-  outcome_unknown: "结果不明", not_started: "轮到了没开始", connection_unavailable: "引擎连不上", stopped: "被别的智能体叫停", unread: "原因没读到" };
+  outcome_unknown: "结果不明", not_started: "轮到了没开始", connection_unavailable: "引擎连不上", stopped: "被别的智能体叫停", unread: "原因没读到",
+  BUSINESS_IDENTITY_UNBOUND: "没绑业务身份", RECIPIENT_UNBOUND: "没绑业务身份", AUTHORIZATION: "没有授权", TASK_CHANGED: "任务改过了", CLI_ENTRY_UNAVAILABLE: "命令用不了", CLI_HANDOFF_UNAVAILABLE: "命令用不了",
+  CLI_SUBMISSION_UNAVAILABLE: "命令用不了", PREFLIGHT_UNAVAILABLE: "开工前的检查没跑成" };
 const COUNTS: Record<Measure, string> = {
   "platform-rejections": "群助手真跟平台打过交道的几轮里，有几轮退过这个码。按那一轮开始的时间分。",
   "deliveries-sent-back": "交的几份里，有几份被打回。一份被几个人各判一次只算一份。按交付的时间分。",
-  "work-stalled": "派给会话的几件活里，有几件在手上时停下来满 10 分钟。一轮没跑起来的也算派出去，人按停的不算停住。按派出去的时间分。",
+  "work-stalled": "派给会话的几件活里，有几件在手上时停下来满 10 分钟，有几件开工失败、10 分钟里没开起来。一轮没跑起来的也算派出去，人按停的不算停住。按派出去的时间分。",
   "bad-use": "真用过记了几次，有几次记了不好。按那一次真用的时间分。",
   "pull-requests": "从开到合、合到装上、改几回、红几版。",
 };
@@ -76,7 +84,7 @@ export function windowsOf({ installed, checked }: Pick<NumbersQuery, "installed"
 }
 
 /** What one side counted, before anybody asks who may see which. */
-interface Counted { of: number; hits: NumberItem[]; causes?: NumberSide["causes"]; state?: "unjudged" | "unread"; said: string; beside: Array<[number, string]> }
+interface Counted { of: number; hits: NumberItem[]; causes?: Causes; unstarted?: { hits: NumberItem[]; causes: Causes }; state?: "unjudged" | "unread"; said: string; beside: Array<[number, string]> }
 
 async function count(reads: NumbersReads, query: NumbersQuery, windows: { before: NumbersWindow; after: NumbersWindow }, now: string, who: (actorId: string) => Promise<StoppedBy>): Promise<{ since: string | null; before: Counted; after: Counted }> {
   const both = async (one: (window: NumbersWindow) => Promise<Counted>) => ({ before: await one(windows.before), after: await one(windows.after) });
@@ -102,11 +110,16 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
     const stoppers = new Map<string, StoppedBy>();
     for (const actorId of new Set(work.stops.map(stop => stop.by))) stoppers.set(actorId, await who(actorId));
     const one = (window: NumbersWindow): Counted => {
-      const { of, hits, stopped, idle, outside } = stalledWork(work, window, now, actorId => stoppers.get(actorId)!);
-      const causes = [...new Set(hits.flatMap(hit => hit.causes))].map(cause => ({ cause, words: CAUSES[cause] ?? cause, hit: hits.filter(hit => hit.causes.includes(cause)).length }))
-        .toSorted((a, b) => b.hit - a.hit || (a.cause < b.cause ? -1 : 1));
-      return { of, causes, hits: hits.map(hit => ({ at: hit.at, taskId: hit.taskId, title: work.titles.get(hit.taskId) ?? "", sessionId: hit.sessionId, causes: hit.causes, times: hit.times, stillStalled: hit.open })),
-        said: `派出去 ${of} 件，${hits.length} 件停住过` + (hits.length ? `，共 ${hits.reduce((sum, hit) => sum + hit.times, 0)} 回（${causes.map(({ words, hit }) => `${words} ${hit} 件`).join("、")}），${hits.filter(hit => hit.open).length} 件还没解开` : ""),
+      const { of, hits, unstarted, stopped, idle, outside } = stalledWork(work, window, now, actorId => stoppers.get(actorId)!);
+      const told = (tasks: typeof hits, what: string) => {
+        const causes = [...new Set(tasks.flatMap(hit => hit.causes))].map(cause => ({ cause, words: CAUSES[cause] ?? cause, hit: tasks.filter(hit => hit.causes.includes(cause)).length }))
+          .toSorted((a, b) => b.hit - a.hit || (a.cause < b.cause ? -1 : 1));
+        return { causes, hits: tasks.map(hit => ({ at: hit.at, taskId: hit.taskId, title: work.titles.get(hit.taskId) ?? "", sessionId: hit.sessionId, causes: hit.causes, times: hit.times, stillStalled: hit.open })),
+          said: `${tasks.length} 件${what}` + (tasks.length ? `，共 ${tasks.reduce((sum, hit) => sum + hit.times, 0)} 回（${causes.map(({ words, hit }) => `${words} ${hit} 件`).join("、")}），${tasks.filter(hit => hit.open).length} 件还没解开` : "") };
+      };
+      const stood = told(hits, "停住过"), failed = told(unstarted, "没能开工");
+      return { of, causes: stood.causes, hits: stood.hits, unstarted: failed,
+        said: `派出去 ${of} 件，${stood.said}；${failed.said}` + (hits.length && unstarted.length ? "。同一件可能两边都有，不能相加" : ""),
         beside: [[stopped, "件是人按停的"], [idle, "回停住时没挂在活上"], [outside, "件派给真人或外面的，没算"]] };
     };
     return { since: await reads.stallsSince(), before: one(windows.before), after: one(windows.after) };
@@ -137,21 +150,26 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
   const mayTask = (id: string) => once(tasks, id, () => deps.mayOpenTask(principal, projectId, id));
   const maySession = (id: string) => once(sessions, id, () => deps.mayOpenSession(principal, projectId, id));
   const { since } = counted, recorded = measure !== "deliveries-sent-back";
-  const side = async (window: NumbersWindow, { of, hits, causes, said, beside, state: found }: Counted): Promise<NumberSide> => {
-    // Before it was written down, none is no answer.
-    const state = recorded && (since === null || window.to <= since) ? "unread" : found ?? (of ? "counted" : "notMet");
-    const items: NumberItem[] = [];
-    if (state === "counted") for (const hit of hits.slice(0, SHOWN)) {
+  /** The newest of them, each past the door of its own. */
+  const listed = async (hits: readonly NumberItem[]): Promise<Listed> => {
+    const items: NumberItem[] = [], shown = hits.slice(0, SHOWN);
+    for (const hit of shown) {
       const { sessionId, ...rest } = hit;
       if (hit.taskId ? !await mayTask(hit.taskId) : !await maySession(sessionId!)) continue;
       items.push(sessionId && await maySession(sessionId) ? hit : rest);
     }
-    const shown = state === "counted" ? Math.min(hits.length, SHOWN) : 0;
+    return { items, hidden: shown.length - items.length, more: hits.length - shown.length };
+  };
+  const side = async (window: NumbersWindow, { of, hits, causes, unstarted, said, beside, state: found }: Counted): Promise<NumberSide> => {
+    // Before it was written down, none is no answer.
+    const state = recorded && (since === null || window.to <= since) ? "unread" : found ?? (of ? "counted" : "notMet");
+    const counted = state === "counted", list = await listed(counted ? hits : []), other = counted && unstarted ? await listed(unstarted.hits) : null;
     const also = beside.filter(([n]) => n).map(([n, what]) => `另有 ${n} ${what}`);
-    if (shown > items.length) also.push(`有 ${shown - items.length} 件你看不了`);
-    if (hits.length > shown && state === "counted") also.push(`只列最近 ${SHOWN} 件`);
-    return { ...window, state, of: state === "unread" ? null : of, ...(causes && state === "counted" ? { causes } : {}), hit: state === "counted" ? hits.length : null, items, hidden: shown - items.length, more: state === "counted" ? hits.length - shown : 0,
-      words: [state === "counted" ? said : NOT_COUNTED[state], ...also].join("；") };
+    if (list.hidden) also.push(`有 ${list.hidden} 件你看不了`);
+    if (other?.hidden) also.push(`没能开工的有 ${other.hidden} 件你看不了`);
+    if (list.more || other?.more) also.push(`只列最近 ${SHOWN} 件`);
+    return { ...window, state, of: state === "unread" ? null : of, ...(causes && counted ? { causes } : {}), hit: counted ? hits.length : null, ...list,
+      ...(other ? { unstarted: { hit: unstarted!.hits.length, causes: unstarted!.causes, ...other } } : {}), words: [state === "counted" ? said : NOT_COUNTED[state], ...also].join("；") };
   };
   const before = await side(windows.before, counted.before), after = await side(windows.after, counted.after);
   const span = ({ from, to }: NumbersWindow) => `${beijing(from).replace("（北京时间）", "")} 到 ${beijing(to)}`;
