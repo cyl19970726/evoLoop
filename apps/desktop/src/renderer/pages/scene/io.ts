@@ -69,6 +69,9 @@ export interface SceneIO {
   useRead<N extends keyof Reads>(name: N, input: Reads[N]["input"] | null): Read<Reads[N]["data"]>;
   /** Whether the agent has a Turn under way. */
   useWorking(): boolean;
+  /** Says one sentence to whoever is at work here, by the way the chat's box goes and with nothing else: what is picked stays in the box. Null where
+   * it went; else why it did not. */
+  useTell(): (words: string) => Promise<string | null>;
   /** The whole of one command: its output as far as the service keeps it. */
   command(turnId: string, nativeItemId: string): Promise<{ output: string; cut: boolean } | Refused>;
   /** `noExclude`: refused because the service does not know yet how to leave a file out; nothing was undone. */

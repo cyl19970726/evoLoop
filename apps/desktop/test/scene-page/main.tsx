@@ -30,6 +30,7 @@ const io: SceneIO = {
     return input === null ? none : value === undefined ? { ...none, error: "读不到。", again } : { data: value, error: null, reading: false, again };
   }) as SceneIO["useRead"],
   useWorking: () => useSyncExternalStore(subscribe, () => working),
+  useTell: () => async words => { note("tell", words); return (window as any).h.refuse ?? null; },
   command: async (turnId, nativeItemId) => { note("command", turnId, nativeItemId); return given.outputs[nativeItemId] ?? { message: "读不到。" }; },
   undo: async input => {
     note("undo", input);

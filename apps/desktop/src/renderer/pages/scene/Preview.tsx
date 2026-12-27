@@ -362,14 +362,14 @@ function useAskedToStart(sessionId: string, working: boolean): [boolean, () => v
 
 /** Nothing to look at yet: one button that asks for it, in the words the person would have typed. */
 function NoService({ props }: { props: SceneProps }) {
-  const working = useIO().useWorking();
+  const io = useIO(), working = io.useWorking(), tell = io.useTell();
   const [waiting, asked, takeBack] = useAskedToStart(props.sessionId, working);
   const [trouble, setTrouble] = useState<string | null>(null);
   const start = async () => {
     if (waiting) return;
     setTrouble(null);
     asked();
-    const failure = await props.say(startWords);
+    const failure = await tell(startWords);
     if (failure === null) return;
     takeBack();
     setTrouble(failure);

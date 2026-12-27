@@ -731,7 +731,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const shown = (await list.innerText()).replace(/\s+/g, " ");
     for (const words of ["检查 没过", "开发服务 没读到", "终端 没读到", "build/ 里面还有别的"]) assert.ok(shown.includes(words), `${words} in ${shown}`);
     // The whole sentence is on the line itself, for the keyboard and the screen reader.
-    const part = list.getByRole("listitem").filter({ hasText: "build/" });
+    const part = list.getByRole("list", { name: "会删掉的文件" }).getByRole("listitem").filter({ hasText: "build/" });
     await part.focus();
     await page.getByRole("tooltip").filter({ hasText: "没一一列出" }).waitFor({ timeout: 5_000 });
     assert.equal(await part.getAttribute("aria-description"), "build/ 这个目录里还有别的改动，没一一列出");
@@ -757,6 +757,19 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await old.waitFor({ timeout: 5_000 });
     assert.deepEqual((await old.getByRole("listitem").allInnerTexts()).map((item: string) => item.replace(/\s+/g, " ").trim()),
       ["不在任何分支上的提交 没读到", "排着没发出去的话 没读到", "会删掉的忽略文件 没读到"]);
+  });
+
+  await t.test("让它开起来 says its one sentence to the session, and takes nothing else with it", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]) },
+      sceneReads: { processes: { commands: [], services: [], unavailable: null, asOf: at(0), check: null } } });
+    await enter(page, "核对口径");
+    const open_ = page.getByRole("button", { name: "打开右边" });
+    if (await open_.count()) await open_.click();
+    await page.getByRole("tab", { name: "预览" }).click();
+    await page.getByRole("button", { name: "让它开起来" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    const [said] = await sent("chat.send");
+    assert.deepEqual([said.target, said.content, said.whenBusy, !!said.fromBox], [{ seatId: uuid(705) }, "把能在预览里看的服务开起来，开好告诉我地址。", "queue", false]);
   });
 
   await t.test("with nothing left it is simply ended, or put aside", async t => {

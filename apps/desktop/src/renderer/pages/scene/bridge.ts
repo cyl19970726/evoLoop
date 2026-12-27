@@ -37,7 +37,7 @@ function previewOf(spaceId: string, sessionId: string, here: boolean): Preview {
 }
 
 export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO {
-  const { id: spaceId, origin } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id;
+  const { id: spaceId, origin } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id, seatId = own?.seatId;
   /** The same press again, after an answer that did not come, is the same operation: the service does it once. */
   const operations = useRef(new Map<string, string>());
   return useMemo(() => {
@@ -102,8 +102,18 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
         const sessions = useResource("ownSessions").data, team = useResource("team").data;
         return ownId ? sessions?.find(item => item.id === ownId)?.activity === "working" : !!team?.members.some(member => member.sessionId === sessionId && member.state === "working");
       },
+      useTell: () => {
+        const team = useResource("team").data;
+        return async words => {
+          const target = seatId ? { seatId } : team?.members.find(member => member.sessionId === sessionId)?.chat;
+          if (!target) return "现在还聊不了";
+          // Queued: a request of its own, it does not cut into what is being done.
+          const reply = await ask("chat.send", { spaceId, target, content: words, whenBusy: "queue" });
+          return reply.ok ? null : reply.error.message;
+        };
+      },
       terminals,
       preview: previewOf(spaceId, sessionId, isLocal(origin)),
     } satisfies SceneIO;
-  }, [spaceId, origin, sessionId, sessionKey, ownId]);
+  }, [spaceId, origin, sessionId, sessionKey, ownId, seatId]);
 }

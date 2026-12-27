@@ -126,8 +126,16 @@ test("the small box: what did not go through has a red cross; where nothing can 
   assert.deepEqual([await yellow(said), await said.locator("svg.lucide-x").count()], [false, 1]);
   await page.evaluate(() => (window as any).h.setProps({ sayBlocked: "离线，发不出去" }));
   await until(async () => await send.getAttribute("aria-disabled") === "true", "not dimmed");
-  await reasonOf(page, send, "离线，发不出去");
+  // As the keyboard reaches it, from the words; and as the pointer does.
+  await words.focus();
+  await page.keyboard.press("Tab");
+  await page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }).waitFor();
+  assert.deepEqual([await send.getAttribute("aria-description"), await send.evaluate((element: Element) => element === document.activeElement)], ["离线，发不出去", true]);
   await page.keyboard.press("Enter");
+  await words.focus();
+  await page.getByRole("tooltip").waitFor({ state: "detached" });
+  await send.hover();
+  await page.getByRole("tooltip").filter({ hasText: "离线，发不出去" }).waitFor();
   assert.equal((await calls(page, "say")).length, 1);
   assert.equal(await box(page).getByText("离线，发不出去").count(), 0, "written on the page");
   assert.equal(await words.inputValue(), "半句");
@@ -1050,14 +1058,16 @@ test("preview: with nothing to look at, one press asks for it in the chat and tu
   const start = page.getByRole("button", { name: "让它开起来" }), turning = () => start.getAttribute("aria-busy");
   const work = async (value: boolean) => { await page.evaluate((next: boolean) => (window as any).h.work(next), value); await new Promise(done => setTimeout(done, 100)); };
   await start.click();
-  assert.deepEqual(await calls(page, "say"), [["把能在预览里看的服务开起来，开好告诉我地址。", null]]);
+  // The sentence alone: not by the way that takes what is picked along, and the pick is left as it was.
+  assert.deepEqual(await calls(page, "tell"), [["把能在预览里看的服务开起来，开好告诉我地址。"]]);
+  assert.deepEqual([(await calls(page, "say")).length, (await calls(page, "point")).length], [0, 0]);
   assert.equal(await turning(), "true");
   // Turned away and back, it is still the one press, and another does nothing.
   await page.getByRole("tab", { name: "改动" }).click();
   await page.getByRole("tab", { name: "预览" }).click();
   assert.equal(await turning(), "true");
   await start.click({ force: true });
-  assert.equal((await calls(page, "say")).length, 1);
+  assert.equal((await calls(page, "tell")).length, 1);
   // However long the Turn is, it turns; a little after the Turn is over it can be pressed again.
   await work(true);
   await page.clock.runFor(120_000);
