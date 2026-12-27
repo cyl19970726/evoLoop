@@ -3,7 +3,7 @@ import type { StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { RuntimeRunRecord } from "@evoloop/contracts/runtime";
 import type { SessionMessageRecord } from "@evoloop/contracts/session-messages";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
-import type { SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
+import type { SessionExecutionProfile, SessionRecoveryGate, SessionRecoveryView } from "@evoloop/contracts/session-recovery";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { DirectInputCapability } from "@evoloop/contracts/direct-input";
 import type { ResourceName, ResourceRef, ResourceTypes } from "../shared/resources";
@@ -54,9 +54,41 @@ const holds = new Set(["PROVIDER_HELD", "RECOVERY_BLOCKED", "RECOVERY_IN_PROGRES
 const readRecovery: Source["read"] = async (api, projectId, id) => {
   const view = await api.read<SessionRecoveryView>(projectPath(projectId, `/runtime/sessions/${id}/recovery`));
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
+  const profile = profileOf(view.executionProfile);
   const causeTaskId = view.gate?.phase === "blocked" ? await taskOfCause(api, projectId, view.gate) : undefined;
   return { gate: view.gate, hold: hold ?? null, ...causeTaskId !== undefined && { causeTaskId }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
-    ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {} };
+    ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {}, ...profile ? { profile } : {} };
+};
+/**
+ * The model and how hard it thinks, both of one revision: the one the engine last confirmed, where the service says which that is, else the one
+ * the Session is set to. A null effort was never set. Undefined: the service does not say.
+ */
+export function profileOf(profile: SessionExecutionProfile | null | undefined): ResourceTypes["recovery"]["profile"] {
+  if (!profile?.revision) return undefined;
+  const on = !!profile.activeRevisionId && profile.activeModel !== undefined;
+  return { model: (on ? profile.activeModel : profile.revision.model) ?? null, effort: (on ? profile.activeReasoningEffort : profile.revision.reasoningEffort) ?? null };
+}
+/** The answers that say words cannot go into the running Turn, whatever engine it is. */
+const cannotJoin = new Set(["NATIVE_STEER_UNAVAILABLE", "DIRECT_STEER_DISABLED", "DIRECT_GRANT_MISSING", "TURN_STOPPING"]);
+/** Null: this answer says neither, as when the input is busy for a moment. */
+export const canInterject = (able: DirectInputCapability): boolean | null =>
+  able.available && able.mode === "steer" ? true : cannotJoin.has(able.reasonCode) ? false : null;
+/**
+ * When to ask again, after an answer that says neither. A Turn just beginning is answered as busy until the service has its ID, and nothing is
+ * announced when it has it (a message's Turn going from dispatching to running), so the last try comes some seconds later.
+ */
+const askAgain = [300, 300, 1000, 2000, 4000];
+/** Asked while it is busy. An answer that says neither leaves what was known, after a few more tries and no more until something happens. */
+const readInterjectable: Source["read"] = async (api, projectId, id, before) => {
+  const path = projectPath(projectId, `/sessions/${id}/direct-input-capability`);
+  for (let tries = 1; ; tries += 1) {
+    const able = await api.read<DirectInputCapability>(path).catch(error => { if (error instanceof ServiceError && error.status === 401) throw error; return null; });
+    const can = able ? canInterject(able) : null;
+    if (can !== null) return { can };
+    const wait = askAgain[tries - 1];
+    if (wait === undefined) return before as ResourceTypes["interjectable"] | undefined ?? { can: null };
+    await new Promise(done => setTimeout(done, wait));
+  }
 };
 /** Whose Run it stopped in, or what the words were about. It only leads to what was written on that Task: undefined, not read, is no failure, and is asked for again. */
 async function taskOfCause(api: Api, projectId: string, { causeKind, causeId }: SessionRecoveryGate): Promise<string | null | undefined> {
@@ -123,6 +155,7 @@ export const sources: Record<ResourceName, Source> = {
   // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
   ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
   recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true || body.gate?.phase === "blocked" && body.causeTaskId === undefined },
+  interjectable: { read: readInterjectable },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
   discussion: { read: from(id => `/discussions/${id}`) },
@@ -144,7 +177,7 @@ export function affectedBy(event: StoredProjectEvent): Affected[] {
 function affectedByObject(event: StoredProjectEvent): Affected[] {
   const stale = (...refs: ResourceRef[]): Affected[] => refs.map(ref => ({ ref, version: null }));
   // A stop, a release and an answer are each reported only as something of the Session's.
-  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }) : [];
+  const session = (id: string | null) => id ? stale({ name: "session", id }, { name: "recovery", id }, { name: "inputs", id }, { name: "interjectable", id }) : [];
   if (event.kind === "decision.changed") return [...stale({ name: "decisions" }, { name: "goalMap" }), ...session(event.sessionId)];
   if (event.kind === "session.state") return [...session(event.sessionId), ...stale({ name: "teamDay" })];
   const { objectId: id, revision: version } = event;
