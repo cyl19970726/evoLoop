@@ -39,7 +39,8 @@ export function openPanel(/** @type {string} */ to = tab) { tab = to; panel.clas
 export function closePanel() { panel.classList.remove("open"); panel.parentElement?.classList.remove("with-panel"); change(); }
 export const togglePanel = (/** @type {string} */ to) => isOpen() && (tab === to || to === "look" && TABS.some(([id]) => id === tab)) ? closePanel() : openPanel(to);
 /** Code written and not put in yet, as it stands in the panel: nobody else's change takes it away, and it is there again after a look at another tab. @type {any[] | null} */ let typed = null;
-const soon = later(unlessPressed(() => [panel], () => { if (isOpen()) { if (tab === "code" && typed) return; if (inside.contains(document.activeElement) && /^(input|textarea|select)$/.test(document.activeElement?.localName ?? "") && !/^(checkbox|color)$/.test(/** @type {any} */ (document.activeElement).type)) { dirty = true; return; } draw(); } }), 40);
+// Of what is inside only the lists: a remark or a version goes by its number. The rest goes by where things stand on a board, and that may be another place by now.
+const soon = later(unlessPressed(() => [tabs, LISTS[tab] ? inside : null], () => { if (isOpen()) { if (tab === "code" && typed) return; if (inside.contains(document.activeElement) && /^(input|textarea|select)$/.test(document.activeElement?.localName ?? "") && !/^(checkbox|color)$/.test(/** @type {any} */ (document.activeElement).type)) { dirty = true; return; } draw(); } }), 40);
 
 function draw() {
   dirty = false;

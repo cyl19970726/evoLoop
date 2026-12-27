@@ -81,7 +81,8 @@ function put(/** @type {HTMLElement} */ box, /** @type {() => { x: number, y: nu
 }
 const grow = (/** @type {HTMLTextAreaElement} */ field) => { field.style.height = "auto"; field.style.height = `${field.scrollHeight}px`; stand(); };
 function writer(/** @type {string} */ key, /** @type {string} */ label, /** @type {(text: string) => Promise<void>} */ send) {
-  const go = async () => { const text = field.value.trim(); if (!text) return; button.disabled = true; try { await send(text); drafts.delete(key); S.drafts.delete(key); field.value = ""; shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
+  // The hand stays in the field, whatever was pressed to send; what is typed on meanwhile is the next remark.
+  const go = async () => { const all = field.value, text = all.trim(); if (!text || button.disabled) return; field.focus({ preventScroll: true }); button.disabled = true; try { await send(text); drafts.delete(key); S.drafts.delete(key); field.value = field.value.startsWith(all) ? field.value.slice(all.length) : ""; grow(field); shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
   const field = /** @type {HTMLTextAreaElement} */ (/** @type {unknown} */ (h("textarea", { rows: 2, placeholder: label, "aria-label": label, value: drafts.get(key) ?? "", data: { key }, oninput: () => { grow(field); shelve(); }, onkeydown: (/** @type {KeyboardEvent} */ event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void go(); } } })));
   const button = h("button.tb.main", { type: "button", onclick: () => void go() }, icon("send", 15), "说");
   return { field, button };
@@ -149,7 +150,7 @@ export function showThread(id, go = false, over = go) {
   const box = h("div.say", { role: "dialog", "aria-label": `第 ${id} 条` }, top(thread), field, h("div.acts", null, h("span", { style: { flex: "1" } }), button)), last = () => { const list = box.querySelector(".thread"); if (list) list.scrollTop = list.scrollHeight; };
   put(box, () => { const pin = pinBox(id), at = placeOf(now()); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const thread = now(), el = found(thread); return onStage(el && thread.file ? boxOf(thread.file, el) : null); });
   // More was said: only that is drawn anew. Where one is writing stays as it is, with the words, the caret and a word half spelt.
-  if (open) open.anew = thread => { top(thread).forEach((one, i) => box.children[i].replaceWith(one)); last(); stand(); };
+  if (open) open.anew = thread => { const at = document.activeElement; top(thread).forEach((one, i) => box.children[i].replaceWith(one)); if (at && at !== document.body && !at.isConnected) field.focus({ preventScroll: true }); last(); stand(); };
   if (over && open) { open.over = true; stand(); }
   setPin(id); last();
 }

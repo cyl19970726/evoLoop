@@ -116,17 +116,17 @@ export function dialog(title, inside, how = {}) {
   return close;
 }
 // A click comes only when the mouse goes down and up on the same element. What is drawn anew in between swallows the press, and nobody is told.
-let pressed = /** @type {Node | null} */ (null);
+let pressed = /** @type {Node | null} */ (null), press = 0;
 /** @type {Set<() => void>} */ const waiting = new Set();
 const letGo = () => { pressed = null; const all = [...waiting]; waiting.clear(); for (const draw of all) draw(); };
 export function watchPresses() {
-  addEventListener("pointerdown", event => { pressed = event.target instanceof Node ? event.target : null; }, true);
-  // The click comes in the same go; what waited is drawn after it.
-  for (const what of /** @type {const} */ (["pointerup", "pointercancel"])) addEventListener(what, () => setTimeout(letGo), true);
+  addEventListener("pointerdown", event => { press++; pressed = event.target instanceof Node ? event.target : null; }, true);
+  // The click comes in the same go; what waited is drawn after it, unless the next press is there already.
+  for (const what of /** @type {const} */ (["pointerup", "pointercancel"])) addEventListener(what, () => { const own = press; setTimeout(() => { if (own === press) letGo(); }); }, true);
   // Let go of where the page did not see it.
   addEventListener("pointermove", event => { if (pressed && !event.buttons) letGo(); }, true); addEventListener("blur", letGo);
 }
-/** `draw`, but while one of those places is being pressed only once it is let go. @param {() => Array<Element | null | undefined>} places @param {() => void} draw */
+/** `draw`, but while one of those places is being pressed only once it is let go. Only for buttons that mean the same whenever they are pressed: a wrong thing done is worse than a press lost. @param {() => Array<Element | null | undefined>} places @param {() => void} draw */
 export function unlessPressed(places, draw) { const go = () => { if (pressed && places().some(one => one?.contains(pressed))) waiting.add(go); else draw(); }; return go; }
 /** @param {(...args: any[]) => void} work @param {number} ms */
 export function later(work, ms) { let timer = 0; const go = (/** @type {any[]} */ ...args) => { clearTimeout(timer); timer = window.setTimeout(() => work(...args), ms); }; go.now = () => { clearTimeout(timer); work(); }; return go; }
