@@ -161,7 +161,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                   {seen.map(([mark, name]) => <li key={mark} className="flex items-center gap-1.5"><Sign mark={mark} />{name}</li>)}
                 </ul>
               </div>
-              {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? "谁试过什么" : "谁带着哪些 Skill"}{reading[kind] ? "，正在读" : "没读到"}</p>)}
+              {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? reading.general ? "谁试过什么，正在读" : "谁试过什么没读到" : reading.skill ? "谁带着哪些 Skill，正在读" : "谁带着哪些 Skill 没读到"}</p>)}
               {!settings && !without(settingsRead) && <p role="status">谁要用什么{answered(settingsRead) ? "没读到" : "，正在读"}</p>}
               {columns.length > 0 ? table : !unread && <p>还没有一个人试过{skills && "，也没有给谁配 Skill"}。</p>}
             </div>}
