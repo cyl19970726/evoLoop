@@ -94,6 +94,7 @@ test("versions that could not be read are said to be unread, not absent", { skip
   assert.deepEqual(errors, []);
 });
 
+// The YAML tests use a duty whose stored template key is a real one: a file exported with `templateKey: null` is not read back.
 async function openEditor(page: Browserless) {
   const duty = page.locator("[data-duty-page]");
   await duty.getByRole("tab", { name: "YAML", exact: true }).click();
@@ -126,8 +127,8 @@ test("a YAML revision being written is still there after looking elsewhere", { s
 test("keeping my text after somebody else changed the duty asks for a new preview, and the old file is refused", { skip }, async t => {
   const { common, team, open } = await start(t);
   let version = 3;
-  const records = () => Object.keys(common.roles).map(key => ({ ...team.roleRecord(key), ...(key === "docs" ? { version } : {}) }));
-  const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW, async page => {
+  const records = () => Object.keys(common.roles).map(key => ({ ...team.roleRecord(key), ...(key === "design" ? { version } : {}) }));
+  const { page, errors } = await open(`roles?role=${common.roles.design.id}`, common.NOW, async page => {
     await page.route(/\/api\/projects\/[^/]+\/roles(\?.*)?$/, (route: Browserless) => route.fulfill({ json: { items: records(), nextCursor: null, observedAt: new Date(common.NOW).toISOString() } }));
     // Somebody else got there first: the service refuses the version, and the next read shows theirs.
     await page.route("**/api/commands", (route: Browserless) => {
@@ -170,7 +171,7 @@ test("the YAML cannot be changed while it is being checked, so what is sent is w
   const { common, open } = await start(t);
   let release = () => {};
   const held = new Promise<void>(resolve => { release = resolve; });
-  const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW, page =>
+  const { page, errors } = await open(`roles?role=${common.roles.design.id}`, common.NOW, page =>
     page.route(/\/api\/projects\/[^/]+\/tasks\/[^/?]+(\?.*)?$/, async (route: Browserless) => { await held; await route.continue(); }));
   const duty = page.locator("[data-duty-page]");
   const editor = await openEditor(page);

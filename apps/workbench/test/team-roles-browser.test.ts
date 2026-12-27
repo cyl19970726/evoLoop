@@ -27,8 +27,10 @@ const proposal = (title: string, roleClass: "business" | "system") => ({ title, 
   alternatives: [{ kind: "method", assessment: "不足", estimatedCost: "低" }, { kind: "knowledge", assessment: "不足", estimatedCost: "低" },
     { kind: "another-instance", assessment: "无实例", estimatedCost: "中" }, { kind: "temporary-assignment", assessment: "不持续", estimatedCost: "中" }],
   firstTaskId: id(90), baseline: "每周返工三次", expectedEffect: "每周不超过一次", costLimit: "两周", trialDays: 14, reviewAtUtc: stamp, exitCriteria: "返工未减少" });
+// The one still waiting keeps a review date ahead of the wall clock: past it the service refuses an accept, and the page does not offer one.
+const ahead = new Date(Date.now() + 5 * 86_400_000).toISOString();
 const role = (n: number, title: string, state: string, roleClass: "business" | "system") => ({ projectId, id: id(n), version: 3, currentRevisionId: id(n),
-  state, proposal: proposal(title, roleClass), proposedBy: "lead", createdAtUtc: stamp, trialStartedAtUtc: state === "candidate" ? null : stamp, reviewAtUtc: stamp, mergeTargetRoleId: null });
+  state, proposal: proposal(title, roleClass), proposedBy: "lead", createdAtUtc: stamp, trialStartedAtUtc: state === "candidate" ? null : stamp, reviewAtUtc: state === "candidate" ? ahead : stamp, mergeTargetRoleId: null });
 const roles = [role(1, "前端实现", "trial", "business"), role(2, "测试验收", "candidate", "business"), role(3, "统筹", "active", "system")];
 const session = (n: number, state: string) => ({ projectId, id: id(n), roleId: id(1), cwd: "/work/repo", authorizationScope: "前端任务", model: "gpt-6-sol",
   sandbox: "danger-full-access", approvalPolicy: "never", state, version: 4, nativeThreadId: "thread", nativeSessionId: "native", operationId: id(n + 50),
