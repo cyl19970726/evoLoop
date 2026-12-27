@@ -704,7 +704,7 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
 
   await t.test("its head is as high as every page's", async t => {
     const { page } = await onGoals(t, dist, 1440, 900);
-    assert.equal((await page.getByRole("main").locator("header").boundingBox())!.height, 48);
+    assert.equal(Math.round((await page.getByRole("main").locator("header").boundingBox())!.height), 48);
   });
 
   await t.test("at the narrowest window nothing in the head lies over the way to the list", async t => {

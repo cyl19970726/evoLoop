@@ -1,5 +1,6 @@
 import { leaderAttentionRecipient } from "./session-attention/recipient.js";
 import { groupPumps, groupReading, groupRoutes, groupSearchSigners } from "./parts/groups.js";
+import { numbersReaderProblems } from "./numbers/access.js";
 import { groupAddRoutes } from "./parts/group-add.js";
 import { attentionPumps, noticePumps, noticeRoutes } from "./parts/notices.js";
 import { configurationRoutes } from "./parts/configuration.js";
@@ -249,7 +250,7 @@ const configurationState = configurationReport(loadedAtStart.problems, async () 
   const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
   // Without the identity file nobody gets in at all: that is not said of this configuration.
   const people = await readFile(authFile, "utf8").then(readIdentities).catch(() => null);
-  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people, groupSigners.of)] : [], ...improvementProblems()] };
+  return { problems: [...loaded.problems, ...people ? [...improvementSenderProblems(loaded, people), ...findReaderProblems(loaded, people, groupSigners.of), ...numbersReaderProblems(loaded, people, groupSigners.of)] : [], ...improvementProblems()] };
 }, line => console.warn(line));
 await configurationState();
 setInterval(() => { void configurationState(); }, 30_000).unref();
@@ -968,7 +969,7 @@ const schedRetentionStart = setTimeout(runSchedRetention, 60_000);
 schedRetentionStart.unref();
 const schedRetention = setInterval(runSchedRetention, 6 * 3600 * 1000);
 schedRetention.unref();
-const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, opsAlertPump } =
+const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, outsideWatch, opsAlertPump } =
   noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings: () => unreadableSettings });
 improvementProblems = () => improvementPump.problems();
 const businessBeforeMessage = sessionMessageCanStart({ workflow: service, service: messageService, principals: currentIdentity,
@@ -1386,7 +1387,7 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   terminals,
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
-  outsideSchedules,
+  outsideSchedules, outsideTroubles: projectId => outsideWatch.troubles(projectId),
   capabilityTrials,
   ...taskRoutes({ pool, clock, service, personsOf }),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
