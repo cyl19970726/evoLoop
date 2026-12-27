@@ -37,7 +37,7 @@ import type { ServerOptions, Shared } from "./shared.js";
 /**
  * The loops that tell somebody something: the Leader's notices, what is ready to be closed, what was handed over, 改进任务, a Role's changed description,
  * what is due again, and the alerts that leave the workbench. The last also hold whether the instance can work (`work`, said by /health),
- * and what runs on a timer outside the service (`outsideSchedules`, read by the page of the schedules).
+ * and what runs on a timer outside the service (`outsideSchedules`, read by the page of the schedules; `outsideWatch`, by what waits for the person).
  */
 export function noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings }:
   Pick<Shared, "pool" | "uow" | "lease" | "clock" | "service" | "messageService" | "runner" | "integrations" | "currentIdentity" | "currentProjectWriter" | "currentSessionExecutionAuthority" | "sessionCommunicationGrant"
@@ -179,13 +179,14 @@ export function noticePumps({ pool, uow, lease, clock, service, messageService, 
     able: () => !!runner && lease.canWrite(), engine: () => !!runner?.status().available, unreadable: unreadableSettings,
     onError: error => console.error(`Whether the instance can work could not be read (${(error as { code?: string }).code ?? "no code"}); /health says that it is not known.`) });
   const outsideSchedules = new OutsideSchedules({ file: besideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), runs: entries => outsideRuns(pool, entries), log: line => console.warn(line) });
-  const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work, outside: new OutsideWatch({ pool, schedules: outsideSchedules }),
+  const outsideWatch = new OutsideWatch({ pool, schedules: outsideSchedules });
+  const opsAlertPump = new OpsAlertPump({ pool, engineTroubles, work, outside: outsideWatch,
     notifyRequirements: projectId => notifyRequirementsOfAmbiguity(pool, projectId, { ...requirementsMessagePorts, canWrite: lease.canWrite }), canWrite: lease.canWrite, scheduling: { status: () => scheduling.status(), intervalMs: 30_000 },
     settings: async () => { const alerts = (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).alerts; return alerts ? { enabled: alerts.enabled, pollIntervalMs: alerts.pollIntervalMs, stallMinutes: alerts.stallMinutes, schedulingStallMinutes: alerts.schedulingStallMinutes, outlet: alerts.outlet as AlertOutletConfig } : null; },
     projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
       hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p => p.projectIds),
     onError: () => console.error("Alert evaluation or delivery needs reconciliation; inspect ops_alert."), onGiveUp: line => console.error(line) });
-  return { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, opsAlertPump };
+  return { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, outsideWatch, opsAlertPump };
 }
 
 /** What waits for somebody: a Session that does not start, an answered decision request, a message a stopped Run left behind. */

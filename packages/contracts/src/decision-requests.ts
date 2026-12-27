@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { OutsideTrouble } from "./routine-health.js";
 
 const id = z.uuid();
 const text = z.string().trim().min(1).max(4000);
@@ -187,6 +188,8 @@ export interface DecisionsForMe {
   recentlyAnswered?: ClosedDecision[]; recentlyExpired?: ClosedDecision[];
   pendingMethodReviews?: { id: string; taskId: string; requestedFrom: string; version: number; at: string }[];
   sessionAttention?: SessionStallAttention[];
+  /** Only for the person the project belongs to, and not counted in `items`. Not there: this service cannot say, or does not know yet. */
+  outsideTroubles?: OutsideTrouble[];
 }
 
 /** The group message a recorder points at: an incoming message by its cursor, or a message sent through the send gate by its id. */

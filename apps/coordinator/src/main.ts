@@ -973,7 +973,7 @@ const schedRetentionStart = setTimeout(runSchedRetention, 60_000);
 schedRetentionStart.unref();
 const schedRetention = setInterval(runSchedRetention, 6 * 3600 * 1000);
 schedRetention.unref();
-const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, opsAlertPump } =
+const { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, outsideWatch, opsAlertPump } =
   noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings: () => unreadableSettings });
 improvementProblems = () => improvementPump.problems();
 const businessBeforeMessage = sessionMessageCanStart({ workflow: service, service: messageService, principals: currentIdentity,
@@ -1371,7 +1371,7 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   terminals,
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
-  outsideSchedules,
+  outsideSchedules, outsideTroubles: projectId => outsideWatch.troubles(projectId),
   capabilityTrials,
   workStatuses: (principal, projectId, taskIds) => readWorkStatuses(pool, service, principal, projectId, taskIds),
   workIndex: createLeaderWorkIndexReader(pool, personsOf),

@@ -54,9 +54,9 @@ export async function outsideIsWatched(db: Queryable, projectId: string): Promis
 }
 
 export type OutsideAlertKind = "outside_schedule" | "outside_list";
-export async function openOutsideAlerts(db: Queryable, projectId: string): Promise<Array<{ alertKey: string; kind: OutsideAlertKind; subject: string; details: Record<string, unknown> }>> {
-  const rows = (await db.query("SELECT alert_key,kind,subject,details FROM ops_alert WHERE project_id=$1 AND kind IN ('outside_schedule','outside_list') AND state='open'", [projectId])).rows;
-  return rows.map(row => ({ alertKey: row.alert_key, kind: row.kind, subject: row.subject, details: row.details }));
+export async function openOutsideAlerts(db: Queryable, projectId: string): Promise<Array<{ alertKey: string; kind: OutsideAlertKind; subject: string; details: Record<string, unknown>; /** When it got through. */ toldAt: string | null }>> {
+  const rows = (await db.query("SELECT alert_key,kind,subject,details,open_delivered_at FROM ops_alert WHERE project_id=$1 AND kind IN ('outside_schedule','outside_list') AND state='open'", [projectId])).rows;
+  return rows.map(row => ({ alertKey: row.alert_key, kind: row.kind, subject: row.subject, details: row.details, toldAt: iso(row.open_delivered_at) }));
 }
 /** Opens one; where the same entry, or the list, has an open one already, that is left as it is. */
 export async function openOutsideAlert(db: Queryable, value: { projectId: string; alertKey: string; kind: OutsideAlertKind; subject: string; openedAt: string; details: unknown }): Promise<void> {
