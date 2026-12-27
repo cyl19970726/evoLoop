@@ -39,6 +39,10 @@ test("a vacant Leader seat requires an established duty and a complete current d
   assert.equal(leaderSeat({ ...duties, roles: null, failed: true }, "ready", page).label, "读取失败");
   assert.equal(leaderSeat({ ...duties, stale: true }, "ready", page).label, "待核对");
   assert.equal(leaderSeat({ ...duties, roles: [] }, "ready", page).label, "未配置");
+  // A revision waiting over approved text leaves the duty standing; a duty never approved is not established.
+  const waiting = (trialStartedAtUtc: string | null) => ({ ...duties, roles: [{ ...lead, state: "candidate", trialStartedAtUtc } as RoleRecord] });
+  assert.equal(leaderSeat(waiting("2026-11-01T00:00:00Z"), "ready", page).label, "还没有智能体");
+  assert.equal(leaderSeat(waiting(null), "ready", page).label, "未配置");
 });
 
 test("free capacity is only judged with every open Task and the queues", () => {
