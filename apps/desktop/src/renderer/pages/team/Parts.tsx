@@ -10,8 +10,8 @@ function Among<P extends string>({ label, parts, at, onGo }: { label: string; pa
   );
 }
 
-export type Part = "today" | "abilities";
-const parts: ReadonlyArray<readonly [Part, string]> = [["today", "今天"], ["abilities", "能力"]];
+export type Part = "today" | "squads" | "abilities";
+const parts: ReadonlyArray<readonly [Part, string]> = [["today", "今天"], ["squads", "组织"], ["abilities", "能力"]];
 export const Parts = (props: { at: Part; onGo: (part: Part) => void }) => <Among label="看成员的什么" parts={parts} {...props} />;
 
 export type WorkPart = "stuck" | "heard";

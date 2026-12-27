@@ -85,7 +85,7 @@ export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoa
               {goal && <span className="flex flex-none items-center gap-1.5 text-muted-foreground"><ChartNoAxesColumn size={14} aria-hidden="true" />还没数</span>}</span>
           </button>
           <div className={card} style={at(tasksBox)} />
-          <span className="absolute text-label text-text-secondary" style={{ left: tasksBox.x + 14, top: (squares[0]?.y ?? tasksBox.y + tasksBox.h / 2 + 18) - 28, width: 160 }}>{counted(shown, truncated)}任务</span>
+          {(numbers.all > 0 || truncated) && <span className="absolute text-label text-text-secondary" style={{ left: tasksBox.x + 14, top: (squares[0]?.y ?? tasksBox.y + tasksBox.h / 2 + 18) - 28, width: 160 }}>{counted(shown, truncated)}任务</span>}
           <Squares squares={squares} on={on} onTask={onTask} onHover={onHover} />
         </section>
       );

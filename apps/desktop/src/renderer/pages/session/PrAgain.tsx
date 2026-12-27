@@ -1,4 +1,4 @@
-/** 再试一次 at the top of a Session, for a pull request that was not made: what the button of the changes tab does, standing as it stands. */
+/** 再试 at the top of a Session, for a pull request that was not made: what the button of the changes tab does, standing as it stands. */
 import { useState } from "react";
 import { Button } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";

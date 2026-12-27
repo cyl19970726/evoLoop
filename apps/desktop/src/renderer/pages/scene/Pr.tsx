@@ -4,11 +4,10 @@ import { Button } from "@evoloop/ui";
 import { ExternalLink } from "lucide-react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { NotDone } from "../../shell/NotDone";
+import { states } from "../task/pr-states";
 import { offersPr, prButton, useAskedForPr } from "./asked";
 import { refused, useIO, type Refused } from "./io";
 import { useSteadyRead } from "./steady";
-
-const states = { open: ["开着", "text-done"], merged: ["已合并", "text-running"], closed: ["已关闭", "text-destructive"] } as const;
 
 export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
   const io = useIO();
@@ -43,7 +42,6 @@ export function Pr({ sessionId, own }: { sessionId: string; own: OwnSession }) {
         {own.state !== "ended" && offersPr(own, sent, pressed !== undefined, button.again) && press}
       </> : (
         <div>
-          <p className="text-small">这条分支还没有 PR。</p>
           <p className="pt-1 font-mono text-label text-text-secondary">{own.branch}{files}{check?.passed === false ? " · 检查没过" : ""}</p>
           {press}
         </div>

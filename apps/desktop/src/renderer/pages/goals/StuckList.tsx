@@ -25,7 +25,7 @@ export function StuckList({ items, lit, ...presses }: { items: readonly Stuck[];
     <aside aria-label="卡住的" className="absolute inset-y-0 right-0 flex flex-col gap-2.5 overflow-y-auto border-l border-border bg-background px-3.5 py-4" style={{ width: stuckWide }}>
       <h2 className="text-[15px] font-semibold">卡住的</h2>
       {items.length ? <ul className="flex flex-col gap-2.5">{items.map(item => <Item key={item.id} item={item} lit={lit === item.id} {...presses} />)}</ul>
-        : <p role="status" className="text-text-secondary">没有卡住的</p>}
+        : <p role="status">没有卡住的</p>}
     </aside>
   );
 }

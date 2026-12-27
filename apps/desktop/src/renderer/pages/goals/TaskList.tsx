@@ -44,7 +44,7 @@ export function TaskList({ map, now, onlyOpen, only, onAll, byKeys, find, top, o
   return (
     <div ref={scroller} onScroll={event => onTop(event.currentTarget.scrollTop)} className="goal-in flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
-        {!shown.length && <p role="status" className="flex items-center gap-2 text-text-secondary">{looked ? "没有这样的任务" : only ? `没有${placeNames[only]}的任务` : "还没有任务"}{only && all}</p>}
+        {!shown.length && <p role="status" className="flex items-center gap-2">{looked ? "没有这样的任务" : only ? `没有${placeNames[only]}的任务` : "还没有任务"}{map.truncated && "，任务没列全"}{only && all}</p>}
         {placesInOrder.map(place => {
           const tasks = longestFirst(shown.filter(task => task.place === place));
           return tasks.length > 0 && (
@@ -54,7 +54,6 @@ export function TaskList({ map, now, onlyOpen, only, onAll, byKeys, find, top, o
             </section>
           );
         })}
-        {map.truncated && <p className="text-label text-text-secondary">还有更多</p>}
       </div>
     </div>
   );

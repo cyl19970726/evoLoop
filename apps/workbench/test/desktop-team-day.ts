@@ -1,4 +1,5 @@
 // A made-up day of twenty agents, for the tests of 团队 and for the pictures of it.
+import { squadDecides, squadUp, teamChannels, type Channel, type Squad } from "@evoloop/contracts/team-spec";
 import { read, uuid } from "./desktop-pages-harness";
 
 /** `9:05` on the day of the tests, by the clock of the project. */
@@ -45,6 +46,7 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
         { provider: "claude", model: "claude-opus-5-6", results: [tried("ask-in-turn", "has", 0)] }] }),
       [`resource:roleStanding:${uuid(105)}`]: read({ provider: "codex", model: "gpt-5.6", lacks: [{ capability: "open-pages", until: null }] }),
       [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
+      [`resource:taskTold:${uuid(408)}`]: read({ told: [{ sessionId: of(0), at: at("12:36") }] }),
       [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", version: 3, causeId: uuid(600), causeState: "failed", resumeMessageId: null, blockedSince: at("12:36"), failureCategory: "connection_lost" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: true } }) } };
 }
 
@@ -95,6 +97,13 @@ export function itsAbilities(): ReturnType<typeof aDay> {
   return { ...day, resources: { ...day.resources, "resource:team": read({ members: eight }), "resource:roleSettings": read({ items: settings }), "resource:roleSkills": read({ commit: "a".repeat(40), items: skills }), ...each } };
 }
 
+type Written = Array<{ name: string; title: string; lead: string | null; members: string[] }>;
+/** What the client keeps of the squads and of who may write to whom, by the rules of the contract. */
+const filed = (into: Written, channels: Channel[] = []) => {
+  const squads = into.map(({ lead, ...one }): Squad => ({ ...one, ...lead !== null && { lead } }));
+  return { leadersHear: into.some(one => one.lead !== null) ? true : null, squads: into.map((one, n) => ({ ...one, decides: squadDecides(squads[n]!), up: squadUp(squads[n]!) })),
+    lines: teamChannels({ squads, channels, notices: { to: "统筹", sender: "as-service", level: "all" } }).map(line => "between" in line ? { between: line.between, always: line.within === "project" } : { from: line.from, to: line.to }) };
+};
 /** What eight of them said to each other today (board 83), and what they asked the person. `squads`: whether it is written who belongs together. */
 export function itsTalk({ squads = true } = {}): ReturnType<typeof aDay> {
   const day = aDay(), { data: all } = day.resources["resource:team"] as { data: { members: Array<{ id: string; name: string; roleId: string; sessionId: string }> } }, members = all.members.slice(0, 8), signs = (n: number) => `as-${n}`, of = (n: number) => uuid(200 + n);
@@ -106,8 +115,16 @@ export function itsTalk({ squads = true } = {}): ReturnType<typeof aDay> {
   const { data } = day.resources["resource:teamDay"] as { data: object }, asked = day.decisions[0] as object;
   return { ...day, resources: { ...day.resources, "resource:team": read({ members }), "resource:teamDay": { ...read({ ...data, said: [...early, ...last] }), readAt: at("14:41") }, "resource:me": read({ mayRelease: true, mayMessage: true, actorId: "as-me" }),
     "resource:teamFile": read({ sender: "as-service", members: members.map(({ name, roleId, sessionId }, n) => ({ name, roleId, sessionId, actorId: signs(n) })),
-      squads: squads ? [{ name: "reception", title: "接待组", lead: "A 群助手", members: ["B 群助手", "C 群助手"] }, { name: "dev", title: "开发组", lead: "开发甲", members: ["开发乙", "独立体验"] }] : [] }),
+      ...filed(squads ? [{ name: "reception", title: "接待组", lead: "A 群助手", members: ["B 群助手", "C 群助手"] }, { name: "dev", title: "开发组", lead: "开发甲", members: ["开发乙", "独立体验"] }] : []) }),
     "resource:decisions": read({ observedAt: at("14:41"), items: [{ ...asked, proposedBy: signs(3) }], recentlyExpired: [],
       recentlyAnswered: [{ id: uuid(501), title: "导出要不要带备注", question: "", state: "answered", proposedBy: signs(5), taskId: null, sessionId: of(5), turnId: null, answer: "带", reason: null, answeredBy: "as-me", at: at("12:30"), askedAt: at("12:10"), expiresAt: null, defaultAnswer: null, expiryNote: null, category: null, delivery: null }] }),
     ...Object.fromEntries([...early, ...last].map(({ id }, n) => [`resource:messageWords:${id}`, read({ words: words[n - early.length] ?? "早上说的一句" })])) } };
+}
+/** The same day with who belongs together written down (board 42), and the open work of it. `into`: other squads than these three. `channels`: who may write to whom besides. */
+export function itsSquads(into?: Written, channels?: Channel[]): ReturnType<typeof itsTalk> {
+  const talk = itsTalk({ squads: false }), work = itsWork().resources, day = talk.resources["resource:teamDay"] as { data: { said: object[] } }, file = talk.resources["resource:teamFile"] as { data: object };
+  const more = (n: number, from: number, to: number) => Array.from({ length: n }, (_, k) => ({ id: uuid(3500 + from * 20 + k), at: at(`10:${10 + k}`), from: `as-${from}`, sessionId: uuid(200 + to) }));
+  return { ...talk, resources: { ...talk.resources, ...Object.fromEntries(["openWork", "goalMap", "closings"].map(name => [`resource:${name}`, work[`resource:${name}`]])), [`resource:taskFollowUp:${uuid(410)}`]: work[`resource:taskFollowUp:${uuid(410)}`],
+    "resource:teamDay": { ...day, data: { ...day.data, said: [...day.data.said, ...more(6, 2, 5), ...more(3, 7, 2)] } },
+    "resource:teamFile": { ...file, data: { ...file.data, ...filed(into ?? [{ name: "reception", title: "接待组", lead: "A 群助手", members: ["B 群助手", "C 群助手"] }, { name: "dev", title: "开发组", lead: "开发甲", members: ["开发乙"] }, { name: "trial", title: "体验组", lead: null, members: ["独立体验"] }], channels) } } } };
 }

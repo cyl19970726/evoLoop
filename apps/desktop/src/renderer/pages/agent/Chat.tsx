@@ -263,7 +263,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
                 {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
                 {view.older === "paused" && <p className="py-2 text-center"><button type="button" className="rounded-sm text-label text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>接着读更早的</button></p>}
                 {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
-                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
+                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重读</button></p>}
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}

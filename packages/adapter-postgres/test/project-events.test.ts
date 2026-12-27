@@ -97,7 +97,7 @@ because("no page of the desktop client's first release shows it; read again when
   evaluation_head evaluation_revision git_source_ref group_daily_todo group_incoming_seen group_order group_order_reminder group_outbound group_practice
   group_problem_card group_problem_occurrence group_takeover group_turn_observation message_group orchestration_decision orchestration_dispatch
   orchestration_event orchestration_inbox orchestration_loop orchestration_operation orchestration_submission pull_request_status task_proposal
-  task_acceptance_human_read task_acceptance_observation_link ops_alert`);
+  task_acceptance_human_read task_acceptance_observation_link ops_alert outside_schedule_run`);
 because("delivery bookkeeping of notices; the message it sends reports itself", `leader_notice_packet leader_notice_packet_attempt leader_notice_packet_item
   leader_notice_packet_mode leader_recipient_alert_delivery leader_result_notice session_attention session_attention_delivery session_attention_skip
   pre_turn_review_decision session_message_read_receipt`);

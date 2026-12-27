@@ -67,7 +67,7 @@ test("with none written the times are this computer's and nothing more stands at
   assert.equal(await nothingMore(), true);
   assert.equal(await page.getByText(/时区|标准时间/).count(), 0);
   // A break of a moment is not written; a longer one says since when nothing was heard, and can be tried again.
-  const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "重试" }) });
+  const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "再试" }) });
   const now = await page.evaluate(() => new Date().toISOString());
   await push(page, "link", { state: "offline", since: now, heardAt: "2026-12-25T16:59:00Z", error: { code: "UNREACHABLE", message: "连不上服务。" } });
   await stood(page);

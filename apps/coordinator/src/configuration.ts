@@ -207,7 +207,7 @@ const integrationSchema = z.strictObject({
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   /**
    * The projects that `evoloop numbers` answers for, and who besides the owner and the Leader may ask (docs/architecture/contracts.md, 改前改后的数). Not listed: as if
-   * there were no such command. An identity that several groups share is not let in by its name here.
+   * there were no such command. An identity that several groups share is not let in by its name here, and /health says so (`numbersReaderProblems`).
    */
   numbers: z.array(z.strictObject({ projectId: z.uuid(), readerActorIds: z.array(z.string().trim().min(1).max(100)).max(20).default([]) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
@@ -397,19 +397,21 @@ export function improvementSenderProblems(loaded: Pick<Awaited<ReturnType<typeof
   return wrong.length ? [{ section: "improvementTasks", state: "partly", detail: wrong.map(at => `${at}.senderActorId: not in the identity file for this project with task and session`).join("; ") }] : [];
 }
 /**
- * Somebody named for 按词找 whom nobody can be, who may not open a Session, or who may speak for several groups, as a Session whose signer cannot be told may be
- * anybody's: to whoever comes as that name nothing is there, and the answer does not say why. `signers`: who signs in the Session of each group (`GroupSigners`).
+ * Why somebody whose name is written down for a door into a project (按词找, 改前改后的数) gets nothing by it; null: they do. Nobody can be them, or they may speak for
+ * several groups, as a Session whose signer cannot be told may be anybody's. To whoever comes as that name nothing is there, and the answer does not say why.
+ * `lets`: what the door asks of an identity besides its name, `asks` in words. `signs`: who signs in the Session of each group (`GroupSigners`).
  */
+export function whyShutOut(actorId: string, people: readonly Principal[], lets: (person: Principal) => boolean, asks: string, signs: ReadonlyArray<string | null>): string | null {
+  if (!people.some(person => person.actorId === actorId && lets(person))) return `not in the identity file for this project${asks}`;
+  const own = signs.filter(one => one === actorId).length, untold = signs.filter(one => one === null).length;
+  return own + untold > 1 ? `shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs` : null;
+}
+/** Somebody named for 按词找 who cannot use it. */
 export function findReaderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "groupHarness">, people: readonly Principal[], signers: (projectId: string) => ReadonlyArray<string | null>): SectionProblem[] {
-  const wrong: string[] = [];
-  for (const [at, { projectId, enabled, findReaderActorIds }] of (loaded.groupHarness ?? []).entries()) {
-    const signs = enabled ? signers(projectId) : [], untold = signs.filter(actorId => actorId === null).length;
-    for (const [n, actorId] of findReaderActorIds.entries()) {
-      const own = signs.filter(one => one === actorId).length;
-      if (!people.some(person => person.actorId === actorId && hasPermission(person, projectId, "session"))) wrong.push(`${at}.findReaderActorIds.${n}: not in the identity file for this project with session`);
-      else if (own + untold > 1) wrong.push(`${at}.findReaderActorIds.${n}: shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs`);
-    }
-  }
+  const wrong = (loaded.groupHarness ?? []).flatMap(({ projectId, enabled, findReaderActorIds }, at) => findReaderActorIds.flatMap((actorId, n) => {
+    const why = whyShutOut(actorId, people, person => hasPermission(person, projectId, "session"), " with session", enabled ? signers(projectId) : []);
+    return why ? [`${at}.findReaderActorIds.${n}: ${why}`] : [];
+  }));
   return wrong.length ? [{ section: "groupHarness", state: "partly", detail: wrong.join("; ") }] : [];
 }
 /** What the gate before an 改进任务 asks; null: the project has not turned it on. */

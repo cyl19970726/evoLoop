@@ -21,13 +21,16 @@ import { useSteadyRead } from "./steady";
 import { folderOf, isDocument, isPicture, isRaster, picturesIn } from "../view/paths";
 import { lookedAt, remember, useSide, type Side } from "../view/remembered";
 import { unreadable } from "../view/words";
+import { Reading } from "../../shell/Reading";
 
 // Loaded when first looked at.
 const PictureFile = lazy(() => import("../view/PictureFile")), DocView = lazy(() => import("../view/DocView")), Strip = lazy(() => import("../view/Strip"));
 
 const marks = { modified: ["改", "text-warning"], added: ["新", "text-[var(--role-green)]"], deleted: ["删", "text-destructive"] } as const;
 interface Node { path: string; name: string; depth: number; kind: "file" | "directory" | "note"; open: boolean; change: SceneTreeEntry["change"] }
-const nodeHeight = () => 30, nodeKey = (node: Node) => node.path, nodePlace = (node: Node): Placed => ({ group: node.path, kind: node.kind, text: node.name, number: null });
+/** A note says why in a whole sentence, which takes lines of its own: about 12 of its characters go across the list, one fewer for each folder in. */
+const nodeHeight = (node: Node) => node.kind === "note" ? Math.max(30, 12 + 18 * Math.ceil(node.name.length / Math.max(6, 12 - node.depth))) : 30;
+const nodeKey = (node: Node) => node.path, nodePlace = (node: Node): Placed => ({ group: node.path, kind: node.kind, text: node.name, number: null });
 
 /** Reads one open directory and hands it up; draws nothing. */
 function Directory({ path, got }: { path: string; got(path: string, value: SceneTree | string | null): void }) {
@@ -39,6 +42,9 @@ function Directory({ path, got }: { path: string; got(path: string, value: Scene
 /** Which folders stand open, and the file the tree was last opened down to. Kept by the side, so another tab and back changes neither. */
 export interface Folds { open: ReadonlySet<string>; to: string | null }
 type Fold = (change: (now: Folds) => Folds) => void;
+
+/** Stands in the list, and under it, where words would be: a mark turns there instead. */
+const stillReading = "正在读…";
 
 function Tree({ className, chosen, choose, folds, fold, changed, untold }: { className: string; chosen: string | null; choose(path: string): void; folds: Folds; fold: Fold; changed: Array<{ path: string; change: SceneTreeEntry["change"] }> | null; untold: string | null }) {
   const [only, setOnly] = useState(false);
@@ -55,7 +61,7 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
       const here = read[path];
       const note = (name: string) => all.push({ path: `${path}/…`, name, depth, kind: "note", open: false, change: null });
       if (typeof here === "string") return note(here);
-      if (!here) return note("正在读…");
+      if (!here) return note(stillReading);
       for (const entry of here.items) {
         const full = path ? `${path}/${entry.name}` : entry.name, opened = entry.kind === "directory" && open.has(full);
         all.push({ path: full, name: entry.name, depth, kind: entry.kind, open: opened, change: entry.change });
@@ -67,7 +73,7 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
     return all;
   }, [only, changed, read, open]);
 
-  const render = useCallback((node: Node) => node.kind === "note" ? <p className="flex h-full items-center truncate text-label text-text-secondary" style={{ paddingLeft: 22 + node.depth * 14 }}>{node.name}</p> : (
+  const render = useCallback((node: Node) => node.kind === "note" ? <p className="flex h-full items-center pr-2 text-label leading-[18px] text-text-secondary" style={{ paddingLeft: 22 + node.depth * 14 }}>{node.name === stillReading ? <Reading /> : node.name}</p> : (
     <button type="button" role="treeitem" aria-selected={node.path === chosen} aria-expanded={node.kind === "directory" ? node.open : undefined} title={node.path}
       onClick={() => node.kind === "file" ? choose(node.path) : fold(now => { const next = new Set(now.open); if (!next.delete(node.path)) next.add(node.path); return { ...now, open: next }; })}
       className={`flex h-full w-full items-center gap-1.5 rounded-[5px] pr-2 text-left text-small ${node.path === chosen ? "bg-selected" : "hover:bg-selected"}`} style={{ paddingLeft: 8 + node.depth * 14 }}>
@@ -85,7 +91,7 @@ function Tree({ className, chosen, choose, folds, fold, changed, untold }: { cla
     <nav aria-label="文件" className={`flex w-[212px] flex-none flex-col border-r border-border p-2 ${className}`}>
       <div className="mb-2 flex rounded-[7px] border border-border p-0.5">{tab(changed ? `改过的 ${changed.length}` : "改过的", only, true)}{tab("全部", !only, false)}</div>
       {!only && ["", ...open].map(path => <Directory key={path} path={path} got={got} />)}
-      {only && (untold ?? (changed?.length === 0 ? "还没改过文件。" : null)) && <p role="status" className="px-2 py-1 text-small text-text-secondary">{untold ?? "还没改过文件。"}</p>}
+      {only && (untold === stillReading ? <Reading className="px-2 py-1" /> : (untold ?? (changed?.length === 0 ? "还没改过文件。" : null)) && <p role="status" className="px-2 py-1 text-small">{untold ?? "还没改过文件。"}</p>)}
       <Rows label="文件列表" items={nodes} keyOf={nodeKey} heightOf={nodeHeight} placeOf={nodePlace} render={render} />
     </nav>
   );
@@ -164,7 +170,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   // Of a raster picture the changes page can only say it is a binary file: no way there from here.
   const changes = patch && !isRaster(path) && data?.kind !== "image" && <Button variant="secondary" size="compact" onClick={() => showChanges(path)}><FileDiff aria-hidden="true" />看改动</Button>;
   const sides = drawable !== null ? <Sides names={["图", "代码"]} side={side} choose={setSide} /> : laid !== null ? <Sides names={["排好版", "源码"]} side={side} choose={setSide} /> : null;
-  const reading = <p className="px-4 py-3 text-small text-text-secondary">正在读…</p>;
+  const reading = <div className="px-4 py-3"><Reading /></div>;
   if (data?.kind === "image" || drawable !== null && paged)
     // A newer one that could not be read leaves this one on show: said, or it passes for what the file is now.
     return <Suspense fallback={reading}><PictureFile path={path} byteSize={data!.byteSize} extra={<>{sides}{changes}</>} stale={fresh.error ? unreadable(fresh.code, fresh.error).short : null}
@@ -172,7 +178,7 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
   // A picture that cannot be looked at is said in our own words; a service that only reads reports one as a binary file.
   const refusal = data?.kind === "binary" && data.mediaType?.startsWith("image/") ? unreadable("READ_ONLY")
     : !data && fresh.error && isPicture(path) ? unreadable(fresh.code, fresh.error) : null;
-  const note = fresh.error && !data ? fresh.error : !data ? "正在读…" : data.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : null;
+  const note = fresh.error && !data ? fresh.error : data?.kind === "binary" ? `二进制文件，不显示内容（${Math.ceil(data.byteSize / 1024)} KB）` : null;
   return (
     <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex h-11 flex-none items-center gap-2 border-b border-border pl-4 pr-2.5 @max-[360px]:h-auto @max-[360px]:flex-wrap @max-[360px]:py-1.5">
@@ -182,12 +188,13 @@ function View({ props, path, patch, showChanges, choose }: { props: SceneProps; 
         {sides}
         {changes}
       </div>
-      {refusal ? <div role="status" className="flex flex-col items-start gap-3 px-4 py-3 text-small"><p>{refusal.words}</p>{refusal.again && <Button variant="secondary" size="compact" onClick={fresh.again}>再试</Button>}</div>
+      {refusal ? <div role="status" className="flex flex-col items-start gap-3 px-4 py-3 text-small"><p>{refusal.words}</p>{refusal.again && <Button variant="secondary" size="compact" onClick={fresh.again}>重读</Button>}</div>
         : note ? <p className="px-4 py-3 text-small text-text-secondary">{note}</p>
+        : !data ? reading
         : paged && laid !== null ? <Suspense fallback={reading}><DocView sessionId={props.sessionId} path={path} text={laid} choose={choose} /></Suspense>
         : <div className="@container flex min-h-0 flex-1 flex-col pt-2" {...handlers}><Rows key={path} label="文件内容" items={lines} keyOf={lineKey} heightOf={lineHeight} placeOf={linePlace} render={render} width={width}
             under={say ? { key: String(pick!.range.to), node: say } : null} /></div>}
-      {data && (data.kind === "text" || data.kind === "html") && data.truncated && <p className="flex-none border-t border-border px-4 py-1.5 text-label text-warning">文件太大，只显示了前面的部分。</p>}
+      {data && (data.kind === "text" || data.kind === "html") && data.truncated && <p className="flex-none border-t border-border px-4 py-1.5 text-label">后面还有，太大没显示</p>}
     </section>
   );
 }
@@ -196,7 +203,7 @@ const changeOf = { add: "added", delete: "deleted", update: "modified", rename: 
 export function Files({ props, read: { data: listed, error }, chosen, choose, folds, fold, showChanges }: { props: SceneProps; read: Read<SceneChanges>; chosen: string | null; choose(path: string): void; folds: Folds; fold: Fold; showChanges(path: string): void }) {
   const changed = useMemo(() => listed && !listed.unavailable ? listed.files.map(file => ({ path: file.path, change: changeOf[file.change] })) : null, [listed]);
   // Why the list cannot say what changed, when it cannot.
-  const untold = listed ? listed.unavailable : error ?? "正在读…";
+  const untold = listed ? listed.unavailable : error ?? stillReading;
   const patch = listed?.files.find(file => file.path === chosen) ?? null;
   // Not left empty: while nothing is open, the first changed one is.
   const first = openFirst(changed);
@@ -216,8 +223,8 @@ export function Files({ props, read: { data: listed, error }, chosen, choose, fo
       <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${reading ? "" : aside}`}>
         {chosen !== null && <div className="flex-none border-b border-border px-2 py-1.5 @min-[572px]:hidden">
           <Button variant="secondary" size="compact" onClick={() => setListing(true)}><FolderTree aria-hidden="true" />目录</Button></div>}
-        {chosen === null ? <p className="px-4 py-3 text-small text-text-secondary">点一个文件来看。</p>
-          : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2 text-text-secondary">这个文件删掉了。</p>{!isRaster(chosen) && <Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button>}</div>
+        {chosen === null ? null
+          : patch?.change === "delete" ? <div className="min-w-0 flex-1 px-4 py-3 text-small"><p className="pb-2">这个文件删掉了。</p>{!isRaster(chosen) && <Button variant="secondary" size="compact" onClick={() => showChanges(chosen)}><FileDiff aria-hidden="true" />看改动</Button>}</div>
           : <View key={chosen} props={props} path={chosen} patch={patch} showChanges={showChanges} choose={choose} />}
         {picture !== null && beside.length > 1 && beside.includes(picture) && <Suspense fallback={null}><Strip sessionId={props.sessionId} paths={beside} chosen={picture} choose={choose} /></Suspense>}
       </div>

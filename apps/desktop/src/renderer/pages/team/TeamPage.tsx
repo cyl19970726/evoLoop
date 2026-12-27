@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
 import { stopWords } from "../../../shared/waiting";
-import { axisOf, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
+import { axisOf, stretchesOf, tasksOf, turnsOfEach, withPast, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf } from "../../../shared/day";
 import { useLink, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -25,6 +25,7 @@ import { StopWords } from "./StopWords";
 import { Tabs, type Side } from "./Tabs";
 import { TodayWork } from "./TodayWork";
 import { useColumn } from "./useColumn";
+import { useLeadKnows } from "./useLeadKnows";
 import { useOfToday } from "./useOfToday";
 import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
@@ -48,15 +49,12 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
 }
 
 /** One line for each that stands still, before everything else. */
-function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; members: readonly TeamMember[]; zone: string | null; now: number; onOpenAgent: (id: string) => void }) {
-  const lead = members.find(each => each.lead);
+function Standing({ stop, members, zone, now, onLead }: { stop: Stop; members: readonly TeamMember[]; zone: string | null; now: number; /** Null: there is nothing about it with the lead. */ onLead: (() => void) | null }) {
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
       <p className="min-w-0 flex-1 select-text text-pretty"><StopWords stop={stop} members={members} zone={zone} now={now} /></p>
-      <button type="button" onClick={() => onOpenAgent((lead ?? stop.member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
-        看它怎么处理
-      </button>
+      {onLead && <button type="button" onClick={onLead} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看它怎么处理</button>}
     </li>
   );
 }
@@ -72,6 +70,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
   const [track, room, fits] = useTrack();
+  const lead = withPast(teamRead.data?.members ?? [], day?.owners).find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
   const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;
@@ -93,7 +92,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const axis = axisOf(rows.map(row => row.bars), start, now);
 
   const standing = (some: Stop[]) => some.length > 0 && (
-    <ul aria-label="停住的" className="flex flex-col gap-2">{some.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>
+    <ul aria-label="停住的" className="flex flex-col gap-2">{some.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onLead={leadKnows(stop) ? () => onOpenAgent(lead!.id) : null} />)}</ul>
   );
   const all = (
     <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">

@@ -11,6 +11,7 @@ import { noWebdoc, type WebdocState } from "../../../shared/webdoc";
 import { ask, useLink, useSpace } from "../../data/hooks";
 import { drawn, isCovered, registerView, useUnderDialogs } from "../scene/cover";
 import { useEvery } from "../scene/steady";
+import { Reading } from "../../shell/Reading";
 import { button } from "./PieceList";
 
 const zooms = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
@@ -32,7 +33,7 @@ function onScreen(element: HTMLElement): PreviewRect | null {
 /** What the Document asked for and did not get: pictures, and other files of it. */
 function lacking(missing: WebdocState["missing"]): string {
   const pictures = missing.filter(one => one.picture).length, files = missing.length - pictures;
-  return `${[pictures && `${pictures} 张图`, files && `${files} 个文件`].filter(Boolean).join("、")}没读到`;
+  return `缺 ${[pictures && `${pictures} 张图`, files && `${files} 个文件`].filter(Boolean).join("、")}`;
 }
 
 /**
@@ -127,7 +128,7 @@ export function Drawing({ documentId, revisionId, name, when }: { documentId: st
         <span className="flex-none text-label text-text-secondary">{when} 交的</span>
         {!failed && (
           <span className="ml-auto flex flex-none items-center gap-2">
-            {state.missing.length > 0 && <span role="status" className="flex items-center gap-1.5 text-label text-warning"><TriangleAlert size={14} aria-hidden="true" />{lacking(state.missing)}</span>}
+            {state.missing.length > 0 && <span role="status" className="flex items-center gap-1.5 text-label"><TriangleAlert size={14} aria-hidden="true" className="text-warning" />{lacking(state.missing)}</span>}
             <IconButton compact label="缩小" icon={<Minus aria-hidden="true" />} disabled={zoom <= zooms[0]!} onClick={() => step(-1)} />
             <span className="w-11 text-center text-label tabular-nums">{Math.round(zoom * 100)}%</span>
             <IconButton compact label="放大" icon={<Plus aria-hidden="true" />} disabled={zoom >= zooms.at(-1)!} onClick={() => step(1)} />
@@ -140,13 +141,13 @@ export function Drawing({ documentId, revisionId, name, when }: { documentId: st
             <div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
               {state.offline ? <>
                 <WifiOff size={24} aria-hidden="true" className="text-muted-foreground" />
-                <p role="status">现在连不上，连上以后自己读。</p>
+                <p role="status">离线</p>
               </> : <>
                 <p role="alert">{state.message ?? "这份文档没有开起来。"}</p>
-                <button type="button" className={button} onClick={again}>再试</button>
+                <button type="button" className={button} onClick={again}>重读</button>
               </>}
             </div>
-          ) : state.state === "loading" && <p role="status" className="px-5 py-5 text-text-secondary">正在读</p>}
+          ) : state.state === "loading" && <div className="px-5 py-5"><Reading /></div>}
       </div>
     </div>
   );

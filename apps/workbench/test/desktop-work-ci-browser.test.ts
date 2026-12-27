@@ -58,6 +58,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const { page } = await open(t, dist, scene(session({ work: work("fixing", { failures: 2 }), activity: "working" }), detail));
     const panel = await toTab(page, "任务");
     await panel.getByRole("status").filter({ hasText: "在改，第 2 次" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.locator("header").first().evaluate((element: Element) => getComputedStyle(element).paddingLeft), "16px", "as far from the edge as the other tabs are");
     assert.deepEqual(await marks(panel), ["做：完", "试：没过", "上线：还没到", "真用过：还没到"]);
     const rows = panel.getByRole("list", { name: "逐条" }).getByRole("listitem");
     assert.deepEqual((await rows.allInnerTexts()).map((row: string) => row.split("\n").map(line => line.trim()).filter(Boolean)),
@@ -69,6 +70,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     // Stopped for something other than three failures: what was tried is said to be of the delivery before.
     await push(page, "resource:ownSessions", read([session({ work: work("leader", { failures: 2, why: "看了两次，还有没看成的。已经告诉组长。" }), version: 3 })]));
     await panel.getByRole("status").filter({ hasText: "停住了" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByRole("status").filter({ hasText: "停住了" }).locator("i").evaluate((dot: Element) => getComputedStyle(dot).backgroundColor),
+      await page.evaluate(() => { const probe = document.createElement("i"); probe.style.backgroundColor = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).backgroundColor; probe.remove(); return seen; }), "a red dot, as every stop has");
     assert.deepEqual(await marks(panel), ["做：完", "试：停在这", "上线：还没到", "真用过：还没到"]);
     assert.equal(await panel.getByText("最近一次试出来的").count(), 1);
     await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }), version: 4 })]));

@@ -20,7 +20,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
   await t.test("what each was seen to do, what it has that nobody tried, and in red what it needs and has not", async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsAbilities() }); await page.setViewportSize({ width: 1440, height: 900 });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
-    assert.deepEqual(await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["今天", "能力page"]);
+    assert.deepEqual(await page.getByRole("navigation", { name: "看成员的什么" }).getByRole("button").evaluateAll((all: Element[]) => all.map(one => `${one.textContent}${one.getAttribute("aria-current") ?? ""}`)), ["今天", "组织", "能力page"]);
     assert.deepEqual(await table(page).getByRole("columnheader").allInnerTexts(), ["通用", "业务", "读写代码", "跑命令", "看图", "打开页面", "当场提问", "evoloop-workflow", "shop-lookup", "seat-browser", "shop-refund", "干活缺什么"]);
     assert.deepEqual(await said(page, "开发甲"), ["试过，会：12-24 试的", "试过，会：12-24 试的", "试过，会：12-24 试的", "要用，没有：12-24 试的，没有配浏览器", "没说要不要用", "还没试", "没说要不要用", "没说要不要用", "没说要不要用"]);
     assert.equal(await table(page).locator("td [role=img]").evaluateAll((all: Element[]) => all.every(one => one.getAttribute("title") === one.getAttribute("aria-label"))), true, "every mark says what it is under the pointer, the dot too");
@@ -97,7 +97,7 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     const scene = itsAbilities(), trials = (n: number) => `resource:roleTrials:${uuid(100 + n)}`, late = (key: string, time: string) => ({ ...scene.resources[key] as object, readAt: at(time), freshness: "failed", error: failed.error });
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene });
     await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
-    const from = page.getByRole("status").filter({ hasText: "内容截至" });
+    const from = page.getByRole("status").filter({ hasText: "截至" });
     assert.equal(await from.count(), 0);
     for (const [key, time] of [["resource:team", "13:05"], [trials(5), "12:20"], [trials(6), "11:40"]] as const) await push(page, key, late(key, time));
     await from.filter({ hasText: "11:40" }).waitFor({ timeout: 3_000 }); assert.equal(await from.filter({ visible: true }).count(), 1, "the one from longest ago"); assert.equal((await said(page, "开发甲"))[0], "试过，会：12-24 试的", "what was read stays");

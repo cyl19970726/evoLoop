@@ -8,7 +8,7 @@ import { ChevronRight, LoaderCircle } from "lucide-react";
 import { clockTime, everyMinute, midnightOf } from "../../../shared/day";
 import { heardToday, leftOutWords, type Heard, type HeardRow } from "../../../shared/heard";
 import type { TeamMember } from "../../../shared/team";
-import { useResource, useResources, useZone } from "../../data/hooks";
+import { useListIf, useResource, useResources, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { Age, NothingYet } from "../ReadState";
 import { Face } from "./Face";
@@ -90,6 +90,7 @@ function Recent({ all, members, onPerson, onOpenAgent, onToday }: { all: Heard[]
 export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: WorkPart) => void;
   onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onToday: () => void }) {
   const zone = useZone(), teamRead = useResource("team"), fileRead = useResource("teamFile"), meRead = useResource("me"), askedRead = useResource("decisions");
+  const owned = useListIf("ownSessions", useResource("ownOptions").data?.allowed === true).data, mine = owned && new Set(owned.map(item => item.sessionId));
   const [now, setNow] = useState(Date.now);
   useEffect(() => everyMinute(setNow), []);
   const { read: dayRead, day: today } = useOfToday("teamDay", now);
@@ -103,7 +104,7 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
   const missed = [teamRead, dayRead, fileRead, meRead].find(read => !read.data);
   if (missed || !members || !day || !zone) return <>{head}<PartsAlone at="heard" onGo={onPart} /><NothingYet read={missed ?? { ...dayRead, data: null, ...dayRead.freshness === "current" && { freshness: "checking" as const } }} thing="团队" /></>;
 
-  const file = fileRead.data!, heard = heardToday({ day, members, file, decisions: askedRead.data, me: meRead.data!.actorId ?? "", since: midnightOf(now, zone).toISOString() }), { rows, all } = heard, leftOut = leftOutWords(heard);
+  const file = fileRead.data!, heard = heardToday({ day, members, file, decisions: askedRead.data, me: meRead.data!.actorId ?? "", since: midnightOf(now, zone).toISOString(), mine }), { rows, all } = heard, leftOut = leftOutWords(heard);
   const nameOf = ({ id, squad }: HeardRow) => squad ?? members.find(member => member.id === id)?.name;
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
