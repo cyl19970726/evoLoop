@@ -2,7 +2,7 @@
 import type { StopState } from "../../../shared/waiting";
 export { stopState, type StopState } from "../../../shared/waiting";
 
-export const outdated = "服务版本旧，这里没法让它接着做，请先升级服务";
+export const outdated = "服务版本旧，这里没法接着做，请先升级服务";
 
 /** What the card of a stop shows. */
 export interface Card {

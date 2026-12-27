@@ -8,9 +8,8 @@ import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useLink, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } from "./goOn";
-import { refusalWords, serviceWords } from "./words";
+import { refusalWords, serviceWords, asksToGoOn } from "./words";
 import { stopTitle } from "./rows";
-import { LoaderCircle } from "lucide-react";
 import { sinceStop } from "../today/useStops";
 import { outdated, stopState, type StopState } from "./stop";
 
@@ -144,10 +143,10 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const state: Hold["state"] | null = mine?.done || taken ? "released" : resuming ? "resuming" : !blocked ? null : recovery?.onWords ? "words" : stopState(stop?.code ?? null, gate?.causeState ?? null, mayRelease, stop?.canRelease);
   const title = stop ? null : stopTitle(gate?.failureCategory);
   // Where nobody here can press anything, the service's "release it" would ask for what cannot be done.
-  const why = state === "words" || state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
+  const why = state === "resuming" && !blocked || state === "words" || state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
   const plan = state === "words" ? queued ? `先前排着的 ${queued} 句会先送过去。` : "" : planOf(work, task, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
   const reading: Hold["reading"] = !unread ? "read" : late ? "late" : "reading";
-  const closed = stopTitle(gate?.failureCategory), service = stop?.reason ? serviceWords(stop.code, stop.reason) || null : null, pausedFor = stop?.pausedFor;
+  const closed = stopTitle(gate?.failureCategory), service = stop?.reason && !asksToGoOn(stop.reason) ? serviceWords(stop.code, stop.reason) || null : null, pausedFor = stop?.pausedFor;
   return useMemo(() => state && { state, holds: blocked, reading, cause: closed, service, ...pausedFor && { pausedFor }, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() },
     [state, blocked, reading, closed, service, pausedFor, why, plan, halfDone, releasing, trouble]);
 }
@@ -157,11 +156,10 @@ const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 te
 /** Inside 今天's card of a stopped agent. */
 export function ReleaseInCard({ hold, onPress }: { hold: Hold; onPress?: (ended: Promise<Released>) => void }) {
   if (hold.state === "released") return <p role="status">可以接着做了，正在按顺序送出。</p>;
-  if (hold.state === "resuming") return <p role="status" className="flex items-center gap-2"><LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在接上</p>;
   // The card says why above this; there is nothing here to press.
-  if (hold.state === "words" || hold.state === "provider" || hold.state === "unreleasable") return null;
+  if (hold.state === "resuming" || hold.state === "words" || hold.state === "provider" || hold.state === "unreleasable") return null;
   if (hold.state === "outdated") return <p className="text-warning">{outdated}。</p>;
-  if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能让它接着做。</p>;
+  if (hold.state === "stuck") return <p className="text-warning">上一步可能已经做了一半。核对清楚以后才能接着做。</p>;
   return (
     <div className="flex flex-col gap-2">
       {hold.halfDone && <p className="text-warning">上一步可能已经做了一半。</p>}

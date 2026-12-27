@@ -364,7 +364,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
   await t.test("today: a stop nobody here can end, or whose reason is not read, draws no tick and says how many are stopped", async t => {
     for (const [recovery, said] of [
       [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "模型服务一时没有容量，会话暂停着，会自动恢复。", canRelease: false } }, "模型服务一时没有容量，它暂停着，会自动恢复。"],
-      [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } }, "服务版本旧，这里没法让它接着做，请先升级服务"],
+      [{ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: null } }, "服务版本旧，这里没法接着做，请先升级服务"],
       [{ gate: gate("blocked"), hold: null, unread: true }, "没读到原因"],
     ] as const) {
       const { page } = await open(t, dist, stoppedDay(recovery));

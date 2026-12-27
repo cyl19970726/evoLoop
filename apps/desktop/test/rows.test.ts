@@ -4,6 +4,7 @@ import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-t
 import type { ChatSegment } from "../src/shared/bridge";
 import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
+import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -200,4 +201,15 @@ test("the card of a held Session with no stopped turn stands after what was done
   assert.deepEqual(ids(withHeld(build([segment([...entries, waiting])], closed, [], false))), ["q", "r", "held", "w"]);
   assert.deepEqual(ids(withHeld(build([segment(entries)], closed, [], false))), ["q", "r", "held"]);
   assert.deepEqual(ids(withHeld([])), ["held"]);
+});
+
+test("a reason that asks for a press says only that it stands where there is nothing to press", () => {
+  assert.ok(askingSentences.length >= 6);
+  for (const sentence of askingSentences) {
+    assert.match(waitReason("RECOVERY_BLOCKED", sentence), /点“接着做”/, sentence);
+    assert.equal(waitReason("RECOVERY_BLOCKED", sentence, false), "它停着", sentence);
+  }
+  // A queue's reason is the stop's sentence with more said after it, and may carry its code.
+  assert.equal(waitReason("SESSION_BLOCKED", "SESSION_BLOCKED: 会话停住了，要放行。话已经排队。", false), "它停着");
+  assert.equal(asksToGoOn("会话停住了：上一轮结果不明，要先核对。"), false);
 });

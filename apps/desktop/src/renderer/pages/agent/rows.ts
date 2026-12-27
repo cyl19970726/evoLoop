@@ -2,7 +2,7 @@
  * The conversation as the rows the list draws. Pure: what is on screen follows from the timeline, what the person opened, and what they
  * answered. A row that did not change is the same object as last time, so the list only draws what moved.
  */
-import { serviceWords } from "./words";
+import { serviceWords, asksToGoOn } from "./words";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
@@ -132,7 +132,7 @@ export function waitReason(code: string | null | undefined, reason: string | nul
   if (own && code === "RECOVERY_BLOCKED") return "";
   if (code && waits[code]) return waits[code];
   const said = serviceWords(code, reason);
-  return !releasable && said.includes("点“接着做”") ? "它停着" : said;
+  return !releasable && asksToGoOn(reason) ? "它停着" : said;
 }
 
 export type Row =
