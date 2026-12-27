@@ -33,6 +33,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
   await t.test("on the card while its head is in sight, in the box when it is not, never both; nothing is written above the box", async t => {
     const { page, sent } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
     await card(page).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+    await page.locator("main header").getByText("停住了：连不上模型").waitFor({ timeout: 5_000 });
     await inCard(page);
     assert.deepEqual(await where(page), { all: 1, card: 1, box: 0 });
     assert.equal(await form(page).getByText(/停住|停下了|先排着/).count(), 0, "nothing about the stop by the box");

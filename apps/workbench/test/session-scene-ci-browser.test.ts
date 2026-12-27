@@ -171,6 +171,9 @@ test("changes: files of every kind, a pick of lines said in one sentence, and wo
   const page = await open(t, scene({}, { "changes:uncommitted": changes([css, tsx, ...odd]) }));
   for (const name of ["src/login/login.css", "src/login/LoginPage.tsx", "文档/说明 一.md", "img/logo.png", "old/name.ts", "big.json"]) await page.getByRole("button", { name: new RegExp(name.replace(/[.]/g, "\\.")) }).waitFor();
   for (const note of ["二进制文件，不显示内容", "只改了名字", "这个文件的改动太大，没带内容"]) await page.getByText(note).waitFor();
+  // New is green here as it is among the files.
+  assert.equal(await page.getByText("新", { exact: true }).first().evaluate((element: Element) => getComputedStyle(element).color),
+    await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--role-green)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
   await drag(page, number(page, "src/login/login.css", "min-height: 100dvh"), number(page, "src/login/login.css", "padding: 24px 24px 32px"));
   await box(page).waitFor();
   const [[pointed]] = (await calls(page, "point")).slice(-1) as any;
@@ -584,6 +587,16 @@ test("提交并创建 PR: pressed once it stays pressed over the tabs until its 
   await page.clock.runFor(31_000);
   await page.getByRole("tab", { name: "PR" }).click();
   await tab.getByRole("button", { name: "提交并创建 PR" }).waitFor();
+});
+
+test("a pull request's state is in the colour it has on the Task's page: open blue, merged green, closed grey", { skip, timeout: 60_000 }, async t => {
+  for (const [state, words, look] of [["open", "开着", "--running"], ["merged", "已合并", "--role-green"], ["closed", "已关闭", "--text-secondary"]] as const) {
+    const page = await open(t, scene({ tab: "pr", own: { ...own, pullRequest: { number: 12, url: "https://example.test/pr/12", state } } }));
+    const said = page.getByRole("region", { name: "PR" }).getByText(words, { exact: true });
+    await said.waitFor();
+    assert.equal(await said.evaluate((element: Element) => getComputedStyle(element).color),
+      await page.evaluate((name: string) => { const probe = document.createElement("i"); probe.style.color = `var(${name})`; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }, look), words);
+  }
 });
 
 test("提交并创建 PR that was not done: a red cross and the service's words, not in yellow", { skip, timeout: 60_000 }, async t => {

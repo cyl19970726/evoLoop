@@ -662,6 +662,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.waitForFunction(() => (document.querySelector("textarea[aria-label=第一句话]") as HTMLTextAreaElement).value === "", undefined, { timeout: 5_000 });
   });
 
+  await t.test("with none of one's own yet, 团队 stands apart from the heading above it", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": offered([]), "resource:ownSessions": read([]) } });
+    const mine = page.getByRole("heading", { name: "我的会话" }), team = page.getByRole("heading", { name: "团队" });
+    await team.waitFor({ timeout: 5_000 });
+    const [above, below] = [(await mine.locator("..").boundingBox())!, (await team.boundingBox())!];
+    assert.ok(below.y - (above.y + above.height) >= 8, `${below.y - (above.y + above.height)} between them`);
+  });
+
   await t.test("with no repository there is only talking", async t => {
     const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": offered([]), "resource:ownSessions": read([]) } });
     await page.keyboard.press("Meta+n");

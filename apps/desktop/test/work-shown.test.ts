@@ -48,10 +48,10 @@ test("what is not sure is neither ticked nor drawn as failed", () => rows([
   // Three times sent back: the one time the Leader is certainly looking, and the trial certainly failed.
   ["leader", { failures: 3 }, "组长在看", "working", ["done", "red", null, null]],
   // Stopped: at the trial where something was handed in, before it where nothing was, and nowhere while that is not known.
-  ["leader", { failures: 2 }, "停住了", "idle", ["done", "stop", null, null]],
-  ["leader", {}, "停住了", "idle", ["done", "stop", null, null]],
-  ["leader", { versions: 0 }, "停住了", "idle", ["stop", null, null, null]],
-  ["leader", { versions: null }, "停住了", "idle", none],
+  ["leader", { failures: 2 }, "停住了", "stopped", ["done", "stop", null, null]],
+  ["leader", {}, "停住了", "stopped", ["done", "stop", null, null]],
+  ["leader", { versions: 0 }, "停住了", "stopped", ["stop", null, null, null]],
+  ["leader", { versions: null }, "停住了", "stopped", none],
   // Said why: the checks are not running, or it was merged without the trial having come out right.
   ["checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }, "还没到试", "idle", ["now", null, null, null]],
   ["to_install", { why: "没等试完就合了。" }, "合了，等装上", "working", ["done", null, "now", null]],
@@ -62,6 +62,10 @@ test("a new version under trial is said; who is not known is left out; a step th
   assert.equal(of("trying", { who: null })!.words, "在试");
   assert.equal(of("to_use", { who: null })!.words, "在再看一遍");
   assert.equal(of("a_newer_one" as OwnSessionWorkStep), null);
+});
+
+test("a session that is held stands as every stop does: a red dot, 停住了", () => {
+  assert.deepEqual(ownState({ state: "open", activity: "blocked" } as unknown as OwnSession, false, false, "昨天"), { dot: "bg-destructive", side: "停住了" });
 });
 
 test("in the list, 用过了 stands where the day would, and never over what the session is doing now", () => {

@@ -4,6 +4,9 @@ import { test } from "node:test";
 import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, words, turn, chatOf, type Scene, stood, open, pages, push, request, toToday, now, pass } from "./desktop-pages-harness";
 import { taskKit, waitingMap } from "./desktop-task-kit";
 
+/** A heading's size and weight. */
+const look = (found: any) => found.evaluate((element: Element) => { const { fontSize, fontWeight } = getComputedStyle(element); return `${fontSize} ${fontWeight}`; });
+
 /** A button that is not to be pressed stays where it is, dimmed, and says why to who rests on it. */
 const dimmed = (scope: any, name: string, why: string) => scope.getByRole("button", { name, exact: true })
   .and(scope.locator(`[aria-disabled="true"][aria-description="${why}"]`)).waitFor({ timeout: 5_000 });
@@ -1021,6 +1024,7 @@ test("the Task page: what the person pressed there changes it without a word, wh
     await toTask(page);
     // It is up for acceptance: what the Task is stands beside that, with the card on top.
     await page.getByRole("region", { name: "请你看" }).waitFor({ timeout: 5_000 });
+    assert.equal(await look(page.getByRole("region", { name: "请你看" }).getByRole("heading").first()), "16px 600");
     const shown = page.getByRole("tabpanel", { name: "说明" }).getByRole("group", { name: "不好用" });
     await shown.getByText("第三列还是英文", { exact: true }).waitFor({ timeout: 5_000 });
     await shown.getByText("上一版的", { exact: true }).waitFor({ timeout: 5_000 });
@@ -1569,8 +1573,11 @@ test("the Task page spread over the window", { skip, timeout: 120_000 }, async t
   await t.test("title, where it stands, the words and the table; beside them only what there is", async t => {
     const { page } = await open(t, dist, spread(made(), waiting));
     await toTask(page);
+    // The headings of one level look alike, those written in the words among them: 16 in two columns, 20 spread.
+    for (const name of ["出了什么事", "怎样算完成"]) assert.equal(await look(two(page).getByRole("heading", { name })), "16px 600", name);
     await open_(page);
     await whole(page).getByRole("heading", { name: "把导出改对", level: 2 }).waitFor({ timeout: 5_000 });
+    for (const name of ["出了什么事", "怎样算完成"]) assert.equal(await look(whole(page).getByRole("heading", { name })), "20px 600", name);
     await whole(page).getByText("等别人", { exact: true }).waitFor({ timeout: 5_000 });
     await whole(page).getByRole("table", { name: "验收" }).or(whole(page).getByText("重放一遍")).first().waitFor({ timeout: 5_000 });
     const size = (words: string) => whole(page).getByText(words).evaluate((element: Element) => parseFloat(getComputedStyle(element).fontSize));
