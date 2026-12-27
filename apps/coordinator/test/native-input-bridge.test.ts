@@ -126,6 +126,17 @@ test("a read-only identity or lost coordinator lease cannot reply", async () => 
   assert.equal(f.sends, 0);
 });
 
+test("an answer that is saved is not thrown away because the service cannot write when it is about to go out", async () => {
+  const f = setup(); await f.emit({ type: "requested", request: f.capture }); f.saveResponse();
+  // Lost after the round began: what was looked at first said it could.
+  f.service.refreshSources = async () => { f.loseLease(); };
+  await f.bridge.pump(f.projectId, [f.session]);
+  assert.deepEqual([f.record?.state, f.record?.response?.outcome, f.sends], ["response_saved", "pending", 0]);
+  f.service.refreshSources = async () => {}; f.lock.back();
+  await f.bridge.pump(f.projectId, [f.session]);
+  assert.deepEqual([f.record?.response?.outcome, f.sends], ["submitted", 1]);
+});
+
 test("a listed question names the Task when a Run started its Turn, and none when a message did", async () => {
   const f = setup(); await f.emit({ type: "requested", request: f.capture });
   const listed = async () => (await f.bridge.sessionQuestions(f.principal, f.projectId))[0];
@@ -153,6 +164,24 @@ test("a question a Turn is blocked on is listed for whoever may answer it, and l
   }
   f.stopLive();
   assert.deepEqual(await f.bridge.sessionQuestions(f.principal, f.projectId), [], "a request the runtime no longer holds cannot be answered, so it is not offered");
+});
+
+test("while the service cannot write a question stays listed for whoever may answer it, though no answer is taken until it can again", async () => {
+  const f = setup(); await f.emit({ type: "requested", request: f.capture });
+  const listed = async (who = f.principal) => (await f.bridge.sessionQuestions(who, f.projectId)).map(item => item.id);
+  f.loseLease();
+  assert.deepEqual(await listed(), [f.capture.id], "it is still theirs to answer: that it cannot be taken just now is no answer");
+  await assert.rejects(() => f.bridge.requireReply(f.principal, f.projectId, f.capture.id), /现在只能看，不能写/);
+  const view = await f.bridge.one(f.principal, f.projectId, f.capture.id);
+  assert.equal(view.canReply, false); assert.match(view.reason!, /现在只能看，不能写/);
+  // Not being able to write puts nobody on the list who is not on it otherwise, and keeps nothing there that is over.
+  assert.deepEqual(await listed({ ...f.principal, permissions: ["task"] }), []);
+  assert.deepEqual(await listed({ ...f.principal, actorId: "leader", identityKind: "agent" }), []);
+  f.lock.back();
+  await f.bridge.requireReply(f.principal, f.projectId, f.capture.id);
+  assert.equal((await f.bridge.one(f.principal, f.projectId, f.capture.id)).canReply, true);
+  f.loseLease(); f.stopLive();
+  assert.deepEqual(await listed(), []);
 });
 
 test("a question from a Role that may not ask is released at once, saying nobody will, and never reaches the owner's list", async () => {

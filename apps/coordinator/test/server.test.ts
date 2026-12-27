@@ -105,6 +105,15 @@ test("lost coordinator ownership refuses new writes before core executes", async
   } finally { await app.close(); }
 });
 
+test("what /health says of the work is beside its status and changes nothing of it", async () => {
+  const work = { state: "no", why: ["provider_held"], since: "2026-01-01T00:00:00.000Z", lastFinishedAt: null, checkedAt: "2026-01-01T03:00:00.000Z" };
+  for (const [writable, status] of [[true, 200], [false, 503]] as const) {
+    const app = await buildServer({ credentials, service: workManagementQueries as unknown as WorkflowService, canWrite: () => writable, moreHealth: async () => ({ work }) as never });
+    try { const health = await app.inject({ url: "/health" }); assert.deepEqual([health.statusCode, health.json().status, health.json().work], [status, writable ? "ok" : "unavailable", work]); }
+    finally { await app.close(); }
+  }
+});
+
 test("auth rejects malformed, short and duplicate credentials", () => {
   assert.equal(authenticate(undefined, credentials), null);
   assert.equal(authenticate("Bearer wrong", credentials), null);
