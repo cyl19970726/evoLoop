@@ -54,6 +54,15 @@ test("a page that is still open keeps its own: another one neither takes it nor 
   const first = await opens(); writes(first, "n1"); await pause(300); assert.equal(kept.size, 1); const second = await opens(); assert.equal(second.S.index.notes.n1, undefined); writes(second, "n2"); await pause(300); assert.equal(kept.size, 2);
   await opens(); await pause(300); assert.equal(kept.size, 2); first.close(); second.close(); await mends(); const page = await opens(); await till(() => !page.S.saving, "saved"); const { notes } = await index(); assert.deepEqual([notes.n1?.text, notes.n2?.text], ["我是 n1", "我是 n2"]); await pause(300); assert.equal(kept.size, 0);
 });
+test("two that were closed had each written on the same board: what either wrote is there; where it cannot be saved yet, the other's stays where it is", async t => {
+  const one = put.replace("三号柜", "一号柜"), both = one.replace("五号柜", "八号柜"), writes = async (opens, text) => { const page = await opens(); gone(page); page.commit("改字", { files: { [A]: text } }); await pause(400); return page; };
+  const { opens, text } = await shut(t, async () => undefined, false), first = await writes(opens, one), second = await writes(opens, hers); assert.equal(kept.size, 2); first.close(); second.close();
+  const page = await opens(); assert.equal(await page.flush(), true); assert.equal(await text(A), both); await pause(300); assert.equal(kept.size, 0);
+});
+test("while one goes on and on, and nothing is sent yet, the browser has it already", async t => {
+  const { opens } = await shut(t, async () => undefined, false), page = await opens(), before = page.saves; for (let i = 0; i < 6; i++) { page.commit("改字", { files: { [A]: hers.replace("周一", `周一${i}`) } }); await pause(60); }
+  assert.equal(page.saves, before); assert.match([...kept.values()].join(), /周一[2-5]/);
+});
 test("where the browser keeps nothing, or has no room, the page saves as ever; and what cannot be read is let be", async t => {
   const { opens, text } = await shut(t, async () => undefined, false), page = await opens();
   // Not an older state of it either: what was taken back since would come again.
