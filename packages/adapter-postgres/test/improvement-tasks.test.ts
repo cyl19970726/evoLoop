@@ -505,6 +505,24 @@ test("a Session that is not on the roster is no group; one whose group was retir
   await cancel(first); await cancel(next);
 }, { [deskA]: "retired", [deskB]: "human" })));
 
+test("another Session under that name while the roster still has the one before: it takes up everything, on trial already or not, until the roster has it too", () => inGroups(async () => {
+  const { spec } = (await pool.query("SELECT spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0];
+  const sits = (sessionId: string) => pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) SELECT $1,max(version)+1,$2,'owner','seed',now() FROM team_revision WHERE project_id=$1",
+    [projectId, { ...spec, members: spec.members.map((one: { name: string }) => one.name === "night-b" ? { ...one, sessionId } : one) }]);
+  const moved = randomUUID(), trial = await about("night-b", "试着的"), other = await about("night-a", "别的群");
+  await apply(await start(trial));
+  try {
+    await sits(moved);
+    assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(other)), /「试着的」占全部（群名册里没有「night-b」），还没有结论/);
+    await cancel(trial); await apply(await start(other));
+    const next = await about("night-b");
+    assert.match(await refused("IMPROVEMENT_ON_TRIAL", await start(next)), /这件占全部（群名册里没有「night-b」），「别的群」还没有结论/);
+    await pool.query("UPDATE message_group SET session_id=$2 WHERE project_id=$1 AND session_id=$3", [projectId, moved, deskB]);
+    await apply(await start(next));
+    await cancel(next); await cancel(other);
+  } finally { await sits(deskB); }
+}));
+
 test("one that was started before this was turned on, and says nowhere on whom, takes up everything", () => inGroups(async () => {
   settings = async () => null;
   const first = await create({ content: "什么都没写。", liveUsePlan: undefined }, "早就开工的");
