@@ -148,7 +148,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
   const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, stops: stops.length, now: dayAt, who: whoever, me: actorId,
     followUp: seen && follow ? { at: follow.updatedAt, text: followWords(seen, whoever(seen.by)?.name ?? null, zone, now, followRead.freshness === "current") } : null, clock: at => clockTime(at, zone) });
   const said = detail && began ? saidOf(detail, handoffs, began) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
-  const spent = item ? longWords(item, words, ms) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
+  const spent = item ? longWords(item, words, ms, day) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
   return (
     <section aria-label={`${title}这件活`} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-5 py-4">

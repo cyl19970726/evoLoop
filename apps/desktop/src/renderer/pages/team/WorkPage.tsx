@@ -114,15 +114,15 @@ function Line({ item, title, from, to, words, long, worst, now, seen, opened, on
   );
 }
 
-function List({ title, items, partial, action, children }: { title: string; items: readonly Item[]; /** Who took them up was not all read. */ partial: boolean; action?: ReactNode; children: (item: Item) => ReactNode }) {
-  const [whole, setWhole] = useState(false), shown = whole ? items : items.slice(0, shownAtFirst);
+function List({ title, items, partial, action, whole, onWhole, children }: { title: string; items: readonly Item[]; /** Who took them up was not all read. */ partial: boolean; action?: ReactNode; /** All of them were asked for. */ whole: ReadonlySet<string>; onWhole: (title: string) => void; children: (item: Item) => ReactNode }) {
+  const shown = whole.has(title) ? items : items.slice(0, shownAtFirst);
   if (!items.length) return null;
   return (
     <section aria-label={title}>
       <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2><span className="text-label tabular-nums text-text-secondary">{items.length} 件</span>{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
       <div className="@container overflow-hidden rounded-lg border border-line-strong bg-card">
         <ul>{shown.map(children)}</ul>
-        {shown.length < items.length && <button type="button" onClick={() => setWhole(true)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">看全部 {items.length} 件</button>}
+        {shown.length < items.length && <button type="button" onClick={() => onWhole(title)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">看全部 {items.length} 件</button>}
       </div>
     </section>
   );
@@ -131,6 +131,8 @@ function List({ title, items, partial, action, children }: { title: string; item
 export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToday }: { /** Which Task's column is open. */ task: string | null; onSide: (side: Side) => void; onTask: (taskId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const { actorId } = useSpace(), zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const [clock, setClock] = useState(Date.now), [step, setStep] = useState<StepName | null>(null);
+  // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
+  const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   useEffect(() => everyMinute(setClock), []);
   const workRead = useResource("openWork"), teamRead = useResource("team"), mapRead = useResource("goalMap"), askedRead = useResource("decisions"), { stops } = useStops();
   const { read: dayRead, past } = useOfToday("teamDay", clock), { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
@@ -218,8 +220,8 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
                 <Steps flow={flow} came={closings && (offline || !closingsOld) ? counted(closings.came, closings.more) : null} used={usedToday === null ? null : counted(usedToday, map!.truncated)} more={work.more} now={now} at={at} red={settled} onStep={setStep} />
               </div>
               {settled && (chosen
-                ? <List key={at} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} partial={missing} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看全部 {listed.length} 件</button>}>{line}</List>
-                : <><List title="等太久了" items={flow.long} partial={missing}>{line}</List><List title="正常等着" items={flow.fine} partial={missing && !flow.long.length}>{line}</List></>)}
+                ? <List {...lists} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} partial={missing} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看全部 {listed.length} 件</button>}>{line}</List>
+                : <><List {...lists} title="等太久了" items={flow.long} partial={missing}>{line}</List><List {...lists} title="正常等着" items={flow.fine} partial={missing && !flow.long.length}>{line}</List></>)}
             </div>
           </div>
         )}

@@ -320,6 +320,8 @@ test("a line says what is waited for, in words", () => {
   assert.deepEqual([row("awaiting_release"), row("awaiting_close")].map(item => words(item)), ["试过了，等上线", "试过了，等关掉"]);
   assert.deepEqual([words(row("awaiting_acceptance", { delivery: handed() })), words(row("awaiting_acceptance", { delivery: handed() }), { tried: new Set(["a"]) }), words(row("awaiting_acceptance", { delivery: handed() }), { map: new Map([place("a", { place: "waiting_you", forYou: true })]) }), words(row("awaiting_acceptance", { delivery: handed() }), { carded: new Set(["a"]) })], ["等它试", "正在试", "等你试", "等你定"]);
   assert.equal(words(row("awaiting_delivery")), "跑完没交");
+  const asked = row("awaiting_assignment", { taskState: "todo", assignment: { state: "assigned", targetKind: "owned", targetId: "s-dev", recipientActorId: null } });
+  assert.deepEqual([words(asked), words(asked, { made: new Set(["a"]) })], ["等它接", "正在看"], "asked whether they take it, they read it: it is not being made yet");
   const first = row("awaiting_acceptance", { delivery: handed(), responsible: { kind: "unknown", id: null, label: "" } }); first.timing.current.waitingFor = { kind: "leader", id: null };
   assert.equal(words(first, { map: new Map([place("a", { place: "waiting_you", forYou: true })]) }), "等你试", "theirs to try: there is nothing to decide");
   const before = (acceptancePrecondition: string) => words(row("awaiting_acceptance", { delivery: handed(), acceptanceConvention: { acceptancePrecondition, readiness: "waiting_precondition" } }));

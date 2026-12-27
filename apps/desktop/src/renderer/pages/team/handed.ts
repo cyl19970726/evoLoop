@@ -13,9 +13,12 @@ export function waitedFor(ms: number): string {
 
 /** How long it waits. Null: not told since when, or it is no wait: before its day, or on it, what is to be used is none. */
 export const waitedMs = (item: Item, long: boolean, now: number): number | null => item.since && (long || item.yours || item.waits !== "use") ? Math.max(0, now - Date.parse(item.since)) : null;
-/** Over the opened one: that it waits, or what is done with it, and how long. Of what others are at it is told since when it lay there, not since when they are at it. */
-export function longWords(item: Item, words: string, ms: number | null): string {
-  if (item.going && !item.stop && item.waits !== "work") return words;
+/**
+ * Over the opened one: that it waits, or what is done with it, and how long. Of what others are at it is told since when it lay there, not since when they
+ * are at it. `day`: what tells that somebody is at it, where that is no Run. Not read to its end or not again, it is not said, as in the lines under it (`standing`).
+ */
+export function longWords(item: Item, words: string, ms: number | null, day: { whole: boolean } | null): string {
+  if (item.going && !item.stop && item.waits !== "work") return day && !day.whole ? "" : words;
   const what = item.stop ? "停了" : item.going ? words : item.waits === "use" && !item.yours ? "过了" : "等了";
   if (ms === null) return item.stop ? "停住了" : item.going ? words : "";
   const long = waitedFor(ms);
@@ -39,7 +42,7 @@ export function waitWords(item: Item, it: string, titleOf: (id: string) => strin
     const title = task.title ?? titleOf(task.id), name = title ? `“${title}”` : "另一件任务";
     return task.over === "cancelled" ? `${name}取消了` : task.over === "done" ? `${name}关了，没办成` : `等${name}`;
   }
-  if (item.going && waits !== "try") return item.back ? "退回重改" : "正在做";
+  if (item.going && waits !== "try") return item.back ? "退回重改" : waits === "take" ? "正在看" : "正在做";
   switch (waits) {
     case "assign": return item.step === "写清" ? "还没派人" : "等派人";
     case "take": return `等${it}接`;

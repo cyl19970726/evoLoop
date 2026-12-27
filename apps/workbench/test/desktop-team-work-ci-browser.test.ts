@@ -110,6 +110,10 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await toWork(page); await steps(page).getByText("至少 60 件").waitFor({ timeout: 5_000 });
     assert.equal(await lines(page, "等太久了").count(), 20); await page.getByRole("button", { name: "看全部 61 件" }).click(); assert.equal(await lines(page, "等太久了").count(), 61, "with the one that stands still at a Task that is not among them");
     assert.equal(await lines(page, "等太久了").getByText("没读", { exact: true }).count(), 40, "what was written of the rest is not read, which is not that nothing was");
+    // Where one of them takes the place of the list, the way back is to its line, however far down that is.
+    await page.setViewportSize({ width: 900, height: 700 }); await list(page, "等太久了").getByRole("button", { name: "第 45 件活", exact: true }).click(); await column(page, "第 45 件活").waitFor({ timeout: 5_000 });
+    await page.keyboard.press("Escape"); await list(page, "等太久了").waitFor({ timeout: 5_000 }); assert.equal(await lines(page, "等太久了").count(), 61);
+    assert.deepEqual(await page.evaluate(() => { const at = document.activeElement!, { top, bottom } = at.getBoundingClientRect(); return [at.textContent, top >= 0 && bottom <= innerHeight]; }), ["第 45 件活", true]);
   });
 
   for (const width of [900, 1100, 1440]) await t.test(`in a window of ${width} nothing runs over, and each line says who, what, where and how long`, async t => {

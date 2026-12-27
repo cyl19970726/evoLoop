@@ -106,7 +106,7 @@ function recorded({ detail, handoffs, assignment, revisions, followUp, who: know
     ...(revisions ?? []).flatMap((item, index) => {
       const before = revisions![index - 1], text = item.state === "cancelled" ? `${who(item.actorId)}取消了` : !before ? `${who(item.actorId)}写下的` : before.state === "todo" && item.state === "in_progress" ? "开工了"
         // The service writes it anew for its own ends, too, and each time something is handed over.
-        : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}改了任务`;
+        : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}${item.state === "todo" && before.state !== "todo" ? "重开了" : "改了任务"}`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
     ...followUp ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
@@ -146,7 +146,7 @@ function meanwhile({ detail, handoffs, began, item, late, day, members, awaited,
   // It did come back, and by what is not among these.
   if (!back.length && item.step === "做" && item.since && !item.yours && !item.stop) back.push(time(item.since));
   const good = seen.filter(each => each.result === "used").map(each => time(each.createdAt));
-  type Doing = "试" | "做" | "办";
+  type Doing = "试" | "做" | "办" | "看";
   const doing = (at: number): Doing => {
     const returned = Math.max(...back.filter(each => each <= at)), passed = Math.max(...good.filter(each => each <= at));
     if (!delivery || returned > -Infinity && (item.step === "做" || returned > passed)) return "做";
@@ -156,6 +156,8 @@ function meanwhile({ detail, handoffs, began, item, late, day, members, awaited,
   const did = (member: TeamMember, at: number): Doing | null => {
     const what = doing(at), theirs = member === awaited;
     if (theirs && other) return what === "试" && tries(member, at) ? what : "办";
+    // Asked whether they take it, they read it: it is not being made before that is said.
+    if (theirs && item.waits === "take" && reaches(at)) return "看";
     return what === "试" ? tries(member, at) ? what : null : what === "做" ? theirs && toTry && !lone ? "试" : makes(member) || theirs ? what : null : theirs ? what : null;
   };
   // Theirs since then, which may be later than when it was handed over. Null: that is not told.
