@@ -2,7 +2,7 @@
 import type { GoalMapTaskFacts, GoalMapFacts } from "@evoloop/adapter-postgres/goal-map";
 import { canSignAcceptance, judgeMyDelivery } from "@evoloop/contracts/delivery-for-me";
 import { cameToNothing, wasSentBack } from "@evoloop/contracts/came-to-nothing";
-import type { GoalMap, GoalMapTask, TaskPlace } from "@evoloop/contracts/goal-map";
+import type { GoalMap, GoalMapTask, GoalMeasure, TaskPlace } from "@evoloop/contracts/goal-map";
 import { nobodyCanSign } from "../work-management/unsignable.js";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { dayIn, deriveStageProjection, stageAwaitsReview, type StageProjectionTask } from "@evoloop/contracts/stage-projection";
@@ -124,6 +124,14 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   };
 }
 
+/** Three days without a reading are counted for the page: a number nobody read for so long would pass for today's. */
+const unreadAfterDays = 3;
+export function goalMeasure(measure: Omit<GoalMeasure, "unreadDays">, today: string, name: (id: string) => string): GoalMeasure {
+  const last = measure.readings.at(-1), days = last ? Math.round((Date.parse(today) - Date.parse(last.readOn)) / 86_400_000) : 0;
+  return { ...measure, setBy: name(measure.setBy), readings: measure.readings.map(reading => ({ ...reading, by: name(reading.by) })),
+    unreadDays: days >= unreadAfterDays ? days : null };
+}
+
 export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: string, timeZone: string, person: (id: string) => boolean): GoalMap {
   const titles = new Map(facts.tasks.map(item => [item.task.taskId, item.task.title]));
   const role = (id: string) => facts.roleTitles.get(id) ?? null;
@@ -144,9 +152,13 @@ export function buildGoalMap(facts: GoalMapFacts, reader: GoalMapReader, asOf: s
   const current = new Set(facts.goals.flatMap(goal => project(facts.stages.filter(stage => stage.goalId === goal.id)).currentStageId ?? []));
   const deliverables = new Map(facts.stages.map(stage => [stage.id, stage.deliverable]));
 
+  const today = dayIn(asOf, timeZone);
   return {
-    asOf, today: dayIn(asOf, timeZone), timeZone,
-    goals: facts.goals.map(goal => ({ id: goal.id, outcome: goal.outcome, measure: null })),
+    asOf, today, timeZone, measures: true,
+    goals: facts.goals.map(goal => {
+      const measure = facts.measures.get(goal.id);
+      return { id: goal.id, outcome: goal.outcome, measure: measure ? goalMeasure(measure, today, lookup.name) : null };
+    }),
     stages: project(facts.stages).stages.map(stage => ({
       id: stage.id, goalId: stage.goalId,
       name: stage.shortName?.trim() || deliverables.get(stage.id)?.split("\n").map(line => line.trim()).find(Boolean) || "未命名阶段",
