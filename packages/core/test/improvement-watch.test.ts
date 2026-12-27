@@ -53,6 +53,9 @@ test("a Session that is not in the team file has a name all the same, and never 
 test("the text goes along with those names in it, and only where a name is all that is written", async () => {
   const { content: text, acceptance } = await late({ called: { "s-night": "夜班" } });
   assert.equal(text, short.replace("改到谁：night", "改到谁：夜班").replace("谁：night\n", "谁：夜班\n")); assert.match(text, /night 的交接记录/); assert.equal(acceptance, "看得到");
+  // Whoever is in the team without a name to show is not said to be missing; whoever left it is.
+  assert.match((await late({ members: [{ ...night, roleId: "bare" }] })).content, /改到谁：night\n/);
+  assert.match((await late({ members: [{ ...night, name: "day-2" }] })).content, /改到谁：night（团队里没有）\n/);
 });
 
 test("found bad the last time and put back, it is another try; found good after that, or never judged, it is not", async () => {

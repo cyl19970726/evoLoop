@@ -126,7 +126,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
       const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-", ...since.map(value => value ?? "-")] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
         : [task.id, "install", task.currentRevisionId, delivery?.now ?? "-", delivery?.id ?? "-", first?.id ?? "-", ...since.map(value => value ?? "-")];
       watch.chase.push({ taskId: task.id, title: task.title, ...from, place, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null }, turnedDown, installedOnce,
-        triedBad: from.stage === "install" && uses.at(-1)?.result === "bad", content: withNames(task.content, await namesIn(task.content)), acceptance: task.acceptance,
+        triedBad: from.stage === "install" && uses.at(-1)?.result === "bad", content: withNames(task.content, await namesIn(task.content), seats.map(seat => seat.name)), acceptance: task.acceptance,
         look: from.stage === "look" ? { deliveryId: delivery!.id, plan: { by: plan!.by, dueAt: plan!.dueAt, where: plan!.where }, planVersion: plan!.version } : null });
     };
 
@@ -149,7 +149,7 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
     const answer = byUser ? await userSaid(reader, task, settings, leaders, hash) : null;
     if (answer?.said === "ask") { const names = await namesIn(task.content);
       watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why: [...names].reduce((words, [name, shown]) => words.replaceAll(`「${name}」`, `「${shown}」`), why),
-        content: withNames(task.content, names), acceptance: task.acceptance, last: answer.bad && await lastTry(answer.bad, task.content) }); }
+        content: withNames(task.content, names, seats.map(seat => seat.name)), acceptance: task.acceptance, last: answer.bad && await lastTry(answer.bad, task.content) }); }
     if (answer?.said === "open") watch.standing.push(answer.requestId!);
     // With the user, or turned down by them: nobody else has to move, and the Leader was told what they said.
     if (answer && ["ask", "open", "refused"].includes(answer.said)) continue;

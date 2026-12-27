@@ -62,17 +62,21 @@ function labelled(lines: readonly Line[] | undefined, label: string): Read {
   const found = (lines ?? []).flatMap(item => { const text = item.code ? undefined : line.exec(item.text)?.[2]; return text === undefined ? [] : [text]; });
   return { value: found.length === 1 ? written(found[0]) : null, twice: found.length > 1 };
 }
-const NAMED = new Map([["改哪一样", lineFor("改到谁")], ["谁提的", lineFor("谁")]]);
+const FOR = lineFor("改到谁"), NAMED = new Map([["改哪一样", FOR], ["谁提的", lineFor("谁")]]);
 /**
  * The text as a person reads it: where who it is for, or who raised it, is one name of the team file and nothing else, it has the name they know. Two names, or
- * words beside one, stay as they are written: nothing is guessed at. Only for showing; what the Task keeps is not touched.
+ * words beside one, stay as they are written: nothing is guessed at. A name it is for that is none of the `team` is said to be none, or nobody would see which
+ * one is wrong. Only for showing; what the Task keeps is not touched.
  */
-export function withNames(content: string, names: ReadonlyMap<string, string>): string {
+export function withNames(content: string, names: ReadonlyMap<string, string>, team: readonly string[]): string {
   let line: RegExp | undefined;
   return linesOf(content.replace(/\r\n?/g, "\n")).map(({ title, line: { text, code } }) => {
     if (title !== undefined) line = NAMED.get(title);
-    const found = title === undefined && !code ? line?.exec(text) : null, name = found && names.get(written(found[2]) ?? "");
-    return name ? `${found[1]}${/^\s*/.exec(found[2]!)![0]}${name}` : text;
+    const found = title === undefined && !code ? line?.exec(text) : null, who = found && written(found[2]);
+    if (!who) return text;
+    const strange = line === FOR && !list(who).includes("所有人") ? list(who).filter(one => !team.includes(one)) : [], name = names.get(who);
+    if (!name && !strange.length) return text;
+    return `${found[1]}${/^\s*/.exec(found[2]!)![0]}${name ?? who.replace(/[^、，,；;]+/g, one => strange.includes(one.trim()) ? `${one.trimEnd()}（团队里没有）` : one)}`;
   }).join("\n");
 }
 /** The line that says what it becomes, wherever it stands; two of them are not one. */

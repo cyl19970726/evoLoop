@@ -88,9 +88,12 @@ test("headings are shown without their marks, and an example in a code block sta
 test("who it is for and who raised it are shown by the name a person knows, where that name is all the line says", () => {
   const names = new Map([["night", "夜班助理"], ["day-2", "日班助理"]]);
   const text = (who: string, by: string) => `## 什么毛病\n\nnight 没写\n\n谁：night\n\n## 改哪一样\n\n- **改到谁**：${who}\n改成：night 先写\n\n\`\`\`\n改到谁：night\n\`\`\`\n\n## 谁提的\n\n谁：${by}\n原话在哪：night`;
-  assert.equal(withNames(text("night", "day-2 "), names), text("夜班助理", "日班助理"), "those two lines and no other");
-  assert.equal(withNames(text("night。", "night"), names), text("夜班助理", "夜班助理"));
-  for (const [who, by] of [["night、day-2", "night（值夜的）"], ["nights", "所有人"], ["夜班", "统筹"]] as const) assert.equal(withNames(text(who, by), names), text(who, by), "nothing is guessed at");
+  const team = ["night", "day-2", "retro"], shows = (who: string, by: string) => withNames(text(who, by), names, team);
+  assert.equal(shows("night", "day-2 "), text("夜班助理", "日班助理"), "those two lines and no other");
+  assert.equal(shows("night。", "night"), text("夜班助理", "夜班助理"));
+  for (const [who, by] of [["night、day-2", "night（值夜的）"], ["所有人", "nights"], ["retro", "统筹"], ["", "所有人"], ["待定", "retro"]] as const) assert.equal(shows(who, by), text(who, by), "nothing is guessed at");
+  // Who agrees to it has to see which name is wrong, by the same reading that keeps it from being given out.
+  for (const [who, reads] of [["nights", "nights（团队里没有）"], ["night、nights， day-3。", "night、nights（团队里没有）， day-3（团队里没有）"], ["夜班的 night", "夜班的 night（团队里没有）"]] as const) assert.equal(shows(who, "nights"), text(reads, "nights"));
 });
 
 test("money needs the line that says how it was worked out; 说不准 about money counts as money", () => {
