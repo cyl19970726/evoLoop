@@ -18,6 +18,7 @@ import { readClosings, readOpenWork, readZone } from "./today";
 import { readHealth } from "./health";
 import { readShelf } from "./docs";
 import { readTeamDay } from "./team-day";
+import { readTold } from "./told";
 import { computerZone } from "../shared/day";
 
 interface Source {
@@ -150,6 +151,7 @@ export const sources: Record<ResourceName, Source> = {
   occurrences: { read: from(id => `/schedules/${id}/occurrences`) },
   taskWork: { read: from(id => `/work-management/tasks/${id}`) },
   taskFollowUp: { read: from(id => `/tasks/${id}/attention`) },
+  taskTold: { read: readTold },
   document: { read: from(id => `/documents/${id}`), version: (body: { document: { version: number } }) => body.document.version },
   goals: { read: readGoals },
   goal: { read: from(id => `/goals/${id}`), version: (body: { version: number }) => body.version },

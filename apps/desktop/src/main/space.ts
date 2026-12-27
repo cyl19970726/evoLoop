@@ -101,9 +101,9 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  */
 const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskTold"]);
 /** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, and the team is written anew, while nobody does. */
-const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules"]);
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskTold"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
 const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
 const untoldEveryMs = 300_000;

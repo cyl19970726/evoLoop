@@ -50,7 +50,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const first = (line: any) => line.locator("span.truncate, b").first().evaluate((element: Element) => Math.round(element.getBoundingClientRect().left));
     assert.equal(await first(still.getByText("开发乙", { exact: true }).locator("..")), await first(late.getByText("开发甲", { exact: true }).locator("..")));
     assert.match(await words(lines(page, "正常等着").nth(1)), /正在试.*45 分钟/, "taken up: it only says how long");
-    assert.match(await words(lines(page, "正常等着").nth(3)), /独 独立体验.*开 开发甲.*退回重改.*12 分钟/);
+    assert.match(await words(lines(page, "正常等着").nth(3)), /独 独立体验.*开 开发甲.*返工.*12 分钟/);
     assert.match(await words(lines(page, "正常等着").nth(2)), /独 独立体验.*统 统筹.*试过了，等关掉/);
     await yours.getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });
     // Its time is over and nothing newer was written: it waits too long after all, and says so. With no time written there is the way to who deals with it.
@@ -141,7 +141,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await toWork(page); const late = lines(page, "等太久了").filter({ hasText: "团队交接报错修复" }); await late.waitFor({ timeout: 5_000 });
     assert.match(await words(late), /独立体验.*没认出是谁.*等对方试/); assert.equal(await late.getByText("开发甲").count(), 0);
     // The map was read before the Turn began; the Turn is among those of the day.
-    assert.match(await words(lines(page, "正常等着").filter({ hasText: "设置页加搜索" })), /退回重改.*2 小时 42 分$/);
+    assert.match(await words(lines(page, "正常等着").filter({ hasText: "设置页加搜索" })), /返工.*2 小时 42 分$/);
   });
 
   await t.test("what a Session of the person's own left to the lead stands at 做, waits for the lead, and says so once", async t => {
@@ -159,6 +159,26 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.match(await words(lines(page, "等太久了").nth(0)), /^对账单加合计 小 小周 做 PR 已经合了，等小周收 2 小时 1 分 我来收，先看一眼$/);
     assert.match(await words(lines(page, "等太久了").nth(1)), /^设置页加搜索 小 小周 做 PR 已经合了，等小周收 1 小时 42 分$/);
     assert.match(await words(lines(page, "正常等着")), /^导出文件名乱码 小 小周 做 会话做不下去，等小周定 12 分钟$/);
+    // All of it is there to be read, on two lines where one is too short, and nothing of it only under the pointer.
+    for (const width of [1440, 1000, 760]) {
+      await page.setViewportSize({ width, height: 800 });
+      const cut = await page.locator("main li span[title]").evaluateAll((all: Element[]) => all.filter(one => /^PR|^会话/.test(one.getAttribute("title")!)).map(one => [one.scrollWidth - one.clientWidth, one.scrollHeight - one.clientHeight]));
+      assert.deepEqual(cut, [[0, 0], [0, 0], [0, 0]], `${width} wide`);
+    }
+  });
+
+  await t.test("what was sent back is to be made again, whether who has it goes on or stands still: that they do is said beside their name", async t => {
+    const day = itsWork(), recovery = day.resources[`resource:recovery:${uuid(206)}`] as any, sent = (more: object) => work(411, "导出文件名乱码", "做", "again", "14:30", { by: uuid(206), from: uuid(107), back: true, ...more });
+    const board = (more: object = {}) => ({ ...read({ tasks: [sent(more)], more: false }), readAt: at("14:41") }), stands = (more: object) => read({ ...recovery.data, causeTaskId: uuid(411), ...more });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": board(), [`resource:recovery:${uuid(206)}`]: stands({ gate: { phase: "open" }, hold: null }) } });
+    await page.setViewportSize({ width: 1440, height: 800 }); await toWork(page); const line = page.getByRole("main").getByRole("listitem").filter({ hasText: "导出文件名乱码" });
+    await line.waitFor({ timeout: 5_000 }); assert.match(await words(line), /独 独立体验 开 开发乙 做 返工 12 分钟/);
+    await push(page, "resource:openWork", board({ waits: "work" })); await page.waitForTimeout(100); assert.match(await words(line), /返工 12 分钟/, "at it again");
+    // The longest there is to say of it still fits beside the name.
+    await push(page, `resource:recovery:${uuid(206)}`, stands({ gate: { ...recovery.data.gate, failureCategory: "context_window_exceeded" } })); const why = line.getByText("停住了：对话太长，超过了模型的上限"); await why.waitFor({ timeout: 5_000 });
+    assert.match(await words(line), /^导出文件名乱码 开 开发乙 停住了：对话太长，超过了模型的上限 做 返工 2 小时 6 分/); assert.equal(await ink(why), await token(page, "--danger"));
+    for (const width of [1440, 1000, 760]) { await page.setViewportSize({ width, height: 800 }); assert.deepEqual(await why.evaluate((one: Element) => [one.scrollWidth - one.clientWidth, document.documentElement.scrollWidth - innerWidth]), [0, 0], `${width} wide`); }
+    await page.setViewportSize({ width: 1440, height: 800 }); await line.getByRole("button", { name: "导出文件名乱码" }).click(); await column(page, "导出文件名乱码").getByText("返工", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
   await t.test("nothing waits too long and nothing came back: no red, no line back, no empty list", async t => {

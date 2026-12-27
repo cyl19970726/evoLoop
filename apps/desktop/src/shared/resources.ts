@@ -26,6 +26,7 @@ import type { TeamView } from "./team";
 import type { HostHealth } from "./health";
 import type { StandsAt } from "./steps";
 import type { TeamFile } from "./heard";
+import type { Told } from "./told";
 import type { DocShelf } from "./docs";
 import type { RoutineHealth } from "@evoloop/contracts/routine-health";
 import type { Occurrence, ScheduleDefinition } from "@evoloop/contracts/scheduling";
@@ -75,6 +76,8 @@ export interface ResourceTypes {
   taskWork: LeaderWorkTask;
   /** What was last written on how the Task is being seen to, by whom, and when it is looked at again. `followUp` null: nothing was. */
   taskFollowUp: { followUp: Pick<TaskAttentionFollowUp, "actionTaken" | "nextCheckAt" | "publication" | "actorId" | "updatedAt"> & Partial<Pick<TaskAttentionFollowUp, "reason">> | null };
+  /** What the service told somebody of it. `id` is the Task's. No event says that a notice arrived. */
+  taskTold: Told;
   documents: Page<Document>;
   document: DocumentDetail;
   /** The documents under the tabs of 文档, read by kind (main/docs.ts). */
@@ -147,7 +150,7 @@ export type ResourceName = keyof ResourceTypes;
 /** Read by itself, without an id. */
 export const listNames = ["decisions", "team", "tasks", "documents", "docShelf", "routines", "schedules", "goals", "stages", "milestones", "goalMap", "openWork", "closings", "teamDay", "health", "me", "zone", "ownOptions", "ownSessions", "roleSettings", "roleSkills", "teamFile"] as const satisfies readonly ResourceName[];
 /** Read for one object. */
-export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
+export const objectNames = ["task", "taskAssignment", "taskLine", "taskPullRequests", "taskRevisions", "taskHandoffs", "taskWork", "taskFollowUp", "taskTold", "document", "occurrences", "goal", "role", "roleTrials", "roleStanding", "discussion", "session", "recovery", "inputs", "seat", "interjectable", "messageWords"] as const satisfies readonly ResourceName[];
 export type ListName = (typeof listNames)[number];
 export type ObjectName = (typeof objectNames)[number];
 

@@ -1,5 +1,6 @@
 /** What one line of 协作 says: what is waited for, how long, and what was written on how it is seen to. */
 import { readTime } from "../../../shared/day";
+import { placeNames } from "../../../shared/goal-map";
 import { undoneWords, type Item } from "../../../shared/steps";
 import type { seenTo } from "../../../shared/team-day";
 import { stopWords } from "../../../shared/waiting";
@@ -20,6 +21,8 @@ export const waitedMs = (item: Item, long: boolean, now: number): number | null 
  * are at it. `day`: not read to its end or not again, what only its Turns tell is not said, as in the lines under it (`standing`).
  */
 export function longWords(item: Item, words: string, ms: number | null, day: { whole: boolean } | null): string {
+  // It is to be made again; for how long who has it stands still is said where that is said.
+  if (item.stop && item.back) return words;
   if (item.going && !item.stop && item.waits !== "work") return item.byTurns && day && !day.whole ? "" : words;
   const what = item.stop ? "停了" : item.going ? words : item.waits === "use" && !item.yours ? "过了" : "等了";
   if (ms === null) return item.stop ? "停住了" : item.going ? words : "";
@@ -38,23 +41,26 @@ export const followWords = (seen: NonNullable<ReturnType<typeof seenTo>>, by: st
 
 const held = { ended: "等的那件结束了", basis: "等依据复核", reworded: "改过了，等重派", quota: "额度用完了", refresh: "等刷新", release: "等发布", migration: "等迁移", config_restart: "等改配置并重启" } as const;
 export const nobodyTries = "还没人试";
+/** As the goal map and the page of the Task call it. */
+const sentBack = placeNames.rework;
 /** `to`: whom it waits for, and how they are called in a sentence; null: nobody is named. `titleOf`: the Task it waits for, where the service gives no title. `late`: it waits too long. */
 export function waitWords(item: Item, to: Pick<Who, "name" | "it"> | null, titleOf: (id: string) => string | undefined, late: boolean): string {
   const { waits, task } = item, it = to?.it ?? "对方";
-  if (item.stop) return stopWords(item.stop.cause);
+  // What was sent back is to be made again, whether who has it goes on or stands still: that they do is said beside their name.
+  if (item.stop) return item.back ? sentBack : stopWords(item.stop.cause);
   if (item.yours) return item.asked ? "等你定" : item.step === "试" ? "等你试" : waits === "use" ? "等你去用" : "等你定";
   if (task) {
     const title = task.title ?? titleOf(task.id), name = title ? `“${title}”` : "另一件任务";
     return task.over === "cancelled" ? `${name}取消了` : task.over === "done" ? `${name}关了，没办成` : `等${name}`;
   }
-  if (item.going && waits !== "try") return item.back ? "退回重改" : waits === "take" ? "正在看" : "正在做";
+  if (item.going && waits !== "try") return item.back ? sentBack : waits === "take" ? "正在看" : "正在做";
   switch (waits) {
     case "assign": return item.step === "写清" ? "还没派人" : "等派人";
     case "take": return `等${it}接`;
     case "turn": return item.place ? `排在第 ${item.place} 个` : item.step === "写清" ? `等${it}开工` : `在${it}手上`;
     case "unsure": return "说不准做没做完";
     case "hand": return "跑完没交";
-    case "again": return item.back ? "退回重改" : undoneWords(item.why === "unsound" ? "check" : item.why === "redo" ? "redo" : "broke");
+    case "again": return item.back ? sentBack : undoneWords(item.why === "unsound" ? "check" : item.why === "redo" ? "redo" : "broke");
     case "lead": return undoneWords(item.why === "stuck" ? "stuck" : "merged", to?.name);
     case "try": return item.going ? "正在试" : to ? `等${to.name ?? it}试` : nobodyTries;
     case "release": return "试过了，等上线";
