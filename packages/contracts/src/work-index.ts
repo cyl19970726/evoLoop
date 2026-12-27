@@ -194,9 +194,10 @@ export interface LeaderWorkTask {
   sentBack?: boolean | null;
   /**
    * A Session of a person's own had it, and it is for the lead now: `merged`, its pull request was merged with nothing handed in that can be closed;
-   * `stuck`, the Session cannot go on. `at`: since when. Of the current revision only; null: neither; absent: the service is older.
+   * `stuck`, the Session cannot go on. `at`: since when; null: not known. Merged is a fact and stays, whatever is written on the Task afterwards; stuck is
+   * what the service last wrote on this revision. Null: neither; absent: the service is older.
    */
-  ownSessionLeft?: { why: "merged" | "stuck"; at: string } | null;
+  ownSessionLeft?: { why: "merged" | "stuck"; at: string | null } | null;
   /** The Task's declared acceptance convention (DEC-042); null when it declared nothing. `readiness` is null until a delivery exists. */
   acceptanceConvention?: {
     acceptanceTarget: "human" | "leader" | "business_session" | "named_agent" | null;

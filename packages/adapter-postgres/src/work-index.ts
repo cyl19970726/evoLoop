@@ -3,7 +3,8 @@ import { uncheckedOnlySql } from "./unchecked-review.js";
 import { claimedQueueAcceptanceSql } from "./queues.js";
 import { PREREQUISITE_CHANGE_KINDS_SQL, relatedTaskChangeScope } from "./task-change-scope.js";
 import { ASSIGNED_TO_SELF, readAssignmentNotices } from "./assignment-notices.js";
-import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionSaid, ownSessionWasMerged } from "@evoloop/contracts/own-session-store";
+import { mergedPullRequestTasks } from "./own-sessions.js";
+import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionMergedWords, ownSessionSaid } from "@evoloop/contracts/own-session-store";
 import type { AssignmentNotice } from "@evoloop/contracts/session-assignments";
 import { createHash, randomUUID } from "node:crypto";
 import pg, { type Pool, type PoolClient, type QueryResultRow } from "pg";
@@ -139,11 +140,11 @@ function taskPhase(row: QueryResultRow): LeaderWorkPhase {
 }
 
 /** What this schema has: a schema migrated only part of the way is read without Flows (migration 188) or live use (migration 200). */
-export interface Schema { flows: boolean; liveUse: boolean }
+export interface Schema { flows: boolean; liveUse: boolean; ownSessions: boolean }
 export async function readSchema(db: Database): Promise<Schema> {
   const row = (await db.query(`SELECT to_regprocedure('flow_delivery_steps(uuid,uuid)') IS NOT NULL AS flows,
-    to_regprocedure('task_handed_over_delivery(uuid,uuid)') IS NOT NULL AS live_use`)).rows[0];
-  return { flows: row?.flows === true, liveUse: row?.live_use === true };
+    to_regprocedure('task_handed_over_delivery(uuid,uuid)') IS NOT NULL AS live_use,to_regclass('own_session') IS NOT NULL AS own_sessions`)).rows[0];
+  return { flows: row?.flows === true, liveUse: row?.live_use === true, ownSessions: row?.own_sessions === true };
 }
 
 /** A dependent is no longer held back by a prerequisite that is handed over and waits for its use (DEC-073). */
@@ -449,16 +450,29 @@ function noticeAction(phase: LeaderWorkPhase, notice: AssignmentNotice | undefin
 /** What the service wrote on the Task about the own Session that has it. It counts for the revision it was written on: handing in makes another. */
 const ownSessionSays = (row: QueryResultRow, phase: LeaderWorkPhase): string | null =>
   row.follow_up_task_revision_id !== row.current_revision_id || phase !== "ready" && phase !== "rework" || !row.follow_up_action ? null : ownSessionSaid(row.follow_up_action);
-export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => ownSessionSays(row, phase) === ownSessionIsDoingIt;
-/** An own Session had it, and the lead is to say what becomes of it, since the service wrote so. */
-function ownSessionLeft(row: QueryResultRow, phase: LeaderWorkPhase): NonNullable<LeaderWorkTask["ownSessionLeft"]> | null {
-  const says = ownSessionSays(row, phase), why = says === ownSessionWasMerged ? "merged" : says === ownSessionIsStuck ? "stuck" : null;
-  return why && { why, at: iso(row.follow_up_updated_at) };
+/** Its pull request was merged, and it is still to be made or made again: with nothing handed in that holds, nobody is at it any more. */
+const wasMerged = (row: QueryResultRow, phase: LeaderWorkPhase): { at: string | null } | null => (phase === "ready" || phase === "rework") && row.own_merged || null;
+/** For the rows of one reading, `own_merged` of each: asked only of what is under way. */
+export async function readMerged(db: Database, projectId: string, rows: readonly QueryResultRow[], schema: Schema): Promise<Map<string, { at: string | null }>> {
+  return schema.ownSessions ? mergedPullRequestTasks(db, projectId, rows.filter(row => row.state === "in_progress").map(row => row.task_id as string)) : new Map();
 }
-/** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck or the pull request was merged. */
+export const ownSessionHasIt = (row: QueryResultRow, phase: LeaderWorkPhase): boolean => !wasMerged(row, phase) && ownSessionSays(row, phase) === ownSessionIsDoingIt;
+/** An own Session had it, and the lead is to say what becomes of it: its pull request was merged, or the service wrote that it cannot go on. */
+function ownSessionLeft(row: QueryResultRow, phase: LeaderWorkPhase): NonNullable<LeaderWorkTask["ownSessionLeft"]> | null {
+  const merged = wasMerged(row, phase);
+  return merged ? { why: "merged", at: merged.at } : ownSessionSays(row, phase) === ownSessionIsStuck ? { why: "stuck", at: iso(row.follow_up_updated_at) } : null;
+}
+/** What somebody else wrote of it once it was merged: the first sentence. Where it is not known when that was, only what is written on this revision is taken for it. */
+function writtenSince(row: QueryResultRow, at: string | null): string {
+  const words = String(row.follow_up_action ?? "").trim(), ours = [ownSessionIsDoingIt, ownSessionIsStuck, ...ownSessionMergedWords].includes(ownSessionSaid(words));
+  if (!words || ours || (at ? Date.parse(iso(row.follow_up_updated_at)) < Date.parse(at) : row.follow_up_task_revision_id !== row.current_revision_id)) return "";
+  return `；跟进里写的：${words.split(/\r?\n/, 1)[0]!.split(/(?<=[。！？])/u, 1)[0]!.replace(/[。.]$/u, "")}`;
+}
+/** What is next for a Task an own Session has: nothing, it is not to be given to anybody else meanwhile; or the lead's decision, where the Session is stuck or the pull request was merged. Null: it is not for them to say, as once it was given to somebody else. */
 function sessionHasIt(row: QueryResultRow, phase: LeaderWorkPhase): string | null {
+  const merged = wasMerged(row, phase), given = ["assigned", "accepted"].includes(row.assignment_state) || !!row.line_session_id;
+  if (merged) return given ? null : `PR 已经合了，任务还没交付好，等统筹收${writtenSince(row, merged.at)}`;
   if (ownSessionSays(row, phase) === ownSessionIsStuck) return "会话接着做不下去，原因由服务发给统筹：等统筹定换什么做法，或者取消";
-  if (ownSessionSays(row, phase) === ownSessionWasMerged) return "PR 已经合了，任务还没交付好，等统筹收";
   if (!ownSessionHasIt(row, phase)) return null;
   return phase === "ready" ? "一个会话在做，等它交付；不用再派人" : "会话在改，等它再交，不用另外安排返工";
 }
@@ -1484,7 +1498,8 @@ export async function readLeaderWorkTasks(db: Database, projectId: string, query
     const events = await readTimingEvents(snapshot, projectId, pageResult.rows.map(row => row.task_id as string));
     const voided = await changedSinceAccepted(snapshot, projectId, pageResult.rows);
     const notices = await readAssignmentNotices(snapshot, projectId, pageResult.rows.map(row => row.task_id as string), schema);
-    const items = pageResult.rows.map(row => leaderWorkTaskFromRow({ ...row,
+    const merged = await readMerged(snapshot, projectId, pageResult.rows, schema);
+    const items = pageResult.rows.map(row => leaderWorkTaskFromRow({ ...row, own_merged: merged.get(row.task_id),
       live_use_voided: voided.has(row.task_id), timing_events: events.get(row.task_id) ?? [], assignment_notice: notices.get(row.task_id) }, observedAt));
     const nextOffset = offset + items.length;
     const counts = Object.fromEntries(Object.keys(phaseOrder).map(phase =>

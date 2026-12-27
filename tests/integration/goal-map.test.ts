@@ -486,12 +486,22 @@ test("whether anybody is at work on a Task, whose work it was, and who looked at
   assert.deepEqual(await one(taskId), { ...nobody, working: true, now: null, of: null }, "given back: not theirs any more");
   // It is for the lead then, since it was written; the list has the same.
   const left = async () => { const { again, since } = (await read("person")).tasks.find(task => task.id === taskId)!, had = (await list()).find(item => item.taskId === taskId)!.ownSessionLeft; assert.equal(had ? had.why : "nobody", again); if (had) assert.equal(had.at, since); return again; };
-  await says(ownSessionWasMerged, 1); assert.deepEqual(await one(taskId), { ...nobody, now: null, of: null }, "merged, and nobody hands it in"); assert.equal(await left(), "merged");
-  await says(ownSessionIsStuck, 2); assert.deepEqual([await left(), (await one(taskId)).working], ["stuck", false]);
-  // Written by an earlier service, which called the lead by another name.
-  await says("PR 已经合了，任务还没交付好，等组长收。", 3); assert.equal(await left(), "merged"); assert.match((await list()).find(item => item.taskId === taskId)!.nextAction, /PR 已经合了，任务还没交付好，等统筹收$/);
-  await says(ownSessionIsDoingIt, 4); assert.equal((await one(taskId)).working, true);
-  await says("等那个会话回话再派", 5); assert.equal((await one(taskId)).working, false); assert.equal(await left(), "nobody", "words of the lead's own");
+  await says(ownSessionIsStuck, 1); assert.deepEqual([await left(), (await one(taskId)).working], ["stuck", false]);
+  await says("等那个会话回话再派", 2); assert.equal((await one(taskId)).working, false); assert.equal(await left(), "nobody", "words of the lead's own");
+  await says(ownSessionIsDoingIt, 3); assert.equal((await one(taskId)).working, true);
+  // Merged is a fact: written once by the service, here by an earlier one that called the lead by another name, it stays so and so does since when, whatever is written afterwards.
+  await says("PR 已经合了，任务还没交付好，等组长收。", 4); assert.deepEqual(await one(taskId), { ...nobody, now: null, of: null }, "merged, and nobody hands it in"); assert.equal(await left(), "merged");
+  const next = async () => (await list()).find(item => item.taskId === taskId)!, first = (await next()).ownSessionLeft; assert.match((await next()).nextAction, /PR 已经合了，任务还没交付好，等统筹收$/);
+  for (const [n, words] of ["我来收", ownSessionWasMerged, ownSessionIsDoingIt].entries()) {
+    await says(words, 5 + n); assert.deepEqual([await left(), (await one(taskId)).working, (await next()).ownSessionLeft], ["merged", false, first], words);
+    assert.match((await next()).nextAction, n ? /等统筹收$/ : /等统筹收；跟进里写的：我来收$/, words);
+  }
+  // Given to somebody since, it is theirs, taken yet or not; given back, it is the lead's again.
+  await apply({ type: "task.assignment.set", taskId, expectedTaskVersion: await version(taskId), target: { kind: "owned", sessionId: at }, recipientActorId: worker.actorId, expectedVersion: 2, reason: "Assign" });
+  const theirs = async (phase: string) => { const { phase: is, nextAction } = await next(); assert.equal(is, phase); assert.doesNotMatch(nextAction, /等统筹收/); assert.equal((await read("person")).tasks.find(task => task.id === taskId)!.again, null); };
+  await theirs("awaiting_assignment");
+  await apply({ type: "task.assignment.acknowledge", taskId, expectedVersion: 3, expectedTaskVersion: await version(taskId), evidence: "Read it" }, worker); await theirs("ready");
+  await apply({ type: "task.assignment.release", taskId, expectedVersion: 4, reason: "Hand back" }); assert.deepEqual([await left(), (await next()).ownSessionLeft], ["merged", first]);
 
   // Run and handed in by another than the one who gave it back, looked at, closed: it is the other's, and that and who looked last both stay.
   const deliveryId = await deliver(taskId); await observe(taskId, deliveryId, checker, "used");

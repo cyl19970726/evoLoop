@@ -22,7 +22,7 @@ export const goesOn = (row: Pick<Row, "sessionLine">): boolean => row.sessionLin
  */
 export function cameToNothing(row: Row): "broke" | "check" | "redo" | "nobody" | "merged" | "stuck" | null {
   if (row.sentBack === undefined || row.sentBack === null || row.taskState === "todo") return null;
-  // Written last of all that is known of it. Given to somebody since, it is theirs; handed back by a person, it is to be looked at first.
+  // It says more than how the last Run or the check ended. Given to somebody since, it is theirs; handed back by a person, it is to be looked at first.
   if (row.ownSessionLeft && !row.sentBack && !somebodyHas(row) && row.personalHandoff?.reviewBy === undefined) return row.ownSessionLeft.why;
   const run = row.latestRun, ended = run?.state === "failed" || run?.state === "interrupted";
   if (row.phase === "rework") return ended && !run?.stopped ? "broke" : row.delivery?.technicalResult === "failed" ? "check" : row.sentBack ? null : "redo";

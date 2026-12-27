@@ -1,10 +1,31 @@
+import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import type { OwnSessionOperation, OwnSessionRecord, OwnSessionStore, OwnSessionTurn, OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionMergedWords, type OwnSessionOperation, type OwnSessionRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
+
+/** The Task a pull request of an own Session is registered as: the same pull request is the same Task, whichever Session it was opened from. */
+export function pullRequestTaskId(projectId: string, url: string): string {
+  const hex = createHash("sha256").update(["own-pr-task", projectId, pullRequestUrl(url) ?? url].join("\u0000")).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+/**
+ * Of these Tasks, those whose pull request was merged. Two records say so, and neither is ever taken back: the Session's own, which knows its newest pull
+ * request only, and what the service wrote on the Task when it saw it, also under whatever was written there since. `at`: when it first wrote so; null: it
+ * never did, as where the Leader had words of his own there already.
+ */
+export async function mergedPullRequestTasks(db: Pick<PoolClient, "query">, projectId: string, taskIds: readonly string[]): Promise<Map<string, { at: string | null }>> {
+  if (!taskIds.length) return new Map();
+  const asked = new Set(taskIds), recorded = await db.query("SELECT pull_request_url FROM own_session WHERE project_id=$1 AND pull_request_state='merged'", [projectId]);
+  const found = new Map<string, { at: string | null }>(recorded.rows.map(row => pullRequestTaskId(projectId, row.pull_request_url)).filter(id => asked.has(id)).map(id => [id, { at: null }]));
+  const noted = await db.query(`SELECT task_id::text AS task_id,min(created_at) AS at FROM task_attention_follow_up_revision
+    WHERE project_id=$1 AND task_id=ANY($2::uuid[]) AND action_taken=ANY($3::text[]) GROUP BY task_id`, [projectId, taskIds, ownSessionMergedWords]);
+  for (const row of noted.rows) found.set(row.task_id, { at: iso(row.at) });
+  return found;
+}
 
 /**
  * A column written into a subquery must say its table. Without it the subquery's own column of that name answers, the condition

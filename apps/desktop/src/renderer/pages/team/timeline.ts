@@ -25,7 +25,8 @@ export interface Known {
   assignment: TaskSessionAssignment | null;
   /** Every wording, oldest first; null: not read. Only asked for while nothing was handed over. */
   revisions: readonly TaskRevision[] | null;
-  followUp: { at: string; text: string } | null;
+  /** `noted`: written by the service itself. */
+  followUp: { at: string; text: string; noted?: true } | null;
   /** `beganAt`. */
   began: string;
   /** Its line in the list. Null: it is not there any more. */
@@ -110,8 +111,8 @@ function recorded({ detail, handoffs, assignment, revisions, followUp, item: now
         : item.state === "done" || own.has(item.id) || toldByService(item.reason) ? null : `${who(item.actorId)}${item.state === "todo" && before.state !== "todo" ? "重开了" : "改了任务"}`;
       return text ? [{ key: item.id, at: item.createdAt, text, look: item.state === "cancelled" ? "quiet" as const : "done" as const }] : [];
     }),
-    // Left to the lead, that note is the service's own, and its words are what is said last of all; not where the person is asked.
-    ...followUp && (now?.waits !== "lead" || now.yours) ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
+    // Left to the lead, the service's own note of it is what is said last of all; not where the person is asked.
+    ...followUp && !(followUp.noted && now?.waits === "lead" && !now.yours) ? [{ key: "follow-up", at: followUp.at, text: followUp.text, look: "quiet" as const }] : [],
   ];
 }
 

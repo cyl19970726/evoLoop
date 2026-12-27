@@ -17,6 +17,8 @@ export const ownSessionWasMerged = "PR 已经合了，任务还没交付好，�
 const written: ReadonlyMap<string, string> = new Map([["会话接着做不下去，原因由服务发给组长，等组长定。", ownSessionIsStuck], ["PR 已经合了，任务还没交付好，等组长收。", ownSessionWasMerged]]);
 /** What is written on a Task, the service's own words as they are now. Whoever compares it with one of these asks here first, and so does the desktop client where it shows it. */
 export const ownSessionSaid = (words: string): string => written.get(words) ?? words;
+/** That it was merged, in every wording it was ever written on a Task. */
+export const ownSessionMergedWords: readonly string[] = [ownSessionWasMerged, ...[...written].flatMap(([before, now]) => now === ownSessionWasMerged ? [before] : [])];
 /** Why those are written. By it they are told from what the Leader says, in whose name they are: also when they are to be looked at again is no word of the Leader's. */
 export const ownSessionNoted = "服务照 PR 登记的任务，服务记的。";
 export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsWith("own-session:");

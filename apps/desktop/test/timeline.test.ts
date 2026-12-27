@@ -276,9 +276,11 @@ test("whom it waits for is only making it, or trying it, where that is what is w
 });
 
 test("left to the lead by a Session of a person's own: that is said once, as it is now, and not by the service's note as well", () => {
-  const of = { detail: task({ deliveries: [] }), awaited: lead, words: "PR 已经合了，等统筹收", followUp: { at: at("13:20"), text: "统筹：PR 已经合了，任务还没交付好，等统筹收" } };
+  const of = { detail: task({ deliveries: [] }), awaited: lead, words: "PR 已经合了，等统筹收", followUp: { at: at("13:20"), text: "统筹：PR 已经合了，任务还没交付好，等统筹收", noted: true as const } };
   const says = (waits: Item["waits"], late: boolean) => seen({ ...of, late, item: item({ step: "做", waits, by: "leader", from: null }) }).filter(([, text]) => text!.includes("PR 已经合了"));
   assert.deepEqual([says("lead", false), says("lead", true)], [[[null, "PR 已经合了，等统筹收", "quiet"]], [[null, "PR 已经合了，等统筹收", "late"]]]);
+  // What the lead wrote of it is theirs, and is said.
+  assert.deepEqual(seen({ ...of, followUp: { at: at("13:20"), text: "统筹：我来收" }, item: item({ step: "做", waits: "lead", by: "leader", from: null }) }).slice(-2), [["13:20", "统筹：我来收", "quiet"], [null, "PR 已经合了，等统筹收", "late"]]);
   // Where the last line says something else, what was written is still to be read.
   assert.equal(seen({ ...of, words: "等你定", item: item({ step: "做", waits: "lead", by: "leader", from: null, yours: true }) }).filter(([, text]) => text!.includes("PR 已经合了")).length, 1);
   // An older service does not say that it was left: then the note is all there is of it.

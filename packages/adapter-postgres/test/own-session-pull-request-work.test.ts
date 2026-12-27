@@ -919,7 +919,17 @@ test("merged and not handed in: once the Leader was told, nobody is said to be a
   const his = await opened({ checks: [check("unit", "pending")] }); await look(his); const { task: it } = await task(his.taskId);
   await apply("lead", { type: "task.attention.followUp.set", taskId: his.taskId, expectedTaskVersion: it!.version, expectedTaskRevisionId: it!.currentRevisionId, expectedVersion: (await written(his)).version,
     waitingOn: { kind: "user", id: null }, decision: "waiting", actionTaken: "先放一放", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
-  const own = await said(his); await look(his, merged()); assert.deepEqual([await said(his), await recordedState(his), told.length], [own, "merged", 1]);
+  const own = await said(his), left = async (one: Opened) => (await readLeaderWorkTask(pool, projectId, one.taskId, now()))!.ownSessionLeft; assert.equal(await left(his), null);
+  await look(his, merged()); assert.deepEqual([await said(his), await recordedState(his), told.length], [{ ...own, next: "PR 已经合了，任务还没交付好，等统筹收；跟进里写的：先放一放" }, "merged", 1]);
+  // That it was merged the Session's own record says, but not since when: the service never wrote it on the Task. No other wording of the Task changes it.
+  assert.deepEqual(await left(his), { why: "merged", at: null });
+  const reworded = (await task(his.taskId)).task!; await apply("lead", { type: "task.update", taskId: his.taskId, expectedVersion: reworded.version, title: "换个题目", content: reworded.content, owner: reworded.owner, reason: "改字" });
+  assert.deepEqual([await left(his), await working(his)], [{ why: "merged", at: null }, false]);
+  // The Session has gone on to another pull request: of this one its record says nothing any more, what the service wrote does.
+  const since = (await left(never))!; assert.ok(since.at); await pool.query("UPDATE own_session SET pull_request_number=pull_request_number+100000,pull_request_url=pull_request_url||'00000',version=version+1 WHERE project_id=$1 AND own_session_id=$2", [projectId, never.id]);
+  await apply("lead", { type: "task.attention.followUp.set", taskId: never.taskId, expectedTaskVersion: (await task(never.taskId)).task!.version, expectedTaskRevisionId: (await task(never.taskId)).task!.currentRevisionId, expectedVersion: (await written(never)).version,
+    waitingOn: { kind: "leader", id: null }, decision: "waiting", actionTaken: "我来收", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
+  assert.deepEqual(await left(never), since);
 
   // Nobody can ever be told: it is not looked at again, so what stands there is put right all the same.
   const alone = await opened({ checks: [check("unit", "pending")] }); await look(alone); state.hears = "never";

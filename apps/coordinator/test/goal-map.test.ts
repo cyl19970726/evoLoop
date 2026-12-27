@@ -208,6 +208,7 @@ test("an own Session had it and left it to the lead: that is what is said, since
     ["sent back", seen("rework", { ...left(why), sentBack: true }), ["rework", undefined, false, false]],
     ["I am asked something", seen("ready", left(why), { ask: { from: consumer, at: "2026-12-01T12:00:00.000Z", mine: true } }), ["waiting_you", undefined, false, false]],
   ] as const) assert.deepEqual(got, want, `${why}: ${what}`);
+  assert.deepEqual([doing("ready", { ...left("merged"), ownSessionLeft: { why: "merged", at: null } })].map(({ again, since }) => [again, since]), [["merged", null]], "not told since when");
   // The list names the role the Task belongs to; whoever is waited for is said in the same words as everywhere.
   const of = { ...left("merged"), owner: "role", responsible: { kind: "role", id: "role", label: "" } } as Partial<LeaderWorkTask>;
   assert.deepEqual([doing("ready", of).waitingOn, doing("ready", { ...of, ownSessionLeft: null }).waitingOn === "统筹"], ["统筹", false]);

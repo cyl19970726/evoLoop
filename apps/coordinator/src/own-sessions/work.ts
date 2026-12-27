@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { hasPermission, type AcceptanceItem, type CommandResult, type ConsumerObservation, type Principal, type TaskState } from "@evoloop/contracts";
+import { pullRequestTaskId } from "@evoloop/adapter-postgres/own-sessions";
 import { ownSessionIsDoingIt, ownSessionIsStuck, ownSessionNoted, ownSessionSaid, ownSessionWasMerged, type OwnSessionRecord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { SessionMessageRecord, SessionMessageState } from "@evoloop/contracts/session-messages";
@@ -59,8 +60,6 @@ const fixedId = (...parts: string[]) => {
 export type ContinueSession = (record: OwnSessionRecord, id: string, title: string) => Promise<string | null>;
 /** Why, as part of what the Leader is told of: the same thing for another reason is told him as well. */
 const inShort = (why: string) => createHash("sha256").update(why).digest("hex").slice(0, 12);
-/** The same pull request is the same Task, whichever Session it was opened from. */
-export const pullRequestTaskId = (projectId: string, url: string) => fixedId("own-pr-task", projectId, pullRequestUrl(url) ?? url);
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 /** An answer to what was asked for is not waited for any longer than this. */
