@@ -11,12 +11,14 @@ import pg from "pg";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError } from "@evoloop/contracts/ports";
+import { RATE_LIMITED_GATE_WAIT_MS } from "@evoloop/contracts/provider-hold";
 import { inSeatSegment, seatEntryTime } from "@evoloop/contracts/seats";
 import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
 import { migrate, PostgresUnitOfWork } from "../src/index.ts";
 import { projectEventHead, readProjectEvents, seatSessions } from "../src/project-events.ts";
 import { heldSeatProjects, seatMainSession } from "../src/seats.ts";
+import { readRecoveryHold } from "../src/session-recovery.ts";
 import { RuntimeLocalBusyError } from "@evoloop/adapter-codex-app-server";
 import { PgDirectInputs } from "../src/direct-input.ts";
 import { DirectInputService } from "../../../apps/coordinator/src/direct-input/service.ts";
@@ -1058,7 +1060,9 @@ test("words a running recovery Turn cannot take wait at the seat and say it is r
   const kept = await send(seatId, "for later");
   assert.deepEqual([kept.state, kept.held?.code], ["held", "RECOVERY_IN_PROGRESS"]);
   assert.match(kept.held!.reason, /已经放行，正在恢复/);
-  assert.match((await readingSeats().message(owner, projectId, seatId, kept.messageId)).held!.reason, /^已经让它接着做了，还没恢复好。这个服务现在只能看，要等装上新版才会接着恢复。/);
+  assert.equal(kept.held!.recovers, true);
+  const readingKept = (await readingSeats().message(owner, projectId, seatId, kept.messageId)).held!;
+  assert.match(readingKept.reason, /^已经让它接着做了，还没恢复好。这个服务现在只能看，要等装上新版才会接着恢复。/); assert.equal("recovers" in readingKept, false);
 });
 
 test("a stopped Session says what stopped it: nobody is told to release what releasing would not help", async () => {
@@ -1071,15 +1075,26 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
   const limited = await session(), limitedSeat = await register("rate limited", limited);
   let behind = ""; await failed(limited, "rate_limited", async () => { behind = (await send(limitedSeat, "behind it", "queue")).messageId; });
   const soon = await send(limitedSeat, "whenever it can");
-  assert.deepEqual([soon.held?.code, soon.held?.canRelease], ["RECOVERY_BLOCKED", false]);
+  assert.deepEqual([soon.held?.code, soon.held?.canRelease, soon.held?.recovers], ["RECOVERY_BLOCKED", false, true]);
   assert.match(soon.held!.reason, /会自动恢复/);
+  const blockOf = async (service: SeatService) => (await service.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!;
+  assert.equal((await blockOf(seats)).recovers, true); assert.equal((await seats.message(owner, projectId, limitedSeat, behind)).waiting!.recovers, true);
+  assert.equal("recovers" in await blockOf(readingSeats()), false); assert.equal("recovers" in (await readingSeats().message(owner, projectId, limitedSeat, behind)).waiting!, false);
+  // Minutes past the time at which it should have opened, it no longer says so; the words stay, and there is still nothing to release.
+  const soonHold = (await readRecoveryHold(pool, projectId, limited))!, overdue = (await readRecoveryHold(pool, projectId, limited, -(RATE_LIMITED_GATE_WAIT_MS + 1000)))!;
+  assert.equal(soonHold.recovers, true); assert.equal("recovers" in overdue, false); assert.deepEqual({ ...overdue, recovers: true }, soonHold);
+  // Words kept by an older service say nothing of it: neither does this one, until it looks again and writes down what is so.
+  await pool.query("UPDATE agent_seat_message SET held=held-'recovers',version=version+1 WHERE message_id=$1", [soon.messageId]);
+  assert.equal("recovers" in (await seats.message(owner, projectId, limitedSeat, soon.messageId)).held!, false);
+  await seats.deliverHeld(projectId);
+  assert.deepEqual((await seats.message(owner, projectId, limitedSeat, soon.messageId)).held, soon.held);
   // A service that can only be read says at the seat, and of what waits in the Session, that another version has to come first.
   const reading = readingSeats(), waits = /只能看，要等装上新版才会恢复/;
   const shown = (await reading.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason;
   assert.match(shown, waits); assert.doesNotMatch(shown, /自动恢复/); assert.match((await seats.list(owner, projectId)).find(seat => seat.seatId === limitedSeat)!.blocked!.reason, /会自动恢复/);
   assert.match((await reading.message(owner, projectId, limitedSeat, behind)).waiting!.reason, waits);
   // What was kept at the seat while the service could still write has the words of then.
-  const keptWords = (await reading.message(owner, projectId, limitedSeat, soon.messageId)).held!; assert.match(keptWords.reason, waits); assert.doesNotMatch(keptWords.reason, /自动恢复/); assert.deepEqual({ ...keptWords, reason: "" }, { ...soon.held, reason: "" });
+  const keptWords = (await reading.message(owner, projectId, limitedSeat, soon.messageId)).held!; assert.match(keptWords.reason, waits); assert.doesNotMatch(keptWords.reason, /自动恢复/); assert.equal("recovers" in keptWords, false); assert.deepEqual({ ...keptWords, reason: "", recovers: true }, { ...soon.held, reason: "" });
   assert.doesNotMatch([soon.held!.reason, ...soon.held!.actions.slice(0, 1)].join(""), /放行/);
 
   const spent = await session(), spentSeat = await register("out of quota", spent);
@@ -1089,14 +1104,24 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
     VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [projectId, holdId, spent]);
   try {
     const kept = await send(spentSeat, "after the quota");
-    assert.deepEqual([kept.held?.code, kept.held?.canRelease], ["PROVIDER_HELD", false]);
+    assert.deepEqual([kept.held?.code, kept.held?.canRelease, "recovers" in kept.held!, kept.held?.pausedFor], ["PROVIDER_HELD", false, false, "quota"]);
     assert.match(kept.held!.reason, /额度用完/);
     assert.doesNotMatch([kept.held!.reason, ...kept.held!.actions].join(""), /放行/);
     assert.match(kept.held!.reason, PLAIN);
     const direct = steering(spent, randomUUID(), async () => ({ turnId: "t", itemId: null }));
     const capability = await direct.capability(owner, projectId, spent);
-    assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease], [false, "PROVIDER_HELD", false]);
+    assert.deepEqual([capability.available, capability.reasonCode, capability.canRelease, "recovers" in capability], [false, "PROVIDER_HELD", false, false]);
     assert.match(capability.detail!, /额度用完/);
+    // Another Session on the same model service: its own gate is open, it waits all the same, and it says for what.
+    const other = await session(), otherSeat = await register("same model service", other), waitsToo = await send(otherSeat, "in line", "queue");
+    await pool.query("UPDATE session_message SET blocked_reason='PROVIDER_HELD: x',version=version+1 WHERE message_id=$1", [waitsToo.sessionMessageId]);
+    assert.deepEqual(await uow.read(projectId, tx => tx.seats!.stop(other)), { held: null, pausedFor: "quota" });
+    for (const service of [seats, readingSeats()]) {
+      const { waiting } = await service.message(owner, projectId, otherSeat, waitsToo.messageId);
+      assert.deepEqual([waiting?.code, waiting?.pausedFor, "canRelease" in waiting!, "recovers" in waiting!], ["PROVIDER_HELD", "quota", false, false]);
+    }
+    const openGate = await steering(other, randomUUID(), async () => ({ turnId: "t", itemId: null })).capability(owner, projectId, other);
+    assert.deepEqual([openGate.available, openGate.reasonCode, openGate.pausedFor], [false, "PROVIDER_HELD", "quota"]);
   } finally {
     await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [holdId]);
   }
@@ -1274,11 +1299,15 @@ test("words behind a message waiting to be sent again say the model service had 
     completedAtUtc: now(), error: { category: "rate_limited", summary: "busy" } } as Parameters<SessionMessageService["settle"]>[2], null);
   const second = await send(seatId, "one more while waiting");
   for (const view of [second, await seats.message(owner, projectId, seatId, first.messageId)]) {
-    assert.deepEqual([view.state, view.waiting?.code, view.waiting?.canRelease], ["sent", "RATE_LIMITED", false]);
+    assert.deepEqual([view.state, view.waiting?.code, view.waiting?.canRelease, view.waiting?.recovers], ["sent", "RATE_LIMITED", false, true]);
     assert.match(view.waiting!.reason, /没有容量，会自动再试/);
     assert.match(view.waiting!.reason, PLAIN);
   }
   assert.equal((await readingSeats().message(owner, projectId, seatId, first.messageId)).waiting!.reason, "模型服务一时没有容量。这个服务现在只能看，要等装上新版才会再试。话已经排队，轮到时读。");
+  // What is sent again now needs somebody: what waits behind it does not get going by itself either.
+  const recovers = async () => (await seats.message(owner, projectId, seatId, second.messageId)).waiting!.recovers;
+  await pool.query("UPDATE session_message SET blocked_reason='MESSAGE_BUDGET_EXHAUSTED: x',version=version+1 WHERE message_id=$1", [first.sessionMessageId]);
+  assert.equal(await recovers(), undefined);
 });
 
 test("an interrupted Turn still being checked is said as that, not as the agent being busy", async () => {
@@ -1291,7 +1320,7 @@ test("an interrupted Turn still being checked is said as that, not as the agent 
   assert.deepEqual([blocked?.code, blocked?.canRelease], ["TURN_UNSETTLED", false]);
   assert.match(blocked!.reason, /上一轮中断了，正在核对，最多等约 10 分钟.*要你放行/);
   const said = await send(seatId, "during the check", "queue");
-  assert.deepEqual([said.state, said.waiting?.code, said.waiting?.canRelease], ["sent", "TURN_UNSETTLED", false]);
+  assert.deepEqual([said.state, said.waiting?.code, said.waiting?.canRelease, "recovers" in said.waiting!], ["sent", "TURN_UNSETTLED", false, false]);
   assert.match(said.waiting!.reason, /上一轮中断了/);
   const later = "上一轮中断了，还没核对完。这个服务现在只能看，要等装上新版才会接着核对。", reading = readingSeats();
   assert.equal((await reading.list(owner, projectId)).find(seat => seat.seatId === seatId)!.blocked!.reason, later);
