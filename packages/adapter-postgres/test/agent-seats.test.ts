@@ -1099,7 +1099,7 @@ test("a stopped Session says what stopped it: nobody is told to release what rel
     VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [projectId, holdId, spent]);
   try {
     const kept = await send(spentSeat, "after the quota");
-    assert.deepEqual([kept.held?.code, kept.held?.canRelease, "recovers" in kept.held!], ["PROVIDER_HELD", false, false]);
+    assert.deepEqual([kept.held?.code, kept.held?.canRelease, "recovers" in kept.held!, kept.held?.pausedFor], ["PROVIDER_HELD", false, false, "quota"]);
     assert.match(kept.held!.reason, /额度用完/);
     assert.doesNotMatch([kept.held!.reason, ...kept.held!.actions].join(""), /放行/);
     assert.match(kept.held!.reason, PLAIN);

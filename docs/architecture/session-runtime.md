@@ -388,6 +388,8 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 **会不会自己好只看 `recovers`。** 它为 `true` 就是不用任何人做什么，等着就行。和 `canRelease` 带在同样的地方，两个不会同时为 `true`。要人处理的、在等交付验收的、核对完还要人放行的都不带；服务因为库比它新只能看时一律不带，先前存下来的那句读出来也去掉。没有这一格不等于不会好：旧服务不给它，客户端照旧写服务那句原因。
 
+**模型为什么暂停看 `pausedFor`。** 只有 `PROVIDER_HELD` 才带，和上面两格在同样的地方：额度用完是 `quota`，登录失效是 `login`，别的不带。它只说原因，只能看时也照给。没有这一格时，客户端只说模型暂停了。
+
 排队中的消息在门上被挡时写 `RECOVERY_BLOCKED:` 加上表里的原因（提供方暂停时仍是 `PROVIDER_HELD:`）。
 
 `session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。服务因为库比它新只能看时，`DRAINING` 那句读出来不带代码：没送出去的缘故已经不是排空，要等装上新版才会送。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`MEDIA_NOT_STORED`（带的图或文件不在了、读不出来）和 `IMAGE_INPUT_UNSUPPORTED`（引擎看不了图），两种都不占队首，`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。

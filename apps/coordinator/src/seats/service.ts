@@ -4,7 +4,7 @@ import { hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession,
 import type { DirectInputCapability, DirectInputCommand, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError, type Reader, type Transaction, type UnitOfWork } from "@evoloop/contracts/ports";
 import { teamUnreadable } from "@evoloop/contracts/team-spec";
-import { sessionSendBlock, waitCodeOf, whileReadOnly, whileReadOnlyHeld, type MessageTaskContext } from "@evoloop/contracts/session-messages";
+import { holdMarks, sessionSendBlock, waitCodeOf, whileReadOnly, whileReadOnlyHeld, type MessageTaskContext } from "@evoloop/contracts/session-messages";
 import { toMediaRef } from "@evoloop/contracts/session-media";
 import type { RuntimeSessionRecord } from "@evoloop/contracts/runtime";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
@@ -323,7 +323,7 @@ export class SeatService {
         if (media) waiting = { code: media[1] as SeatAttachmentCode, canRelease: false,
           reason: media[1] === "MEDIA_NOT_STORED" ? `${media[2]}先把排着的这句撤回。` : WAITING.IMAGE_INPUT_UNSUPPORTED };
         else if (code) waiting = stopped ? { code, reason: `${stopped.reason}话已经排队，${unsettled ? "" : "恢复后"}按先后顺序读。`,
-          canRelease: stopped.canRelease, ...(stopped.recovers ? { recovers: true } : {}) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
+          canRelease: stopped.canRelease, ...holdMarks(stopped) } : { code, reason: whileReadOnly(WAITING[code], this.deps.readOnly), ...(code === "RATE_LIMITED" ? { canRelease: false } : {}) };
       }
     }
     return { projectId: row.projectId, seatId: row.seatId, messageId: row.messageId, senderActorId: row.senderActorId,
@@ -450,7 +450,7 @@ export class SeatService {
   }
   /** As `hold`, for reasons that change with what stopped the Session while the code stays. */
   private keep(row: SeatMessageRecord, block: SeatBlock) {
-    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease && row.held.recovers === block.recovers &&
+    return row.held?.code === block.code && row.held.reason === block.reason && row.held.canRelease === block.canRelease && row.held.recovers === block.recovers && row.held.pausedFor === block.pausedFor &&
       row.held.actions.join() === block.actions.join()
       ? Promise.resolve(row)
       : this.save(row, { held: block, waitCode: null });

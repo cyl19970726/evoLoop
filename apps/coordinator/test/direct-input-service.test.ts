@@ -442,7 +442,7 @@ test("when authorization changed or the input was a repeat, no attachment is cop
 
 test("capability: a stopped Session offers no idle start and says it waits for release", async () => {
   const runtime = { isReady: () => true, capabilitiesFor: () => capabilities(true, true), registerBinding: async () => {}, qualifyConversationThread: async () => ({ available: true, reason: "ok", fingerprint: "a".repeat(64) }) } as never;
-  const stopped = (phase: string) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase }) }), providerHeld: async () => false } as never,
+  const stopped = (phase: string, providerHold: string | null = null) => new DirectInputService({ store: { inspect: async () => ({ state: "idle", turnId: null, used: 0, stop: recoveryHold({ phase, providerHold }) }), providerHeld: async () => false } as never,
     runtime: () => runtime, canWrite: () => true, admission: async () => ({ grant, binding }), bindingFor: async () => binding }).capability(principal, projectId, sessionId);
   const blocked = await stopped("blocked");
   assert.deepEqual([blocked.available, blocked.mode, blocked.reasonCode], [false, null, "RECOVERY_BLOCKED"]);
@@ -451,6 +451,9 @@ test("capability: a stopped Session offers no idle start and says it waits for r
   const going = await stopped("message_pending");
   assert.deepEqual([going.reasonCode, going.canRelease, going.recovers], ["RECOVERY_IN_PROGRESS", false, true]);
   assert.equal("recovers" in await stopped("awaiting_acceptance"), false, "that one waits for a person");
+  assert.equal("pausedFor" in blocked, false);
+  const paused = await stopped("blocked", "authentication_failed");
+  assert.deepEqual([paused.reasonCode, paused.canRelease, paused.pausedFor], ["PROVIDER_HELD", false, "login"]);
   const open = await stopped("open");
   assert.equal(open.reasonCode, "READY_TO_START"); assert.equal("recovers" in open, false);
 });

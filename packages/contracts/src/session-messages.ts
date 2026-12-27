@@ -234,6 +234,8 @@ export interface RecoveryHold { code: "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RE
    * act, or an older service that does not say; the words tell, so a client shows them and does not conclude that it stays stopped.
    */
   recovers?: true;
+  /** Only with `PROVIDER_HELD`: what the model service is paused for, also where the service can only be read. Absent: a reason without a name here, or an older service. */
+  pausedFor?: "quota" | "login";
   /** The model service itself is the cause, so another Session of the same provider would be stopped too. */
   providerWide?: true }
 /**
@@ -263,6 +265,9 @@ export function whileReadOnly<T extends string | null | undefined>(words: T, rea
   ] as const) if (said.test(words)) return words.replace(said, `${now}这个服务现在只能看，要等装上新版才会${then}。`) as T;
   return words;
 }
+/** What goes with a reason wherever it is told: at a seat, of words that wait, and of a direct input. */
+export const holdMarks = (held: Pick<RecoveryHold, "recovers" | "pausedFor">): Pick<RecoveryHold, "recovers" | "pausedFor"> =>
+  ({ ...(held.recovers ? { recovers: true } : {}), ...(held.pausedFor ? { pausedFor: held.pausedFor } : {}) });
 /** The same of a reason with its marks, also one that was kept while the service could still write: where it can only be read, nothing gets going by itself. */
 export function whileReadOnlyHeld<T extends { reason: string; recovers?: true }>(held: T, readOnly: boolean | undefined): T {
   if (!readOnly) return held;
@@ -279,7 +284,8 @@ function holdOf(value: RecoveryGate): RecoveryHold | null {
   const wait = (code: RecoveryHold["code"], reason: string, action = after): RecoveryHold => ({ code, reason, action, canRelease: false });
   const itself = (code: RecoveryHold["code"], reason: string): RecoveryHold => ({ ...wait(code, reason), recovers: true });
   if (value.providerHold) return { ...wait("PROVIDER_HELD", value.providerHold === "authentication_failed"
-    ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。"), providerWide: true };
+    ? "模型服务的登录失效了，会话停着，要请实例管理员先处理登录。" : "模型额度用完了，会话停着，要先等额度恢复。"), providerWide: true,
+    ...(value.providerHold === "quota_exhausted" ? { pausedFor: "quota" } : value.providerHold === "authentication_failed" ? { pausedFor: "login" } : {}) };
   if (value.phase === "awaiting_acceptance") return wait("RECOVERY_IN_PROGRESS", "会话在等交付验收。", "验收通过后，话会按先后顺序自动送过去。");
   if (value.phase !== "blocked") return itself("RECOVERY_IN_PROGRESS", "会话已经放行，正在恢复。");
   if (value.settled) return itself("RECOVERY_BLOCKED", value.settled === "completed" ? "上一轮已经做完了，会话会自动恢复。"

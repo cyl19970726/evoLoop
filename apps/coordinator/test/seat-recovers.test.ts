@@ -36,3 +36,15 @@ test("words at a seat say when what stopped them gets going by itself, and not w
   const { recovers: _recovers, ...older } = kept;
   assert.equal("recovers" in (await read(itself, false, older)).held!, false);
 });
+
+test("words at a seat say what the model service is paused for, also where the service can only be read", async () => {
+  for (const [providerHold, pausedFor] of [["quota_exhausted", "quota"], ["authentication_failed", "login"]] as const) {
+    const gate: Gate = { phase: "blocked", providerHold }, kept = recoveryBlock(recoveryHold(gate)!);
+    assert.equal(kept.pausedFor, pausedFor);
+    for (const readOnly of [false, true]) {
+      assert.equal((await read(gate, readOnly, null)).waiting!.pausedFor, pausedFor);
+      assert.equal((await read(gate, readOnly, kept)).held!.pausedFor, pausedFor);
+    }
+  }
+  assert.equal("pausedFor" in recoveryBlock(recoveryHold(somebody)!), false); assert.equal("pausedFor" in (await read(somebody, false, null)).waiting!, false);
+});

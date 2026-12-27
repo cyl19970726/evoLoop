@@ -120,6 +120,21 @@ test("what gets going again by itself says so, and only that", () => {
   }
 });
 
+test("a paused model service says what for, and nothing else does", () => {
+  const why = (value: Parameters<typeof recoveryHold>[0]) => recoveryHold(value)!;
+  for (const phase of ["blocked", "message_pending"]) for (const readOnly of [false, true]) {
+    assert.equal(why({ phase, providerHold: "quota_exhausted", readOnly }).pausedFor, "quota");
+    assert.equal(why({ phase, providerHold: "authentication_failed", readOnly }).pausedFor, "login");
+    // A category of later is not taken for a spent quota, whatever the words say.
+    const later = why({ phase, providerHold: "a_new_category", readOnly });
+    assert.equal(later.code, "PROVIDER_HELD"); assert.equal("pausedFor" in later, false);
+  }
+  // It stopped for that, and the pause is over: what helps now is a release.
+  for (const gate of [{ phase: "blocked", failureCategory: "quota_exhausted" }, { phase: "blocked", failureCategory: "authentication_failed" }, { phase: "blocked", selfReleasing: true },
+    { phase: "blocked" }, { phase: "message_pending" }, { phase: "awaiting_acceptance" }]) assert.equal("pausedFor" in why(gate), false, JSON.stringify(gate));
+  assert.equal("pausedFor" in unsettledTurn(`${WAIT_FOR_UNDATED_TURN}：原轮次已失败，没有完成时间`)!, false);
+});
+
 test("a release is offered only when it would do something", () => {
   const can = (value: Parameters<typeof recoveryHold>[0]) => recoveryHold(value)!.canRelease;
   assert.equal(can({ phase: "blocked" }), true);
