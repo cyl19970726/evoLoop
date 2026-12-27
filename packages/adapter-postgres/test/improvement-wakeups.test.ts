@@ -178,8 +178,9 @@ const pumpDeps = (): ImprovementPumpDeps => ({ pool, projects: async () => (awai
   now, canWrite: () => true, pollIntervalMs: 1000, onError: error => { throw error; } });
 /** One round of a service that has just started: nothing it knows comes from an earlier one. */
 const round = async () => { await new ImprovementPump(pumpDeps()).tick(); };
-const reminders = async () => new LiveUseReminder({ waiting: id => workflow.liveUseReminders(id), session: async () => seats.retro,
-  post: (id, sessionId, content, messageId, operationId) => postAttentionMessage(workflow, herald, id, sessionId, content, messageId, operationId) }).remind(projectId);
+const reminder = () => new LiveUseReminder({ waiting: (id, unread) => workflow.liveUseReminders(id, unread), log: line => { logged.push(line); }, session: async () => seats.retro,
+  post: (id, sessionId, content, messageId, operationId) => postAttentionMessage(workflow, herald, id, sessionId, content, messageId, operationId) });
+const reminders = () => reminder().remind(projectId);
 let seen = new Set<string>();
 /** What came since the last look: who got it, and its text. */
 async function news(): Promise<{ to: string; text: string; id: string; by: string; options?: string[] }[]> {
@@ -877,6 +878,17 @@ test("accepted by a paragraph beside the text: the user sees that too, and anoth
 test("a name that goes on for ever does not keep the user from being asked", async () => {
   const taskId = await create(text({ who: "没有这个人".repeat(120), kind: "规矩" })), [asked] = await told();
   assert.equal((await request(asked!.id)).task_id, taskId); assert.ok(asked!.text.length < 4300);
+});
+
+test("the team cannot be read: whoever agreed to look is told all the same, and not a second time when it can be read again", async () => {
+  const taskId = await create(); await apply(await start(taskId)); await handIn(taskId); await check(taskId); pass(9 * DAY);
+  const spec = (await pool.query("SELECT spec FROM team_revision WHERE project_id=$1 ORDER BY version DESC LIMIT 1", [projectId])).rows[0].spec;
+  const team = (value: unknown) => pool.query("INSERT INTO team_revision(project_id,version,spec,actor_id,reason,at) SELECT $1,max(version)+1,$2,'owner','seed',now() FROM team_revision WHERE project_id=$1", [projectId, value]);
+  await team({ ...spec, later: "written by a newer version" }); await assert.rejects(workflow.improvementWatch(projectId), { code: "TEAM_UNREADABLE" });
+  const lines = logged.length, one = reminder(); await one.remind(projectId); await one.remind(projectId);
+  const [look, ...more] = await news(); assert.equal(look!.to, "retro"); assert.match(look!.text, /^【到日子该真用了】/); assert.deepEqual(more, []);
+  assert.deepEqual(logged.slice(lines).map(line => /TEAM_UNREADABLE/.test(line)), [true]);
+  await team(spec); assert.deepEqual(await told(), []); await cancel(taskId);
 });
 
 test("nothing of this touches a Task of another method, or a request somebody else raised", async () => {
