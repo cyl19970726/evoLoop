@@ -29,7 +29,7 @@ const secrets = ["tokens.json", "stand.json", "integrations.json", "agents.json"
  * What processes in no cage run or read from the stand: the engine's wrapper, the stand's programs, the list of processes `down` ends, git's settings and
  * hooks. The profiles and every dot entry at the stand's root (the service's home, and the mark `down` asks for) are kept the same way.
  */
-const guarded = ["claude", "bin", "pids", "gitconfig", "remote.git/config", "remote.git/hooks", "repo/.git/hooks", "online/.git/config", "online/.git/hooks"];
+const guarded = ["claude", "bin", "pids", "gitconfig", "remote.git/config", "remote.git/hooks", "remote.git/commondir", "repo/.git/hooks", "online/.git/config", "online/.git/hooks", "online/.git/commondir"];
 /** What holds the above: moved away, the rules would no longer name what is in it. */
 const holding = ["repo", "repo/.git", "remote.git", "online", "online/.git"];
 const used = ".evoloop-stand";
@@ -59,7 +59,7 @@ export function cage({ home, stand, config, readable, closed = [], who }: { home
     `(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")) (remote unix-socket ${paths([join(stand, "tmp")])}))`,
     "(deny file-write*)",
     // The temporary directories hold what every program of this user keeps for a while.
-    `(deny file-read* ${paths([home, "/private/tmp"])} (regex #"^/private/var/folders/[^/]+/[^/]+/T(/|$)"))`,
+    `(deny file-read* ${paths([home, "/private/tmp", "/private/var/tmp"])} (regex #"^/private/var/folders/[^/]+/[^/]+/T(/|$)"))`,
     // Apple's `git` and `python3` in /usr/bin look up the real program in this cache; read only, or a seat could point them elsewhere.
     '(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db$"))',
     `(allow file-read* ${paths(readable)})`,

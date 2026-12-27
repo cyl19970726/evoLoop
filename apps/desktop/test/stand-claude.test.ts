@@ -94,8 +94,17 @@ test("the cage: the stand cannot be moved away, what is run from outside it cann
   assert.notEqual(inside("/bin/mv", join(trial, "remote.git"), join(trial, "old.git")).status, 0);
   assert.equal(writes(put(join(trial, "repo/.git/config"))), true, "a seat commits and sets upstreams");
   assert.equal(writes(join(trial, "repo/new.js")), true);
+  // A `commondir` file would have git take its hooks and settings from wherever it says.
+  for (const dir of ["remote.git", "online/.git"]) {
+    mkdirSync(join(trial, dir), { recursive: true });
+    assert.equal(writes(join(trial, dir, "commondir")), false, `make ${dir}/commondir`);
+    assert.equal(existsSync(join(trial, dir, "commondir")), false, dir);
+  }
   // What else is kept in the temporary directories is not read either.
   assert.notEqual(inside("/bin/cat", put(join(other, "note"))).status, 0);
+  const shared = mkdtempSync("/private/var/tmp/evoloop-cage-");
+  t.after(() => rmSync(shared, { recursive: true, force: true }));
+  assert.notEqual(inside("/bin/cat", put(join(shared, "note"))).status, 0, "/private/var/tmp");
 
   // Not through `open`, a socket of this machine, or the preferences daemon.
   const app = join(trial, "Out.app/Contents"), mark = join(other, "ran");
