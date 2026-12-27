@@ -2,7 +2,7 @@
 // words away without either of them seeing it. Each board the person touched is remembered here as the agent knew it and as the person left it, till
 // something the agent wrote has the person's change in it. A writing that lacks it gets it put back; what has no place in the new text stays in a
 // version, and both are told. All of it runs under the folder's lock.
-import { rm } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { INDEX, nameOf, numbers } from "../board/format.mjs";
@@ -12,7 +12,7 @@ import { merge, tokens } from "../board/merge.mjs";
 import { parse, walk, words } from "../board/parse.mjs";
 import { atRest, hash, parsed, readText, writeWhole } from "./files.mjs";
 
-/** `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean, place?: any }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
+/** `over`: put back although the agent knew of it; 0 till it has heard of that too, then when it did. `lost`: for the page, `gone` where the whole board went. `said`: lines for the agent. @typedef {{ files: Record<string, { told: boolean, over?: number, place?: any }>, said: string[], lost: Array<{ file: string, words: string, version: number, at: string, gone?: boolean }> }} All */
 
 /** So often a change is begun again when somebody else has written in the same moment. */
 export const TRIES = 40;
@@ -76,6 +76,9 @@ export class Hand {
       if (base === null || mine === null || now === null) { await this.drop(all, path); continue; }
       const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;
       const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
+      // It knew, was told that this had been put back, and has written it away once more since: that is meant, and stands. As the person had it stays in a version.
+      const { told, over } = all.files[path];
+      if (over && text !== now && ((await stat(this.folder.at(path)).catch(() => null))?.mtimeMs ?? 0) > over) { await this.folder.keepAs(`智能体换掉${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }); await this.drop(all, path); continue; }
       const n = lost.length ? await this.folder.keepAs(`智能体重画${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }) : 0;
       // Written once more since it was read: that one is what the person's change goes into.
       if (text !== now && !await this.folder.put(path, now, text, true)) { if (paths.length < tries) paths.push(path); continue; }
@@ -84,10 +87,10 @@ export class Hand {
         all.said.push(`你重画${name}时盖掉了使用者自己改的，新画里没有地方放：${lost.join("；")}。他那时的样子在第 ${n} 版。`);
       }
       if (text === now) { await this.drop(all, path); continue; }
-      const told = all.files[path].told, places = (await this.folder.read()).index;
+      const places = (await this.folder.read()).index;
       if (back.length) all.said.push(`你写${name}用的是旧稿，盖掉了使用者自己改的，已经替你放回去：${(path === INDEX ? back.map(one => withNames(one, places)) : back).join("；")}。${told ? "是他让你换掉的，就再写一次，这回算数。" : "接着改之前，先读现在的文件。"}`);
-      // Knowing of it and writing it away again is meant: the next time it stands.
-      if (told) await this.drop(all, path); else await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), text), rm(this.file(path, "steps"), { force: true })]);
+      if (told) all.files[path].over = 0;
+      await Promise.all([writeWhole(this.file(path, "base"), now), writeWhole(this.file(path, "mine"), text), rm(this.file(path, "steps"), { force: true })]);
     }
     if (any) await this.put(all);
   }
@@ -130,7 +133,8 @@ export class Hand {
   /** What the agent has not heard yet of what the person did by hand; it has now. @returns {Promise<string[]>} */
   async tell() {
     const all = await this.all(), out = [...all.said];
-    if (!out.length && !Object.values(all.files).some(one => !one.told)) return [];
+    if (!out.length && !Object.values(all.files).some(one => !one.told || one.over === 0)) return [];
+    for (const one of Object.values(all.files)) if (one.over === 0) one.over = Date.now();
     for (const [path, one] of Object.entries(all.files)) if (!one.told) { out.push(...await this.lines(path)); one.told = true; }
     all.said = []; await this.put(all);
     return out;

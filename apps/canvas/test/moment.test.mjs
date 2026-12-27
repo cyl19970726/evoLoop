@@ -77,7 +77,7 @@ test("who looks in the moment in which a file is changed sees it all the same; a
   for (const path of [A, "canvas.json"]) {
     const { dir, folder, at } = await canvas(), whole = await folder.read(), other = await Folder.open(dir); await folder.ownSide();
     /** Moved aside, and the new one not there yet. */
-    const begin = async id => { const side = join(dir, ".canvas", "aside", `${Date.now()}-${id}`), text = await readFile(at(path), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, real: path, was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), text); await rename(at(path), join(side, "old")); return side; };
+    const begin = async id => { const side = join(dir, ".canvas", "aside", `${Date.now()}-${id}0a0a0a0`), text = await readFile(at(path), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, real: path, was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), text); await rename(at(path), join(side, "old")); return side; };
     const side = await begin("a"), looking = (async () => [await other.read(), await other.list(), await other.text(path)])(); await pause(60); await rename(join(side, "new"), at(path));
     const [seen, names, text] = await looking; assert.deepEqual([seen.index, seen.files, seen.trouble], [whole.index, whole.files, whole.trouble], path); assert.ok(names.includes(path)); assert.ok(text);
     // Nobody is there any more to end it: who opens the canvas next puts it right before looking.

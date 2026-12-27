@@ -28,9 +28,11 @@ export const untouched = one => !!one.stamp && one.stamp === stampOf(join(one.di
 const parts = (/** @type {string} */ dir) => ({ about: join(dir, "about.json"), old: join(dir, "old"), next: join(dir, "new") });
 const isText = (/** @type {Buffer} */ had, /** @type {string | Buffer} */ was) => typeof was === "string" ? had.toString("utf8") === was : had.equals(was);
 
-/** Gives a file a place where there is none; false when there is one. By a second name, so that who has it open goes on writing into it there. @param {string} from @param {string} to @returns {"same" | "copy" | false} */
+const NAME = /^\d{13}-[0-9a-f]{8}$/, isPlain = (/** @type {string} */ path) => !!lstatSync(path, { throwIfNoEntry: false })?.isFile();
+/** Gives a file a place where there is none; false when there is one. By a second name, so that who has it open goes on writing into it there. Never what a link leads to. @param {string} from @param {string} to @returns {"same" | "copy" | false} */
 export function place(from, to) {
   const none = (/** @type {any} */ error) => { if (error.code === "EEXIST") return /** @type {const} */ (false); throw error; };
+  if (!isPlain(from)) throw Object.assign(new Error(`${from} is not a plain file`), { code: "ENOENT" });
   try { linkSync(from, to); return "same"; } catch (error) { if (/** @type {any} */ (error).code === "EEXIST" || !existsSync(from)) return none(error); }
   // Some drives know no second names.
   try { copyFileSync(from, to, constants.COPYFILE_EXCL); return "copy"; } catch (error) { return none(error); }
@@ -40,9 +42,9 @@ const isLink = (/** @type {string} */ path) => !!lstatSync(path, { throwIfNoEntr
 /** The changes of a canvas that are under way or were made a moment ago, the oldest first. @param {string} root @returns {Change[]} */
 export function changes(root) {
   if (isLink(join(root, SIDE, "aside"))) return [];
-  let names = /** @type {string[]} */ ([]); try { names = readdirSync(join(root, SIDE, "aside"), { withFileTypes: true }).filter(item => /^\d/.test(item.name) && item.isDirectory()).map(item => item.name).sort(); } catch { return []; }
+  let names = /** @type {string[]} */ ([]); try { names = readdirSync(join(root, SIDE, "aside"), { withFileTypes: true }).filter(item => NAME.test(item.name) && item.isDirectory()).map(item => item.name).sort(); } catch { return []; }
   return names.map(name => {
-    const dir = join(root, SIDE, "aside", name), { about, old, next } = parts(dir), state = [old, next].map(file => lstatSync(file, { throwIfNoEntry: false })?.isFile() ? "1" : "0").join("");
+    const dir = join(root, SIDE, "aside", name), { about, old, next } = parts(dir), state = [old, next].map(file => isPlain(file) ? "1" : "0").join("");
     let said = /** @type {any} */ (null); try { said = JSON.parse(readFileSync(about, "utf8")); } catch { /* It is just being written, or never was. */ }
     const { path, real, was = null, now = null, hand, stamp } = said ?? {}, known = (path === INDEX || safePath(path)) && typeof real === "string" && !isAbsolute(real) && !real.split(/[\\/]/).includes("..");
     return { dir, at: parseInt(name, 10) || 0, path: known ? path : "", real: known ? real : "", was, now, hand: hand === true, stamp: String(stamp ?? ""), state, begun: state === "11" };

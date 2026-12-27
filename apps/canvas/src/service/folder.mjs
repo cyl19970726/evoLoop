@@ -111,7 +111,8 @@ export class Folder {
       if (!existsSync(full)) return this.apart(one, lost);
       await rm(join(one.dir, "new"), { force: true });
     } else if (untouched(one)) return over ? away() : undefined;
-    const had = await readBytes(old);
+    // Read only where it is a file of its own: a canvas somebody has sent may hold a link there, to anywhere.
+    const had = one.state[0] === "1" ? await readBytes(old) : null;
     if (!had || [had, had.toString("utf8")].some(text => hash(text) === one.was)) return over ? away() : undefined;
     await atRest(old); const came = await readBytes(old) ?? had, now = await readBytes(full);
     if (now?.equals(came)) return away();
@@ -120,7 +121,7 @@ export class Folder {
     return this.apart(one, `有两个程序同时在写 ${one.path}，画布上留了一份`);
   }
   /** @param {import("./aside.mjs").Change} one @param {string} why */
-  async apart(one, why) { await this.beside(one, why); await rm(one.dir, { recursive: true, force: true }); }
+  async apart(one, why) { if (one.state[0] === "1") await this.beside(one, why); await rm(one.dir, { recursive: true, force: true }); }
   /** What found no place on the canvas is kept, and the agent is told where. The file itself: a program may still be writing into it. @param {{ path: string, dir: string } | { path: string, body: string }} what @param {string} why */
   async beside(what, why) {
     const at = `${SIDE}/replaced/${"dir" in what ? basename(what.dir) : hash(what.body)}-${basename(what.path) || "old"}`, full = join(this.root, at);
