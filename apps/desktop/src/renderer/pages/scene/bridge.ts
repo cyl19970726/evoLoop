@@ -6,7 +6,7 @@ import { useMemo, useRef } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import { isLocal } from "../../../shared/local";
 import type { SceneRead } from "../../../shared/scene";
-import { useDraft, useSceneRead, useSpace } from "../../data/hooks";
+import { useDraft, useResource, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
 import type { Preview, Read, Reads, Refused, SceneIO, Terminals } from "./io";
 
@@ -37,15 +37,15 @@ function previewOf(spaceId: string, sessionId: string, here: boolean): Preview {
 }
 
 export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO {
-  const { id: spaceId, origin } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id;
+  const { id: spaceId, origin } = useSpace(), sessionKey = own?.sessionKey, ownId = own?.id, seatId = own?.seatId;
   /** The same press again, after an answer that did not come, is the same operation: the service does it once. */
   const operations = useRef(new Map<string, string>());
   return useMemo(() => {
-    const write = async <T,>(of: unknown, send: (operationId: string) => Promise<{ ok: true; value: T } | { ok: false; error: { message: string } }>): Promise<{ ok: true; value: T } | { ok: false; refused: Refused }> => {
+    const write = async <T,>(of: unknown, send: (operationId: string) => Promise<{ ok: true; value: T } | { ok: false; error: { code: string; message: string } }>): Promise<{ ok: true; value: T } | { ok: false; refused: Refused }> => {
       const key = JSON.stringify(of), operationId = operations.current.get(key) ?? crypto.randomUUID();
       operations.current.set(key, operationId);
       const reply = await send(operationId);
-      if (!reply.ok) return { ok: false, refused: { message: reply.error.message } };
+      if (!reply.ok) return { ok: false, refused: { message: reply.error.message, ...reply.error.code === "UNREACHABLE" ? { unanswered: true } : {} } };
       operations.current.delete(key);
       return reply;
     };
@@ -98,8 +98,22 @@ export function useBridgeIO(sessionId: string, own: OwnSession | null): SceneIO 
       },
       openExternal: url => { void ask("external.open", { url }); },
       useKept: useDraft,
+      useWorking: () => {
+        const sessions = useResource("ownSessions").data, team = useResource("team").data;
+        return ownId ? sessions?.find(item => item.id === ownId)?.activity === "working" : !!team?.members.some(member => member.sessionId === sessionId && member.state === "working");
+      },
+      useTell: () => {
+        const team = useResource("team").data;
+        return async words => {
+          const target = seatId ? { seatId } : team?.members.find(member => member.sessionId === sessionId)?.chat;
+          if (!target) return "现在还聊不了";
+          // Queued: a request of its own, it does not cut into what is being done.
+          const reply = await ask("chat.send", { spaceId, target, content: words, whenBusy: "queue" });
+          return reply.ok ? null : reply.error.message;
+        };
+      },
       terminals,
       preview: previewOf(spaceId, sessionId, isLocal(origin)),
     } satisfies SceneIO;
-  }, [spaceId, origin, sessionId, sessionKey, ownId]);
+  }, [spaceId, origin, sessionId, sessionKey, ownId, seatId]);
 }

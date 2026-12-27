@@ -4,9 +4,11 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "@evoloop/ui";
-import { Plus, RotateCw, X } from "lucide-react";
+import { LoaderCircle, Plus, RotateCw, X } from "lucide-react";
 import type { SceneCommand } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
+import { NotDone } from "../../shell/NotDone";
+import { Why } from "../../shell/Why";
 import type { Placed } from "./diff";
 import { refused, useIO, type TerminalInfo, type Terminals } from "./io";
 import { useLines, within, type Range } from "./lines";
@@ -82,7 +84,7 @@ function Output({ props, command, again }: { props: SceneProps; command: SceneCo
       </div>
       {!turnId || !nativeItemId ? <p className="px-4 py-3 text-small text-text-secondary">这条命令的输出读不到。</p>
         : got?.of !== command.entryId ? <p className="px-4 py-3 text-small text-text-secondary">正在读输出…</p>
-        : got.trouble ? <p role="alert" className="px-4 py-3 text-small text-warning">{got.trouble}</p>
+        : got.trouble ? <NotDone className="px-4 py-3 text-small">{got.trouble}</NotDone>
         : <div className="flex min-h-0 flex-1 flex-col" {...handlers}>
             {got.cut && <p className="flex-none px-4 pt-1.5 text-label text-text-secondary">只有末尾的部分</p>}
             <Rows key={command.entryId} label="输出内容" items={lines} keyOf={key} heightOf={height} placeOf={place} render={render} width={width} under={say ? { key: String(pick!.range.to), node: say } : null} />
@@ -116,7 +118,10 @@ function coloured(screen: object): void {
   if (factory?._addStyle) factory._addStyle = (element, style) => { element.style.cssText += `${style};`; };
 }
 
-function Screen({ terminals, terminal, picked, typed, open }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void }) {
+/** What the line at the top of a terminal shows of its connection. */
+interface Held { id: string; state: string; slow: boolean }
+
+function Screen({ terminals, terminal, picked, typed, open, held }: { terminals: Terminals; terminal: TerminalInfo; picked(text: string): void; typed(): void; open(url: string): void; held(now: Held): void }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<{ state: string; code?: number; reason?: string }>({ state: "connecting" });
   // How the command it was opened for ended, and what the network did to something typed.
@@ -130,6 +135,7 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
   const latest = useRef({ picked, typed, open });
   latest.current = { picked, typed, open };
   const { id } = terminal;
+  useEffect(() => held({ id, state: state.state, slow }), [held, id, state.state, slow]);
   useEffect(() => {
     let gone = false, leave = () => {};
     void (async () => {
@@ -201,15 +207,12 @@ function Screen({ terminals, terminal, picked, typed, open }: { terminals: Termi
   }, [terminals, id]);
   return (
     <>
-      {state.state === "lost" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">连接断了，正在接回</p>}
-      {state.state === "elsewhere" && <p role="status" className="flex-none px-4 py-1 text-label text-warning">这个终端在别处打开了，这里不再跟着走。切走再切回来，就接回这里。</p>}
       {state.state === "exited" ? <p role="status" className="flex-none px-4 py-1 text-small">已经结束{state.code === undefined ? "" : `（退出码 ${state.code}）`}{state.reason ? `：${state.reason}` : ""}</p>
-        : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small text-warning">{state.reason}</p>
+        : state.reason ? <p role="status" className="flex-none px-4 py-1 text-small">{state.reason}</p>
         : ran !== null && <p role="status" className="flex-none px-4 py-1 text-small">要跑的那条命令结束了（退出码 {ran}）</p>}
-      {slow && <p role="status" className="flex-none px-4 py-1 text-small">网络慢，正在等</p>}
-      {lost && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">{lost.maybe ? "刚才打的可能没送到，没有补发。" : "刚才打的没送到，没有补发。"}{shut && "现在打不进去，停一秒再打。"}</p>}
-      {half && <p role="alert" className="flex-none px-4 py-1 text-small text-warning">这一行可能不完整，看一眼再按回车。</p>}
-      {failed && <p role="alert" className="px-4 py-2 text-small text-warning">终端画面打不开。</p>}
+      {lost && <p role="alert" className="flex-none px-4 py-1 text-small">{lost.maybe ? "刚才打的可能没送到" : "刚才打的没送到"}{shut && "，停一秒再打"}</p>}
+      {half && <p role="alert" className="flex-none px-4 py-1 text-small">这一行可能不完整</p>}
+      {failed && <NotDone className="px-4 py-2 text-small">终端画面打不开。</NotDone>}
       {/* Its keys are its own: Esc and the digits too. */}
       <div ref={host} data-takes-keys="" className="min-h-0 flex-1 overflow-hidden bg-[#0d0e10] py-1 pl-3" />
     </>
@@ -260,6 +263,11 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
   // Both stay: the latest command above, the person's terminal below.
   const command = commands.find(item => item.command === shown.command) ?? commands[0];
   const terminal = mine.find(item => item.id === shown.terminal) ?? mine[0];
+  const [held, setHeld] = useState<Held | null>(null);
+  // One taken elsewhere is watched afresh, as turning away from it and back would.
+  const [again, setAgain] = useState(0);
+  const of = held && held.id === terminal?.id ? held : null;
+  const waiting = of?.state === "lost" ? "正在接回" : of?.slow ? "网络慢，正在等" : null;
 
   const opening = useRef(false);
   const open = async (run?: string) => {
@@ -308,13 +316,15 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
         </>}
       </nav>
       <div className="relative flex min-w-0 flex-1 flex-col">
-        {(trouble ?? unlisted) && <p role="alert" className="flex-none px-4 py-2 text-small text-warning">{trouble ?? unlisted}</p>}
+        {(trouble ?? unlisted) && <NotDone className="flex-none px-4 py-2 text-small">{trouble ?? unlisted}</NotDone>}
         {command && <Output props={props} command={command} again={can && rerunnable(command.command) ? () => void open(command.command) : null} />}
         {can && terminal ? (
           <section aria-label={terminal.title || "终端"} className={`flex flex-col ${command ? "h-[270px] flex-none border-t border-line-strong" : "min-h-0 flex-1"}`}>
             <div className="flex h-[42px] flex-none items-center gap-2 border-b border-border pl-4 pr-1.5">
               <h3 className="min-w-0 truncate text-label">{terminal.title || "终端"}</h3>
+              {waiting && <span role="status" aria-label={waiting} title={waiting} className="flex flex-none text-text-secondary"><LoaderCircle size={13} aria-hidden="true" className="animate-spin" /></span>}
               <span className="min-w-0 flex-1 truncate font-mono text-label text-text-secondary">{props.own?.branch}</span>
+              {of?.state === "elsewhere" && <Why words="这个终端在别处打开了"><Button variant="secondary" size="compact" className="flex-none" onClick={() => setAgain(count => count + 1)}>接回这里</Button></Why>}
               <IconButton compact label="关掉这个终端" icon={<X aria-hidden="true" />} onClick={() => void askToClose(terminal.id)} />
             </div>
             {closing?.id === terminal.id && <div role="group" aria-label="关掉终端前" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-2">
@@ -322,7 +332,7 @@ export function TerminalTab({ props, port }: { props: SceneProps; port(port: num
               <Button variant="primary" size="compact" onClick={() => void close(terminal.id)}>关掉</Button>
               <Button variant="ghost" size="compact" onClick={() => setClosing(null)}>不关</Button>
             </div>}
-            <Screen key={terminal.id} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
+            <Screen key={`${terminal.id}:${again}`} held={setHeld} terminals={can} terminal={terminal} picked={text => { const pointed = pointedFromTerminal(terminal.title || "终端", text); setSaid(pointed); props.point(pointed); }}
               open={io.openExternal}
               typed={() => { if (props.pointed?.kind === "terminal") props.point(null); setSaid(null); }} />
           </section>
