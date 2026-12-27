@@ -79,3 +79,13 @@ test("还有 N 项 on a duty's page reaches the list of every duty", { skip }, a
   await page.getByRole("list", { name: /.+/ }).getByText("多出来的职责 6").first().waitFor({ timeout: 30000 });
   assert.deepEqual(errors, []);
 });
+
+test("versions that could not be read are said to be unread, not absent", { skip }, async t => {
+  const { common, open } = await start(t);
+  const { page, errors } = await open(`roles?role=${common.roles.docs.id}`, common.NOW, page =>
+    page.route(/\/roles\/[^/]+\/(revisions|standing)(\?.*)?$/, (route: Browserless) => route.fulfill({ status: 500, json: { code: "INTERNAL", message: "unavailable" } })));
+  const duty = page.locator("[data-duty-page]");
+  await duty.getByText("这次没读到这项职责的各版，谁确认的、哪一版在生效看不出来。").waitFor({ timeout: 60000 });
+  assert.doesNotMatch(await duty.innerText(), /还没有人接受|还没有生效的版本/);
+  assert.deepEqual(errors, []);
+});

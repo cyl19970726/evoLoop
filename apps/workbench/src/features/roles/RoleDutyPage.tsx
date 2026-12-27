@@ -103,6 +103,8 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
   const effectiveRevision = revisions.find(revision => revision.id === force.revisionId) ?? null;
   const pendingRevision = revisions.find(revision => revision.id === force.pending?.revisionId) ?? null;
   const settled = !reads.revisions.isLoading && !reads.reviews.isLoading && !reads.standing.isLoading;
+  // Versions that could not be read are not versions that do not exist: nothing is then worked out from an empty list.
+  const unread = settled && !Array.isArray(reads.revisions.data);
   const textRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
   const [textTab, setTextTab] = useState<"read" | "yaml" | "diff">("read");
@@ -129,16 +131,17 @@ export function RoleDutyPage({ context, role, roles, refresh, checking, action, 
         <span className={mutedText}>{[force.version !== null ? role.state === "retired" ? `最后生效的是第 ${force.version} 版` : `第 ${force.version} 版生效` : force.pending ? "" : `第 ${role.version} 版`,
           force.pending ? `第 ${force.pending.version} 版${force.pending.state === "deferred" ? "暂缓" : "等人定"}` : ""].filter(Boolean).join(" · ")}</span>
       </div>
-      <p className="max-w-[60rem] text-body text-foreground" data-duty-sentence="">{settled ? sentence : "正在读取这项职责现在的情况…"}</p>
+      <p className="max-w-[60rem] text-body text-foreground" data-duty-sentence="">{!settled ? "正在读取这项职责现在的情况…"
+        : unread && !standing ? "这次没读到这项职责的各版，谁确认的、哪一版在生效看不出来。" : sentence}</p>
     </header>
     {failed && <Notice tone="error" title={reads.standing.error && !reads.revisions.error && !reads.reviews.error
-      ? "各智能体收到的版本和最近的工作没有读到；谁确认的按各版记录写" : "职责的各版或回看记录没有读到"}>{failureOf(failed).text}<ErrorDetails failure={failureOf(failed)} /></Notice>}
+      ? "各智能体收到的版本和最近的工作没有读到；谁确认的按各版记录写" : "职责的各版或回看记录没有读到"}>{failureOf(failed).text}{unread && force.pending ? "有一版在等人决定，读到各版才能决定。" : ""}<ErrorDetails failure={failureOf(failed)} /></Notice>}
     {force.pending && pendingRevision && <PendingDecision context={context} role={role} info={force.pending} pending={pendingRevision}
       before={effectiveRevision} name={name} now={now} onShowAll={() => { setTextTab("diff"); textRef.current?.scrollIntoView({ block: "start" }); }} />}
-    <div className="grid gap-3 compact:grid-cols-2 wide:grid-cols-4" data-duty-tiles="">
+    {!(unread && !standing) && <div className="grid gap-3 compact:grid-cols-2 wide:grid-cols-4" data-duty-tiles="">
       {tiles.map(tile => <HeadTile key={tile.label} tile={tile} avatars={tile.label === "有没有生效" ? lines : null} look={look} />)}
-    </div>
-    {reads.revisions.isLoading ? <LoadingState lines={4} label="正在读取职责的各版" /> : <>
+    </div>}
+    {reads.revisions.isLoading ? <LoadingState lines={4} label="正在读取职责的各版" /> : unread ? null : <>
       <ConfirmBlock context={context} role={role} revisions={revisions} kinds={kinds} force={force} name={name} now={now}
         reviewRef={reviewRef} reviewOpen={action === "review"} onAction={onAction} />
       <TookBlock revisions={revisions} kinds={kinds} force={force} standing={standing} lines={lines} look={look} now={now}
@@ -568,7 +571,7 @@ function RecordsBlock({ context, role, refresh, revisions, force, standing, role
         </details>)}
       </Disclosure>}
       <Disclosure summary="相关的分工讨论" aside="指向这项职责的分工讨论"><SectionBoundary label="相关讨论"><AllocationBacklinks context={context} filter={{ roleId: role.id }} refresh={refresh} /></SectionBoundary></Disclosure>
-      <Disclosure summary="历次修订" aside={`${revisions.length} 版，每版的原文、理由、谁定的`}><RoleHistory context={roleContext} role={role} roleTitle={roleTitle} /></Disclosure>
+      <Disclosure summary="历次修订" aside={revisions.length ? `${revisions.length} 版，每版的原文、理由、谁定的` : "每版的原文、理由、谁定的"}><RoleHistory context={roleContext} role={role} roleTitle={roleTitle} /></Disclosure>
       <Disclosure summary="完整标识" aside="职责、各版、首项任务的标识">
         <FullIdentifiers rows={[{ label: "职责", value: role.id }, ...(force.revisionId ? [{ label: `生效的第 ${force.version} 版`, value: force.revisionId }] : []),
           ...(force.pending ? [{ label: `待定的第 ${force.pending.version} 版`, value: force.pending.revisionId }] : []),
