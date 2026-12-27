@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { createHash } from "node:crypto";
 import { DomainError } from "@evoloop/contracts/ports";
 import { relatedTaskChangeScope } from "./task-change-scope.js";
+import { packetsOn } from "./squad-notices.js";
 import type { LeaderNotice, LeaderNoticeKind, LeaderNoticePage, LeaderNoticeState,
   LeaderNoticeRecoveryLink } from "@evoloop/contracts/leader-notices";
 import { leaderNoticePostCommand, noticeLevelOf } from "@evoloop/contracts/leader-notices";
@@ -114,8 +115,8 @@ async function page(pool: Pool, projectId: string, options: LeaderNoticeListOpti
   } satisfies Position)).toString("base64url") : null };
 }
 
-export function listLeaderNotices(pool: Pool, projectId: string, options: LeaderNoticeListOptions): Promise<LeaderResultNoticePage> {
-  return page(pool, projectId, options, "all");
+export async function listLeaderNotices(pool: Pool, projectId: string, options: LeaderNoticeListOptions): Promise<LeaderResultNoticePage> {
+  return { ...await page(pool, projectId, options, "all"), packets: await packetsOn(pool, projectId) };
 }
 
 export function listPendingLeaderNotices(pool: Pool, projectId: string, limit: number): Promise<LeaderResultNotice[]>;

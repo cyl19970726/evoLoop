@@ -391,6 +391,36 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
   });
 
+  await t.test("today: one that was sent back reads 返工 whether who does it goes on or has stopped, as its own page and 目标与任务 say it", async t => {
+    const day = stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } });
+    const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map } });
+    await toToday(page);
+    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await row.getByText("返工").waitFor({ timeout: 3_000 });
+    assert.match(await row.innerText(), /开发甲 · 返工/);
+    assert.doesNotMatch(await row.innerText(), /停住/);
+    // That they have stopped is said of them.
+    await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today: a map read before what was handed over again does not call the Task 返工", async t => {
+    const day = stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } });
+    const map = read({ asOf: at(10), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    // Handed over again after the map was read.
+    const detail = read({ task: { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null,
+      deliveries: [{ id: uuid(700), createdAt: at(30), summary: "改好了", technicalResult: "passed" }], observations: [], closures: [], personalHandoff: null });
+    const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail } });
+    await toToday(page);
+    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await row.getByText("停住了").waitFor({ timeout: 3_000 });
+    await page.waitForFunction((key: string) => (window as any).subscribed.includes(key), `resource:task:${taskId}`, { timeout: 3_000 });
+    await page.waitForTimeout(200);
+    assert.doesNotMatch(await row.innerText(), /返工/);
+  });
+
   await t.test("what a release takes up again is what the stopped Turn began with, not the last thing put into it", async t => {
     const chat = chatOf([words("q", "把导出跑过"), step(1), words("q2", "顺便看下日志"), step(2)],
       [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });

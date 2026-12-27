@@ -20,11 +20,11 @@ const projectId = randomUUID(), roleId = randomUUID();
 const setupAt = "2026-11-20T00:00:00.000Z";
 const at = (hour: number) => `2026-11-22T${String(hour).padStart(2, "0")}:00:00.000Z`;
 
-const schedule = async (title: string, watermarkUtc = setupAt): Promise<ScheduleDefinition> => {
+const schedule = async (title: string, watermarkUtc = setupAt, overlap: "skip" | "queue" = "skip"): Promise<ScheduleDefinition> => {
   const id = randomUUID(), revisionId = randomUUID();
   const definition: ScheduleDefinition = { projectId, id, version: 1, currentRevisionId: revisionId, state: "active", watermarkUtc,
     revision: { projectId, scheduleId: id, id: revisionId, version: 1, timezone: "UTC", rule: { kind: "interval", anchorUtc: setupAt, everyMinutes: 60 },
-      misfire: { kind: "latest" }, overlap: "skip", template: { title, content: "Check", acceptance: "accept", owner: roleId },
+      misfire: { kind: "latest" }, overlap, template: { title, content: "Check", acceptance: "accept", owner: roleId },
       authorization: { scopeId: `schedule:${id}`, roleId, authorizedBy: "reviewer", expiresAtUtc: null }, reason: "test", actorId: "reviewer", createdAtUtc: setupAt } };
   await new PgSchedulingStore(pool).create(definition);
   return definition;
@@ -78,12 +78,27 @@ test("one read gives every schedule its last trigger and Task, the skips at the 
   assert.equal(skip.last!.state, "skipped"); assert.equal(skip.last!.task, null);
   assert.equal(skip.lastTask!.taskId, made.taskId, "the Task made before the skips is still found, and it is open");
   assert.equal(skip.lastTask!.state, "todo");
-  assert.deepEqual(read.get(never.id), { scheduleId: never.id, last: null, lastTask: null, consecutiveSkips: 0 });
+  assert.deepEqual(read.get(never.id), { scheduleId: never.id, last: null, lastTask: null, consecutiveSkips: 0, recent: [] });
+
+  assert.deepEqual(skip.recent, [{ plannedAtUtc: at(1), observedAtUtc: at(1), state: "created", task: { taskId: made.taskId, state: "todo" } },
+    { plannedAtUtc: at(2), observedAtUtc: at(2), state: "skipped", task: null }, { plannedAtUtc: at(3), observedAtUtc: at(3), state: "skipped", task: null }], "oldest first");
 
   // A trigger that made a Task ends the run of skips.
   await closeTask(made.taskId);
   assert.equal((await fire(skipping, 4)).state, "created");
   assert.equal((await facts()).find(fact => fact.scheduleId === skipping.id)!.consecutiveSkips, 0);
+});
+
+test("of a schedule that triggered often the last seven are given, each with its own Task as it is now", async () => {
+  const often = await schedule("每小时一次"), queueing = await schedule("排着的", setupAt, "queue"), made = new Map<number, string | null>();
+  // The Task of 04:00 is open until 05:00 is over, so that one is skipped and the next ones are not; the Task of 09:00 stays open.
+  for (let hour = 1; hour <= 9; hour++) { made.set(hour, (await fire(often, hour)).taskId); if (hour !== 4 && hour !== 9) await closeTask(made.get(hour === 5 ? 4 : hour)!); }
+  const first = await fire(queueing, 1); await fire(queueing, 2);
+  const read = new Map((await facts()).map(fact => [fact.scheduleId, fact])), { recent, last } = read.get(often.id)!;
+  assert.deepEqual(recent.map(one => [one.plannedAtUtc, one.state, one.task?.taskId ?? null, one.task?.state ?? null]),
+    [3, 4, 5, 6, 7, 8, 9].map(hour => [at(hour), hour === 5 ? "skipped" : "created", made.get(hour), hour === 5 ? null : hour === 9 ? "todo" : "done"]));
+  assert.equal(recent.at(-1)!.plannedAtUtc, last!.plannedAtUtc);
+  assert.deepEqual(read.get(queueing.id)!.recent.map(({ state, task }) => [state, task]), [["created", { taskId: first.taskId, state: "todo" }], ["queued", null]]);
 });
 
 test("a lagging active schedule with no record reads as overdue, ahead of a healthy one", async () => {

@@ -328,11 +328,13 @@ export class WorkflowService {
     const command = parsed.data;
     const squadLead = await mayBeSquadLead(work => this.deps.uow.read(command.projectId, work), principal, command);
     authorizeCommand(principal, command, squadLead);
-    // Before anything is prepared for it; what this very operation did already is only told again.
-    if (squadLead) await this.deps.uow.read(command.projectId, async reader => {
-      if (!await reader.getOperation(command.operationId)) await requireSquadLead(reader, principal, command);
-    });
     const commandHash = this.deps.hasher.hash(canonicalJson({ actorId: principal.actorId, command }));
+    // To pass a notice on is for a squad's leader alone, whatever else that identity may decide.
+    const asLead = squadLead || command.type === "leader.notice.raise";
+    // Before anything is prepared for it; what this very operation did already is only told again.
+    if (asLead) await this.deps.uow.read(command.projectId, async reader => {
+      if ((await reader.getOperation(command.operationId))?.commandHash !== commandHash) await requireSquadLead(reader, principal, command);
+    });
     const asksOwner = command.type === "observation.record" && command.verdict === "owner";
     // Who the user is decides who may record a use: unreadable refuses, it does not fall back to "anyone who decides".
     const projectOwner = command.type === "task.liveUse.record"
@@ -370,7 +372,7 @@ export class WorkflowService {
     return this.deps.uow.transaction(command.projectId, async (tx) => {
       tx.capability = capability.verdict;
       tx.waitsForTrial = capability.waiting;
-      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
+      if (this.deps.improvementTasks) tx.improvement = { by: written ? principal.actorId : null, now: this.deps.clock.now(), settings: () => this.deps.improvementTasks!(command.projectId), hash: text => this.deps.hasher.hash(text) };
       const project = await tx.getProject();
       if (command.type !== "project.create") required(project, "Project");
 
@@ -382,7 +384,7 @@ export class WorkflowService {
         return prior.result;
       }
       // Thrown, not journalled, like every refusal for want of authority: once the file or the Task says otherwise the same operation goes through.
-      if (squadLead) await requireSquadLead(tx, principal, command);
+      if (asLead) await requireSquadLead(tx, principal, command);
       if (command.type === "task.update") await assertNotTakenIntoSquad(tx, principal, command);
 
       const createdAt = this.deps.clock.now();
@@ -1696,7 +1698,7 @@ export class WorkflowService {
   /** What the service has to do by itself for the project's 改进任务; null: the project has not turned that on, or names nobody to write as. */
   async improvementWatch(projectId: string): Promise<import("./improvement-watch.js").ImprovementWatch | null> {
     const settings = await this.deps.improvementTasks?.(projectId) ?? null;
-    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text))) : null;
+    return settings?.sender ? this.deps.uow.read(projectId, reader => watchImprovements(reader, settings, text => this.deps.hasher.hash(text), this.deps.clock.now())) : null;
   }
   private async waitingView(reader: Reader, actorId: string | null): Promise<import("@evoloop/contracts").LiveUseWaitingView> {
     const observedAt = this.deps.clock.now(), limit = 500;
