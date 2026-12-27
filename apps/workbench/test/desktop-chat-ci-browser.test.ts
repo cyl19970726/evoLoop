@@ -11,6 +11,17 @@ const stoppedDay = (recovery: unknown, tasks = [{ id: taskId, title: "把导出�
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
   }, clock: "2026-01-01T09:00:00Z" });
 
+/** Yellow is for the sign before the words: the words of the line and the dashed frame above them are not. */
+const yellowSignOnly = (page: any, line: string, said: string) => page.waitForFunction(([line, said]: string[]) => {
+  const status = [...document.querySelectorAll("[role=status]")].find(item => item.textContent?.includes(line!));
+  const frame = [...document.querySelectorAll("div")].find(item => item.textContent === said && getComputedStyle(item).borderTopStyle === "dashed");
+  if (!status?.querySelector("svg") || !frame) return false;
+  const probe = document.body.appendChild(document.createElement("i"));
+  const [amber, grey, rule] = ["--warning", "--text-secondary", "--border-strong"].map(token => { probe.style.color = `var(${token})`; return getComputedStyle(probe).color; });
+  probe.remove();
+  return getComputedStyle(status.querySelector("svg")!).color === amber && getComputedStyle(status.querySelector("span")!).color === grey && getComputedStyle(frame).borderTopColor === rule;
+}, [line, said], { timeout: 3_000 });
+
 test("the desktop pages: a stopped agent is released, and go on is said once", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -466,6 +477,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     // The service says why it waits: now it is queued.
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf(before, [turn()], { outgoing: [{ ...going, queued: true, error: { code: "SESSION_BUSY", message: "x" } }] })) });
     await page.getByText("排第 1：对方正忙").waitFor({ timeout: 3_000 });
+    await yellowSignOnly(page, "排第 1", going.content);
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
   });
 
@@ -520,6 +532,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([words("q", "看一下"), step(1), saved], [turn({ state: "running", completedAt: null })], { session: "working" })) });
     await page.getByText("排第 1").waitFor({ timeout: 3_000 });
     await page.getByRole("button", { name: "撤回" }).waitFor({ timeout: 3_000 });
+    await yellowSignOnly(page, "排第 1", "等这一轮");
   });
 
   await t.test("the team that could not be read is said as that, not in the service's words", async t => {

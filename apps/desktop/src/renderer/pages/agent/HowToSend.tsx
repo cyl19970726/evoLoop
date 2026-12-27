@@ -4,9 +4,9 @@ import { ask, useSpace } from "../../data/hooks";
 import { litAmong, rememberedWay, wayNames, type Way } from "./ways";
 
 const icons: Record<Way, string> = { interject: "M3 17h18M12 3v9m-4-3.5 4 4 4-4", queue: "M3 17h9M18 5v9m-4-3.5 4 4 4-4" };
-export function WayIcon({ way, size = 15 }: { way: Way; size?: number }) {
+export function WayIcon({ way, size = 15, className = "" }: { way: Way; size?: number; className?: string }) {
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="flex-none">
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={`flex-none ${className}`}>
       <path d={icons[way]} />
     </svg>
   );
@@ -39,12 +39,13 @@ export function useWay(): [Way, (next: Way) => void] {
 
 /**
  * `ways`: those that can be said now. `coming`: whether words can go in is not known yet, so the room for that way is left, and it shows when the
- * answer does. In a narrow chat the names give way to the signs and keys.
+ * answer does. The names stay as long as their own line, with stop and send, has room for them: who answers takes the line above first. Only
+ * narrower than that do they give way to the signs and keys. The widths are those of the box inside its padding.
  */
 export function HowToSend({ ways, coming, chosen: kept, choose }: { ways: readonly Way[]; coming: boolean; chosen: Way; choose: (next: Way) => void }) {
   const lit = litAmong(ways, kept), two = ways.length === 2 || coming;
   const shown: Way[] = coming ? ["interject", "queue"] : [...ways];
-  const narrow = two ? "@max-[35rem]:sr-only" : "@max-[18.5rem]:sr-only";
+  const narrow = two ? "@max-[24.5rem]:sr-only" : "@max-[18.5rem]:sr-only";
   return (
     <div role="radiogroup" aria-label="怎么发" className="flex flex-none items-center rounded-[7px] border border-line-strong">
       {shown.map(way => {

@@ -113,8 +113,8 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const below = <>
     {media}
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
-    {queued && <p role="status" className="flex items-center gap-2 text-label text-warning">
-      {!halting && <WayIcon way="queue" size={14} />}
+    {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
+      {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
       <span>{halting ? "停好就送" : `${inLine(places.get(messageIdOf(entry)))}${waiting ? `：${waiting}` : ""}`}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}

@@ -302,7 +302,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
     const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
     const width = () => form.evaluate((element: HTMLElement) => Math.round(element.getBoundingClientRect().width));
-    for (const wanted of [1192, 600, 400, 360, 320]) {
+    // 470 is the narrowest with room for the names; 476 is the box 420 wide that an open right side leaves at 1440.
+    for (const wanted of [1192, 600, 476, 470, 400, 360, 320]) {
       // The box is what gets narrow (the chat beside an open right side), whatever the window is.
       await form.evaluate((element: HTMLElement, to: number) => { element.style.width = `${to}px`; element.style.flex = "none"; }, wanted);
       assert.equal(await width(), wanted);
@@ -310,7 +311,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       assert.equal(await ways(page).getByRole("radio").count(), 2);
       const outer = (await form.boundingBox())!, send = (await page.getByRole("button", { name: "发送" }).boundingBox())!, pair = (await ways(page).boundingBox())!;
       assert.ok(Math.abs(send.y + send.height / 2 - (pair.y + pair.height / 2)) < 4, `at ${wanted} the send button left the line of the two ways`);
-      assert.ok(send.x + send.width <= outer.x + outer.width && pair.x >= outer.x, `at ${wanted} a button is out of the box`);
+      const inner = (await form.locator('[class~="@container"]').boundingBox())!;
+      assert.ok(send.x + send.width <= inner.x + inner.width && pair.x >= inner.x, `at ${wanted} a button is out of the box`);
+      assert.equal(await page.getByRole("button", { name: "停下" }).count(), 1);
+      for (const name of ["插进这一轮", "这轮完了再说"]) {
+        const shown = await way(page, name).locator("span").evaluate((element: HTMLElement) => element.getBoundingClientRect().width > 20);
+        assert.equal(shown, wanted >= 470, `at ${wanted} the name ${name} is ${shown ? "out" : "hidden"}`);
+      }
       const who = page.getByRole("group", { name: "谁在答" });
       assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
       for (const part of await who.locator(":scope > *").all()) assert.ok((await part.boundingBox())!.width > 0, `at ${wanted} one of the three is not shown`);

@@ -105,7 +105,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Answering engine={engine} model={model ?? modelName(recovery?.profile?.model, engine, models)} effort={effort} />
           <div className="flex flex-none items-center gap-2">
-            {stop?.phase === "slow" && <span role="status" className="text-label text-warning">还没停下来</span>}
+            {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">还没停下来</span>}
             {/* Only while it is working is there a choice to make, and not while a stop holds it: then everything waits. */}
             {ways.length > 0 && <HowToSend ways={ways} coming={!!sessionId && can === undefined && !stopping} chosen={chosen} choose={choose} />}
             {stop && <button type="button" onClick={stop.press} disabled={stop.phase === "stopping"}

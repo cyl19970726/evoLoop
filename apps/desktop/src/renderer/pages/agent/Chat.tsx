@@ -295,13 +295,13 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
     <section aria-label="别人发来" className="my-2.5 overflow-hidden rounded-lg border border-border">
       <header className="flex items-center gap-2 border-b border-border bg-field px-3 py-1.5 text-label text-text-secondary"><CornerDownRight size={13} aria-hidden="true" />别人发来</header>
       <p className="select-text whitespace-pre-wrap px-3 py-2.5 leading-[1.7]">{message.content}</p>
-      <p role="status" className="px-3 pb-2 text-label text-warning">{status}</p>
+      <p role="status" className={`px-3 pb-2 text-label ${state === "waiting" ? "text-text-secondary" : "text-warning"}`}>{status}</p>
     </section>
   );
   return (
     <Bubble {...(state === "refused" ? { tone: "failed" as const } : waits || state === "unconfirmed" ? { tone: "queued" as const } : {})} rise={rise}
-      below={!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going ? "text-text-secondary" : "text-warning"}`}>
-        {inQueue && <WayIcon way="queue" size={14} />}
+      below={!(begun && unsaid) && (!going || slow) && <p role="status" className={`flex items-center gap-2 text-label ${state === "refused" ? "text-destructive" : going || state === "waiting" ? "text-text-secondary" : "text-warning"}`}>
+        {inQueue && <WayIcon way="queue" size={14} className="text-warning" />}
         <span>{status}</span>
         {(state === "refused" || state === "unconfirmed") && <button type="button" className={action} onClick={() => {
           const again = async () => (await ask("chat.retry", { spaceId, operationId })).ok;

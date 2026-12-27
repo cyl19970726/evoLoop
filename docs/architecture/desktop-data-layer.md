@@ -54,7 +54,7 @@ const team = useResource("team");             // 团队里的智能体
 
 有[席位](agent-seats.md)的职责，团队里一个席位一行，聊天按席位读和发，换了主会话还是同一条，中间写一行交接；没登记席位的职责跟一个会话聊，选定以后不换，直到它关闭。
 
-聊天下面的输入框另读这些：`recovery.profile`（这个会话用的型号和强度，服务没给就什么都不写）；哪家引擎，团队成员看 `team` 行的 `provider`，自己开的会话看 `ownSessions` 的 `model.runtime`；型号的名字从 `ownOptions.models` 里认，认不出写编号；`interjectable`（`GET /sessions/:id/direct-input-capability`）只在它忙时读，一轮开始和状态变化时各读一次，不轮询，读不出结论就当还不能插话；上次选的发法记在 `place`（`page: "composer"`，整台电脑一份）。
+聊天下面的输入框另读这些：`recovery.profile`（这个会话用的型号和强度，服务没给就什么都不写）；哪家引擎，团队成员看 `team` 行的 `provider`，自己开的会话看 `ownSessions` 的 `model.runtime`；型号的名字从 `ownOptions.models` 里认，认不出写编号；`interjectable`（`GET /sessions/:id/direct-input-capability`）只在它忙时读，一轮开始和状态变化时各读一次，不轮询；读不出结论就留着上一次的，从没问到过才当不能插；一轮刚开始、服务还答“正忙”时，几秒里会再问几次；上次选的发法记在 `place`（`page: "composer"`，按项目各记一份，两种页面共用）。
 
 团队说停住时，只有刚读到（`freshness` 为 `current`）的 `recovery` 才能说它已经解除；旧的一份按“原因没读到”画。`recovery` 是停住的原因（没停住时也读得到），连同服务给人看的那句话（`hold`，取自插话能力的回答；只有 `hold.canRelease` 为真页面才给放行按钮，原因没读到也不给，写闸上记的失败类别；没读到时带 `unread`，主进程自己按退避重读），`inputs` 是提问和回答（最新 20 条），`me` 是能不能放行，`zone` 是服务里给项目写明的时区（没写时为空，用本机时区；服务答错不算没写：存过的照旧用，从没读到过就先不写日期和几点，自己重读）。它每隔几分钟、连接恢复和窗口重新看得见时重读，一变就把按它算的目标图、阶段和今天关了哪些重读。日期和时刻一律走 `shared/day`。
 
