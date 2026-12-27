@@ -97,6 +97,11 @@ function ruled(text: string, rules: readonly Rule[]): Span[] {
   return spans;
 }
 
+/** Letters with a number or a sign among them, and no name, link, file or address: once somebody says that it is a password, it can be known again elsewhere. */
+export const knowable = (word: string): boolean => word.length >= 6 && word.length <= 40 && mixed(word) && !ADDRESS.test(word);
+/** What stands after the colon where a password is spoken of, whatever is said in between: 密码是：X, 密码（新）：X, password is: X. `also`: more ways to speak of one. */
+export const saidWords = (text: string, also: string): string[] => [...text.matchAll(new RegExp(`(?:${SAID}|${TYPED}|${also})(?:(?!单号|订单|套餐|型号)[^\\n:：，,。；;！？、]){0,12}[:：][ \\t　]*${LEAD}(${WORD})`, "gi"))].map(hit => hit[1]!);
+
 /** `password: >-` with the value on the lines below, further in than the name. */
 function blocks(text: string, telling: (name: string) => boolean, spans: Span[]): void {
   for (const hit of text.matchAll(/(?<=^|\n)([ \t]{0,80})(?:- )?["']?([\w.-]{1,80}|[\u4e00-\u9fff]{1,12})["']?[ \t]*:[ \t]*[|>][-+\d]{0,2}[ \t]*\r?\n(?<v>\1[ \t]+[^\n]*(?:\n\1[ \t]+[^\n]*)*)/dg))
@@ -135,7 +140,8 @@ function columns(text: string, telling: (name: string) => boolean, spans: Span[]
 /** Passwords told apart in one opened stretch, covered wherever else they stand in it, beside no word that tells. Only those that look like nothing else: a number or a plain word would take ordinary text with it. Held in memory only. */
 export class Known {
   private readonly words = new Set<string>();
-  add(word: string): void { if (strong(word)) this.words.add(word); }
+  /** `sure`: it was told to be one, whatever it looks like. */
+  add(word: string, sure = false): void { if (sure || strong(word)) this.words.add(word); }
 
   learn(text: string, telling: (name: string) => boolean): void {
     if (/@|邮箱|密|口令|码|碼|pass|pwd|pw|cred|login|auth/i.test(text)) for (const [from, to] of passwordSpans(text, telling)) this.add(text.slice(from, to));
