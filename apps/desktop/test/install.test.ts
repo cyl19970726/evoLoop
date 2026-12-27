@@ -383,6 +383,17 @@ test("quit right after the last keystroke: it is there at the next start", async
   assert.equal(again.opened(spaceId)!.store.draft(draftKey), "写到最后一个字");
 });
 
+test("a long paste in a box is kept like anything typed, not dropped without a word", async t => {
+  const { dir, app, spaceId, request } = await open(t, 5);
+  // Longer than any message may be: it is being cut down to size, or read over, and has to be there on coming back.
+  const pasted = "一行日志 0123456789\n".repeat(100_000);
+  assert.ok(pasted.length > 1_500_000);
+  assert.ok((await request("draft.write", { spaceId, key: draftKey, text: pasted })).ok);
+  app.stop();
+  const again = client(t, dir); await again.start();
+  assert.equal(again.opened(spaceId)!.store.draft(draftKey), pasted);
+});
+
 test("who is in the team is decided here: a list the version before saved is read again once connected, though nothing changed", async t => {
   const { dir, app, spaceId, path } = await open(t, 5);
   await until(() => !!app.opened(spaceId)!.store.resource("team", ""), "the team is on this computer");
