@@ -63,9 +63,11 @@ test("the coordinator starts with every route main.ts registers and answers /hea
   // What /health says beside its status, of a service with no engine, no connector and nothing told of a backup: every loop by name, those that do not
   // run as off, one that does has run within seconds, and no path or account of this machine.
   type Loop = { on: boolean; lastRunAt: string | null };
-  let said = await health!.json() as { status: string; loops: Record<string, Loop>; disk: { freeBytes: number; minimumBytes: number }; backup: unknown; gateway: unknown };
+  let said = await health!.json() as { status: string; loops: Record<string, Loop>; disk: { freeBytes: number; minimumBytes: number }; backup: unknown; gateway: unknown; work: unknown };
   assert.equal(said.status, "ok"); assert.ok(said.disk.freeBytes > 0 && said.disk.minimumBytes > 0);
   assert.deepEqual([said.backup, said.gateway], [{ state: "none", lastGoodAt: null }, { state: "off", at: null }]);
+  // It has no engine: what it sees of the queues says nothing of itself.
+  assert.deepEqual(said.work, { state: "unknown", why: [], since: null, lastFinishedAt: null, checkedAt: null });
   assert.deepEqual(Object.keys(said.loops).filter(name => !said.loops[name]!.on).sort(), ["capabilityTrials", "collaboration", "connectorIngress", "engine", "groupHarness",
     "managedLoops", "providerRecovery", "sessionMessages"]);
   for (const until = Date.now() + 15_000; Date.now() < until && !(said.loops.acceptance!.lastRunAt && said.loops.seats!.lastRunAt && said.loops.scheduling!.lastRunAt);) {

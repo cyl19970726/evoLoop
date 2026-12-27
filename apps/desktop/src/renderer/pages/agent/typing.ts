@@ -50,6 +50,9 @@ export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
         if (reading && document.activeElement === element) element.dataset.reading = "";
       });
     };
+    // The box takes the focus back a moment after a press. On a busy machine that moment can come after the next press, and focus taken then
+    // takes away what is being marked: what still waits is let go, and this press brings its own.
+    const again = () => clearTimeout(timer);
     // What had the focus is gone from the page: a card that was answered, a button that did its work.
     const left = (event: FocusEvent) => { if (!event.relatedTarget) setTimeout(() => { if (document.activeElement === document.body) give(); }); };
     const typed = (event: KeyboardEvent) => {
@@ -61,9 +64,11 @@ export function useTyping(box: RefObject<HTMLTextAreaElement | null>): void {
     };
     element.focus({ preventScroll: true });
     element.addEventListener("keydown", read); element.addEventListener("input", writing); element.addEventListener("blur", writing);
+    document.addEventListener("pointerdown", again);
     document.addEventListener("click", pressed); document.addEventListener("focusout", left); document.addEventListener("keydown", typed);
     return () => {
       clearTimeout(timer); element.removeEventListener("keydown", read); element.removeEventListener("input", writing); element.removeEventListener("blur", writing);
+      document.removeEventListener("pointerdown", again);
       document.removeEventListener("click", pressed); document.removeEventListener("focusout", left); document.removeEventListener("keydown", typed);
     };
   }, [box]);

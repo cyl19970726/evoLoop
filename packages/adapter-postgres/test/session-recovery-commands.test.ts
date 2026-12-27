@@ -85,7 +85,7 @@ test('formal commands preserve failure, fixed business input and original M thro
   assert.equal(view.gate!.phase,'blocked');assert.equal(view.gate!.resumeMessageId,originalM);
   await assert.rejects(messages.beginDispatch(projectId,originalM,randomUUID(),randomUUID(),'a'.repeat(64)),/recovery|gate/i);
   // A failed claimed Task is decided by a retry, not by a release: nothing offers one.
-  const held=await uow.read(projectId,tx=>tx.seats!.recoveryHold(sessionId));
+  const {held}=await uow.read(projectId,tx=>tx.seats!.stop(sessionId));
   assert.equal(held!.canRelease,false);assert.match(held!.reason,/决定是否重试/);
   const session=await workflow.getRuntimeSession(lead,projectId,sessionId);
   await apply({type:'runtime.session.executionProfile.revise',sessionId,expectedVersion:session.version,expectedExecutionProfileRevisionId:session.executionProfile!.revision.revisionId,model:'reviewed-model',sandbox:'danger-full-access',approvalPolicy:'never',evidenceRef:'fixture://exact-grant-and-provider',reason:'Explicit controlled revision'});
@@ -100,6 +100,11 @@ test('formal commands preserve failure, fixed business input and original M thro
   const retry={type:'queue.retryFailed',projectId,operationId:retryOp,queueId,entryId:entryA,claimId,runId:retryId,runOperationId:retryOp,expectedVersion:2,expectedGateVersion:view.gate!.version,sourceRunId:runA,expectedSourceRunVersion:failed.version,expectedTaskRevisionId:(await workflow.getTask(lead,projectId,taskA)).task.currentRevisionId,expectedExecutionProfileRevisionId:revised.executionProfile!.revision.revisionId,expectedInputHash:failed.inputHash,resumeMessageId:originalM,evidenceRef:'fixture://review-known-failure',reason:'Retry the same fixed business input once'};
   const [one,two]=await Promise.all([workflow.execute(lead,retry as any),workflow.execute(lead,retry as any)]);assert.equal(one.status,'applied',JSON.stringify(one));assert.deepEqual(one,two);
   assert.equal((await workflow.listResidentQueueAttempts(lead,projectId,claimId)).length,2);
+  // Under way, and it ends in the acceptance of the claimed Task, which a person decides: it does not say that it gets going by itself.
+  const underWay=async(phase:string)=>{const stop=await uow.read(projectId,tx=>tx.seats!.stop(sessionId));
+    assert.equal((await workflow.getSessionRecovery(lead,projectId,sessionId)).gate!.phase,phase);
+    assert.equal(stop.held!.code,'RECOVERY_IN_PROGRESS');assert.match(stop.held!.reason,/正在恢复/);assert.equal('recovers' in stop.held!,false,phase);};
+  await underWay('retrying');
   const reserved=await workflow.getRuntimeRun(lead,projectId,retryId);
   const retryHandoff=JSON.parse(reserved.input);
   assert.equal(retryHandoff.protocol,'evoloop-run-v2');
@@ -130,7 +135,7 @@ test('formal commands preserve failure, fixed business input and original M thro
   assert.deepEqual(secondHandoff.legacySource,{id:failed.id,taskRevisionId:failed.taskRevisionId,inputHash:failed.inputHash});
   await native.beginDispatch(projectId,secondRetryId);await native.bindTurn(projectId,secondRetryId,{id:'second-retry-turn'},{kind:'startReply',operationId:secondRetryOp});
   await native.recordTurn(projectId,secondRetryId,'second-retry-turn','completed','Fixed result from the original business input');
-  assert.equal((await workflow.getSessionRecovery(lead,projectId,sessionId)).gate!.phase,'message_pending');
+  await underWay('message_pending');
   const lateM=randomUUID();await apply({type:'session.message.post',messageId:lateM,target:{kind:'owned',sessionId},content:'A later message must not replace original M'});
   await assert.rejects(uow.transaction(projectId,tx=>tx.recovery!.assertStartupAllowed(sessionId,'message',lateM)),
     /recovery gate blocks startup/);
@@ -173,7 +178,7 @@ test('formal commands preserve failure, fixed business input and original M thro
   const reworkResult=await apply(rework);
   assert.deepEqual(await workflow.execute(lead,rework as any),reworkResult);
   const permitted=(await workflow.getSessionRecovery(lead,projectId,sessionId)).gate!;
-  assert.equal(permitted.phase,'reworking');assert.equal(permitted.retryRunId,reworkId);
+  await underWay('reworking');assert.equal(permitted.phase,'reworking');assert.equal(permitted.retryRunId,reworkId);
   assert.equal(permitted.causeId,priorCause);assert.equal(permitted.resumeMessageId,originalM);
   assert.equal((await workflow.getResidentQueue(lead,projectId,queueId)).entries[1]!.state,'queued');
   await assert.rejects(uow.transaction(projectId,tx=>tx.recovery!.assertStartupAllowed(sessionId,'message',lateM)),

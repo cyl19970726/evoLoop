@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
-import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, at, read, words, turn, step, chatOf, open, pages, push, stood, failedChat, stopped, request, decided, toToday, pass, gate } from "./desktop-pages-harness";
 import { rowsAt } from "./helpers/text-rows";
 
 const chat = () => chatOf([words("q", "看一下")], [turn()]);
@@ -314,14 +314,83 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       const inner = (await form.locator('[class~="@container"]').boundingBox())!;
       assert.ok(send.x + send.width <= inner.x + inner.width && pair.x >= inner.x, `at ${wanted} a button is out of the box`);
       assert.equal(await page.getByRole("button", { name: "停下" }).count(), 1);
-      for (const name of ["插进这一轮", "这轮完了再说"]) {
-        const shown = await way(page, name).locator("span").evaluate((element: HTMLElement) => element.getBoundingClientRect().width > 20);
-        assert.equal(shown, wanted >= 470, `at ${wanted} the name ${name} is ${shown ? "out" : "hidden"}`);
+      const halt = (await page.getByRole("button", { name: "停下" }).boundingBox())!;
+      assert.ok(Math.abs(send.y + send.height / 2 - (halt.y + halt.height / 2)) < 4, `at ${wanted} stop and send are not on one line`);
+      for (const [name, short, key] of [["插进这一轮", "插进去", "⏎"], ["这轮完了再说", "排着", "⌘⏎"]] as const) {
+        const radio = way(page, name);
+        // With room, the whole name and its key; without, a word of its own and nothing else. Pointed at, both are said either way.
+        assert.equal((await radio.innerText()).replace(/\s+/g, ""), wanted >= 470 ? `${name}${key}` : short, `at ${wanted}`);
+        assert.equal(await radio.locator("svg").isVisible(), wanted >= 470, `at ${wanted} the sign of ${name}`);
+        assert.equal(await radio.getAttribute("title"), `${name} ${key}`);
+        assert.equal((await radio.boundingBox())!.height, 28, `at ${wanted} ${name} folded`);
       }
       const who = page.getByRole("group", { name: "谁在答" });
       assert.match((await who.textContent())!, /Claude Code示例模型高/, `at ${wanted} one of the three is gone`);
       for (const part of await who.locator(":scope > *").all()) assert.ok((await part.boundingBox())!.width > 0, `at ${wanted} one of the three is not shown`);
     }
+  });
+
+  await t.test("in the windows it was tried in, beside an open right side, each way is a word one can read", async t => {
+    for (const [window, height, enlarged] of [[1440, 900, true], [900, 700, false], [760, 480, false]] as const) {
+      const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
+      await enter(page, "核对口径");
+      // The right side of a session of one's own is open until it is closed.
+      await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
+      if (enlarged) await page.getByRole("button", { name: "放大右半边" }).click();
+      await page.setViewportSize({ width: window, height });
+      await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
+      await stood(page);
+      const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
+      assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `at ${window} something is wider than the box`);
+      for (const [name, short] of [["插进这一轮", "插进去"], ["这轮完了再说", "排着"]] as const) assert.equal((await way(page, name).innerText()).trim(), short, `at ${window}`);
+      const send = (await page.getByRole("button", { name: "发送" }).boundingBox())!, halt = (await page.getByRole("button", { name: "停下" }).boundingBox())!;
+      assert.ok(Math.abs(send.y + send.height / 2 - (halt.y + halt.height / 2)) < 4, `at ${window} stop and send are not on one line`);
+      assert.ok(send.x >= 0 && send.x + send.width <= window, `at ${window} send is out of the window`);
+    }
+  });
+
+  // Their own stop: what to do next is said in one place, whichever that is.
+  const waiting = (n: number) => ({ operationId: uuid(800 + n), messageId: uuid(820 + n), content: `排着的第 ${n} 句`, state: "waiting", queued: true, createdAt: at(3) });
+  const ended = (more: Record<string, unknown> = {}) => chatOf([words("q", "看一下")], [turn({ state: "interrupted" })], more);
+  const held = read({ gate: { ...gate("blocked"), causeState: "interrupted" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true }, onWords: true });
+  /** How many places on the page tell the reader to say something. */
+  const times = async (page: any) => ((await page.locator("body").innerText()).match(/说一句/g) ?? []).length;
+  const above = (page: any) => page.locator("form").getByRole("status").filter({ hasText: "接着做" });
+  const card = (page: any) => page.getByRole("region", { name: "这一轮停了" });
+  /** The Turn was stopped from this computer, which is remembered before any reading says why the Session is held. */
+  const byMe = { [`stopped:${sessionId}`]: "t1" };
+
+  await t.test("after their own stop the card says what to do until the line above the box does, and then the card does not", async t => {
+    const { page } = await open(t, dist, { chat: ended(), drafts: byMe, resources: own });
+    await enter(page, "核对口径");
+    await card(page).getByText("说一句，它就接着做。").waitFor({ timeout: 5_000 });
+    assert.equal(await above(page).count(), 0, "there is no line above the box yet");
+    assert.equal(await times(page), 1);
+
+    // The stop is heard of before why the Session is held is read: nothing moves until it is.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(ended({ session: "blocked", outgoing: [waiting(1), waiting(2), waiting(3)] })) });
+    await page.getByText("排着的第 3 句").waitFor({ timeout: 5_000 });
+    assert.equal(await card(page).getByText("说一句，它就接着做。").count(), 1);
+    assert.equal(await page.locator("form").getByText("停住了").count(), 0);
+    assert.equal(await times(page), 1);
+    await push(page, `resource:recovery:${sessionId}`, held);
+    await above(page).waitFor({ timeout: 5_000 });
+    assert.equal(await above(page).innerText(), "说一句就接着做，先送排着的 3 句。");
+    assert.equal(await card(page).getByText("说一句").count(), 0);
+    assert.equal(await card(page).getByRole("heading", { name: "你让它停下了" }).count(), 1);
+    assert.equal(await times(page), 1);
+    assert.equal(await above(page).evaluate((element: Element) => getComputedStyle(element).color === getComputedStyle(document.querySelector(".text-warning")!).color), false, "a sentence is not written in yellow");
+  });
+
+  await t.test("on a page with no box the card goes on saying it", async t => {
+    const { page } = await open(t, dist, { chat: ended({ session: "blocked" }), resources: { ...own, [`resource:recovery:${sessionId}`]: held } });
+    await enter(page, "核对口径");
+    await above(page).waitFor({ timeout: 5_000 });
+    // No longer allowed to speak: the box goes, and with it the line.
+    await push(page, "resource:me", read({ mayRelease: true, mayMessage: false }));
+    await card(page).getByText("说一句，它就接着做。").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("textbox", { name: "给它发消息" }).count(), 0);
+    assert.equal(await times(page), 1);
   });
 
   await t.test("the first words stay until the conversation shows them, and it never asks for first words", async t => {
@@ -400,12 +469,13 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal((await sent("own.branches")).at(-1).q, "fix");
     // What is picked is who does the work: the models stand under their engine, and the box says whose the chosen one is.
     const model = page.getByRole("button", { name: "模型：示例模型" });
-    assert.match(await model.innerText(), /Claude Code\s*示例模型/);
+    // How hard it thinks is said here too, though nothing can be picked: a new session begins with it never set.
+    assert.match(await model.innerText(), /Claude Code\s*示例模型\s*默认/);
     await model.click();
     assert.deepEqual(await page.getByRole("group").evaluateAll((groups: HTMLElement[]) => groups.map(group => group.innerText.replace(/\s+/g, " ").trim()).filter(text => text.startsWith("Codex") || text.startsWith("Claude"))),
       ["Codex 另一个模型", "Claude Code 示例模型"]);
     await page.getByRole("menuitem", { name: "另一个模型" }).click();
-    assert.match(await page.getByRole("button", { name: "模型：另一个模型" }).innerText(), /Codex\s*另一个模型/);
+    assert.match(await page.getByRole("button", { name: "模型：另一个模型" }).innerText(), /Codex\s*另一个模型\s*默认/);
     await box.press("Enter");
     await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
     await page.getByText("金额换行了，修一下").waitFor({ timeout: 5_000 });

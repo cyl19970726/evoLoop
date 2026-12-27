@@ -6,18 +6,25 @@ export function EngineMark({ engine }: { engine: Engine }) {
 }
 
 export function Answering({ engine, model, effort }: { engine: Engine | undefined; model: string | null; /** Undefined: not known, so not said. Null: never set. */ effort: string | null | undefined }) {
-  const said = effort === undefined ? null : effortSaid(effort);
   return (
     // Takes what the buttons leave; when that is too little to keep all three, it takes a line of its own above them.
     <div role="group" aria-label="谁在答" className="flex min-w-[150px] flex-1 basis-0 items-center justify-end gap-2 text-label">
       {engine && <EngineMark engine={engine} />}
       {model && <span title={model} className="min-w-[3em] truncate">{model}</span>}
-      {said && <span className="flex flex-none items-center gap-[5px]">
-        {said.bars !== null && <Bars lit={said.bars} />}
-        {/* Last to go when there is very little room: the bars stay, and it is still read out. */}
-        <span className="@max-[13rem]:sr-only">{said.word}</span>
-      </span>}
+      {effort !== undefined && <HowHard effort={effort} />}
     </div>
+  );
+}
+
+/** How hard it thinks: the bars and a word. Null: never set. */
+export function HowHard({ effort }: { effort: string | null }) {
+  const said = effortSaid(effort);
+  return (
+    <span className="flex flex-none items-center gap-[5px]">
+      {said.bars !== null && <Bars lit={said.bars} />}
+      {/* Last to go when there is very little room: the bars stay, and it is still read out. */}
+      <span className="@max-[13rem]:sr-only">{said.word}</span>
+    </span>
   );
 }
 
