@@ -1,0 +1,56 @@
+/** 团队 · 协作 · 谁收到什么 (canvas board 83): from the day's messages and questions to who said how much to whom. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { SchedEvent } from "@evoloop/contracts/work-board";
+import { heardToday, signers, withSaid, type DaySaid, type TeamFile } from "../src/shared/heard";
+import type { TeamMember } from "../src/shared/team";
+
+const member = (id: string, more: Partial<TeamMember> = {}): TeamMember => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: `s-${id}`, state: null, sessionIds: [`s-${id}`], ...more }) as TeamMember;
+const members = [member("lead", { lead: true }), member("a1"), member("a2"), member("b1"), member("solo")];
+const signed = (id: string, more: object = {}) => ({ name: id, roleId: `role-${id}`, actorId: `as-${id}`, sessionId: null, ...more });
+const file = (squads: TeamFile["squads"] = []): TeamFile => ({ members: members.map(({ id }) => signed(id)), sender: "as-service", squads });
+let count = 0;
+const said = (from: string, to: string, at = `2026-01-15T0${count % 9}:00:00.000Z`): DaySaid => ({ id: `m${++count}`, at, from: `as-${from}`, sessionId: `s-${to}` });
+const heard = (all: DaySaid[], more: Partial<Parameters<typeof heardToday>[0]> = {}) => heardToday({ day: { owners: {}, said: all }, members, file: file(), decisions: null, me: "as-me", since: "2026-01-15T00:00:00.000Z", ...more });
+const counts = (from: ReturnType<typeof heard>) => from.rows.map(({ id, own, others, lead, you }) => [id, own, others, lead, you]);
+const event = (kind: string, id: string, more: Partial<SchedEvent> = {}): SchedEvent => ({ seq: ++count, at: "2026-01-15T01:00:00.000Z", category: "message", kind, from: null, to: null, sessionId: "s-a1", taskId: null, prior: null, next: null, ...more,
+  subject: { kind: "message", id, title: null, link: null, ...more.subject } });
+
+test("a message is taken from where it is sent, once; what becomes of it later is none, nor is what is said straight in", () => {
+  const first = withSaid([], [event("message.queued", "m", { from: "as-b1" }), event("message.processing", "m"), event("message.queued", "m"), event("message.started", "i", { from: "as-me", subject: { kind: "input" } as SchedEvent["subject"] })]);
+  assert.deepEqual(first, [{ id: "m", at: "2026-01-15T01:00:00.000Z", from: "as-b1", sessionId: "s-a1" }]);
+  assert.equal(withSaid(first, [event("message.queued", "m", { from: "as-b1" })]).length, 1);
+});
+
+test("with squads a line is a squad: what stays in it, what goes to another, to the lead, to this person", () => {
+  const squads = [{ name: "a", title: "甲组", lead: "a1", members: ["a1", "a2"] }, { name: "b", title: "乙组", lead: null, members: ["b1"] }];
+  const all = [said("a1", "a2"), said("a2", "a1"), said("a2", "lead"), said("a1", "b1"), said("solo", "lead"), said("lead", "a1")];
+  const decisions = { items: [{ kind: "decision_request", id: "q", title: "买不买", detail: "", proposedBy: "as-a1", at: "2026-01-15T03:00:00.000Z", taskId: null, options: [], version: 1 }] } as unknown as Parameters<typeof heardToday>[0]["decisions"];
+  const today = heard(all, { file: file(squads), decisions });
+  assert.deepEqual(counts(today), [["squad:a", 2, 1, 1, 1], ["squad:b", 0, 0, 0, 0], ["solo", 0, 0, 1, 0]], "the lead's own words are in the list, and in no line: they go down, not up");
+  assert.deepEqual(today.rows.map(row => row.squad), ["甲组", "乙组", null]); assert.equal(today.all.length, 7); assert.equal(today.untold, 0);
+});
+
+test("with no squads a line is one agent, in the order of the list; one that said nothing has none", () =>
+  assert.deepEqual(counts(heard([said("b1", "a1"), said("a1", "lead"), said("a1", "a2"), said("lead", "b1")])), [["a1", 0, 1, 1, 0], ["b1", 0, 1, 0, 0]]));
+
+test("what this person says and what the service sends by itself are not counted; who cannot be told is counted apart, not guessed", () => {
+  const today = heard([{ ...said("a1", "a2"), from: "as-me" }, { ...said("a1", "lead"), from: "as-service" }, { ...said("a1", "a2"), from: "as-stranger" }, { ...said("a1", "a2"), sessionId: "s-gone" }, said("a1", "a1")]);
+  assert.deepEqual([today.all.length, today.rows.length, today.untold], [0, 0, 2]);
+  // A Session that was changed for another today is still known by whose it was.
+  assert.deepEqual(counts(heard([{ ...said("a1", "a2"), sessionId: "s-gone" }], { day: { owners: { "s-gone": "lead" }, said: [{ ...said("a1", "a2"), sessionId: "s-gone" }] } })), [["a1", 0, 0, 1, 0]]);
+});
+
+test("an identity is somebody's when only one signs with it", () => {
+  const two = [member("x", { roleId: "r", sessionIds: ["sx"] }), member("y", { roleId: "r", sessionIds: ["sy"] })];
+  const signs = (list: object[]) => [...signers(two, { members: list as TeamFile["members"], sender: null, squads: [] })];
+  assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "as-y", sessionId: "sy" }]), [["as-x", "x"], ["as-y", "y"]]);
+  assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "both", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "both", sessionId: "sy" }]), []);
+  assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: null }]), [], "two seats of the role, and it is not said which");
+});
+
+test("a question is of the day it was asked on, also when it was answered since; with no time of asking it is left out", () => {
+  const closed = (id: string, askedAt?: string) => ({ id, title: id, question: "", state: "answered", proposedBy: "as-a1", sessionId: "s-b1", at: "2026-01-15T05:00:00.000Z", ...askedAt && { askedAt } });
+  const today = heard([], { decisions: { items: [], recentlyAnswered: [closed("今天问的", "2026-01-15T04:00:00.000Z"), closed("昨天问的", "2026-01-14T04:00:00.000Z"), closed("旧服务")] } as unknown as Parameters<typeof heardToday>[0]["decisions"] });
+  assert.deepEqual(today.all.map(one => [one.from, one.to, one.words, one.at]), [["b1", null, "今天问的", "2026-01-15T04:00:00.000Z"]], "the Session that asked tells whose it was");
+});

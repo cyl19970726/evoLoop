@@ -172,6 +172,8 @@ export interface ClosedDecision {
   id: string; title: string; question: string; state: "answered" | "expired"; proposedBy: string; taskId: string | null; sessionId: string | null; turnId: string | null;
   answer: string | null; reason: string | null; answeredBy: string | null; at: string; expiresAt: string | null; defaultAnswer: string | null; expiryNote: string | null;
   category: DecisionCategory | null; delivery: DecisionDelivery | null;
+  /** When it was asked; `at` is when it was closed. A service from before has no such field. */
+  askedAt?: string;
   /** Answered in a group and recorded by someone else: shown as such, never as the answerer's own answer in the workbench. */
   answerRelay?: DecisionAnswerRelay | null;
 }
