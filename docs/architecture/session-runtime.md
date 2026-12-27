@@ -370,8 +370,8 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 | 提供方额度用完或登录失效暂停中 | `PROVIDER_HELD` | 先等额度或处理登录，不提放行 | false | 不带 |
 | 门关着，上一轮结果不明 | `RECOVERY_BLOCKED` | 要先核对 | false | 不带 |
 | 门关着，是限流或服务没容量、系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复；过了该开的时间 3 分钟还没开，就改说要放行 | false；改说以后 true | true；改说以后不带 |
-| 门关着，Codex 子进程断开打断了上一轮、系统会自己开 | `RECOVERY_BLOCKED` | 引擎接上后自动恢复，被打断的那一轮不重做 | false | true |
-| 门关着，关门的那条做完了，或者证实没有跑起来，系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复；没有跑起来的写明不重发 | false | true |
+| 门关着，Codex 子进程断开打断了上一轮、系统会自己开 | `RECOVERY_BLOCKED` | 引擎接上后自动恢复，被打断的那一轮不重做；门关上 3 分钟还没开，就改说要放行 | false；改说以后 true | true；改说以后不带 |
+| 门关着，关门的那条做完了，或者证实没有跑起来，系统会自己开 | `RECOVERY_BLOCKED` | 会自动恢复；没有跑起来的写明不重发；过了该开的时间 3 分钟还没开，就改说要放行 | false；改说以后 true | true；改说以后不带 |
 | 门关着，失败的任务认领还没决定重试 | `RECOVERY_BLOCKED` | 先在会话页决定是否重试 | false | 不带 |
 | 门关着，模型设置还没确认 | `RECOVERY_BLOCKED` | 先在会话页核对 | false | 不带 |
 | 门关着，其他 | `RECOVERY_BLOCKED` | 要放行；上次因额度或登录停住的先说这一点 | true | 不带 |
