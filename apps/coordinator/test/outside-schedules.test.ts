@@ -29,7 +29,7 @@ async function place(t: TestContext) {
   return { dir, file, logged, outside, put, list, read, one, clock: (text: string) => { now = at(text); }, tell: (answer: (label: string) => Promise<string>) => { launchctl = answer; } };
 }
 const backup = (path: string, more: Record<string, unknown> = {}) => ({ id: "backup", title: "每天备份", keeper: "值守", project, when: { daily: "05:30", timeZone: zone }, lateMinutes: 60, read: { result: path }, ...more });
-const result = (when: string, ok = true, lastOk = when) => JSON.stringify({ ok, at: `${when}+08:00`, last_ok: `${lastOk}+08:00`, error: ok ? null : "/Users/somebody/private: cannot open" });
+const result = (when: string, ok = true, lastOk = when) => JSON.stringify({ ok, at: `${when}+08:00`, last_ok: `${lastOk}+08:00`, error: ok ? null : "/home/somebody/hidden: cannot open" });
 const states = (item: OutsideRoutine) => item.slots.map(slot => [slot.expectedAtUtc, slot.state]);
 
 test("without a list there is nothing outside; one that makes no sense is said to make none, and is no empty list", async t => {
@@ -58,7 +58,7 @@ test("a mistake stops only the entry it is in, is counted, and is logged once by
     { ...good, id: "nothing-says-when", read: { launchd: "com.example.job" } }, { ...good, id: "two-ways", read: { result: "/a", touched: "/b" } },
     { ...good, id: "always-by-file", when: "always", read: { touched: "/a" } }, { ...good, id: "no-bell", read: { bell: "hunter-two", key: "patrol:09" } },
     { ...good, id: "label", read: { result: "/a", launchd: "com.example/../hunter-two" } },
-    { ...good, id: "a-path-for-a-name", read: { result: "/a", "/Users/hunter-two": 1 } }, { ...good, id: "and-here", "/Users/hunter-two": 1 },
+    { ...good, id: "a-path-for-a-name", read: { result: "/a", "/home/hunter-two": 1 } }, { ...good, id: "and-here", "/home/hunter-two": 1 },
     { ...good, id: "twice" }, { ...good, id: "twice" },
   ];
   await at.list([good, ...wrong]);
@@ -116,7 +116,7 @@ test("what cannot be read, or cannot be so, is not known, and never went well", 
 });
 
 test("one that only moves a file says that it moved, not that it went well; three and a half hours of silence are a miss, also after the computer slept", async t => {
-  const at = await place(t), log = await at.put("reclaim.log", "deleted /Users/somebody/things\n", Date.parse("2026-12-27T01:10:00Z"));
+  const at = await place(t), log = await at.put("reclaim.log", "deleted /home/somebody/things\n", Date.parse("2026-12-27T01:10:00Z"));
   await at.list([{ id: "disk", title: "清磁盘", keeper: "统筹", project, when: { everyMinutes: 180 }, lateMinutes: 30, read: { touched: log, launchd: "com.example.job" } }]);
   at.tell(async () => printed("not running"));
   at.clock("2026-12-27T09:20:00");
@@ -340,6 +340,27 @@ test("a bad end belongs to the run that left it, not to one that never was", asy
   await utimes(log, new Date(), new Date(Date.parse("2026-12-27T21:35:00Z"))); await at.list([backup(log, { read: { touched: log, launchd: "com.example.job" } })]);
   at.tell(async () => printed("running", "1")); at.clock("2026-12-28T05:40:00");
   assert.deepEqual([(await at.one()).state, states(await at.one())], ["running", [[day(28), "running"]]]);
+});
+
+test("timers that do not answer say nothing: what may still run is not missed; that they do not know it is an answer", async t => {
+  const at = await place(t), status = await at.put("status.json", result("2026-12-26T05:33:00")), log = await at.put("x.log", "", Date.parse("2026-12-27T01:00:00Z"));
+  await at.list([backup(status, { read: { result: status, launchd: "com.example.job" } }), { id: "disk", title: "清磁盘", keeper: "统筹", project, when: { everyMinutes: 60 }, lateMinutes: 30, read: { touched: log, launchd: "com.example.disk" } }]);
+  const now = () => Date.parse("2026-12-27T04:00:00Z"), told = async (launchctl: () => Promise<string>) => (await new OutsideSchedules({ file: at.file, now, launchctl, keepMs: 0, mostMs: 100 }).read(project)).items.map(item => [item.state, item.why, item.slots.at(-1)?.state]);
+  assert.deepEqual(await told(() => new Promise(() => undefined)), [["unknown", "unreadable", "unknown"], ["unknown", "unreadable", undefined]]);
+  assert.deepEqual(await told(async () => { throw new Error("no such program"); }), [["missed", null, "missed"], ["missed", null, undefined]]);
+  assert.deepEqual(await told(async () => printed("running")), [["running", null, "running"], ["running", null, undefined]]);
+});
+
+test("a time put on the list this morning is not said to have gone wrong with the bad end of the run before", async t => {
+  const at = await place(t), status = await at.put("status.json", result("2026-12-27T05:33:00"));
+  await at.list([backup(status, { when: { daily: "08:00", timeZone: zone }, read: { result: status, launchd: "com.example.job" } })], undefined, Date.parse("2026-12-27T03:00:00Z"));
+  at.tell(async () => printed("not running", "1"));
+  assert.deepEqual([(await at.one()).state, (await at.one()).why], ["unknown", "list_changed"]);
+});
+
+test("a bell whose log cannot be read: that is said, and who its state does not have today was not called", async t => {
+  const at = await place(t); await at.list([patrol("09"), patrol("10"), patrol("15")], await bell(at, ["patrol:09"], [])); await rm(join(at.dir, "bell.log"));
+  assert.deepEqual((await at.read()).items.map(item => [item.state, item.why]), [["unknown", "unreadable"], ["missed", null], ["unknown", "unreadable"]]);
 });
 
 test("two that are read from the same program: each has its own time until it is missed", async t => {

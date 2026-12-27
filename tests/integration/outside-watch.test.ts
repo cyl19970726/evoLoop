@@ -1,0 +1,197 @@
+// Refuses a live or shared PostgreSQL server before this file opens TEST_DATABASE_URL (scripts/lib/database-target.mjs).
+import "../../scripts/test-database-guard.mjs";
+// The service looks at what runs outside it, writes it down and says when something is wrong (docs/architecture/outside-schedules.md, 记得住): the real pump
+// of the alerts, a real database and real files; the clock, launchctl and the outlet are made up.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import pg from "pg";
+import { migrate } from "@evoloop/adapter-postgres";
+import { outsideRuns, recordOutsideRuns, unwatchOutside, watchOutside, type OutsideRun } from "@evoloop/adapter-postgres/outside-schedules";
+import type { AlertMessage } from "../../apps/coordinator/src/ops-alerts/outlet.js";
+import { OpsAlertPump, type AlertSettings } from "../../apps/coordinator/src/ops-alerts/pump.js";
+import { OutsideSchedules } from "../../apps/coordinator/src/outside-schedules/service.js";
+import { OutsideWatch } from "../../apps/coordinator/src/outside-schedules/watch.js";
+
+const database = process.env.TEST_DATABASE_URL;
+if (!database || !/^\/evoloop(?:_[a-z0-9]+)*_test$/.test(new URL(database).pathname)) throw new Error("A dedicated evoloop_*_test database is required");
+const at = (text: string) => Date.parse(`2026-12-${text}Z`), iso = (text: string) => new Date(at(text)).toISOString();
+const secret = "made-up-secret-51c0";
+
+async function place(t: TestContext) {
+  const schema = `outside_${randomUUID().replaceAll("-", "")}`;
+  await migrate(database!, schema);
+  const pool = new pg.Pool({ connectionString: database, options: `-c search_path=${schema}` }), dir = await mkdtemp(join(tmpdir(), "outside-watch-"));
+  t.after(async () => { await pool.end(); await rm(dir, { recursive: true, force: true }); const admin = new pg.Client({ connectionString: database }); await admin.connect();
+    try { await admin.query(`DROP SCHEMA "${schema}" CASCADE`); } finally { await admin.end(); } });
+  const project = randomUUID(), other = randomUUID();
+  for (const id of [project, other]) await pool.query("INSERT INTO project(project_id,title,created_at) VALUES($1,'Outside',now())", [id]);
+  const state = { now: at("20T00:00:00"), door: "running" as string | null, enabled: true, canWrite: true, errors: [] as unknown[], sent: [] as AlertMessage[], projects: [project, other], launchctl: null as ((label: string) => Promise<string>) | null, touching: false };
+  const file = join(dir, "outside-schedules.json");
+  const put = async (name: string, text: string, moved: number) => { await writeFile(join(dir, name), text); await utimes(join(dir, name), new Date(moved), new Date(moved)); return join(dir, name); };
+  const start = () => {
+    const schedules = new OutsideSchedules({ file, now: () => state.now, keepMs: 0, runs: entries => outsideRuns(pool, entries),
+      launchctl: async label => { if (state.launchctl) return state.launchctl(label); if (!state.door) throw new Error(secret); return `x = {\n\tstate = ${state.door}\n\tenvironment = {\n\t\tTOKEN => ${secret}\n\t}\n}`; } });
+    const pump = new OpsAlertPump({ pool, outside: new OutsideWatch({ pool, schedules, now: () => new Date(state.now) }), projects: async () => state.projects, canWrite: () => state.canWrite, now: () => new Date(state.now),
+      settings: async (): Promise<AlertSettings> => ({ enabled: state.enabled, pollIntervalMs: 15000, stallMinutes: 100_000, outlet: { kind: "command", argv: ["/none"], timeoutMs: 1000 } }),
+      send: async (_outlet, message) => { state.sent.push(message); return { ok: true }; }, onError: error => { state.errors.push(error); } });
+    return { schedules, look: async (when: string) => { state.now = at(when); state.sent.length = 0; await pump.tick(); assert.deepEqual(state.errors, []); return state.sent.map(({ kind, event, facts, text }) => ({ kind, event, facts, text })); } };
+  };
+  const rows = async (id?: string) => (await pool.query("SELECT schedule_id,due_at,state,found_at FROM outside_schedule_run WHERE ($1::text IS NULL OR schedule_id=$1) ORDER BY schedule_id,due_at", [id ?? null])).rows
+    .map(row => [...(id ? [] : [row.schedule_id]), row.due_at.toISOString().slice(8, 19), row.state] as string[]);
+  const alerts = async () => (await pool.query("SELECT kind,subject,state,details->>'run' AS run,details->>'ended' AS ended FROM ops_alert ORDER BY opened_at,alert_key")).rows.map(row => [row.kind, row.subject, row.state, row.run, row.ended]);
+  const list = (schedules: unknown[], bells?: unknown, moved = at("01T00:00:00")) => put("outside-schedules.json", JSON.stringify({ schedules, ...(bells ? { bells } : {}) }), moved);
+  const result = (when: string, ok = true) => put("status.json", JSON.stringify({ ok, at: iso(when), last_ok: iso(when) }), at(when));
+  const backup = { id: "backup", title: "每天备份", keeper: "值守", project, when: { daily: "05:30", timeZone: "UTC" }, lateMinutes: 60, read: { result: join(dir, "status.json") } };
+  const ring = { id: "ring", title: "通知铃", keeper: "值守", project, when: { everyMinutes: 1 }, lateMinutes: 4, read: { touched: join(dir, "ring.json") } };
+  const door = { id: "door", title: "一个群的门铃", keeper: "值守", project, when: "always", lateMinutes: 5, read: { launchd: "com.example.door" } };
+  return { pool, dir, project, other, state, file, put, start, rows, alerts, list, result, backup, ring, door };
+}
+/** Everything of these tables, as text. */
+const all = async (pool: pg.Pool) => JSON.stringify([(await pool.query("SELECT * FROM outside_schedule_run")).rows, (await pool.query("SELECT * FROM ops_alert")).rows]);
+
+test("a backup that did not run is written down once, told once, and told again when it ran; a restart repeats nothing", async t => {
+  const p = await place(t); let service = p.start();
+  assert.deepEqual([await service.look("20T01:00:00"), await p.rows(), await p.alerts()], [[], [], []], "without a list there is nothing");
+  await p.list([p.backup, p.door]); await p.result("20T05:31:00");
+  assert.deepEqual(await service.look("20T06:00:00"), []);
+  assert.deepEqual(await p.rows(), [["backup", "20T06:00:00", "watched"], ["door", "20T06:00:00", "watched"]]);
+  await service.look("20T06:01:00");
+  assert.deepEqual(await p.rows("door"), [["20T06:00:00", "watched"], ["20T06:01:00", "running"]]);
+
+  await p.result("21T05:31:00"); assert.deepEqual(await service.look("21T05:32:00"), []);
+  assert.deepEqual(await service.look("22T06:29:00"), []);
+  // Late by now, looked at twice, and by a service that started anew.
+  const [told, ...more] = await service.look("22T06:31:00");
+  assert.deepEqual([more, told!.kind, told!.event, told!.facts.dueAt, told!.facts.foundAt, told!.facts.afterwards], [[], "outside_schedule", "opened", iso("22T05:30:00"), iso("22T06:31:00"), undefined]);
+  assert.match(told!.text, /“每天备份”该跑没跑/);
+  assert.deepEqual(await service.look("22T06:32:30"), []);
+  service = p.start(); assert.deepEqual(await service.look("22T07:00:00"), []); assert.deepEqual(await service.look("23T07:00:00"), []);
+  assert.deepEqual(await p.rows("backup"), [["20T06:00:00", "watched"], ["21T05:30:00", "ran"], ["22T05:30:00", "missed"], ["23T05:30:00", "missed"]]);
+  assert.deepEqual(await p.alerts(), [["outside_schedule", "backup", "open", "missed", null]]);
+
+  await p.result("23T09:00:00"); const [well] = await service.look("23T09:01:00");
+  assert.deepEqual([well!.event, well!.facts.ended], ["resolved", "ran"]);
+  assert.deepEqual((await p.rows("backup")).at(-1), ["23T05:30:00", "ran"], "the same time, and it is one row");
+  await p.result("24T05:31:00", false); assert.equal((await service.look("24T05:32:00"))[0]!.facts.run, "failed");
+  assert.deepEqual((await p.alerts()).map(alert => alert.slice(2)), [["resolved", "missed", "ran"], ["open", "failed", null]]);
+
+  // The page has what the result file forgot; only whoever may see it.
+  const mine = (await service.schedules.read(p.project)).items[0]!;
+  assert.deepEqual(mine.slots.map(({ expectedAtUtc, state }) => [expectedAtUtc.slice(8, 10), state]), [["21", "ran"], ["22", "missed"], ["23", "ran"], ["24", "failed"]]);
+  assert.deepEqual((await service.schedules.read(p.other)).items, []);
+  await p.list([{ ...p.backup, everywhere: true }]);
+  assert.equal((await service.schedules.read(p.other)).items[0]!.slots.length, 4);
+  assert.equal((await p.pool.query("SELECT count(*)::int AS n FROM outside_schedule_run WHERE project_id=$1", [p.other])).rows[0].n, 0, "it is written down for its own project only");
+});
+
+test("asleep for three hours: what was due then is found on waking, marked as worked out afterwards, and written once", async t => {
+  const p = await place(t), service = p.start(), noon = { ...p.backup, id: "noon", title: "中午那次", when: { daily: "12:00", timeZone: "UTC" } };
+  await p.list([noon, { ...noon, id: "eve", title: "傍晚那次", when: { daily: "15:30", timeZone: "UTC" } }, p.ring]); await p.result("20T11:00:00"); await p.put("ring.json", "", at("20T11:29:30"));
+  await service.look("20T11:00:00"); await service.look("20T11:30:00");
+  const woken = await service.look("20T14:30:00");
+  assert.deepEqual(woken.map(({ event, facts }) => [event, facts.title, facts.dueAt, facts.afterwards]).sort(), [["opened", "中午那次", iso("20T12:00:00"), true], ["opened", "通知铃", iso("20T11:30:30"), true]].sort());
+  await p.put("ring.json", "", at("20T14:30:40"));
+  const later = await service.look("20T14:31:00");
+  assert.deepEqual(later.map(({ event, facts }) => [event, facts.title, facts.ended]), [["resolved", "通知铃", "seen"]]);
+  for (const when of ["20T14:32:00", "20T14:33:00"]) { await p.put("ring.json", "", at(when)); assert.deepEqual(await service.look(when), []); }
+  assert.deepEqual(await p.rows("noon"), [["20T11:00:00", "watched"], ["20T12:00:00", "missed"]]);
+  assert.deepEqual(await p.rows("eve"), [["20T11:00:00", "watched"]]);
+  assert.deepEqual(await p.rows("ring"), [["20T11:00:00", "watched"], ["20T11:29:30", "seen"], ["20T11:30:30", "missed"], ["20T14:30:40", "seen"]]);
+});
+
+test("where no alert is configured it is written down all the same; an instance that may not write writes nothing", async t => {
+  const p = await place(t), service = p.start(); await p.list([p.backup]); await p.result("20T05:31:00");
+  p.state.canWrite = false; await service.look("20T06:00:00"); assert.deepEqual(await p.rows(), []);
+  p.state.canWrite = true; p.state.enabled = false;
+  await service.look("20T06:05:00"); await service.look("21T07:00:00");
+  assert.deepEqual([await p.rows("backup"), await p.alerts()], [[["20T06:05:00", "watched"], ["21T05:30:00", "missed"]], []]);
+  // Switched on a day later, it is told, with when it was found.
+  p.state.enabled = true; const [told] = await service.look("21T20:00:00");
+  assert.deepEqual([told!.facts.foundAt, told!.facts.afterwards], [iso("21T07:00:00"), true]);
+});
+
+test("a doorbell: gone for five minutes, back again; not to be seen at all is told as that, and not as gone", async t => {
+  const p = await place(t), service = p.start(); await p.list([p.door]);
+  const minutes = async (from: number, to: number) => { const said = []; for (let minute = from; minute <= to; minute++) said.push(...(await service.look(`20T10:${String(minute).padStart(2, "0")}:00`)).map(({ event, facts }) => [minute, event, facts.run, facts.ended])); return said; };
+  assert.deepEqual(await minutes(0, 1), []);
+  p.state.door = "not running"; assert.deepEqual(await minutes(2, 9), [[7, "opened", "missed", undefined]]);
+  p.state.door = "running"; assert.deepEqual(await minutes(10, 11), [[10, "resolved", "missed", "running"]]);
+  p.state.door = null; assert.deepEqual(await minutes(12, 20), [[17, "opened", "unseen", undefined]]);
+  // It can be seen again, and it is gone: that is another thing to tell.
+  p.state.door = "not running"; assert.deepEqual(await minutes(21, 27), [[21, "resolved", "unseen", "visible"], [26, "opened", "missed", undefined]]);
+  p.state.door = null; assert.deepEqual(await minutes(28, 40), [], "a miss that is told stays open while nobody can see it");
+  assert.deepEqual(await p.rows("door"), [["20T10:00:00", "watched"], ["20T10:01:00", "running"], ["20T10:02:00", "missed"], ["20T10:10:00", "running"], ["20T10:21:00", "missed"]]);
+  assert.doesNotMatch(await all(p.pool), new RegExp(secret));
+});
+
+test("out of sight: one alert for what is read from one place, whatever number of entries that is; it ends when each of them was seen again", async t => {
+  const p = await place(t); let service = p.start(); const doors: Record<string, string | null> = { a: "running", b: "running", c: "running" };
+  p.state.launchctl = async label => { const state = doors[label.at(-1)!]; if (!state) throw new Error(secret); return `x = {\n\tstate = ${state}\n}`; };
+  const door = (id: string) => ({ ...p.door, id, title: `门铃 ${id}`, read: { launchd: `com.example.${id}` } }), file = join(p.dir, "two.log"), two = (id: string, everyMinutes: number) => ({ ...p.ring, id, title: id, when: { everyMinutes }, read: { touched: file } });
+  await p.list([door("a"), door("b"), door("c"), two("quick", 1), two("slow", 2)]);
+  const minutes = async (from: number, to: number) => { const said = []; for (let minute = from; minute <= to; minute++) { if (p.state.touching) await p.put("two.log", "", at(`20T10:${String(minute).padStart(2, "0")}:00`)); said.push(...(await service.look(`20T10:${String(minute).padStart(2, "0")}:00`)).map(({ event, facts }) => [minute, event, facts.ids, facts.ended])); } return said; };
+  p.state.touching = true; assert.deepEqual(await minutes(0, 2), []);
+  // One that is not there is that one alone.
+  doors.a = null; assert.deepEqual(await minutes(3, 9), [[8, "opened", ["a"], undefined]]);
+  // None of them answers: the others go together, and the first is not told twice.
+  doors.b = doors.c = null; assert.deepEqual(await minutes(10, 16), [[15, "opened", ["b", "c"], undefined]]);
+  service = p.start(); assert.deepEqual(await minutes(17, 24), [], "a service that started anew has not seen them, so nothing is over, and nothing is new");
+  doors.b = "running"; assert.deepEqual(await minutes(25, 26), [], "one of the two is still out of sight");
+  doors.c = "not running"; assert.deepEqual(await minutes(27, 27), [[27, "resolved", ["b", "c"], "visible"]]); doors.c = "running"; assert.deepEqual(await minutes(28, 29), []);
+  // The file of two of them: at the first one's time, and both are named.
+  p.state.touching = false; await rm(file); assert.deepEqual(await minutes(30, 40), [[35, "opened", ["quick", "slow"], undefined]]);
+  p.state.touching = true; assert.deepEqual(await minutes(41, 41), [[41, "resolved", ["quick", "slow"], "visible"]]);
+  // Off the list.
+  await p.list([door("b"), door("c"), two("quick", 1)]); assert.deepEqual(await minutes(42, 43), [[42, "resolved", ["a"], "unlisted"]]);
+  assert.doesNotMatch(await all(p.pool), new RegExp(`${secret}|two\\.log|com\\.example`), "neither what launchctl said, nor a file, nor a label");
+});
+
+test("the list itself: behind, unreadable, with a mistake, without the entry, gone", async t => {
+  const p = await place(t); let service = p.start(); const wake = (day: string, key: string, time: string) => JSON.stringify({ at: iso(`${day}T${time}`), event: "sent", key: `wake:2026-12-${day}:${key}` });
+  const bells = { notice: { timeZone: "UTC", state: await p.put("state.json", JSON.stringify({ digests: {} }), at("20T00:00:00")), log: await p.put("bell.log", `${wake("20", "todo:1000", "10:00:20")}\n`, at("20T10:00:20")) } };
+  const todo = { ...p.backup, id: "todo", title: "十点待办", when: { daily: "10:00", timeZone: "UTC" }, read: { bell: "notice", key: "todo:1000" } }, told = async (when: string) => (await service.look(when)).map(({ kind, event, facts }) => [kind, event, facts.notListed ?? facts.unreadable ?? facts.wrong ?? facts.run, facts.ended]);
+  await p.list([todo, p.backup], bells); await p.result("20T05:31:00");
+  assert.deepEqual(await told("20T12:00:00"), []);
+  // Moved by half an hour, and the list was not told: one alert of the list, none of a miss, today or tomorrow.
+  await p.put("bell.log", `${[wake("20", "todo:1000", "10:00:20"), wake("21", "todo:1030", "10:30:20")].join("\n")}\n`, at("21T10:30:20")); await p.result("21T05:31:00");
+  assert.deepEqual(await told("21T12:00:00"), [["outside_list", "opened", ["todo:1030"], undefined]]);
+  await p.put("bell.log", `${[wake("21", "todo:1030", "10:30:20"), wake("22", "todo:1030", "10:30:25")].join("\n")}\n`, at("22T10:30:25")); await p.result("22T05:31:00");
+  assert.deepEqual(await told("22T10:30:22"), [], "it does not go away for the seconds between two calls"); assert.deepEqual(await told("22T12:00:00"), []);
+  assert.equal((await p.rows("todo")).filter(row => row[1] === "missed").length, 0);
+  await p.list([{ ...todo, when: { daily: "10:30", timeZone: "UTC" }, read: { bell: "notice", key: "todo:1030" } }, p.backup], bells, at("22T12:30:00"));
+  assert.deepEqual(await told("22T13:00:00"), [["outside_list", "resolved", ["todo:1030"], "fits"]]);
+
+  // Nobody looks after anything while the list makes no sense. What was open stays open.
+  assert.deepEqual(await told("23T07:00:00"), [["outside_schedule", "opened", "missed", undefined]]);
+  await p.put("outside-schedules.json", "{ half", at("23T07:10:00")); for (const minute of [11, 13, 15]) assert.deepEqual(await told(`23T07:${minute}:00`), [], "somebody may be writing it");
+  assert.deepEqual(await told("23T07:16:00"), [["outside_list", "opened", true, undefined]]); assert.deepEqual(await told("23T07:17:00"), []);
+  service = p.start(); assert.deepEqual(await told("23T07:18:00"), [], "a restart neither repeats it nor ends it");
+  await p.list([{ ...p.backup, lateMinutes: "sixty" }], undefined, at("23T07:19:00")); assert.deepEqual(await told("23T07:20:00"), [["outside_list", "resolved", true, "fits"]]);
+  assert.deepEqual(await told("23T07:22:00"), []); assert.deepEqual(await told("23T07:25:00"), [["outside_list", "opened", 1, undefined]]);
+  assert.deepEqual((await p.alerts()).find(alert => alert[1] === "backup"), ["outside_schedule", "backup", "open", "missed", null], "a mistake in its entry does not settle it");
+  await p.list([], undefined, at("23T07:26:00")); assert.deepEqual((await told("23T07:27:00")).sort(), [["outside_list", "resolved", 1, "fits"], ["outside_schedule", "resolved", "missed", "unlisted"]]);
+  // Nothing of this project is on it any more: what becomes of the list is no longer its business.
+  await p.put("outside-schedules.json", "{ half", at("23T07:30:00")); for (const minute of [30, 32, 34, 36, 38]) assert.deepEqual(await told(`23T07:${minute}:00`), []);
+  await rm(p.file); assert.deepEqual(await told("23T07:40:00"), []);
+  assert.equal((await p.pool.query("SELECT count(*)::int AS n FROM ops_alert WHERE project_id=$1", [p.other])).rows[0].n, 0, "the other project never had anything there");
+});
+
+test("the table: one row for each time, what ran is never missed afterwards, one open alert for each, and nothing for a project that is not there", async t => {
+  const p = await place(t), run = (state: OutsideRun["state"], found: string): OutsideRun => ({ scheduleId: "backup", dueAt: iso("21T05:30:00"), state, seenAt: null, foundAt: iso(found) });
+  await watchOutside(p.pool, p.project, ["backup"], iso("20T00:00:00")); await watchOutside(p.pool, p.project, ["backup"], iso("22T00:00:00"));
+  const now = async () => { const { since, runs } = (await outsideRuns(p.pool, [{ projectId: p.project, scheduleId: "backup" }])).get(`${p.project} backup`)!; return [new Date(since).toISOString(), runs.map(({ state, foundAt }) => [state, foundAt])]; };
+  for (const [state, found, then] of [["missed", "21T07:00:00", ["missed", iso("21T07:00:00")]], ["missed", "21T08:00:00", ["missed", iso("21T07:00:00")]], ["ran", "21T09:00:00", ["ran", iso("21T09:00:00")]], ["missed", "21T10:00:00", ["ran", iso("21T09:00:00")]]] as const) {
+    await recordOutsideRuns(p.pool, p.project, [run(state, found)]); assert.deepEqual(await now(), [iso("20T00:00:00"), [then]]);
+  }
+  for (let day = 1; day <= 9; day++) await recordOutsideRuns(p.pool, p.project, [{ ...run("ran", "21T09:00:00"), dueAt: iso(`0${day}T05:30:00`) }]);
+  assert.equal(((await now())[1] as unknown[]).length, 7);
+  await unwatchOutside(p.pool, p.project, ["backup"]); assert.equal((await now())[0], iso("20T00:00:00"));
+  await unwatchOutside(p.pool, p.other, []); await unwatchOutside(p.pool, p.project, ["another"]); assert.equal((await outsideRuns(p.pool, [{ projectId: p.project, scheduleId: "backup" }])).size, 0);
+  await watchOutside(p.pool, p.project, ["backup"], iso("25T00:00:00")); assert.deepEqual([(await now())[0], ((await now())[1] as unknown[]).length], [iso("25T00:00:00"), 7], "on the list again it begins anew, and what was written down is still there");
+  await watchOutside(p.pool, randomUUID(), ["backup"], iso("20T00:00:00"));
+  assert.equal((await p.pool.query("SELECT count(*)::int AS n FROM outside_schedule_run WHERE state='watched'")).rows[0].n, 1);
+});

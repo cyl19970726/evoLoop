@@ -1,10 +1,11 @@
 import type { AlertMessage } from "./outlet.js";
 import { redact } from "../session-messages/error-line.js";
 import { childLossWhyText } from "@evoloop/contracts/provider-hold";
+import { outsideText, type OutsideAlertDetails } from "../outside-schedules/words.js";
 
 export interface PendingWork { ready: number; queued: number; awaitingAcceptance: number }
 export interface AffectedSession { sessionId: string; role: string | null }
-export interface AlertDetails {
+export interface AlertDetails extends OutsideAlertDetails {
   sessionIds?: string[]; since?: string;
   provider?: string; category?: string; reason?: string; heldAt?: string;
   releasedBy?: string; releaseReason?: string;
@@ -109,6 +110,8 @@ export function buildAlert(input: { projectId: string; key: string; kind: AlertM
     else if (details.troubleEnded === "closed") text = `【evoLoop 更新】会话 ${who} 开始关了，“${what}”到此结束，共 ${lasted}。`;
     else text = circles ? `【evoLoop 恢复】会话 ${who} 不再原地打转，共 ${lasted}（${since} 至 ${resolvedAt}）。这一轮停了，或者压缩以后又有地方了。`
       : `【evoLoop 恢复】会话 ${who} 又跑了一轮，引擎没再说不认识型号${model}，共 ${lasted}（${since} 至 ${resolvedAt}）。`;
+  } else if (kind === "outside_schedule" || kind === "outside_list") {
+    text = outsideText(kind, event, details, { openedAt, resolvedAt, lasted: duration(openedAt, resolvedAt ?? openedAt) });
   } else if (kind === "scheduling_stall" && event === "opened") {
     const error = details.lastError ? redact(details.lastError).replace(/\s+/g, " ").slice(0, 120) : "";
     text = `【evoLoop 告警】排程停摆：项目 ${projectId} 的排程状态为 ${details.schedulingState ?? "未知"}${error ? `，最近错误：${error}` : ""}；最近一次轮询在 ${details.lastTickAt ?? "（还没有）"}，超过 ${details.thresholdMinutes ?? 5} 分钟没有推进或仍在报错。从 ${openedAt} 起记为停摆，${details.schedulingState === "error" ? "出错的那部分没做成，别的日程不一定受影响" : "日程在此期间不会开 Run"}；恢复后会再发一条恢复消息。`;

@@ -7,6 +7,7 @@ import { CHILD_LOSS_ALERT_HOLD_MS, RECOVERABLE_CHILD_LOSSES, childLossUndatedHol
 import { buildAlert, type AlertDetails, type PendingWork } from "./message.js";
 import { redact } from "../session-messages/error-line.js";
 import type { EngineTroubles } from "../runtime/engine-troubles.js";
+import type { OutsideWatch } from "../outside-schedules/watch.js";
 import { ALERT_KINDS, sendAlert, type AlertOutletConfig, type AlertMessage, type OutletResult } from "./outlet.js";
 
 export interface AlertSettings { enabled: boolean; pollIntervalMs: number; stallMinutes: number; schedulingStallMinutes?: number | undefined; outlet: AlertOutletConfig }
@@ -43,7 +44,7 @@ export class OpsAlertPump {
   private readonly createdAt = new Date();
   /** The scheduler's last status that was not `running` (a tick in flight shows `running` with its error cleared): what a running tick is judged by. */
   private settled: { state: string; lastError: string | null } | null = null;
-  constructor(private readonly deps: { pool: Pool; /** Whether the instance can work (/health): it goes round here, also where no alert is configured. */ work?: { look(): Promise<void> }; notifyRequirements?: (projectId: string) => Promise<void>;
+  constructor(private readonly deps: { pool: Pool; /** What runs on a timer outside the service: written down here also where no alert is configured. */ outside?: Pick<OutsideWatch, "look" | "tell">; /** Whether the instance can work (/health): it goes round here, also where no alert is configured. */ work?: { look(): Promise<void> }; notifyRequirements?: (projectId: string) => Promise<void>;
     /** How long a loss the system recovers from is held back before it is an alert (CHILD_LOSS_ALERT_HOLD_MS); tests shorten it. */
     childLossHoldMs?: number;
     /** How old a loss whose original is still in flight must be before it is an alert (CHILD_LOSS_MIN_AGE_MS); tests shorten it. */
@@ -66,6 +67,7 @@ export class OpsAlertPump {
   private async cycle(): Promise<void> {
     // Before the settings of the alerts are read: it does not depend on them.
     try { await this.deps.work?.look(); } catch (error) { this.deps.onError?.(error); }
+    try { if (this.deps.outside && this.deps.canWrite()) await this.deps.outside.look(new Set(await this.deps.projects())); } catch (error) { this.deps.onError?.(error); }
     const settings = await this.deps.settings();
     if ((!settings?.enabled && !this.deps.notifyRequirements) || !this.deps.canWrite()) return;
     for (const projectId of new Set(await this.deps.projects())) {
@@ -73,7 +75,7 @@ export class OpsAlertPump {
       try { await this.deps.notifyRequirements?.(projectId); } catch (error) { this.deps.onError?.(error); }
       if (!settings?.enabled) continue;
       // Each step is separate: a fault in one never keeps the others, or delivery, from running.
-      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileEngineTroubles(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
+      for (const step of [() => this.reconcileHolds(projectId), () => this.reconcileQuotaBlocks(projectId), () => this.reconcileChildLosses(projectId), () => this.reconcileEngineTroubles(projectId), async () => this.deps.outside?.tell(projectId), () => this.reconcileStall(projectId, settings), () => this.reconcileScheduling(projectId, settings), () => this.deliver(projectId, settings)])
         try { await step(); } catch (error) { this.deps.onError?.(error); }
     }
   }

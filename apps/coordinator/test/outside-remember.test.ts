@@ -1,0 +1,133 @@
+// What of the outside is written down and what is told (docs/architecture/outside-schedules.md, 记得住): the rules alone, without a database.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { OutsideKnown, OutsideRun } from "@evoloop/adapter-postgres/outside-schedules";
+import type { OutsideRoutine, OutsideSlot } from "@evoloop/contracts/routine-health";
+import { buildAlert } from "../src/ops-alerts/message.js";
+import { toWrite, unseen, verdict, withHistory } from "../src/outside-schedules/remember.js";
+
+const at = (text: string) => Date.parse(`2026-12-${text}Z`), iso = (text: string) => new Date(at(text)).toISOString();
+const daily = { kind: "daily", localTime: "05:30", timezone: "UTC" } as const, every = (everyMinutes: number) => ({ kind: "interval", everyMinutes }) as const, always = { kind: "always" } as const;
+const slot = (due: string, state: OutsideSlot["state"], seen: string | null = null): OutsideSlot => ({ expectedAtUtc: iso(due), state, atUtc: seen && iso(seen) });
+const item = (when: OutsideRoutine["when"], state: OutsideRoutine["state"], more: Partial<OutsideRoutine> = {}): OutsideRoutine => ({ id: "one", title: "每天备份", keeper: "值守", when, lateMinutes: 60, state, why: null,
+  atUtc: null, lastGoodAtUtc: null, missedSinceUtc: null, program: null, nextAtUtc: null, slots: [], ...more });
+const run = (due: string, state: OutsideRun["state"], seen: string | null = null, found = due): OutsideRun => ({ scheduleId: "one", dueAt: iso(due), state, seenAt: seen && iso(seen), foundAt: iso(found) });
+const known = (since: string, ...runs: OutsideRun[]): OutsideKnown => ({ since: at(since), runs });
+const brief = (runs: OutsideRun[]) => runs.map(({ dueAt, state }) => [dueAt.slice(8, 16), state]);
+
+test("each time a daily one was due is written once, from when the service began to look, and again only when it went another way", () => {
+  const slots = [slot("25T05:30:00", "ran", "25T05:33:00"), slot("26T05:30:00", "missed"), slot("27T05:30:00", "ran", "27T05:33:00"), slot("28T05:30:00", "waiting")], backup = item(daily, "ran", { slots });
+  assert.deepEqual(brief(toWrite(backup, known("26T00:00:00"), at("28T06:00:00"))), [["26T05:30", "missed"], ["27T05:30", "ran"]]);
+  assert.deepEqual(toWrite(backup, known("26T00:00:00", run("27T05:30:00", "ran"), run("26T05:30:00", "missed")), at("28T06:00:00")), []);
+  assert.deepEqual(brief(toWrite(backup, known("26T00:00:00", run("27T05:30:00", "missed"), run("26T05:30:00", "missed")), at("28T06:00:00"))), [["27T05:30", "ran"]]);
+  assert.deepEqual(toWrite(item(daily, "unknown", { why: "muted", slots: [slot("27T05:30:00", "unknown")] }), known("26T00:00:00"), at("28T06:00:00")), []);
+});
+
+test("one with an interval: every run of a slow one, only the changes of a quick one, and one row for a run whose file moves several times", () => {
+  const disk = (seen: string, state: OutsideRoutine["state"] = "seen", more: Partial<OutsideRoutine> = {}) => item(every(180), state, { atUtc: iso(seen), ...more });
+  assert.deepEqual(brief(toWrite(disk("27T09:10:00"), known("27T08:00:00"), at("27T09:11:00"))), [["27T09:10", "seen"]]);
+  assert.deepEqual(toWrite(disk("27T07:10:00"), known("27T08:00:00"), at("27T09:11:00")), [], "from before the service looked");
+  assert.deepEqual(toWrite(disk("27T09:12:00"), known("27T08:00:00", run("27T09:10:00", "seen")), at("27T09:13:00")), []);
+  assert.deepEqual(brief(toWrite(disk("27T09:12:00", "failed"), known("27T08:00:00", run("27T09:10:00", "seen")), at("27T09:13:00"))), [["27T09:10", "failed"]]);
+  assert.deepEqual(brief(toWrite(disk("27T12:10:00"), known("27T08:00:00", run("27T09:10:00", "seen")), at("27T12:11:00"))), [["27T12:10", "seen"]]);
+  const silent = disk("27T09:10:00", "missed", { missedSinceUtc: iso("27T12:10:00") });
+  assert.deepEqual(brief(toWrite(silent, known("27T08:00:00", run("27T09:10:00", "seen")), at("27T13:11:00"))), [["27T12:10", "missed"]]);
+  assert.deepEqual(toWrite(silent, known("27T10:00:00"), at("27T13:11:00")), [], "the service has not looked for a whole round");
+  assert.deepEqual(toWrite(silent, known("27T08:00:00", run("27T12:10:00", "missed")), at("27T13:11:00")), []);
+  assert.deepEqual(brief(toWrite(disk("27T13:30:00"), known("27T08:00:00", run("27T12:10:00", "missed")), at("27T13:31:00"))), [["27T13:30", "seen"]], "what ran after a miss is a run of its own");
+
+  const bell = (seen: string, state: OutsideRoutine["state"] = "seen", more: Partial<OutsideRoutine> = {}) => item(every(1), state, { lateMinutes: 4, atUtc: iso(seen), ...more });
+  assert.deepEqual(toWrite(bell("27T09:10:00"), known("27T08:00:00", run("27T08:01:00", "seen")), at("27T09:10:30")), []);
+  assert.deepEqual(brief(toWrite(bell("27T09:10:00", "missed", { missedSinceUtc: iso("27T09:11:00") }), known("27T08:00:00", run("27T08:01:00", "seen")), at("27T09:16:00"))), [["27T09:11", "missed"]]);
+  const door = (state: OutsideRoutine["state"], more: Partial<OutsideRoutine> = {}) => item(always, state, { lateMinutes: 5, ...more });
+  assert.deepEqual(brief(toWrite(door("running"), known("27T08:00:00"), at("27T09:00:00"))), [["27T09:00", "running"]]);
+  assert.deepEqual(toWrite(door("running"), known("27T08:00:00", run("27T08:00:00", "running")), at("27T09:00:00")), []);
+  assert.deepEqual(toWrite(door("unknown", { why: "gone" }), known("27T08:00:00", run("27T08:00:00", "running")), at("27T09:00:00")), []);
+});
+
+test("nothing counts against the round in which the service began to look", () => {
+  const missed = item(daily, "missed", { slots: [slot("26T05:30:00", "missed"), slot("27T05:30:00", "missed")], missedSinceUtc: iso("26T05:30:00") });
+  assert.equal(verdict(missed, known("27T06:00:00"), at("27T07:00:00")), null);
+  assert.deepEqual(verdict(missed, known("26T12:00:00"), at("27T06:35:00")), { bad: "missed", dueAt: iso("27T05:30:00"), foundAt: iso("27T06:35:00"), afterwards: false }, "the first that counts, not the first there was");
+  const disk = item(every(180), "missed", { atUtc: iso("26T00:00:00"), missedSinceUtc: iso("26T03:00:00") });
+  assert.equal(verdict(disk, known("27T06:00:00"), at("27T10:00:00")), null);
+  assert.equal(verdict(disk, known("27T06:00:00"), at("27T10:00:01"))?.bad, "missed");
+  assert.equal(verdict(item(every(180), "failed", { atUtc: iso("27T05:00:00") }), known("27T06:00:00"), at("27T06:01:00")), null);
+  assert.equal(verdict(item(every(180), "failed", { atUtc: iso("27T07:00:00") }), known("27T06:00:00"), at("27T07:01:00"))?.bad, "failed");
+});
+
+test("found long after it could have been, it is said to have been worked out afterwards; when it was found stays what was written down", () => {
+  const missed = item(daily, "missed", { slots: [slot("27T05:30:00", "missed")], missedSinceUtc: iso("27T05:30:00") }), on = known("20T00:00:00");
+  const said = (now: string, of = on) => { const it = verdict(missed, of, at(now)); assert.ok(it?.bad); return [it.foundAt, it.afterwards]; };
+  assert.deepEqual(said("27T06:31:00"), [iso("27T06:31:00"), false]);
+  assert.deepEqual(said("27T09:00:00"), [iso("27T09:00:00"), true]);
+  assert.deepEqual(said("27T09:00:00", known("20T00:00:00", run("27T05:30:00", "missed", null, "27T06:31:00"))), [iso("27T06:31:00"), false]);
+});
+
+test("it goes well again when that can be seen, and a program that runs says nothing yet, but of one that is always there and of one that hangs", () => {
+  const on = known("20T00:00:00"), now = at("27T12:00:00");
+  assert.deepEqual(verdict(item(daily, "ran", { slots: [slot("26T05:30:00", "missed"), slot("27T05:30:00", "ran")] }), on, now), { bad: null, how: "ran" });
+  assert.deepEqual(verdict(item(every(180), "seen", { atUtc: iso("27T11:00:00") }), on, now), { bad: null, how: "seen" });
+  assert.deepEqual(verdict(item(always, "running"), on, now), { bad: null, how: "running" });
+  assert.equal(verdict(item(always, "unknown", { why: "gone" }), on, now), null);
+  assert.equal(verdict(item(daily, "running", { slots: [slot("26T05:30:00", "ran"), slot("27T05:30:00", "running")] }), on, now), null);
+  assert.equal(verdict(item(daily, "running", { slots: [slot("26T05:30:00", "failed"), slot("27T05:30:00", "running")] }), on, now), null);
+  assert.deepEqual(verdict(item(daily, "running", { slots: [slot("25T05:30:00", "ran"), slot("26T05:30:00", "missed"), slot("27T05:30:00", "running")] }), on, now),
+    { bad: "missed", dueAt: iso("26T05:30:00"), foundAt: iso("27T12:00:00"), afterwards: true });
+  const disk = item(every(180), "running", { atUtc: iso("27T05:00:00") });
+  assert.equal(verdict(disk, on, at("27T12:00:00")), null);
+  assert.deepEqual([verdict(disk, on, at("27T12:00:01"))], [{ bad: "missed", dueAt: iso("27T08:00:00"), foundAt: iso("27T12:00:01"), afterwards: true }]);
+});
+
+test("out of sight: told where a miss would have been said by now, and after five minutes at least", () => {
+  const door = item(always, "unknown", { why: "unreadable", lateMinutes: 5 }), backup = item(daily, "unknown", { why: "unreadable" }), on = known("20T00:00:00");
+  const blind = (since: string, sawAt: string | null = null) => ({ since: at(since), sawAt: sawAt && at(sawAt) }) as { since: number; sawAt: number | null };
+  assert.equal(unseen(door, on, at("27T12:04:59"), blind("27T12:00:00")), false); assert.equal(unseen(door, on, at("27T12:05:00"), blind("27T12:00:00")), true);
+  // Of a daily one the clock decides, and not how long it was out of sight.
+  assert.equal(unseen(backup, on, at("28T06:29:59"), blind("27T12:00:00", "27T11:59:00")), false); assert.equal(unseen(backup, on, at("28T06:30:00"), blind("27T12:00:00", "27T11:59:00")), true);
+  assert.equal(unseen(backup, on, at("28T06:31:00"), blind("28T06:28:00", "28T06:27:00")), false, "one reading or two that did not come back"); assert.equal(unseen(backup, on, at("28T06:33:00"), blind("28T06:28:00", "28T06:27:00")), true);
+  assert.equal(unseen(backup, on, at("28T20:00:00"), blind("28T12:00:00", "28T11:59:00")), false, "it could be seen after that time was late, and tomorrow has not come");
+  assert.equal(unseen(backup, known("20T00:00:00", run("28T05:30:00", "ran")), at("28T20:00:00"), blind("28T12:00:00")), false); assert.equal(unseen(backup, on, at("28T20:00:00"), blind("28T12:00:00")), true, "the service was not there then");
+  assert.equal(unseen(backup, known("28T05:31:00"), at("28T20:00:00"), blind("28T05:31:00")), false, "put on the list after today's time"); assert.equal(unseen(backup, known("28T05:29:00"), at("28T20:00:00"), blind("28T05:31:00")), true);
+  // With an interval a whole round and its lateness, however the last run was.
+  const disk = item(every(180), "unknown", { why: "unreadable", lateMinutes: 30 }), bell = item(every(1), "unknown", { why: "unreadable", lateMinutes: 4 });
+  assert.equal(unseen(disk, on, at("27T15:29:59"), blind("27T12:00:00")), false); assert.equal(unseen(disk, on, at("27T15:30:00"), blind("27T12:00:00")), true);
+  assert.equal(unseen(bell, on, at("27T12:04:59"), blind("27T12:00:00")), false); assert.equal(unseen(bell, known("20T00:00:00", run("20T01:00:00", "seen")), at("27T12:05:00"), blind("27T12:00:00")), true);
+  const half = item(every(30), "unknown", { why: "unreadable", lateMinutes: 4 });
+  assert.equal(unseen(half, known("20T00:00:00", run("20T01:00:00", "seen")), at("27T12:33:59"), blind("27T12:00:00")), false, "only its changes are written down: the last one says nothing"); assert.equal(unseen(half, on, at("27T12:34:00"), blind("27T12:00:00")), true);
+  // A service that started anew: had it been readable after the round that followed its last run, that would be written down.
+  const ran = known("20T00:00:00", run("27T03:00:00", "seen", "27T03:00:00"));
+  assert.equal(unseen(disk, ran, at("27T09:59:59"), blind("27T09:50:00")), false); assert.equal(unseen(disk, ran, at("27T10:00:00"), blind("27T09:50:00")), true);
+  assert.equal(unseen(disk, known("20T00:00:00", run("27T03:00:00", "missed", "26T23:00:00")), at("27T10:00:00"), blind("27T09:50:00")), false, "a miss stays the same row as long as it lasts");
+  assert.equal(unseen(disk, known("27T08:00:00", run("27T03:00:00", "seen")), at("27T10:00:00"), blind("27T09:50:00")), false, "put on the list again since");
+  assert.equal(verdict(door, on, at("27T12:05:00")), null, "and it is no miss");
+});
+
+test("what was written down fills what can no longer be read; what can be read wins, but a miss does not", () => {
+  const now = item(daily, "ran", { slots: [slot("26T05:30:00", "missed"), slot("27T05:30:00", "ran", "27T05:33:00"), slot("28T05:30:00", "waiting")] });
+  const with7 = withHistory(now, [run("27T05:30:00", "failed"), run("26T05:30:00", "ran", "26T08:00:00"), run("25T05:30:00", "failed")]);
+  assert.deepEqual(with7.slots.map(({ expectedAtUtc, state, atUtc }) => [expectedAtUtc.slice(8, 10), state, atUtc]), [["25", "failed", null], ["26", "ran", iso("26T08:00:00")], ["27", "ran", iso("27T05:33:00")], ["28", "waiting", null]]);
+});
+
+test("the words: which one, when it was due, when it was found, who looks after it; never a miss where nobody knows", () => {
+  const say = (details: Parameters<typeof buildAlert>[0]["details"], event: "opened" | "resolved" = "opened", kind: "outside_schedule" | "outside_list" = "outside_schedule") =>
+    buildAlert({ projectId: "p", key: "outside:one:1", kind, event, openedAt: iso("27T06:31:00"), resolvedAt: event === "resolved" ? iso("27T08:31:00") : null, details });
+  const one = { title: "每天备份", keeper: "值守", when: daily, lateMinutes: 60, dueAt: iso("27T05:30:00"), foundAt: iso("27T06:31:00") }, missed = say({ ...one, run: "missed" });
+  assert.equal(missed.text, "【evoLoop 告警】“每天备份”该跑没跑：2026-12-27T05:30:00.000Z 那一次过了 60 分钟还没有结果，2026-12-27T06:31:00.000Z 发现。归值守管。");
+  assert.deepEqual([missed.key, missed.event, missed.facts.dueAt, missed.facts.foundAt], ["outside:one:1", "opened", one.dueAt, one.foundAt]);
+  assert.match(say({ ...one, run: "missed", afterwards: true }).text, /当时没看到，这是后来补算的。/);
+  assert.match(say({ ...one, run: "missed", when: every(180), stillRunning: true }).text, /每 180 分钟一次，.*它的程序还在跑，可能卡住了。/);
+  assert.match(say({ ...one, run: "failed" }).text, /没跑成：2026-12-27T05:30:00.000Z 那一次/);
+  assert.match(say({ ...one, run: "missed", when: always }).text, /的程序不在了：从 2026-12-27T05:30/);
+  const blind = { run: "unseen", ids: ["one"], titles: ["甲群的门铃"], keepers: ["值守"], foundAt: one.foundAt } as const, both = { ...blind, ids: ["one", "two"], titles: ["甲群的门铃", "乙群的门铃"], keepers: ["值守", "统筹"] };
+  assert.equal(say(both as never).text, "【evoLoop 告警】看不到了，不知道它们跑没跑：“甲群的门铃”、“乙群的门铃”，共 2 样，读的是同一个地方（2026-12-27T06:31:00.000Z 发现）。文件没了、没装上、系统的定时不回话，都会这样。归值守、统筹管。");
+  assert.match(say(blind as never).text, /不知道它跑没跑：“甲群的门铃”（/);
+  for (const event of ["opened", "resolved"] as const) for (const ended of ["visible", "unlisted"] as const) assert.doesNotMatch(say({ ...both, ended } as never, event).text, /漏|没跑成|该跑没跑|恢复|跑成了|null|undefined/);
+  assert.match(say({ ...one, run: "missed", ended: "ran" }, "resolved").text, /又跑成了，共 2 小时 0 分钟/);
+  assert.match(say({ ...one, run: "failed", ended: "seen" }, "resolved").text, /成没成看不出来/);
+  assert.doesNotMatch(say({ ...one, run: "missed", ended: "unlisted" }, "resolved").text, /恢复|跑成了/);
+  assert.match(say({ notListed: ["todo:1030"], foundAt: one.foundAt }, "opened", "outside_list").text, /清单没跟上.*todo:1030.*归统筹管/);
+  assert.match(say({ unreadable: true, foundAt: one.foundAt }, "opened", "outside_list").text, /读不懂了.*没人看着/);
+  assert.match(say({ wrong: 2, foundAt: one.foundAt }, "opened", "outside_list").text, /有 2 样写错了.*这几样没人看着/);
+  for (const [cause, words] of [[{ unreadable: true }, /又读得懂了/], [{ wrong: 2 }, /写错的改好了/], [{ notListed: ["todo:1030"] }, /又对上了/]] as const) assert.match(say({ ...cause, ended: "fits" } as never, "resolved", "outside_list").text, words);
+});

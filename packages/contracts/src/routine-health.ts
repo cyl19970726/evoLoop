@@ -87,14 +87,18 @@ export interface OutsideRoutine {
   /** The last time it went well, where it writes that itself. */
   lastGoodAtUtc: string | null;
   /**
-   * Since when nothing came of it: the first time that was due after it was last seen, seven days back at most. With `failed` only where its program ended
+   * Since when nothing came of it: the first time that was due after it was last seen; of `daily` seven days back at most. With `failed` only where its program ended
    * badly after it wrote that it went well: it broke down before it wrote anything, or did not run at all, and the timers do not say which.
    */
   missedSinceUtc: string | null;
   /** What the system's timers say of its program; null when nobody asked them or they did not answer. */
   program: { running: boolean; lastExit: "good" | "bad" | null } | null;
   nextAtUtc: string | null;
-  /** The times it was due in the last seven days, as far as they can be told, oldest first. Only for `daily`. */
+  /**
+   * How it went before, oldest first, as far as it can be told: what can still be read, and what the service wrote down since it began to look. Of `daily` the
+   * times of the last seven days; of the others the last seven that were written down, `expectedAtUtc` being when it ran or should have. One that comes round
+   * more often than hourly, or is always there, is written down only when it changed.
+   */
   slots: OutsideSlot[];
 }
 export interface OutsideRoutines {

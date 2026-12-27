@@ -407,6 +407,8 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 - 换了型号、引擎还是不认识，旧的结束，另发一条。会话开始关了，也结束。
 - 两次评估之间来了又走的，不发。两次评估之间好过一阵、又不认识同一个型号的，算同一条。自己开的会话不报：客户端在它那一页和侧栏写着。
 
+**服务外面定时的活（迁移 228）。** 备份、清磁盘、叫醒席位的铃这些，写进清单的，该跑没跑、没跑成、看不到，各发一条（`outside_schedule`，键 `outside:<哪一样>:<看到的毫秒>`；看不到的按读它的地方合成一条，`run` 是 `unseen`，有哪几样在 `titles`），好了再发一条；清单自己没跟上、读不懂、有几样写错，各发一条 `outside_list`。什么算漏、什么时候关，见[会叫人](../architecture/outside-schedules.md#会叫人)。没配出口也照样记，只是不发。
+
 **不认识的种类不发。** 退回旧版以后，表里可能留着新版才有的种类。旧版不发它们，也不改它们，等新版装回来再收。迁移 217 以前的版本没有这条规矩：那时还没送出去的新种类，会被它发成“停摆”；开始那条送过、好了那条没送的，会被它发成“停摆已解除”。
 
 **不重复。** 每次事件是一行 `ops_alert`（提供方暂停按暂停编号 `hold:<id>`，额度挡住的会话按 `quota-block:<会话>:<失败的消息或 Run>:<门关上的时刻>`，一段一条，同一会话同时至多一条打开的，停摆按开始时刻 `stall:<时间>`），开始消息和恢复消息各记送达时间；服务重启、换一个协调器实例、重复评估都不会再发一遍。试满 12 次放弃的消息不再进每轮的发送批次，不会挤掉新的告警。
@@ -420,7 +422,7 @@ Leader 自己的定时仍走原流程。其他职责每天到点会为本次任�
 
 或 `"outlet": { "kind": "command", "argv": ["/绝对路径/notify", "…"], "timeoutMs": 10000 }`。webhook 把告警作为 JSON `POST` 出去（只接受 http/https，不跟随重定向，不读取也不保存对方的回答）；command 不经 shell，告警 JSON 写到它的标准输入，环境只有 `PATH`（要别的环境变量请在脚本里自己设）。没有 `alerts` 或 `enabled` 为 false 就一条也不发。
 
-**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
+**消息格式。** JSON：`schema`（`evoloop.alert.v1`）、`projectId`、`key`（同一事件不变，接收方可据此去重或串成一串）、`kind`（`provider_hold`／`session_quota_block`／`child_loss_block`／`child_loss`／`stall`／`scheduling_stall`／`leader_session_ambiguous`／`model_unknown`／`compacting_in_circles`／`outside_schedule`／`outside_list`）、`event`（`opened`／`resolved`）、`text`（一段中文，可直接当消息正文）、`facts`（同样的信息，结构化）。例：`【evoLoop 告警】Codex 提供方已暂停（额度用完）。从 2026-11-13T05:23:00.000Z 起不再开始新的 Turn；3 个 Session 受影响：功能开发（ab12cd34）…；当时压着 5 件活（就绪未派 2，在队伍里排队 1，等验收 2）。原因：…。放行后会再发一条恢复消息。`
 
 **结果通知找不到唯一统筹。** 从第二席实际就绪与通知泵启用或重启的较晚时点起算五分钟。泵按绑定和关闭事件还原连续并存时段，即使稍后才轮询到双席也按原时点计时。首次开启前，重启或重新取得写入权后重新计时。告警已开启且双席阻塞持续时，重启沿用原告警和投递回执。两轮之间恢复过单席时，从下一席实际就绪重新计时。确有待送结果时记录 `leader_session_ambiguous`，今天页和团队页从项目的 `runtime/leader-recipient-alert` 读取同一事件与完整会话编号。通知按现有需求身份绑定发送，同时由已配置的外部告警出口发送开始和解除消息。需求会话的投递独立于外部出口；排查送达时可按项目与告警键核对 `leader_recipient_alert_delivery` 的原消息、操作、投递时间和拒绝原因。
 

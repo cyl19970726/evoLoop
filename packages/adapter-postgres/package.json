@@ -35,6 +35,7 @@
     "./capability-trials": "./dist/capability-trials.js",
     "./ops-alerts": "./dist/ops-alerts.js",
     "./work-health": "./dist/work-health.js",
+    "./outside-schedules": "./dist/outside-schedules.js",
     "./child-loss": "./dist/child-loss.js",
     "./session-compaction": "./dist/session-compaction.js",
     "./decision-delivery": "./dist/decision-delivery.js",
