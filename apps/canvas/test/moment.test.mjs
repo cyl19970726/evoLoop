@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter, once as comes } from "node:events";
-import fs, { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import fs, { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -77,7 +77,7 @@ test("who looks in the moment in which a file is changed sees it all the same; a
   for (const path of [A, "canvas.json"]) {
     const { dir, folder, at } = await canvas(), whole = await folder.read(), other = await Folder.open(dir); await folder.ownSide();
     /** Moved aside, and the new one not there yet. */
-    const begin = async id => { const side = join(dir, ".canvas", "aside", `${Date.now()}-${id}0a0a0a0`), text = await readFile(at(path), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, real: path, was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), text); await rename(at(path), join(side, "old")); return side; };
+    const begin = async id => { const side = join(dir, ".canvas", "aside", `${Date.now()}-${id}0a0a0a0`), text = await readFile(at(path), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), text); await rename(at(path), join(side, "old")); return side; };
     const side = await begin("a"), looking = (async () => [await other.read(), await other.list(), await other.text(path)])(); await pause(60); await rename(join(side, "new"), at(path));
     const [seen, names, text] = await looking; assert.deepEqual([seen.index, seen.files, seen.trouble], [whole.index, whole.files, whole.trouble], path); assert.ok(names.includes(path)); assert.ok(text);
     // Nobody is there any more to end it: who opens the canvas next puts it right before looking.
@@ -86,15 +86,11 @@ test("who looks in the moment in which a file is changed sees it all the same; a
   // Taken away by somebody: gone, and not waited for.
   const { folder, at, save } = await canvas(); await save(mine, was); await rm(at(A)); const from = Date.now(); assert.equal((await folder.read()).files[A], undefined); assert.ok(Date.now() - from < 1000);
 });
-test("a change that cannot be made leaves the board where it was; a board that is a link stays one, also when the program ends half way", async t => {
+test("a change that cannot be made leaves the board where it was", async t => {
   { const { folder, at, text, save } = await canvas(), real = fs.linkSync; let no = true;
     t.mock.method(fs, "linkSync", (from, to) => { if (no && to === at(A)) { no = false; fs.unlinkSync(from); throw Object.assign(new Error("EIO"), { code: "EIO" }); } return real(from, to); }); syncBuiltinESMExports();
     try { await assert.rejects(save(mine, was), /EIO/); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
     assert.equal(await text(A), was); assert.equal((await save(mine, was)).ok, true); assert.equal(await text(A), mine); assert.deepEqual(await folder.lost(), []); }
-  const { dir, folder, at, text, save } = await canvas(); await mkdir(at("放这")); await rename(at(A), at("放这/真的.html")); await symlink(at("放这/真的.html"), at(A));
-  assert.equal((await save(mine, was)).ok, true); assert.ok(lstatSync(at(A)).isSymbolicLink()); assert.equal(await text("放这/真的.html"), mine); await folder.guard();
-  const [side] = readdirSync(join(dir, ".canvas", "aside")).map(name => join(dir, ".canvas", "aside", name)); await writeFile(join(side, "new"), "x"); await rename(at("放这/真的.html"), join(side, "old")); await writeFile(join(side, "about.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(side, "about.json"), "utf8")), was: hash(mine) }));
-  await folder.guard(); assert.equal(await text(A), mine);
 });
 test("on a drive that knows no second name for a file it goes the same way; what was moved aside does not stay for ever", async t => {
   t.mock.method(fs, "linkSync", () => { throw Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" }); }); syncBuiltinESMExports();

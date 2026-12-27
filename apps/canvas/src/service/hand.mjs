@@ -3,7 +3,6 @@
 // something the agent wrote has the person's change in it. A writing that lacks it gets it put back; what has no place in the new text stays in a
 // version, and both are told. All of it runs under the folder's lock.
 import { rm, stat } from "node:fs/promises";
-import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { INDEX, nameOf, numbers } from "../board/format.mjs";
 import { joinIndex, tellPlaces, withNames } from "../board/places.mjs";
@@ -21,13 +20,13 @@ const STEPS = 24;
 
 export class Hand {
   /** @param {import("./folder.mjs").Folder} folder */
-  constructor(folder) { this.folder = folder; this.dir = join(folder.side, "hand"); }
+  constructor(folder) { this.folder = folder; }
   /** @returns {Promise<All>} */
-  async all() { return { files: {}, said: [], lost: [], ...parsed(await readText(join(this.dir, "list.json")), {}) }; }
+  async all() { return { files: {}, said: [], lost: [], ...parsed(await readText(this.folder.own("hand", "list.json")), {}) }; }
   /** @param {All} all */
-  put(all) { return writeWhole(join(this.dir, "list.json"), `${JSON.stringify(all)}\n`); }
+  put(all) { return writeWhole(this.folder.own("hand", "list.json"), `${JSON.stringify(all)}\n`); }
   /** @param {string} path @param {"base" | "mine" | "steps"} which */
-  file(path, which) { return join(this.dir, `${hash(path)}.${which}`); }
+  file(path, which) { return this.folder.own("hand", `${hash(path)}.${which}`); }
   /** @param {All} all @param {string} path */
   async drop(all, path) { delete all.files[path]; await Promise.all((/** @type {const} */ (["base", "mine", "steps"])).map(which => rm(this.file(path, which), { force: true }))); }
 
@@ -58,6 +57,8 @@ export class Hand {
     if (!paths.length) return;
     let any = false;
     for (const path of paths) {
+      // A link by now: what the person had stays remembered till a file stands there again.
+      if (this.folder.link(path)) continue;
       const [base, mine] = await Promise.all([readText(this.file(path, "base")), readText(this.file(path, "mine"))]), quick = await readText(this.folder.at(path)), now = quick === mine ? quick : await atRest(this.folder.at(path));
       // The list may be half written, or wrong for a moment: it is looked at again when it can be read.
       if (now === mine && now !== null || path === INDEX && now !== null && !parsed(now, null)) continue;
@@ -77,8 +78,10 @@ export class Hand {
       const from = nearest([base, ...parsed(await readText(this.file(path, "steps")), []), mine], now, path === INDEX), knew = from === mine;
       const { text, back, lost } = path === INDEX ? joinIndex(knew ? base : from, mine, now) : putBack(knew ? base : from, mine, now, knew), name = path === INDEX ? "" : await this.name(path);
       // It knew, was told that this had been put back, and has written it away once more since: that is meant, and stands. As the person had it stays in a version.
-      const { told, over } = all.files[path];
-      if (over && text !== now && await stat(this.folder.at(path)).then(is => Math.max(is.mtimeMs, is.ctimeMs), () => 0) > over) { await this.folder.keepAs(`智能体换掉${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }); await this.drop(all, path); continue; }
+      const { told, over } = all.files[path], meant = over && text !== now && await stat(this.folder.at(path)).then(is => Math.max(is.mtimeMs, is.ctimeMs), () => 0) > over;
+      // Till the list can be read no version can be kept, so it waits here.
+      if ((meant || lost.length) && (await this.folder.read()).broken) continue;
+      if (meant) { await this.folder.keepAs(`智能体换掉${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }); await this.drop(all, path); continue; }
       const n = lost.length ? await this.folder.keepAs(`智能体重画${path === INDEX ? "" : await this.called(path)}之前，里面有使用者改的`, "使用者", { [path]: mine }) : 0;
       // Written once more since it was read: that one is what the person's change goes into.
       if (text !== now && !await this.folder.put(path, now, text, true)) { if (paths.length < tries) paths.push(path); continue; }

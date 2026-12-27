@@ -1,19 +1,28 @@
 // Files, whole or not at all.
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, sep } from "node:path";
+import { dirname, join } from "node:path";
 
 export const hash = (/** @type {string | Buffer} */ text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 /** Null where there is none, also where its folder is a file by now. */
 export const readBytes = async (/** @type {string} */ path) => readFile(path).catch(error => { if (/^ENO(ENT|TDIR)$/.test(error.code)) return null; throw error; });
-/** Whether a path, there already or not, lies in this folder: by where its links lead. @param {string} root as it is really called @param {string} full */
-export function within(root, full) {
-  let up = full, real = "";
-  // By what of it there is. Asked in one go: a file may be taken away between two questions.
-  while (!real) try { real = realpathSync(up); } catch { up = dirname(up); }
-  return real === root || real.startsWith(root + sep);
+export class CanvasError extends Error { constructor(/** @type {string} */ message, /** @type {string} */ code = "BAD") { super(message); this.code = code; } }
+
+// A canvas holds plain files and plain folders. A link in it leads anywhere, and the canvas may come from somebody else: it is not read, not written and
+// not taken away, and the person is told which one it is. The folder the canvas lies in may be a link itself. Every path below it goes through `plain`.
+export const LINK = "这是个链接，画布里只认普通文件和普通文件夹。要改请改它指的那份";
+export const linked = (/** @type {string} */ path) => new CanvasError(`${path}：${LINK}`, "LINK");
+/** What lies there, a link as a link; nothing also where its folder is a file by now. */
+export const lies = (/** @type {string} */ path) => { try { return lstatSync(path, { throwIfNoEntry: false }); } catch (error) { if (/** @type {any} */ (error).code === "ENOTDIR") return undefined; throw error; } };
+/** The first part of this path that is a link. @param {string} root as it is really called @param {string} path @returns {string | null} */
+export function linkIn(root, path) {
+  let up = "";
+  for (const part of path.split("/")) { up = up ? `${up}/${part}` : part; const is = lies(join(root, up)); if (is?.isSymbolicLink()) return up; if (!is) return null; }
+  return null;
 }
+/** Where a path of the canvas is on disk. @param {string} root @param {string} path */
+export function plain(root, path) { const link = linkIn(root, path); if (link) throw linked(link); return join(root, path); }
 export const readText = async (/** @type {string} */ path) => (await readBytes(path))?.toString("utf8") ?? null;
 /** A file that was written this lately may still be being written. */
 const SETTLES = 120;

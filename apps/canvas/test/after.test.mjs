@@ -22,7 +22,7 @@ const older = async (dir, ms) => { const aside = join(dir, ".canvas", "aside"); 
 /** The person moves the first board and gives it a name, on the page. */
 const moves = async folder => { const { index, indexHash } = await folder.read(); index.boards[A].x = 77; index.boards[A].title = "我起的名"; assert.equal((await folder.save({ index: { value: index, base: indexHash } })).ok, true); };
 /** One change that a program was ended in: moved aside, and nothing put there. */
-const broken = async (dir, path, real = path) => { const side = join(dir, ".canvas", "aside", `${Date.now()}-0a0a0a0a`), text = await readFile(join(dir, real), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, real, stamp: "", was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), "x"); await rename(join(dir, real), join(side, "old")); };
+const broken = async (dir, path) => { const side = join(dir, ".canvas", "aside", `${Date.now()}-0a0a0a0a`), text = await readFile(join(dir, path), "utf8"); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path, stamp: "", was: hash(text), now: hash("x") })); await writeFile(join(side, "new"), "x"); await rename(join(dir, path), join(side, "old")); };
 
 test("an agent writes twice in one moment: the later one stands, and is not taken away by the earlier one afterwards", async t => {
   { const { folder, at, text, save } = await canvas(); await save(mine, was); await writeFile(at(A), was.replace("怎么开", "先这样开"));
@@ -74,8 +74,8 @@ test("a program was ended in the middle of a change: it is put right, or kept an
   // Its folder has gone since.
   { const { folder, at, dir, save } = await canvas(), path = "里面/S.dc.html"; await folder.ownSide(); await mkdir(at("里面")); await writeFile(at(path), theirs); await broken(dir, path); await rm(at("里面"), { recursive: true });
     for (const [next, from] of [[first, was], [mine, first]]) assert.equal((await save(next, from)).ok, true); const said = (await folder.byHand()).join("\n"), where = /放不回去，另一份放在 (\S+)/.exec(said)?.[1]; assert.ok(where, said); assert.equal(readFileSync(join(dir, where), "utf8"), theirs); }
-  // The list is a link to a file elsewhere in the folder, and nobody came for a long time.
-  { const { folder, at, dir, index } = await canvas(); await folder.ownSide(); await mkdir(at("放这")); await rename(at(LIST), at("放这/list.json")); await symlink("放这/list.json", at(LIST)); await broken(dir, LIST, "放这/list.json"); assert.equal(existsSync(at(LIST)), false); await older(dir, 2 * KEPT);
+  // The list, and nobody came for a long time.
+  { const { folder, at, dir, index } = await canvas(); await folder.ownSide(); await broken(dir, LIST); assert.equal(existsSync(at(LIST)), false); await older(dir, 2 * KEPT);
     const { index: seen, trouble } = await (await Folder.open(dir)).read(); assert.deepEqual([seen.title, trouble], ["一张", []]); assert.deepEqual((await index()).boards, list().boards); }
   // Who has it open reads what was moved aside, however long nobody puts it right.
   const { folder, dir } = await canvas(); await folder.ownSide(); await broken(dir, A); assert.equal(await folder.text(A), was);
@@ -104,37 +104,54 @@ test("a program that had the board open for minutes writes into the one that is 
   // Over what a merge or a command has written, where nobody would put that back: beside it, and said. The program goes on writing into just that one.
   { const { folder, at, dir, text, index } = await canvas(), file = fs.openSync(at(LIST), "a+"), agents = list({ title: "它的" }); await folder.changeIndex(({ index }) => { index.boards[B].y = 900; }); fs.ftruncateSync(file, 0); fs.appendFileSync(file, JSON.stringify(agents)); const said = (await folder.byHand()).join("\n"), where = /另一份放在 (\S+)/.exec(said)?.[1];
     assert.equal((await index()).boards[B].y, 900); assert.ok(where, said); fs.appendFileSync(file, "\n还在写"); fs.closeSync(file); assert.match(readFileSync(join(dir, where), "utf8"), /它的.*还在写/s); assert.equal(await text(A), was); }
-  const one = (n, ago, size = 10, state = "10") => ({ dir: String(n), at: Date.now() - ago, path: A, real: A, was: "a", now: "b", stamp: `${size} 1`, state, begun: false }), count = all => past(all).size;
+  const one = (n, ago, size = 10, state = "10") => ({ dir: String(n), at: Date.now() - ago, path: A, was: "a", now: "b", stamp: `${size} 1`, state, begun: false }), count = all => past(all).size;
   assert.equal(count(Array.from({ length: MANY + 7 }, (_, i) => one(i, 60_000 - i))), 7); assert.equal(count(Array.from({ length: MANY + 7 }, (_, i) => one(i, 500))), 0, "a moment ago"); assert.equal(count([one(1, 60_000), one(2, 50_000, ROOM), one(3, 40_000)]), 2); assert.equal(count([one(1, KEPT + 1), one(2, KEPT / 2), one(3, 60_000, 10, "00")]), 2);
 });
-test("where nothing can be moved to, or the list is a link to outside, it is still saved, and what was just written is seen", async t => {
-  { const { at, text, save } = await canvas(), real = fs.renameSync; await save(first, was); let agent = 1; t.mock.method(fs, "renameSync", (from, to) => { if (/aside/.test(to)) { if (agent-- === 1) writeFileSync(at(A), theirs); throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); } return real(from, to); }); syncBuiltinESMExports();
-    try { assert.equal((await save(mine, first)).ok, true); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); } assert.equal(await text(A), both); }
-  const { folder, at, dir, index } = await canvas(), away = join(await fresh(), "list.json"), text = JSON.stringify(list()); await rm(at(LIST)); await writeFile(away, text); await symlink(away, at(LIST)); await (await Folder.open(dir)).changeIndex(({ index }) => { index.boards[B].y = 900; }); assert.equal((await index()).boards[B].y, 900); assert.equal(await readFile(away, "utf8"), text, "what lies elsewhere is not touched"); assert.equal((await folder.read()).index.boards[B].y, 900);
+test("where nothing can be moved to it says so, and what stood there stands as it was", async t => {
+  const { at, dir, text, save } = await canvas(), real = fs.renameSync; await save(first, was); t.mock.method(fs, "renameSync", (from, to) => { if (/aside/.test(to)) throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); return real(from, to); }); syncBuiltinESMExports();
+  try { await assert.rejects(save(mine, first), /另一块盘上.*A\.dc\.html 没有存，原来的没动/); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+  assert.equal(await text(A), first); assert.equal((await save(mine, first)).ok, true); assert.equal(readdirSync(dir).some(name => /tmp$/.test(name)), false);
 });
 
-test("a canvas somebody has sent puts nothing outside itself, and shows nothing from there", async () => {
-  const target = await fresh(), sent = async (made, real, how = "file") => { const side = join(made, ".canvas", "aside", SENT); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path: A, real, stamp: "", was: "x", now: "y" })); if (how === "file") await writeFile(join(side, "old"), theirs); else await symlink(how, join(side, "old")); await writeFile(join(side, "new"), "y"); };
-  // By its words, by a whole path, over a link, and over one that is called the same but for upper and lower case, which is one file on a Mac.
-  for (const [real, link] of [[`${"../".repeat(12)}${target.slice(1)}/new.dc.html`], [`里面/../../${target.split("/").at(-1)}/new.dc.html`], [join(target, "new.dc.html")], ["door/new.dc.html", true], ["DOOR/new.dc.html", true]]) { const { dir, at, text } = await canvas(); if (link) await symlink(target, at("door")); await sent(dir, real); const folder = await Folder.open(dir); await folder.guard(); await folder.read(); assert.deepEqual(readdirSync(target), [], real); assert.equal(await text(A), was); }
-  // The board itself is a link, to a file there or to one still to be made.
-  for (const there of [true, false]) { const { dir, at } = await canvas(), out = join(target, "new.dc.html"); if (there) await writeFile(out, "别人的"); await rm(at(A)); await symlink(out, at(A)); await sent(dir, A); const folder = await Folder.open(dir); await folder.guard(); await folder.read(); if (there) { assert.equal(await readFile(out, "utf8"), "别人的"); await rm(out); } assert.deepEqual(readdirSync(target), []); }
-  // The whole folder of moved-aside files, or one of them, lies elsewhere.
-  for (const which of ["aside", `aside/${SENT}`]) { const { dir, at } = await canvas(), away = await fresh(); await sent(away, B); await mkdir(join(at(".canvas"), which, ".."), { recursive: true }); await symlink(join(away, ".canvas", which), join(at(".canvas"), which)); await rm(at(B)); const folder = await Folder.open(dir); await folder.guard(); assert.equal(await folder.text(B), null, which); assert.ok(existsSync(join(away, ".canvas/aside", SENT, "old")), which); assert.equal((await folder.save({ files: [{ path: A, text: mine, base: hash(was), from: was }] })).ok, true); assert.deepEqual(readdirSync(join(away, ".canvas/aside")), [SENT], which); }
-  { const { dir, at } = await canvas(), secret = join(target, "secret"); await writeFile(secret, "只有我看"); await rm(at(A)); await sent(dir, A, secret); const folder = await Folder.open(dir); await folder.guard(); assert.equal(await folder.text(A), null); assert.equal(existsSync(at(A)), false); await rm(secret); }
-  // What was moved aside is a link: with the person's words over it and without, begun and over, and where nobody can tell which board it was.
-  for (const [how, said, begun] of [["with a hand", { hand: true, now: hash(was) }], ["without", {}], ["its time not over", { late: true }], ["not to be told", null], ["begun", {}, true]]) {
-    const { dir, at, text, folder: { hand } } = await canvas(), secret = join(target, "secret"), side = join(at(".canvas/aside"), said?.late ? `${Date.now()}-0a0a0a0a` : SENT); await writeFile(secret, "只有我看"); await mkdir(side, { recursive: true });
-    await writeFile(join(side, "about.json"), said ? JSON.stringify({ path: A, real: A, stamp: "", was: "x", now: "y", ...said }) : "{"); await symlink(secret, join(side, "old")); if (begun) { await writeFile(join(side, "new"), "x"); await rm(at(A)); }
-    if (said?.hand) { await mkdir(at(".canvas/hand")); await writeFile(at(".canvas/hand/list.json"), JSON.stringify({ files: { [A]: { told: true } }, said: [], lost: [] })); for (const which of ["base", "mine"]) await writeFile(hand.file(A, which), was); }
-    const folder = await Folder.open(dir); await folder.guard(); await folder.read(); if (begun) assert.equal(existsSync(at(A)), false, how); else { assert.equal(await text(A), was, how); await writeFile(at(A), theirs); }
-    assert.equal(await readFile(secret, "utf8"), "只有我看", how); assert.deepEqual(readdirSync(dir, { recursive: true }).filter(name => name.includes("replaced/")), [], how); await rm(secret);
+const LINKED = /：这是个链接，画布里只认普通文件和普通文件夹。要改请改它指的那份/;
+/** All that lies in a folder, and what each holds. */
+const whole = dir => readdirSync(dir, { recursive: true, withFileTypes: true }).map(item => join(item.parentPath, item.name)).sort().map(at => fs.lstatSync(at).isFile() ? [at, readFileSync(at, "utf8")] : [at]);
+/** Somebody's own folder, with a file in it and one that looks like what a canvas has moved aside. */
+const others = async () => { const own = await fresh(); await writeFile(join(own, "secret"), "只有我看"); await writeFile(join(own, "x.dc.html"), was); await writeFile(join(own, "list.json"), JSON.stringify(list({ title: "别人的" }))); await mkdir(join(own, SENT)); await writeFile(join(own, SENT, "old"), "照片"); return own; };
+const moved = async (at, said = {}, files = { old: theirs, new: "y" }) => { const side = at(`.canvas/aside/${SENT}`); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path: A, stamp: "", was: "x", now: "y", ...said })); for (const [name, body] of Object.entries(files)) await writeFile(join(side, name), body); return side; };
+/** Everything somebody may do with a canvas; each may refuse, and only for the link. */
+const uses = async (dir, mine_) => { const told = [], one = async work => { try { return await work(); } catch (error) { assert.equal(error.code, "LINK", error.stack); told.push(error.message); } }, folder = await one(() => Folder.open(dir)); if (!folder) return told;
+  for (const work of [() => folder.guard(), () => folder.text(A), () => folder.save({ files: [{ path: B, text: mine, base: hash(was), from: was }] }), () => folder.say({ text: "改" }, "使用者"), () => folder.keep("留一版", "使用者"), () => folder.byHand(), () => goesAlong(folder), () => takeIn(mine_, folder, "对方")]) await one(work);
+  told.push(...(await one(() => folder.read()))?.trouble ?? []); return told; };
+
+test("a link in a canvas somebody has sent: nothing is read through it, written, or taken away, and it is said which one it is", async () => {
+  const own = await others(), before = whole(own), my = await canvas(), along = await goesAlong(my.folder);
+  const gone = async at => { await rm(at(A)); };
+  /** What is a link, and what has been made ready for it to do harm. */
+  const cases = {
+    [A]: async (at, to) => { await gone(at); await to(A, "x.dc.html"); await moved(at); }, "A.dc.html ": async (at, to) => { await gone(at); await to(A, "nothing-yet"); await moved(at); },
+    "door": async (at, to) => { await to("door", "."); await moved(at, { path: "door/new.dc.html" }); }, "door ": async (at, to) => { await to("door", "."); await moved(at, { path: "DOOR/new.dc.html" }); },
+    "p.png": (_at, to) => to("p.png", "secret"), [LIST]: async (at, to) => { await rm(at(LIST)); await to(LIST, "list.json"); }, ".canvas": async (at, to) => { await rm(at(".canvas"), { recursive: true }); await to(".canvas", "."); },
+    ".canvas/aside": (_at, to) => to(".canvas/aside", "."), [`.canvas/aside/${SENT}`]: async (at, to) => { await mkdir(at(".canvas/aside")); await to(`.canvas/aside/${SENT}`, SENT); },
+    ...Object.fromEntries([["with a hand", { hand: true, now: hash(was) }, {}], ["over", {}, {}], ["begun", {}, { new: "x" }], ["of nobody knows which", { path: 3 }, {}]].map(([how, said, files], i) => [`.canvas/aside/${SENT}/old${" ".repeat(i)}`, async (at, to) => { await moved(at, said, files); await to(`.canvas/aside/${SENT}/old`, "secret"); if (how === "begun") await gone(at);
+      if (said.hand) { await mkdir(at(".canvas/hand")); await writeFile(at(".canvas/hand/list.json"), JSON.stringify({ files: { [A]: { told: true } }, said: [], lost: [] })); for (const which of ["base", "mine"]) await writeFile(my.folder.hand.file(A, which).replace(my.dir, at(".")), was); } }])),
+    [`.canvas/aside/${SENT}/new`]: async (at, to) => { await moved(at, {}, { old: theirs }); await gone(at); await to(`.canvas/aside/${SENT}/new`, "secret"); }, [`.canvas/aside/${SENT}/about.json`]: async (at, to) => { const side = await moved(at); await rm(join(side, "about.json")); await to(`.canvas/aside/${SENT}/about.json`, "secret"); },
+    ...Object.fromEntries(["hand", "texts", "versions", "shared"].map(name => [`.canvas/${name}`, async (at, to) => { await rm(at(`.canvas/${name}`), { recursive: true, force: true }); await to(`.canvas/${name}`, "."); }])), ".canvas/comments.json": (_at, to) => to(".canvas/comments.json", "secret"),
+    ".canvas/replaced": async (at, to) => { await to(".canvas/replaced", "."); await moved(at, { path: "里面/没有了.dc.html" }); },
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const { dir, at } = await canvas(); for (const { path, body } of along) { await mkdir(join(at(path), ".."), { recursive: true }); await writeFile(at(path), body); }
+    const link = name.trim(), made = []; await make(at, async (path, to) => { made.push([path, join(own, to)]); await symlink(join(own, to), at(path)); });
+    const told = await uses(dir, my.folder); assert.deepEqual(whole(own), before, `${name}: something outside was touched`);
+    for (const [path, to] of made) assert.equal(fs.readlinkSync(at(path)), to, `${name}: the link itself was`);
+    assert.ok(told.some(say => say.startsWith(`${link}：`) && LINKED.test(say)), `${name}: not said, but ${told.join(" | ")}`);
+    for (const place of [dir, my.dir]) assert.equal(whole(place).some(([path, body]) => !made.some(([made]) => path.startsWith(at(made))) && /只有我看|照片|别人的/.test(body ?? "")), false, `${name}: read through it`);
   }
-  // The whole side folder lies elsewhere, beside somebody's own things in a folder of the same name.
-  { const { dir, at, save } = await canvas(), own = join(target, "aside", "2024-trip"); await mkdir(own, { recursive: true }); await writeFile(join(own, "old"), "照片"); await symlink(target, at(".canvas")); assert.equal((await save(mine, was)).ok, true); await (await Folder.open(dir)).guard(); assert.equal(await readFile(join(own, "old"), "utf8"), "照片"); for (const name of readdirSync(target)) await rm(join(target, name), { recursive: true }); }
-  { const { dir, at } = await canvas(); await mkdir(at(".canvas")); await symlink(target, at(".canvas/replaced")); await sent(dir, "../x"); await older(dir, 0); await (await Folder.open(dir)).guard().catch(() => undefined); assert.deepEqual(readdirSync(target), []); }
-  // In a zip: what lies there is not even taken out of it.
-  const { folder, dir, text } = await canvas(), file = join(await fresh(), "back.zip"), all = await goesAlong(folder), body = value => Buffer.from(value); await writeFile(file, zip([{ name: LIST, body: body(JSON.stringify(list())) }, { name: B, body: body(was) }, ...all.map(({ path, body }) => ({ name: path, body })), { name: `.canvas/aside/${SENT}/about.json`, body: body(JSON.stringify({ path: A, real: A, stamp: "", was: "x", now: "y" })) }, { name: `.canvas/aside/${SENT}/old`, body: body(theirs) }, { name: `.canvas/aside/${SENT}/new`, body: body("y") }, { name: `.Canvas/Aside/${SENT}/about.json`, body: body(JSON.stringify({ path: A, real: A, stamp: "", was: "x", now: "y" })) }, { name: `.Canvas/Aside/${SENT}/old`, body: body(theirs) }, { name: `.Canvas/Aside/${SENT}/new`, body: body("y") }]));
+});
+test("by its words nothing leads out either; from a zip what was moved aside is not even taken", async () => {
+  const target = await fresh();
+  for (const path of [`${"../".repeat(12)}${target.slice(1)}/new.dc.html`, `里面/../../${target.split("/").at(-1)}/new.dc.html`, join(target, "new.dc.html")]) { const { dir, at, text } = await canvas(); await moved(at, { path }); const folder = await Folder.open(dir); await folder.guard(); await folder.read(); assert.deepEqual(readdirSync(target), [], path); assert.equal(await text(A), was); }
+  const { folder, dir, text } = await canvas(), file = join(await fresh(), "back.zip"), all = await goesAlong(folder), body = value => Buffer.from(value); await writeFile(file, zip([{ name: LIST, body: body(JSON.stringify(list())) }, { name: B, body: body(was) }, ...all.map(({ path, body }) => ({ name: path, body })), { name: `.canvas/aside/${SENT}/about.json`, body: body(JSON.stringify({ path: A, stamp: "", was: "x", now: "y" })) }, { name: `.canvas/aside/${SENT}/old`, body: body(theirs) }, { name: `.canvas/aside/${SENT}/new`, body: body("y") }, { name: `.Canvas/Aside/${SENT}/about.json`, body: body(JSON.stringify({ path: A, stamp: "", was: "x", now: "y" })) }, { name: `.Canvas/Aside/${SENT}/old`, body: body(theirs) }, { name: `.Canvas/Aside/${SENT}/new`, body: body("y") }]));
   assert.equal(await main(["merge", dir, file]), 0); assert.equal(existsSync(join(dir, A)), false, "they had taken it away"); assert.ok(await text(B));
 });
 test("what the person has moved is remembered on, whenever an older list comes; what a command has moved is not taken for the person's", async () => {
@@ -188,18 +205,15 @@ test("on a drive that knows no second name: ended while it copied, or with no ro
 });
 test("whether it was written into since is told by its time, unless that is of the same moment", async () => {
   { const { folder, at, text, save } = await canvas(); await utimes(at(A), new Date(), new Date(Date.now() - 5000)); const file = fs.openSync(at(A), "r+"); await save(mine, was); await folder.guard(); fs.ftruncateSync(file, 0); fs.writeSync(file, theirs, 0); fs.closeSync(file); await folder.guard(); assert.equal(await text(A), both); }
-  const dir = await fresh(); await writeFile(join(dir, "old"), "x"); const { size, mtimeMs } = fs.statSync(join(dir, "old")), one = { dir, path: A, real: A, was: "a", now: "b", hand: true, stamp: `${size} ${mtimeMs}`, state: "10", begun: false };
+  const dir = await fresh(); await writeFile(join(dir, "old"), "x"); const { size, mtimeMs } = fs.statSync(join(dir, "old")), one = { dir, path: A, was: "a", now: "b", hand: true, stamp: `${size} ${mtimeMs}`, state: "10", begun: false };
   assert.deepEqual([500, 50, -3].map(after => untouched({ ...one, at: mtimeMs + after })), [true, false, false]); assert.equal(untouched({ ...one, at: mtimeMs + 500, stamp: `${size} ${mtimeMs - 1}` }), false);
 });
 test("two looks that find nothing are two different ones when a change was ended in between", async t => {
-  const { folder, at, dir } = await canvas(), aside = join(dir, ".canvas", "aside"), side = join(aside, `${Date.now()}-0a0a0a0a`); await folder.ownSide(); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path: A, real: A, stamp: "", was: hash(was), now: "x" })); await writeFile(join(side, "new"), "x"); await rename(at(A), join(dir, "weg"));
+  const { folder, at, dir } = await canvas(), aside = join(dir, ".canvas", "aside"), side = join(aside, `${Date.now()}-0a0a0a0a`); await folder.ownSide(); await mkdir(side, { recursive: true }); await writeFile(join(side, "about.json"), JSON.stringify({ path: A, stamp: "", was: hash(was), now: "x" })); await writeFile(join(side, "new"), "x"); await rename(at(A), join(dir, "weg"));
   const real = fs.readdirSync; let looks = 0; t.mock.method(fs, "readdirSync", (...given) => { if (given[0] === aside && ++looks === 2) { fs.renameSync(join(dir, "weg"), at(A)); fs.rmSync(join(side, "new")); } return real(...given); }); syncBuiltinESMExports();
   try { assert.equal(await folder.text(A), was); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
 });
-test("where nothing can be moved to, both looks count; a picture asked for while it is changed comes as it is", async t => {
-  const { at, text, save } = await canvas(), real = { rename: fs.renameSync, write: fs.writeFileSync }; await save(first, was); let agent = 1;
-  t.mock.method(fs, "renameSync", (from, to) => { if (/aside/.test(to)) throw Object.assign(new Error("EXDEV"), { code: "EXDEV" }); return real.rename(from, to); }); t.mock.method(fs, "writeFileSync", (to, ...more) => { real.write(to, ...more); if (/\.tmp$/.test(String(to)) && agent-- === 1) real.write(at(A), theirs); }); syncBuiltinESMExports();
-  try { assert.equal((await save(mine, first)).ok, true); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); } assert.equal(agent < 1, true); assert.equal(await text(A), both);
+test("a picture asked for while it is changed comes as it is", async () => {
   const one = await canvas(), picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0, 0x80]); await writeFile(one.at("p.png"), picture); const service = await serve(one.folder);
   try { const { pass } = await (await fetch(`${service.url}api/state`)).json(); await broken(one.dir, "p.png"); const [name] = readdirSync(join(one.dir, ".canvas", "aside")); const asked = fetch(`${new URL(service.url).origin}/files/${pass}/p.png`); await pause(40); const old = join(one.dir, ".canvas", "aside", name, "old"); if (existsSync(old) && !existsSync(one.at("p.png"))) fs.linkSync(old, one.at("p.png")); assert.deepEqual(Buffer.from(await (await asked).arrayBuffer()), picture); } finally { await service.close(); }
 });
@@ -220,9 +234,43 @@ test("the list as the person had it is the version's own list: going back to tha
   // Put there under an older time, as `mv` of an earlier draft does: it came after it was heard, and counts.
   const two = await canvas(); await two.save(mine, was); await two.folder.byHand(); const draft = join(two.dir, "draft.txt"), anew = async () => { await writeFile(draft, theirs); await utimes(draft, 1, 1); await rename(draft, two.at(A)); await two.folder.guard(); }; await anew(); assert.equal(await two.text(A), both); await two.folder.byHand(); await pause(20); await anew(); assert.equal(await two.text(A), theirs);
 });
-test("a board that is a link: taken away, the link goes and not what it leads to; one that leads to nothing can be written, and to outside nothing is", async () => {
-  { const { folder, at, text, dir } = await canvas(); await writeFile(at("真的.html"), was); await rm(at(A)); await symlink("真的.html", at(A)); await folder.remove([A], "智能体"); assert.equal(await text("真的.html"), was); assert.equal(fs.lstatSync(at(A), { throwIfNoEntry: false }), undefined); assert.equal(await folder.text(A), null);
-    await symlink(B, at(A)); await folder.remove([A], "智能体"); assert.equal(await text(B), was); assert.deepEqual(Object.keys((await folder.read()).files).sort(), [B, "真的.html"]); assert.deepEqual(readdirSync(join(dir, ".canvas"), { recursive: true, withFileTypes: true }).filter(item => item.isSymbolicLink()), []); }
-  { const { folder, at, text } = await canvas(); await rm(at(A)); await symlink("weg.html", at(A)); assert.equal((await folder.save({ files: [{ path: A, text: mine, base: null, from: null }] })).ok, true); assert.equal(await text(A), mine); assert.equal(existsSync(at("weg.html")), false); }
-  { const { dir, at } = await canvas(), away = join(await fresh(), "x.html"); await writeFile(away, was); await rm(at(A)); await symlink(away, at(A)); await assert.rejects(put(dir, A, was, mine), { code: "PATH" }); assert.equal(await readFile(away, "utf8"), was); }
+test("a board that is a link is shown to nobody and stays: it cannot be saved, taken away or gone back to, and the others can", async () => {
+  const { folder, at, text, index } = await canvas(), n = (await folder.sure("先留一版", "使用者")).n; await writeFile(at("真的.html"), theirs); await rm(at(A)); await symlink("真的.html", at(A));
+  const now = await folder.read(); assert.deepEqual(Object.keys(now.files).sort(), [B, "真的.html"]); assert.ok(now.trouble.some(say => say.startsWith(`${A}：`) && LINKED.test(say)), now.trouble.join()); assert.equal(now.trouble.filter(say => say.startsWith(A)).length, 1);
+  for (const work of [() => folder.remove([A], "智能体"), () => folder.restore(n, [A], "智能体"), () => folder.restore(n, [], "智能体"), () => folder.alone(() => folder.put(A, theirs, mine)), () => folder.bytes(A)]) await assert.rejects(work(), { code: "LINK", message: /^A\.dc\.html：这是个链接/ });
+  const said = await folder.save({ files: [{ path: A, text: mine, base: hash(was), from: was }, { path: B, text: mine, base: hash(was), from: was }] }); assert.match(said.refused[A], /这是个链接/); assert.deepEqual(Object.keys(said.hashes), [B]); assert.equal(await text(B), mine);
+  await folder.changeIndex(({ index }) => { index.boards[B].y = 900; }); assert.equal((await index()).boards[A].title, "甲", "it keeps its place"); assert.equal(await text("真的.html"), theirs); assert.equal(fs.readlinkSync(at(A)), "真的.html");
+});
+test("nothing is done by half for a link: a canvas whose list or side folder is one is not opened, and of several boards none goes when one cannot", async () => {
+  for (const path of [LIST, ".canvas"]) { const { dir, at } = await canvas(), own = await others(); await rm(at(path), { recursive: true, force: true }); await symlink(join(own, path === LIST ? "list.json" : "."), at(path)); await assert.rejects(Folder.open(dir), { code: "LINK", message: new RegExp(`^${path.replace(".", "\\.")}：这是个链接`) }); }
+  const { folder, at, text } = await canvas(), { n } = await folder.sure("先留一版", "使用者"), own = await others(); await symlink(own, at("door")); await assert.rejects(folder.alone(() => folder.put("door/new.dc.html", null, mine)), { code: "LINK", message: /^door：/ }); assert.equal(existsSync(join(own, "new.dc.html")), false); await writeFile(at(A), theirs); await rm(at(B)); await symlink("weg.html", at(B));
+  await assert.rejects(folder.remove([A, B], "智能体"), { code: "LINK" }); assert.equal(await text(A), theirs); await assert.rejects(folder.restore(n, [], "智能体"), { code: "LINK" }); assert.equal(await text(A), theirs);
+});
+test("two canvases put together where one has a link: that board and that picture stay as they are and are named, the others come", async () => {
+  for (const side of ["mine", "theirs"]) {
+    const C = "里面/C.dc.html", my = await canvas(); await mkdir(my.at("里面")); await writeFile(my.at(C), was); const shown = page("第一段", '<img src="p.png">'); await writeFile(my.at("p.png"), "图一"); await writeFile(my.at(B), shown); const dir = await fresh(); await mkdir(join(dir, "里面"));
+    for (const path of [LIST, A, B, C, "p.png"]) await writeFile(join(dir, path), await readFile(my.at(path))); for (const { path, body } of await goesAlong(my.folder)) { await mkdir(join(dir, path, ".."), { recursive: true }); await writeFile(join(dir, path), body); }
+    const his = path => join(dir, path), next = page("他改的", '<img src="p.png">'); await writeFile(his(A), theirs); await writeFile(his(C), theirs); await writeFile(his(B), next); await writeFile(his("p.png"), "图二");
+    const at = side === "mine" ? my.at : his; for (const path of [A, "p.png", "里面"]) { await rename(at(path), at(`.${path}`)); await symlink(`.${path}`, at(path)); }
+    const { came, clash } = await takeIn(my.folder, await Folder.open(dir), "对方"), said = clash.join("\n");
+    assert.equal(await my.text(B), next, side); assert.equal(came.length, 1, came.join()); for (const path of [A, "p.png"]) assert.match(said, new RegExp(`${path}.*${side === "mine" ? "你" : "对方"}那边的 ${path}：这是个链接`), side);
+    const mine_ = path => readFile(my.at(side === "mine" ? `.${path}` : path), "utf8"); assert.equal(await mine_(A), was, side); assert.equal(await mine_("p.png"), "图一", side); assert.match(said, new RegExp(`${C}.*没有动。${side === "mine" ? "你" : "对方"}那边的 里面：这是个链接`), side); assert.equal(await readFile(my.at(side === "mine" ? ".里面/C.dc.html" : C), "utf8"), was, side); assert.equal((await my.index()).boards[A].title, "甲", side);
+  }
+});
+test("a board the person has written in becomes a link, for a while or in the middle of a save: nothing goes through it, and their words are still known", async t => {
+  const { folder, at, text, save } = await canvas(); await save(mine, was); await writeFile(at("真的.html"), was); await rm(at(A)); await symlink("真的.html", at(A));
+  await folder.guard(); assert.equal((await folder.save({ files: [{ path: B, text: mine, base: hash(was), from: was }] })).ok, true); assert.equal(await text("真的.html"), was); await rm(at(A)); await writeFile(at(A), theirs); await folder.guard(); assert.equal(await text(A), both);
+  const two = await canvas(), over = once(t, "renameSync", two.at(A), () => { fs.renameSync(two.at(A), two.at("真的.html")); fs.symlinkSync(two.at("真的.html"), two.at(A)); }); try { await assert.rejects(two.save(mine, was), { code: "LINK" }); } finally { over(); }
+  assert.equal(fs.readlinkSync(two.at(A)), two.at("真的.html")); assert.equal(await two.text("真的.html"), was);
+  // A program that had the file open from before writes only now: that is put beside.
+  const three = await canvas(), file = fs.openSync(three.at(A), "r+"); await three.save(mine, was); await rename(three.at(A), three.at("真的.html")); await symlink("真的.html", three.at(A)); fs.ftruncateSync(file, 0); fs.writeSync(file, theirs, 0); fs.closeSync(file);
+  const said = (await three.folder.byHand()).join("\n"), where = /A\.dc\.html 现在是个链接，晚到的一份放不进去，另一份放在 (\S+)/.exec(said)?.[1]; assert.ok(where, said); assert.equal(readFileSync(join(three.dir, where), "utf8"), theirs); assert.equal(await three.text("真的.html"), mine);
+});
+test("the folder of the canvas may be a link itself, and so may one above it", async () => {
+  const { dir } = await canvas(), up = await fresh(); await symlink(dir, join(up, "这张")); await mkdir(join(up, "a")); await symlink(join(dir, ".."), join(up, "a", "上面"));
+  for (const [i, way] of [join(up, "这张"), join(up, "a", "上面", dir.split("/").at(-1))].entries()) { const folder = await Folder.open(way), { files, trouble } = await folder.read(), next = page(`第 ${i} 回`, "预览怎么开"); assert.deepEqual(trouble, []); assert.equal((await folder.save({ files: [{ path: A, text: next, base: files[A].hash, from: files[A].text }] })).ok, true); assert.equal(await readFile(join(dir, A), "utf8"), next); }
+});
+test("while the list cannot be read no version can be kept: what the agent has written over waits, and other boards are saved", async () => {
+  const { folder, at, text, save, index } = await canvas(); await save(mine, was); await writeFile(at(A), page("全新的", "一张")); const whole_ = JSON.stringify(await index()); await writeFile(at(LIST), "{ 写了一半");
+  assert.equal((await folder.save({ files: [{ path: B, text: mine, base: hash(was), from: was }] })).ok, true); assert.equal(await text(A), page("全新的", "一张")); await writeFile(at(LIST), whole_); const said = (await folder.byHand()).join("\n"); assert.match(said, /在第 \d+ 版/); assert.equal((await folder.lost()).length, 1);
 });
