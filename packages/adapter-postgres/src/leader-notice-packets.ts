@@ -206,9 +206,9 @@ export class PgLeaderNoticePackets implements LeaderNoticePacketTransaction {
   }
 
   async handleLeaderNoticeItem(input: Parameters<LeaderNoticePacketTransaction["handleLeaderNoticeItem"]>[0]): Promise<LeaderNoticePacketItem> {
-    const item = (await this.client.query(`SELECT * FROM leader_notice_packet_item WHERE project_id=$1 AND notice_id=$2 ORDER BY created_at DESC, packet_id DESC LIMIT 1 FOR UPDATE`,
-      [this.projectId, input.noticeId])).rows[0];
-    if (!item) throw new DomainError("NOT_FOUND", "This notice was never in a packet");
+    const item = (await this.client.query(`SELECT * FROM leader_notice_packet_item WHERE project_id=$1 AND notice_id=$2 AND ($3::uuid IS NULL OR packet_id=$3)
+      ORDER BY created_at DESC, packet_id DESC LIMIT 1 FOR UPDATE`, [this.projectId, input.noticeId, input.packetId])).rows[0];
+    if (!item) throw new DomainError("NOT_FOUND", input.packetId ? "This notice is not in that packet" : "This notice was never in a packet");
     // The same decision repeated (same operation) returns what it did; any other repeat has to name the current version.
     if (item.last_operation_id === input.operationId) return itemOf(item);
     if (item.version !== input.expectedVersion) throw new DomainError("VERSION_CONFLICT", "The item changed since you read it", item.version);
