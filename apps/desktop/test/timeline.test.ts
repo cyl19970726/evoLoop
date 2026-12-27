@@ -143,6 +143,7 @@ test("the words they gave with it, in the order they were said", () => {
   assert.deepEqual(saidOf(detail, [], at("11:55")).map(({ by, at, words }) => [by, at.slice(11, 16), words]), [["role-开发", "11:55", "修好了，照这样试。"], ["role-独立体验", "12:40", "点了没反应。"], ["me", "13:00", "用着卡。"]]);
   assert.deepEqual(saidOf(task({ deliveries: [made({ technicalEvidence: "  " })] }), [], at("11:55")), []);
   assert.deepEqual(saidOf(detail, [], at("11:55"), { by: "as-lead", at: at("12:50"), words: "先看日志。再重跑。" }).map(({ by, words, signed }) => [by, words, signed]).slice(1, 3), [["role-独立体验", "点了没反应。", undefined], ["as-lead", "先看日志。再重跑。", true]], "what was written on it goes among them, by when it was");
+  assert.equal(saidOf(detail, [], at("12:45"), { by: "as-lead", at: at("12:41"), words: "先看日志。再重跑。" })[0]!.words, "先看日志。再重跑。", "it is of the stop, though the work was given out again since");
 });
 
 test("the checks of a pull request: not read is not passed, and those of a later state are not of what was handed in", () => {

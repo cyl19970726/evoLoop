@@ -297,8 +297,20 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.match(await words(column(page, "导出改版")), /停了 2 小时 6 分/);
     for (const part of ["他们说了什么", "交了什么"]) assert.equal(await column(page, "导出改版").getByRole("region", { name: part }).count(), 0, "nothing was handed over");
     // More than a sentence was written of it: all of that among what they said, by who signed it.
-    await push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先看日志。再重跑布局那条测试；还不行就换人做。", nextCheckAt: null, publication: null, actorId: "as-0", updatedAt: at("12:41") } }));
-    await column(page, "导出改版").getByRole("region", { name: "他们说了什么" }).waitFor({ timeout: 5_000 }); assert.deepEqual((await said(page, "导出改版", "他们说了什么")).map(one => one.replace(/\s+/g, " ")), ["统 统筹 12:41 先看日志。再重跑布局那条测试；还不行就换人做。"]);
+    const wrote = (clock: string) => push(page, `resource:taskFollowUp:${uuid(408)}`, read({ followUp: { actionTaken: "先看日志。再重跑布局那条测试；还不行就换人做。", nextCheckAt: null, publication: null, actorId: "as-0", updatedAt: at(clock) } }));
+    const talk = column(page, "导出改版").getByRole("region", { name: "他们说了什么" }), all = async () => (await said(page, "导出改版", "他们说了什么")).map(one => one.replace(/\s+/g, " ")), its = "先看日志。再重跑布局那条测试；还不行就换人做。";
+    await wrote("12:41"); await talk.waitFor({ timeout: 5_000 }); assert.deepEqual(await all(), [`统 统筹 12:41 ${its}`]);
+    // Written before it stopped, it is of something else.
+    await wrote("12:30"); await talk.waitFor({ state: "detached", timeout: 5_000 }); await wrote("12:41"); await talk.waitFor({ timeout: 5_000 });
+    // That the work was given to somebody under what the lead signs with says nothing of who wrote; and given out again since, the words still stand.
+    const { assignment } = (day.resources[`resource:taskAssignment:${uuid(410)}`] as { data: { assignment: { target: object; ack: object } } }).data;
+    await push(page, `resource:taskAssignment:${uuid(408)}`, read({ assignment: { ...assignment, taskId: uuid(408), target: { ...assignment.target, sessionId: uuid(206) }, recipientActorId: "as-0", ack: { ...assignment.ack, at: at("12:50") } } }));
+    await column(page, "导出改版").getByText("开发乙接了").waitFor({ timeout: 5_000 }); assert.deepEqual(await all(), [`统 统筹 12:41 ${its}`]);
+    // Two sign alike: whose words they are is not told, whatever name the goal map has for one that signs so.
+    const file = day.resources["resource:teamFile"] as { data: { members: object[] } }, map = day.resources["resource:goalMap"] as { data: { tasks: object[] } };
+    await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: map.data.tasks.map((one, n) => n ? one : { ...one, checkedBy: { id: "as-0", name: "开发甲" } }) } });
+    await push(page, "resource:teamFile", { ...file, data: { ...file.data, members: file.data.members.map((one, n) => n === 5 ? { ...one, actorId: "as-0" } : one) } });
+    await talk.getByText("统筹", { exact: true }).waitFor({ state: "detached", timeout: 5_000 }); assert.deepEqual(await all(), [`没认出是谁 12:41 ${its}`]); await push(page, "resource:teamFile", file);
     await list(page, "等太久了").getByRole("button", { name: "退款几天到账，怎么答" }).click(); await column(page, "退款几天到账，怎么答").getByText("接了").waitFor({ timeout: 5_000 });
     assert.deepEqual(await said(page, "退款几天到账，怎么答", "走到哪一步"), ["12:50 B 群助手接了", "12:54 B 群助手在做这件，到 13:49", "现在 在“今天”等你"], "it is asked of the person, who has not got the work");
     await column(page, "退款几天到账，怎么答").getByRole("button", { name: "在“今天”等你" }).click(); await page.getByRole("heading", { name: "今天", level: 1 }).waitFor({ timeout: 5_000 });

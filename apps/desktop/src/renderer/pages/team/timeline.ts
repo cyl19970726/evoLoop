@@ -271,16 +271,17 @@ export function marksOf(known: Known): Mark[] {
   return [...[...kept, ...last(marks, room - kept.length), ...end?.at ? [end] : []].sort(inOrder), ...end && !end.at ? [end] : []];
 }
 
-/** What they said when they handed it on, the oldest first. `wrote`: what was written of how it is seen to, where the lines above have only the first sentence of it. */
+/** What they said when they handed it on, the oldest first. `wrote`: what was written of how it is seen to, where the lines above have only the first sentence of it; whether it is of this is told already (`seenTo`). */
 export function saidOf(detail: TaskDetail, handoffs: readonly Handoff[], began: string, wrote: Pick<Said, "by" | "at" | "words"> | null = null): Said[] {
-  return last([
+  const all: Said[] = [
     // Handed back by hand, that step has the words, and when they were said.
     ...(detail.deliveries ?? []).filter(item => !byHand(handoffs, item.id)).map(item => ({ key: item.id, by: authorOf(item), at: item.createdAt, words: item.technicalEvidence })),
     ...(detail.observations ?? []).map(item => ({ key: item.id, by: item.observer, at: item.createdAt, words: wordsOf(item) })),
     ...handoffs.filter(step => step.note !== pressed).map(step => ({ key: `handoff ${step.version}`, by: step.actorId, at: step.at, words: step.note })),
     ...(detail.completion?.liveUse?.records ?? []).map(item => ({ key: item.id, by: item.actorId, at: item.createdAt, words: item.seen })),
     ...wrote ? [{ key: "follow-up", ...wrote, signed: true as const }] : [],
-  ].filter(item => item.words.trim() && time(item.at) >= time(began)).sort(inOrder), most);
+  ];
+  return last(all.filter(item => item.words.trim() && (item.signed || time(item.at) >= time(began))).sort(inOrder), most);
 }
 
 /** The checks of the pull request, apart from what who handed it in found themselves. Null: it has none. */
