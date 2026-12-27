@@ -382,7 +382,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     }
   });
 
-  await t.test("today: the number beside 正在做 is of what somebody is on; what stands is listed and not counted", async t => {
+  await t.test("today: 在做 counts what somebody is on; with one standing among the lines, the heading carries no number", async t => {
     const other = { id: uuid(301), title: "补一条验收", owner: uuid(101), state: "in_progress" };
     const { page } = await open(t, dist, stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } },
       [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, other]));
@@ -390,7 +390,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
     assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
-    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 件/);
+    assert.doesNotMatch(await doing.getByRole("heading").innerText(), /件/);
     assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*1/);
   });
 

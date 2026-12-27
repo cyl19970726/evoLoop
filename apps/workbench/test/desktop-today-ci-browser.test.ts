@@ -885,6 +885,15 @@ test("today: what waits for the person is listed once, under 等你, and is not 
   // Neither of the two that wait, and no row of its own for the agent they are with: it has its Task here already.
   assert.equal(await doing.getByRole("listitem").count(), 1);
   assert.match(await doing.getByRole("heading").innerText(), /正在做\s*1 件/);
+  // An agent at work on no Task is one more line, and no 件: the heading's number would not be that of the lines, so none is written.
+  const team = resources["resource:team"] as any;
+  const extra = { id: "m2", name: "整理", roleId: uuid(101), chat: { sessionKey: `owned:${uuid(202)}` }, sessionId: uuid(202), state: "working", sessionIds: [uuid(202)] };
+  const idle = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:team": { ...team, data: { ...team.data, members: [...team.data.members, extra] } } } });
+  await toToday(idle.page);
+  const more = idle.page.getByRole("region", { name: "正在做" });
+  await more.getByText("整理", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await more.getByRole("listitem").count(), 2);
+  assert.doesNotMatch(await more.getByRole("heading").innerText(), /件/);
   // The goal map not read: nothing is known to wait, and all of them stand here as before.
   const unread = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:goalMap": { data: null, readAt: null, freshness: "failed", error: { code: "CLIENT_ERROR", message: "读不到" } } } });
   await toToday(unread.page);
@@ -936,8 +945,9 @@ test("today: 件 are the Tasks somebody is on: not those that stand stopped, wai
   const doing = page.getByRole("region", { name: "正在做" });
   await doing.getByText("停住的那件").waitFor({ timeout: 5_000 });
   await page.getByText("1 个停住了").waitFor({ timeout: 5_000 });
-  // Two are being made. The others that are still under way are listed with what holds them, and not counted.
-  assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件/);
+  // Two are being made: the top says so. The others still under way are listed with what holds them and not counted, so the heading over
+  // more lines than that carries no number.
+  assert.doesNotMatch(await doing.getByRole("heading").innerText(), /件/);
   assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2\b/);
   for (const words of ["在做的那件", "返工的那件", "退回了还没人接的那件", "等别人的那件", "停住的那件", "退回过又等别人的那件", "整理"]) assert.equal(await doing.getByRole("listitem").getByText(words, { exact: true }).count(), 1, words);
   // In use already: it is not being done, so it does not stand here.
