@@ -29,8 +29,8 @@
 | `packages/connector-wechat` | 消息平台网关的命令封装：只允许固定的一组网关命令，逐项校验会话 ID、投递 ID、文本长度和请求 ID 后调用本机网关；路由合同由协调服务按[消息 Connector](message-connectors.md)执行 | 决定路由或授权；持有平台凭据；直接写库 | 只有 `zod`，不依赖 `contracts` |
 | `packages/connector-feishu` | `CollaborationConnector` 的一个实现，配置打开才启用（DEC-066） | 持有 Task 或日程主数据；绕过 core 写库 | `contracts` |
 | `packages/adapter-wiki-openviking` | 外置知识后端的适配包，配置了知识后端才启用；功能不在文档里描述（DEC-065） | — | `contracts` |
-| `packages/trace-files` | 轨迹库里收桌面记录的那一半：按一件活、一个人或一段时间，答出 Claude 桌面的原始记录在哪个文件、哪一段；打开时先遮密钥。只记位置，不另存正文；默认关着，只读私有配置点了名的文件夹。现在只有本机命令 `scripts/traces.mjs` 用它，用法见 `packages/trace-files/README.md` | 读 evoLoop 席位自己的记录（走会话时间线的权限）；连数据库、协调服务或网络；用模型；判断谁对谁错 | 没有依赖 |
-| `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`fastify`、`@fastify/static`、`pg` |
+| `packages/trace-files` | 轨迹库里收桌面记录的那一半：按一件活、一个人或一段时间，答出 Claude 桌面的原始记录在哪个文件、哪一段；打开时先遮密钥。只记位置，不另存正文；默认关着，只读私有配置点了名的文件夹。收记录的这一半只有本机命令 `scripts/traces.mjs` 用，用法见 `packages/trace-files/README.md`；遮密钥的那一半（`./mask`）协调服务也用 | 读 evoLoop 席位自己的记录（走会话时间线的权限）；连数据库、协调服务或网络；用模型；判断谁对谁错 | 没有依赖 |
+| `apps/coordinator` | 协调服务进程：Fastify 查询与命令 API，同源提供工作台静态资源；装配身份、凭据、数据库连接与全部边界包；入站命令、到期计算、outbox 与周期对账、健康状态；按运行配置同时驱动一种或两种运行时；运行 Leader 通知、普通消息和消息 Connector 的泵，以及即时输入、验收接力等入口；向 Hub 发起机器长连接并接收转发；`npm run db:migrate` 的入口 | 绕过 core 的快速写入路径 | `core`、`contracts`、全部 8 个边界包、`trace-files` 的 `./mask`、`fastify`、`@fastify/static`、`pg` |
 | `apps/workbench` | 工作台前端：任务、过程文档、职责、运行、日程、协作与复核等页面，按权限调用共同 API；构建产物由协调服务或 Hub 提供（见[前端架构](../frontend/architecture.md)） | 导入 core 或平台 SDK；持有服务凭据；直接写库；嵌入或假定控制桌面客户端里的会话 | `contracts`（浏览器安全的子路径）、`ui`、React、TanStack Router 与 Query、Tailwind、Vite |
 | `apps/desktop` | Mac 客户端（第一批在做，见[数据层](desktop-data-layer.md)）：主进程管登录、推送连接和本机一份，页面只经一个受校验的口子取数和发命令 | 导入 core 或平台 SDK；在页面里拿到令牌或联网；在本机改业务状态 | `contracts`、`ui`、Electron、React、Vite |
 | `apps/cli` | Agent 的机器操作入口：按权限读固定依据，查询命令 schema（由 Zod 生成 JSON Schema），提交请求、恢复结果未知的写入，经同一 API 调用用例；`machine join`/`status`/`leave` 让一台机器加入 Hub。可用范围以[实际帮助](../development/agent-cli.md)为准 | 另起一个写入的协调者；自己实现业务状态机；让 skill 绕过服务端的授权和版本规则 | `contracts`、`yaml`（本地清单）；不导入 `apps/coordinator` |
@@ -83,11 +83,11 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 
 箭头 A → B 只表示 A 的 `package.json` 声明了 B、源码里可以导入 B；不表示运行时的请求、数据复制或权威转移。
 
-[![源码依赖分三层：上面是五个应用，coordinator 依赖 core、adapter-postgres、其他六个边界包和 connector-wechat，workbench 和 desktop 依赖 ui 和 contracts，cli 只依赖 contracts，hub 不依赖任何工作区包；左下是 canvas，它不依赖谁，也没有谁依赖它；中间是 core 和边界包，adapter-postgres 另依赖 core；最下是 contracts，core 和边界包都依赖它；ui 和 connector-wechat 不依赖 contracts](../assets/packages-dependencies.png)](../assets/packages-dependencies.html)
+[![源码依赖分三层：上面是五个应用，coordinator 依赖 core、adapter-postgres、其他六个边界包、connector-wechat 和 trace-files 里遮密钥的那一半，workbench 和 desktop 依赖 ui 和 contracts，cli 只依赖 contracts，hub 不依赖任何工作区包；左下是 canvas，它不依赖谁，也没有谁依赖它；中间是 core 和边界包，adapter-postgres 另依赖 core；最下是 contracts，core 和边界包都依赖它；ui、connector-wechat 和 trace-files 不依赖 contracts](../assets/packages-dependencies.png)](../assets/packages-dependencies.html)
 
 [打开交互图](../assets/packages-dependencies.html) · [Archify 图源](../assets/packages-dependencies.architecture.json)
 
-`trace-files` 没画在图上：它不依赖谁，只有本机命令 `scripts/traces.mjs` 用它。
+`trace-files` 有两半。读这台机器上记录文件的那一半，只有本机命令 `scripts/traces.mjs` 用。遮密钥和密码的那一半单开一个入口 `@evoloop/trace-files/mask`，它不碰文件，协调服务按词找群里的话时用它。
 
 | 规则 | 说明 |
 | --- | --- |
@@ -96,6 +96,7 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 | 边界包各管一个外部系统 | 依赖 contracts 和自己的平台 SDK；只有 `adapter-postgres` 另依赖 core（复用到期计算、任务关注评估和规范 JSON 等纯函数）。边界包之间不互相依赖 |
 | 三个包不依赖 contracts | `ui` 只认调用方传来的文字；`connector-wechat` 只依赖 `zod`，由协调服务把它接到消息合同上；`trace-files` 只用 Node 自带的 |
 | 只有 coordinator 装配 | 它是唯一依赖 core 和边界包的应用；`workbench` 和 `desktop` 只依赖 contracts 与 ui，`cli` 只依赖 contracts，`hub` 不依赖任何工作区包 |
+| 协调服务只用 trace-files 遮密钥的那一半 | 只许导入 `@evoloop/trace-files/mask`，它连着的几个文件不许导入别的包，也不许读文件：服务不该读到这台机器上的桌面记录 |
 | canvas 不和谁相连 | 它不依赖任何工作区包，也没有工作区依赖它，图上它没有线。evoLoop 认识它，它不认识 evoLoop：接法只在 `.agents/skills/evoloop-canvas`，经命令行用它；`scripts/skills/evoloop-canvas.test.mjs` 检查这个方向 |
 
 这些规则由 `scripts/dependency-boundaries.test.mjs` 检查，随 `npm run test:unit` 和 CI 运行。npm 工作区会把依赖提升到根目录，没声明的包也能被导入，所以要靠这项检查拦住。它读每个工作区的源码，下面几种情况会失败：
@@ -105,6 +106,7 @@ PostgreSQL 事务能原子提交本库的 Task 和 outbox，不能把 App Server
 | `src/` 导入了本工作区 `package.json` 没有声明的包 | 在本工作区声明这个依赖 |
 | `src/` 用相对路径导入了工作区目录以外的文件 | 改用对方的包名导入 |
 | 工作区之间出现了上表以外的依赖 | 这是架构变化：改脚本里的 `ALLOWED_WORKSPACE_DEPENDENCIES`，同时改本节的规则表和依赖图 |
+| 协调服务从 `trace-files` 导入了 `./mask` 以外的东西，或者 `./mask` 连到了别的文件 | 拿掉；要放宽先问架构 |
 | 协调服务里出现了直接写库的文件 | 把写入放进 `adapter-postgres` 导出的函数，协调服务调用它 |
 | `test/` 出现了新的未声明导入，或伸进了新的目录 | 声明为开发依赖或改用包名导入；已有的例外登记在 `TEST_EXCEPTIONS` |
 

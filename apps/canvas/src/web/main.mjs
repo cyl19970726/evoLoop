@@ -16,7 +16,7 @@ import { canLook, canSwap, copy, copyAs, copyLook, copyNow, dropFiles, paste, pa
 import { compare, keep } from "./side/compare.mjs";
 import { crop, cropping, endCrop } from "./edit/crop.mjs";
 import { net } from "./base/net.mjs";
-import { askLine, clearToast, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, writing } from "./base/ui.mjs";
+import { askLine, clearToast, closeMenu, dialog, h, icon, iconButton, keysSaid, later, menu, menuOpen, toClipboard, toast, unlessPressed, watchPresses, writing } from "./base/ui.mjs";
 import { bounds } from "../board/format.mjs";
 import { kindOf } from "./wall/notes.mjs";
 
@@ -39,13 +39,14 @@ const whichWay = () => { const back = canGoBack(); allOrBack.textContent = back 
 whichWay(); on("still", whichWay);
 const pageName = h("b"), zoomNum = h("span.num"), bars = { left: h("div.bar.left"), right: h("div.bar.right"), tools: h("div.bar.tools", { role: "toolbar", "aria-label": "工具" }), corner: h("div.bar.corner") };
 app.append(bars.left, bars.right, bars.tools, bars.corner);
+watchPresses(); const drawBars = unlessPressed(() => Object.values(bars), barsAnew);
 startPanel(app, () => drawBars());
 // The name keeps clear of the bar on the right, whatever that holds.
 new ResizeObserver(() => app.style.setProperty("--bar", `${bars.right.offsetWidth}px`)).observe(bars.right);
 
 const SHAPES = /** @type {Array<[string, string, string]>} */ ([["rect", "square", "方框"], ["oval", "circle", "圆"], ["line", "line", "线"], ["arrow", "arrow", "箭头"], ["table", "table", "表格"], ["section", "section", "一片"]]);
 export function setTool(/** @type {string} */ tool, shape = S.shape) { S.tool = tool; S.shape = shape; if (tool !== "select") setHover(null); emit("tool"); drawBars(); emit("select-moved"); }
-function drawBars() {
+function barsAnew() {
   bars.left.replaceChildren(h("button.tb", { type: "button", title: "哪一页", onclick: (/** @type {Event} */ event) => pagesMenu(/** @type {HTMLElement} */ (event.currentTarget)) }, pageName, icon("down", 14)));
   const page = S.index.pages.find(item => item.id === pageId())?.name;
   pageName.replaceChildren(S.name, ...page ? [h("span.page", null, page)] : []);
