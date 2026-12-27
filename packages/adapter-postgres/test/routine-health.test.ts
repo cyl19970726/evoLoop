@@ -20,11 +20,11 @@ const projectId = randomUUID(), roleId = randomUUID();
 const setupAt = "2026-11-20T00:00:00.000Z";
 const at = (hour: number) => `2026-11-22T${String(hour).padStart(2, "0")}:00:00.000Z`;
 
-const schedule = async (title: string, watermarkUtc = setupAt): Promise<ScheduleDefinition> => {
+const schedule = async (title: string, watermarkUtc = setupAt, overlap: "skip" | "queue" = "skip"): Promise<ScheduleDefinition> => {
   const id = randomUUID(), revisionId = randomUUID();
   const definition: ScheduleDefinition = { projectId, id, version: 1, currentRevisionId: revisionId, state: "active", watermarkUtc,
     revision: { projectId, scheduleId: id, id: revisionId, version: 1, timezone: "UTC", rule: { kind: "interval", anchorUtc: setupAt, everyMinutes: 60 },
-      misfire: { kind: "latest" }, overlap: "skip", template: { title, content: "Check", acceptance: "accept", owner: roleId },
+      misfire: { kind: "latest" }, overlap, template: { title, content: "Check", acceptance: "accept", owner: roleId },
       authorization: { scopeId: `schedule:${id}`, roleId, authorizedBy: "reviewer", expiresAtUtc: null }, reason: "test", actorId: "reviewer", createdAtUtc: setupAt } };
   await new PgSchedulingStore(pool).create(definition);
   return definition;
@@ -90,13 +90,15 @@ test("one read gives every schedule its last trigger and Task, the skips at the 
 });
 
 test("of a schedule that triggered often the last seven are given, each with its own Task as it is now", async () => {
-  const often = await schedule("每小时一次"), other = await schedule("另一个"), made: (string | null)[] = [];
-  for (let hour = 1; hour <= 9; hour++) { const one = await fire(often, hour); made.push(one.taskId); if (hour !== 8) await closeTask(one.taskId); }
-  await fire(other, 9);
-  const { recent, last } = (await facts()).find(fact => fact.scheduleId === often.id)!;
+  const often = await schedule("每小时一次"), queueing = await schedule("排着的", setupAt, "queue"), made = new Map<number, string | null>();
+  // The Task of 04:00 is open until 05:00 is over, so that one is skipped and the next ones are not; the Task of 09:00 stays open.
+  for (let hour = 1; hour <= 9; hour++) { made.set(hour, (await fire(often, hour)).taskId); if (hour !== 4 && hour !== 9) await closeTask(made.get(hour === 5 ? 4 : hour)!); }
+  const first = await fire(queueing, 1); await fire(queueing, 2);
+  const read = new Map((await facts()).map(fact => [fact.scheduleId, fact])), { recent, last } = read.get(often.id)!;
   assert.deepEqual(recent.map(one => [one.plannedAtUtc, one.state, one.task?.taskId ?? null, one.task?.state ?? null]),
-    [3, 4, 5, 6, 7, 8, 9].map(hour => [at(hour), hour === 9 ? "skipped" : "created", hour === 9 ? null : made[hour - 1], hour === 9 ? null : hour === 8 ? "todo" : "done"]));
+    [3, 4, 5, 6, 7, 8, 9].map(hour => [at(hour), hour === 5 ? "skipped" : "created", made.get(hour), hour === 5 ? null : hour === 9 ? "todo" : "done"]));
   assert.equal(recent.at(-1)!.plannedAtUtc, last!.plannedAtUtc);
+  assert.deepEqual(read.get(queueing.id)!.recent.map(({ state, task }) => [state, task]), [["created", { taskId: first.taskId, state: "todo" }], ["queued", null]]);
 });
 
 test("a lagging active schedule with no record reads as overdue, ahead of a healthy one", async () => {

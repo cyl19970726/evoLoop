@@ -41,8 +41,8 @@ export interface RoutineHealthItem {
   misfire: MisfirePolicy["kind"] | null;
   lastTrigger: RoutineLastTrigger | null;
   /**
-   * A schedule only: its last trigger records, `routineRecentCount` at most, oldest first; empty when it never triggered. Not there: a timed series, which
-   * keeps no record of each time, or an older service. Neither says that it never ran.
+   * A schedule only: its last trigger records, `routineRecentCount` at most, oldest first; empty when it never triggered. Not there: a timed series, whose
+   * times are not in this answer (`tasks/:id/timing` has the Tasks it made), or an older service. Neither says that it never ran.
    */
   recent?: RoutineRecentTrigger[];
   /** Skipped records at the tail of the trigger records, whatever the dispatch mode. Always 0 for a timed series (see `skippedTotal`). */
