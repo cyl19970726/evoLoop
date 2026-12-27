@@ -4,7 +4,7 @@ import { join as joinPath } from "node:path";
 import { Turn, ownWords, speaks, type Answer } from "./answers.js";
 import { Catalog, LIMITS, SOURCE, asKept, code, isGone, openRecord, rowOf, walkLines, type Coverage, type Entry, type Limits, type Stretch } from "./catalog.js";
 import { TraceError, type TraceConfig, type TraceScope } from "./config.js";
-import { COVER, IMAGE, UNSHOWN, count, coverTogether, cut, fixed, join, knownIn, mask, maskAfter, maskValue, pagesOf, quotedIn, trimmed, vouched, type Masked, type Part } from "./mask.js";
+import { COVER, IMAGE, UNSHOWN, count, coverTogether, cut, fixed, join, knownIn, mask, maskAfter, maskPart, maskValue, pagesOf, quotedIn, trimmed, vouched, type Masked, type Part } from "./mask.js";
 import { blocks, contentOf, openingOf, partsOf, record, sameWords, text, wordsOf, type Row, type Speaker } from "./rows.js";
 
 export interface FindQuery {
@@ -252,19 +252,19 @@ export class Traces {
         results(row, content);
         if (last < 0) put(row, who, join(images, "\n"), { piece: "said", words: true, of: row });
         pieces.forEach(({ kind, before, text }, i) => {
-          const shown = kind === "command" ? mask(text, known, true) : maskAfter(before, text, known), typed = pieces.some(piece => piece.kind === "command");
+          const shown = kind === "command" ? maskPart(text, known, true) : maskAfter(before, text, known), typed = pieces.some(piece => piece.kind === "command");
           if (kind === "said") put(row, who, join([shown, ...(i === last ? images : [])].filter(piece => piece), "\n"), { piece: kind, words: true, of: row });
           else if (kind === "command") put(row, join([who, fixed("敲的命令")], ""), shown, { piece: kind, words: true, of: row, call: "typed" });
           else if (kind === "pasted") put(row, join([who, fixed("贴进来的")], ""), shown, { piece: kind, of: row });
           else put(row, fixed("系统加进这句话里的"), shown, { of: row, ...(typed ? { answers: "typed" } : {}) });
         });
-      } else if (row.type === "user" && row.isCompactSummary === true) put(row, fixed("压缩上下文写的摘要，不算谁说的"), mask(wordsOf(content), known));
+      } else if (row.type === "user" && row.isCompactSummary === true) put(row, fixed("压缩上下文写的摘要，不算谁说的"), maskPart(wordsOf(content), known));
       else if (row.type === "user") {
-        const words = wordsOf(content); if (words) put(row, fixed("系统"), mask(words, known));
+        const words = wordsOf(content); if (words) put(row, fixed("系统"), maskPart(words, known));
         results(row, content);
         for (const block of blocks(content)) if (block.type === "image") put(row, fixed("系统"), IMAGE); else if (block.type !== "text" && block.type !== "tool_result") strange++;
       } else if (row.type === "assistant") for (const block of typeof content === "string" ? [{ type: "text", text: content }] as Row[] : blocks(content)) {
-        if (block.type === "text") put(row, fixed("智能体"), mask(text(block.text), known), { words: true, ...(ownWords(row) ? { own: true as const } : {}) });
+        if (block.type === "text") put(row, fixed("智能体"), maskPart(text(block.text), known), { words: true, ...(ownWords(row) ? { own: true as const } : {}) });
         else if (block.type === "tool_use") put(row, join([fixed("用工具 "), mask(text(block.name))], ""), maskValue(block.input, known) || fixed("（没有参数）"), { call: text(block.id) });
         else if (block.type === "redacted_thinking" || (block.type === "thinking" && text(block.thinking))) thoughts++;
         else if (block.type !== "thinking") strange++;
@@ -320,8 +320,8 @@ export class Traces {
 export const SPEAKERS: Readonly<Record<Speaker, Masked>> = { owner: fixed("使用者"), session: fixed("别的会话"), system: fixed("系统"), unclear: fixed("分不清是谁") };
 
 function resultOf(content: unknown, known: ReturnType<typeof knownIn>): Masked {
-  if (typeof content === "string") return mask(content, known);
-  return join(blocks(content).map(block => block.type === "text" ? mask(text(block.text), known) : block.type === "image" ? IMAGE : maskValue(block, known)), "\n");
+  if (typeof content === "string") return maskPart(content, known);
+  return join(blocks(content).map(block => block.type === "text" ? maskPart(text(block.text), known) : block.type === "image" ? IMAGE : maskValue(block, known)), "\n");
 }
 
 function matchesWho(entry: Entry, stretch: Stretch, title: string, who: string): boolean {
