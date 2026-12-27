@@ -162,11 +162,12 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const owners = new Set(inProgress.filter(task => !inUse(task.id)).map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
   // 件 are the Tasks somebody is on: those listed whose makers stand stopped, or that wait for others, are not, nor is an agent on no Task.
+  // Sent back and being made again is 在做 to the map; what the map itself calls 返工 is what nobody is making.
   // It rests on where each stands: no number unless the goal map was read whole and not from before. A service that has none counts them all.
   const doingWhole = workWhole && (mapRead.data ? !mapRead.data.truncated && mapTrust !== "old" : notThere(mapRead));
   const doing = underWay.filter(task => {
     const at = placed.get(task.id);
-    return !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "rework" || at.place === "used"));
+    return !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "used"));
   }).length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
