@@ -327,6 +327,9 @@ test("a message among others is covered by what is said around it, wherever in i
   assert.deepEqual([among("hello123 www61526", ["账号发一下"]), among("hello123 www61526"), among("好的 www61526", ["账号发一下"])], [`hello123 ${COVER}`, "hello123 www61526", "好的 www61526"], "two alone on a line, where an account was spoken of");
   assert.deepEqual([among("账号 hello123 61526378"), among("账号 13800001111 88776655"), among("hello123 61526377", ["账号发一下"]), among("账号 hello123 7730021", [], [], ["7730021"])], [`账号 hello123 ${COVER}`, `账号 13800001111 ${COVER}`, `hello123 ${COVER}`, "账号 hello123 7730021"]);
   for (const said of ["mm，X", "mm改成X了", "mm就是X", "mm换成 X", "mm忘了，X"]) assert.equal(among(said.replace("X", weak)).includes(weak), false, said);
+  for (const said of ["账号：hello123 mm：X", "账号 13800001111 mm X", "mm晚点发你，X", "mm晚上改的，X", "mm早就改了，X"]) assert.equal(among(said.replace("X", weak)).includes(weak), false, said);
+  for (const end of ["\r\n好的", ",", "，", " ".repeat(20)]) assert.equal(among(`hello123 ${weak}${end}`, ["账号发一下"]).includes(weak), false, JSON.stringify(end));
+  for (const text of ["厚 1.5 mm，型号 A-7730021", "厚 1200 mm，型号 A-7730021", "MM 早安，单号 A-7730021", "MM 晚上好，单号 A-7730021"]) assert.equal(among(text), text, text);
   for (const end of [", 登不上", ".", ";", "!", ")", "----备用", "|备用"]) assert.equal(among(`账号 hello123 61526378${end}`).includes("61526378"), false, end);
   for (const line of [`1. hello123 ${weak}`, `hello123 ${weak}。`, `- hello123 / ${weak}`]) assert.equal(among(line, ["账号发一下"]), line.replace(weak, COVER));
   for (const told of ["mm在下面", "mm改了", "mm下一条发", "mm我发你", "mm？"]) assert.equal(among(`${weak} 这个`, [told]), `${COVER} 这个`, told);

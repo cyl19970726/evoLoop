@@ -5,7 +5,7 @@ import { couldBe, nearSpans, SPEAKS, type Reach } from "./nearby.js";
 import { ADDRESS, saidWords, type Span } from "./passwords.js";
 
 /** More names for a password, too short or too common elsewhere to go by. */
-const ALSO = "(?<![A-Za-z\\d]|\\d[ \\t])mm(?![A-Za-z]|[ \\t]*(?:[你您]好|们|在[吗么]|早|晚))|(?<![A-Za-z\\d])(?:pwd|2fa)(?![A-Za-z])|密[马匙]|秘码|蜜码|登[录陆]码|暗号|密保|🔑|🔐|(?<=[账帐号][^\\n]{1,30})(?<![保加解秘私机严])密(?![集切封度])";
+const ALSO = "(?<![A-Za-z\\d]|(?<![\\w@.-])\\d{1,4}(?:\\.\\d+)?[ \\t])mm(?![A-Za-z]|[ \\t]*(?:[你您]好|们|在[吗么]|[早晚](?:安|上好)))|(?<![A-Za-z\\d])(?:pwd|2fa)(?![A-Za-z])|密[马匙]|秘码|蜜码|登[录陆]码|暗号|密保|🔑|🔐|(?<=[账帐号][^\\n]{1,30})(?<![保加解秘私机严])密(?![集切封度])";
 const SAYS = new RegExp(ALSO, "i"), ACCOUNT = /账号|帐号|账户|用户名|(?<![A-Za-z])accounts?(?![A-Za-z])|user[ _-]?name/i;
 /** One of these is in a message, in Chinese or English, from which a password is learned: for a database to pick by, whatever case it is in. */
 export const TELLS = "@|密|码|碼|口令|暗号|🔑|🔐|pass|pwd|pw|mm|pin|2fa|cred|login|auth|token|secret";
@@ -33,7 +33,7 @@ export function handedOver(text: string, spoken: boolean): Span[] {
     const first = readAt(WORD, text, hit.index + hit[0].length), between = first && readAt(BETWEEN, text, first[1]), second = between && readAt(WORD, text, between[1]);
     if (!second) continue;
     const a = text.slice(...first), v = text.slice(...second), end = text.indexOf("\n", second[1]);
-    if (a.length < 2 || v.length < 4 || /^[a-z]+:$/i.test(a) || (alone && !/^[ \t。.]{0,9}$/.test(text.slice(second[1], end < 0 ? undefined : end)))) continue;
+    if (a.length < 2 || v.length < 4 || /^[a-z]+:$/i.test(a) || (alone && !/^[ \t\r。.,，]*$/.test(text.slice(second[1], end < 0 ? undefined : end)))) continue;
     if (couldBe(v) && !called(v) && (/[A-Za-z]/.test(v) || (/\d{6}/.test(v) && !called(a)))) spans.push(second);
   }
   return spans;
