@@ -369,8 +369,9 @@ export function take(news) {
       continue;
     }
     if (mine?.hash === theirs.hash) continue;
-    // Taken away here, and only waiting for that when they wrote it: it is there anew, as if it had been away already.
-    if (!mine && wait && wait.hash !== "" && wait.hash !== theirs.hash && !sendingFiles.has(path)) { gone.delete(path); held.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
+    // Taken away here, and only waiting for the list when they wrote it: it is there anew, as if it had been away already. Once the list is good it may be
+    // the canvas itself that has put a word of the person's back: then it goes, and what is in it stays in a version.
+    if (!mine && wait && heldBack(path) && (news.broken ?? S.broken) && wait.hash !== theirs.hash && !sendingFiles.has(path)) { gone.delete(path); held.delete(path); dirtyFiles.delete(path); dirtyIndex.delete(`boards:${path}`); }
     if (!mine) { if (gone.has(path)) { const had = gone.get(path), anew = had?.hash !== theirs.hash; if (anew) rewritten(path, theirs.text); gone.set(path, { hash: theirs.hash, base: theirs.text, unseen: anew || had?.unseen }); continue; } S.files.set(path, { text: theirs.text, base: theirs.text, hash: theirs.hash }); changed.push(path); continue; }
     readAt.set(path, news.seq ?? 0);
     if (sendingFiles.get(path) === theirs.text) { mine.base = theirs.text; mine.hash = theirs.hash; continue; }
