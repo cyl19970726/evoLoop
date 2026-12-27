@@ -44,13 +44,25 @@ export interface Heard { id: string; at: string; from: string; to: string | null
 export interface HeardRow { id: string; /** Null: one agent of its own, and `id` is `TeamMember.id`. */ squad: string | null; own: number; others: number; lead: number; you: number; /** Of `you`: those that still wait. */ waits: number }
 export interface HeardToday { rows: HeardRow[]; /** Newest first. */ all: Heard[]; /** Messages whose sender or receiver cannot be told: in no row. */ untold: number }
 
+/** Which of the list one that is written down is: the only one of the role, else the one whose Session is named. */
+const seatIn = (members: readonly TeamMember[], { roleId, sessionId }: TeamFile["members"][number]): TeamMember | undefined => {
+  const own = members.filter(member => member.roleId === roleId);
+  return own.length === 1 ? own[0] : own.find(member => sessionId && member.sessionIds.includes(sessionId));
+};
+/** By name of the file, who that is of the list. Not by what they sign with: several may sign alike, and belong together all the same. */
+export const seatsOf = (members: readonly TeamMember[], file: TeamFile): Map<string, TeamMember> =>
+  new Map(file.members.flatMap(one => { const seat = seatIn(members, one); return seat ? [[one.name, seat] as const] : []; }));
+/** The squad of each, by `TeamMember.id`. The one all of them report to stands above, wherever it is written down. */
+export function squadOf(members: readonly TeamMember[], file: TeamFile): Map<string, string> {
+  const seats = seatsOf(members, file), of = new Map<string, string>();
+  for (const squad of file.squads) for (const name of [...squad.lead ? [squad.lead] : [], ...squad.members]) { const seat = seats.get(name); if (seat && !seat.lead && !of.has(seat.id)) of.set(seat.id, squad.name); }
+  return of;
+}
+
 /** Which of the team signs with an identity. One that several sign with is nobody's, for it cannot be told whose words they were. */
 export function signers(members: readonly TeamMember[], file: TeamFile): Map<string, string> {
   const found = new Map<string, Set<string | null>>();
-  for (const { roleId, actorId, sessionId } of file.members) {
-    const own = members.filter(member => member.roleId === roleId), one = own.length === 1 ? own[0] : own.find(member => sessionId && member.sessionIds.includes(sessionId));
-    (found.get(actorId) ?? found.set(actorId, new Set()).get(actorId)!).add(one?.id ?? null);
-  }
+  for (const one of file.members) (found.get(one.actorId) ?? found.set(one.actorId, new Set()).get(one.actorId)!).add(seatIn(members, one)?.id ?? null);
   return new Map([...found].flatMap(([actorId, ids]) => { const [id] = ids; return ids.size === 1 && id ? [[actorId, id] as const] : []; }));
 }
 
@@ -74,10 +86,7 @@ export function heardToday({ day, members, file, decisions, me, since }: { day: 
     const by = (sessionId ? at(sessionId) : null) ?? signs.get(proposedBy);
     if (by) all.push({ id, at: when, from: by, to: null, asked: { words: title, state } });
   }
-  // By name of the file, whom that is of the list.
-  const named = new Map(file.members.map(one => [one.name, signs.get(one.actorId)])), of = new Map<string, string>();
-  for (const squad of file.squads) for (const name of [...squad.members, ...squad.lead ? [squad.lead] : []]) { const id = named.get(name); if (id && id !== lead && !of.has(id)) of.set(id, squad.name); }
-  const rows = new Map<string, HeardRow>(), row = (id: string, squad: string | null) => rows.get(id) ?? rows.set(id, { id, squad, own: 0, others: 0, lead: 0, you: 0, waits: 0 }).get(id)!;
+  const of = squadOf(members, file), rows = new Map<string, HeardRow>(), row = (id: string, squad: string | null) => rows.get(id) ?? rows.set(id, { id, squad, own: 0, others: 0, lead: 0, you: 0, waits: 0 }).get(id)!;
   for (const squad of file.squads) row(`squad:${squad.name}`, squad.title);
   // Kept in the order of the list; one that said nothing has no line of its own.
   const order = new Map(members.map((member, n) => [member.id, n])), alone = [...new Set(all.map(one => one.from))].filter(id => id !== lead && !of.has(id)).sort((a, b) => order.get(a)! - order.get(b)!);
