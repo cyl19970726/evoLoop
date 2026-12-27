@@ -49,6 +49,7 @@ function service(common: Browserless, groups: () => Browserless[]) {
   const messages = new Map<string, Browserless>();
   const posts: Browserless[] = [];
   const state = { refuse: true };
+  const updates: Array<{ groupId: string; state: string }> = [];
   async function serve(page: Browserless) {
     await page.route("**/api/projects/*/message-groups", (route: Browserless) => route.fulfill({ json: { items: roster, observedAt: common.NOW } }));
     await page.route("**/api/projects/*/session-messages/*", (route: Browserless) => {
@@ -60,8 +61,11 @@ function service(common: Browserless, groups: () => Browserless[]) {
       const body = route.request().postDataJSON();
       const applied = (entityId: string, version: number) => route.fulfill({ json: { status: "applied", projectId: body.projectId, operationId: body.operationId, entityId, version } });
       if (body.type === "message.group.update") {
+        updates.push(body);
         const group = roster.find(item => item.id === body.groupId)!;
-        Object.assign(group, { state: body.state, version: group.version + 1, stateNote: body.note, changedBy: common.actorId, updatedAt: common.NOW });
+        // As the service records it: where a held group was taken from, until it is handed back.
+        const held = (state: string) => state === "human" || state === "paused";
+        Object.assign(group, { heldFrom: held(body.state) ? held(group.state) ? group.heldFrom : group.state : null, state: body.state, version: group.version + 1, stateNote: body.note, changedBy: common.actorId, updatedAt: common.NOW });
         return applied(group.id, group.version);
       }
       assert.equal(body.type, "session.message.post");
@@ -72,7 +76,7 @@ function service(common: Browserless, groups: () => Browserless[]) {
       return applied(body.messageId, 1);
     });
   }
-  return { roster, messages, posts, state, serve };
+  return { roster, messages, posts, state, updates, serve };
 }
 
 test("a group is said to be quiet only once its assistant got the notice, and the notice can be sent again", { skip }, async t => {
@@ -118,6 +122,8 @@ test("a group is said to be quiet only once its assistant got the notice, and th
   fake.state.refuse = true;
   await banner.getByRole("button", { name: "交还给群助手", exact: true }).click();
   await notice("none").getByText("查不到交还的通知记录，它可能还不回群里。").waitFor({ timeout: 30000 });
+  // It was on duty when it was taken over, and the roster says so.
+  assert.equal(fake.updates.at(-1)!.state, "active");
   assert.equal(fake.posts.length, 4);
   fake.state.refuse = false;
   await again.click();
@@ -163,5 +169,16 @@ test("the count of what waits on the reader leads to the group it counted", { sk
   await page.waitForURL(/#team-flagged$/, { timeout: 30000 });
   await page.waitForFunction(() => { const top = document.querySelector('[data-team-group-flag="you"]')!.getBoundingClientRect().top; return top >= 0 && top < window.innerHeight; }, undefined, { timeout: 30000 });
   assert.match(new URL(page.url()).pathname, /\/team$/, "the reader stays on the page that shows the group");
+  assert.deepEqual(errors, []);
+});
+
+test("a group with no record of where it was taken from is handed back on trial", { skip }, async t => {
+  const { common, groups, open } = await start(t);
+  const fake = service(common, groups);
+  const held = fake.roster[2]!;
+  const { page, errors } = await open(`sessions?session=${encodeURIComponent(`owned:${held.sessionId}`)}`, 1440, 900, fake.serve);
+  await page.locator("[data-group-session]").getByRole("button", { name: "交还给群助手", exact: true }).click();
+  await page.locator('[data-group-notice="none"]').waitFor({ timeout: 30000 });
+  assert.equal(fake.updates.at(-1)!.state, "trial");
   assert.deepEqual(errors, []);
 });
