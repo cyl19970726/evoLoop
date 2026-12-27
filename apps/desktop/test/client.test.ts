@@ -73,6 +73,21 @@ test("opened again: signed in, the saved content is there before any answer, and
   assert.ok(!from.requests.some(path => path.includes("/roles")), "the team did not change and is not read again");
 });
 
+test("a team list saved by the rule before is read again, though the service told of nothing", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  const saw = see<TeamView>(first, spaceId, { name: "team" });
+  const { data } = await saw.until(item => item.freshness === "current");
+  await quiet(from);
+  first.opened(spaceId)!.store.putResource("team", "", { body: data, version: 2, stale: false });
+  first.stop();
+  const before = from.requests.length;
+
+  const again = client(t, dir), team = see<TeamView>(again, spaceId, { name: "team" });
+  await again.start();
+  await team.until(item => item.freshness === "current");
+  assert.ok(from.requests.slice(before).some(path => path.includes("/roles")), "read again");
+});
+
 test("opened without a network: the content is shown as saved, and catches up when the service is back", async t => {
   const dir = tempDir(t), from = await service(t), port = Number(new URL(from.origin).port);
   const first = client(t, dir), spaceId = await signedIn(first, from);
@@ -252,16 +267,22 @@ test("several projects: each keeps its connection, those not open only count wha
 });
 
 test("a request whose time has passed no longer waits, without the service saying so", async t => {
-  const from = await service(t), app = client(t, tempDir(t));
-  from.decisions = [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() + 250).toISOString() }, from.decisions[1]!];
-  const spaceId = await signedIn(app, from), seen = seeApp(app);
+  const from = await service(t), app = client(t, tempDir(t)), spaceId = await signedIn(app, from), seen = seeApp(app);
   await seen.until(item => item.waiting[spaceId] === 2);
   await seeLink(app, spaceId).until(item => item.state === "online");
-  from.broken.set("/decisions-for-me", { status: 503, code: "RESULT_UNCONFIRMED" });
+  // Both are there. Only now one gets a time, which runs from when the service tells it: a sign-in that took long has not used it up. After that the
+  // service says nothing more of them.
+  from.routes = (_method, path) => {
+    if (path !== "/decisions-for-me") return null;
+    from.broken.set(path, { status: 503, code: "RESULT_UNCONFIRMED" });
+    return { status: 200, body: { observedAt: new Date().toISOString(), items: [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() + 250).toISOString() }, from.decisions[1]!] } };
+  };
+  from.emit({ kind: "decision.changed", decisionType: "decision_request", objectId: uuid(301), revision: 2, state: "open", sessionId: null, seatId: null });
   const decisions = see<DecisionsForMe>(app, spaceId, { name: "decisions" });
   await decisions.until(item => item.data?.items.length === 1);
   // It is off the list, and how many are left is not said until the service says it.
   await seen.until(item => !(spaceId in item.waiting));
+  from.routes = null;
   from.decisions = [from.decisions[1]!];
   from.broken.delete("/decisions-for-me");
   await seen.until(item => item.waiting[spaceId] === 1);

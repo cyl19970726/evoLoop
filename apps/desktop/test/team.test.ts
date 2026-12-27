@@ -45,7 +45,7 @@ test("each row says whose engine answers in the Session it reaches, and nothing 
   const runs = (id: string, roleId: string, provider?: "codex" | "claude") => ({ ...session(id, roleId, 10), ...provider ? { runtime: { provider, model: null } } : {} }) as ObservedSession;
   const seat = [{ seatId: "seat-1", roleId: "a", name: "小开", createdAt: "2026-01-01T00:00:00Z", current: { sessionId: "s1" } }] as unknown as SeatSummary[];
   const members = teamOf(roles, [runs("s1", "a", "claude"), runs("s2", "b", "codex"), runs("s3", "c")], [], seat).members;
-  assert.deepEqual(members.map(member => [member.id, member.provider]), [["seat-1", "claude"], ["b", "codex"], ["c", undefined]]);
+  assert.deepEqual(members.map(member => [member.id, member.runtime?.provider]), [["seat-1", "claude"], ["b", "codex"], ["c", undefined]]);
 });
 
 // A revision of a Role is a new proposal: the Role reads as a candidate until it is decided, and its agents go on working under the text before it.

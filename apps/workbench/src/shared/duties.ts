@@ -5,6 +5,7 @@
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import { roleToneAt, roleToneFor, type AvatarShape, type IconName, type RoleTone } from "@evoloop/ui";
 import { dutyGlyph } from "./dutyGlyph";
+import { readerName } from "./readerNames";
 import { useProjectQuery } from "./query";
 import { roleClient } from "./roleClient";
 
@@ -31,6 +32,30 @@ export async function readDuties(projectId: string, signal?: AbortSignal): Promi
   }
   throw new Error("职责较多，没有读完");
 }
+
+/**
+ * Whether a duty may be given work: on trial or ongoing, or approved before with a revision now waiting or put aside (the service lets it take work by
+ * the text approved last; a trial start is recorded once any text was approved).
+ */
+export const takesWork = (role: Pick<RoleRecord, "state" | "trialStartedAtUtc">): boolean =>
+  role.state === "trial" || role.state === "active" || (role.state === "candidate" || role.state === "deferred") && !!role.trialStartedAtUtc;
+
+/** A duty that may be given work, with the state it stands by. */
+export type OwnerDuty = RoleRecord & { standing: "trial" | "active" };
+
+/** Of these duties, the ones that may be given work. For one with a revision waiting, the state it stands by is read from its versions. */
+export async function ownerDuties(projectId: string, roles: readonly RoleRecord[]): Promise<OwnerDuty[]> {
+  const client = roleClient("", projectId);
+  const found = await Promise.all(roles.filter(takesWork).map(async (role): Promise<OwnerDuty | null> => {
+    if (role.state === "trial" || role.state === "active") return { ...role, standing: role.state };
+    const state = (await client.revisions(role.id)).filter(item => item.state === "trial" || item.state === "active").sort((a, b) => a.version - b.version).at(-1)?.state;
+    return state === "trial" || state === "active" ? { ...role, standing: state } : null;
+  }));
+  return found.filter(role => role !== null);
+}
+
+/** A duty as a picker names it: by the name every page gives it, with the state approved last. */
+export const dutyChoiceText = (role: OwnerDuty): string => `${readerName(role.proposal.title)} · ${role.standing === "trial" ? "试行" : "使用中"}`;
 
 const createdOrder = (a: RoleRecord, b: RoleRecord) => a.createdAtUtc.localeCompare(b.createdAtUtc) || a.id.localeCompare(b.id);
 
