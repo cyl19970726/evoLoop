@@ -35,6 +35,7 @@ function TabBody({ shelf, tab, all, onAll, onOpen }: { shelf: DocShelf; tab: Doc
   if (tab === "report" && all) return <Found reports onOpen={onOpen} />;
   return (
     <>
+      {tab === "other" && shelf.unkindedUnread && <p role="status">服务版本旧，没写种类的列不出来。</p>}
       {top.length > 0 && <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3.5">
         {top.map(row => <li key={row.id} className="flex min-w-0 flex-col [&>article]:flex-1"><DocCard row={row} onOpen={() => onOpen(row.id)} /></li>)}
       </ul>}

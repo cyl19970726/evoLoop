@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Document, Page } from "@evoloop/contracts";
-import type { Api } from "../src/main/api";
+import { ServiceError, type Api } from "../src/main/api";
 import { findDocuments, readShelf, shelfPages } from "../src/main/docs";
 import { affectedBy, sources } from "../src/main/resources";
 import { resourceFits } from "../src/main/shapes";
@@ -18,13 +18,15 @@ const doc = (more: Partial<Document> = {}): Document => {
 };
 
 /** A service that answers the list as the coordinator does: by kind, status and title, `size` at a time. */
-function listing(documents: Document[], size = 100) {
+function listing(documents: Document[], size = 100, old = false) {
   const asked: string[] = [];
   const api = { async read(path: string) {
     asked.push(path.replace(`/api/projects/${projectId}`, ""));
     const query = new URL(path, "http://x").searchParams;
     const kind = query.get("kind"), status = query.get("status"), search = query.get("search"), from = Number(query.get("cursor") ?? 0);
-    const found = documents.filter(item => (kind === null || (kind === "daily_report" ? !!item.reportDay : kind === "other_report" ? item.kind === "report" && !item.reportDay : item.kind === kind))
+    // A service from before the word refuses it.
+    if (old && kind === "unkinded") throw new ServiceError(400, "INVALID_INPUT", "kind");
+    const found = documents.filter(item => (kind === null || (kind === "daily_report" ? !!item.reportDay : kind === "other_report" ? item.kind === "report" && !item.reportDay : kind === "unkinded" ? item.kind === null : item.kind === kind))
       && (status === null || (status === "active" ? item.status !== "archived" : item.status === status)) && (search === null || item.title.includes(search)));
     const end = from + size;
     return { items: found.slice(from, end), nextCursor: end < found.length ? String(end) : null } satisfies Page<Document>;
@@ -44,6 +46,35 @@ test("the shelf: each kind under its tab, a Task's own text on none, what was pu
   assert.deepEqual(shelf.more, []);
   assert.equal(shelf.tabs.daily[0]!.reportDay, "2026-12-22");
   assert.deepEqual(tabsShown(shelf), ["daily", "spec", "review", "report", "talk", "other"]);
+});
+
+test("其他 holds the briefs and what says no kind, by when each last changed", async () => {
+  const shelf = await readShelf(listing([doc({ kind: null, title: "没写种类" }), doc({ kind: "brief", title: "简报" })]).api, projectId);
+  assert.deepEqual(shelf.tabs.other.map(row => row.title), ["简报", "没写种类"]);
+  assert.equal(shelf.unkindedUnread, undefined);
+});
+
+test("a service that does not know the word yet: the briefs are listed, and 其他 is there to say what it cannot list", async () => {
+  const shelf = await readShelf(listing([doc({ kind: "brief", title: "简报" }), doc({ kind: null })], 100, true).api, projectId);
+  assert.deepEqual(shelf.tabs.other.map(row => row.title), ["简报"]);
+  assert.equal(shelf.unkindedUnread, true);
+  const none = await readShelf(listing([doc({ kind: "spec" }), doc({ kind: null })], 100, true).api, projectId);
+  assert.deepEqual(tabsShown(none), ["spec", "other"]);
+  // With no tab at all the page lists every document, those without a kind among them: that is left so.
+  assert.deepEqual(tabsShown(await readShelf(listing([doc({ kind: null })], 100, true).api, projectId)), []);
+});
+
+test("two kinds under one tab are drawn only as far back as both are read: nothing older comes in above what is not read yet", async () => {
+  // The issues are cut off after five pages of two; the discussions are all older than the oldest issue read.
+  const old = Array.from({ length: 3 }, () => doc({ kind: "discussion" })), issues = Array.from({ length: shelfPages * 2 + 1 }, () => doc({ kind: "issue" }));
+  const newest = doc({ kind: "discussion", title: "新的讨论" });
+  // The service gives each kind newest first.
+  const shelf = await readShelf(listing([newest, ...[...issues].reverse(), ...[...old].reverse()], 2).api, projectId);
+  assert.ok(shelf.more.includes("talk"));
+  const ids = shelf.tabs.talk.map(row => row.id);
+  assert.equal(ids[0], newest.id);
+  assert.equal(ids.length, shelfPages * 2 + 1);
+  assert.ok(old.every(each => !ids.includes(each.id)), "older than the last issue read: not placed yet");
 });
 
 test("a tab with nothing is not drawn; 报告 is drawn while there is any report, also one not put out", async () => {
@@ -139,8 +170,8 @@ test("words that were not put out are said to be so: a draft, and a put-out docu
   assert.equal(markOf({ status: "published", revisionId: "b", adoptedRevisionId: null }), null);
 });
 
-test("with nothing under any tab, the whole list still has what has no kind", async () => {
-  const none = listing([doc({ kind: null, title: "没写种类" }), doc({ kind: "task", title: "任务正文" })]).api;
+test("on a service that cannot list them, with nothing under any tab, the whole list still has what has no kind", async () => {
+  const none = listing([doc({ kind: null, title: "没写种类" }), doc({ kind: "task", title: "任务正文" })], 100, true).api;
   assert.deepEqual(tabsShown(await readShelf(none, projectId)), []);
   assert.deepEqual((await findDocuments(none, projectId, {})).items.map(row => row.title), ["没写种类"]);
 });
