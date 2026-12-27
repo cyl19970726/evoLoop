@@ -23,7 +23,8 @@ export function usePulls(detail: TaskDetail | null, now: number): { read: Snapsh
   const readAt = read.readAt ? Date.parse(read.readAt) : null;
   useEffect(() => {
     if (taskId !== null && online && readAt !== null && Date.now() - readAt > 50_000) void ask("resource.refresh", { spaceId, ref: { name: "taskPullRequests", id: taskId } });
-  }, [now, taskId, online, spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Also when the reading itself arrives: what the main process held may be old already.
+  }, [now, readAt, taskId, online, spaceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const unread = (number: number) => ({ number, snapshot: null, fetchedAt: "", stale: true, error: null });
   const pulls = read.data ? lost ? { ...read.data, items: read.data.items.map(item => ({ ...item, stale: true })) } : read.data
     : lost && detail ? { projectId: detail.revision.projectId, items: named(detail).map(unread), note: null } : null;
