@@ -157,7 +157,8 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
     if (of.length === 1) return agent(of[0]!);
     const signed = !of.length && members.find(each => each.id === signs.get(id)) || called;
     if (!of.length && signed) return agent(signed);
-    const name = heard ?? (of.length ? null : nameOf(id)) ?? null;
+    // Where the map has no name for somebody it gives what they sign with, which is none.
+    const name = (heard === id ? null : heard) ?? (of.length ? null : nameOf(id)) ?? null;
     return { id, name, it: "对方" };
   };
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);

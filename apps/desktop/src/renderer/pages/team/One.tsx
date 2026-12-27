@@ -176,7 +176,7 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
         )}
         {said.length > 0 && <Part name="他们说了什么">
           <ul className="flex flex-col gap-3.5">{said.map(({ key, by, at, words }) => {
-            const speaker = whoever(by);
+            const speaker = by === null ? null : whoever(by);
             return (
               <li key={key} className="flex gap-2.5">
                 {speaker?.name ? <Face id={speaker.id} name={speaker.name} /> : <span aria-hidden="true" className="size-[26px] flex-none" />}
