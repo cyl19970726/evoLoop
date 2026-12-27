@@ -216,6 +216,7 @@ test("the words on a box and what hangs there are one thing not yet sent, to who
 test("where a seat's words would go is read from the service when it is asked", async t => {
   const dir = tempDir(t), from = await service(t), seat = seated(from), app = client(t, dir);
   const spaceId = await signedIn(app, from), request = requestHandler(app, async () => undefined);
+  await seeChat(app, spaceId, { seatId: seat.seatId }).until(item => item.data?.uploadsTo?.sessionId === seat.session, "the seat's chat is read");
   assert.deepEqual(await request("chat.uploadsTo", { spaceId, seatId: seat.seatId }), { ok: true, value: { sessionId: seat.session } });
 });
 

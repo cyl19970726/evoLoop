@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUp, Image as PictureIcon, Paperclip, X } from "lucide-react";
 import type { ChatTarget, OutgoingMessage } from "../../../shared/bridge";
-import { pasteAttaches, turnedBack } from "../../../shared/attach";
+import { mostAtOnce, pasteAttaches, turnedBack } from "../../../shared/attach";
 import { readPointed, shownName, writePointed, type Pointed } from "../../../shared/pointed";
 import { pointedIcons } from "./Said";
 import { ask, chatDraftKey, editMessage, useDraft, useLink, useListIf, useResourceIf, useSpace } from "../../data/hooks";
@@ -107,6 +107,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
     element.style.height = `${Math.min(element.scrollHeight, 24 * 8)}px`;
   }, [text]);
 
+  const wrong = hung.over ? `${mostAtOnce}，拿掉几个` : trouble ?? hung.trouble;
   const carried = attach && !attach.small ? attach.pointed : null;
   // Kept with the box, which outlives this: words that wait for an upload take the place shown above it when they go.
   useEffect(() => { if (attach) hanging.above = { pointed: carried, point: attach.point }; });
@@ -119,7 +120,8 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
     const say = async (words: string, later = false) => {
       const complain = (why: string | null) => { setTrouble(why); hanging.say(later ? why : null); };
       const place = later ? hanging.above : now, pointed = place?.pointed ?? null;
-      if (!words || sending.current) return;
+      // Words turned back while these waited may have hung more on the box.
+      if (!words || sending.current || seatId && !hanging.fits()) return;
       const content = pointed ? writePointed(pointed, words) : words;
       if (content.length > most) { complain("太长了，连选中的一起超过了一句话能带的。删短一点，或拿掉选中的。"); return; }
       const attachments = seatId ? hanging.carried() : [];
@@ -138,6 +140,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
     };
     if (!text.trim() || sending.current || stuck) return;
     if (offline) { setUnsent(true); return; }
+    if (seatId && !hanging.fits()) return;
     if (seatId && (!hanging.ready(carry!.sessionId) || hanging.waiting())) {
       // What is in the box when the last one is up is what goes. Marked and nothing to wait for: it all stays.
       hanging.above = now;
@@ -156,7 +159,7 @@ export function Composer({ target, name, busy, hold, onSent, stop, stopping = fa
   return (
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(false); }} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
       {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
-      {(trouble ?? hung.trouble) && <NotDone className="pb-1.5 text-label">{trouble ?? hung.trouble}</NotDone>}
+      {wrong && <NotDone className="pb-1.5 text-label">{wrong}</NotDone>}
       {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}
       {hold && <ReleaseAboveBox hold={hold} name={name} />}
       <div className={`@container flex flex-col gap-2.5 rounded-[10px] border p-2.5 transition-colors duration-150 ${carry?.dragging && !closed && !takesNone(spaceId) ? "border-running bg-running/10" : "border-line-strong bg-raised focus-within:border-figure-rest"}`}>

@@ -65,6 +65,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "document.pictures": input => flat(input.spaceId, space => space.engine.documentPictures(input.documentId, input.revisionId)),
     "chat.send": input => flat(input.spaceId, space => space.engine.send(input.target, input.content, input.whenBusy, input.fromBox, input.wait, input.operationId, input.attachments)),
     "chat.attach": ({ spaceId, seatId, name, mediaType, bytes }) => flat(spaceId, space => space.engine.attach(seatId, { name, mediaType, bytes })),
+    "chat.uploadsTo": ({ spaceId, seatId }) => flat(spaceId, space => space.engine.uploadsTo(seatId)),
     "chat.retry": input => flat(input.spaceId, space => space.engine.retry(input.operationId)),
     "chat.edit": input => flat(input.spaceId, space => space.engine.edit(input.operationId, input.into)),
     "chat.withdraw": input => flat(input.spaceId, space => space.engine.withdraw(input.seatId, input.messageId)),

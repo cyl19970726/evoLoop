@@ -29,6 +29,8 @@ export interface Shown {
   /** Send was pressed while something was going up: the words go when that is done. */
   armed: boolean;
   trouble: string | null;
+  /** Send was pressed with more on the box than one message takes. It goes by itself once enough are taken off. */
+  over: boolean;
 }
 export interface Offer { file: File; folder: boolean }
 export interface Gate { closed: "offline" | "new-session" | null; takesImages: boolean | null | undefined }
@@ -41,6 +43,8 @@ export const dropped = (data: DataTransfer): Offer[] => [...data.items].flatMap(
 });
 
 const gone = { said: "图没了，重贴", why: null, passing: false };
+/** What counts toward the number one message takes: all that hangs, but what never went on. */
+const counted = (tiles: readonly Tile[]): number => tiles.filter(tile => !tile.bad?.passing).length;
 const notUp = (code: string): string => code === "IMAGE_INPUT_UNSUPPORTED" ? "它看不了图" : code === "OFFLINE" ? "现在离线" : "没传上去";
 
 /** Spaces whose service was found not to take pictures with words. Forgotten when the connection goes: it may be another one that answers next. */
@@ -74,7 +78,7 @@ export class HangingBox {
   /** The place shown above the box, as it stands now, and how to take it away: what waits for an upload takes this one, not the one there was when
    * send was pressed. */
   above: { pointed: Pointed | null; point(next: Pointed | null): void } | null = null;
-  private value: Shown = { tiles: [], armed: false, trouble: null };
+  private value: Shown = { tiles: [], armed: false, trouble: null, over: false };
   private readonly listeners = new Set<() => void>();
   private going = false;
   /** What to do once nothing is on its way. */
@@ -86,10 +90,20 @@ export class HangingBox {
 
   readonly shown = (): Shown => this.value;
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  private set(next: Partial<Shown>): void { this.value = { ...this.value, ...next }; for (const listener of this.listeners) listener(); }
+  private set(next: Partial<Shown>): void {
+    const value = { ...this.value, ...next };
+    this.value = value.over && counted(value.tiles) <= MEDIA_LIMITS.attachmentsPerInput ? { ...value, over: false } : value;
+    for (const listener of this.listeners) listener();
+  }
   private change(id: string, next: Partial<Tile>): void { this.set({ tiles: this.value.tiles.map(tile => tile.id === id ? { ...tile, ...next } : tile) }); }
   private has(id: string): boolean { return this.value.tiles.some(tile => tile.id === id); }
   say(trouble: string | null): void { if (this.value.trouble !== trouble) this.set({ trouble }); }
+  /** Whether one message takes all that hangs here; if not, that is said. */
+  fits(): boolean {
+    const over = counted(this.value.tiles) > MEDIA_LIMITS.attachmentsPerInput;
+    if (over) this.set({ over });
+    return !over;
+  }
 
   /** Something is still on its way up. */
   waiting(): boolean { return this.value.tiles.some(tile => !tile.sent && !tile.bad); }
@@ -115,7 +129,7 @@ export class HangingBox {
       type: folder ? null : imageTypeOf(new Uint8Array(await file.slice(0, 32).arrayBuffer().catch(() => new ArrayBuffer(0)))) })));
     await this.read;
     const why = refused(heads.map(head => ({ byteSize: head.file.size, folder: head.folder, image: !!head.type })),
-      { hanging: this.value.tiles.filter(tile => !tile.bad?.passing).length, takesImages: gate.takesImages, closed: old.has(this.spaceId) ? "old-service" : gate.closed });
+      { hanging: counted(this.value.tiles), takesImages: gate.takesImages, closed: old.has(this.spaceId) ? "old-service" : gate.closed });
     const now = new Date(), names = this.value.tiles.map(tile => tile.name);
     const made = heads.map((head, index): Tile => {
       const name = fitName(pasted ? pastedName(head.file.name, head.type, now, names) : head.file.name);
@@ -161,16 +175,26 @@ export class HangingBox {
       this.persist();
     }
     this.going = false;
-    this.due();
+    void this.due();
   }
 
-  private due(): void {
-    if (!this.after || this.waiting()) return;
+  /**
+   * Nothing is on its way: the words that waited go now. To where the seat is now, asked again: what went up before it took another main Session
+   * goes up once more first, and send stays pressed, to be taken back as before.
+   */
+  private async due(): Promise<void> {
     const run = this.after;
+    if (!run || this.waiting()) return;
+    const reply = await ask("chat.uploadsTo", { spaceId: this.spaceId, seatId: this.seatId! });
+    // Taken back meanwhile, or something is on its way again: whatever ends that comes here.
+    if (this.after !== run || this.waiting()) return;
+    if (!reply.ok) this.say(reply.error.message);
+    const there = reply.ok && this.ready(reply.value.sessionId);
+    if (!there && this.waiting()) return;
     this.disarm();
-    run();
+    if (there) run();
   }
-  arm(run: () => void): void { this.after = run; this.set({ armed: true }); void this.go(); this.due(); }
+  arm(run: () => void): void { this.after = run; this.set({ armed: true }); void this.go(); void this.due(); }
   disarm(): void { this.after = null; if (this.value.armed) this.set({ armed: false }); }
 
   remove(id: string): void {
@@ -179,7 +203,7 @@ export class HangingBox {
     if (tile.url) URL.revokeObjectURL(tile.url);
     this.set({ tiles: this.value.tiles.filter(item => item.id !== id) });
     if (tile.sent) this.persist();
-    this.due();
+    void this.due();
   }
   /** These went with the words. */
   take(mediaIds: ReadonlySet<string>): void {

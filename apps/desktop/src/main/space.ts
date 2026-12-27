@@ -21,7 +21,7 @@ import type { ScenePush, SceneRead, SceneReads } from "../shared/scene";
 import { Again } from "./again";
 import type { Attached } from "../shared/attach";
 import { withoutTroubles } from "../shared/troubles";
-import { inTurn, uploadToSeat, type Upload } from "./attach";
+import { inTurn, sessionOfSeat, uploadToSeat, type Upload } from "./attach";
 import { Chats, freshnessOf, targetKey } from "./chats";
 import { Link, type Refused } from "./link";
 import { Outbox } from "./outbox";
@@ -681,6 +681,11 @@ export class Space {
       try { return { ok: true, value: await uploadToSeat(this.deps.api, this.deps.info.projectId, seatId, file) }; }
       catch (error) { return { ok: false, error: failureOf(error) }; }
     });
+  }
+  async uploadsTo(seatId: string): Promise<Reply<RequestValues["chat.uploadsTo"]>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } };
+    try { return { ok: true, value: { sessionId: await sessionOfSeat(this.deps.api, this.deps.info.projectId, seatId) } }; }
+    catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** `wait`: answer only once the service has, with how the message stands then. */
   async send(target: ChatTarget, content: string, whenBusy: "interject" | "queue", fromBox: boolean, wait: boolean, operationId?: string, attachments?: Attached[]): Promise<Reply<RequestValues["chat.send"]>> {

@@ -11,9 +11,14 @@ import { projectPath, ServiceError, type Api } from "./api";
 const uploadMs = 120_000;
 export interface Upload { name: string; mediaType?: string | undefined; bytes: Uint8Array }
 
-export async function uploadToSeat(api: Api, projectId: string, seatId: string, file: Upload): Promise<Attached> {
+/** The Session that holds the seat now, as the service has it. */
+export async function sessionOfSeat(api: Api, projectId: string, seatId: string): Promise<string | null> {
   const { seat } = await api.read<SeatDetail>(projectPath(projectId, `/seats/${seatId}?limit=1`));
-  const sessionId = seat.current?.sessionId;
+  return seat.current?.sessionId ?? null;
+}
+
+export async function uploadToSeat(api: Api, projectId: string, seatId: string, file: Upload): Promise<Attached> {
+  const sessionId = await sessionOfSeat(api, projectId, seatId);
   if (!sessionId) throw new ServiceError(409, "SEAT_NO_SESSION", "它现在没有主会话，图和文件没有地方放。");
   const made = await api.write<SessionMediaRecord>(projectPath(projectId, `/sessions/${sessionId}/attachments`),
     { name: fitName(file.name), ...file.mediaType ? { mediaType: file.mediaType } : {}, dataBase64: Buffer.from(file.bytes).toString("base64") }, uploadMs);

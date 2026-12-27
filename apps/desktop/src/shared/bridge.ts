@@ -279,6 +279,11 @@ export const requestSchemas = {
    */
   "chat.attach": z.strictObject({ spaceId, seatId: z.uuid(), name: z.string().min(1).max(1000), mediaType: z.string().max(100).optional(),
     bytes: z.instanceof(Uint8Array).refine(bytes => bytes.byteLength > 0 && bytes.byteLength <= MEDIA_LIMITS.fileBytes) }),
+  /**
+   * The Session that holds the seat now, asked of the service each time: words that waited for something to go up are said to the one there is
+   * then, not the one there was when send was pressed.
+   */
+  "chat.uploadsTo": z.strictObject({ spaceId, seatId: z.uuid() }),
   /** Answers as soon as the words are written down here (with `wait`, once the service has); what becomes of them is in `ChatView.outgoing`. Offline: `OFFLINE`, nothing is sent or queued, the draft stays. */
   "chat.send": z.strictObject({ spaceId, target: chatTarget, content: text, whenBusy: z.enum(["interject", "queue"]).default("interject"),
     /** What went up with `chat.attach` and goes with these words. Only to a seat. */
@@ -392,6 +397,7 @@ export interface RequestValues {
   "chat.away": null;
   "chat.withdraw": null;
   "chat.attach": Attached;
+  "chat.uploadsTo": { sessionId: string | null };
   "chat.entry": WorkspaceEntry;
   "scene.read": SceneReads[keyof SceneReads];
   "scene.undo": SceneUndone;

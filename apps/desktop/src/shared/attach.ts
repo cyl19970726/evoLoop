@@ -29,6 +29,8 @@ export interface BoxNow {
   /** Why nothing at all can go on. */
   closed: "offline" | "old-service" | "new-session" | null;
 }
+/** One message takes no more: said of the one that would be too many, and of a box that has ended up with more. */
+export const mostAtOnce = `一次最多 ${MEDIA_LIMITS.attachmentsPerInput} 个`;
 const closedSaid = { offline: "现在离线", "old-service": "这个服务收不了图", "new-session": "第一句带不了图" } as const;
 const megabytes = (bytes: number): string => `${Math.ceil(bytes / 1048576 * 10) / 10} MB`;
 /** For each of them, in the order given: null when it goes on the box, else the few words said of it. */
@@ -38,7 +40,7 @@ export function refused(offered: readonly Offered[], box: BoxNow): (string | nul
     const limit = item.image ? MEDIA_LIMITS.imageBytes : MEDIA_LIMITS.fileBytes;
     const why = box.closed ? closedSaid[box.closed] : item.folder ? "文件夹带不了" : item.byteSize === 0 ? "空的" : item.image && box.takesImages === false ? "它看不了图"
       : item.byteSize > limit ? `${megabytes(item.byteSize)}，最多 ${megabytes(limit)}`
-      : hanging >= MEDIA_LIMITS.attachmentsPerInput ? `一次最多 ${MEDIA_LIMITS.attachmentsPerInput} 个` : null;
+      : hanging >= MEDIA_LIMITS.attachmentsPerInput ? mostAtOnce : null;
     if (why === null) hanging += 1;
     return why;
   });
