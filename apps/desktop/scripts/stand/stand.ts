@@ -131,7 +131,8 @@ async function up(asked: boolean, options: string[]): Promise<void> {
     ...claude ? [...seated.slice(1).map(name => ({ token: seatTokens.get(name), actorId: name, projectIds: [big], permissions: ["task", "document", "session"], identityKind: "agent" })),
       { token: tokens.notices, actorId: notices, projectIds: [big], permissions: ["session"], identityKind: "agent" },
       { token: tokens.sessions, actorId: "自己开的会话", projectIds: [big], permissions: ["session"], identityKind: "agent" }] : []]);
-  const engine = claude ? makeClaudeEngine(root, repository, claude, { origin: `http://127.0.0.1:${port}`,
+  // The database takes anybody who reaches it, and can run programs: a seat does not.
+  const engine = claude ? makeClaudeEngine(root, repository, { ...claude, closed: [...claude.closed, Number(new URL(url).port)] }, { origin: `http://127.0.0.1:${port}`,
     seats: agents.map(agent => ({ sessionId: agent.sessionId, projectId: agent.projectId, token: seatTokens.get(agent.name)! })), others: { projectId: big, token: tokens.sessions } }) : null;
   const program = engine?.executable ?? at("codex/codex");
   const codexHome = real ? makeRealEngine(root, program, real).codexHome : at("codex");

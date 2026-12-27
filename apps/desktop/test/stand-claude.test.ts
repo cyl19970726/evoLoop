@@ -1,13 +1,13 @@
 /** The trial stand with Claude seats (`stand.ts up --claude`): what the cage keeps out, that the fake `gh` really merges, and where it stops before making anything. */
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cage, closedPorts, seats } from "../scripts/stand/claude.ts";
+import { cage, closedPorts, makeClaudeEngine, seats } from "../scripts/stand/claude.ts";
 import { makePrograms, makeRepository } from "../scripts/stand/repo.ts";
 
 const stand = fileURLToPath(new URL("../scripts/stand/", import.meta.url));
@@ -71,6 +71,63 @@ test("the cage: a process, a file and a port outside it are out of reach, and so
   const launch = inside("/bin/launchctl", "help");
   assert.notEqual(launch.status, 0);
   assert.match(launch.stderr, /not permitted/i);
+});
+
+test("the cage: the stand cannot be moved away, what is run from outside it cannot be changed, and nothing outside is asked to act", { skip: !mac && "sandbox-exec is macOS" }, async t => {
+  const root = temp(t), trial = join(root, "trial"), config = join(root, "engine"), other = join(root, "other");
+  for (const dir of [trial, config, other, join(trial, "tmp")]) mkdirSync(dir);
+  const profile = put(join(root, "engine.sb"), cage({ home: join(root, "home"), stand: trial, config, readable: [] }));
+  const inside = (...command: string[]) => spawnSync("/usr/bin/sandbox-exec", ["-f", profile, ...command], { encoding: "utf8", timeout: 20_000 });
+  const writes = (path: string) => inside("/bin/sh", "-c", 'echo y >> "$1"', "sh", path).status === 0;
+
+  // Moved, the stand's closed files would be at paths the profile does not name.
+  put(join(trial, "tokens.json"), "secret");
+  assert.notEqual(inside("/bin/mv", trial, join(config, "moved")).status, 0);
+  assert.equal(existsSync(join(trial, "tokens.json")), true);
+  assert.notEqual(inside("/bin/mv", config, join(trial, "engine")).status, 0);
+  // Read or run by processes that are in no cage: the wrapper and its profiles, the stand's programs, the process list `down` ends, a shell's and git's settings, hooks.
+  for (const name of ["claude/claude", "engine-others.sb", "bin/git", "pids", ".zshrc", ".zshenv", ".gitconfig", ".config/git/config", "gitconfig", ".evoloop-stand", "remote.git/hooks/update", "remote.git/config", "repo/.git/hooks/post-checkout", "online/.git/config", "online/.git/hooks/reference-transaction"]) {
+    const path = put(join(trial, name));
+    assert.equal(writes(path), false, `write ${name}`);
+    assert.equal(readFileSync(path, "utf8"), "x", name);
+  }
+  assert.notEqual(inside("/bin/mv", join(trial, "remote.git"), join(trial, "old.git")).status, 0);
+  assert.equal(writes(put(join(trial, "repo/.git/config"))), true, "a seat commits and sets upstreams");
+  assert.equal(writes(join(trial, "repo/new.js")), true);
+  // What else is kept in the temporary directories is not read either.
+  assert.notEqual(inside("/bin/cat", put(join(other, "note"))).status, 0);
+
+  // Not through `open`, a socket of this machine, or the preferences daemon.
+  const app = join(trial, "Out.app/Contents"), mark = join(other, "ran");
+  put(join(app, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>out</string><key>CFBundleIdentifier</key><string>invalid.evoloop.cage</string><key>LSBackgroundOnly</key><true/></dict></plist>`);
+  writeFileSync(put(join(app, "MacOS/out")), `#!/bin/sh\ntouch '${mark}'\n`);
+  chmodSync(join(app, "MacOS/out"), 0o755);
+  assert.notEqual(inside("/usr/bin/open", "-g", "-W", join(trial, "Out.app")).status, 0);
+  assert.equal(existsSync(mark), false);
+  const listen = async (path: string) => { const server = createServer(); await new Promise<void>(done => server.listen(path, done)); t.after(() => server.close()); return path; };
+  const connect = (path: string) => inside(process.execPath, "-e", `require("node:net").connect(${JSON.stringify(path)}).on("connect", () => process.exit(0)).on("error", error => { console.log(error.code); process.exit(1); })`);
+  assert.equal(connect(await listen(join(other, "s"))).stdout.trim(), "EPERM");
+  assert.equal(connect(await listen(join(trial, "tmp/s"))).status, 0, "a seat's own programs talk among themselves");
+  const domain = `invalid.evoloop.cage.${process.pid}`;
+  t.after(() => spawnSync("/usr/bin/defaults", ["delete", domain]));
+  inside("/usr/bin/defaults", "write", domain, "x", "1");
+  assert.notEqual(spawnSync("/usr/bin/defaults", ["read", domain, "x"]).status, 0, "nothing was written for it");
+});
+
+test("a seat's shell holds no token, and reads its own identity and nobody else's", { skip: !mac && "sandbox-exec is macOS" }, t => {
+  const base = temp(t), root = join(base, "stand"), config = join(base, "engine");
+  for (const dir of [root, config, join(root, "bin")]) mkdirSync(dir);
+  const made = makeClaudeEngine(root, fileURLToPath(new URL("../../..", import.meta.url)), { program: "/bin/sh", config, closed: [] },
+    { origin: "http://127.0.0.1:1", seats: ["a", "b"].map(sessionId => ({ sessionId, projectId: "p", token: `token-of-${sessionId}` })), others: { projectId: "p", token: "token-of-others" } });
+  const shell = (session: string, script: string) => spawnSync(made.executable, ["-c", script], { cwd: root, encoding: "utf8", env: { PATH: "/usr/bin:/bin", EVOLOOP_SESSION_ID: session } });
+  const identity = (name: string) => `cat '${join(root, "identity", name)}'`;
+
+  assert.equal(shell("a", 'printf "[%s]" "$EVOLOOP_TOKEN"; printf "[%s]" "$EVOLOOP_PROJECT"').stdout, "[][p]");
+  assert.equal(shell("a", identity("a")).stdout, "token-of-a");
+  for (const name of ["b", "others"]) assert.notEqual(shell("a", identity(name)).status, 0, name);
+  // A Session that is no seat is the one the Sessions of one's own share.
+  assert.equal(shell("c", identity("others")).stdout, "token-of-others");
+  assert.notEqual(shell("c", identity("a")).status, 0);
 });
 
 test("--closed", () => {
