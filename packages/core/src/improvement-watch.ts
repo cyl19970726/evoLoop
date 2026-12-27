@@ -2,12 +2,12 @@
  * What the service does by itself for the 改进任务 of a project that names somebody to write as: what to ask the user, whose turn it is, and which stand
  * still (docs/architecture/contracts.md). Read afresh at every round; who hears it, and whether they heard it already, is found by the caller.
  */
-import type { ImprovementSettings, LiveUsePlan, OpenImprovement, Task } from "@evoloop/contracts";
+import type { ImprovementSettings, LiveUsePlan, LiveUseRecord, OpenImprovement, Task } from "@evoloop/contracts";
 import type { Reader } from "@evoloop/contracts/ports";
 import { chaseFrom, DAY_MS, type ChaseStage } from "./improvement-chase.js";
 import { asksInNameOf, IMPROVEMENT_METHOD, improvementLacks, improvementTeam, userSaid } from "./improvement-gate.js";
-import { readImprovement, whoAgrees } from "./improvement-tasks.js";
-import { liveUseStore } from "./live-use.js";
+import { readImprovement, sameChange, whoAgrees } from "./improvement-tasks.js";
+import { judgingObservation, liveUseStore } from "./live-use.js";
 
 export interface ImprovementChase {
   taskId: string; title: string; stage: ChaseStage; from: string;
@@ -18,14 +18,21 @@ export interface ImprovementChase {
   /** Not given out; given to a Session and not started, which only the Leader or the user can do; on somebody not written down; checked by nobody named. */
   nobody: "not_given_out" | "not_started" | "no_holder" | "no_checker" | null;
   installBy: string | null;
-  /** It says that it is in place and waits to be checked there. */
-  handedIn: string | null;
+  /** It says that it is in place and waits to be checked there; and the day it said so. */
+  handedIn: string | null; handedInAt: string | null;
+  /** Whoever checked it found that it is not right. It may stand there all the same. */
+  turnedDown: boolean;
+  /** It was said to be in place, was not found bad, and that counts no more: it may stand there all the same. `since`: it was reopened; the Task was changed; or it was handed in once more, as not done. */
+  installedOnce: { at: string; since: "put_back" | "changed" | "not_done" } | null;
   /** The Delivery to look at, and what was agreed about looking. */
   look: { deliveryId: string; plan: LiveUsePlan; planVersion: number } | null;
 }
+/** What came of it the last time, as the user is told: names, and in the words of whoever wrote them. */
+export interface LastTry { /** When it was said to be in place. */ handedInAt: string | null; foundBy: string; seen: string; reopened: { by: string; reason: string } | null; /** It was started again after that, and nobody concluded. */ since: boolean; /** What was tried then is, word for word, what is asked about now. */ sameChange: boolean }
 export interface ImprovementWatch {
   sender: string; owner: string; everyMs: number;
-  ask: { taskId: string; title: string; requestId: string; why: string; content: string; acceptance: string }[];
+  /** `last`: it was given out before and found bad. */
+  ask: { taskId: string; title: string; requestId: string; why: string; content: string; acceptance: string; last: LastTry | null }[];
   /** Requests for a yes that still ask what is to be asked. */
   standing: string[];
   chase: ImprovementChase[];
@@ -55,22 +62,40 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
       at: [assignment?.updatedAt, handoff?.at], mark: `${assignment?.version ?? 0}.${handoff?.version ?? 0}` };
   };
 
+  const nameOf = (id: string) => id === settings.owner ? "你" : leaders.includes(id) ? "统筹" : named(id).name;
+  /** Nothing records whether it was put back as it was. What was written when it was last reopened is all there is. */
+  const lastTry = async (bad: LiveUseRecord, content: string): Promise<LastTry> => {
+    const revisions = [...await reader.listTaskRevisions(bad.taskId)].sort((a, b) => a.version - b.version), then = revisions.findIndex(revision => revision.id === bad.taskRevisionId);
+    const back = revisions.filter((revision, at) => at > then && revision.state === "todo" && revisions[at - 1]?.state !== "todo"), out = back[0] ? revisions.slice(revisions.indexOf(back[0])) : [];
+    return { sameChange: then >= 0 && sameChange(revisions[then]!.content, content), handedInAt: (await reader.getDelivery(bad.deliveryId))?.createdAt ?? null, foundBy: nameOf(bad.actorId), seen: bad.seen, reopened: back.length ? { by: nameOf(back.at(-1)!.actorId), reason: back.at(-1)!.reason } : null, since: out.some(revision => revision.state === "in_progress") };
+  };
+
   for (const item of open) {
     const task = await reader.getTask(item.taskId);
     if (!task) continue;
     const change = readImprovement(task.content), plan = await liveUse.getLiveUsePlan(task.id), revision = await reader.getTaskRevision(task.id, task.currentRevisionId);
+    // Judged by the last time that it was said to be in place: what was handed in after that as not done took nothing out of there.
+    const revisions = item.delivery ? await reader.listTaskRevisions(task.id) : [], versionOf = (id: string) => revisions.find(version => version.id === id)?.version ?? 0;
+    const said = item.delivery && [...await reader.listDeliveries(task.id)].filter(one => one.technicalResult === "passed")
+      .sort((a, b) => versionOf(a.taskRevisionId) - versionOf(b.taskRevisionId) || Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : 1)).at(-1);
+    const putBack = !!said && revisions.some(version => version.state === "todo" && version.version > versionOf(said.taskRevisionId));
+    const bad = !said ? null : said.id === item.delivery!.id ? item.delivery!.bad : (await liveUse.listLiveUses(task.id)).find(use => use.deliveryId === said.id && use.result === "bad") ?? null;
+    // Put back after it was found bad, it is another try, and nobody has to take it out. Taking it out writes a version as well: only one that is todo says so.
+    const delivery = item.delivery && { ...item.delivery, bad: putBack ? null : bad };
+    // It stays so for whoever gets it next, until it is said to be in place again. That it was not looked at yet says nothing.
+    const checked = item.delivery && judgingObservation((await reader.listObservations(task.id)).filter(seen => seen.deliveryId === (said ?? item.delivery!).id), (await reader.getTaskProposal(task.id))?.flowName), turnedDown = !!checked && checked.result !== "used";
+    const installedOnce = said && delivery!.now === "none" && !bad ? { at: said.createdAt, since: said.id !== item.delivery!.id ? "not_done" as const : putBack ? "put_back" as const : "changed" as const } : null;
     const add = (first: ImprovementChase["first"], nobody: ImprovementChase["nobody"], heldSince: string, delivery: OpenImprovement["delivery"], ...since: (string | number | null | undefined)[]) => {
       const from = chaseFrom({ installBy: change.installBy, timeZone: settings.timeZone, heldSince, handedOver: delivery?.now === "handed_over",
         dueAt: plan?.dueAt ?? null, badAt: delivery?.bad?.createdAt ?? null }, everyMs);
       if (!from) return;
       const key = from.stage === "undo" ? [task.id, "undo", delivery!.bad!.id, first?.id ?? "-", ...since.map(value => value ?? "-")] : from.stage === "look" ? [task.id, "look", delivery!.id, plan!.version]
         : [task.id, "install", task.currentRevisionId, delivery?.now ?? "-", delivery?.id ?? "-", first?.id ?? "-", ...since.map(value => value ?? "-")];
-      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, handedIn: delivery?.now === "handed_in" ? delivery.id : null,
+      watch.chase.push({ taskId: task.id, title: task.title, ...from, key, first, nobody: first ? null : nobody, installBy: change.installBy, ...delivery?.now === "handed_in" ? { handedIn: delivery.id, handedInAt: delivery.createdAt } : { handedIn: null, handedInAt: null }, turnedDown, installedOnce,
         look: from.stage === "look" ? { deliveryId: delivery!.id, plan: { by: plan!.by, dueAt: plan!.dueAt, where: plan!.where }, planVersion: plan!.version } : null });
     };
 
     if (task.state === "in_progress") {
-      const { delivery } = item;
       if (delivery?.now === "handed_over") { if (!delivery.concluded && plan) add(named(plan.by), null, delivery.createdAt, delivery); }
       // Counted from when it was found bad, so not from another confirmation either: that would tell the same one again at once.
       else if (delivery?.bad) { const held = await holding(task); add(held.who, "no_holder", delivery.bad.createdAt, delivery); }
@@ -78,16 +103,16 @@ export async function watchImprovements(reader: Reader, settings: ImprovementSet
         const consumer = (await reader.getTaskProposal(task.id))?.consumer;
         add(consumer ? named(consumer) : null, "no_checker", delivery.createdAt, delivery);
       } else {
-        const held = await holding(task), sentBack = delivery && (await reader.listObservations(task.id)).filter(seen => seen.deliveryId === delivery.id).at(-1);
-        add(held.who, "no_holder", latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, sentBack?.createdAt, ...held.at), delivery, held.mark);
+        const held = await holding(task);
+        add(held.who, "no_holder", latest(revision?.createdAt ?? item.createdAt, delivery?.createdAt, checked?.createdAt, ...held.at), delivery, held.mark);
       }
       continue;
     }
 
     const lacks = (await improvementLacks(reader, task, change, settings)).length > 0, entry = await reader.sessionLines?.getLiveSessionLineEntryForTask(task.id) ?? null;
-    const { by, why } = whoAgrees(change, { seats, leaderNames }), byUser = !lacks && by === "user" && entry?.sourceActorId !== settings.owner;
+    const { by, why } = whoAgrees(change, { seats, leaderNames }), byUser = !lacks && by === "user" && !(entry?.source === "leader" && entry.sourceActorId === settings.owner);
     const answer = byUser ? await userSaid(reader, task, settings, leaders, hash) : null;
-    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance });
+    if (answer?.said === "ask") watch.ask.push({ taskId: task.id, title: task.title, requestId: answer.requestId!, why, content: task.content, acceptance: task.acceptance, last: answer.bad && await lastTry(answer.bad, task.content) });
     if (answer?.said === "open") watch.standing.push(answer.requestId!);
     // With the user, or turned down by them: nobody else has to move, and the Leader was told what they said.
     if (answer && ["ask", "open", "refused"].includes(answer.said)) continue;
