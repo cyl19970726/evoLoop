@@ -1,20 +1,12 @@
 /** What runs by itself as rows (canvas board 46): who does each and how often, its times of today along the day, the last ones, and the next. */
 import { midnightOf, clockTime, type Zone } from "../../../shared/day";
-import { runsSaid, type Look, type Row } from "../../../shared/schedules";
+import { runsSaid, type Row } from "../../../shared/schedules";
 import { Face } from "../team/Face";
-import { dotLook, squareLook } from "./look";
+import { dotLook, dotText, saidOf, saidOutside, squareLook, wentWrong } from "./look";
 
 export interface Who { id: string; name: string }
 
 const day = 86_400_000;
-const saidOf: Record<Look, string> = {
-  done: "办完了", late: "晚了才开，办完了", doing: "开了任务，还没办完", past: "过了", ahead: "还没到", skipped: "跳过了", missed: "该跑，没有记录", failed: "没跑成",
-  seen: "有动静", unsure: "不知道", waiting: "到点了",
-};
-/** One outside the service runs no Task: what its dots say is said of the program. */
-const saidOutside: Record<Look, string> = { ...saidOf, done: "跑成了", doing: "正在跑", missed: "该跑没跑" };
-const wrongLooks: ReadonlySet<Look> = new Set(["skipped", "missed", "failed"]);
-
 /** The columns of the table: with the day drawn along the rows, the last times, both or neither. */
 const columnsOf = (hours: boolean, recent: boolean): string => hours
   ? recent ? "grid-cols-[minmax(170px,230px)_minmax(0,1fr)_108px_minmax(84px,110px)]" : "grid-cols-[minmax(170px,230px)_minmax(0,1fr)_minmax(84px,110px)]"
@@ -35,14 +27,14 @@ function Times({ row, zone, now }: { row: Row; zone: Zone; now: number }) {
         <span className="absolute top-1/2 h-2 -translate-y-1/2 rounded-full border border-line-strong" style={{ left: along(now, from), right: 0 }} />
       </>}
       {ticks.map(tick => {
-        const wrong = wrongLooks.has(tick.look), words = `${clockTime(tick.at, zone)} ${said[tick.look]}`;
+        const wrong = wentWrong(tick.look), words = `${clockTime(tick.at, zone)} ${tick.said ?? said[tick.look]}`, beside = dotText(tick.look, { often: row.often, named });
         // Late in the day the words stand before the dot, so that they do not run into the next column.
         const late = tick.at - from > day * 0.75;
         return (
           <span key={`${tick.at}:${tick.look}`} title={words} className={`absolute top-1/2 flex -translate-y-1/2 items-center gap-1.5 whitespace-nowrap ${late ? "translate-x-1 flex-row-reverse" : "-translate-x-1"}`}
             style={late ? { right: `calc(100% - ${along(tick.at, from)})` } : { left: along(tick.at, from) }}>
             <span className={`size-2 flex-none rounded-full ${dotLook(tick.look, row.often)}`} />
-            {(wrong || named) && <span className={`text-caption ${wrong ? "text-destructive" : "text-text-secondary"}`}>{wrong ? said[tick.look] : clockTime(tick.at, zone)}</span>}
+            {beside && <span className={`text-caption ${wrong ? "text-destructive" : "text-text-secondary"}`}>{beside === "said" ? said[tick.look] : clockTime(tick.at, zone)}</span>}
           </span>
         );
       })}

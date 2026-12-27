@@ -2,16 +2,21 @@
 // Before this somebody had to open the page. It is called by the pump of the alerts, which also sends them.
 import { createHash } from "node:crypto";
 import { endOutsideAlert, openOutsideAlert, openOutsideAlerts, outsideIsWatched, outsideRuns, recordOutsideRuns, unwatchOutside, watchOutside } from "@evoloop/adapter-postgres/outside-schedules";
-import type { OutsideRoutine } from "@evoloop/contracts/routine-health";
+import type { OutsideRoutine, OutsideTrouble } from "@evoloop/contracts/routine-health";
 import type { Pool } from "pg";
 import { BLIND_MS, ranSince, toWrite, unseen, verdict, type Blind, type OutsideVerdict } from "./remember.js";
 import { NO_GAP_MS, type OutsideSchedules, type OwnRoutines } from "./service.js";
+import { trouble, type Trouble } from "./trouble.js";
 import type { OutsideAlertDetails } from "./words.js";
 
 const MINUTE = 60_000;
+/** So long the on-call has what matters most to itself. */
+const ALONE_MS = 60 * MINUTE;
 /** `source`: what it is read from and cannot be; null when it can. `unseen`: for so long that it is to be told. */
 interface FoundItem { item: OutsideRoutine; said: OutsideVerdict | null; source: string | null; unseen: boolean }
-interface Found extends Pick<OwnRoutines, "list" | "wrong" | "notListed" | "settled"> { items: FoundItem[]; /** The list makes no sense, or some of it, for so long that it is to be told. */ tellUnreadable: boolean; tellWrong: boolean }
+/** What matters most, by entry: null when it was in order. `whole`: the list was known in full, so there is no more of it. */
+interface Troubled { at: number; whole: boolean; troubles: Map<string, Trouble & { title: string; keeper: string; toldAt: string | null } | null> }
+interface Found extends Pick<OwnRoutines, "list" | "wrong" | "notListed" | "settled"> { items: FoundItem[]; troubles: Troubled["troubles"]; /** The list makes no sense, or some of it, for so long that it is to be told. */ tellUnreadable: boolean; tellWrong: boolean }
 /** One alert for each of these ways in which the list can be out of order. */
 type Cause = "unreadable" | "wrong";
 
@@ -21,6 +26,8 @@ export class OutsideWatch {
   private lookingSince = 0;
   /** By project: what the last look found, until it is told. */
   private readonly found = new Map<string, Found>();
+  /** By project: what the last look that came to an end made of what matters most. */
+  private readonly last = new Map<string, Troubled>();
   /** Since when something is out of sight, or wrong, at every look; when it was last looked at; when it was last in order. */
   private readonly bad = new Map<string, { since: number | null; looked: number; fineAt: number | null }>();
   /** By project: the entries that were on the list when the others were last forgotten. */
@@ -35,15 +42,15 @@ export class OutsideWatch {
     if (this.lookedAt === null || now < this.lookedAt || now - this.lookedAt > NO_GAP_MS) this.lookingSince = now;
     this.lookedAt = now;
     const failed: unknown[] = [];
-    for (const projectId of projects) { this.found.delete(projectId); try { this.found.set(projectId, await this.one(projectId, now)); } catch (error) { failed.push(error); } }
+    for (const projectId of projects) { this.found.delete(projectId); try { const found = await this.one(projectId, now); this.found.set(projectId, found); this.last.set(projectId, this.troubled(projectId, found, now)); } catch (error) { failed.push(error); } }
     if (failed.length) throw failed[0];
   }
 
   private async one(projectId: string, now: number): Promise<Found> {
-    const { pool, schedules } = this.deps, { list, wrong, notListed, settled, items, sources, silent, listedAt } = await schedules.own(projectId), ids = items.map(item => item.id), on = ids.join(" ");
+    const { pool, schedules } = this.deps, { list, wrong, notListed, settled, items, sources, silent, listedAt, critical } = await schedules.own(projectId), ids = items.map(item => item.id), on = ids.join(" ");
     const lasts = (what: string, is: boolean) => { const blind = this.since(`${projectId} ${what}`, is, now, 0); return !!blind && now - blind.since >= BLIND_MS; };
     // A list that is not there for a moment is one that somebody is putting there.
-    const gone = lasts(" none", list === "none"), found: Found = { list: list === "none" && !gone ? "unreadable" : list, wrong, notListed, settled, items: [], tellUnreadable: false, tellWrong: false };
+    const gone = lasts(" none", list === "none"), found: Found = { list: list === "none" && !gone ? "unreadable" : list, wrong, notListed, settled, items: [], troubles: new Map(), tellUnreadable: false, tellWrong: false };
     if (whole(found) && this.on.get(projectId) !== on) { await unwatchOutside(pool, projectId, ids); this.on.set(projectId, on); }
     // Whoever had nothing on the list when it last made sense is not told that it, or something in it, makes none.
     if (!items.length && (whole(found) || !await outsideIsWatched(pool, projectId))) return { ...found, list: "none", wrong: 0 };
@@ -58,12 +65,37 @@ export class OutsideWatch {
     }
     const of = (item: OutsideRoutine) => { const before = known.get(`${projectId} ${item.id}`); return before && { ...before, listedAt, silent: silent.has(item.id) }; }, fresh = items.flatMap(item => { const before = of(item); return before ? toWrite(item, before, now) : []; });
     await recordOutsideRuns(pool, projectId, fresh);
+    const last = this.last.get(projectId), after = critical.size && fresh.length ? await outsideRuns(pool, entries) : known;
+    // What was not looked at since the service started is known from its alerts too. And who was told of it is asked before that alert may end.
+    const open = [...critical].some(id => last?.troubles.get(id) !== null) ? await openOutsideAlerts(pool, projectId) : [];
     for (const item of items) {
       const before = of(item), source = sources.get(item.id) ?? null, blind = this.since(`${projectId} ${item.id}`, source !== null, now, item.lateMinutes * MINUTE);
       // One of a project the database does not have is not written down, and nobody is there to be told.
-      if (before) found.items.push({ item, source, said: verdict(item, before, now, this.lookingSince), unseen: !!blind && unseen(item, before, now, blind) });
+      if (!before) continue;
+      const one = { item, source, said: verdict(item, before, now, this.lookingSince), unseen: !!blind && unseen(item, before, now, blind) };
+      found.items.push(one);
+      if (!critical.has(item.id)) continue;
+      const kept = last?.troubles.get(item.id), told = kept === undefined ? open.filter(alert => isOf(alert, item.id)).map(asTrouble) : [];
+      const is = trouble({ ...one, inSight: source === null }, after.get(`${projectId} ${item.id}`) ?? before, { kept, told }, now);
+      found.troubles.set(item.id, is && { ...is, title: item.title, keeper: item.keeper, toldAt: (kept && kept.since >= is.since ? kept.toldAt : null) ?? toldOf(open, item.id, is.since) });
     }
     return found;
+  }
+
+  /** While nobody knows all that is on the list, what was not in order still is not. */
+  private troubled(projectId: string, found: Found, now: number): Troubled {
+    const known = whole(found), here = new Set(found.items.map(({ item }) => item.id)), before = known ? [] : [...this.last.get(projectId)?.troubles ?? []].filter(([id]) => !here.has(id));
+    return { at: now, whole: known, troubles: new Map([...before, ...found.troubles]) };
+  }
+
+  /** What matters most and is still not in order an hour after it was found, for the person the project belongs to. Undefined: nobody can say now that there is none. */
+  async troubles(projectId: string): Promise<OutsideTrouble[] | undefined> {
+    const last = this.last.get(projectId), now = this.now();
+    if (!last || now - last.at > NO_GAP_MS) return undefined;
+    const due = [...last.troubles].flatMap(([id, one]) => one && now - Date.parse(one.since) >= ALONE_MS ? [{ id, ...one }] : []);
+    if (!due.length) return last.whole ? [] : undefined;
+    const open = await openOutsideAlerts(this.deps.pool, projectId);
+    return due.map(({ id, title, keeper, what, dueAt, since, toldAt }) => ({ id, title, keeper, what, dueAtUtc: dueAt, foundAtUtc: since, toldAtUtc: toldAt ?? toldOf(open, id, since) }));
   }
 
   /** Null when it is in order now. A longer gap between two looks than this begins it anew: nobody knows what was in between. */
@@ -125,3 +157,11 @@ export class OutsideWatch {
 }
 /** All of the list is known: what is not among the entries is not on it. One with a mistake may be, and that is no reason to say that it is settled. */
 const whole = ({ list, wrong }: Pick<Found, "list" | "wrong">): boolean => list === "none" || list === "read" && !wrong;
+type OpenAlert = Awaited<ReturnType<typeof openOutsideAlerts>>[number];
+const foundAt = (alert: OpenAlert): string => (alert.details as OutsideAlertDetails).foundAt ?? "";
+/** It speaks of this entry: alone, or of it with others that are out of sight together. */
+const isOf = (alert: OpenAlert, id: string): boolean => alert.kind === "outside_schedule" && (alert.details.run === "unseen" ? (alert.details.ids as string[]).includes(id) : alert.subject === id);
+const asTrouble = (alert: OpenAlert): Trouble => { const { run, dueAt, lastRunAt } = alert.details as OutsideAlertDetails; return { what: run!, dueAt: dueAt ?? null, since: foundAt(alert), lastRunAt: lastRunAt ?? null }; };
+/** When the on-call was first told of it. An alert from before it last went well, which nobody ended because none is configured any more, is not of this. */
+const toldOf = (open: OpenAlert[], id: string, since: string): string | null =>
+  open.filter(alert => isOf(alert, id) && foundAt(alert) >= since).flatMap(alert => alert.toldAt ?? []).sort()[0] ?? null;
