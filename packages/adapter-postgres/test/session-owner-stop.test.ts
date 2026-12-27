@@ -228,6 +228,34 @@ test("work assigned while it stops is told, and still releases nothing: assignin
   assert.equal((await words(id)).filter(word => word.startsWith("任务「整理接口说明」") && word.endsWith(":queued")).length, 1, "the notice waits, told");
 });
 
+test("a question put to it from an own Session while it stops releases nothing; a word on its own page still does", async () => {
+  const id = await session(), seatId = randomUUID(), ownSeat = randomUUID(), own = randomUUID();
+  for (const [seat, kind] of [[seatId, "team"], [ownSeat, "own"]]) await query(`INSERT INTO agent_seat(project_id,seat_id,role_id,name,kind,current_seq,current_session_id,operation_id,create_reason,created_by,created_at)
+    VALUES($1,$2,$3,$4,$4,0,NULL,$5,'test','owner',now())`, [projectId, seat, roleId, kind, randomUUID()]);
+  await query(`INSERT INTO own_session(project_id,own_session_id,seat_id,session_id,role_id,title,mode,cwd,model,model_name,runtime_provider,state,first_message_id,owner_actor_id,created_at,last_at)
+    VALUES($1,$2,$3,$4,$5,'t','talk','/tmp/own','m','m','codex','open',$6,'owner',now(),now())`, [projectId, own, ownSeat, randomUUID(), roleId, randomUUID()]);
+  /** The words of a question at the seat, kept there under one ID and queued in the Session under that same or, after a move, another. */
+  const asks = async (messageId: string) => {
+    const kept = randomUUID();
+    await query(`INSERT INTO agent_seat_message(project_id,seat_id,message_id,operation_id,sender_actor_id,content,when_busy,state,delivery,session_id,session_message_id,ordered_at,version,created_at,updated_at)
+      VALUES($1,$2,$3,$4,'owner','one question','queue','sent','posted',$5,$6,now(),1,now(),now())`, [projectId, seatId, kept, randomUUID(), id, messageId]);
+    await query(`INSERT INTO own_session_question(project_id,question_id,own_session_id,seat_id,team_message_id,content,asked_at) VALUES($1,$2,$3,$4,$5,'one question',now())`,
+      [projectId, randomUUID(), own, seatId, kept]);
+  };
+  const first = await running(id);
+  await pressStop(owner, id, first);
+  await asks(await say(owner, id, "one question"));
+  await ends(first);
+  assert.equal((await gate(id)).phase, "blocked");
+  assert.deepEqual(await decisions(id), []);
+
+  const other = await session(), second = await running(other);
+  await pressStop(owner, other, second);
+  await say(owner, other, "change it to this");
+  await ends(second);
+  assert.equal((await gate(other)).phase, "message_pending", "the same words said on its own page");
+});
+
 test("what others say while it stops releases nothing, nor does a Turn that did not end as interrupted", async () => {
   const id = await session(), turn = await running(id);
   await pressStop(owner, id, turn);

@@ -62,6 +62,8 @@
     "./seats": "./dist/seats.js",
     "./own-sessions": "./dist/own-sessions.js",
     "./own-session-store": "./dist/own-session-store.js",
+    "./own-session-questions": "./dist/own-session-questions.js",
+    "./waiting": "./dist/waiting.js",
     "./scene": "./dist/scene.js",
     "./terminal": "./dist/terminal.js",
     "./turn-diffs": "./dist/turn-diffs.js",

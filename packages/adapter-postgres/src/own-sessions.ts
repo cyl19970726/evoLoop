@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { ownSessionMergedWords, ownSessionNoted, type OwnSessionOperation, type OwnSessionRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionMergedWords, ownSessionNoted, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import { UNREADABLE_THREAD, type RuntimeProvider } from "@evoloop/contracts/runtime";
+import { addQuestion, questionAsks, questionsOf, settleQuestion } from "./own-session-questions.js";
 
 /** The Task a pull request of an own Session is registered as: the same pull request is the same Task, whichever Session it was opened from. */
 export function pullRequestTaskId(projectId: string, url: string): string {
@@ -61,7 +62,7 @@ export const openedBySql = (project: string, session: string, actor: string) => 
 
 /**
  * Which of these IDs are an own Session's, and who opened it. An ID may be the own Session, its seat, a Session the seat has or
- * had, something said or done in one, or the Role kept for own Sessions, which the team's Role list leaves out too.
+ * had, something said or done in one, a question put to the team from it, or the Role kept for own Sessions, which the team's Role list leaves out too.
  */
 export async function ownOpeners(db: Pick<Pool, "query">, projectId: string, ids: readonly string[]): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
@@ -76,7 +77,8 @@ export async function ownOpeners(db: Pick<Pool, "query">, projectId: string, ids
     SELECT a.id,o.owner_actor_id FROM about a JOIN own_session o ON o.project_id=$1 AND (a.id IN (o.own_session_id,o.seat_id,o.role_id)
       OR o.session_id=a.session_id
       OR EXISTS (SELECT 1 FROM agent_seat_tenure had WHERE had.project_id=$1 AND had.seat_id=o.seat_id AND had.session_id=a.session_id)
-      OR EXISTS (SELECT 1 FROM agent_seat_message said WHERE said.project_id=$1 AND said.seat_id=o.seat_id AND said.message_id=a.id))`,
+      OR EXISTS (SELECT 1 FROM agent_seat_message said WHERE said.project_id=$1 AND said.seat_id=o.seat_id AND said.message_id=a.id)
+      OR EXISTS (SELECT 1 FROM own_session_question asked WHERE asked.project_id=$1 AND asked.own_session_id=o.own_session_id AND asked.question_id=a.id))`,
   [projectId, ids]);
   return new Map(rows.map(r => [r.id as string, r.owner_actor_id as string]));
 }
@@ -147,7 +149,8 @@ export class PgOwnSessions implements OwnSessionStore {
     return (r.rows[0]?.state as ProjectSessionState | null) ?? "starting";
   }
   async lastSaid(seatId: string) {
-    const r = await this.client.query("SELECT max(created_at) AS at FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2", [this.projectId, seatId]);
+    const r = await this.client.query(`SELECT greatest((SELECT max(created_at) FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2),
+      (SELECT max(q.asked_at) FROM own_session_question q JOIN own_session o USING(project_id,own_session_id) WHERE q.project_id=$1 AND o.seat_id=$2)) AS at`, [this.projectId, seatId]);
     return r.rows[0]?.at ? iso(r.rows[0].at) : null;
   }
   async waiting(sessionId: string) {
@@ -155,6 +158,10 @@ export class PgOwnSessions implements OwnSessionStore {
       WHERE project_id=$1 AND session_id=$2 AND state='pending' AND supported) AS waiting`, [this.projectId, sessionId]);
     return r.rows[0].waiting as boolean;
   }
+  questions(id: string) { return questionsOf(this.client, this.projectId, id); }
+  asks(messageId: string) { return questionAsks(this.client, this.projectId, messageId); }
+  async addQuestion(v: OwnSessionQuestionRecord) { this.scope(v.projectId); await addQuestion(this.client, v); }
+  settleQuestion(v: OwnSessionQuestionNow) { this.scope(v.projectId); return settleQuestion(this.client, v); }
 
   async unsent(seatId: string, sessionId: string): Promise<OwnSessionWord[]> {
     const r = await this.client.query(`SELECT * FROM (
