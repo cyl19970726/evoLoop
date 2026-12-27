@@ -1,12 +1,13 @@
 /** The trial stand with Claude seats (`stand.ts up --claude`): what the cage keeps out, that the fake `gh` really merges, and where it stops before making anything. */
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cage, seats } from "../scripts/stand/claude.ts";
+import { cage, closedPorts, seats } from "../scripts/stand/claude.ts";
 import { makePrograms, makeRepository } from "../scripts/stand/repo.ts";
 
 const stand = fileURLToPath(new URL("../scripts/stand/", import.meta.url));
@@ -36,6 +37,46 @@ test("the cage: logins and instance settings are closed, and in the home only th
 
   const connect = inside(process.execPath, "-e", "require('node:net').connect(4318, '127.0.0.1').on('connect', () => process.exit(0)).on('error', error => { console.log(error.code); process.exit(1); })");
   assert.equal(connect.stdout.trim(), "EPERM");
+});
+
+test("the cage: a process, a file and a port outside it are out of reach, and so is launchctl", { skip: !mac && "sandbox-exec is macOS" }, async t => {
+  const root = temp(t), trial = join(root, "trial"), config = join(root, "engine");
+  for (const dir of [trial, config]) mkdirSync(dir);
+  const listen = async () => { const server = createServer(); await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); t.after(() => server.close()); return (server.address() as AddressInfo).port; };
+  const shut = await listen(), open = await listen();
+  const profile = put(join(root, "engine.sb"), cage({ home: join(root, "home"), stand: trial, config, readable: [], closed: [shut] }));
+  const inside = (...command: string[]) => spawnSync("/usr/bin/sandbox-exec", ["-f", profile, ...command], { encoding: "utf8" });
+
+  // A process of somebody else's is left alone; one of its own it can stop.
+  const other = spawn("/bin/sleep", ["60"]);
+  t.after(() => other.kill("SIGKILL"));
+  assert.notEqual(inside("/bin/kill", String(other.pid)).status, 0);
+  await new Promise(done => setTimeout(done, 100));
+  assert.equal(other.signalCode, null);
+  const own = inside("/bin/sh", "-c", "/bin/sleep 60 & kill $! && wait $!; echo $?");
+  assert.equal(own.stdout.trim(), "143", own.stderr);
+
+  // Nothing is written outside the stand and the config directory, in the home or anywhere else.
+  const outside = put(join(root, "other/file"), "x");
+  assert.notEqual(inside("/bin/sh", "-c", 'echo y >> "$1"', "sh", outside).status, 0);
+  assert.equal(readFileSync(outside, "utf8"), "x");
+  assert.notEqual(inside("/usr/bin/touch", join(root, "other/new")).status, 0);
+  assert.equal(existsSync(join(root, "other/new")), false);
+  assert.equal(inside("/bin/sh", "-c", 'echo y > "$1" && echo y > /dev/null', "sh", join(trial, "a")).status, 0);
+
+  const connect = (port: number) => inside(process.execPath, "-e", `require("node:net").connect(${port}, "127.0.0.1").on("connect", () => process.exit(0)).on("error", error => { console.log(error.code); process.exit(1); })`);
+  assert.equal(connect(shut).stdout.trim(), "EPERM");
+  assert.equal(connect(open).status, 0);
+
+  const launch = inside("/bin/launchctl", "help");
+  assert.notEqual(launch.status, 0);
+  assert.match(launch.stderr, /not permitted/i);
+});
+
+test("--closed", () => {
+  assert.deepEqual(closedPorts([]), []);
+  assert.deepEqual(closedPorts(["--closed", "5001,5002， 5003"]), [5001, 5002, 5003]);
+  for (const wrong of ["", "a", "0", "70000", "5001;5002"]) assert.throws(() => closedPorts(["--closed", wrong]), /--closed/, wrong);
 });
 
 test("the fake gh merges for real, and only deploy moves what is online", t => {
@@ -83,20 +124,20 @@ test("a pull request that cannot be merged cleanly stays open and the base stays
   assert.equal(JSON.parse(gh("pr", "view", "1", "--json", "state").stdout).state, "OPEN");
 });
 
-// Tests elsewhere put the fake `gh` beside a repository of their own: there it has nothing to merge in, and only keeps what it says about the pull request.
-test("with no repository of the stand's own, a merge is only noted", t => {
-  const root = temp(t), made = makeRepository(root);
+// Tests elsewhere put the fake `gh` beside a repository of their own, with no remote at the stand's usual place.
+test("a merge happens in the origin of the directory it is run in, wherever that is", t => {
+  const root = temp(t), made = makeRepository(root), elsewhere = join(root, "elsewhere.git");
   makePrograms(root);
   const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
   const gh = (...args: string[]) => spawnSync(join(root, "bin/gh"), args, { cwd: made.worktrees.seat, encoding: "utf8" });
   git(made.worktrees.seat, "commit", "-q", "--allow-empty", "-m", "one");
   git(made.worktrees.seat, "push", "-q", "origin", "HEAD");
   assert.equal(gh("pr", "create", "--title", "t").status, 0);
-  git(made.worktrees.seat, "remote", "set-url", "origin", join(root, "origin.git"));
-  renameSync(made.remote, join(root, "origin.git"));
+  renameSync(made.remote, elsewhere);
+  git(made.worktrees.seat, "remote", "set-url", "origin", elsewhere);
   const merged = gh("pr", "merge", "1");
   assert.equal(merged.status, 0, merged.stderr);
-  assert.equal(JSON.parse(gh("pr", "view", "1", "--json", "state").stdout).state, "MERGED");
+  assert.equal(git(elsewhere, "log", "-1", "--format=%s", "main"), "Merge pull request #1 from " + git(made.worktrees.seat, "rev-parse", "--abbrev-ref", "HEAD"));
 });
 
 test("--seats and --edit", () => {
