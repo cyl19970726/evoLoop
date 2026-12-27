@@ -298,6 +298,9 @@ test("who is at it, by the Turns of the day: made by who has it, tried by somebo
   const going = (...turns: ReturnType<typeof turn>[]) => flowOf([sent], [], { ...known, map: working, ...atNow([sent], turns, team) }, now).fine.length === 1;
   assert.deepEqual([going(), going(turn("b", "s-dev")), going(turn("b", "s-dev", { waits: true })), going(turn("b", "s-dev", { to: ago(1) })), going(turn("b", "s-dev", { taskId: null })), going(turn("b", "s-try")), going(turn("b", "s-dev"), turn("a", "s-dev"))],
     [true, false, true, true, true, true, true]);
+  // The map is kept up to date all the time, the day only while it is looked at: one kept from before may be the older of the two.
+  const before = atNow([sent], [turn("b", "s-dev")], team, false);
+  assert.deepEqual([flowOf([sent], [], { ...known, map: working, ...before }, now).fine.length, before.away("s-idle")], [1, true], "that it rests is of the team, not of the day");
 });
 
 test("who changed the Session they are talked to in is known by the one before, too, where the day still tells whose it was", () => {
