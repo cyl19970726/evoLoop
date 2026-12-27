@@ -86,7 +86,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   const nowhere = (kind: Kind) => !groups.some(group => group.kind === kind) && rows.some(row => row.unread.includes(kind));
 
   // What each lacks stays in sight as well, but where it would leave no room for the columns.
-  const lacks = `bg-card @[560px]:sticky @[560px]:right-0 @[560px]:z-10 ${under ? "@[560px]:before:pointer-events-none @[560px]:before:absolute @[560px]:before:inset-y-0 @[560px]:before:right-full @[560px]:before:w-6 @[560px]:before:border-r @[560px]:before:border-line-strong @[560px]:before:bg-linear-to-l @[560px]:before:from-card @[560px]:before:to-transparent" : ""}`;
+  const lacks = `bg-card @[560px]:sticky @[560px]:right-0 @[560px]:z-10 ${under ? "@[560px]:before:absolute @[560px]:before:inset-y-0 @[560px]:before:right-full @[560px]:before:w-px @[560px]:before:bg-line-strong" : ""}`;
   const pinned = "sticky left-0 z-10 w-[200px] min-w-[200px] pl-4 pr-2 text-left";
   const table = (
     <section ref={watch} aria-label="谁会什么" className="@container overflow-x-auto rounded-lg border border-line-strong bg-card">
