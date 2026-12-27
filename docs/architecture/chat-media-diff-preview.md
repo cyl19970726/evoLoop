@@ -85,7 +85,7 @@
 PullRequestSource.read(repoRoot, number) → PullRequestSnapshot
 ```
 
-真实实现 `GhPullRequestSource` 在项目登记的仓库目录里运行 `gh pr view` 与 `gh run view --log-failed`（只由协调服务运行，Agent 不经手 token）；测试用内存替身。`PullRequestSnapshot`：`number, title, url, state(open|merged|closed), headBranch, baseBranch, headSha, commitCount, checks[{name,status(pending|success|failure|skipped|cancelled),detailsUrl,logTail?}]`。失败检查给日志最后 40 行（每行 ≤ 300 字符，≤ 8 KB）。
+真实实现 `GhPullRequestSource` 在项目登记的仓库目录里运行 `gh pr view` 与 `gh run view --log-failed`（只由协调服务运行，Agent 不经手 token）；测试用内存替身。`PullRequestSnapshot`：`number, title, url, state(open|merged|closed), mergedAt（合并的时间，没合并是空的；加这一格以前存下的也是空的，下次重读成功时补上）, headBranch, baseBranch, headSha, commitCount, checks[{name,status(pending|success|failure|skipped|cancelled),detailsUrl,logTail?}]`。失败检查给日志最后 40 行（每行 ≤ 300 字符，≤ 8 KB）。
 
 **表 `pull_request_status`**（迁移 174）：`project_id, pr_number, snapshot jsonb, fetched_at, error`。读取时快照超过 15 秒就重读一次（同一 PR 同时的读取合并成一次），所以变化在十几秒内可见；`gh` 失败时返回上一份快照并带 `stale:true` 与错误原因，没有快照则明说“读不到”。服务启动时 `repositories` 这一段就写错的，写明是配置写错、改好要重启，不说成“没有登记仓库”。已合并或已关闭的 PR 快照超过 10 分钟才重读。
 
