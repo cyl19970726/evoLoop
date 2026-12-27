@@ -8,10 +8,11 @@ import { refind } from "../../board/merge.mjs";
 import { areaOf, kindOf } from "../wall/notes.mjs";
 import { chosen, found, pinBox, placeOf, setPin } from "../wall/overlay.mjs";
 import { net } from "../base/net.mjs";
-import { clamp, h, icon, iconButton, menu, toast } from "../base/ui.mjs";
+import { clamp, h, icon, iconButton, menu, toast, unlessPressed } from "../base/ui.mjs";
 
+/** @typedef {import("../../service/folder.mjs").Thread} Thread */
 /** @type {HTMLElement} */ let stage;
-/** @type {null | { box: HTMLElement, spot: () => { x: number, y: number } | null, id: number, at: Place | null, over: boolean, about?: () => Area | null }} */
+/** @type {null | { box: HTMLElement, spot: () => { x: number, y: number } | null, id: number, at: Place | null, over: boolean, about?: () => Area | null, anew?: (thread: Thread) => void }} */
 let open = null;
 /** What was written and not sent, by place, so that a slip does not lose it. @type {Map<string, string>} */
 const drafts = new Map();
@@ -19,7 +20,7 @@ const drafts = new Map();
 export function startComments(/** @type {HTMLElement} */ stageEl) {
   stage = stageEl;
   on("camera", stand); on("pressed", () => shut()); on("page", () => shut());
-  on("said", () => { if (open?.id) { const thread = S.threads.find(item => item.id === open?.id); if (thread) showThread(thread.id, false, open.over); else shut(); } });
+  on("said", unlessPressed(() => [open?.box], () => { if (open?.id) { const thread = S.threads.find(item => item.id === open?.id); if (thread) open.anew?.(thread); else shut(); } }));
 }
 export function shut() { if (!open) return; const area = /** @type {HTMLTextAreaElement | null} */ (open.box.querySelector("textarea")); if (area?.dataset.key) area.value.trim() ? drafts.set(area.dataset.key, area.value) : drafts.delete(area.dataset.key); const { at } = open; open.box.remove(); open = null; if (area?.dataset.key && at) remember(area.dataset.key, at); setPin(0); }
 const SHELF = "canvas-begun";
@@ -80,7 +81,8 @@ function put(/** @type {HTMLElement} */ box, /** @type {() => { x: number, y: nu
 }
 const grow = (/** @type {HTMLTextAreaElement} */ field) => { field.style.height = "auto"; field.style.height = `${field.scrollHeight}px`; stand(); };
 function writer(/** @type {string} */ key, /** @type {string} */ label, /** @type {(text: string) => Promise<void>} */ send) {
-  const go = async () => { const text = field.value.trim(); if (!text) return; button.disabled = true; try { await send(text); drafts.delete(key); S.drafts.delete(key); field.value = ""; shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
+  // The hand stays in the field, whatever was pressed to send. Only what was said goes out of it: what was typed on meanwhile, or changed, stays.
+  const go = async () => { const all = field.value, text = all.trim(); if (!text || button.disabled) return; field.focus({ preventScroll: true }); button.disabled = true; try { await send(text); drafts.delete(key); S.drafts.delete(key); field.value = field.value.startsWith(all) ? field.value.slice(all.length) : field.value; grow(field); shelve(); } catch (error) { toast(`没有说上：${/** @type {Error} */ (error).message}`); } button.disabled = false; };
   const field = /** @type {HTMLTextAreaElement} */ (/** @type {unknown} */ (h("textarea", { rows: 2, placeholder: label, "aria-label": label, value: drafts.get(key) ?? "", data: { key }, oninput: () => { grow(field); shelve(); }, onkeydown: (/** @type {KeyboardEvent} */ event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void go(); } } })));
   const button = h("button.tb.main", { type: "button", onclick: () => void go() }, icon("send", 15), "说");
   return { field, button };
@@ -137,25 +139,27 @@ export function showThread(id, go = false, over = go) {
   if (thread.page && S.index.pages.some(page => page.id === thread.page) && (S.page ?? S.index.pages[0]?.id) !== thread.page && !thread.file) { S.page = thread.page; emit("page"); }
   if (thread.file && S.index.boards[thread.file]?.page && S.index.boards[thread.file].page !== (S.page ?? S.index.pages[0]?.id)) { S.page = S.index.boards[thread.file].page; emit("page"); }
   if (go) { const at = placeOf(thread), board = thread.file ? S.index.boards[thread.file] : null; if (board) fit(board, { most: 1 }); else if (thread.note && S.index.notes[thread.note]) fit(areaOf(thread.note)); else if (at) fit(roundIt(at)); }
-  const { field, button } = writer(`thread:${id}`, "再说一句", async text => { await net.reply(id, text); });
-  const done = thread.state === "done";
-  const box = h("div.say", { role: "dialog", "aria-label": `第 ${id} 条` },
+  // What was begun in the box that is open is put by first: it may be of this very remark.
+  shut();
+  const { field, button } = writer(`thread:${id}`, "再说一句", async text => { await net.reply(id, text); }), now = () => S.threads.find(item => item.id === id) ?? thread;
+  const top = (/** @type {Thread} */ thread) => { const done = thread.state === "done"; return [
     h("div", { style: { display: "flex", alignItems: "center", gap: "4px", marginBottom: "6px" } }, h("div.at", { style: { flex: "1", margin: "0" } }, `第 ${id} 条　${thread.words || thread.quote ? `“${(thread.words || thread.quote || "").slice(0, 40)}”` : thread.file ? nameOf(S.index, thread.file) : "整面墙"}`),
       iconButton(done ? "reset" : "check", done ? "再打开" : "这一条好了", () => { void net.settle(id, done ? "open" : "done"); if (!done) shut(); }, { size: 16 }),
       iconButton("more", "更多", event => menu(event.currentTarget, [{ label: "拿掉这一条", icon: "trash", danger: true, run: () => { void net.unsay(id); shut(); } }], { right: true }), { size: 16 })),
-    h("div.thread", null, said(thread.by, thread.at, thread.text), (thread.replies ?? []).map(reply => said(reply.by, reply.at, reply.text)), standing(thread)),
-    field, h("div.acts", null, h("span", { style: { flex: "1" } }), button));
-  put(box, () => { const pin = pinBox(id), at = placeOf(thread); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const el = found(thread); return onStage(el && thread.file ? boxOf(thread.file, el) : null); });
+    h("div.thread", null, said(thread.by, thread.at, thread.text), (thread.replies ?? []).map(reply => said(reply.by, reply.at, reply.text)), standing(thread))]; };
+  const box = h("div.say", { role: "dialog", "aria-label": `第 ${id} 条` }, top(thread), field, h("div.acts", null, h("span", { style: { flex: "1" } }), button)), last = () => { const list = box.querySelector(".thread"); if (list) list.scrollTop = list.scrollHeight; };
+  put(box, () => { const pin = pinBox(id), at = placeOf(now()); if (pin && !go) { const room = stageBox(); return { x: pin.left - room.left, y: pin.top - room.top + 26 }; } return at ? toStage(at.x, at.y) : null; }, id, null, () => { const thread = now(), el = found(thread); return onStage(el && thread.file ? boxOf(thread.file, el) : null); });
+  // More was said: only that is drawn anew. Where one is writing stays as it is, with the words, the caret and a word half spelt.
+  if (open) open.anew = thread => { const at = document.activeElement; top(thread).forEach((one, i) => box.children[i].replaceWith(one)); if (at && at !== document.body && !at.isConnected) field.focus({ preventScroll: true }); last(); stand(); };
   if (over && open) { open.over = true; stand(); }
-  setPin(id);
-  const list = box.querySelector(".thread"); if (list) list.scrollTop = list.scrollHeight;
+  setPin(id); last();
 }
 const said = (/** @type {string} */ by, /** @type {string} */ at, /** @type {string} */ text) => h("div.said", null, h("span.who", null, `${by}　${clock(at)}`), h("p", null, text));
 export function clock(/** @type {string} */ at) { const then = new Date(at), now = new Date(), time = then.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }); return then.toDateString() === now.toDateString() ? time : `${then.getMonth() + 1} 月 ${then.getDate()} 日 ${time}`; }
 
-/** Whether the agent has it, till it answers. @param {import("../../service/folder.mjs").Thread} thread */
+/** Whether the agent has it, till it answers. @param {Thread} thread */
 export const stands = thread => thread.state === "done" || (thread.replies.at(-1)?.by ?? thread.by) !== "使用者" ? "" : thread.told ? "它看到了，在办" : "它还没看到";
-const standing = (/** @type {import("../../service/folder.mjs").Thread} */ thread) => { const how = stands(thread); return how ? h("span.standing", { class: thread.told ? "busy" : "" }, how) : null; };
+const standing = (/** @type {Thread} */ thread) => { const how = stands(thread); return how ? h("span.standing", { class: thread.told ? "busy" : "" }, how) : null; };
 /** All that was said, the open ones first. */
 export function threadList() {
   const all = [...S.threads].sort((a, b) => Number(a.state === "done") - Number(b.state === "done") || b.id - a.id);
