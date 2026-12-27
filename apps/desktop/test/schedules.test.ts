@@ -38,7 +38,7 @@ test("today's times of a routine: what the last record says of one, the passed o
 });
 
 test("a timed Task that repeats daily is a row, at the time of day of its last one; a one-off is a dated thing", () => {
-  const series = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: trigger("2026-12-26T09:00:00", "created", "done"), nextAtUtc: iso("2026-12-27T09:00:00") });
+  const series = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: trigger("2026-12-26T09:00:00", "created", "done"), nextAtUtc: iso("2026-12-27T09:00:00"), overdue: { expectedAtUtc: iso("2026-12-27T09:00:00") } });
   assert.equal(repeats(series), true);
   assert.equal(whenWords(series, zone, now), "每天 09:00");
   assert.equal(dayTicks(series, zone, now).ticks[0]!.at, at("2026-12-27T09:00:00"));
@@ -99,6 +99,18 @@ test("a next time that has come and is not yet recorded is not said to be a minu
 test("a repeating timed Task that has no last one is told the time of its next", () => {
   const fresh = item({ kind: "timed_series", rule: null, repeat: "daily", lastTrigger: null, nextAtUtc: iso("2026-12-28T09:00:00") });
   assert.equal(whenWords(fresh, zone, now), "每天 09:00");
+});
+
+test("a series draws no dot at a passed time it has nothing on record for: it may not have begun then", () => {
+  const made = { kind: "timed_series", rule: null, repeat: "daily", watermarkUtc: null } as const;
+  // Its first run is tomorrow: nothing was to happen at 09:00 today.
+  const fresh = item({ ...made, lastTrigger: trigger("2026-12-28T09:00:00", "created", "todo"), nextAtUtc: iso("2026-12-28T09:00:00") });
+  assert.deepEqual(dayTicks(fresh, zone, now).ticks, []);
+  const tonight = item({ ...made, lastTrigger: trigger("2026-12-27T21:00:00", "created", "todo"), nextAtUtc: iso("2026-12-27T21:00:00") });
+  assert.deepEqual(dayTicks(tonight, zone, now).ticks, [{ at: at("2026-12-27T21:00:00"), look: "ahead" }]);
+  // One that should have run and left nothing is still said to have.
+  const overdue = item({ ...made, lastTrigger: trigger("2026-12-26T09:00:00", "created", "done"), nextAtUtc: iso("2026-12-28T09:00:00"), overdue: { expectedAtUtc: iso("2026-12-27T09:00:00") } });
+  assert.deepEqual(dayTicks(overdue, zone, now).ticks.map(tick => tick.look), ["missed"]);
 });
 
 test("the rows stand as the day goes: the oftenest first, then by the time of day; those not running last", () => {
