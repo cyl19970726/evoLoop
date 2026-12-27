@@ -29,7 +29,7 @@ import { affectedBy, sources } from "./resources";
 import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
-import { withSessionState } from "./team";
+import { teamRule, withSessionState } from "./team";
 
 /** A resource at least one page is looking at. */
 interface Open {
@@ -328,7 +328,9 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale } : null;
+    // Who is listed in the team is decided here: a list saved by another rule than this version's is read again.
+    const old = item.ref.name === "team" && row?.version !== teamRule;
+    item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || old } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
   /** Changed by what is known here, without reading it again. */

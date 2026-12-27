@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat, utimes, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, resolve as resolvePath, sep } from "node:path";
 import { ownSessionUnsaved, type OwnSessionBranch, type OwnSessionChanges, type OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { PullRequestCheck } from "@evoloop/contracts/pull-requests";
@@ -15,7 +15,7 @@ import { NO_INDEX } from "../scene/git.js";
  * chose, so it is checked as a ref before git sees it and is never where an option could be read. None of them is given the
  * service's environment, and git runs no hook: what a repository holds must not reach the service's database or tokens.
  */
-export interface CommandOptions { cwd: string; env?: NodeJS.ProcessEnv | undefined; timeoutMs?: number | undefined }
+export interface CommandOptions { cwd: string; env?: NodeJS.ProcessEnv | undefined; timeoutMs?: number | undefined; maxBuffer?: number | undefined }
 /** What the engine's child processes get (adapter-codex-app-server), without the engine's own home. */
 const ENV_KEYS = ["HOME", "USER", "LOGNAME", "PATH", "SHELL", "TMPDIR", "TMP", "TEMP", "TZ", "LANG", "LC_ALL", "LC_CTYPE", "TERM",
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
@@ -26,9 +26,9 @@ function environment(also: readonly string[] = [], set: NodeJS.ProcessEnv = {}):
   for (const key of [...ENV_KEYS, ...also]) { const value = process.env[key]; if (value) out[key] = value; }
   return { ...out, ...set };
 }
-const run = (file: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number | undefined }): Promise<string> =>
+const run = (file: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number | undefined; maxBuffer?: number | undefined }): Promise<string> =>
   new Promise((resolve, reject) => {
-    execFile(file, [...args], { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 60_000, maxBuffer: 32 * 1024 * 1024,
+    execFile(file, [...args], { cwd: options.cwd, env: options.env, timeout: options.timeoutMs ?? 60_000, maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
       encoding: "utf8" }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       const said = stderr.trim().split("\n").slice(-4).join(" ").slice(0, 600);
@@ -37,7 +37,7 @@ const run = (file: string, args: readonly string[], options: { cwd: string; env:
   });
 const QUIET = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"];
 export const git = (cwd: string, args: readonly string[], options: Omit<CommandOptions, "cwd"> = {}) => run("git", [...QUIET, ...args],
-  { cwd, timeoutMs: options.timeoutMs, env: environment(["SSH_AUTH_SOCK"], { GIT_TERMINAL_PROMPT: "0", ...options.env }) });
+  { cwd, timeoutMs: options.timeoutMs, maxBuffer: options.maxBuffer, env: environment(["SSH_AUTH_SOCK"], { GIT_TERMINAL_PROMPT: "0", ...options.env }) });
 const line = async (cwd: string, args: readonly string[]) => (await git(cwd, args)).trim();
 const attempt = async (cwd: string, args: readonly string[]) => line(cwd, args).catch(() => null);
 
@@ -81,6 +81,10 @@ export async function branches(repository: string, query = "", limit = 100): Pro
 export async function startingPoint(repository: string, defaultBranch: string): Promise<{ ref: string; commit: string }> {
   await checkBranchName(repository, defaultBranch);
   await git(repository, ["fetch", "--no-tags", "origin", defaultBranch], { timeoutMs: 30_000 }).catch(() => undefined);
+  return defaultTip(repository, defaultBranch);
+}
+/** The default branch as this computer knows it, without asking the remote. */
+export async function defaultTip(repository: string, defaultBranch: string): Promise<{ ref: string; commit: string }> {
   for (const ref of [`refs/remotes/origin/${defaultBranch}`, `refs/heads/${defaultBranch}`]) {
     const commit = await attempt(repository, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
     if (commit) return { ref, commit };
@@ -90,6 +94,12 @@ export async function startingPoint(repository: string, defaultBranch: string): 
 
 export const branchTip = (repository: string, branch: string) => attempt(repository, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`]);
 export const directoryExists = async (path: string) => readdir(path).then(() => true, () => false);
+/** A working directory neither there nor removed: its disk may not be connected, or nobody may read it. One that somebody removed leaves the directory around it. */
+export async function outOfReach(directory: string): Promise<boolean> {
+  if (await directoryExists(directory)) return false;
+  const missing = await stat(directory).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT");
+  return !missing || !await directoryExists(dirname(directory));
+}
 
 /** The worktree root, made if absent, by its real path: worktree paths are compared and granted exactly. */
 export async function realRoot(root: string): Promise<string> {
@@ -162,7 +172,10 @@ export interface WorkingState {
   dirty: boolean;
   /** Submodules holding changes that are not committed. */
   nested: string[];
-  /** The ignored files, and the wholly ignored directories (ending in a slash), those of submodules too. */
+  /**
+   * The ignored files, and the wholly ignored directories (ending in a slash), those of submodules too; and the directories of submodules
+   * that are not checked out, where there are files in one. Nothing saves any of them.
+   */
   ignored: string[];
 }
 async function one(cwd: string): Promise<{ tree: string; files: number; added: number; removed: number; head: string; ignored: string[] }> {
@@ -196,9 +209,13 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
     return { tree, files, added, removed, head, ignored };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
+/** A line of every tracked file, however many there are. */
+const WHOLE_INDEX = 512 * 1024 * 1024;
 /** What the index holds only as a pointer to another repository's commit. */
-const pointers = async (root: string) => (await git(root, ["ls-files", "--stage", "-z"])).split("\0")
+const pointers = async (root: string) => (await git(root, ["ls-files", "--stage", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0")
   .flatMap(row => row.startsWith("160000 ") ? [row.slice(row.indexOf("\t") + 1)] : []);
+/** Whether a repository stands where a pointer is. A link in its place leads to one that is not this worktree's: nothing is written there. */
+const standsIn = async (root: string, path: string) => !!(await lstat(join(root, path)).catch(() => null))?.isDirectory() && existsSync(join(root, path, ".git"));
 /**
  * Submodules checked out in this worktree, nested ones too: a pointer of the index that .gitmodules names. Read one level at a time,
  * since `git submodule status` fails as a whole on an entry of either that the other does not have.
@@ -206,13 +223,36 @@ const pointers = async (root: string) => (await git(root, ["ls-files", "--stage"
 async function submodules(cwd: string, under = ""): Promise<string[]> {
   const root = join(cwd, under);
   if (!existsSync(join(root, ".gitmodules"))) return [];
-  const registered = new Set((await attempt(root, ["config", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
-    .split("\n").flatMap(row => row.includes(" ") ? [row.slice(row.indexOf(" ") + 1)] : []));
+  // Name and path are apart by a line end here: either may have a space in it.
+  const registered = new Set((await attempt(root, ["config", "-z", "-f", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]) ?? "")
+    .split("\0").flatMap(row => row.includes("\n") ? [row.slice(row.indexOf("\n") + 1)] : []));
   const found: string[] = [];
   for (const path of await pointers(root)) {
-    if (!registered.has(path) || !existsSync(join(root, path, ".git"))) continue;
+    if (!registered.has(path) || !await standsIn(root, path)) continue;
     const full = under ? `${under}/${path}` : path;
     found.push(full, ...await submodules(cwd, full));
+  }
+  return found;
+}
+
+/** Whether there is a file anywhere in a directory. One that cannot be read may hold some. */
+async function holdsFile(directory: string): Promise<boolean> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => null);
+  if (!entries || entries.some(entry => !entry.isDirectory())) return true;
+  for (const entry of entries) if (await holdsFile(join(directory, entry.name))) return true;
+  return false;
+}
+/**
+ * Where the index points at another repository and none is there: git says nothing of files in such a directory, neither untracked nor
+ * ignored. Those that hold any, ending in a slash.
+ */
+async function unseen(root: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const path of await pointers(root)) {
+    const at = join(root, path);
+    // A link in its place is an ordinary change, and what it leads to stays.
+    if (!(await lstat(at).catch(() => null))?.isDirectory() || existsSync(join(at, ".git")) || !await holdsFile(at)) continue;
+    found.push(`${path}/`);
   }
   return found;
 }
@@ -224,7 +264,7 @@ const untrackedRepositories = async (root: string) => (await git(root, ["ls-file
 /** Every directory the index has files in: a `git init` inside one of them shows nowhere in the outer repository. */
 async function trackedDirectories(root: string): Promise<Set<string>> {
   const found = new Set<string>();
-  for (const file of (await git(root, ["ls-files", "-z"])).split("\0"))
+  for (const file of (await git(root, ["ls-files", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0"))
     for (let at = file.lastIndexOf("/"); at > 0; at = file.lastIndexOf("/", at - 1)) {
       const directory = file.slice(0, at);
       if (found.has(directory)) break;
@@ -242,7 +282,7 @@ async function ownRepositories(cwd: string): Promise<string[]> {
     const root = join(cwd, path);
     for (const name of new Set([...await untrackedRepositories(root), ...await pointers(root), ...await trackedDirectories(root)])) {
       const full = path ? `${path}/${name}` : name;
-      if (!modules.includes(full) && existsSync(join(cwd, full, ".git"))) found.push(full);
+      if (!modules.includes(full) && await standsIn(cwd, full)) found.push(full);
     }
   }
   return found.sort();
@@ -276,10 +316,10 @@ async function keepable(directory: string): Promise<boolean> {
 export async function workingState(cwd: string): Promise<WorkingState> {
   const own = await one(cwd);
   const changes = { files: own.files, added: own.added, removed: own.removed };
-  const nested: string[] = [], inside: string[] = [], ignored = [...own.ignored];
+  const nested: string[] = [], inside: string[] = [], ignored = [...own.ignored, ...await unseen(cwd)];
   for (const path of await submodules(cwd)) {
     const at = join(cwd, path), state = await one(at);
-    ignored.push(...state.ignored.map(name => `${path}/${name}`));
+    ignored.push(...[...state.ignored, ...await unseen(at)].map(name => `${path}/${name}`));
     inside.push(`${path}\0${state.tree}\0${state.head}`);
     changes.files += state.files; changes.added += state.added; changes.removed += state.removed;
     if (state.files) nested.push(path);
@@ -294,15 +334,38 @@ export async function changedBetween(cwd: string, from: string, to: string): Pro
 }
 
 /** Commits reachable from HEAD and from no branch here or on the remote: only the worktree points at them. */
-export async function unbranched(cwd: string): Promise<number> {
-  return Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"]));
+const onNoBranch = async (cwd: string) => Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes"]));
+/**
+ * The commit git made of the changes it put aside when a rebase or a merge began (`--autostash`), while that has not come to its end:
+ * only a file in this git directory names it.
+ */
+async function putAside(directory: string): Promise<string[]> {
+  const found: string[] = [];
+  const names = await Promise.all(["rebase-merge", "rebase-apply"].map(name => readFile(join(directory, name, "autostash"), "utf8").catch(() => "")));
+  // A merge's is a ref to git, which need not be a file.
+  for (const name of [...names.map(text => text.trim()), "MERGE_AUTOSTASH"]) {
+    const commit = name && await inGit({ directory }, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]).then(text => text.trim(), () => "");
+    if (commit) found.push(commit);
+  }
+  return found;
 }
-/** Commits the remote does not have: beyond the branch's copy there, else beyond where the branch started. */
-export async function unpushed(cwd: string, branch: string | null, baseCommit: string | null): Promise<number> {
-  if (!branch) return unbranched(cwd);
+const gitDirectory = (cwd: string) => line(cwd, ["rev-parse", "--absolute-git-dir"]);
+/** How many commits go with the worktree unless they are kept: those on no branch, and the changes git put aside, which are one too. */
+export const unbranched = async (cwd: string): Promise<number> => await onNoBranch(cwd) + (await putAside(await gitDirectory(cwd))).length;
+/** The branch was given a counterpart that git has no copy of: deleted there since, or never fetched as a branch, such as another's pull request. */
+const counterpartGone = async (cwd: string, branch: string) => await attempt(cwd, ["config", "--get", `branch.${branch}.merge`]) !== null
+  && await attempt(cwd, ["rev-parse", "--verify", "--quiet", `${branch}@{upstream}`]) === null;
+/**
+ * Commits the remote does not have: beyond the branch's copy there, else beyond where the branch started. One that was there before
+ * (`existed`) may have had some at the start already: of it all count that no remote branch has, where git has seen any. Not where its
+ * counterpart is gone: what was there, merged as one commit perhaps, cannot be told any more.
+ */
+export async function unpushed(cwd: string, branch: string | null, baseCommit: string | null, existed = false): Promise<number> {
+  if (!branch) return onNoBranch(cwd);
   const remote = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
-  const from = remote ?? baseCommit;
-  return from ? Number(await line(cwd, ["rev-list", "--count", `${from}..HEAD`])) : 0;
+  const everywhere = !remote && existed && !!await attempt(cwd, ["for-each-ref", "--count=1", "refs/remotes"]) && !await counterpartGone(cwd, branch);
+  const from = remote ? [remote] : everywhere ? ["--remotes"] : baseCommit ? [baseCommit] : null;
+  return from ? Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", ...from])) : 0;
 }
 /**
  * Commits of the branch, whatever is checked out, that its copy on the remote did not have when git last saw it. Null when git has seen none, or it
@@ -318,6 +381,22 @@ export async function aheadOfRemote(cwd: string, branch: string): Promise<number
 
 /** One of them. `checkout` is its working directory where one is left. */
 export interface InnerGit { name: string; directory: string; checkout: string | null }
+/** Those kept inside a worktree's git directory, whatever is checked out. */
+async function stored(own: string): Promise<InnerGit[]> {
+  const found: InnerGit[] = [];
+  const store = async (folder: string, under: string) => {
+    for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue;
+      const directory = join(folder, entry.name), name = under ? `${under}/${entry.name}` : entry.name;
+      // A submodule's name may hold slashes; its own submodules are kept inside it.
+      if (!existsSync(join(directory, "HEAD"))) { await store(directory, name); continue; }
+      found.push({ name, directory, checkout: null });
+      await store(join(directory, "modules"), name);
+    }
+  };
+  await store(join(own, "modules"), "");
+  return found;
+}
 /** Those of the submodules at work, those left in the worktree's own store, and any a `.git` file of `repositories` points to there. */
 async function innerGitDirectories(cwd: string, repositories: readonly string[]): Promise<InnerGit[]> {
   const own = await realpath(await line(cwd, ["rev-parse", "--absolute-git-dir"]));
@@ -328,17 +407,7 @@ async function innerGitDirectories(cwd: string, repositories: readonly string[])
     return directory;
   };
   for (const path of await submodules(cwd)) await add(path, join(cwd, path));
-  const store = async (folder: string, under: string) => {
-    for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
-      if (!entry.isDirectory()) continue;
-      const directory = join(folder, entry.name), name = under ? `${under}/${entry.name}` : entry.name;
-      // A submodule's name may hold slashes; its own submodules are kept inside it.
-      if (!existsSync(join(directory, "HEAD"))) { await store(directory, name); continue; }
-      if (!found.has(directory)) found.set(directory, { name, directory, checkout: null });
-      await store(join(directory, "modules"), name);
-    }
-  };
-  await store(join(own, "modules"), "");
+  for (const one of await stored(own)) if (!found.has(one.directory)) found.set(one.directory, one);
   for (const path of repositories) {
     const checkout = join(cwd, path);
     if (!(await lstat(join(checkout, ".git")).catch(() => null))?.isFile()) continue;
@@ -348,16 +417,43 @@ async function innerGitDirectories(cwd: string, repositories: readonly string[])
   return [...found.values()];
 }
 /** Run in the directory itself: what it says of its working directory may name one that is gone. */
-const inGit = (inner: InnerGit, args: readonly string[], options: Omit<CommandOptions, "cwd"> = {}) =>
+const inGit = (inner: Pick<InnerGit, "directory">, args: readonly string[], options: Omit<CommandOptions, "cwd"> = {}) =>
   git(inner.directory, ["--git-dir", inner.directory, "--work-tree", inner.directory, ...args], options);
 /** A read that fails counts as having some: saving it then either works or says why, and nothing is removed. */
 const hasLocal = async (inner: InnerGit, from: readonly string[]) =>
   (await inGit(inner, ["rev-list", "-n1", ...from, "--not", "--remotes"]).catch(() => "unreadable")).trim() !== "";
+/**
+ * Which of them to bundle, and the names of those whose commits the owner is shown: on a ref (stashes and tags too), at HEAD, pointed at, or
+ * put aside. Bundled too: what only the reflog still holds, and changes that are not committed (`changed`).
+ */
+async function withLocal(all: readonly InnerGit[], pointed: ReadonlyMap<string, string>, changed: readonly string[]): Promise<{ inner: InnerGit[]; submoduleCommits: string[] }> {
+  const inner: InnerGit[] = [], submoduleCommits: string[] = [];
+  for (const one of all) {
+    const at = pointed.get(one.name);
+    const shown = await hasLocal(one, ["--exclude=refs/evoloop/*", "--all"]) || (await putAside(one.directory)).length > 0 ||
+      !!at && !!(await inGit(one, ["rev-list", "-n1", at, "--not", "--remotes"]).catch(() => "")).trim();
+    if (shown) submoduleCommits.push(one.name);
+    if (shown || changed.includes(one.name) || await hasLocal(one, ["--all", "--reflog"])) inner.push(one);
+  }
+  return { inner, submoduleCommits: submoduleCommits.sort() };
+}
+/**
+ * What is left of a worktree whose working directory somebody removed: its own git directory, until git forgets the worktree. The commits
+ * only it points at are read and saved there as in the worktree. Null when git knows nothing of the worktree.
+ */
+export async function leftBehind(repository: string, cwd: string): Promise<{ directory: string; inner: InnerGit[]; submoduleCommits: string[] } | null> {
+  const root = join(await line(repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), "worktrees");
+  for (const name of await readdir(root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error; })) {
+    const directory = join(root, name), at = (await readFile(join(directory, "gitdir"), "utf8").catch(() => "")).trim();
+    if (at && resolvePath(directory, at) === join(cwd, ".git")) return { directory, ...await withLocal(await stored(directory), new Map(), []) };
+  }
+  return null;
+}
 /** The commit each pointer of the index stands at, those of submodules too, by path. */
 async function pointedAt(cwd: string): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   for (const path of ["", ...await submodules(cwd)])
-    for (const row of (await git(join(cwd, path), ["ls-files", "--stage", "-z"])).split("\0"))
+    for (const row of (await git(join(cwd, path), ["ls-files", "--stage", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0"))
       if (row.startsWith("160000 ")) found.set(`${path ? `${path}/` : ""}${row.slice(row.indexOf("\t") + 1)}`, row.split(" ")[1]!);
   return found;
 }
@@ -468,16 +564,7 @@ export async function standing(cwd: string): Promise<Standing> {
     stamps.push(info ? `${info.size}:${info.mtimeMs}:${info.ctimeMs}` : "");
   }
   const gone = { names: [...unsaved, ...ignored.names], partial: ignored.partial, stamps };
-  const inner: InnerGit[] = [], submoduleCommits: string[] = [], pointed = await pointedAt(cwd);
-  for (const one of await innerGitDirectories(cwd, all)) {
-    const at = pointed.get(one.name);
-    // Shown: on a ref (stashes and tags too), at HEAD, or pointed at. Saved: also what only the reflog still holds.
-    const shown = await hasLocal(one, ["--exclude=refs/evoloop/*", "--all"]) ||
-      !!at && !!(await inGit(one, ["rev-list", "-n1", at, "--not", "--remotes"]).catch(() => "")).trim();
-    if (shown) submoduleCommits.push(one.name);
-    if (shown || state.nested.includes(one.name) || await hasLocal(one, ["--all", "--reflog"])) inner.push(one);
-  }
-  submoduleCommits.sort();
+  const { inner, submoduleCommits } = await withLocal(await innerGitDirectories(cwd, all), await pointedAt(cwd), state.nested);
   const { nested: _dirty, ignored: _all, ...rest } = state;
   return { ...rest, ignored: gone, repositories, inner, submoduleCommits,
     mark: markOf(state.mark, { ...gone, repositories: [...repositories, "", ...submoduleCommits] }) };
@@ -495,10 +582,10 @@ export async function keepDiscarded(cwd: string, id: string, tree: string): Prom
   await git(cwd, ["update-ref", ref, await commitOf(cwd, tree, `discarded changes of own session ${id}`)]);
   return ref;
 }
-/** Commits that only the worktree pointed at stay under a ref of their own, which nothing expires. */
+/** Commits that only the worktree pointed at stay under refs of their own, which nothing expires. */
 export async function keepCommits(cwd: string, id: string): Promise<void> {
-  const head = await line(cwd, ["rev-parse", "HEAD"]);
-  await git(cwd, ["update-ref", `refs/evoloop/commits/${id}-${head.slice(0, 12)}`, head]);
+  const tips = [...await onNoBranch(cwd) ? [await line(cwd, ["rev-parse", "HEAD"])] : [], ...await putAside(await gitDirectory(cwd))];
+  for (const tip of tips) await git(cwd, ["update-ref", `refs/evoloop/commits/${id}-${tip.slice(0, 12)}`, tip]);
 }
 /**
  * Short file names for what is saved of directories, since a path written out can pass what a file name may hold. Which is which is
@@ -524,6 +611,7 @@ export async function keepNested(cwd: string, id: string, inner: readonly InnerG
       if (state.files) await git(module.checkout, ["update-ref", DISCARDED,
         await commitOf(module.checkout, state.tree, `discarded in submodule of own session ${id}`)]);
     }
+    for (const tip of await putAside(module.directory)) await inGit(module, ["update-ref", `refs/evoloop/aside/${tip.slice(0, 12)}`, tip]);
     // A bundle takes refs: what only the reflog or an older stash holds is given one first, in the copy that is about to go.
     const rows = (await inGit(module, ["rev-list", "--parents", "--all", "--reflog", "--not", "--remotes"])).split("\n")
       .filter(Boolean).map(row => row.split(" "));
@@ -572,34 +660,52 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
 }
 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
-export const OLDER = "推送没成功，GitHub 上还是旧的一版。";
+export const STILL_OLD = "GitHub 上还是旧的一版。", NOT_PUSHED = "推送没成功，", OLDER = NOT_PUSHED + STILL_OLD;
+/** Why nothing was looked at any further, and why nothing is known though the commits got there. */
+export const UNCOMMITTED = "还有没提交的改动。", UNREAD = "查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
+/**
+ * The open pull request of this branch, from the repository its commits go to: somebody else's fork may have a branch of the same name, and so may the
+ * repository the user's own fork was made from. With more than one it is the one already recorded. Null when there is none; throws when `gh` cannot
+ * say, which is not the same.
+ */
+export async function openPullRequest(cwd: string, branch: string, recorded: number | null = null, signal?: AbortSignal): Promise<OwnSessionPullRequest | null> {
+  const found = JSON.parse(await gh(cwd, ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state,isCrossRepository,headRepositoryOwner", "--limit=20"],
+    30_000, signal)) as Array<{ number: number; url: string; isCrossRepository?: boolean; headRepositoryOwner?: { login?: string } | null }>;
+  // Where `origin` is the user's own fork, what goes from it to the repository it was forked from is theirs.
+  const owner = found.length ? /[/:]([^/:]+)\/[^/]+$/.exec(await attempt(cwd, ["remote", "get-url", "origin"]) ?? "")?.[1]?.toLowerCase() : undefined;
+  const byName = found.filter(value => !!owner && value.headRepositoryOwner?.login?.toLowerCase() === owner);
+  // None by that name: `origin` may still go by the one its owner had before.
+  const ours = byName.length ? byName : found.filter(value => !value.isCrossRepository);
+  const one = ours.find(value => value.number === recorded) ?? ours[0];
+  return one ? { number: one.number, url: one.url, state: "open" } : null;
+}
 /**
  * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
- * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed.
+ * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed. `known` is false where
+ * GitHub did not answer: then `missing` says why not, and nothing is known to be missing. `again`: it was asked for some time ago, and what is not on
+ * GitHub now may have been committed since; that is not said to be a push that failed. `changedSince`: everything was committed when it was asked for,
+ * so what is not committed now is newer than the question and no part of the answer.
  */
-export async function pullRequestFacts(cwd: string, branch: string): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
+export async function pullRequestFacts(cwd: string, branch: string, { again = false, changedSince = false, recorded = null, signal }: { again?: boolean; changedSince?: boolean; recorded?: number | null; signal?: AbortSignal } = {}): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
   /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
-  pushed: "none" | "unread" | null }> {
+  pushed: "none" | "unread" | null; known: boolean }> {
   const state = await workingState(cwd);
-  const nothing = (missing: string, pushed: "none" | "unread" | null = null) => ({ pullRequest: null, missing, mark: state.mark, pushed });
-  if (state.dirty) return nothing("还有没提交的改动。");
+  const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true) => ({ pullRequest: null, missing, mark: state.mark, pushed, known });
+  if (state.dirty && !changedSince) return nothing(UNCOMMITTED);
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
   const remote = await git(cwd, ["ls-remote", "origin", `refs/heads/${branch}`], { timeoutMs: 30_000 }).then(said => said.split("\t")[0]!, () => null);
-  if (remote === null) return nothing("连不上 GitHub，不知道推上去没有。");
+  if (remote === null) return await attempt(cwd, ["remote", "get-url", "origin"]) ? nothing("连不上 GitHub。", null, false) : nothing("这个仓库没有叫 origin 的远端。");
   if (remote !== head) {
     // Older only where what is there leads to ours. Anything else was put there by somebody else, or is not here to be compared.
     const older = remote !== "" && await attempt(cwd, ["merge-base", "--is-ancestor", remote, head]) !== null;
-    return nothing(!remote ? "推送没成功，GitHub 上还没有这条分支。" : older ? OLDER : "推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。");
+    return nothing((again ? "" : NOT_PUSHED) + (!remote ? "GitHub 上还没有这条分支。" : older ? STILL_OLD : "GitHub 上有本地没有的改动。再试一次，它会先合进来。"));
   }
-  let found: Array<{ number: number; url: string; state: string }>;
-  try {
-    found = JSON.parse(await run("gh", ["pr", "list", `--head=${branch}`, "--state=open", "--json=number,url,state", "--limit=1"],
-      { cwd, timeoutMs: 30_000, env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) }));
-  } catch { return nothing("查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", "unread"); }
-  const first = found[0];
-  return first ? { pullRequest: { number: first.number, url: first.url, state: "open" }, missing: null, mark: state.mark, pushed: null } : nothing("这条分支还没有开着的 PR。", "none");
+  let pullRequest: OwnSessionPullRequest | null;
+  try { pullRequest = await openPullRequest(cwd, branch, recorded, signal); }
+  catch { return nothing(UNREAD, "unread", false); }
+  return pullRequest ? { pullRequest, missing: null, mark: state.mark, pushed: null, known: true } : nothing("这条分支还没有开着的 PR。", "none");
 }
 
 /** What `gh` says of a pull request now. */
@@ -611,6 +717,7 @@ export interface PullRequestDetails extends PullRequestNow {
   mergeable: boolean | null;
   /** The commit it is on the main line as; null while it is not merged, or when `gh` does not say. */
   mergeCommit: string | null;
+  createdAt: string | null;
   files: string[];
   /** False when there are more files than `gh` names. */
   allFiles: boolean;
@@ -631,26 +738,25 @@ export async function pullRequestState(repository: string, url: string, timeoutM
 }
 export async function pullRequestDetails(repository: string, url: string, timeoutMs = 20_000, signal?: AbortSignal): Promise<PullRequestDetails> {
   const found = await askPullRequest(repository, url,
-    "state,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,additions,deletions,statusCheckRollup", timeoutMs, signal);
+    "state,createdAt,headRefOid,mergedAt,mergeCommit,isDraft,title,body,baseRefName,mergeable,files,changedFiles,additions,deletions,statusCheckRollup", timeoutMs, signal);
   const text = (value: unknown) => typeof value === "string" ? value : "", list = (value: unknown) => Array.isArray(value) ? value as unknown[] : [];
   const files = list(found.files).map(value => text((value as { path?: unknown } | null)?.path)).filter(Boolean);
   const size = { files: found.changedFiles, added: found.additions, removed: found.deletions };
   return { ...pullRequestNow(found), title: text(found.title), body: text(found.body), base: text(found.baseRefName),
     mergeable: found.mergeable === "MERGEABLE" ? true : found.mergeable === "CONFLICTING" ? false : null,
-    mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
+    createdAt: text(found.createdAt) || null, mergeCommit: text((found.mergeCommit as { oid?: unknown } | null | undefined)?.oid) || null,
     files, allFiles: found.changedFiles === files.length, size: Object.values(size).every(Number.isSafeInteger) ? size as OwnSessionChanges : null, checks: list(found.statusCheckRollup).map(checkOf) };
 }
 async function askPullRequest(repository: string, url: string, fields: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<Record<string, unknown>> {
   const cwd = await directoryExists(repository) ? repository : tmpdir();
-  const said = await new Promise<string>((resolve, reject) => {
-    // Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever.
-    execFile("gh", ["pr", "view", url, `--json=${fields}`], { cwd, timeout: timeoutMs, signal,
-      killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8",
-      env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
-    (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
-  });
-  return JSON.parse(said) as Record<string, unknown>;
+  return JSON.parse(await gh(cwd, ["pr", "view", url, `--json=${fields}`], timeoutMs, signal)) as Record<string, unknown>;
 }
+/** Killed outright when it takes too long or the service stops: a `gh` that ignores the polite signal must not hold the lookup for ever. */
+const gh = (cwd: string, args: readonly string[], timeoutMs: number, signal: AbortSignal | undefined) => new Promise<string>((resolve, reject) => {
+  execFile("gh", [...args], { cwd, timeout: timeoutMs, signal, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, encoding: "utf8",
+    env: environment(["SSH_AUTH_SOCK", "GH_CONFIG_DIR", "GH_HOST"], { GH_PROMPT_DISABLED: "1" }) },
+  (error, stdout, stderr) => error ? reject(new Error((stderr.trim() || error.message).slice(0, 300))) : resolve(stdout));
+});
 function pullRequestNow(found: Record<string, unknown>): PullRequestNow {
   const mergedAt = typeof found.mergedAt === "string" && found.mergedAt ? found.mergedAt : null;
   const state = found.state === "MERGED" || mergedAt ? "merged" : found.state === "CLOSED" ? "closed" : found.state === "OPEN" ? "open" : null;

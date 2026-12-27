@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { hasDecisionAuthority, isProjectMember, type Principal } from "@evoloop/contracts";
 import type { CapabilityVerdict } from "@evoloop/contracts/capabilities";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
-import { isPassingWait } from "@evoloop/contracts/session-messages";
+import { isPassingWait, waitCodeOf } from "@evoloop/contracts/session-messages";
 import { DomainError } from "@evoloop/contracts/ports";
-import type { WorkflowService } from "@evoloop/core";
+import { IMPROVEMENT_METHOD, type WorkflowService } from "@evoloop/core";
 import { ConfigurationSectionClosed } from "../configuration-sections.js";
 import { confirmationRequest, runInstruction, type ReworkSource } from "./dispatch-text.js";
 
@@ -24,7 +24,10 @@ const reassignReason = (entryId: string) => `Session line: assigned on the start
 const failedMessage = new Set(["failed", "cancelled", "unknown", "manual_pending"]);
 /** How long the Session may take to answer once the confirmation request has reached it (counted from delivery). */
 export const DEFAULT_CONFIRMATION_TIMEOUT_MS = 60 * 60 * 1000;
-/** How long the request may wait undelivered behind the Session's other input (counted from entering the confirm step) before the entry is suspended. */
+/**
+ * How long the request may wait undelivered behind the Session's other input before the entry is suspended: counted from entering the confirm
+ * step, without the time its provider was paused or the instance wound down.
+ */
 export const DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 
 /** A stable UUID for one purpose, so a replayed step carries the same operation id. */
@@ -237,10 +240,11 @@ export class SessionLinePump {
     const detail = await wf.getTask(lead, projectId, entry.taskId);
     const task = detail.task;
     // A rework entry carries the delivery and observation that sent the Task back; the texts to the Session quote them.
-    const rework = (d: typeof detail): ReworkSource | null => {
+    const rework = async (d: typeof detail): Promise<ReworkSource | null> => {
       if (entry.source !== "rework" || !entry.reworkDeliveryId) return null;
       if (entry.reworkLiveUseId) return { deliveryId: entry.reworkDeliveryId, observationId: null, observation: null,
-        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null } };
+        liveUse: { id: entry.reworkLiveUseId, record: d.completion?.liveUse?.records.find(item => item.id === entry.reworkLiveUseId) ?? null,
+          takeOut: d.revision.method === IMPROVEMENT_METHOD && await wf.improvementOn(projectId) } };
       return entry.reworkObservationId ? { deliveryId: entry.reworkDeliveryId, observationId: entry.reworkObservationId,
         observation: d.observations?.find(o => o.id === entry.reworkObservationId) ?? null } : null;
     };
@@ -286,7 +290,7 @@ export class SessionLinePump {
       if (!await wf.getSessionMessageRecord(lead, projectId, entry.messageId!)) {
         const posted = await step({ type: "session.message.post", projectId, operationId: lineIntentId("message-op", entry.id, String(entry.attempt), String(entry.stepTry)),
           messageId: entry.messageId!, target: { kind: "owned", sessionId: entry.sessionId }, context: { taskId: entry.taskId, taskRevisionId: task.currentRevisionId },
-          content: confirmationRequest(task.title, projectId, task.id, task.version, assigned?.version ?? 1, rework(detail)) });
+          content: confirmationRequest(task.title, projectId, task.id, task.version, assigned?.version ?? 1, await rework(detail)) });
         if (posted.kind !== "ok") return;
       }
       await step({ type: "line.advance", projectId, operationId: lineIntentId("advance-confirm", entry.id, String(entry.attempt), String(entry.version)),
@@ -306,11 +310,19 @@ export class SessionLinePump {
       const confirmation = assignment ? await wf.getAssignmentConfirmation(lead, projectId, entry.taskId, assignment.version) : null;
       if (!assignment || !confirmation) {
         const now = this.deps.now?.() ?? Date.now();
-        const sinceEntry = now - Date.parse(entry.updatedAt);
         if (message.state === "queued") {
           // Not delivered yet: the Session cannot answer a request it has not been given, so the answer period is not running.
-          if (sinceEntry > (this.deps.confirmationDeliveryTimeoutMs ?? DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS))
+          const limit = this.deps.confirmationDeliveryTimeoutMs ?? DEFAULT_CONFIRMATION_DELIVERY_TIMEOUT_MS;
+          const waited = now - Date.parse(entry.updatedAt);
+          if (waited <= limit) return;
+          // While the provider was paused (a spent quota lasts hours or days) or the instance wound down, nothing could reach the Session: that
+          // time does not count.
+          if (waited - await wf.sessionPausedMs(lead, projectId, entry.sessionId, entry.updatedAt, new Date(now).toISOString()) <= limit) return;
+          // What does not count is not what used up the time, though the message may still say so.
+          const code = waitCodeOf(message.blockedReason);
+          if (!message.blockedReason || ["SESSION_BUSY", "SESSION_INPUT_BUSY", "PROVIDER_HELD", "DRAINING"].includes(code ?? ""))
             await this.suspend(projectId, entry, lead, "CONFIRMATION_NOT_DELIVERED", "the confirmation request stayed undelivered behind the Session's other input");
+          else await this.suspend(projectId, entry, lead, "MESSAGE_UNDELIVERED", `the confirmation request waited too long: ${message.blockedReason}`);
         } else {
           // Delivered: the answer period starts when the request left the queue (the message's last update), never before the confirm step began.
           const waited = now - Math.max(Date.parse(entry.updatedAt), Date.parse(message.updatedAt));
@@ -353,7 +365,7 @@ export class SessionLinePump {
     }
     const reserved = await step({ type: "runtime.run.reserve", projectId, operationId: entry.reserveOperationId!, runId, taskId: entry.taskId,
       sessionId: entry.sessionId, expectedVersion: current.version,
-      input: runInstruction(current.title, projectId, current.id, rework(await wf.getTask(lead, projectId, entry.taskId))) });
+      input: runInstruction(current.title, projectId, current.id, await rework(await wf.getTask(lead, projectId, entry.taskId))) });
     if (reserved.kind !== "ok") return;
     await step({ type: "line.started", projectId, operationId: lineIntentId("started", entry.id, String(entry.attempt), String(entry.version)),
       entryId: entry.id, expectedVersion: entry.version, runId });
