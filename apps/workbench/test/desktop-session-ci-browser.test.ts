@@ -276,7 +276,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await inside(list, width, `at ${width} the list`);
       assert.equal(await body.isVisible(), false, `at ${width} both at once`);
       await list.getByRole("button", { name: /改过的/ }).click();
-      await list.getByRole("button", { name: /notes\.md/ }).click();
+      await list.getByRole("treeitem", { name: /notes\.md/ }).click();
       await body.getByText(stepLine).waitFor({ timeout: 5_000 });
       assert.equal(await list.isVisible(), false);
     }
