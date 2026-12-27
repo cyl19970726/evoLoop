@@ -238,15 +238,17 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
 
   await t.test("who handed it over and who tried it is told by what they sign with; by one that several sign with, or that is all there is of a name, nobody is", async t => {
     const day = itsTask(), title = "团队交接报错修复", key = `resource:task:${uuid(410)}`, whole = day.resources[key] as { data: { deliveries: object[] } }, file = day.resources["resource:teamFile"] as { data: { members: object[] } };
+    const list_ = day.resources["resource:openWork"] as { data: { tasks: Array<{ id: string; at: object }> } }, asks = (n: number) => ({ ...list_, data: { ...list_.data, tasks: list_.data.tasks.map(one => one.id === uuid(n) ? { ...one, at: { ...one.at, by: "as-7" } } : one) } });
     const tried = { id: "o1", deliveryId: "d1", observer: "as-7", actorId: "as-7", observerKind: "agent", result: "used", reason: "", evidence: "换了三次，都没有红字。", createdAt: at("14:00"), conditionReview: null };
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, [key]: { ...whole, data: { ...whole.data, observations: [tried], deliveries: whole.data.deliveries.map(one => ({ ...one, submittedByActorId: "as-5" })) } } } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": asks(410), [key]: { ...whole, data: { ...whole.data, observations: [tried], deliveries: whole.data.deliveries.map(one => ({ ...one, submittedByActorId: "as-5" })) } } } });
     await page.setViewportSize({ width: 1440, height: 900 }); await toWork(page); await list(page, "等太久了").getByRole("button", { name: title }).click(); await column(page, title).getByText("PR 的检查还在跑").waitFor({ timeout: 5_000 });
     const signed = async () => (await said(page, title, "走到哪一步")).filter(line => /交了|试过/.test(line)); assert.deepEqual(await signed(), ["11:54 开发甲交了", "14:00 独立体验试过，通过"]);
+    // It is that one of the team, and not only somebody of that name: what they are at is told too.
+    assert.ok((await said(page, title, "走到哪一步")).includes("13:57 独立体验正在忙“登录页移动端修复”"));
     await push(page, "resource:teamFile", { ...file, data: { ...file.data, members: file.data.members.map((one, n) => n === 1 ? { ...one, actorId: "as-5" } : n === 2 ? { ...one, actorId: "as-7" } : one) } });
     await column(page, title).getByText("有人交了").waitFor({ timeout: 3_000 }); assert.deepEqual(await signed(), ["11:54 有人交了", "14:00 有人试过，通过"]);
     // The goal map had no name for who is to try it, and gives what they sign with.
-    const map = day.resources["resource:goalMap"] as { data: { tasks: Array<{ id: string }> } }, open_ = day.resources["resource:openWork"] as { data: { tasks: Array<{ id: string; at: object }> } };
-    await push(page, "resource:openWork", { ...open_, data: { ...open_.data, tasks: open_.data.tasks.map(one => one.id === uuid(403) ? { ...one, at: { ...one.at, by: "as-7" } } : one) } });
+    const map = day.resources["resource:goalMap"] as { data: { tasks: Array<{ id: string }> } }; await push(page, "resource:openWork", asks(403));
     await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: map.data.tasks.map(one => one.id === uuid(403) ? { ...one, waitingOn: "as-7" } : one) } }); await page.waitForTimeout(200);
     assert.equal((await page.getByRole("main").innerText()).includes("as-7"), false);
   });
