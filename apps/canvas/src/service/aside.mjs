@@ -14,7 +14,7 @@ import { constants, copyFileSync, existsSync, linkSync, readFileSync, readdirSyn
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { SIDE, safePath } from "../board/format.mjs";
-import { CanvasError, hash, lies, linked, plain } from "./files.mjs";
+import { CanvasError, hash, lies, linkIn, linked, plain } from "./files.mjs";
 
 /** `was` and `now` by their hash, null where there was nothing or is to be nothing. `path` is "" where it cannot be told. `hand`: made for the person, by the page's save or by putting theirs back. `stamp`: size and time of what was moved aside. `state`: which of its files are there. `begun`: moved aside, and the change is not over. @typedef {{ dir: string, at: number, path: string, was: string | null, now: string | null, hand: boolean, stamp: string, state: string, begun: boolean }} Change */
 
@@ -75,7 +75,7 @@ export function half(one, stands) {
 
 /**
  * Puts `next` where `was` stands (null: nothing); null as `next` takes it away. False, and nothing is changed, when something else stands there by now.
- * Runs under the lock; `Folder.put` has seen that no part of the path is a link. @param {string} root @param {string} path @param {string | Buffer | null} was @param {string | Buffer | { file: string } | null} next @param {boolean} [hand] for the person
+ * Runs under the lock; `Folder.put` has seen that no part of the path is a link, and it is seen again right before a file is moved or put. @param {string} root @param {string} path @param {string | Buffer | null} was @param {string | Buffer | { file: string } | null} next @param {boolean} [hand] for the person
  */
 export async function put(root, path, was, next, hand = false) {
   const full = join(root, path);
@@ -89,7 +89,7 @@ export async function put(root, path, was, next, hand = false) {
     await writeFile(about, say(was)); if (given) place(given, to); else await writeFile(to, /** @type {string | Buffer | null} */ (next) ?? "");
     // From here to the end of the change nothing is waited for: at its place there is no file meanwhile.
     if (was !== null) {
-      try { renameSync(full, old); moved = true; } catch (error) {
+      plain(root, path); try { renameSync(full, old); moved = true; } catch (error) {
         const { code } = /** @type {any} */ (error); if (code === "ENOENT") return false;
         throw code === "EXDEV" ? new CanvasError(`${SIDE} 在另一块盘上，${path} 没有存，原来的没动。让它和画布在同一块盘上`, "DRIVE") : error;
       }
@@ -102,9 +102,11 @@ export async function put(root, path, was, next, hand = false) {
         unlinkSync(to); if (back === "same") unlinkSync(old); return false;
       }
     }
-    const over = next === null || !!place(to, full); unlinkSync(to);
+    plain(root, path); const over = next === null || !!place(to, full); unlinkSync(to);
     return over;
   } catch (error) {
+    // Its folder has become a link: nothing goes through it, also not what stood there. It stays here as a change that is not over, and is kept and said.
+    if (moved && linkIn(root, path)) throw error;
     // Whatever went wrong, it is not to be that nothing stands there. A new name takes no room on a full drive.
     if (moved && !existsSync(full)) { try { if (place(old, full) === "same") unlinkSync(old); } catch { if (!existsSync(full)) renameSync(old, full); } }
     rmSync(to, { force: true });

@@ -244,9 +244,11 @@ test("a board that is a link is shown to nobody and stays: it cannot be saved, t
 test("nothing is done by half for a link: a canvas whose list or side folder is one is not opened, and of several boards none goes when one cannot", async () => {
   for (const path of [LIST, ".canvas"]) { const { dir, at } = await canvas(), own = await others(); await rm(at(path), { recursive: true, force: true }); await symlink(join(own, path === LIST ? "list.json" : "."), at(path)); await assert.rejects(Folder.open(dir), { code: "LINK", message: new RegExp(`^${path.replace(".", "\\.")}：这是个链接`) }); }
   const { folder, at, text } = await canvas(), { n } = await folder.sure("先留一版", "使用者"), own = await others(); await symlink(own, at("door")); await assert.rejects(folder.alone(() => folder.put("door/new.dc.html", null, mine)), { code: "LINK", message: /^door：/ }); assert.equal(existsSync(join(own, "new.dc.html")), false); await writeFile(at(A), theirs); await rm(at(B)); await symlink("weg.html", at(B));
-  await assert.rejects(folder.remove([A, B], "智能体"), { code: "LINK" }); assert.equal(await text(A), theirs); await assert.rejects(folder.restore(n, [], "智能体"), { code: "LINK" }); assert.equal(await text(A), theirs);
+  await assert.rejects(folder.remove([A, B], "智能体"), { code: "LINK" }); assert.equal(await text(A), theirs); for (const paths of [[A, B], []]) { await assert.rejects(folder.restore(n, paths, "智能体"), { code: "LINK" }); assert.equal(await text(A), theirs); }
 });
 test("two canvases put together where one has a link: that board and that picture stay as they are and are named, the others come", async () => {
+  // Where the picture that gives way cannot be put beside, it does not give way.
+  { const my = await canvas(), his = await canvas(); for (const one of [my, his]) { await writeFile(one.at("p.png"), "图一"); await writeFile(one.at(B), page("第一段", '<img src="p.png">')); } for (const { path, body } of await goesAlong(my.folder)) { await mkdir(join(his.at(path), ".."), { recursive: true }); await writeFile(his.at(path), body); } await writeFile(his.at("p.png"), "图二"); await mkdir(my.at(".canvas"), { recursive: true }); await writeFile(my.at(".canvas/replaced"), "是个文件"); await assert.rejects(takeIn(my.folder, his.folder, "对方"), { code: "EEXIST" }); assert.equal(await my.text("p.png"), "图一"); await rm(my.at(".canvas/replaced")); assert.match((await takeIn(my.folder, his.folder, "对方")).came.join(), /换了 p\.png，原来的留在 \.canvas\/replaced/); assert.equal(await my.text("p.png"), "图二"); }
   for (const side of ["mine", "theirs"]) {
     const C = "里面/C.dc.html", my = await canvas(); await mkdir(my.at("里面")); await writeFile(my.at(C), was); const shown = page("第一段", '<img src="p.png">'); await writeFile(my.at("p.png"), "图一"); await writeFile(my.at(B), shown); const dir = await fresh(); await mkdir(join(dir, "里面"));
     for (const path of [LIST, A, B, C, "p.png"]) await writeFile(join(dir, path), await readFile(my.at(path))); for (const { path, body } of await goesAlong(my.folder)) { await mkdir(join(dir, path, ".."), { recursive: true }); await writeFile(join(dir, path), body); }
@@ -256,6 +258,33 @@ test("two canvases put together where one has a link: that board and that pictur
     assert.equal(await my.text(B), next, side); assert.equal(came.length, 1, came.join()); for (const path of [A, "p.png"]) assert.match(said, new RegExp(`${path}.*${side === "mine" ? "你" : "对方"}那边的 ${path}：这是个链接`), side);
     const mine_ = path => readFile(my.at(side === "mine" ? `.${path}` : path), "utf8"); assert.equal(await mine_(A), was, side); assert.equal(await mine_("p.png"), "图一", side); assert.match(said, new RegExp(`${C}.*没有动。${side === "mine" ? "你" : "对方"}那边的 里面：这是个链接`), side); assert.equal(await readFile(my.at(side === "mine" ? ".里面/C.dc.html" : C), "utf8"), was, side); assert.equal((await my.index()).boards[A].title, "甲", side);
   }
+});
+test("a sent folder whose canvas is a link opens nothing elsewhere; in a canvas such a one is named, and its boards are no other canvas's", async () => {
+  for (const [name, page_] of [["canvas", true], ["project", false]]) { const my = await canvas(), before = whole(my.dir), sent = await fresh(); if (page_) await writeFile(join(sent, "index.html"), "x"); await symlink(my.dir, join(sent, name)); await assert.rejects(Folder.open(sent), { code: "LINK", message: new RegExp(`/${name}：这是个链接`) }); assert.deepEqual(whole(my.dir), before); }
+  for (const [link, to] of [["sub/project", "."], ["sub/canvas.json", "canvas.json"]]) {
+    const C = "sub/C.dc.html", my = await canvas(); await mkdir(my.at("sub")); await writeFile(my.at(C), was); await my.folder.changeIndex(({ index }) => { index.boards[C] = { x: 0, y: 900, w: 600, h: 300, title: "丙" }; });
+    const sent = await fresh(); await mkdir(join(sent, "sub")); for (const path of [LIST, A, B, C]) await writeFile(join(sent, path), await readFile(my.at(path))); for (const { path, body } of await goesAlong(my.folder)) { await mkdir(join(sent, path, ".."), { recursive: true }); await writeFile(join(sent, path), body); }
+    const outside = await canvas(), before = whole(outside.dir); await symlink(join(outside.dir, to), join(sent, link)); await writeFile(join(sent, A), theirs);
+    const other = await Folder.open(sent), { files, trouble } = await other.read(); assert.ok(files[C], link); assert.ok(trouble.some(say => say.startsWith(`${link}：`) && LINKED.test(say)), trouble.join()); assert.equal((await other.save({ files: [{ path: C, text: was, base: hash(was), from: was }] })).ok, true);
+    await takeIn(my.folder, other, "对方"); assert.equal(await my.text(C), was, link); assert.equal(await my.text(A), theirs); assert.ok((await my.index()).boards[C]); assert.deepEqual(whole(outside.dir), before);
+  }
+});
+test("where what gives way is to be kept is a link: it is said before anything is changed", async () => {
+  const one = await canvas(), own = await others(), before = whole(own); await one.folder.keep("先留一版", "使用者"); await symlink(own, one.at(".canvas/replaced")); const list_ = await readFile(one.at(LIST), "utf8");
+  for (const work of [() => one.folder.changeIndex(({ index }) => { index.boards[A].title = "命令起的"; }), () => one.save(mine, was), () => one.folder.remove([A], "智能体")]) await assert.rejects(work(), { code: "LINK", message: /^\.canvas\/replaced：/ });
+  assert.equal(await readFile(one.at(LIST), "utf8"), list_); assert.equal(await one.text(A), was); assert.deepEqual(whole(own), before);
+});
+test("the folder of a board becomes a link in the middle of a change: nothing is written or taken away there, and what stood there is kept and said", async t => {
+  const C = "sub/C.dc.html";
+  // Right before the file is moved aside, and right after; saved and taken away.
+  for (const when of ["before", "after"]) for (const next of [mine, null]) for (const there of ["the same folder", "another"]) {
+    const { dir, folder, at } = await canvas(), own = await fresh(), how = `${when}, ${next ? "saved" : "taken away"}, ${there}`; await mkdir(at("sub")); await writeFile(at(C), was); await folder.ownSide();
+    const swap = () => { real.renameSync(at("sub"), join(own, "sub")); if (there === "another") { fs.mkdirSync(join(own, "leer")); } fs.symlinkSync(join(own, there === "another" ? "leer" : "sub"), at("sub")); }, real = { renameSync: fs.renameSync, writeFile: fs.promises.writeFile }; let done = false;
+    if (when === "after") t.mock.method(fs, "renameSync", (from, to) => { real.renameSync(from, to); if (!done && from === at(C)) { done = true; swap(); } });
+    else t.mock.method(fs.promises, "writeFile", async (to, ...more) => { await real.writeFile(to, ...more); if (!done && String(to).endsWith("/new")) { done = true; swap(); } });
+    syncBuiltinESMExports(); try { await assert.rejects(folder.alone(() => folder.put(C, was, next)), { code: "LINK", message: /^sub：/ }, how); } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
+    assert.ok(done, how); assert.deepEqual(whole(own).filter(([, body]) => body !== undefined).map(([, body]) => body), when === "before" ? [was] : [], how);
+    const said = (await folder.byHand()).join("\n"); if (when === "before") continue; const where = /换 sub\/C\.dc\.html 换到一半程序就停了，原处是个链接，放不回去，另一份放在 (\S+)/.exec(said)?.[1]; assert.ok(where, `${how}: ${said}`); assert.equal(readFileSync(join(dir, where), "utf8"), was); }
 });
 test("a board the person has written in becomes a link, for a while or in the middle of a save: nothing goes through it, and their words are still known", async t => {
   const { folder, at, text, save } = await canvas(); await save(mine, was); await writeFile(at("真的.html"), was); await rm(at(A)); await symlink("真的.html", at(A));

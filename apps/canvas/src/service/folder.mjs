@@ -18,18 +18,21 @@ export const TYPES = /** @type {Record<string, string>} */ ({ ".html": "text/htm
 export const LIMITS = { board: 2 * 1024 * 1024, asset: 16 * 1024 * 1024, boards: 400 };
 
 const here = (/** @type {string} */ path) => stands(path, INDEX);
-/** The folder that is a canvas itself: it holds the index, or its `project/` does, as Claude's own canvases have it, or the `canvas/` beside the page of what was taken along. @param {string} dir */
+/** The folder that is a canvas itself: it holds the index, or its `project/` does, as Claude's own canvases have it, or the `canvas/` beside the page of what was taken along. Not one of these two that is a link: the folder may have come from somebody else. @param {string} dir */
 export function ownCanvas(dir) {
-  const at = resolve(dir), own = [at, join(at, "project"), ...existsSync(join(at, "index.html")) ? [join(at, "canvas")] : []].find(here);
+  const at = resolve(dir), own = [at, ...within(at).filter(name => !linkIn(at, name)).map(name => join(at, name))].find(here);
   return own ? realpathSync(own) : null;
 }
+const within = (/** @type {string} */ at) => ["project", ...existsSync(join(at, "index.html")) ? ["canvas"] : []];
 /** The canvas that is meant by a folder: its own, or the only one right inside. @param {string} dir */
 export function canvasRoot(dir) {
   const at = resolve(dir), own = ownCanvas(at);
   if (own) return own;
   const inside = statSync(at, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(at, { withFileTypes: true }).filter(one => one.isDirectory() && !one.name.startsWith(".") && here(join(at, one.name))) : [];
   if (inside.length > 1) throw new CanvasError(`${at} 里有几张画布：${inside.map(one => one.name).join("、")}。说是哪一张`, "WHICH");
-  return inside.length ? realpathSync(join(at, inside[0].name)) : null;
+  if (inside.length) return realpathSync(join(at, inside[0].name));
+  const link = within(at).find(name => linkIn(at, name)); if (link) throw linked(join(at, link));
+  return null;
 }
 /** A lock whose program is gone, or that is held for longer than any work here takes. */
 const left = async (/** @type {string} */ lock) => { const [said, age] = await Promise.all([readText(lock), stat(lock).then(is => Date.now() - is.mtimeMs, () => 0)]); return said !== null && (age > 1000 && !alive(parseInt(said, 10)) || age > 30_000); };
@@ -87,8 +90,8 @@ export class Folder {
    */
   async late() {
     const all = changes(this.root), gone = past(all);
-    // One that cannot be put right holds up nothing else; in the end it is kept. A link where it is to be kept is said.
-    for (const one of all) try { await this.mend(one, all, gone.has(one)); } catch (error) { if (/** @type {any} */ (error).code === "LINK") throw error; if (gone.has(one)) await this.apart(one, "有一份挪到旁边的放不回去").catch(() => undefined); }
+    // One that cannot be put right holds up nothing else; in the end it is kept.
+    for (const one of all) try { await this.mend(one, all, gone.has(one)); } catch { if (gone.has(one)) await this.apart(one, "有一份挪到旁边的放不回去").catch(() => undefined); }
   }
   /** @param {import("./aside.mjs").Change} one @param {import("./aside.mjs").Change[]} all @param {boolean} over its time */
   async mend(one, all, over) {
@@ -127,6 +130,8 @@ export class Folder {
     return this.inTurn(async () => {
       if (await this.gone()) throw new CanvasError("画布的文件夹挪走了，或改了名", "MOVED");
       await this.ownSide();
+      // What gives way in a change is put there: asked before anything is changed.
+      this.own("replaced");
       const lock = this.own("lock"), late = Date.now() + 10_000, mine = `${process.pid} ${randomUUID()}`;
       for (;;) {
         const held = await open(lock, "wx").catch(error => { if (error.code === "EEXIST") return null; throw error; });
@@ -141,7 +146,9 @@ export class Folder {
   }
 
   /** The folder in this one that is a canvas by itself and holds this path: its boards are that one's, not this one's. @param {string} path @returns {string | null} */
-  another(path) { const parts = path.split("/"); for (let n = 1; n < parts.length; n++) { const sub = parts.slice(0, n).join("/"); if (ownCanvas(join(this.root, sub))) return sub; } return null; }
+  another(path) { const parts = path.split("/"); for (let n = 1; n < parts.length; n++) { const sub = parts.slice(0, n).join("/"); if (this.holds(sub)) return sub; } return null; }
+  /** Whether another canvas lies in this folder. By its own list: one that is a link says nothing, and is named like any other. @param {string} sub */
+  holds(sub) { return !this.link(`${sub}/${INDEX}`) && !!ownCanvas(join(this.root, sub)); }
   /** Every file but the side folder and what is another canvas's. @returns {Promise<string[]>} */
   /** @param {string[]} [odd] gets the boards whose name will not do @param {string[]} [links] */
   async list(odd = [], links = []) {
@@ -152,7 +159,7 @@ export class Folder {
         if (item.name.startsWith(".") || item.name === "node_modules") continue;
         if (item.isSymbolicLink()) { links.push(path); continue; }
         if (!safePath(path)) { if (item.isFile() && isBoard(item.name)) odd.push(path); continue; }
-        if (item.isDirectory()) { if (!ownCanvas(join(this.root, path))) await go(path); } else if (item.isFile()) out.push(path);
+        if (item.isDirectory()) { if (!this.holds(path)) await go(path); } else if (item.isFile()) out.push(path);
       }
     };
     await go("");

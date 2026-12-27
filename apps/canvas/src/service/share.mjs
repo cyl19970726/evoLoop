@@ -100,7 +100,8 @@ export async function takeIn(folder, other, who) {
       if (link(path)) { clash.push(`${path} 没有放进来。${link(path)}`); continue; }
       const body = await other.bytes(path), stood = had.includes(path) ? await folder.bytes(path) : null; if (!body) continue; const own = stood && hash(stood), new_ = hash(body);
       if (own === new_ || base.assets[path] === new_) continue;
-      if ((own === null || own === base.assets[path]) && await folder.put(path, stood, body)) { if (stood && own) came.push(`换了 ${path}，原来的留在 ${await asideOf(own, stood)}`); } else clash.push(`${path}：${base.assets[path] ? "两边都换了这个文件" : "两边的这个文件不一样"}，留的是你这边的，对方的放在 ${await asideOf(new_, body)}`);
+      const may = own === null || own === base.assets[path], kept = may && stood && own ? await asideOf(own, stood) : "";
+      if (may && await folder.put(path, stood, body)) { if (kept) came.push(`换了 ${path}，原来的留在 ${kept}`); } else clash.push(`${path}：${base.assets[path] ? "两边都换了这个文件" : "两边的这个文件不一样"}，留的是你这边的，对方的放在 ${await asideOf(new_, body)}`);
     }
     index.order = [...new Set([...index.order ?? [], ...Object.keys(index.boards)])].filter(path => index.boards[path]);
     const walls = joined.back.filter(one => !/^(加了|去了) \{/.test(one) && !left.some(path => one.includes(`{${path}}`))).map(one => withNames(one, index)); if (walls.length) came.push(`墙上：${walls.slice(0, 12).join("；")}${walls.length > 12 ? `；还有 ${walls.length - 12} 样` : ""}`);
