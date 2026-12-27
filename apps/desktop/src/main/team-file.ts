@@ -8,6 +8,6 @@ export const teamFileOf = (written: Pick<TeamRevision, "spec"> | null): TeamFile
   return {
     members: (spec?.members ?? []).map(({ name, roleId, actorId, sessionId }) => ({ name, roleId, actorId, sessionId: sessionId ?? null })), sender: spec?.notices?.sender ?? null,
     squads: (spec?.squads ?? []).map(squad => ({ name: squad.name, title: squad.title ?? squad.name, lead: squad.lead ?? null, members: squad.members, decides: [...squadDecides(squad)], up: squadUp(squad) })),
-    lines: spec ? teamChannels(spec).map(line => "between" in line ? { between: line.between, always: line.within === "project" } : { from: line.from, to: line.to }) : [],
+    lines: spec?.channels ? teamChannels(spec).map(line => "between" in line ? { between: line.between, always: line.within === "project" } : { from: line.from, to: line.to }) : null,
   };
 };

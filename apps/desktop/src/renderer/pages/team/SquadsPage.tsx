@@ -127,8 +127,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
     );
   };
 
-  const seats = seatsOf(members, file), faceOf = (name: string) => {
-    const seat = seats.get(name), stop = seat && stops.find(each => each.member.id === seat.id), { asks, stuck: maybe, word } = seat ? nowOf(seat) : { asks: false, stuck: false, word: null };
+  const seats = seatsOf(members, file), faceOf = (name: string, seat = seats.get(name)) => {
+    const stop = seat && stops.find(each => each.member.id === seat.id), { asks, stuck: maybe, word } = seat ? nowOf(seat) : { asks: false, stuck: false, word: null };
     return { body: mate({ id: seat?.id ?? null, name: seat?.name ?? name }, true), under: stop ? <span className="text-destructive">停住了</span> : asks || maybe ? <span className="text-warning">{asks ? "在等你" : word}</span> : word };
   };
   // Here what came to the person counts as well; of all of them it is told on 今天.
@@ -144,9 +144,10 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-7 py-4">
               {here ? <>
-                <Squad key={here.name} squad={here} file={file} members={members} me={me?.actorId ?? ""} lead={lead} said={spoke} asked={!!decisions} faceOf={faceOf} seatOf={name => seats.get(name)} onBack={() => onSquad(null)} />
+                <Squad key={here.name} squad={here} file={file} members={members} lead={lead} said={spoke} asked={!!decisions} faceOf={name => faceOf(name)} leadFace={lead && faceOf(lead.name, lead)} seatOf={name => seats.get(name)} onBack={() => onSquad(null)} />
                 {unheard && <p role="status">今天谁跟谁说过话没读到</p>}
                 {spoke && !decisions && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
+                {leftOut && <p className="text-text-secondary">今天说的话里没算进来的：{leftOut}</p>}
               </> : <>
               <div className="flex"><Parts at="squads" onGo={onPart} /></div>
               <div ref={box}>

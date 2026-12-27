@@ -30,24 +30,24 @@ function Bar({ name, count, most, look }: { name: string; count: number; most: n
   );
 }
 
-export function Squad({ squad, file, members, me, lead, said, asked, faceOf, seatOf, onBack }: { squad: TeamFile["squads"][number]; file: TeamFile; members: readonly TeamMember[]; /** This person's identity. */ me: string; lead: TeamMember | null;
+export function Squad({ squad, file, members, lead, said, asked, faceOf, leadFace, seatOf, onBack }: { squad: TeamFile["squads"][number]; file: TeamFile; members: readonly TeamMember[]; lead: TeamMember | null;
   /** What it said today. Null: not read to its end. */ said: HeardRow | null; /** Whether what came to the person was read. */ asked: boolean;
-  /** The face and the name of one, by the name in the file, and what it is at. */ faceOf: (name: string) => Node; seatOf: (name: string) => TeamMember | undefined; onBack: () => void }) {
-  const people = peopleOf(squad, members, file), leader = squad.lead && people.includes(squad.lead) ? squad.lead : null, reach = reachOf(squad, members, file, me), written = reach.among.length + reach.outside.length > 0, above = lead?.name ?? "统筹";
+  /** The face and the name of one, by the name in the file, and what it is at. */ faceOf: (name: string) => Node; leadFace: Node | null; seatOf: (name: string) => TeamMember | undefined; onBack: () => void }) {
+  const people = peopleOf(squad, members, file), leader = squad.lead && people.includes(squad.lead) ? squad.lead : null, reach = reachOf(squad, members, file), written = reach && reach.among.length + reach.outside.length > 0 ? reach : null, above = lead?.name ?? "统筹";
   const back = useRef<HTMLButtonElement>(null); useEffect(() => { if (document.activeElement === document.body) back.current?.focus({ preventScroll: true }); }, []);
   const nameOf = (name: string) => seatOf(name)?.name ?? name, ledBy = (name: string) => file.squads.find(each => each.lead === name && each.name !== squad.name);
   const outsideOf = (who: Outside, words: string): Node => {
     if (who.kind === "one") { const led = ledBy(who.name); return { body: faceOf(who.name).body, under: led ? `${led.title}组长，${words}` : words }; }
-    const other = who.kind === "squad" ? file.squads.find(each => each.name === who.name) : null;
-    return other ? { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face id={other.name} name={other.title} /><b title={other.title} className="truncate font-semibold">{other.title}</b></span>, under: words } : { body: <b className="flex h-[26px] items-center font-semibold">你</b>, under: words, faceless: true };
+    if (who.kind === "lead") return { body: leadFace?.body, under: words };
+    const { name, title } = file.squads.find(each => each.name === who.name)!; return { body: <span className="flex min-w-0 max-w-full items-center gap-2"><Face id={name} name={title} /><b title={title} className="truncate font-semibold">{title}</b></span>, under: words };
   };
-  const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["别的组", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, "bg-warning"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
+  const counts = said ? [["组里", said.own, "bg-(--role-green)"], ...said.others ? [["组外", said.others, "bg-idle"] as const] : [], [`到${above}`, said.lead, "bg-running"], ...asked ? [["到你", said.you, "bg-warning"] as const] : []] as const : [], most = Math.max(...counts.map(([, count]) => count), 0);
   return (
     <div className="@container flex flex-col gap-3.5">
       <nav aria-label="在哪" className="flex min-h-9 items-center gap-2"><button ref={back} type="button" onClick={onBack} className="rounded-sm text-text-secondary hover:text-foreground hover:underline">组织</button><span aria-hidden="true" className="text-muted-foreground">/</span><h1 className="min-w-0 truncate text-[17px] font-semibold">{squad.title}</h1></nav>
       <section aria-label={written ? "谁能找谁" : "谁在里面"}>
-        <Title more={written && (broken(reach) || !leader) && <span className="flex items-center gap-4 text-label text-text-secondary">{broken(reach) && <Legend />}{!leader && <span>{above}直接管</span>}</span>}>{written ? "谁能找谁" : "谁在里面"}</Title>
-        {written ? <ReachMap reach={reach} leader={leader} people={people} isAbove={who => who.kind === "one" && !!seatOf(who.name)?.lead} nameOf={nameOf} outsideOf={outsideOf}
+        <Title more={written && (broken(written) || !leader) && <span className="flex items-center gap-4 text-label text-text-secondary">{broken(written) && <Legend />}{!leader && <span>{above}直接管</span>}</span>}>{written ? "谁能找谁" : "谁在里面"}</Title>
+        {written ? <ReachMap reach={written} leader={leader} people={people} nameOf={nameOf} outsideOf={outsideOf}
             nodeOf={name => { const { body, under } = faceOf(name); return { body, under: name === leader ? <>组长{under && <>，{under}</>}</> : under }; }} />
           : <ul className="flex flex-wrap items-center gap-x-8 gap-y-3 rounded-lg border border-line-strong bg-card px-4 py-3.5">{people.map(name => { const { body, under } = faceOf(name); return <li key={name} className="flex min-w-0 items-center gap-2.5">{body}<span className="text-label text-text-secondary">{name === leader ? "组长" : under}</span></li>; })}
               {!leader && <li className="ml-auto text-label text-text-secondary">{above}直接管</li>}</ul>}
