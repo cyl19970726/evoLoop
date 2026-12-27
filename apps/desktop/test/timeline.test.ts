@@ -255,6 +255,7 @@ test("over the opened one: how long only where it is told since when", () => {
   // Somebody at it is told by the Turns of the day: by an old reading of them it is not said any more, as in the lines under it. A Run the list tells.
   const old = { whole: false }, byTurns = { going: true, byTurns: true as const };
   assert.deepEqual([longWords(item(byTurns), "正在试", 45 * 60_000, old), longWords(item({ going: true, waits: "work" }), "正在做", 45 * 60_000, old), longWords(item(), "等它试", 45 * 60_000, old), longWords(item(byTurns), "正在试", null, { whole: true }), longWords(item({ going: true, waits: "assign" }), "正在做", null, old)], ["", "正在做 45 分钟", "等了 45 分钟", "正在试", "正在做"], "the goal map tells it, too");
+  assert.equal(longWords(item({ ...byTurns, waits: "again", back: true }), "返工", 45 * 60_000, old), "返工", "that it was sent back no Turn tells");
 });
 
 test("it was at it, and has handed nothing over: whichever of two clocks was read first, and also in the Turn it handed over in", () => {

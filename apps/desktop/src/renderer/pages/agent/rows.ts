@@ -111,8 +111,15 @@ const timedOut: Stopped = { title: "等模型超时了", next: goOn, retry: true
 /** What stopped it in a few words, for when the service's sentence could not be read. */
 export const stopTitle = (category: string | null | undefined): string | null => category ? stops[category]?.title ?? null : null;
 const halted = "这一轮被停掉了";
-/** What closed a Session in a few words, where its Turn is not read. Null: it is not told. That a Turn broke off is written down as `interrupted` too, whoever or whatever ended it. */
-export const stopCause = (known: { gate: Pick<SessionRecoveryGate, "failureCategory"> | null; halted?: true } | null | undefined): string | null => stopTitle(known?.gate?.failureCategory) ?? (known?.halted ? halted : null);
+/**
+ * What closed a Session in a few words, where its Turn is not read. Null: it is not told. One that broke off by itself is written down as `interrupted`
+ * too; and that somebody asked for it to stop is not that it did: it may go on for all that is known, have come to its end, or never have begun.
+ */
+export function stopCause(known: { gate: Pick<SessionRecoveryGate, "causeState" | "failureCategory"> | null; halted?: boolean | undefined } | null | undefined): string | null {
+  const gate = known?.gate;
+  if (gate?.failureCategory) return stopTitle(gate.failureCategory);
+  return known?.halted && (gate?.causeState === "failed" || gate?.causeState === "interrupted") ? halted : null;
+}
 /** `byYou`: the person pressed "停下" on this Turn. */
 export function stoppedWords(turn: Pick<WorkspaceTurn, "state" | "failure">, byYou = false): Stopped {
   const failure = turn.failure;

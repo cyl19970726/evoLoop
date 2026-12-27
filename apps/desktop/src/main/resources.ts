@@ -61,7 +61,7 @@ const readRecovery: Source["read"] = async (api, projectId, id) => {
   const hold = view.gate && view.gate.phase !== "open" ? await readHold(api, projectPath(projectId, `/sessions/${id}/direct-input-capability`)) : null;
   const profile = profileOf(view.executionProfile);
   const cause = view.gate?.phase === "blocked" ? await readCause(api, projectId, view.gate) : undefined;
-  return { gate: view.gate, hold: hold ?? null, ...cause && { causeTaskId: cause.taskId, ...cause.halted && { halted: true as const } }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
+  return { gate: view.gate, hold: hold ?? null, ...cause && { causeTaskId: cause.taskId, halted: cause.halted }, ...hold === undefined ? { unread: true as const } : {}, ...view.resumesOnYourWords ? { onWords: true as const } : {},
     ...view.mayInterrupt === false ? { mayInterrupt: false as const } : {}, ...profile ? { profile } : {} };
 };
 /**
@@ -178,7 +178,7 @@ export const sources: Record<ResourceName, Source> = {
   ownOptions: { read: from(() => "/own-sessions/options") },
   // Nothing says when one has been made ready, or ended: while one is on the way, the list is read again.
   ownSessions: { read: from(() => "/own-sessions"), partial: (body: ResourceTypes["ownSessions"]) => body.some(item => item.state === "preparing" || item.state === "ending") },
-  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true || body.gate?.phase === "blocked" && body.causeTaskId === undefined },
+  recovery: { read: readRecovery, partial: (body: ResourceTypes["recovery"]) => body.unread === true || body.gate?.phase === "blocked" && (body.causeTaskId === undefined || body.halted === undefined) },
   interjectable: { read: readInterjectable },
   inputs: { read: async (api, projectId, id) => (await api.read<{ items: NativeInputView[] }>(projectPath(projectId, `/runtime/sessions/${id}/inputs`))).items },
   role: { read: from(id => `/roles/${id}`), version: (body: { version: number }) => body.version },
