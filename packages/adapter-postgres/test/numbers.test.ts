@@ -400,7 +400,7 @@ test("the first word in a group: what they said, what its assistant sent through
   await word(11, at(14, 400)); await turn("first-5", at(14, 401), at(14, 430), 1, [null]);
   await word(6, at(15, 0)); await send(at(15, 1), "pending");
   // A result written down two hours late: it was sent somewhen between.
-  await word(12, at(15, 600)); await send(at(15, 720), "sent", 0, at(15, 601));
+  await word(12, at(15, 600)); await turn("first-7", at(15, 601), at(15, 610)); await send(at(15, 720), "sent", 0, at(15, 602));
   // In a Turn of the Session the group had before.
   await turn("first-6", at(14, 600), at(14, 640), 0, [], otherGroupSession); await word(13, at(14, 601));
   // Read by the assistant of the other group when it first came, days later.
@@ -418,6 +418,7 @@ test("the first word in a group: what they said, what its assistant sent through
   const talk = await new PgNumbers(pool, projectId).at(reads => reads.groupTalk({ from: at(5, 0), to: at(13, 101) }));
   assert.deepEqual([talk.heard.map(one => [one.at, one.text]), talk.sent.map(one => [one.at, one.turnId])], [[[at(5, 0), "单子好了吗"], [at(6, 0), "单子好了吗"], [at(13, 0), "单子好了吗"], [at(13, 5), null], [at(13, 100), null]], [[at(5, 4), "first-1"], [at(13, 14), null]]], "the end is not in it, and what asks nothing is not read");
   assert.deepEqual(groups.map(id => talk.groups.find(one => one.groupId === id)!.since), [day(1), at(11, 23 * 60)], "since the group was there, and not before an hour ahead of the first Turn that was looked at");
+  assert.deepEqual((await new PgNumbers(pool, projectId).at(reads => reads.groupTalk({ from: at(15, 600), to: at(15, 721) }))).sent.map(one => [one.from, one.at, one.turnId]), [[at(15, 602), at(15, 720), "first-7"]], "in the Turn it was judged in");
   // It was kept before it was written down when it was said.
   await pool.query("UPDATE pgmigrations SET run_on='2026-11-10T00:00:00Z' WHERE name LIKE '215%'");
   try { assert.equal((await ask("group-first-reply")).before!.state, "unread"); } finally { await pool.query("UPDATE pgmigrations SET run_on='2026-10-20T00:00:00Z' WHERE name LIKE '215%'"); }
