@@ -1,8 +1,9 @@
-// What /health says beside `status`: the loops, the disk, the last good backup and the message gateway. It is open to everyone, so times and states only: no
+// What /health says beside `status`: the loops, the disk, the last good backup, the message gateway and whether work gets done. It is open to everyone, so times and states only: no
 // path, no account, no project. What cannot be read is `unknown`, never good, and none of it changes `status` or keeps the answer waiting.
 import { readFile, statfs } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { minimumFreeBytes } from "@evoloop/contracts";
+import type { WorkHealth } from "./work-health.js";
 
 /**
  * `lastRunAt`: when it last came to its end, also when what it found to do failed; null: not since the start. `on` false: this service has no such loop. One that
@@ -18,6 +19,7 @@ export interface MoreHealth {
   /** `none`: this service was not told of any backup. `unknown`: it was, and the record cannot be read. `never`: it says that none was good. */
   backup: { state: "ok" | "none" | "never" | "unknown"; lastGoodAt: string | null };
   gateway: GatewayHealth;
+  work: WorkHealth;
 }
 
 /** When each loop of the service last ran. */
@@ -72,7 +74,7 @@ export async function lastGoodBackup(file: string | undefined): Promise<MoreHeal
   return { state: "unknown", lastGoodAt: null };
 }
 
-export function moreHealth(deps: { loops: Loops; gateway: () => GatewayHealth; backupStatusFile: string | undefined; minimumFreeGib: string | undefined; waitMs?: number;
+export function moreHealth(deps: { loops: Loops; gateway: () => GatewayHealth; work: () => WorkHealth; backupStatusFile: string | undefined; minimumFreeGib: string | undefined; waitMs?: number;
   freeBytes?: () => Promise<number>; lastGoodBackup?: () => Promise<MoreHealth["backup"]> }): () => Promise<MoreHealth> {
   /** A disk that does not answer is not waited for, and asked once however many ask: whoever asks wants `status` first of all. */
   const soon = <T>(read: () => Promise<T>, without: T): () => Promise<T> => {
@@ -91,6 +93,6 @@ export function moreHealth(deps: { loops: Loops; gateway: () => GatewayHealth; b
   try { minimumBytes = minimumFreeBytes(deps.minimumFreeGib); } catch { /* not known */ }
   return async () => {
     const [freeBytes, backup] = await Promise.all([free(), good()]);
-    return { loops: deps.loops.read(), disk: { freeBytes, minimumBytes }, backup, gateway: deps.gateway() };
+    return { loops: deps.loops.read(), disk: { freeBytes, minimumBytes }, backup, gateway: deps.gateway(), work: deps.work() };
   };
 }

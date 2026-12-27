@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from "pg";
-import { HOLD_OVER_AFTER_MS, HOLD_TOLD_AFTER_MS, NEVER_BEGAN_GATE_WAIT_MS, NEVER_BEGAN_OPENINGS_AN_HOUR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS, SETTLED_GATE_MAX_AGE_MS, nextProbeAt } from "@evoloop/contracts/provider-hold";
+import { HOLD_OVER_AFTER_MS, HOLD_TOLD_AFTER_MS, NEVER_BEGAN_GATE_WAIT_MS, NEVER_BEGAN_OPENINGS_AN_HOUR, PROVIDER_RECOVERY_ACTOR, RATE_LIMITED_GATE_WAIT_MS, SETTLED_GATE_MAX_AGE_MS, holdsProvider, nextProbeAt } from "@evoloop/contracts/provider-hold";
 import { NEVER_STARTED_FAILURE_CATEGORY, REFUSED_AT_START_FAILURE_CATEGORY } from "@evoloop/contracts/session-messages";
 import type { ProviderProbeResult } from "@evoloop/contracts/runtime";
 import { MESSAGE_SENDER_SESSION_SQL, derivedUuidSql } from "./child-loss.js";
@@ -32,7 +32,11 @@ export async function claimDueProbes(db: Queryable, projectId: string, now: stri
   return claimed;
 }
 
-/** Records how a try ended. One that did not pass moves the next try; a reset time the provider gave this time replaces the older one. */
+/**
+ * Records how a try ended. One that did not pass moves the next try; a reset time the provider gave this time replaces the older one. The pause
+ * is for what the last answer said: a login that ends while the quota is spent needs a person, and waiting for the quota would not help. It is
+ * still tried, so it goes on by itself once somebody has logged in. The version stays: who reads the pause meanwhile can still release it.
+ */
 export async function settleProbe(db: Queryable, projectId: string, probe: DueProbe, result: ProviderProbeResult, now: string): Promise<void> {
   const failure = result.outcome === "refused" ? result.failure : null;
   const resetAt = failure?.quotaResetAt ?? null;
@@ -40,9 +44,12 @@ export async function settleProbe(db: Queryable, projectId: string, probe: DuePr
     WHERE project_id=$1 AND hold_id=$2 AND attempt=$3 AND finished_at IS NULL`,
     [projectId, probe.holdId, probe.attempt, now, result.outcome, failure?.category ?? null,
       (failure?.summary ?? (result.outcome === "error" ? result.detail : null))?.slice(0, 1000) ?? null, resetAt]);
+  const cause = holdsProvider(failure?.category) ? failure : null;
   if (result.outcome !== "passed")
-    await db.query("UPDATE runtime_provider_hold SET next_probe_at=$4 WHERE project_id=$1 AND hold_id=$2 AND state='held' AND probe_attempts=$3",
-      [projectId, probe.holdId, probe.attempt, nextProbeAt(probe.attempt, now, resetAt)]);
+    await db.query(`UPDATE runtime_provider_hold SET next_probe_at=$4,category=COALESCE($5,category),
+        reason=CASE WHEN category=$5 THEN reason ELSE COALESCE($6,reason) END
+      WHERE project_id=$1 AND hold_id=$2 AND state='held' AND probe_attempts=$3`,
+      [projectId, probe.holdId, probe.attempt, nextProbeAt(probe.attempt, now, resetAt), cause?.category ?? null, cause ? cause.summary.trim().slice(0, 1000) || cause.category : null]);
 }
 
 export interface ChildLossGate { sessionId: string; version: number; causeId: string; resumeMessageId: string | null; causeKind: "run" | "message"; lossReason: string; lostAt: string }

@@ -13,4 +13,7 @@ export const stoppedKey = (sessionId: string): string => `${stoppedPrefix}${sess
 /** Begins that 不好用 is chosen of a delivery and not yet recorded: a choice, not words. */
 export const unservedPrefix = "unserved:";
 export const unservedKey = (taskId: string, deliveryId: string): string => `${unservedPrefix}${taskId}:${deliveryId}`;
-export const isWordsKept = (key: string): boolean => ![askSentPrefix, taskTakenPrefix, outboxPrefix, stoppedPrefix, unservedPrefix].some(prefix => key.startsWith(prefix));
+/** Begins the record of words that went to the lead about one of the team: until the service has them they are the outbox's, and counted there. */
+export const aboutSentPrefix = "about-sent:";
+export const aboutSentKey = (memberId: string): string => `${aboutSentPrefix}${memberId}`;
+export const isWordsKept = (key: string): boolean => ![aboutSentPrefix, askSentPrefix, taskTakenPrefix, outboxPrefix, stoppedPrefix, unservedPrefix].some(prefix => key.startsWith(prefix));
