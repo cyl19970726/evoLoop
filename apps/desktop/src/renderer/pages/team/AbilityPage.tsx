@@ -52,6 +52,13 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
   const [opened, setOpened] = useState(false), [waited, setWaited] = useState(false), here = [settingsRead, skillsRead].every(answered) && (waited || roles.every(id => trials.has(id)));
   useEffect(() => { const timer = setTimeout(() => setWaited(true), waitMs); return () => clearTimeout(timer); }, []);
   if (team && here && !opened) setOpened(true);
+  // Whether there are columns under the one that stays at the right.
+  const [under, setUnder] = useState(false), watch = useCallback((box: HTMLElement | null) => {
+    if (!box) return;
+    const look = () => setUnder(box.scrollLeft + box.clientWidth < box.scrollWidth - 1), sizes = new ResizeObserver(look);
+    sizes.observe(box); sizes.observe(box.firstElementChild!); box.addEventListener("scroll", look, { passive: true });
+    return () => { sizes.disconnect(); box.removeEventListener("scroll", look); };
+  }, []);
 
   // Any of them may be the one that was read before and not again: it is said once.
   const reads = [["team", teamRead], ["settings", settingsRead], ["skills", skillsRead], ...trials] as const;
@@ -71,10 +78,10 @@ export function AbilityPage({ person, onSide, onPart, onPerson, onOpenAgent }: {
   const nowhere = (kind: Kind) => !groups.some(group => group.kind === kind) && rows.some(row => row.unread.includes(kind));
 
   // What each lacks stays in sight as well, but where it would leave no room for the columns.
-  const lacks = "bg-card @[560px]:sticky @[560px]:right-0 @[560px]:z-10";
+  const lacks = `bg-card @[560px]:sticky @[560px]:right-0 @[560px]:z-10 ${under ? "@[560px]:before:pointer-events-none @[560px]:before:absolute @[560px]:before:inset-y-0 @[560px]:before:right-full @[560px]:before:w-6 @[560px]:before:border-r @[560px]:before:border-line-strong @[560px]:before:bg-linear-to-l @[560px]:before:from-card @[560px]:before:to-transparent" : ""}`;
   const pinned = "sticky left-0 z-10 w-[200px] min-w-[200px] pl-4 pr-2 text-left";
   const table = (
-    <section aria-label="谁会什么" className="@container overflow-x-auto rounded-lg border border-line-strong bg-card">
+    <section ref={watch} aria-label="谁会什么" className="@container overflow-x-auto rounded-lg border border-line-strong bg-card">
       <table className="w-full border-collapse">
         <thead>
           <tr className="h-7 align-bottom text-label text-muted-foreground">
