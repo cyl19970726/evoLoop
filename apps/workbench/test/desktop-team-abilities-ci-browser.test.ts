@@ -31,10 +31,12 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.deepEqual(await page.getByRole("list", { name: "记号" }).getByRole("listitem").allInnerTexts(), ["试过，会", "还没试", "试过，不会", "要用，没有"]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.equal(await table(page).evaluate((one: Element) => one.scrollWidth > one.clientWidth), false, "nine columns fit beside the sidebar");
-    // In less room the columns go under what each lacks: that is what one came for, and it stays in sight as the names do.
+    const more = () => table(page).evaluate((one: Element) => getComputedStyle(one.querySelector("tr[aria-label=开发甲] > td:last-child")!, "::before").content !== "none"); assert.equal(await more(), false);
+    // In less room the columns go under what each lacks: that is what one came for, and it stays in sight as the names do. An edge says that there are more of them.
     await page.setViewportSize({ width: 1100, height: 800 });
     const inSight = () => table(page).evaluate((one: Element) => { const box = one.getBoundingClientRect(), last = one.querySelector("tr[aria-label=开发甲] > td:last-child")!.getBoundingClientRect(); return one.scrollWidth > one.clientWidth && last.right <= box.right + 1 && last.left > box.left + 200; });
-    assert.equal(await inSight(), true); await table(page).evaluate((one: Element) => { one.scrollLeft = 120; }); assert.equal(await inSight(), true);
+    assert.equal(await inSight(), true); await table(page).evaluate((one: Element) => { one.scrollLeft = 120; }); assert.equal(await inSight(), true); assert.equal(await more(), true);
+    await table(page).evaluate((one: Element) => { one.scrollLeft = one.scrollWidth; }); await page.waitForFunction(() => getComputedStyle(document.querySelector("section[aria-label=谁会什么] tr[aria-label=开发甲] > td:last-child")!, "::before").content === "none", undefined, { timeout: 3_000 });
     // With hardly any room left it would cover them all.
     await page.setViewportSize({ width: 780, height: 800 }); await table(page).evaluate((one: Element) => { one.scrollLeft = 0; }); assert.equal(await inSight(), false);
     // The words of a mark are there without the pointer, and what a skill is for on its name.
