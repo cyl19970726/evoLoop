@@ -337,6 +337,50 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     assert.equal(await composer(page).inputValue(), "对着看");
   });
 
+  /** Send is pressed while one picture is on its way up, and it is held until the test lets it through. */
+  const waitingForOne = async (t: any) => {
+    const opened = await open(t, dist, scene()), { page } = opened;
+    await page.evaluate(() => { (window as any).holdUploads = true; });
+    await choose(page, file("新图.png", "image/png", png));
+    await composer(page).fill("对着看");
+    await send(page).click();
+    await page.getByRole("button", { name: "传完就发" }).waitFor({ timeout: 5_000 });
+    return opened;
+  };
+
+  await t.test("one is turned back while send waits: nothing goes until it is taken off, and then it goes once", async t => {
+    const { page, sent } = await waitingForOne(t);
+    await turnedBackWith(page, { code: "MEDIA_NOT_STORED", message: "附件「甲.png」不在了" });
+    await tray(page).getByRole("status").filter({ hasText: "图没了，重贴" }).waitFor({ timeout: 5_000 });
+    await through(page, 1);
+    await send(page).waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await send(page).isDisabled(), true);
+    assert.equal(await composer(page).inputValue(), "带着图的话");
+    assert.deepEqual(await removers(page), ["甲.png", "新图.png"]);
+    await tray(page).getByRole("button", { name: "移除 甲.png" }).click();
+    await send(page).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.deepEqual((await sent("chat.send")).map((said: any) => said.attachments.map((one: any) => one.name)), [["新图.png"]]);
+  });
+
+  await t.test("where the words would go cannot be read: nothing is sent, that is said, and pressed again they go", async t => {
+    const { page, sent } = await waitingForOne(t);
+    await page.evaluate(() => { (window as any).fails = { "chat.uploadsTo": { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } }; });
+    await through(page, 1);
+    await page.getByRole("alert").filter({ hasText: "现在连不上服务，没有发送，草稿还在。" }).waitFor({ timeout: 5_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await page.getByRole("button", { name: "传完就发" }).count(), 0);
+    assert.equal(await composer(page).inputValue(), "对着看");
+    await page.evaluate(() => { (window as any).fails = undefined; });
+    await send(page).click();
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.equal((await sent("chat.send")).length, 1);
+  });
+
   await t.test("a new session's first sentence takes no picture yet, and says so", async t => {
     const options = read({ allowed: true, reason: null, repositories: [], models: [], terminal: false });
     const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:ownOptions": options, "resource:ownSessions": read([]) } });
