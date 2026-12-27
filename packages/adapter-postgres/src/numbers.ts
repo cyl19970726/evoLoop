@@ -55,11 +55,12 @@ export interface GroupTalk {
   heard: Array<{ groupId: string; at: string; sender: string | null; text: string | null }>;
   /** When it was read of the ones that do not say when they were said. */
   undated: string[];
-  /** By the assistant. `turnEnds`: sent past the gate, which leaves no time but that of its Turn: `from` when that began, `at` when it was over. */
-  sent: Array<{ groupId: string; sessionId: string; turnId: string | null; from: string; at: string; turnEnds: boolean }>;
+  /** By the assistant, somewhen between `from` and `at`: one moment, or its whole Turn where nothing says when in it. */
+  sent: Array<{ groupId: string; sessionId: string; turnId: string | null; from: string; at: string }>;
   /** When a Turn of the group's Session was running; `until` null: it is. */
   turns: Array<{ groupId: string; from: string; until: string | null }>;
-  groups: Array<{ groupId: string; sessionId: string; at: string; retired: boolean }>;
+  /** `since`: from when the assistant was there to answer. It reads what was said before that too, when it first comes, and nobody wrote down who answered then. */
+  groups: Array<{ groupId: string; sessionId: string; since: string; retired: boolean }>;
 }
 
 const iso = (value: Date | string): string => new Date(value).toISOString();
@@ -153,23 +154,29 @@ export class NumbersReads {
       WHERE project_id=$1 AND sent_at>=$2 AND sent_at<$3 ORDER BY sent_at,length(cursor),cursor`, from, to);
     const undated = await this.rows("SELECT seen_at FROM group_incoming_message WHERE project_id=$1 AND sent_at IS NULL AND seen_at>=$2 AND seen_at<$3", from, to);
     // One whose send result never came may be in the group, and counts as sent, as it does elsewhere.
-    const sent = await this.rows(`SELECT o.group_id,o.session_id,t.turn_id,o.at AS began,o.at,false AS turn_ends
-      FROM (SELECT group_id,session_id,COALESCE(sent_at,created_at) AS at FROM group_outbound WHERE project_id=$1 AND send_state IN ('sent','pending')) o
+    // Past the gate: each time that was noted (225), and the Turn itself for one that has none.
+    const sent = await this.rows(`SELECT o.group_id,o.session_id,t.turn_id,o.began,o.at
+      -- Sending takes two minutes at most: a result that came later than that was written down late.
+      FROM (SELECT group_id,session_id,CASE WHEN sent_at>created_at+interval '3 minutes' THEN created_at ELSE COALESCE(sent_at,created_at) END AS began,COALESCE(sent_at,created_at) AS at FROM group_outbound WHERE project_id=$1 AND send_state IN ('sent','pending')) o
         -- The first of the group's to be over after that, if it had begun by then: one runs after the other.
-        LEFT JOIN LATERAL (SELECT turn_id,turn_started_at FROM group_turn_observation t WHERE t.project_id=$1 AND t.group_id=o.group_id AND t.turn_settled_at>=o.at ORDER BY t.turn_settled_at LIMIT 1) t ON t.turn_started_at<=o.at
+        LEFT JOIN LATERAL (SELECT turn_id,turn_started_at FROM group_turn_observation t WHERE t.project_id=$1 AND t.group_id=o.group_id AND t.turn_settled_at>=o.began ORDER BY t.turn_settled_at LIMIT 1) t ON t.turn_started_at<=o.began
       WHERE o.at>=$2 AND o.at<$3
-      UNION ALL SELECT group_id,session_id,turn_id,turn_started_at,turn_settled_at,true FROM group_turn_observation WHERE project_id=$1 AND bypass_sends>0 AND turn_settled_at>=$2 AND turn_settled_at<$3
+      UNION ALL SELECT group_id,session_id,turn_id,COALESCE(s.at,turn_started_at),COALESCE(s.at,turn_settled_at) FROM group_turn_observation
+        CROSS JOIN LATERAL unnest(CASE WHEN bypass_sent_at IS NULL AND bypass_sends>0 THEN ARRAY[NULL]::timestamptz[] ELSE bypass_sent_at END) s(at)
+        WHERE project_id=$1 AND turn_settled_at>=$2 AND turn_settled_at<$3
       ORDER BY at`, from, to);
     const turns = await this.rows(`WITH held AS (SELECT group_id,session_id FROM message_group WHERE project_id=$1 UNION SELECT group_id,session_id FROM group_turn_observation WHERE project_id=$1 AND turn_settled_at>=$2),
       changed AS (SELECT c.session_id,${told("state")} AS state,c.occurred_at AS began,lead(c.occurred_at) OVER told AS ended
         FROM session_observation_change c WHERE c.project_id=$1 AND c.session_id IN (SELECT session_id FROM held) AND c.source_table IN ('runtime_run','session_message_processing')
           AND ${told("state")} IS DISTINCT FROM ${told("previousState")} WINDOW told AS (PARTITION BY c.source_table,c.entity_id ORDER BY c.sequence))
       SELECT held.group_id,changed.began,changed.ended FROM changed JOIN held USING(session_id) WHERE changed.state='running' AND changed.began<$3 AND (changed.ended IS NULL OR changed.ended>$2) ORDER BY changed.began`, from, to);
-    const groups = await this.rows("SELECT group_id,session_id,created_at,state='retired' AS retired FROM message_group WHERE project_id=$1");
+    // An hour before the first Turn that was looked at, for what that Turn was to answer.
+    const groups = await this.rows(`SELECT g.group_id,g.session_id,GREATEST(g.created_at,o.first-interval '1 hour') AS since,g.state='retired' AS retired FROM message_group g
+      LEFT JOIN (SELECT group_id,min(turn_started_at) AS first FROM group_turn_observation WHERE project_id=$1 GROUP BY group_id) o USING(group_id) WHERE g.project_id=$1`);
     return { heard: heard.map(x => ({ groupId: x.group_id, at: iso(x.sent_at), sender: x.sender, text: x.text })), undated: undated.map(x => iso(x.seen_at)),
-      sent: sent.map(x => ({ groupId: x.group_id, sessionId: x.session_id, turnId: x.turn_id, from: iso(x.began), at: iso(x.at), turnEnds: x.turn_ends })),
+      sent: sent.map(x => ({ groupId: x.group_id, sessionId: x.session_id, turnId: x.turn_id, from: iso(x.began), at: iso(x.at) })),
       turns: turns.map(x => ({ groupId: x.group_id, from: iso(x.began), until: x.ended ? iso(x.ended) : null })),
-      groups: groups.map(x => ({ groupId: x.group_id, sessionId: x.session_id, at: iso(x.created_at), retired: x.retired })) };
+      groups: groups.map(x => ({ groupId: x.group_id, sessionId: x.session_id, since: iso(x.since), retired: x.retired })) };
   }
 
   /** The Deliveries of the window, newest first, each with everything that was said about it, whenever that was. */

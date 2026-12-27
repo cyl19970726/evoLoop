@@ -20,8 +20,8 @@ export interface NumberItem {
   reasons?: string[];
   /** Why it stood still, or did not start; `causes` beside the list says each in words. */
   causes?: string[]; stillStalled?: boolean;
-  /** Minutes until the first word, null when none came; `turnEnds`: until its Turn was over, for want of a better time; `busy`: the assistant was in a Turn when they wrote. */
-  waited?: number | null; turnEnds?: boolean; busy?: boolean;
+  /** Minutes until the first word, null when none came; `atLeast`: it may have been more, nobody wrote down just when; `busy`: the assistant was in a Turn when they wrote; `ours`: one of our own people did. */
+  waited?: number | null; atLeast?: true; busy?: boolean; ours?: true;
 }
 /** What is listed of the things counted. */
 interface Listed {
@@ -43,11 +43,11 @@ export interface NumberSide extends NumbersWindow, Listed {
   causes?: Causes;
   /** Out of the same `of`, the work that failed to start. A number of its own: a Task can be in both, so it is not to be added to `hit`. */
   unstarted?: Listed & { hit: number; causes: Causes };
-  /** The first word in a group: of the `of`, how many had none, and in how many minutes half of them had one (null: fewer than half did); the same for when the assistant was in a Turn, and when not. */
+  /** The first word in a group: of the `of`, how many had none, how many may have been slow and are not in `hit`, and in how many minutes half of them had one (null: fewer than half did); the same for when the assistant was in a Turn, when not, and for what our own people began. */
   replies?: Replies;
   words: string;
 }
-interface Replies { unanswered: number; half: number | null; turnEnds: number; busy: Waits; idle: Waits }
+interface Replies { unanswered: number; unsure: number; half: number | null; busy: Waits; idle: Waits; ours: Waits }
 export interface NumbersAnswer {
   measure: Measure; code?: string; counts: string;
   state: "answered" | "tooSlow" | "notInDatabase";
@@ -138,11 +138,11 @@ async function count(reads: NumbersReads, query: NumbersQuery, windows: { before
     const talk = await reads.groupTalk({ from: new Date(Date.parse(windows.before.from) - DAY).toISOString(), to: now }), all = await stretchesOf(talk, ours ?? new Map());
     const part = ({ of, hit }: Waits) => of ? `${of} 段慢了 ${hit} 段` : "没有";
     return { since: await reads.talkSince(), ...await both(async window => {
-      const { of, unanswered, half, turnEnds, busy, idle, slow, quiet, early, undated, silent } = firstReplies(talk, all, window, now), { unreadable, unseen } = await reads.groupTurnsMissed(window);
-      return { of, replies: { unanswered, half: tenth(half), turnEnds, busy: { ...busy, half: tenth(busy.half) }, idle: { ...idle, half: tenth(idle.half) } }, ...(!of && unreadable + unseen ? { state: "unread" as const } : {}),
-        hits: slow.map(({ at, sessionId, turnId, waited, turnEnds, busy }) => ({ at, sessionId, ...(turnId ? { turnId } : {}), waited: tenth(waited), busy, ...(turnEnds ? { turnEnds } : {}) })),
-        said: `该回 ${of} 段，慢了 ${slow.length} 段，其中 ${unanswered} 段没回；${half === null ? "回了的不到一半" : `一半在 ${tenth(half)} 分钟以内`}；来话时正忙的，${part(busy)}，闲着的，${part(idle)}` + (turnEnds ? `；其中 ${turnEnds} 段是按那一轮结束算的，只会多算` : ""),
-        beside: [[early, "段刚问，还不到 10 分钟"], [quiet, "段没回，也不像在问，没算"], [undated, "句来话没带时间，没算"], [silent, "个群这段里没存下来话"], [unreadable, "轮读不出来"], [unseen, "轮没看过"]] };
+      const { of, unanswered, unsure, half, busy, idle, ours: own, slow, quiet, early, undated, earlier, silent } = firstReplies(talk, all, window, now), { unreadable, unseen } = await reads.groupTurnsMissed(window);
+      return { of, replies: { unanswered, unsure, half: tenth(half), busy: { ...busy, half: tenth(busy.half) }, idle: { ...idle, half: tenth(idle.half) }, ours: { ...own, half: tenth(own.half) } }, ...(!of && unreadable + unseen ? { state: "unread" as const } : {}),
+        hits: slow.map(({ at, sessionId, turnId, waited, busy, ours }) => ({ at, sessionId, ...(turnId ? { turnId } : {}), waited: tenth(waited && waited[0]), ...(waited && waited[0] < waited[1] ? { atLeast: true as const } : {}), busy, ...(ours ? { ours } : {}) })),
+        said: `该回 ${of} 段，慢了 ${slow.length} 段，其中 ${unanswered} 段没回；${half === null ? "回了的不到一半" : `一半在 ${tenth(half)} 分钟以内`}；来话时正忙的，${part(busy)}，闲着的，${part(idle)}` + (own.of ? `；其中 ${own.of} 段是我方的人起的，慢了 ${own.hit} 段` : "") + (unsure ? `；${unsure} 段说不准慢没慢，没存下准的发出时间，没算进慢的` : ""),
+        beside: [[early, "段刚问，还不到 10 分钟"], [quiet, "段没回，也不像在问，没算"], [undated, "句来话没带时间，没算"], [earlier, "句来话是群助手接手以前说的，没算"], [silent, "个群这段里没存下来话"], [unreadable, "轮读不出来"], [unseen, "轮没看过"]] };
     }) };
   }
   return { since: await reads.usesSince(), ...await both(async window => {
@@ -199,7 +199,7 @@ export async function numbers(deps: NumbersDeps, principal: Principal, projectId
   return { ...head, state: "answered", before, after, words: [
     `改前，${span(before)}：${before.words}。`, `改后，${span(after)}：${after.words}。`,
     ...(Date.parse(after.to) - Date.parse(after.from) < FEW_DAYS * DAY ? ["才几天：后一段不满 7 天。"] : []),
-    ...(recorded && since !== null && since > before.from ? [measure === "group-first-reply" ? `群里来话只留一段时间，${beijing(since)}以前的读不到。` : `${beijing(since)}才开始记，以前有没有不知道。`] : []),
+    ...(recorded && since !== null && since > before.from ? [measure === "group-first-reply" ? `群里来话只留一段时间，${beijing(since)}以前的不全。` : `${beijing(since)}才开始记，以前有没有不知道。`] : []),
     ...(measure === "group-first-reply" && !ours ? ["配置里的负责人读不出来，我方的人问的也算进去了。"] : []),
   ] };
 }

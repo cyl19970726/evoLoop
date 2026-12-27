@@ -374,17 +374,17 @@ test("the first word in a group: what they said, what its assistant sent through
   const at = (on: number, minutes: number) => new Date(Date.parse(day(on)) + minutes * 60_000).toISOString(), store = new PgGroupOutbound(pool, projectId), harness = new PgGroupHarness(pool, projectId);
   const word = (n: number, sentAt: string | null, text = "单子好了吗", more: { group?: number; seen?: string; sender?: string } = {}) =>
     store.recordIncoming(groups[more.group ?? 0]!, [{ cursor: String(n), sender: more.sender ?? "other", text, sentAt }], more.seen ?? at(16, 0), { keepText: true });
-  const send = async (when: string, how: "sent" | "failed" | "pending" | "blocked", group = 0) => {
+  const send = async (when: string, how: "sent" | "failed" | "pending" | "blocked", group = 0, judged?: string) => {
     const outboundId = randomUUID();
     await store.save({ outboundId, groupId: groups[group]!, sessionId: [groupSession, otherGroupSession][group]!, text: "好了", kind: "message", verdict: how === "blocked" ? "blocked" : "pass", rules: how === "blocked" ? ["too_long"] : [], findings: [],
-      isQuestion: false, withResult: false, seenCursor: null, actorId: "assistant", createdAt: how === "pending" ? when : at(1, 0) });
+      isQuestion: false, withResult: false, seenCursor: null, actorId: "assistant", createdAt: how === "pending" ? when : judged ?? new Date(Date.parse(when) - 60_000).toISOString() });
     if (how === "sent" || how === "failed") await store.markSent(outboundId, { sent: how === "sent", detail: null, at: when });
   };
   /** A Turn of the assistant, looked at afterwards. */
-  const turn = async (turnId: string, from: string, until: string, bypassSends = 0, group = 0) => {
-    const messageId = randomUUID(), session = [groupSession, otherGroupSession][group]!;
+  const turn = async (turnId: string, from: string, until: string, bypassSends = 0, bypassSentAt?: Array<string | null>, session = groupSession) => {
+    const messageId = randomUUID();
     await journal("session_message_processing", { processing_id: randomUUID(), message_id: messageId, session_id: session }, [["dispatching", from], ["running", from], ["completed", until]]);
-    assert.equal(await harness.recordObservation({ turn: { groupId: groups[group]!, sessionId: session, turnId, messageId, startedAt: from, settledAt: until, conversationId: null }, readState: "read", itemCount: 1, platformResults: 0, bypassSends, rejections: [], observedAt: until }, 99), true);
+    assert.equal(await harness.recordObservation({ turn: { groupId: groups[0], sessionId: session, turnId, messageId, startedAt: from, settledAt: until, conversationId: null }, readState: "read", itemCount: 1, platformResults: 0, bypassSends, bypassSentAt, rejections: [], observedAt: until }, 99), true);
   };
   assert.deepEqual([(await ask("group-first-reply")).before!.state, (await ask("group-first-reply")).after!.state], ["unread", "unread"], "nothing is kept yet");
   // Read on the 5th: what was said before that can be read back only as far as it was seen then.
@@ -394,20 +394,30 @@ test("the first word in a group: what they said, what its assistant sent through
   await word(2, at(13, 0)); await word(3, at(13, 5), "收到");
   await send(at(13, 2), "blocked"); await send(at(13, 3), "failed"); await send(at(13, 14), "sent");
   await word(4, at(13, 100), "收到"); await turn("first-2", at(13, 101), at(13, 109), 2);
-  await word(5, at(14, 0)); await turn("first-3", at(14, -1), at(14, 30));
+  await word(5, at(14, 0)); await turn("first-3", at(14, -1), at(14, 30), 1, []);
+  // Past the gate: one time that was noted, one that was not though the message went out, and the one before there were such times.
+  await word(10, at(14, 200)); await turn("first-4", at(14, 201), at(14, 230), 3, [at(14, 203), at(14, 220)]);
+  await word(11, at(14, 400)); await turn("first-5", at(14, 401), at(14, 430), 1, [null]);
   await word(6, at(15, 0)); await send(at(15, 1), "pending");
+  // A result written down two hours late: it was sent somewhen between.
+  await word(12, at(15, 600)); await send(at(15, 720), "sent", 0, at(15, 601));
+  // In a Turn of the Session the group had before.
+  await turn("first-6", at(14, 600), at(14, 640), 0, [], otherGroupSession); await word(13, at(14, 601));
+  // Read by the assistant of the other group when it first came, days later.
+  await word(14, at(6, 0), "单子好了吗", { group: 1 });
   await word(7, null, "单子好了吗", { seen: at(16, 0) });
   await word(8, at(15, 200), "单子好了吗", { sender: "boss" });
   await word(9, at(15, 400), "单子好了吗", { group: 1 }); await send(at(15, 401), "sent", 0);
   const found = await ask("group-first-reply");
   assert.deepEqual([found.before!.of, found.before!.hit, found.before!.replies!.half], [1, 0, 4]);
-  assert.deepEqual([found.after!.of, found.after!.hit, found.after!.replies], [5, 3, { unanswered: 2, half: 14, turnEnds: 1, busy: { of: 1, hit: 1, unanswered: 1, half: null }, idle: { of: 4, hit: 2, unanswered: 1, half: 9 } }]);
-  assert.deepEqual(found.after!.items, [{ at: at(15, 400), sessionId: otherGroupSession, waited: null, busy: false }, { at: at(14, 0), sessionId: groupSession, waited: null, busy: true }, { at: at(13, 0), sessionId: groupSession, waited: 14, busy: false }]);
+  assert.deepEqual([found.after!.of, found.after!.hit, found.after!.replies], [9, 4, { unanswered: 3, unsure: 2, half: 30, busy: { of: 2, hit: 2, unanswered: 2, unsure: 0, half: null }, idle: { of: 7, hit: 2, unanswered: 1, unsure: 2, half: 14 }, ours: { of: 0, hit: 0, unanswered: 0, unsure: 0, half: null } }]);
+  assert.deepEqual(found.after!.items, [{ at: at(15, 400), sessionId: otherGroupSession, waited: null, busy: false }, { at: at(14, 601), sessionId: groupSession, waited: null, busy: true }, { at: at(14, 0), sessionId: groupSession, waited: null, busy: true }, { at: at(13, 0), sessionId: groupSession, waited: 14, busy: false }]);
   assert.match(found.after!.words, /；另有 1 段没回，也不像在问，没算；另有 1 句来话没带时间，没算；另有 1 轮读不出来；另有 1 轮没看过$/);
-  assert.match(found.before!.words, /；另有 1 个群这段里没存下来话/);
-  assert.match(found.words.at(-1)!, /^群里来话只留一段时间，2026-11-05 08:01.*以前的读不到。$/);
+  assert.match(found.before!.words, /闲着的，1 段慢了 0 段；另有 1 句来话是群助手接手以前说的，没算$/, "and that group had nobody to keep anything of it then");
+  assert.match(found.words.at(-1)!, /^群里来话只留一段时间，2026-11-05 08:01.*以前的不全。$/);
   const talk = await new PgNumbers(pool, projectId).at(reads => reads.groupTalk({ from: at(5, 0), to: at(13, 101) }));
-  assert.deepEqual([talk.heard.map(one => [one.at, one.text]), talk.sent.map(one => [one.at, one.turnId])], [[[at(5, 0), "单子好了吗"], [at(13, 0), "单子好了吗"], [at(13, 5), null], [at(13, 100), null]], [[at(5, 4), "first-1"], [at(13, 14), null]]], "the end is not in it, and what asks nothing is not read");
+  assert.deepEqual([talk.heard.map(one => [one.at, one.text]), talk.sent.map(one => [one.at, one.turnId])], [[[at(5, 0), "单子好了吗"], [at(6, 0), "单子好了吗"], [at(13, 0), "单子好了吗"], [at(13, 5), null], [at(13, 100), null]], [[at(5, 4), "first-1"], [at(13, 14), null]]], "the end is not in it, and what asks nothing is not read");
+  assert.deepEqual(groups.map(id => talk.groups.find(one => one.groupId === id)!.since), [day(1), at(11, 23 * 60)], "since the group was there, and not before an hour ahead of the first Turn that was looked at");
   // It was kept before it was written down when it was said.
   await pool.query("UPDATE pgmigrations SET run_on='2026-11-10T00:00:00Z' WHERE name LIKE '215%'");
   try { assert.equal((await ask("group-first-reply")).before!.state, "unread"); } finally { await pool.query("UPDATE pgmigrations SET run_on='2026-10-20T00:00:00Z' WHERE name LIKE '215%'"); }
