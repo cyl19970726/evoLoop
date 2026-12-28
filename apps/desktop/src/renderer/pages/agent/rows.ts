@@ -336,6 +336,13 @@ export function rowBuilder() {
   };
 }
 
+/** What the head of a chat says its last Turn broke on. Null: it did not break, or none is read. */
+export function brokeOn(segments: readonly ChatSegment[]): string | null {
+  const segment = segments.at(-1), id = segment?.entries.findLast(entry => entry.turnId)?.turnId;
+  const turn = segment?.turns.find(each => each.id === id);
+  return turn && (turn.failure || turn.state === "failed") ? stoppedWords(turn).title : null;
+}
+
 const turnOf = (row: Row): string | null => row.kind === "input" || row.kind === "answer" || row.kind === "record" ? row.entry.turnId
   : row.kind === "step" ? row.step.turnId : row.kind === "group" ? row.steps[0]!.turnId : row.kind === "failure" ? row.turn.id : null;
 

@@ -7,7 +7,7 @@ import { maybeStuck } from "../../shell/state";
 import { ReleaseInCard, useHold, type Released } from "../agent/Release";
 import { useSettles } from "../agent/settle";
 import type { Slots } from "./slots";
-import { rowBuilder, stoppedWords } from "../agent/rows";
+import { brokeOn, rowBuilder, stoppedWords } from "../agent/rows";
 import { outdated } from "../agent/stop";
 import { lastStop, stoppedWork, waitingWords } from "../agent/stoppedWork";
 import { Memory } from "../agent/Troubles";
@@ -15,6 +15,7 @@ import { useStop } from "../agent/useStop";
 import type { Stop } from "./useStops";
 
 const name = "rounded-sm font-semibold hover:underline";
+const unread = "没读到原因";
 
 /** The same button as in its chat, with the same go on after it: the chat is read to know what there is to take up again. */
 export function useSetGoing(stop: Pick<Stop, "sessionId" | "cause">, target: ChatTarget) {
@@ -55,10 +56,16 @@ export function StopCard({ stop, chat, slots, onOpenAgent }: { stop: Stop; chat:
 }
 
 /** Why it stands, for one the person here cannot set going. */
-export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "cause">): string => state === null ? "没读到原因"
+export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "cause">): string => state === null ? unread
   : state === "outdated" ? outdated
   : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“接着做”。`
-  : why ?? cause ?? "没读到原因";
+  : why ?? cause ?? unread;
+
+/** The service's record says nothing of why: what the head of its chat says, read there. */
+function ChatWhy({ chat }: { chat: ChatTarget }) {
+  const read = useChat(chat);
+  return <>{read.data && read.freshness === "current" && brokeOn(read.data.segments) || unread}</>;
+}
 
 /** Works and gets nowhere: `since`, `words` and `percent` are the service's (canvas board 92). */
 export interface Stuck { member: TeamMember; since: string; words: string; percent: number | undefined }
@@ -93,7 +100,9 @@ export function StoppedList({ stuck, stops, onOpenAgent }: { stuck: Stuck[]; sto
         <li key={stop.member.id} className="flex min-h-[45px] items-center gap-3 border-t border-border px-3.5 py-2 first:border-t-0">
           <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-destructive" />
           <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button>
-          <span className="min-w-0 flex-1 select-text text-label text-text-secondary">{standing(stop)}</span>
+          <span className="min-w-0 flex-1 select-text text-label text-text-secondary">
+            {standing(stop) === unread && stop.member.chat ? <ChatWhy chat={stop.member.chat} /> : standing(stop)}
+          </span>
         </li>
       ))}
     </ul>
