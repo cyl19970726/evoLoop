@@ -511,6 +511,12 @@ test('reasoning Items show their summary, else readable native text, else an exp
   }
   const long=mapWorkspaceItem({id:'r5',type:'reasoning',summary:['x'.repeat(20000)]},'turn',binding,'now');
   assert.ok(long?.kind==='reasoning'&&long.truncated&&long.body.length===16000);
+  // While it runs the pieces come one after the other, and what joins them once it is over stands between them here too.
+  const live=[['item/reasoning/summaryPartAdded',{summaryIndex:0}],['item/reasoning/summaryTextDelta',{summaryIndex:0,delta:'**Plan** read files'}],
+    ['item/reasoning/summaryPartAdded',{summaryIndex:1}],['item/reasoning/summaryTextDelta',{summaryIndex:1,delta:'then '}],['item/reasoning/summaryTextDelta',{summaryIndex:1,delta:'edit'}]] as const;
+  const pieces=live.map(([method,more])=>mapWorkspaceEvent(method,{threadId:binding.nativeThreadId,turnId:'turn',itemId:'r1',...more},binding,'now'));
+  assert.equal(pieces.map(piece=>piece?.kind==='reasoning-delta'&&piece.source==='summary'?piece.delta:'').join(''),summary.body);
+  assert.equal(pieces[0],null,'nothing stands before the first');
   const started=mapWorkspaceEvent('item/started',{threadId:binding.nativeThreadId,turnId:'turn',item:{id:'r6',type:'reasoning',summary:[],content:[]}},binding,'now');
   assert.ok(started?.kind==='entry'&&started.entry.kind==='reasoning');
   assert.equal(started.entry.state,'running');assert.equal(started.entry.unavailableReason,null,'a running Item is not yet unreadable');

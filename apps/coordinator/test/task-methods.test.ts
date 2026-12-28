@@ -8,6 +8,8 @@ import { join } from "node:path";
 import type { BasisSet, RuntimeRunRecord, TaskRevision } from "@evoloop/contracts";
 import { buildLightweightInput } from "../src/runtime/lightweight-input.js";
 import type { GivenPage, RuleNow, WorkRule } from "@evoloop/contracts/work-rules";
+import { WorkflowService } from "@evoloop/core";
+import { buildServer } from "../src/server.js";
 import { ConfigurationSectionClosed } from "../src/configuration-sections.js";
 import { acceptorMethodGuidance, acceptorPrototypeGuidance, methodReadCommand, parseMethodSkill, prototypePageLines, readsPrototypePage, taskMethodLines, taskMethodSource } from "../src/task-methods/index.js";
 
@@ -246,4 +248,20 @@ test("an acceptance handoff names the same commit and hash through the acceptor'
   }
   assert.doesNotMatch(acceptorMethodGuidance({ state: "unreadable" } as never, projectId, null), /固定版本：/);
   assert.match(acceptorMethodGuidance({ state: "new" }, projectId, roleId), /按三问验收/);
+});
+
+test("the pages a project keeps as rules are told also where the code's own cannot be read; that they cannot is said, not passed off as none", async t => {
+  const token = "m".repeat(40), rule = { name: "method-sample", documentId: randomUUID(), state: "in_force" };
+  let rules: unknown[] = [], closed = false, fails = true;
+  const app = await buildServer({ service: new WorkflowService({} as never), credentials: [{ token, actorId: "owner", projectIds: [project], permissions: ["task"] }],
+    taskMethods: async () => { if (fails) throw new Error("not a git repository: /somewhere/private"); return []; },
+    workRules: async () => { if (closed) throw new ConfigurationSectionClosed("workRules"); return rules; } } as never);
+  t.after(() => app.close());
+  const read = async () => { const got = await app.inject({ url: `/api/projects/${project}/task-methods`, headers: { authorization: `Bearer ${token}` } }); return { status: got.statusCode, body: got.json(), text: got.body }; };
+  const fresh = await read();
+  assert.deepEqual([fresh.status, fresh.body.items, fresh.body.rules, fresh.body.itemsUnread], [200, [], undefined, true]); assert.doesNotMatch(fresh.text, /private/);
+  rules = [rule]; assert.deepEqual((await read()).body, { items: [], itemsUnread: true, rules: [rule] });
+  fails = false; assert.deepEqual((await read()).body, { items: [], rules: [rule] });
+  // Which pages are rules is not known: nothing is told, whether the code can be read or not.
+  closed = true; for (fails of [false, true]) assert.equal((await read()).body.items, undefined);
 });

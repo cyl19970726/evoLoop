@@ -586,7 +586,7 @@
 | 文档不在、正文对不上指纹、不是手册页的写法 | 读不到，照实说；**不换成代码里那份** |
 | `workRules` 这一段写错 | 不知道哪几页存成了文档：带方法的任务登记不了、派不出去，过程文档也都点不了头、归不了档，回 503 `CONFIGURATION_SECTION_CLOSED`；要带这一页的验收消息先不发，原因记在验收安排上。改好自己接着走。整份私有配置不收时一样，代码是 `CONFIGURATION_REFUSED` |
 
-任务正文、讨论、网页格式的文档不能当规矩。`GET /api/projects/:projectId/task-methods` 里，这样的一页带 `document`（文档、版本、谁点的头、哪天），不带 `path`、`commit`；项目配了规矩时另有一列 `rules`，写每一份现在是 `in_force`、`not_agreed`、`taken_down` 还是 `unreadable`（带 `why`）。
+任务正文、讨论、网页格式的文档不能当规矩。`GET /api/projects/:projectId/task-methods` 里，这样的一页带 `document`（文档、版本、谁点的头、哪天），不带 `path`、`commit`；项目配了规矩时另有一列 `rules`，写每一份现在是 `in_force`、`not_agreed`、`taken_down` 还是 `unreadable`（带 `why`）。源码里的方法一时读不到（新项目没有源码检出时也是），`items` 是空的，另带 `itemsUnread: true`，`rules` 照给；规矩自己读不到仍返回 `FIXED_SOURCE_UNAVAILABLE`。
 
 **谁能点头、谁能拿掉。** `document.adopt`、`document.publish`、`document.archive`、`document.restore`、`document.returnTo` 都走同一个 `assertRuleChange`。不是规矩的文档不受影响。错误码是 `RULE_NOT_AGREED`，说明写清差哪一样。
 

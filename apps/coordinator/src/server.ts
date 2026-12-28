@@ -843,10 +843,12 @@ export async function buildServer(options: {
   app.get("/api/projects/:projectId/task-methods", async request => {
     const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
     if(!isProjectMember(who(request.principal),p.projectId))throw new DomainError("FORBIDDEN","Project membership is required");
-    let items,rules;
-    try {items=await options.taskMethods?.(p.projectId)??[];rules=await options.workRules?.(p.projectId)??[];}
-    catch (error) {if(configurationUnknown(error))throw error;throw new DomainError("FIXED_SOURCE_UNAVAILABLE","Method skills could not be read from the service source");}
-    return {items,...(rules.length?{rules}:{})};
+    let items:Awaited<ReturnType<NonNullable<typeof options.taskMethods>>>=[],rules,itemsUnread=false;
+    // The code's own pages come from its source, the project's rules from its documents: one that cannot be read does not take the other along.
+    try {items=await options.taskMethods?.(p.projectId)??[];} catch (error) {if(configurationUnknown(error))throw error;itemsUnread=true;}
+    try {rules=await options.workRules?.(p.projectId)??[];}
+    catch (error) {if(configurationUnknown(error))throw error;throw new DomainError("FIXED_SOURCE_UNAVAILABLE","The project's rules could not be read");}
+    return {items,...(itemsUnread?{itemsUnread:true}:{}),...(rules.length?{rules}:{})};
   });
   app.get("/api/projects/:projectId/roles/:roleId/skills/:name", async request => {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid(),name:z.string().regex(/^[A-Za-z0-9_-]+$/)}).parse(request.params);

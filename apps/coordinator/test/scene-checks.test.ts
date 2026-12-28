@@ -10,9 +10,9 @@ import { listServices, nameOf } from "../src/scene/processes.js";
 
 test("a check is known by the program or script it runs, not by a word somewhere in the line", () => {
   for (const command of ["npm test", "npm run typecheck", "pnpm -s lint", "yarn build", "npx vitest run", "CI=1 npm test -- login", "cd web && npm test", "(cd web && npm test)", "make check", "cargo build --release",
-    "go test ./...", "python -m pytest -q", "node --test a.mjs", "./scripts/check.sh", "npm run lint && npm test > out.log 2>&1", "uv run pytest", "bundle exec rake test", "pnpm exec eslint .", "npm test 2>&1", "eslint .", "bash scripts/build.sh", "bash -e scripts/test.sh", "node test.js -p 3"])
+    "go test ./...", "python -m pytest -q", "node --test a.mjs", "./scripts/check.sh", "npm run lint && npm test > out.log 2>&1", "uv run pytest", "bundle exec rake test", "pnpm exec eslint .", "npm test 2>&1", "eslint .", "command eslint .", "command -p eslint .", "bash scripts/build.sh", "bash -e scripts/test.sh", "node test.js -p 3"])
     assert.equal(checkOf(command, 0)?.passed, true, command);
-  for (const command of ["git checkout main", "cat login.test.ts", "rg 'npm test' docs", "test -f a", "[ -f build ]", "ls build", "npm install", "echo test", "git commit -m 'fix the build; npm test'", "rm -rf build", "node server.js"])
+  for (const command of ["git checkout main", "cat login.test.ts", "rg 'npm test' docs", "test -f a", "[ -f build ]", "ls build", "npm install", "echo test", "git commit -m 'fix the build; npm test'", "rm -rf build", "node server.js", "command -v eslint", "command -V xmllint; ls", "command -pv eslint"])
     assert.equal(checkOf(command, 0), null, command);
 });
 test("the exit code counts only where it is the check's own", () => {
@@ -28,7 +28,11 @@ test("a check in a long command has its own name, and its own result only where 
   for (const [command, wanted] of [
     [`${patch}npm test`, own("npm test")], [`cd web\n${patch}\n\nnpm test 2>&1\n`, own("npm test")], [`git status && npm test`, ended("npm test")], [`cd web && npm test`, own("npm test")],
     [patch.replace("'PATCH'", "'PATCH' && npm test"), ended("npm test")], [patch.replace("<<'PATCH'", "<<-PATCH &&").replace("\nPATCH\n", "\n\tPATCH\n") + "npm test", ended("npm test")],
-    ["npm test; echo ok", unsure("npm test")], ["npm test | tail", unsure("npm test")], [`npm test && ${patch}`, unsure("npm test")], [`${patch}npm test\ngit status`, unsure("npm test")],
+    ["npm test; echo ok", unsure("npm test")], ["npm test | tail", unsure("npm test")], [`npm test && ${patch}`, ended("npm test")], [`${patch}npm test\ngit status`, unsure("npm test")],
+    // What stands after `&&` only runs once the check passed: all ending well says so of the check too. One that failed may be either.
+    ["npm test && git diff --check", ended("npm test")], ["cd web && npm run lint && npm test && git status && git diff", ended("npm run lint && npm test")], ["npm test && git diff | cat", ended("npm test")], ["npm test && git status 2>&1", ended("npm test")],
+    ["npm test && git status || echo no", unsure("npm test")], ["npm test && git status; echo ok", unsure("npm test")], ["npm test && git status\ngit diff", unsure("npm test")], ["npm test && git status &", unsure("npm test")], ["npm test | tail && git status", unsure("npm test")],
+    ["npm test && (git status; true)", unsure("npm test")], ["(npm test && git status) | cat", unsure("npm test")], ["(cd web && npm test && git status)", ended("npm test")], ["npm test && cat out.log", ended("npm test")], ["git pull || npm test && git status", unsure("npm test")], ["! npm test && git status", unsure("npm test")], ["if npm test && git status; then ls; fi", unsure("npm test")],
     // Nothing in a text is a command.
     [patch, [null, null]], [`cat > a.sh <<EOF\nnpm test\nEOF`, [null, null]], [`cat <<A <<'B'\nnpm test\nA\nnpm test\nB\ngit status`, [null, null]], [`echo 'a\nnpm test'`, [null, null]], ["git status # npm test", [null, null]],
     [`git commit -m "$(cat <<'EOF'\nit's "fixed\nnpm test\nEOF\n)"`, [null, null]], ["echo $(git pull; npm test)", [null, null]], ["echo `git pull; npm test`", [null, null]], ["node -e 'test()'", [null, null]], ["cat <<< x\nnpm test", own("npm test")],
