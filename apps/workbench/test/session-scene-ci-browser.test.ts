@@ -8,7 +8,7 @@ import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
-import { at, chatOf, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
+import { at, chatOf, held, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
@@ -81,11 +81,14 @@ async function open(t: TestContext, given: Record<string, unknown>) {
     } catch { response.writeHead(404); response.end(); }
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  const page = await (await browser()).newPage({ viewport: { width: 1440, height: 900 } });
-  const problems: string[] = [];
+  // One hook for all that a test opens: with one for each page, the first to find an error left the other pages' servers listening.
+  const { closing, problems } = held(t);
+  // The page first: a server cut off under a page still fetching would be one more error it reports.
+  let page: any;
+  closing.push(async () => { try { await page?.close(); } finally { server.closeAllConnections(); server.close(); } });
+  page = await (await browser()).newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (error: Error) => problems.push(error.message));
   page.on("console", (message: any) => { if (message.type() === "error") problems.push(message.text()); });
-  t.after(async () => { await page.close(); server.closeAllConnections(); server.close(); assert.deepEqual(problems, [], "the page reported errors"); });
   await page.addInitScript(`window.given = ${JSON.stringify(given)}; window.h = {};
     document.addEventListener("securitypolicyviolation", event => console.error("policy: " + event.violatedDirective + " " + event.blockedURI));`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
@@ -508,12 +511,16 @@ test("changes: only a reason that can change by itself is asked about again, ten
 
 test("changes: a check that did not pass is not ticked, nor one that is out of date", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { processes: { ...processes, check: { command: "npm test -- login", passed: false, staleSinceChange: false } } }));
-  const line = page.getByTitle("npm test -- login");
-  await line.getByText("检查没过").waitFor();
+  const line = page.getByRole("button", { name: "检查没过" });
+  await line.waitFor();
   assert.deepEqual([await line.locator("svg.lucide-check").count(), await line.locator("svg.lucide-x").count()], [0, 1]);
+  // What was run is there once the line is pressed.
+  await line.click();
+  await page.getByText("npm test -- login", { exact: true }).waitFor();
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, check: { command: "npm test -- login", passed: true, staleSinceChange: true } });
-  await line.getByText("改过以后还没重跑检查").waitFor();
-  assert.equal(await line.locator("svg.lucide-check").count(), 0);
+  const stale = page.getByRole("button", { name: "改过以后还没重跑检查" });
+  await stale.waitFor();
+  assert.equal(await stale.locator("svg.lucide-check").count(), 0);
 });
 
 test("changes: what stays is listed with why and what cannot be told apart can be taken too; a refusal brings the list as it is now", { skip, timeout: 60_000 }, async t => {

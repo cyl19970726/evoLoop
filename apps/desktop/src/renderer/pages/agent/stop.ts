@@ -18,7 +18,7 @@ export interface Card {
   /** `spin`: it comes back by itself, or why it stopped is still being read. */
   mark: "amber" | "red" | "spin";
   title: string;
-  /** The one button. `release` lets the Session go and then says go on; `say` only says it; `off` cannot be pressed, for this reason. */
+  /** The one button. `release` lets the Session go and then says go on; `say` only says it; with either, the card of a stopped Turn also offers another way; `off` cannot be pressed, for this reason. */
   button: "release" | "say" | { off: string } | null;
   /** One line under the title, in plain colour. Where the Turn stopped is said by its card (stopLines.ts). */
   line: string | null;

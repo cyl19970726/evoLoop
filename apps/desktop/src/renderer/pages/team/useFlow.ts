@@ -1,9 +1,10 @@
 /**
  * The open work as it stands now (shared/steps.ts), from the five readings that tell it, and what was written of the pieces that wait too long. 协作
- * lists it, 成员 says how much of it waits, and 今天 says 停住了 of what stands with somebody: all go by this one, so that they say the same.
+ * lists it, 成员 says how much of it is held up, and 今天 says 停住了 of what stands with somebody: all go by this one, so that they say the same.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { dayOf, turned } from "../../../shared/day";
+import type { AtThem } from "../../../shared/piles";
 import { atNow, flowOf, isSeatOf, type Item, type Known } from "../../../shared/steps";
 import { seenTo, withPast } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
@@ -48,7 +49,7 @@ function useStanding(clock: number, /** The Turns of the day are wanted though n
   };
   const facts: Known = { map: places, stands: standsStill, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" };
   const drawn = (more: Partial<Known>) => flowOf(work?.tasks ?? [], stopped, { ...facts, ...more }, now);
-  return { drawn, stopped, known, workRead, teamRead, mapRead, stops, work, team, map, now, rest, missing, places, members, lead, offline, dayRead, turns, among, heardOf, awaitedOf, calledSo, signs, nameOf, byOf };
+  return { drawn, stopped, known, workRead, teamRead, mapRead, stops, work, team, map, now, rest, missing, places, members, lead, offline, dayRead, turns, among, heardOf, awaitedOf, calledSo, signs, nameOf, byOf, facts };
 }
 
 /** The open Tasks that stand still with somebody, as 协作 has them, and who of the team that is, where it is one. `among`: by what it tells who is meant. */
@@ -64,6 +65,25 @@ export function useStoppedTasks(clock: number): { held: ReadonlyMap<string, Team
     held.set(item.key, of.length === 1 ? of[0]! : null);
   }
   return { held, among };
+}
+
+/**
+ * Who has a Turn on which Task and what a card asks the person about, for telling what is left alone (shared/piles.ts): as 协作 has them. `them` is null
+ * till both are read, where the day's Turns were not read to their end, and where either could not be read again though the service is there: a Turn or a
+ * card may have come since. `now` stops where the readings are from before.
+ */
+export function useAtThem(clock: number, wanted: boolean): { them: AtThem | null; now: number } {
+  const { facts, now, turns, dayRead, rest, offline } = useStanding(clock, wanted), decisions = rest[1]!, day = rest[2]!;
+  const told = ({ read, here, trust }: typeof day): boolean => notThere(read) || here && (offline || trust !== "old");
+  const heard = told(decisions) && (turns !== null || notThere(dayRead)) && told(day);
+  // Told apart by what is in it, so that nothing is drawn again for the same.
+  const key = heard ? JSON.stringify([[...facts.carded.keys()].sort(), [...new Set([...facts.made, ...facts.tried])].sort()]) : "";
+  const them = useMemo((): AtThem | null => {
+    if (!key) return null;
+    const [asked, atIt] = JSON.parse(key) as [string[], string[]];
+    return { asked: new Map(asked.map(id => [id, true])), atIt: new Set(atIt) };
+  }, [key]);
+  return { them, now };
 }
 
 export function useFlow(clock: number) {
