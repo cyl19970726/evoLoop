@@ -55,10 +55,10 @@ export function WhoAnswers({ session: listed, instead, plain }: { session: OwnSe
     setAnswered(now);
     if (effortInstead) setCame({ role: "status", words: `${(now.next?.model ?? now.model).name}没有“${effortSaid(effortInstead.asked).word}”这一档，用“${effortSaid(effortInstead.used).word}”`, of: stands(now) });
   };
-  // Pressed, it cannot be cut short from outside: in one line the name gives way first, and what still does not fit goes under.
-  const name = changeable ? "min-w-[3em] max-w-max flex-[1_1_3em] truncate" : "min-w-[3em] truncate";
+  // Pressed, or with a change that waits, it is longer than the plain words: in one line the name gives way first, and what still does not fit goes under.
+  const long = changeable || !!session.next, name = long ? "min-w-[3em] max-w-max flex-[1_1_3em] truncate" : "min-w-[3em] truncate";
   // What the line needs for all of it to stand in one row. A box too narrow to hold that beside the buttons gives it a line of its own, on top.
-  const room = !changeable ? "min-w-[150px]" : `@max-[24rem]:order-first @max-[24rem]:basis-full ${session.next ? "min-w-[min(100%,19rem)]" : "min-w-[min(100%,15rem)]"}`;
+  const room = !long ? "min-w-[150px]" : `@max-[24rem]:order-first @max-[24rem]:basis-full ${session.next ? "min-w-[min(100%,19rem)]" : "min-w-[min(100%,15rem)]"}`;
   // Who stands in does so for the model answering now: once another is waited for, that one is named.
   const written = <>
     <EngineMark engine={session.model.runtime} />
@@ -69,10 +69,10 @@ export function WhoAnswers({ session: listed, instead, plain }: { session: OwnSe
   return (
     <>
       {said && <p role={said.role} className="order-first w-full text-label">{said.words}</p>}
-      <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${room}`}>
+      <div ref={root} role="group" aria-label="谁在答" className={`flex flex-1 basis-0 items-center justify-end gap-2 text-label ${long && !changeable ? "flex-wrap " : ""}${room}`}>
         {!changeable ? written : <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" disabled={asking} className="flex min-h-[30px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line-strong px-2 py-1 text-left hover:bg-selected disabled:cursor-default">
+            <button type="button" disabled={asking} className="flex min-h-[30px] min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line-strong px-2 py-[3px] text-left hover:bg-selected disabled:cursor-default">
               {written}
               {asking ? <LoaderCircle size={12} aria-hidden="true" className="flex-none animate-spin motion-reduce:animate-none" /> : <ChevronDown size={12} aria-hidden="true" className="flex-none" />}
             </button>
