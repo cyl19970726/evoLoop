@@ -79,7 +79,7 @@ test("what is said of the latest Turn names that Turn, also one the engine has n
   assert.equal((await w.get<SceneChanges>("changes?range=turn")).body.turnId, first);
   const second = await w.turn(() => {});
   const said = (await w.get<SceneChanges>("changes?range=turn")).body; assert.deepEqual([said.turnId, said.files], [second, []]);
-  assert.equal((await w.get<SceneChanges>("changes")).body.turnId, undefined, "of no other span");
+  assert.equal((await w.get<SceneChanges>("changes?range=uncommitted")).body.turnId, undefined, "of no other span");
 });
 test("a start refused because a Turn runs leaves that Turn's record as it is, also when it ends in between", async t => {
   for (const between of [false, true]) {

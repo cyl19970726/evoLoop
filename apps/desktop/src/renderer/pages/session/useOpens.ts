@@ -7,6 +7,7 @@ import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneChanges, SceneTree } from "@evoloop/contracts/scene";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatView, Snapshot } from "../../../shared/bridge";
+import type { PreviewState } from "../../../shared/preview";
 import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
 import { fromRoot, linkedFile } from "../agent/files";
@@ -18,7 +19,9 @@ import { firstLook, isWebFile, look, take, webFile, type Address, type Found, ty
 
 /** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. `over`: Turns
  * that have ended and been looked at for a web file, or had ended before the first look. */
-interface Kept { watched: Watched; pending: Address | null; chosen: number; over: Set<string> }
+interface Kept { watched: Watched; pending: Address | null; chosen: number; over: Set<string>;
+  /** When the latest Turn was first seen, by this computer's clock: the preview's own times are of it too. */
+  since: number }
 const memory = new Map<string, Kept>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -48,14 +51,22 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   const returning = useRef(memory.has(key));
   const now = useRef({ showing, held, open, gone: false, services: processes?.services ?? [] });
   Object.assign(now.current, { showing, held, open, services: processes?.services ?? [] });
+  /** When they last clicked or typed in the page the preview shows. */
+  const usedAt = useRef<number | null>(null);
+  useEffect(() => { usedAt.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { usedAt.current = state.usedAt; }); }, [spaceId, session.sessionId]);
+  /** They have clicked or typed in it since the latest Turn began: turning it elsewhere would lose that. */
+  const used = () => (usedAt.current ?? 0) >= (memory.get(key)?.since ?? Infinity);
   useEffect(() => {
     now.current.gone = false;
     return () => { now.current.gone = true; const kept = memory.get(key); if (kept) kept.watched.left = true; };
   }, [key]);
   // On the preview already, or come to it by its mark: only the address changes, and the mark goes with it.
+  const was = useRef(false);
   useEffect(() => {
+    // Coming to it is asking for what was found. One they have stayed on and used is not turned.
+    const stayed = was.current && showing; was.current = showing;
     const kept = memory.get(key);
-    if (!ready || !showing || held || !pending || !kept) return;
+    if (!ready || !showing || held || !pending || !kept || stayed && used()) return;
     keep(kept, null);
     now.current.open(pending);
   }, [ready, showing, held, pending, key]);
@@ -74,10 +85,11 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
         ? linksIn(entry.body).flatMap(href => localAddress(href) ?? []) : [] }));
     const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
     if (!kept) {
-      memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0, over: new Set(turns.filter(turn => turn.state === "completed").map(turn => turn.id)) });
+      memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0, over: new Set(turns.filter(turn => turn.state === "completed").map(turn => turn.id)), since: Date.now() });
       returning.current = false;
       return;
     }
+    if ((latest?.id ?? null) !== kept.watched.turn) kept.since = Date.now();
     const found = look(kept.watched, { ...seen, replies: said(false) });
     // Come back in the middle of a Turn, or to one that ran while they were away: nothing of it turns the page by itself.
     if (returning.current) kept.watched.left = true;
@@ -102,7 +114,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
         if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size) keep(kept, page); return; }
         if (page) {
           const { showing, held, gone } = now.current;
-          const what = take(kept.watched, from, page, gone || held || !showing && typingOnTheRight());
+          const what = take(kept.watched, from, page, gone || held || (showing ? used() : typingOnTheRight()));
           if (what === "open") { keep(kept, null); now.current.open(page); }
           else if (what === "mark") keep(kept, page);
           break;
@@ -138,7 +150,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     // The next Turn has begun: said, and not turned to.
     if (kept.watched.turn !== turnId) { if (!kept.watched.opened.size) keep(kept, page); return; }
     const { showing, held, gone } = now.current;
-    const what = take(kept.watched, "file", page, gone || held || !showing && typingOnTheRight());
+    const what = take(kept.watched, "file", page, gone || held || (showing ? used() : typingOnTheRight()));
     if (what === "open") { keep(kept, null); now.current.open(page); }
     else if (what === "mark") keep(kept, page);
   };

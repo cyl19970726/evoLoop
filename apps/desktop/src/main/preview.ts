@@ -288,7 +288,7 @@ export class Previews implements PreviewHost {
       if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
     });
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
-    // Said so that a page somebody is at is not read again under their hands (scene/stale.ts).
+    // Said so that a page somebody is at is not read again or turned elsewhere under their hands (scene/stale.ts, session/useOpens.ts).
     contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now() }); });
     contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
   }
