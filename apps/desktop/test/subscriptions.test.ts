@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SubscriptionsToday, SubscriptionToday } from "@evoloop/contracts/subscriptions";
-import { apartRows, planRows, standIn, tokenWords } from "../src/shared/subscriptions";
+import { apartRows, countedToday, fromWords, planRows, standIn, tokenWords } from "../src/shared/subscriptions";
+import { projectId } from "./fixture/service";
 import { client, see, service, signedIn, tempDir, testCipher } from "./fixture/setup";
 
 const zone = "Asia/Shanghai", now = Date.parse("2026-01-02T14:30:00+08:00"), at = (clock: string, day = 2) => new Date(`2026-01-0${day}T${clock}:00+08:00`).toISOString();
@@ -67,10 +68,20 @@ test("what is counted by the day of the service stands by itself, from its midni
   assert.deepEqual(apartRows(today(four()), zone, now), []);
 });
 
+test("a project without a zone is counted by the day of UTC: that is still today, and it says from when", () => {
+  const utc = (day: string, more: Partial<SubscriptionsToday> = {}) => today(four(), { day, timeZone: "UTC", ...more }), morning = Date.parse(at("07:00"));
+  assert.deepEqual([countedToday(today(four()), now), fromWords(today(four()), zone, now)], [true, "今天"]);
+  assert.deepEqual([countedToday(utc("2026-01-02"), now), fromWords(utc("2026-01-02"), zone, now)], [true, "08:00 起"]);
+  assert.deepEqual([countedToday(utc("2026-01-01"), morning), fromWords(utc("2026-01-01"), zone, morning)], [true, "昨天 08:00 起"], "before eight in the morning it is still the day before there");
+  assert.deepEqual([countedToday(utc("2026-01-01"), now), countedToday(today(four(), { day: "2026-01-01" }), now)], [false, false]);
+  assert.deepEqual([fromWords(today(four(), { from: at("09:00") }), zone, now), fromWords(utc("2026-01-02", { from: at("09:30") }), zone, now)], ["09:00 起", "09:30 起"], "the book begins only there");
+});
+
 test("who is answered by another one than asked, and only while that is known", () => {
   const read = today(four(), { answeredBy: [["s1", "claude", "kimi"], ["s2", "claude", "claude"], ["s3", null, "kimi"], ["s4", "claude", "glm"]].map(([sessionId, wanted, by]) => ({ sessionId: sessionId!, wanted: wanted!, by: by!, model: "m", at: at("14:00") })) });
-  assert.deepEqual(["s1", "s2", "s3", "s4", "s5", null].map(session => standIn(read, session)), ["Kimi", null, null, "glm", null, null]);
-  assert.deepEqual([standIn(null, "s1"), standIn({ ...read, book: "unreadable" }, "s1")], [null, null]);
+  assert.deepEqual(["s1", "s2", "s3", "s4", "s5", null].map(session => standIn(read, session, now)), ["Kimi", null, null, "glm", null, null]);
+  assert.equal(standIn(read, "s1", now + 24 * 3_600_000), null, "an answer of yesterday says nothing about who answers now");
+  assert.deepEqual([standIn(null, "s1", now), standIn({ ...read, book: "unreadable" }, "s1", now)], [null, null]);
 });
 
 const ref = { name: "subscriptions" } as const, path = "/subscriptions/today";
@@ -85,6 +96,15 @@ test("read each time the page is opened when the window is seen again, and when 
   const second = see<SubscriptionsToday>(app, spaceId, ref); await second.until(item => total(item) === 4 && item.freshness === "current");
   answers = 5; app.setVisible(false); app.setVisible(true); await second.until(item => total(item) === 5 && item.freshness === "current");
   answers = 6; from.drop(); await second.until(item => total(item) === 6 && item.freshness === "current");
+});
+
+test("the project's zone turns out to be another: what is counted by its day is read again, with nobody asking for it", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, patient); let written: string | null = null;
+  from.routes = (method, asked) => method !== "GET" ? null : asked === path ? { status: 200, body: today(four(), { timeZone: written ?? "UTC" }) } : asked === "" ? { status: 200, body: { id: projectId, title: from.title, createdAt: "2026-01-01T00:00:00Z", timeZone: written } } : null;
+  const spaceId = await signedIn(app, from), read = see<SubscriptionsToday>(app, spaceId, ref), other = see<{ timeZone: string | null }>(app, spaceId, { name: "zone" });
+  await read.until(item => item.data?.timeZone === "UTC" && item.freshness === "current"); await other.until(item => item.data?.timeZone === null && item.freshness === "current");
+  written = zone; app.opened(spaceId)!.engine.refresh({ name: "zone" });
+  await other.until(item => item.data?.timeZone === zone); await read.until(item => item.data?.timeZone === zone && item.freshness === "current");
 });
 
 test("a service without it, and one that says less than is agreed, are as if nobody had written down where the book is", async t => {

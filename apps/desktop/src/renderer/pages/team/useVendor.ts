@@ -3,7 +3,7 @@ import { standIn } from "../../../shared/subscriptions";
 import { vendorOf, type TeamMember } from "../../../shared/team";
 import { useResource } from "../../data/hooks";
 
-export function useVendor(): (member: Pick<TeamMember, "sessionId" | "runtime">) => string | null {
+export function useVendor(now: number): (member: Pick<TeamMember, "sessionId" | "runtime">) => string | null {
   const read = useResource("subscriptions").data;
-  return ({ sessionId, runtime }) => { const other = standIn(read, sessionId); return other ? `临时用 ${other}` : runtime ? vendorOf(runtime) : null; };
+  return ({ sessionId, runtime }) => { const other = standIn(read, sessionId, now); return other ? `临时用 ${other}` : runtime ? vendorOf(runtime) : null; };
 }

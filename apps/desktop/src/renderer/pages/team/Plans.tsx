@@ -1,8 +1,7 @@
 /** The plans it all runs on (canvas board 84): how much of each was used today, by whom the most, and whether it answers now. */
 import { useEffect } from "react";
 import type { SubscriptionsToday } from "@evoloop/contracts/subscriptions";
-import { turned } from "../../../shared/day";
-import { apartRows, planRows, type PlanLook, type PlanRow } from "../../../shared/subscriptions";
+import { apartRows, countedToday, planRows, type PlanLook, type PlanRow } from "../../../shared/subscriptions";
 import type { TeamMember } from "../../../shared/team";
 import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
 import { useTrust } from "../trust";
@@ -15,9 +14,9 @@ const looks: Record<PlanLook, { dot: string; ink: string }> = {
 /** `plans`: null while there is nothing of today to draw. `missed`: there should be, and it could not be read. */
 export function usePlans(now: number) {
   const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, read = useResource("subscriptions"), old = useTrust(read) === "old", { data } = read;
-  // The day turned, or is counted by another zone now: nothing of it is today's, and no event says so.
-  const past = data?.book === "read" && turned({ day: data.day, zone: data.timeZone }, now, zone);
-  useEffect(() => { if (past) for (const name of ["zone", "subscriptions"] as const) void ask("resource.refresh", { spaceId, ref: { name } }); }, [past, zone, link, spaceId]);
+  // The day turned: nothing of it is today's, and no event says so. Asked again when the link comes back.
+  const past = data?.book === "read" && !countedToday(data, now);
+  useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "subscriptions" } }); }, [past, link, spaceId]);
   return { read, old, plans: data?.book === "read" && zone && !past ? data : null, missed: data?.book === "unreadable" || old && (!data || past) };
 }
 

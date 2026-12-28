@@ -72,7 +72,7 @@ function Checked({ id, me }: { id: string; me: string | undefined }) {
 
 /** `reads`: what the page it is opened on has read of its role. `children`: what else is said of it where there is only this one column. */
 export function Person({ id, reads, now, onClose, onOpenAgent, children }: { /** TeamMember.id */ id: string; reads?: RoleReads; now: number; onClose: () => void; onOpenAgent: (id: string) => void; children?: ReactNode }) {
-  const zone = useZone(), vendorFor = useVendor(), members = useResource("team").data?.members, member = members?.find(each => each.id === id), me = useResource("me").data;
+  const zone = useZone(), vendorFor = useVendor(now), members = useResource("team").data?.members, member = members?.find(each => each.id === id), me = useResource("me").data;
   const roleRead = useResourceIf("role", member?.roleId ?? null), role = roleRead.data, missed = useTrust(roleRead) === "old";
   const seat = useResourceIf("seat", !member || member.id === member.roleId ? null : member.id).data;
   const close = useRef<HTMLButtonElement>(null);

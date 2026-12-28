@@ -72,7 +72,7 @@ export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpen
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
   const [track, room, fits] = useTrack();
-  const used = usePlans(clock), vendorFor = useVendor(), withTheirs = withPast(teamRead.data?.members ?? [], day?.owners), lead = withTheirs.find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
+  const used = usePlans(clock), vendorFor = useVendor(clock), withTheirs = withPast(teamRead.data?.members ?? [], day?.owners), lead = withTheirs.find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
   const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;

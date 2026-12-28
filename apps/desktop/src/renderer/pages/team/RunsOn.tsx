@@ -5,6 +5,7 @@
 import { Check, Server, TriangleAlert, type LucideIcon } from "lucide-react";
 import { clockTime, dayOf, readTime } from "../../../shared/day";
 import { backupIsOld, gigabytes, type HostHealth } from "../../../shared/health";
+import { fromWords } from "../../../shared/subscriptions";
 import type { TeamMember } from "../../../shared/team";
 import { useResource } from "../../data/hooks";
 import { AsOf } from "../ReadState";
@@ -47,7 +48,7 @@ export function RunsOn({ now, zone, members, used }: { now: number; zone: string
   return (
     <section aria-label="靠什么在跑">
       <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">靠什么在跑</h2>
-        {plans && <span className="text-caption tabular-nums text-muted-foreground">{plans.from ? `${clockTime(plans.from, zone)} 起` : "今天"}</span>}
+        {plans && zone && <span className="text-caption tabular-nums text-muted-foreground">{fromWords(plans, zone, now)}</span>}
         {asOf && <AsOf words={zone ? `截至 ${readTime(asOf, zone)}` : "没读到最新的"} />}
       </div>
       <div className="flex flex-col gap-2.5">

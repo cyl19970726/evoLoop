@@ -63,13 +63,20 @@ function beginOf(day: string, zone: string): number {
   const within = [12, 0].map(hour => Date.parse(`${day}T${String(hour).padStart(2, "0")}:00:00Z`));
   return midnightOf(within.find(at => dayOf(at, zone) === day) ?? within[0]!, zone).getTime();
 }
+/** Whether what was read is still of today, by the clock it was counted by: where no zone is written for the project that is UTC, and the pages go by this computer's. */
+export const countedToday = ({ day, timeZone }: Pick<SubscriptionsToday, "day" | "timeZone">, now: number): boolean => day === dayOf(now, timeZone);
+/** From when it is counted: 今天, or the time where that is another than the first minute of today here. */
+export function fromWords({ day, timeZone, from }: Pick<SubscriptionsToday, "day" | "timeZone" | "from">, zone: string, now: number): string {
+  const begin = beginOf(day, timeZone);
+  return !from && begin === midnightOf(now, zone).getTime() ? "今天" : `${clockWords(from ?? begin, zone, now)} 起`;
+}
 /** What is counted by another day than the project's: lines of their own, not to be added to those above. */
 export const apartRows = ({ apart }: Pick<SubscriptionsToday, "apart">, zone: Zone, now: number): { key: string; name: string; amount: string; since: string }[] =>
   !apart || !zone ? [] : apart.providers.filter(one => all(one) > 0).map(one => ({ key: one.id, name: `${one.name}（自己登录的）`, amount: `${tokenWords(all(one))} Token`,
     since: `${since(clockWords(beginOf(apart.day, apart.timeZone), zone, now))} 算起` }));
 
-/** The name of the one that answers this Session in the place of another. Null: it is answered by the one it asks, or that is not known. */
-export function standIn(read: SubscriptionsToday | null, sessionId: string | null): string | null {
-  const last = read?.book === "read" ? read.answeredBy.find(one => one.sessionId === sessionId) : undefined;
+/** The name of the one that answers this Session in the place of another. Null: it is answered by the one it asks, or that is not known: what was read on another day does not say it. */
+export function standIn(read: SubscriptionsToday | null, sessionId: string | null, now: number): string | null {
+  const last = read?.book === "read" && countedToday(read, now) ? read.answeredBy.find(one => one.sessionId === sessionId) : undefined;
   return last?.wanted && last.wanted !== last.by ? read!.providers.find(one => one.id === last.by)?.name ?? last.by : null;
 }

@@ -52,6 +52,12 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
     assert.equal(await rows(page).getByRole("listitem").count(), 5); assert.match(await said(part(page)), /^靠什么在跑 09:00 起 ChatGPT/);
   });
 
+  await t.test("a project without a zone: the service counts by the day of UTC and the page goes by the computer's clock; it is drawn, and says from when", async t => {
+    const { page, sent } = await open(t, dist, { ...scene(itsPlans([], { timeZone: "UTC", answeredBy: [{ sessionId: uuid(205), wanted: "codex", by: "kimi", model: "m", at: at("14:30") }] }), { "resource:zone": read({ timeZone: null }) }), timezoneId: "Asia/Shanghai" });
+    await toTeam(page); await rows(page).waitFor({ timeout: 5_000 }); assert.match(await said(part(page)), /^靠什么在跑 08:00 起 ChatGPT 640 万 Token/);
+    await page.getByRole("region", { name: "谁在做什么" }).getByText("临时用 Kimi").waitFor({ timeout: 3_000 }); assert.equal((await sent("resource.refresh")).filter((item: any) => item.ref.name === "subscriptions").length, 0);
+  });
+
   await t.test("where nobody says, nothing is drawn of it and the disk and the backup are as before; what could not be read is said", async t => {
     const none = itsPlans([], { book: "none", providers: [] }), { page, sent } = await open(t, dist, scene(none)); await toTeam(page); await part(page).getByText("磁盘还剩").waitFor({ timeout: 5_000 });
     const lost = part(page).getByText("几家用了多少没读到");
@@ -68,6 +74,9 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
     const asked = async () => (await sent("resource.refresh")).filter((item: any) => item.ref.name === "subscriptions").length, before = await asked();
     await put(page, itsPlans([], { day: "2025-12-31" })); await rows(page).waitFor({ state: "detached", timeout: 3_000 }); assert.equal(await part(page).count(), 0); assert.equal(await asked(), before + 1);
     await push(page, "resource:subscriptions", failed(itsPlans([], { day: "2025-12-31" }), at("20:00", 0))); await lost.waitFor({ timeout: 3_000 });
+    // Nor is who answered somebody then.
+    const under = page.getByRole("region", { name: "谁在做什么" }).getByText("临时用 Kimi"), answeredBy = [{ sessionId: uuid(205), wanted: "codex", by: "kimi", model: "m", at: at("14:30") }];
+    await put(page, itsPlans([], { answeredBy })); await under.waitFor({ timeout: 3_000 }); await push(page, "resource:subscriptions", failed(itsPlans([], { day: "2025-12-31", answeredBy }), at("20:00", 0))); await under.waitFor({ state: "detached", timeout: 3_000 });
   });
 
   await t.test("under the name of one that is answered by another than it asks: which one that is for now, also where it is opened", async t => {

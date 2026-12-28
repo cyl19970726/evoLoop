@@ -41,8 +41,8 @@ function More({ side, onGo }: { side: "left" | "right"; onGo: () => void }) {
 
 export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbility, onOpenAgent }: { /** Whose column is open. */ person: string | null; /** The key of the one that is opened in the place of the table. */ ability: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void;
   onPerson: (memberId: string | null) => void; onAbility: (key: string | null) => void; onOpenAgent: (memberId: string) => void }) {
-  const zone = useZone(), vendorFor = useVendor(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useAnswered(useResource("roleSettings")), settings = settingsRead.data?.items, skillsRead = useAnswered(useResource("roleSkills")), skills = skillsRead.data?.items;
-  const [now, setNow] = useState(Date.now);
+  const zone = useZone(), teamRead = useResource("team"), team = teamRead.data, settingsRead = useAnswered(useResource("roleSettings")), settings = settingsRead.data?.items, skillsRead = useAnswered(useResource("roleSkills")), skills = skillsRead.data?.items;
+  const [now, setNow] = useState(Date.now), vendorFor = useVendor(now);
   useEffect(() => everyMinute(setNow), []);
   const roles = [...new Set(team?.members.map(member => member.roleId))], trials = useResources("roleTrials", roles);
   const asked = roles.filter(id => team!.members.some(member => member.roleId === id && asksStanding(member, trials.get(id)?.data?.items ?? null))), standings = useResources("roleStanding", asked);
