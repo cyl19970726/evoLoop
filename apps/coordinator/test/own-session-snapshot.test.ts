@@ -2,7 +2,7 @@
 // from a stand-in pool.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LOOK_ONLY_INSTRUCTIONS, OwnSessionSnapshot } from "../src/own-sessions/snapshot.js";
+import { LOOK_ONLY_INSTRUCTIONS, OwnSessionSnapshot, SERVICE_INSTRUCTIONS } from "../src/own-sessions/snapshot.js";
 import { PULL_REQUEST_FORMAT } from "../src/own-sessions/pull-request-words.js";
 
 const projectId = "project-1", at = new Date().toISOString();
@@ -36,20 +36,22 @@ test("a look-only Session's rule stays when a read of the records fails; a team 
   assert.equal(snapshot.instructionsOf(projectId, "session-look"), LOOK_ONLY_INSTRUCTIONS);
 });
 
-test("only where somebody tries the pull requests is a Session that writes in a repository told what one has to say", async () => {
+test("a Session that writes in a repository is told how to run and stop a service, and where somebody tries the pull requests what one has to say, after that", async () => {
   const state: { tried: string[] | null } = { tried: [] }, inRepository = { repository_id: "app", repository_name: "示例", repository_path: "/tmp/app" };
   const rows = [row("look", "session-look", "look"), row("free", "session-free", "branch_new"), row("talk", "session-talk", "talk")].map(value => value.mode === "talk" ? value : { ...value, ...inRepository });
   const snapshot = new OwnSessionSnapshot({ query: async () => ({ rows }) } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0],
     async () => { if (!state.tried) throw new Error("configuration unreadable"); return state.tried; });
   const told = () => ["session-look", "session-free", "session-talk"].map(id => snapshot.instructionsOf(projectId, id));
   await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, null, null], "nobody named: as before");
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null], "nobody named");
   state.tried = ["project-2"]; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, null, null], "another project");
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null], "another project");
   state.tried = [projectId]; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, PULL_REQUEST_FORMAT, null]);
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, `${SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, null]);
   state.tried = null; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, PULL_REQUEST_FORMAT, null], "a configuration unreadable for a moment takes nothing away");
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, `${SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}`, null], "a configuration unreadable for a moment takes nothing away");
   state.tried = []; await snapshot.refresh();
-  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, null, null]);
+  assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null]);
+  // A service put in the background ends with its command, and one stopped by its name takes those of others with it.
+  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
 });
