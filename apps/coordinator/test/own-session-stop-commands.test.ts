@@ -101,7 +101,8 @@ setInterval(() => { if (server && existsSync('${again}')) { server.close(); serv
   const session = await open("留个命令"), served = await service.nth(1);
   await over(session.id);
   const earlier = command("exec sleep 600"); await say(session, "留个命令"); const quiet = await earlier.nth(1);
-  await over(session.id);
+  // When a process began is told in whole seconds: closer together the two Turns cannot be told apart by it.
+  await over(session.id); await wait(1_500);
   const own = command("exec sleep 600"); await say(session, "跑脚本"); const first = await own.nth(1);
   writeFileSync(again, ""); await until("it lets go of its port", async () => existsSync(again), there => !there);
   await press(session); await say(session, "读几个文件");

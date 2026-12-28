@@ -45,18 +45,21 @@ export async function listProcesses(pids: number[] | "all" = "all"): Promise<Map
   }
   return out;
 }
-/** What it runs, without its arguments: they may carry a secret. */
+/** Options before what is run that take no value, and those whose value is the next word. */
+const plain = { python: /^-[uBOsSEIvqbdx]*m?$/, other: /^(-A|--(watch|test|inspect|inspect-brk|hot|smol|bun|no-warnings|expose-gc|enable-source-maps|experimental-strip-types|experimental-transform-types|trace-warnings|preserve-symlinks|allow-(all|net|read|write|env|run)))$/ };
+const valued = { python: /^-[WX]$/, other: /^(-r|-C|--(require|import|loader|experimental-loader|env-file|env-file-if-exists|conditions|tsconfig|config))$/ };
+/**
+ * What it runs, without its arguments: they may carry a secret. The script is only named where every option before it is known; after any other, and after
+ * program text given on the line, it is the program alone.
+ */
 export function nameOf(args: string): string {
-  const words = args.split(/\s+/), program = basename(words[0] ?? "").replace(/^-/, "");
+  const words = args.split(/\s+/), program = basename(words[0] ?? "").replace(/^-/, ""), kind = /^python/i.test(program) ? "python" : "other";
   let script: string | undefined;
   if (/^(node|bun|deno|python[\d.]*|ruby|tsx)$/i.test(program)) for (let at = 1; at < words.length; at += 1) {
     const word = words[at]!;
     if (word === "run") continue;
     if (!word.startsWith("-")) { script = word; break; }
-    // Program text given on the line is not a name, also with other letters before it (`-uc`).
-    if (/^-[a-zA-Z]*[ecp]$|^--(eval|print)(=|$)/.test(word)) break;
-    // What follows any other option may be its value: only these are known to take none, or to be followed by what runs.
-    if (!word.includes("=") && !/^(-[uBmOsSEI]+|--(watch|test|inspect|inspect-brk|hot|smol|bun|no-[\w-]+|allow-[\w-]+|enable-[\w-]+|experimental-[\w-]+|trace-[\w-]+|preserve-[\w-]+))$/.test(word)) at += 1;
+    if (valued[kind].test(word)) at += 1; else if (word === "-" || !plain[kind].test(word) && !/^--(?!eval|print)[\w-]+=/.test(word)) break;
   }
   return (script ? basename(script).replace(/\.(?:[cm]?[jt]s|py|rb)$/, "") : program).slice(0, 60) || "?";
 }
@@ -161,7 +164,7 @@ async function ends(pids: number[], parentOf: (pid: number) => number | undefine
  */
 export interface LeftRunning extends SceneRunning { group: Array<{ pid: number; since: string }>; loose: boolean; holds: boolean }
 /** The start of one process told twice differs by less than this. */
-const SAME_START_MS = 500;
+export const SAME_START_MS = 500;
 /**
  * Stops these commands as a whole. Everything of them is held still first, so that no shell takes its next step when another of its
  * processes ends, and then everything is ended where it stands, what was started last first. Nothing is asked to leave: what a

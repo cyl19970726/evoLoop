@@ -34,7 +34,7 @@ test("while a Turn is held the engine is not even asked whether the Thread is fr
   const w = await world(t), answer = Promise.resolve({ available: true, reason: null, fingerprint: "f" }), asked: unknown[] = [];
   const engine = { qualifyConversationThread(this: unknown, binding: unknown) { asked.push(this, binding); return answer; } };
   let held: string | null = "COMMANDS_STILL_RUNNING: 上一条命令还没停下来：sleep";
-  const mine = (_project: string, session: string) => session === own; w.state.scene.holdStarts({ mine, held: async () => held });
+  const mine = (_project: string, session: string) => session === own; w.state.scene.holdStarts({ mine, tree: mine, held: async () => held });
   const wrapped = withTurnCopies(engine as never, w.state.scene) as unknown as typeof engine;
   assert.deepEqual(await wrapped.qualifyConversationThread(w.binding()), { available: false, reason: held, fingerprint: null });
   assert.equal(asked.length, 0);
@@ -43,7 +43,7 @@ test("while a Turn is held the engine is not even asked whether the Thread is fr
   assert.equal(asked[0], engine);
   assert.equal(wrapped.qualifyConversationThread(w.binding(team)), answer);
   // Once it is let through, the engine asks itself again on the way to its start: nothing may come between, not even a look at the database.
-  let looks = 0; w.state.scene.holdStarts({ mine, held: async () => { looks += 1; throw new Error("the database is away"); } });
+  let looks = 0; w.state.scene.holdStarts({ mine, tree: mine, held: async () => { looks += 1; throw new Error("the database is away"); } });
   type Binding = ReturnType<typeof w.binding>;
   const starting = { qualifyConversationThread: async (_binding: Binding) => ({ available: true }), async startConversationTurn(binding: Binding, _words: string, _operation: string) { return { id: (await this.qualifyConversationThread(binding)).available ? "turn-1" : "refused" }; } };
   assert.deepEqual(await (withTurnCopies(starting as never, w.state.scene) as unknown as typeof starting).startConversationTurn(w.binding(), "words", "op"), { id: "turn-1" });

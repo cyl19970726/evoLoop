@@ -20,7 +20,7 @@ import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
 import { awaitsAnswer, leftUncommitted, ofNewOne, ofPullRequest, problemNow, pullRequestProblem } from "./pull-request-words.js";
-import { stopCommands, type LeftRunning } from "../scene/processes.js";
+import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
  * The owner's own Sessions (docs/architecture/own-sessions.md). Every request is written down first; making the worktree,
@@ -132,8 +132,8 @@ export function pullRequestEvery(record: Pick<OwnSessionRecord, "state" | "lastA
   return since < HOUR ? MINUTE : since < 24 * HOUR ? 10 * MINUTE : HOUR;
 }
 
-/** The commands of one stopped Turn. `without`: since when no port was seen in one that was begun before it, by its first process. */
-interface Quieting { turn: string; began: number; quiet: boolean; why: string; tried: number; work: Promise<void> | null; without: Map<string, number> }
+/** The commands of one stopped Turn. `without`: those no port was seen in, by the first process of each, with its start and since when. */
+interface Quieting { turn: string; began: number; quiet: boolean; why: string; tried: number; work: Promise<void> | null; without: Map<number, { start: number; at: number }> }
 
 export class OwnSessionService {
   private readonly running = new Map<string, Promise<void>>();
@@ -662,12 +662,12 @@ export class OwnSessionService {
     return now.quiet ? null : `COMMANDS_STILL_RUNNING: ${now.why}`;
   }
   private async quieten(projectId: string, sessionId: string, now: Quieting): Promise<void> {
-    const key = (one: Left) => `${one.group[0]!.pid} ${one.group[0]!.since}`;
     const ready = (seen: Left[]) => {
-      const without = new Set(seen.filter(one => one.port === null).map(key));
-      for (const one of now.without.keys()) if (!without.has(one)) now.without.delete(one);
-      for (const one of without) if (!now.without.has(one)) now.without.set(one, Date.now());
-      return (one: Left) => Date.parse(one.group[0]!.since) >= now.began - 1_000 || Date.now() - now.without.get(key(one))! >= SERVICE_BACK_MS;
+      const before = now.without; now.without = new Map();
+      // On Linux the same start is told a little differently every time.
+      for (const { port, group: [first] } of seen) if (port === null) { const start = Date.parse(first!.since), known = before.get(first!.pid);
+        now.without.set(first!.pid, known && Math.abs(known.start - start) < SAME_START_MS ? known : { start, at: Date.now() }); }
+      return ({ group: [first] }: Left) => Date.parse(first!.since) >= now.began - 1_000 || Date.now() - now.without.get(first!.pid)!.at >= SERVICE_BACK_MS;
     };
     try {
       const { stopped, left } = await this.stopLeft(projectId, sessionId, false, now.tried ? COMMAND_RETRY_MS : COMMAND_STOP_MS, ready);

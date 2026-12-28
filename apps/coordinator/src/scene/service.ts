@@ -72,6 +72,8 @@ const stateOf = (now: Snapshot) => `${now.tree} ${now.head} ${now.branch} ${JSON
 const stuckWords = (why: string) => `上一次撤销还没收完（${why}）。收完之前不开新的一轮，会自动再试`;
 const words = (error: unknown) => error instanceof Error ? error.message.slice(0, 200) : "unknown";
 
+/** `tree`: the Session has a working tree of its own, also while `own` cannot tell which. */
+type Holder = Pick<TurnStarts, "mine" | "held"> & { tree(projectId: string, sessionId: string): boolean };
 export class SceneService implements TurnStarts {
   private readonly places = new Map<string, Place>();
   private readonly looks = new Map<string, Look>();
@@ -88,9 +90,9 @@ export class SceneService implements TurnStarts {
   // --- what the runtimes and the other parts of the service call ---
 
   own(projectId: string, sessionId: string): boolean { return this.deps.own(projectId, sessionId) !== null; }
-  private holder: Pick<TurnStarts, "mine" | "held"> = { mine: () => false, held: async () => null };
+  private holder: Holder = { mine: () => false, tree: () => false, held: async () => null };
   /** Who knows whether the commands of a stopped Turn are gone, and which Sessions are the owner's own, with a repository or without: made after the runtimes are (own-sessions/service.ts). */
-  holdStarts(holder: Pick<TurnStarts, "mine" | "held">): void { this.holder = holder; }
+  holdStarts(holder: Holder): void { this.holder = holder; }
   mine(projectId: string, sessionId: string): boolean { return this.holder.mine(projectId, sessionId); }
   held(projectId: string, sessionId: string): Promise<string | null> { return this.holder.held(projectId, sessionId); }
   /** Commands of the agent's were stopped: whoever has the page open reads again what still runs. */
@@ -131,7 +133,7 @@ export class SceneService implements TurnStarts {
   /** What an own Session's agent does and when. One without a repository has no copies either: its steps are known for as long as this service runs. */
   private doings(projectId: string, sessionId: string): Doings | null {
     const place = this.ownPlace(projectId, sessionId); if (place) return place.marks.doings;
-    if (!this.mine(projectId, sessionId)) return null;
+    if (!this.mine(projectId, sessionId) || this.holder.tree(projectId, sessionId)) return null;
     let doings = this.talks.get(sessionId); if (!doings) this.talks.set(sessionId, doings = new Doings(""));
     return doings;
   }
@@ -347,29 +349,32 @@ export class SceneService implements TurnStarts {
    * `owners`: it may as well be the owner's. It hangs on nothing any more and holds terminals (tmux), or began while a terminal of this Session was at work.
    */
   async leftRunning(projectId: string, sessionId: string): Promise<Array<LeftRunning & { owners: boolean }>> {
-    const spans = this.terminals.get(sessionId) ?? [], now = Date.now();
-    return (await this.left(projectId, sessionId)).map(one => {
+    const { all, settling } = await this.left(projectId, sessionId), spans = this.terminals.get(sessionId) ?? [], now = Date.now();
+    const told = all.map(one => {
       const from = Date.parse(one.group[0]!.since), to = from + STARTED_WITHIN_MS;
       return { ...one, owners: one.loose && (one.holds || spans.some(span => to >= span.from && from <= (span.to ?? now))) };
     });
+    if (settling && !told.some(one => one.port === null && !one.owners)) throw new Unclear("a step was cut off just now");
+    return told;
   }
-  private async left(projectId: string, sessionId: string): Promise<LeftRunning[]> {
+  /** `settling`: a step was cut off so shortly ago that what it began may not show yet. */
+  private async left(projectId: string, sessionId: string): Promise<{ all: LeftRunning[]; settling: boolean }> {
     const place = this.ownPlace(projectId, sessionId), terminalPids = this.deps.terminalPids?.(sessionId) ?? [];
     if (!place) {
+      // Nothing seen is not nothing left: its steps are on record, and the record is out of reach.
+      if (this.holder.tree(projectId, sessionId)) throw new Unclear("the Session's record cannot be read now");
       const cwd = (await this.deps.session(projectId, sessionId))?.cwd, turn = await this.deps.latestTurn?.(projectId, sessionId) ?? null, doings = this.doings(projectId, sessionId);
-      if (!cwd || !existsSync(cwd)) return [];
+      if (!cwd || !existsSync(cwd)) return { all: [], settling: false };
       // Of the time before this service began no step is known: of the Turn it cut off, or that was the latest, all of it counts, and nothing after the start.
-      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = doings?.settling(Date.now());
+      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = !!doings?.settling(Date.now());
       const all = await leftRunning(cwd, { terminalPids, nested: true, startedIn: (from, to) => !!doings?.within(from, to) || !!before && to >= before.from && from <= before.to });
-      if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
-      return all;
+      return { all, settling };
     }
     // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
-    if (!existsSync(place.worktree)) return [];
+    if (!existsSync(place.worktree)) return { all: [], settling: false };
     const settling = place.marks.doings.settling(Date.now());
     const all = await leftRunning(place.worktree, { terminalPids, nested: true, startedIn: await place.marks.stepAt() });
-    if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
-    return all;
+    return { all, settling };
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {

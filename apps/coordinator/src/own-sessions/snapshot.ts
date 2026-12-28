@@ -24,6 +24,8 @@ export class OwnSessionSnapshot {
   private readonly places = new Set<string>();
   /** Every Session seen that writes in a repository, as the ones above. */
   private readonly writing = new Set<string>();
+  /** Every Session seen to have a working tree of its own (`sceneOf`), as the ones above. */
+  private readonly trees = new Set<string>();
   /** The projects that name who tries their pull requests: only there is a Session told what a pull request has to say. */
   private tried: ReadonlySet<string> = new Set();
   constructor(private readonly pool: Pick<Pool, "query">, private readonly triedProjects?: () => Promise<Iterable<string>>) {}
@@ -35,6 +37,7 @@ export class OwnSessionSnapshot {
     for (const value of this.current) {
       this.openers.set(`${value.projectId}/${value.sessionId}`, value.owner);
       this.places.add(value.cwd);
+      if (value.repository && value.baseRef) this.trees.add(`${value.projectId}/${value.sessionId}`);
       if (value.mode === "look") this.lookOnly.add(`${value.projectId}/${value.sessionId}`);
       else if (value.repository) this.writing.add(`${value.projectId}/${value.sessionId}`);
     }
@@ -42,6 +45,8 @@ export class OwnSessionSnapshot {
     this.tried = new Set(await this.triedProjects?.().catch(() => this.tried));
   };
   openerOf(projectId: string, sessionId: string): string | null { return this.openers.get(`${projectId}/${sessionId}`) ?? null; }
+  /** Also while the records cannot be read, when `sceneOf` knows of none. */
+  hasTree(projectId: string, sessionId: string): boolean { return this.trees.has(`${projectId}/${sessionId}`); }
   hasRole(projectId: string, roleId: string): boolean {
     return this.current.some(value => value.projectId === projectId && value.roleId === roleId);
   }

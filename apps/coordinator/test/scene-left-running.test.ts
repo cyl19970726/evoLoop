@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { leftRunning, nameOf } from "../src/scene/processes.js";
-import { projectId, world } from "./scene-world.js";
+import { own, projectId, world } from "./scene-world.js";
 
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 const directory = (t: TestContext, name: string) => { const dir = realpathSync(mkdtempSync(join(tmpdir(), name))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
@@ -24,6 +24,9 @@ test("a name never carries what was given to the program", () => {
   assert.deepEqual(["python3 -uc KEY='made-up';print(1)", "python3 -Bc import os", "node -pe 1+1", "node --env-file .env server.js", "node --import tsx --test a.test.ts", "node --watch server.js",
     "node --some-new-option words", "python3 -m http.server 80", "python3 -u job.py", "bun run dev"].map(nameOf),
   ["python3", "python3", "node", "server", "a.test", "server", "node", "http.server", "job", "dev"]);
+  // An option nobody here knows may take a value or not: then only the program is named, and never what comes after the script.
+  assert.deepEqual(["deno run -A main.ts made-up", "node --expose-gc bench.js made-up", "node --unknown bench.js made-up", "python3 -v job.py made-up", "python3 -Z job.py made-up", "python3 - https://host/x made-up",
+    "python3 -cKEY='made-up' x", "ruby -I lib job.rb made-up", "node -- server.js made-up"].map(nameOf), ["main", "bench", "node", "job", "python3", "python3", "python3", "ruby", "node"]);
 });
 
 test("in a repository cloned into the directory: its commands are found, and a port held there is seen", async t => {
@@ -54,7 +57,7 @@ spawn("cat", [], { cwd: ${JSON.stringify(dir)}, stdio: ["pipe", "pipe", "ignore"
 test("a Session without a repository: what a step began is the agent's, and not what began beside it", async t => {
   const talk = randomUUID(), dir = directory(t, "left-talk-"), turn: { now: { from: number; to: number | null } | null } = { now: null };
   const w = await world(t, undefined, { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => turn.now });
-  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, held: async () => null });
+  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
   const look = async () => (await w.state.scene.leftRunning(projectId, talk)).map(one => [one.name, one.port, one.owners]);
   const step = (id: string, running: boolean) => w.state.scene.onStep(projectId, talk, { id, turnId: "turn", kind: "tool", running, durationMs: null });
   assert.deepEqual(await look(), [], "it never had a Turn");
@@ -62,19 +65,30 @@ test("a Session without a repository: what a step began is the agent's, and not 
   const theirs = loose(t, "exec sleep 60", dir); await wait(300);
   assert.deepEqual(await look(), [], "the Turn went on, but no step of the agent's");
   process.kill(theirs, "SIGKILL"); await wait(2_500);
-  step("a", true); const own = loose(t, "exec sleep 60", dir); await wait(100);
+  step("a", true); const command = loose(t, "exec sleep 60", dir); await wait(100);
   assert.deepEqual(await look(), [["sleep", null, false]]);
   // Its Turn is stopped: the step is cut off, and what it began last may not show yet.
-  process.kill(own, "SIGKILL"); await wait(100);
+  process.kill(command, "SIGKILL"); const theirsToo = loose(t, "exec -a tmux sleep 60", dir); await wait(100);
   w.state.scene.onTurn(projectId, talk, "turn", false); turn.now.to = Date.now();
-  await assert.rejects(look(), /just now/);
+  await assert.rejects(look(), /just now/, "also beside what is not the agent's");
   await wait(2_100);
-  assert.deepEqual(await look(), []);
+  assert.deepEqual(await look(), [["tmux", null, true]]);
+  process.kill(theirsToo, "SIGKILL");
+});
+
+test("a Session with a repository whose record cannot be read for a moment: what it left is not known, and not nothing", async t => {
+  let away = false; const w = await world(t, undefined, { own: (_p, id) => id === own && !away ? { worktree: w.wt, base: "main" } : null });
+  w.state.scene.holdStarts({ mine: (_project, session) => session === own, tree: () => true, held: async () => null });
+  await w.turn(id => w.command(id, async () => { loose(t, "exec sleep 60", w.wt); await wait(100); }), "startConversationTurn", randomUUID(), true);
+  const names = async () => (await w.state.scene.leftRunning(projectId, own)).map(one => one.name);
+  assert.deepEqual(await names(), ["sleep"]);
+  away = true; await assert.rejects(names());
+  away = false; assert.deepEqual(await names(), ["sleep"]);
 });
 
 test("what the owner may have begun is said to be theirs: begun while a terminal was at work, or what holds terminals itself", async t => {
   const talk = randomUUID(), dir = directory(t, "left-owner-"), w = await world(t, undefined, { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => ({ from: Date.now(), to: null }) });
-  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, held: async () => null });
+  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
   const look = async () => (await w.state.scene.leftRunning(projectId, talk)).map(one => [one.name, one.owners]);
   w.state.scene.onStep(projectId, talk, { id: "a", turnId: "turn", kind: "tool", running: true, durationMs: null });
   const holds = loose(t, "exec -a tmux sleep 60", dir); await wait(200);
@@ -91,7 +105,7 @@ test("what the owner may have begun is said to be theirs: begun while a terminal
 
 test("a Session without a repository, after a restart: the Turn that was cut off counts to the start of the service and not longer", async t => {
   const talk = randomUUID(), dir = directory(t, "left-again-"), w = await world(t, undefined, { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => ({ from: began, to: null }) });
-  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, held: async () => null });
+  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, tree: () => false, held: async () => null });
   const scene = w.state.scene as unknown as { since: number }, began = Date.now() - 1_000;
   loose(t, "exec sleep 60", dir); await wait(1_200); scene.since = Date.now(); await wait(1_200);
   const later = loose(t, "exec sleep 61", dir); await wait(100);
