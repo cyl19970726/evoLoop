@@ -9,7 +9,7 @@ import { PageHead } from "../../shell/PageHead";
 import { useFloating } from "../scene/cover";
 import { maybeStuck, sessionStates, triesAt, waitingForYou } from "../../shell/state";
 import { useUntil } from "../../shell/useUntil";
-import { duration, failed, stepKind, stepTarget, stepVerbs, stoppedWords, type Step } from "./rows";
+import { doingNow, duration, failed, stepKind, stepTarget, stepVerbs, stoppedWords, type Step } from "./rows";
 
 /** Redraws every so often, for "so long by now". */
 function useNow(every: number): number {
@@ -89,9 +89,8 @@ function Task({ id, dot, since, steps }: { id: string; dot: string; since: strin
 
 function Running({ dot, since, entries, steps }: { dot: string; since: string | null; entries: readonly WorkspaceEntry[]; steps: Row[] }) {
   const now = useNow(30_000);
-  const step = entries.findLast((entry): entry is Step => (entry.kind === "tool" || entry.kind === "reasoning") && entry.state === "running");
-  const writing = entries.some(entry => entry.kind === "message" && entry.role === "assistant" && entry.state === "running");
-  const words = writing ? "正在回答" : step ? `正在${stepVerbs[stepKind(step)]} ${stepTarget(step)}` : "正在处理";
+  // The same words as the line at the bottom of the chat.
+  const { doing, target } = doingNow(entries), words = target ? `${doing} ${target}` : doing;
   return <Status dot={dot} words={`${words}${elapsed(since, now)}`} steps={steps} />;
 }
 

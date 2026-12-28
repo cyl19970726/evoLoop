@@ -69,6 +69,8 @@ test("the line is one row under one name while its words change, and the same ro
 test("no line once the turn has ended or nothing is at work; what an ended turn left running is not told", () => {
   assert.equal(line([asked, tool("c", 1)], [turn("t1", "completed")]), null);
   assert.equal(line([asked, tool("c", 1)], undefined, false), null);
+  // A Turn that is running and has said nothing yet, after one that has ended: still busy.
+  assert.equal(line([said("p", 0, "input", "做"), said("a", 1, "assistant", "好了")], [turn("t1", "completed"), turn("t2")]), "正在处理");
   const left = tool("c", 1, {}, "t0");
   assert.equal(line([said("p", 0, "input", "做", "completed", "t0"), left, said("q", 2, "input", "停一下", "completed", "t1")],
     [turn("t0", "interrupted"), turn("t1")]), "正在处理");

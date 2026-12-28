@@ -20,14 +20,35 @@ export function stepKind(step: Step): StepKind {
   if (/^(List files|Search|Grep|Glob|LS)$/.test(name)) return "search";
   if (/^(File change|Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return "edit";
   if (/^(Web search|WebSearch|WebFetch)$/.test(name)) return "web";
-  if (step.nativeKind === "commandExecution" || /^(Command|Bash)$/.test(name)) return "command";
+  if (patched(step)) return "edit";
+  if (isCommand(step)) return "command";
   return "tool";
+}
+const isCommand = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" || /^(Command|Bash)$/.test(step.name);
+
+/**
+ * A change written as a command: `apply_patch` first on the line the service gives of it, which is cut off with "…" where it is long. Null: not
+ * one, or one written together with another command, which is a command like any other. `name`: the first file read whole; `count`: the files
+ * seen, which where the line is `cut` may not be all.
+ */
+function patched(step: Step): { name: string | null; count: number; cut: boolean } | null {
+  if (step.kind !== "tool" || !isCommand(step)) return null;
+  const line = step.preview ?? "";
+  if (!/^apply_patch\s+(?=['"<]|\*\*\*)/.test(line)) return null;
+  // After the patch, nothing but the word or the quote that closes it.
+  const end = line.indexOf("*** End Patch");
+  if (end >= 0 && !/^\s*(\w+|['"])?\s*…?$/.test(line.slice(end + "*** End Patch".length))) return null;
+  const headers = [...line.matchAll(/\*\*\* (?:Update|Add|Delete) File: (?:(\S+)(?= @@| \*\*\*| [+-]| …|$))?/g)];
+  const path = headers.map(header => header[1]).find(found => found && !found.endsWith("…"));
+  return { name: path ? path.slice(path.lastIndexOf("/") + 1) : null, count: headers.length, cut: line.endsWith("…") };
 }
 export const stepVerbs: Record<StepKind, string> = { read: "读", search: "查", command: "运行", edit: "改", web: "搜网页", tool: "调用", thought: "想" };
 
 /** What the step worked on. */
 export function stepTarget(step: Step): string {
   if (step.kind === "reasoning") return step.body.split("\n")[0]?.replace(/[*#`]/g, "") ?? "";
+  const patch = patched(step);
+  if (patch) return !patch.name ? "文件" : patch.count < 2 ? patch.name : `${patch.name} 等${patch.cut ? "几" : ` ${patch.count} `}个`;
   const summary = step.summary.replace(/^(Read file|List files in|Search in|Changed)\s+/, "");
   return step.preview || (summary !== step.name ? summary : "") || step.name;
 }
@@ -66,19 +87,24 @@ export function spent(steps: readonly Step[]): number {
 /** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". */
 export function groupSummary(steps: readonly Step[], running: boolean): { words: string; failures: number } {
   const count = new Map<StepKind, number>();
-  let files = 0, failures = 0;
+  let files = 0, failures = 0, uncounted = false;
   for (const step of steps) {
     const kind = stepKind(step);
     count.set(kind, (count.get(kind) ?? 0) + 1);
     if (failed(step)) failures += 1;
-    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? 1;
+    if (kind === "edit" && step.kind === "tool") {
+      const patch = patched(step);
+      if (patch?.cut) uncounted = true;
+      else files += patch ? patch.count || 1 : step.changeTotals?.files ?? 1;
+    }
   }
   const parts: string[] = [];
   const add = (kind: StepKind, words: (n: number) => string) => { const n = count.get(kind); if (n) parts.push(words(n)); };
   add("read", n => `读了 ${n} 个文件`);
   add("search", n => `查了 ${n} 次`);
   add("command", n => `跑了 ${n} 条命令`);
-  if (files) parts.push(`改了 ${files} 个文件`);
+  if (uncounted) parts.push("改了文件");
+  else if (files) parts.push(`改了 ${files} 个文件`);
   add("web", n => `搜了 ${n} 次网页`);
   add("tool", n => `用了 ${n} 次工具`);
   if (!parts.length) parts.push(`想了 ${count.get("thought") ?? 0} 次`);
@@ -169,7 +195,8 @@ export type Row =
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
-  | { kind: "working"; id: string }
+  /** The one line at the bottom while it is busy. `since`: when the command it names began; null: no command, or not known. */
+  | { kind: "working"; id: string; doing: string; target: string; since: string | null }
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
@@ -185,6 +212,18 @@ const silent = (entry: WorkspaceEntry): boolean =>
   entry.kind === "notice" && (entry.nativeKind === "userMessage" || internal.has(entry.label)) ||
   entry.kind === "reasoning" && (!entry.readable || entry.body.trim() === "") ||
   entry.kind === "message" && entry.role === "assistant" && entry.state !== "running" && entry.body === "" && !entry.media?.length;
+
+/**
+ * What is being done now, from the last entry still at work that a page draws: what the line at the bottom and the head of a chat say. A thought
+ * nobody may read is not drawn, and what it goes with is said instead.
+ */
+export function doingNow(entries: readonly WorkspaceEntry[]): { doing: string; target: string; since: string | null } {
+  const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
+  if (!at || !isStep(at)) return { doing: at ? "正在回答" : "正在处理", target: "", since: null };
+  const patch = patched(at), kind = stepKind(at);
+  if (patch && !patch.name) return { doing: "正在改文件", target: "", since: null };
+  return { doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
+}
 
 export interface Opened { open: ReadonlySet<string>; details: ReadonlyMap<string, Detail> }
 
@@ -297,11 +336,15 @@ export function rowBuilder() {
       }
       rows.splice(place, 0, { kind: "receipt", id: `receipt:${receipt.id}`, receipt }); times.splice(place, 0, at);
     }
-    // Something is being done and nothing on screen says so yet.
+    // While anything is being done, one line at the bottom says what.
     const segment = segments.at(-1), last = segment?.entries.at(-1);
     // Not after a Turn that has ended: the state of the Session can be a moment behind.
     const settled = !!last && !(last.kind === "message" && last.role === "input") && segment!.turns.some(turn => turn.id === last.turnId && turn.state !== "running");
-    if (working && !settled && !(last && "state" in last && last.state === "running")) push({ kind: "working", id: "working" }, null);
+    if (working && (!settled || segment!.turns.at(-1)?.state === "running")) {
+      // What a Turn that has ended left marked as running is not what is being done.
+      const over = new Set(segment?.turns.filter(turn => turn.state !== "running").map(turn => turn.id));
+      push({ kind: "working", id: "working", ...doingNow(segment?.entries.filter(entry => !entry.turnId || !over.has(entry.turnId)) ?? []) }, null);
+    }
     // A line where the day turns. A row with no time goes with the one before; what is part of a Turn's work (a step, its stop) begins no day.
     // Above the first row only when all that is above has been read, so that reading older ones in moves no line and renames none.
     const lined: Row[] = [];
