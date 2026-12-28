@@ -264,7 +264,7 @@ test("work that was given out goes on by the version it was given, sent again wo
   const relay = new AcceptanceRelayService({ pool, workflow, messages: {} as never, principals: async () => [checker], canWrite: () => true, leaderSession: async () => null, qualify: async () => null, capabilities: async () => [],
     taskMethodForHandoff: (name, project, was) => source.forHandoff(name, project, was) });
   const tried = async (of: string, ran?: string) => {
-    await apply({ type: "delivery.record", taskId: of, expectedVersion: await version(of), technicalResult: "passed", technicalEvidence: "看过", reason: "做好了", artifactRef: "local:button", artifactRevision: "1", contentHash: hash("button"), ...(ran && { runId: ran }) }, night);
+    await apply({ type: "delivery.record", taskId: of, expectedVersion: await version(of), technicalResult: "passed", technicalEvidence: "看过", reason: "做好了", artifactRef: "https://github.com/owner/repo/pull/7", artifactRevision: "a".repeat(40), contentHash: "a".repeat(64), ...(ran && { runId: ran }) }, night);
     const relation = (relay as unknown as { methodGuidance(...of: unknown[]): Promise<{ guidance: string } | null> }), task = (await workflow.getTask(lead, projectId, of));
     return (await relation.methodGuidance(projectId, of, task.task.currentRevisionId, task.deliveries!.at(-1)!.id, null))!.guidance;
   };
