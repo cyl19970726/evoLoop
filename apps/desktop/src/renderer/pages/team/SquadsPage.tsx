@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, ArrowUp, ChevronRight, LoaderCircle } from "lucide-react";
 import { everyMinute, midnightOf } from "../../../shared/day";
-import { heardToday, leftOutWords, seatsOf, squadOf } from "../../../shared/heard";
+import { hasTeamFile, heardToday, leftOutWords, seatsOf, squadOf } from "../../../shared/heard";
 import { betweenSquads, halfway, loadOf, organised, squadsAt, type Between, type Load, type Named, type SquadShown } from "../../../shared/squads";
 import type { Item } from "../../../shared/steps";
 import { sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
@@ -139,7 +139,7 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   const spoke = here && heard?.rows.find(each => each.id === `squad:${here.name}`) || null;
   const rows = squads.length && width ? inRows(squads, width) : [], longest = stuck[0], since = longest?.item.since ? Math.max(0, now - Date.parse(longest.item.since)) : null;
   const way = (from: SquadShown, to: SquadShown) => pairs.find(pair => pair.from === from.name && pair.to === to.name), gapsOf = (row: readonly SquadShown[]) => row.slice(1).map((next, n) => way(row[n]!, next) || way(next, row[n]!) ? wide : narrow);
-  const above = squads.length ? top : top.filter(id => id === lead?.id), rest = squads.length ? [] : top.filter(id => id !== lead?.id), called = (id: string): Named => ({ id, name: memberOf(id)!.name });
+  const above = squads.length ? top : top.filter(id => id === lead?.id), rest = squads.length ? [] : top.filter(id => id !== lead?.id), written = hasTeamFile(file), called = (id: string): Named => ({ id, name: memberOf(id)!.name });
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       {head}
@@ -174,10 +174,10 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
                     </div>
                   );
                 })}
-                {rest.length > 0 && <section aria-label="还没分组" className="mt-3.5 flex flex-col gap-3 rounded-lg border border-line-strong bg-card px-4 py-3.5">
-                  <h2 className="text-[15px] font-semibold">还没分组</h2>
-                  <div className="flex flex-wrap items-center gap-x-6 gap-y-3">{rest.map(id => mate(called(id), true))}</div>
-                  <p>{stands(rest, null)}</p>
+                {(rest.length > 0 || !written) && <section aria-label={written ? "还没分组" : "还没有队伍文件"} className="mt-3.5 flex flex-col gap-3 rounded-lg border border-line-strong bg-card px-4 py-3.5">
+                  <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1"><h2 className="text-[15px] font-semibold">{written ? "还没分组" : "还没有队伍文件"}</h2>{!written && <p>看不出谁跟谁一组，装了就能看。</p>}</div>
+                  {rest.length > 0 && <><div className="flex flex-wrap items-center gap-x-6 gap-y-3">{rest.map(id => mate(called(id), true))}</div>
+                  <p>{stands(rest, null)}</p></>}
                 </section>}
               </div>
               {longest && <section aria-label="卡在两个组中间" className="flex min-h-[50px] flex-none flex-wrap items-center gap-x-3.5 gap-y-1 rounded-lg border border-line-strong bg-card px-4 py-2">

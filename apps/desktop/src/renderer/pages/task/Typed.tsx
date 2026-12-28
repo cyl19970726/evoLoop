@@ -4,6 +4,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { withMark, wordsIn } from "../../../shared/task-check";
+import { nameOf } from "../../../shared/team";
 import { draftText, writeDraft } from "../../data/draft";
 import { ask, useLink, useOperations, useResource, useSpace } from "../../data/hooks";
 import { notThere } from "../trust";
@@ -92,7 +93,7 @@ function Judged({ taskId, items }: { taskId: string; items: Item[] }) {
     // Only the service's latest says that a box is gone.
     if (!online || !gone && (!detail || read.freshness !== "current")) return undefined;
     let live = true;
-    const name = (id: string) => members?.find(member => member.roleId === id || member.sessionIds.includes(id))?.name ?? id.replace(/^(?:role|agent)-/, "");
+    const name = (id: string) => nameOf(id, members ?? []) ?? id.replace(/^(?:role|agent)-/, "");
     const why = (box: Typed) => gone ? "这件任务现在看不到了" : whyGone(box, detail!, me, revisions, name);
     const title = detail?.task.title;
     const tell = async (item: Item) => {

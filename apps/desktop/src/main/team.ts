@@ -42,7 +42,7 @@ export async function readSeats(api: Api, projectId: string): Promise<SeatSummar
 }
 
 /** Kept beside a saved list. Raise it when who is listed changes, or what is told of each: a list saved by another rule is read again, though the service told of nothing. */
-export const teamRule = 4;
+export const teamRule = 5;
 
 /** `before`: the list as this computer has it, for the Sessions already chosen. */
 export async function readTeam(api: Api, projectId: string, before: TeamView | null = null): Promise<TeamView> {
@@ -76,7 +76,7 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
       const current = seat.current?.sessionId ?? null;
       // With one seat, what the Sessions before still ask is this agent's: it stays on its page after a change of main Session.
       const before = own.length === 1 ? open.map(session => id(session.key)).filter(session => session !== current) : [];
-      members.push({ id: seat.seatId, name: seat.name, roleId: role.id, chat: { seatId: seat.seatId }, sessionId: current, state: current ? states.get(current) ?? null : null,
+      members.push({ id: seat.seatId, name: seat.name, roleName: role.proposal.title, roleId: role.id, chat: { seatId: seat.seatId }, sessionId: current, state: current ? states.get(current) ?? null : null,
         sessionIds: [...current ? [current] : [], ...before], ...wrong(seat), ...seat.retryAt && { retryAt: seat.retryAt }, ...runs(role, sessions.find(session => id(session.key) === current)) });
     }
     if (own.length) continue;
