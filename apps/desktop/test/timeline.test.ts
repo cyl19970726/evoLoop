@@ -36,6 +36,14 @@ test("from when it was handed over: what the one it waits for was at instead, an
   ]);
 });
 
+test("one the service tries again is not said to have nothing in hand, and when is said on the way over the line", () => {
+  const waiting = { ...tester, retryAt: at("15:00") };
+  const last = (more: Partial<Known> = {}) => marksOf(known({ awaited: waiting, members: [dev, waiting, lead], ...more })).at(-1)!;
+  assert.deepEqual([last().text, last().title], ["独立体验正在接上", "15:00 再试"]);
+  assert.equal(last({ now: Date.parse(at("15:01")) }).title, undefined, "the time has passed");
+  assert.equal(last({ offline: true }).text, "独立体验手上空着，这件还没动静");
+});
+
 test("at nothing any more, and it lies there: since when is said, red once it waits too long", () => {
   const free = { turns: [turn("独立体验", "11:30", "12:48", "t2", "导出"), turn("独立体验", "13:00", "13:05", null)], followUp: { at: at("14:10"), text: "统筹：叫过它一次" } };
   assert.deepEqual(seen(free).slice(2), [["13:05", "独立体验手上空了，这件还没动静", "late"], ["14:10", "统筹：叫过它一次", "quiet"]], "a word said is no work, but until then they were at something");

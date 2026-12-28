@@ -31,6 +31,8 @@ test("the list is read again when a Session comes to rest, and when something is
   const message = (sessionId: string) => ({ kind: "object.changed", objectType: "message", sessionId }) as never;
   assert.deepEqual([rereads(plain, state("s1", "idle")), rereads(plain, state("s1", "working")), rereads(plain, state("s9", "idle"))], [true, false, false]);
   assert.deepEqual([rereads(team, message("s1")), rereads(plain, message("s1")), rereads(team, message("s9"))], [true, false, false]);
+  // A reading under way may bring a wait that has already ended.
+  assert.deepEqual([rereads(plain, message("s1"), true), rereads(undefined, message("s1"), true), rereads(plain, state("s1", "working"), true)], [true, true, false]);
 });
 
 test("one the service tries again is coming back, not resting; with no connection, at work or stopped it is said as that", () => {
@@ -87,4 +89,25 @@ test("read from the service: the time comes with the seat, goes when the state c
   retryAt = "2099-01-02T00:00:00Z";
   from.emit({ kind: "session.state", sessionId, sessionKey: `owned:${sessionId}`, seatId: uuid(500), state: "idle" });
   await team.until(() => one().retryAt === retryAt, "read once it rests");
+});
+
+test("closed before the list is read again: it is read once the client is back", async t => {
+  const from = await service(t), dir = tempDir(t), first = client(t, dir), sessionId = uuid(200);
+  let retryAt = "2099-01-01T00:00:00Z";
+  from.routes = (_method, path) => path === "/seats" ? { status: 200, body: [{ projectId: uuid(1), seatId: uuid(500), roleId: uuid(100), name: "小开", createdAt: since, current: { sessionId }, sessionKey: `owned:${sessionId}`, retryAt }] } : null;
+  const spaceId = await signedIn(first, from), team = see<TeamView>(first, spaceId, { name: "team" }), link = seeLink(first, spaceId);
+  const one = (of: typeof team) => of.last?.data?.members.find(item => item.id === uuid(500));
+  await team.until(item => item.freshness === "current"); await link.until(item => item.state === "online");
+  const told = (state: string) => from.emit({ kind: "session.state", sessionId, sessionKey: `owned:${sessionId}`, seatId: uuid(500), state } as never);
+  told("working");
+  await team.until(() => one(team)?.state === "working", "at work");
+  let let_go = () => {};
+  from.hold.set("/seats", new Promise<void>(done => { let_go = done; }));
+  retryAt = "2099-01-02T00:00:00Z";
+  told("idle");
+  await team.until(() => one(team)?.state === "idle", "at rest");
+  first.stop();
+  from.hold.delete("/seats"); let_go();
+  const again = see<TeamView>(client(t, dir), spaceId, { name: "team" });
+  await again.until(() => one(again)?.retryAt === retryAt, "read once back");
 });
