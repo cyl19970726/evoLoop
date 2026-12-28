@@ -111,7 +111,7 @@ const pairs: Array<[string, string]> = [];
 for (const text of ["text", "text-secondary", "text-muted"]) for (const surface of surfaces) pairs.push([text, surface]);
 for (const role of ["accent", "accent-strong", "running", "warning", "danger", "done"]) for (const surface of surfaces) pairs.push([role, surface]);
 pairs.push(["warning", "warning-soft"], ["danger", "danger-soft"], ["done", "done-soft"], ["text", "warning-soft"], ["text", "danger-soft"], ["text-secondary", "warning-soft"], ["text-secondary", "danger-soft"],
-  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["logo-eye", "on-logo"], ["on-ink", "ink"],
+  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"], ["logo-eye", "on-logo"], ["on-ink", "ink"],
   ["on-brand-soft", "brand-soft"], ["on-brand-soft", "brand-soft-hover"], ["on-brand-soft", "brand-soft-pressed"],
   ["text", "accent-soft"], ["text-secondary", "accent-soft"], ["text-muted", "accent-soft"], ["accent", "accent-soft"]);
 
@@ -129,8 +129,9 @@ test("every text colour reaches 4.5:1 on its background, in both modes", () => {
   assert.deepEqual(low, []);
 });
 
-// The visor of the mark is a shape, not text, and lies on a shade that runs from --logo-top down to --logo: it is measured where it really lies, not at the
-// bottom edge, which it never touches. The colours are the person's choice of 2026-12-29; its eyes are held to what text is held to, above.
+// The visor of the mark is a shape, not text, and lies on a shade that runs from --logo-top down to --logo, of which the pair above is only the bottom edge:
+// here it is measured where it really lies. 3 is what WCAG asks of a shape. 2.95 is in no standard: it was measured from the drawing the person chose on
+// 2026-12-29, and a later change of colour may only make the mark clearer.
 test("the mark's white visor stands out from the shade it lies on, along its whole height, at both of its sizes", () => {
   const [top, deep, visor] = ["logo-top", "logo", "on-logo"].map(name => valueOf("light", name)) as [string, string, string];
   const shade = (y: number) => `#${[1, 3, 5].map(at => { const [from, to] = [top, deep].map(hex => parseInt(hex.slice(at, at + 2), 16)) as [number, number]; return Math.round(from + (to - from) * y / 64).toString(16).padStart(2, "0"); }).join("")}`;
