@@ -333,7 +333,7 @@ test("each route answers with the contract's shape; the two lists are bare array
   const fields = (value: object, expected: object) => assert.deepEqual(Object.keys(value).sort(), Object.keys(expected).sort());
   const session = { projectId: 1, id: 1, seatId: 1, sessionId: 1, sessionKey: 1, title: 1, mode: 1, repository: 1, branch: 1, model: 1, state: 1,
     problem: 1, firstMessage: 1, activity: 1, waitingYou: 1, changes: 1, pullRequest: 1, createdAt: 1, lastAt: 1, version: 1,
-    effort: 1, next: 1, modelProblem: 1, modelRefused: 1 } satisfies Record<keyof OwnSession, 1>;
+    effort: 1, next: 1, modelProblem: 1, modelRefused: 1, repliedAt: 1 } satisfies Record<keyof OwnSession, 1>;
 
   const options = await call<OwnSessionOptions>("GET", "/options");
   fields(options, { allowed: 1, reason: 1, repositories: 1, models: 1, terminal: 1 } satisfies Record<keyof OwnSessionOptions, 1>);
@@ -375,13 +375,13 @@ test("each route answers with the contract's shape; the two lists are bare array
 // ---- ending loses nothing and never gets stuck ----
 
 /** A Turn under way in the Session: it is working. */
-async function working(sessionId: string) {
+async function working(sessionId: string, begun = true) {
   const messageId = randomUUID();
   await pool.query(`INSERT INTO session_message(project_id,message_id,operation_id,target_kind,session_id,sender_actor_id,content,state,version,created_at,updated_at)
     VALUES($1,$2,$3,'owned',$4,'owner','忙着','processing',1,now() - interval '1 minute',now())`, [projectId, messageId, randomUUID(), sessionId]);
   await pool.query(`INSERT INTO session_message_processing(project_id,processing_id,message_id,session_id,operation_id,receiver_actor_id,state,
       native_turn_id,read_only_policy_fingerprint,version,started_at,updated_at) VALUES($1,$2,$3,$4,$5,'receiver','running',$6,$7,1,now(),now())`,
-    [projectId, randomUUID(), messageId, sessionId, randomUUID(), `turn-${messageId}`, "a".repeat(64)]);
+    [projectId, randomUUID(), messageId, sessionId, randomUUID(), begun ? `turn-${messageId}` : null, "a".repeat(64)]);
 }
 /** The runner stops the Turn that was asked to stop. */
 async function turnsStop(sessionId: string) {
@@ -429,6 +429,32 @@ async function started(text: string, over: Record<string, unknown> = {}) {
   await pool.query("UPDATE session_message SET state='cancelled',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='queued'", [projectId, view.sessionId]);
   return { view, tree: join(directory, "trees", view.id) };
 }
+
+test("when it last replied is the end of its last Turn, and nothing once that one failed or was stopped; words no Turn began for change nothing", async () => {
+  const { view } = await started("什么时候回完的"), shown = async () => (await service.list(owner, projectId)).find(value => value.id === view.id)!.repliedAt;
+  /** The Turn under way is over. Something about the message may be written later, which is no reply. */
+  const over = async (state: "completed" | "failed", at: string, category: string | null = null) => {
+    await pool.query("UPDATE session_message_processing SET state=$3,failure=$4,failure_category=$6,version=version+1,updated_at=$5 WHERE project_id=$1 AND session_id=$2 AND state='running'", [projectId, view.sessionId, state, state === "failed" ? "x" : null, at, category]);
+    await pool.query("UPDATE session_message SET state=$3,version=version+1,updated_at=clock_timestamp() WHERE project_id=$1 AND session_id=$2 AND state='processing'", [projectId, view.sessionId, state === "failed" ? "failed" : "completed_without_reply"]);
+  };
+  const at = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+  assert.equal(await shown(), null, "it has said nothing yet");
+  await working(view.sessionId); assert.equal(await shown(), null, "it is at the first");
+  const first = at(1); await over("completed", first); assert.equal(await shown(), first);
+  assert.equal((await service.get(owner, projectId, view.id)).repliedAt, first, "the same one by one");
+  await working(view.sessionId); assert.equal(await shown(), first, "while it works on the next that one stands");
+  const second = at(2); await over("completed", second); assert.equal(await shown(), second);
+  const opened = () => pool.query("UPDATE session_recovery_gate SET phase='open',cause_kind=NULL,cause_id=NULL,cause_state=NULL,version=version+1 WHERE session_id=$1", [view.sessionId]);
+  for (const category of ["refused_at_start", "never_started"]) {
+    await working(view.sessionId, category === "never_started"); await over("failed", at(3), category); assert.equal(await shown(), second, `${category}: no Turn began`); await opened();
+  }
+  await working(view.sessionId); await over("failed", at(4)); assert.equal(await shown(), null, "the last thing it did was not a reply"); await opened();
+  await working(view.sessionId); const third = at(5); await over("completed", third); assert.equal(await shown(), third);
+  await working(view.sessionId);
+  await pool.query("UPDATE session_message_processing SET interrupt_operation_id=$3,interrupt_actor_id='owner',interrupt_reason='够了',interrupt_requested_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='running'", [projectId, view.sessionId, randomUUID()]);
+  await over("failed", at(6)); assert.equal(await shown(), null, "it was stopped");
+});
+
 async function finishWith(id: string, how: "discard" | "plain" | "pull_request", extra: Record<string, unknown> = {}) {
   const [view, seen] = [await service.get(owner, projectId, id), await service.ending(owner, projectId, id)];
   return service.end(owner, projectId, id, { operationId: randomUUID(), expectedVersion: view.version, expectedTree: seen.tree, how, ...extra });

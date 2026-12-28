@@ -263,7 +263,7 @@ export class OwnSessionService {
     const facts = await this.read(record.projectId, async (records, reader) => {
       const activity = await records.activity(record.sessionId), first = await reader.seats?.message(record.firstMessageId);
       return { activity, model: await records.modelNow(record.sessionId), waiting: await records.waiting(record.sessionId), first, lastSaid: await records.lastSaid(record.seatId),
-        toBegin: record.state === "open" && activity === "idle" && await this.toBegin(reader, first) };
+        repliedAt: await records.repliedAt(record.sessionId), toBegin: record.state === "open" && activity === "idle" && await this.toBegin(reader, first) };
     });
     let working: repo.WorkingState | null = null;
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
@@ -281,7 +281,7 @@ export class OwnSessionService {
       ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
-      createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
+      repliedAt: facts.repliedAt, createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
       version: record.version };
   }
   /** The Task its pull request was registered as, for a project that has them tried. */
