@@ -22,7 +22,7 @@ export const triesAt = (at: string | undefined, zone: Zone, now: Date = new Date
 /** It is working, and compacts in circles. */
 export const maybeStuck = { word: "可能卡住", dot: "bg-warning" };
 /** One's own session in a list: what it does, or, when it does nothing, the day it was last used. */
-export function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string): { dot: string; side: string; sideClass?: string } {
+export function ownState(session: OwnSession, asks: boolean, offline: boolean, day: string, replied = false): { dot: string; side: string; sideClass?: string; fresh?: true } {
   if (asks || session.work?.step === "asks_owner") return { dot: waitingForYou.dot, side: waitingForYou.word, sideClass: "text-warning" };
   if (session.state === "preparing") return { dot: "bg-idle", side: "正在准备" };
   if (session.state === "failed") return { dot: "bg-destructive", side: "没建成" };
@@ -31,6 +31,8 @@ export function ownState(session: OwnSession, asks: boolean, offline: boolean, d
   if (circling({ state: session.activity, troubles: session.troubles }, offline)) return { dot: maybeStuck.dot, side: maybeStuck.word, sideClass: "text-warning" };
   const now = stateNow(session.activity, offline);
   if (session.activity !== "idle" && session.activity !== "closed") return { dot: now.dot, side: now.word };
+  // It has answered since the person last looked: the row stands out until it is opened. What it is doing or asking is said first.
+  if (replied) return { dot: "bg-foreground", side: "回完了", sideClass: "text-foreground", fresh: true };
   // 用过了 stands where the day would: while the session is doing something, that is what is said.
   return session.work?.step === "used" ? { dot: "bg-(--role-green)", side: "用过了" } : { dot: now.dot, side: day };
 }
