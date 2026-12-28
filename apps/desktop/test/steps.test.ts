@@ -506,6 +506,9 @@ test("who has it stands still, at another Task: that is said of it as 今天 say
     ["等你定", "等它回答", "等“测试库”", "没做成，等重做", "等独立体验试", "试过了，等关掉", "等它接"]);
   // Asked of the very one that stands still, there is nobody else to wait for.
   assert.equal(says(back, map({ place: "waiting_other", waitingOn: "开发" })), "停住了");
+  // It is waited for since it was asked, and too long as it was before.
+  const own = map({ place: "waiting_other", waitingOn: "开发", since: ago(40) }), [still, before] = [seen(back, own), seen(back, { ...own, stands: undefined })];
+  assert.deepEqual([still, before].map(({ one }) => [one.since, one.waits, one.halted]), [[ago(40), "answer", true], [ago(40), "answer", undefined]]); assert.deepEqual(still.counts, before.counts); assert.deepEqual([still.one.by, still.one.from], [still.one.from, before.one.from]);
   // Another of its Sessions is at it by the Turns of the day.
   assert.equal(says(back, { made: new Set(["a"]) }), "返工");
 });

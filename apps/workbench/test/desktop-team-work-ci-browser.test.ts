@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, read, chatOf, open, pages, push } from "./desktop-pages-harness";
-import { at, itsTask, itsWork, work } from "./desktop-team-day";
+import { at, itsTask, itsWork, turnOf, work } from "./desktop-team-day";
 
 const words = async (of: any) => ((await of.innerText()) as string).replace(/\s+/g, " ").trim();
 const ink = (of: any) => of.evaluate((element: Element) => getComputedStyle(element).color);
@@ -359,14 +359,22 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const day = itsWork(), title = "登录页修一下", map = day.resources["resource:goalMap"] as { data: { tasks: object[] } }, file = day.resources["resource:teamFile"] as { data: { members: object[] } };
     // Written down in the team under the role of the lead, with a Session that has no line in the list.
     const members = [...file.data.members, { name: "check-a", roleId: uuid(100), sessionId: uuid(299), actorId: "走查" }];
-    const asked = async (at_: object, waitingOn: string) => { await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [{ ...map.data.tasks.at(-1), id: uuid(410), title, place: "waiting_other", waitingOn, owner: uuid(100) }] } });
+    const asked = async (at_: object, waitingOn: string | null, place: object = {}) => { await push(page, "resource:goalMap", { ...map, data: { ...map.data, tasks: [{ ...map.data.tasks.at(-1), id: uuid(410), title, place: "waiting_other", waitingOn, owner: uuid(100), ...place }] } });
       await push(page, "resource:openWork", { ...read({ tasks: [work(410, title, "试", "try", "11:54", { from: uuid(205), ...at_ })], more: false }), readAt: at("14:41") }); };
-    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:teamFile": { ...file, data: { ...file.data, members } } } });
+    // The lead has a seat; without one it is not told whose the Session is that it is talked to in.
+    const team = day.resources["resource:team"] as { data: { members: Array<{ id: string; sessionIds: string[] }> } }, seated = (...more: string[]) => ({ ...team, data: { ...team.data, members: team.data.members.map(one => one.id === uuid(100) ? { ...one, chat: { seatId: uuid(700) }, sessionIds: [...one.sessionIds, ...more] } : one) } });
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:team": seated(), "resource:teamFile": { ...file, data: { ...file.data, members } } } });
     await toWork(page); const line = lines(page, "等太久了").filter({ hasText: title });
     await asked({ by: "走查" }, "走查"); await line.getByText("等走查试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹|check-a/);
     // Taken up under that role, their Session is among those of the lead in the list: what is done in it is not the lead's.
-    const team = day.resources["resource:team"] as { data: { members: Array<{ id: string; sessionIds: string[] }> } }; await push(page, "resource:team", { ...team, data: { ...team.data, members: team.data.members.map(one => one.id === uuid(100) ? { ...one, sessionIds: [...one.sessionIds, uuid(299)] } : one) } });
+    await push(page, "resource:team", seated(uuid(299)));
     for (const by of ["走查", uuid(299)]) { await asked({ by }, "走查"); await page.waitForTimeout(200); await line.getByText("等走查试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/); }
+    // They are at it by the Turns of the day: the try, and then what came back to them, which nobody has left lying.
+    const turns = day.resources["resource:teamDay"] as { data: { turns: object[] } }, fine = lines(page, "正常等着").filter({ hasText: title });
+    await push(page, "resource:teamDay", { ...turns, data: { ...turns.data, turns: [...turns.data.turns, turnOf("s", uuid(299), "14:00", null, 410, title)] } }); await fine.getByText("正在试").waitFor({ timeout: 5_000 }); assert.match(await words(fine), /走查/);
+    await asked({ step: "做", waits: "again", back: true, by: uuid(299), from: uuid(207) }, null, { place: "doing", working: true });
+    const again = fine.getByText("返工", { exact: true }); await again.waitFor({ timeout: 5_000 }); assert.notEqual(await ink(again), await token(page, "--danger")); assert.equal(await line.count(), 0);
+    await push(page, "resource:teamDay", turns);
     // It cannot be tried by them yet, and the map names the lead, whose Task it is.
     await asked({ by: "agent-试用", misnamed: true }, "统筹"); await line.getByText("等试用试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/);
     await asked({ by: null }, "统筹"); await line.getByText("还没人试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/);

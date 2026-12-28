@@ -285,10 +285,13 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
       const since = (place && forThePerson(place) ? place.since : null) ?? known.carded.get(id) ?? null;
       return { ...item, ...stop && { stop }, yours: true, ...asked && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
     }
-    // Something was asked of somebody else on the way: the phase does not say so, the map does. Asked of the very one that has it and stands still, it is
-    // with them all the same.
+    // Something was asked of somebody else on the way: the phase does not say so, the map does. Asked of the very one that has it and stands still, there
+    // is nobody else to wait for; since when it waits is told as before.
     const halts = (called?: string): boolean => inHand(at) && !!at.by && !known.made.has(id) && known.stands?.(at.by, called) === true;
-    if (!(place?.waitingOn && halts(place.waitingOn)) && place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) return { ...item, waits: "answer", by: null, from: at.by, going: false, since: place.since };
+    if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) {
+      const own = halts(place.waitingOn);
+      return { ...item, waits: "answer", by: own ? at.by : null, from: at.by, going: false, since: place.since, ...own && { halted: true } };
+    }
     // Nobody makes what is with one who stands still, whatever the map had them at; it is waited for since when it was.
     if (halts()) return { ...item, halted: true, going: false };
     // Its day has to be over first; from then on it is counted from when it was to be used.

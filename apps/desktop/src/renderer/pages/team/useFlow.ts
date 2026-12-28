@@ -39,13 +39,17 @@ export function useFlow(clock: number) {
   /** How the map calls who it waits for. Not where that is whose Task it is, in the place of who was asked to try it: they do not stand in for them. */
   const heardOf = (task: GoalMapTask | undefined, { waits, misnamed }: Pick<Item, "waits" | "misnamed">) => task && !task.waitingTaskId && !(waits === "try" && misnamed) ? named(task)?.waitingOn : null;
   const signerOf = (id: string | null): TeamMember | undefined => members.find(each => each.id === signs.get(id ?? ""));
+  /** With no seat, the Session one is talked to in may be of somebody who only works under the role. */
+  const sessionOf = (member: TeamMember | null | undefined): string | null => member?.sessionIds.find(id => id === member.sessionId) ?? member?.sessionIds[0] ?? null;
   /** An agent goes by an identity of its own in what it is asked to try: the team file says whose, and where it does not, by its name it is known again. */
   const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
   const byOf = (id: string | null, at: Pick<Item, "by" | "waits" | "misnamed">): string | null => {
-    const { waits } = at, by = alone.get(at.by ?? "") ?? at.by;
-    return waits === "try" && by && by !== actorId && !members.some(each => isSeatOf(each, by)) ? (signerOf(by) ?? calledSo(heardOf(id ? places.get(id) : undefined, at) ?? nameOf(by)))?.sessionId ?? by : by;
+    // Who makes it is known by the Session it is in: the Turns of the day and what waits for it go by that.
+    if (at.waits !== "try" || !at.by || at.by === actorId) return at.by;
+    const by = alone.get(at.by) ?? at.by;
+    return members.some(each => isSeatOf(each, by)) ? by : sessionOf(signerOf(by) ?? calledSo(heardOf(id ? places.get(id) : undefined, at) ?? nameOf(by))) ?? by;
   };
-  const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at), from = signerOf(task.at.from)?.sessionId ?? alone.get(task.at.from ?? "") ?? task.at.from; return by === task.at.by && from === task.at.from ? task : { ...task, at: { ...task.at, by, from } }; });
+  const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at), from = sessionOf(signerOf(task.at.from)) ?? task.at.from; return by === task.at.by && from === task.at.from ? task : { ...task, at: { ...task.at, by, from } }; });
   const stands = useResources("recovery", stops.map(stop => stop.sessionId)), stopped = stops.map(({ id, sessionId, member, since, cause, taskId }) => {
     const read = stands.get(sessionId), reading = !read || read.freshness === "checking" && !sinceStop(read);
     return { id, memberId: member.id, since, cause, ...taskId !== undefined && { taskId }, ...reading && { reading: true as const } };
