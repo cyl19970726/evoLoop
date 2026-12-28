@@ -8,7 +8,7 @@ import { atNow, flowOf, isSeatOf, type Item, type Known } from "../../../shared/
 import { seenTo, withPast } from "../../../shared/team-day";
 import { stillWaiting, type TeamMember } from "../../../shared/team";
 import { carded, sinceStop } from "../../../shared/waiting";
-import type { Among } from "../../../shared/who";
+import { meansOneOf, type Among } from "../../../shared/who";
 import { useLink, useResource, useResources, useZone } from "../../data/hooks";
 import { useStops } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
@@ -40,13 +40,11 @@ function useStanding(clock: number, /** The Turns of the day are wanted though n
     const read = stands.get(sessionId), reading = !read || read.freshness === "checking" && !sinceStop(read);
     return { id, memberId: member.id, since, cause, ...taskId !== undefined && { taskId }, ...reading && { reading: true as const } };
   });
-  // Of a role with several seats, all of them. Where the goal map gives the identity it waits for, that says whether it is one of them; else it calls
-  // one of the team by their name, or by the title of their role.
+  // Of a role with several seats, all of them. Whether the goal map means one of them: `meansOneOf`.
   const still = new Set(stops.filter(stop => !alone.has(stop.sessionId)).map(stop => stop.member.id)), roles = useResources("role", [...new Set(stops.map(stop => stop.member.roleId))]);
   const standsStill = (id: string, called?: string, identity?: string | null): boolean => {
     const sat = members.filter(each => each.sessionIds.includes(id)), of = sat.length ? sat : members.filter(each => each.roleId === id);
-    return of.length > 0 && of.every(each => still.has(each.id))
-      && (identity ? of.some(each => signs.get(identity) === each.id) : called === undefined || of.some(each => called === each.name || called === roles.get(each.roleId)?.data?.proposal.title));
+    return of.length > 0 && of.every(each => still.has(each.id)) && meansOneOf(among, of, called, identity, roleId => roles.get(roleId)?.data?.proposal.title);
   };
   const facts: Known = { map: places, stands: standsStill, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" };
   const drawn = (more: Partial<Known>) => flowOf(work?.tasks ?? [], stopped, { ...facts, ...more }, now);

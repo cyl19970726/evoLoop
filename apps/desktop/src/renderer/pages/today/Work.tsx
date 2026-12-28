@@ -63,7 +63,7 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
         // One that goes in circles gets nowhere only with what is still its own to do.
         const stuck = !yours && !!member && !standing?.back && !standing?.stopped && !still && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
         // The service tries its model again for them: nobody is at it until then, and it is not stopped.
-        const coming = !yours && !stuck && !still && !offline && !!member?.retryAt && member.state === "idle" && (facts?.status.place === "doing" || facts?.status.place === "rework");
+        const coming = !yours && !stuck && !still && !standing?.stopped && !offline && !!member?.retryAt && member.state === "idle" && (facts?.status.place === "doing" || facts?.status.place === "rework");
         // Its role stands still and it is not with them: they do not hold it up, and whom it waits for is said, as 目标与任务 has it.
         const away = !still && stoppedRole(task.owner) ? standing : null;
         const awaited = away?.place === "waiting_other" ? named(away)!.waitingOn : null;

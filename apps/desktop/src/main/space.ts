@@ -295,12 +295,13 @@ export class Space {
     for (const { ref, version } of affectedBy(event)) {
       if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
     }
-    const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, again = !!team && rereads(team, event);
+    const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, again = rereads(team, event, !!item?.reading);
     if (event.kind === "session.state") {
       const next = team && withSessionState(team, event.sessionId, event.state);
       // With troubles it is read again as well: a reading under way when the Turn ended may have brought them from before.
       const behind = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
-      if (next) { this.patch({ name: "team" }, next); if (behind || again) touched.push({ name: "team" }); }
+      // Kept as out of date until it is read: a client closed before that reads it when it is back.
+      if (next) { this.patch({ name: "team" }, next); if (behind || again) { store.markStale("team", "", null); touched.push({ name: "team" }); } }
       else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     } else if (again) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     return touched;

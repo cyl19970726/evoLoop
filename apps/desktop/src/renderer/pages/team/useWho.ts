@@ -9,7 +9,7 @@ import { useSigners } from "./useSigners";
 
 /** `wanted`: somebody is to be named. Else the team file and one's own Sessions are not asked for. */
 export function useWho(listed: readonly TeamMember[], wanted = true) {
-  const { actorId } = useSpace(), { signs, alone, nameOf } = useSigners(listed, wanted);
+  const { actorId } = useSpace(), { signs, alone, onFile, nameOf } = useSigners(listed, wanted);
   const owned = useListIf("ownSessions", useResource("ownOptions").data?.allowed === true && wanted).data;
   // A Session of somebody who only works under the role of another is among those of that other in the list. What is done in it is not theirs.
   const members = !alone.size ? listed : listed.map(member => member.sessionIds.some(id => alone.has(id)) ? { ...member, sessionIds: member.sessionIds.filter(id => !alone.has(id)) } : member), lead = members.find(member => member.lead);
@@ -22,7 +22,7 @@ export function useWho(listed: readonly TeamMember[], wanted = true) {
   const sessionOf = (member: TeamMember | null | undefined): string | null => member?.sessionIds.find(id => id === member.sessionId) ?? member?.sessionIds[0] ?? null;
   /** An agent goes by an identity of its own in what it is asked to try: the team file says whose, and where it does not, by its name it is known again. */
   const calledSo = (name: string | null | undefined): TeamMember | null => { const found = name ? members.filter(each => each.name === name) : []; return found.length === 1 ? found[0]! : null; };
-  const among: Among = { actorId, members, lead, signs, nameOf, calledSo, owned };
+  const among: Among = { actorId, members, lead, signs, onFile, nameOf, calledSo, owned };
   const byOf = (place: GoalMapTask | undefined, at: Pick<Item, "by" | "waits" | "misnamed">): string | null => {
     // Who makes it is known by the Session it is in: the Turns of the day and what waits for it go by that.
     if (at.waits !== "try" || !at.by || at.by === actorId) return at.by;

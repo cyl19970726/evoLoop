@@ -42,7 +42,7 @@ export async function readSeats(api: Api, projectId: string): Promise<SeatSummar
 }
 
 /** Kept beside a saved list. Raise it when who is listed changes, or what is told of each: a list saved by another rule is read again, though the service told of nothing. */
-export const teamRule = 3;
+export const teamRule = 4;
 
 /** `before`: the list as this computer has it, for the Sessions already chosen. */
 export async function readTeam(api: Api, projectId: string, before: TeamView | null = null): Promise<TeamView> {
@@ -106,9 +106,10 @@ export function withSessionState(team: TeamView, sessionId: string, state: Proje
 
 /**
  * Whether the list has to be read again for what only a reading tells: when the service tries a Session again. It may say so once the Session rests,
- * and of one that waits, anything told of what it was asked may have ended that wait.
+ * and of one that waits, anything told of what it was asked may have ended that wait. `reading`: a reading is under way, and may bring a wait that has
+ * ended already, of one that is not held to wait.
  */
-export function rereads(team: TeamView, event: StoredProjectEvent): boolean {
-  if (event.kind === "session.state") return event.state === "idle" && team.members.some(member => member.sessionId === event.sessionId);
-  return event.kind === "object.changed" && event.objectType === "message" && team.members.some(member => !!member.retryAt && member.sessionId === event.sessionId);
+export function rereads(team: TeamView | undefined, event: StoredProjectEvent, reading = false): boolean {
+  if (event.kind === "session.state") return event.state === "idle" && !!team?.members.some(member => member.sessionId === event.sessionId);
+  return event.kind === "object.changed" && event.objectType === "message" && (reading || !!team?.members.some(member => !!member.retryAt && member.sessionId === event.sessionId));
 }

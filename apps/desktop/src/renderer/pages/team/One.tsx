@@ -38,7 +38,7 @@ const Part = ({ name, beside, children }: { name: string; beside?: ReactNode; ch
 
 const dots: Record<Look, string> = { done: "bg-(--role-green)", now: "bg-running", quiet: "bg-text-secondary", yours: "bg-warning", bad: "bg-destructive", late: "bg-destructive" };
 /** One line of what happened, tied to the one before and the one after. */
-function Step({ at, look, zone, now, children }: { /** Null: as it is now. */ at: string | null; look: Look; zone: Zone; now: number; children: ReactNode }) {
+function Step({ at, look, zone, now, title, children }: { /** Null: as it is now. */ at: string | null; look: Look; zone: Zone; now: number; /** Said on the way over the line. */ title?: string | undefined; children: ReactNode }) {
   const time = at === null || !zone ? null : dayOf(at, zone) === dayOf(now, zone) ? clockTime(at, zone) : `${shortDay(at, zone, now)} ${clockTime(at, zone)}`;
   return (
     <li className="group contents">
@@ -47,7 +47,7 @@ function Step({ at, look, zone, now, children }: { /** Null: as it is now. */ at
         <span className="absolute inset-y-0 left-1 w-px bg-line-strong group-first:top-4 group-last:bottom-auto group-last:h-4" />
         <span className={`absolute left-0 top-[11.5px] size-[9px] rounded-full ${dots[look]}`} />
       </span>
-      <span className={`min-w-0 select-text py-1.5 leading-5 [overflow-wrap:anywhere] ${look === "late" ? "font-semibold text-destructive" : ""}`}>{children}</span>
+      <span title={title} className={`min-w-0 select-text py-1.5 leading-5 [overflow-wrap:anywhere] ${look === "late" ? "font-semibold text-destructive" : ""}`}>{children}</span>
     </li>
   );
 }
@@ -146,11 +146,11 @@ export function One({ taskId, item, title: listed, from, to, words, ms, long, st
   };
   // What somebody wrote on it is told by what they sign with alone: that they were given the work under it as well says nothing of who wrote.
   const { nameOf } = useSigners(members), began = detail && beganAt(detail, handoffs, assignment), follow = began ? followRead.data?.followUp : undefined, seen = began ? seenTo(follow, stops.length ? stops[0]!.since : began) : null;
-  const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, stops: stops.length, now: dayAt, who: whoever, me: actorId,
+  const marks = !detail || !began ? [] : marksOf({ detail, handoffs, assignment, revisions: wordings.data?.map(each => each.revision) ?? null, began, item, late: long, words, day, members, awaited, offline, stops: stops.length, now: dayAt, who: whoever, me: actorId,
     followUp: seen && follow && !stops.length ? { at: follow.updatedAt, text: followWords(seen, nameOf(seen.by), zone, now, followRead.freshness === "current"), ...seen.noted && { noted: true as const } } : null, clock: at => clockTime(at, zone) });
   const said = detail && began ? saidOf(detail, handoffs, began, seen?.whole && !seen.noted && follow ? { by: seen.by, at: follow.updatedAt, words: seen.whole } : null) : [], open = () => onOpenTask(taskId), lead = members.find(member => member.lead);
   const spent = item ? longWords(item, words, ms, day) : "", none = !detail && (whyNothing(read, "任务")?.title ?? "正在读");
-  const line = (mark: Mark) => <Step key={mark.key} at={mark.at} look={mark.look} zone={zone} now={now}>{mark.look === "yours"
+  const line = (mark: Mark) => <Step key={mark.key} at={mark.at} look={mark.look} zone={zone} now={now} title={mark.title}>{mark.look === "yours"
     ? <button type="button" onClick={onToday} className="flex items-center gap-1 rounded-sm text-warning hover:underline">{mark.text}<ChevronRight size={14} aria-hidden="true" /></button> : mark.text}</Step>;
   return (
     <section aria-label={`${title}这件活`} className="flex min-h-0 min-w-0 flex-1 flex-col">

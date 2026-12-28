@@ -254,7 +254,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}><CardSight.Provider value={setSight}>
     <div className="flex min-h-0 flex-1 flex-col" {...drop}>
-      {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry), retryAt: waitsToTry ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+      {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry && !waiting), retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
