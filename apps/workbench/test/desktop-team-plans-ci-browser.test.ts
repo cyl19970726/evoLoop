@@ -28,6 +28,9 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
     const two = async (name: string, [first, a]: [string, number], [second, b]: [string, number], rest: number) => assert.deepEqual(await pieces(name), [[a, faces[first], "1"], [b, faces[second], faces[first] === faces[second] ? "0.7" : "1"], [rest, idle, "1"]], name);
     await two("ChatGPT", ["开发甲", 360], ["开发乙", 190], 90); await two("Claude", ["统筹", 120], ["独立体验", 70], 20); await two("Kimi", ["A 群助手", 190], ["B 群助手", 130], 60);
     assert.deepEqual(await row(page, "ChatGPT").locator("[title*=别处]").evaluateAll((all: Element[]) => all.map(one => one.getAttribute("title"))), ["别处用掉的 90 万"]);
+    // 统筹 and 开发甲 have the same colour: the piece of the second is darker.
+    await put(page, itsPlans([plan("claude", [[0, 120], [5, 70]], 20)])); await row(page, "Claude").getByText("统筹、开发甲").waitFor({ timeout: 3_000 });
+    assert.equal(faces["统筹"], faces["开发甲"]); await two("Claude", ["统筹", 120], ["开发甲", 70], 20);
     assert.equal(await row(page, "Kimi").locator("[title*=别处]").count(), 0, "all of it is the team's");
   });
 
@@ -86,6 +89,9 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
     assert.deepEqual([await under("开发甲"), await under("统筹"), await under("独立体验"), await under("开发乙")], ["开发甲 临时用 Kimi", "统筹 Claude", "独立体验 Claude", "开发乙 ChatGPT"]);
     await list.getByRole("listitem", { name: "开发甲", exact: true }).getByRole("button", { name: /开发甲/ }).first().click();
     assert.match(await said(page.getByRole("region", { name: "开发甲这个人" }).locator("header")), /开发甲 临时用 Kimi，入队 9 天/);
+    // The one it asks answers again, and has since: in both places it is that one.
+    await put(page, itsPlans([plan("codex", [[5, 360], [6, 190]], 90, { lastAnswerAt: at("14:40") })], { answeredBy })); await page.getByText("临时用 Kimi").first().waitFor({ state: "detached", timeout: 3_000 });
+    assert.deepEqual([await under("开发甲"), await page.getByText("临时用").count()], ["开发甲 ChatGPT", 0]); assert.match(await said(page.getByRole("region", { name: "开发甲这个人" }).locator("header")), /开发甲 ChatGPT，入队 9 天/);
   });
 
   await t.test("in a narrow window how much, and how it stands, is read to its end; long names give way", async t => {
@@ -93,11 +99,16 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
     const { page } = await open(t, dist, scene(plans)); await toTeam(page); await rows(page).waitFor({ timeout: 5_000 });
     for (const width of [1440, 1100, 900, 760]) {
       await page.setViewportSize({ width, height: 800 });
-      const card = await box(rows(page)), cells = await rows(page).getByRole("listitem").evaluateAll((all: Element[]) => all.map(line => [...line.children].filter(one => one.textContent || one.children.length).map(one => { const { left, right } = one.getBoundingClientRect(); return { left, right, cut: one.scrollWidth > one.clientWidth + 1, who: one.textContent!.endsWith("用得多") }; })));
+      const card = await box(rows(page)), cells = await rows(page).getByRole("listitem").evaluateAll((all: Element[]) => all.map(line => [...line.children].filter(one => one.getClientRects().length && (one.textContent || one.children.length)).map(one => { const { left, right } = one.getBoundingClientRect(); return { left, right, cut: one.scrollWidth > one.clientWidth + 1, who: one.textContent!.endsWith("用得多") }; })));
       for (const line of cells) for (const [n, { left, right, cut, who }] of line.entries()) { assert.ok(left >= card.left && right <= card.right && (!n || left >= line[n - 1]!.right), `${width}: ${JSON.stringify(line)}`); assert.ok(who || !cut, `${width}: ${JSON.stringify(line)}`); }
       const bar = await box(row(page, "ChatGPT").locator("[aria-hidden]").first()); assert.ok(bar.width >= 40, `${width}: the bar is ${bar.width}`);
-      if (width >= 900) assert.equal(await row(page, "ChatGPT").locator(".truncate").evaluate((one: Element) => one.scrollWidth <= one.clientWidth), true, `${width}: two short names are read`);
+      const names = row(page, "ChatGPT").locator(".truncate"); assert.equal(await names.isVisible(), width >= 900, `${width}: where hardly a letter of them would be seen they are left out`);
+      if (width >= 1100) assert.equal(await names.evaluate((one: Element) => one.scrollWidth <= one.clientWidth), true, `${width}: two short names are read`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     }
+    // On an ordinary day there is room for them in a narrow one as well.
+    await page.setViewportSize({ width: 900, height: 800 }); await put(page, itsPlans()); await row(page, "Claude").getByText("在用").waitFor({ timeout: 3_000 });
+    assert.equal(await row(page, "ChatGPT").locator(".truncate").evaluate((one: Element) => one.scrollWidth <= one.clientWidth), true);
+    assert.equal(new Set(await rows(page).getByRole("listitem").evaluateAll((all: Element[]) => all.map(one => one.getBoundingClientRect().height))).size, 1, "each in one line");
   });
 });

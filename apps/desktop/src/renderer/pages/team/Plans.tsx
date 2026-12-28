@@ -20,6 +20,9 @@ export function usePlans(now: number) {
   return { read, old, plans: data?.book === "read" && zone && !past ? data : null, missed: data?.book === "unreadable" || old && (!data || past) };
 }
 
+/** Where there is no room it goes on in the next line, and only at a place where one may stop. */
+const Broken = ({ words }: { words: string }) => words.split(/(?<=，)|(?=（)/).map(part => <span key={part} className="inline-block whitespace-nowrap">{part}</span>);
+
 /** The second of two in the same colour is darker, so that one sees where it begins. */
 function Bar({ parts, elsewhere }: Pick<PlanRow, "parts" | "elsewhere">) {
   return (
@@ -32,21 +35,23 @@ function Bar({ parts, elsewhere }: Pick<PlanRow, "parts" | "elsewhere">) {
 
 export function Plans({ plans, members, zone, now }: { plans: SubscriptionsToday; members: readonly TeamMember[]; zone: string | null; now: number }) {
   return (
-    <ul aria-label="几家用了多少" className="grid grid-cols-[auto_minmax(3rem,1fr)_auto_minmax(0,auto)_auto] gap-x-3.5 rounded-lg border border-line-strong bg-card px-4 py-1.5">
-      {planRows(plans, members, zone, now).map(({ key, name, parts, amount, most, elsewhere, look, words, hover }) => (
-        <li key={key} aria-label={name} className="col-span-full grid min-h-7 grid-cols-subgrid items-center">
-          <span className="whitespace-nowrap">{name}</span>
-          <Bar parts={parts} elsewhere={elsewhere} />
-          <span className="whitespace-nowrap text-right tabular-nums">{amount}</span>
-          <span className="flex min-w-0 overflow-hidden text-text-secondary">{most.length > 0 && <><span className="truncate" title={most.join("、")}>{most.join("、")}</span><span className="flex-none whitespace-pre">{/\w$/.test(most.at(-1)!) ? " 用得多" : "用得多"}</span></>}</span>
-          {words ? <span title={hover ?? undefined} className={`flex items-center justify-self-end whitespace-nowrap tabular-nums ${looks[look].ink}`}><span aria-hidden="true" className={`mr-2 size-[7px] flex-none rounded-full ${looks[look].dot}`} />{words}</span> : <span />}
-        </li>
-      ))}
-      {apartRows(plans, zone, now).map(({ key, name, amount, since }) => (
-        <li key={`apart:${key}`} aria-label={name} className="col-span-full grid min-h-7 grid-cols-subgrid items-center">
-          <span className="col-span-2 truncate">{name}</span><span className="whitespace-nowrap text-right tabular-nums">{amount}</span><span className="col-span-2 justify-self-end whitespace-nowrap tabular-nums text-text-secondary">{since}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="@container">
+      <ul aria-label="几家用了多少" className="grid grid-cols-[auto_minmax(3rem,1fr)_auto_minmax(0,auto)_auto] gap-x-3.5 rounded-lg border border-line-strong bg-card px-4 py-1.5">
+        {planRows(plans, members, zone, now).map(({ key, name, parts, amount, most, elsewhere, look, words, hover }) => (
+          <li key={key} aria-label={name} className="col-span-full grid min-h-7 grid-cols-subgrid items-center">
+            <span className="whitespace-nowrap">{name}</span>
+            <Bar parts={parts} elsewhere={elsewhere} />
+            <span className="whitespace-nowrap text-right tabular-nums">{amount}</span>
+            <span className="col-start-4 hidden min-w-0 text-text-secondary @[570px]:flex">{most.length > 0 && <><span className="truncate" title={most.join("、")}>{most.join("、")}</span><span className="flex-none whitespace-pre">{/\w$/.test(most.at(-1)!) ? " 用得多" : "用得多"}</span></>}</span>
+            {words ? <span title={hover ?? undefined} className={`col-start-5 flex items-center justify-self-end tabular-nums ${looks[look].ink}`}><span aria-hidden="true" className={`mr-2 size-[7px] flex-none rounded-full ${looks[look].dot}`} /><span><Broken words={words} /></span></span> : null}
+          </li>
+        ))}
+        {apartRows(plans, zone, now).map(({ key, name, amount, since }) => (
+          <li key={`apart:${key}`} aria-label={name} className="col-span-full grid min-h-7 grid-cols-subgrid items-center">
+            <span className="col-span-2 min-w-0"><Broken words={name} /></span><span className="whitespace-nowrap text-right tabular-nums">{amount}</span><span className="col-span-2 justify-self-end whitespace-nowrap tabular-nums text-text-secondary">{since}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

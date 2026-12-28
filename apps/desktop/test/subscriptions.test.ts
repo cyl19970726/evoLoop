@@ -88,6 +88,16 @@ const ref = { name: "subscriptions" } as const, path = "/subscriptions/today";
 const patient = { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, untoldMs: 3_600_000, link: { firstWaitMs: 20, silenceMs: 60_000 } } };
 const total = (item: { data?: SubscriptionsToday | null }) => item.data?.providers[0]?.answers;
 
+test("the one asked for answers again, later than this Session was answered last: it is written as before", () => {
+  const read = (state: SubscriptionToday["state"], lastAnswerAt: string | null) => today(four(plan("claude", "Claude", wan, { state, lastAnswerAt })), { answeredBy: [{ sessionId: "s1", wanted: "claude", by: "kimi", model: "m", at: at("14:00") }] });
+  assert.equal(standIn(read("in_use", at("14:10")), "s1", now), null);
+  assert.equal(standIn(read("in_use", at("13:50")), "s1", now), "Kimi", "several at once are answered by both in turn: this one was answered by the other one since");
+  assert.equal(standIn(read("in_use", null), "s1", now), "Kimi", "when it answered itself is not known");
+  // It has no quota: others go on being answered in its place, however long ago this one was.
+  assert.equal(standIn(read("spent", at("14:10")), "s1", now), "Kimi");
+  assert.equal(standIn(read("others_answer", at("14:10")), "s1", now), "Kimi");
+});
+
 test("read each time the page is opened when the window is seen again, and when the connection is back", async t => {
   const from = await service(t), app = client(t, tempDir(t), testCipher, patient); let answers = 3;
   from.routes = (method, asked) => method === "GET" && asked === path ? { status: 200, body: today(four(plan("codex", "ChatGPT", wan, { answers }))) } : null;
@@ -116,7 +126,7 @@ test("a service without it, and one that says less than is agreed, are as if nob
   const again = async (next: unknown) => { body = next; const before = from.requests.filter(one => one.endsWith(path)).length; app.setVisible(false); app.setVisible(true); return (await read.until(item => from.requests.filter(one => one.endsWith(path)).length > before && item.freshness === "current")).data!.book; };
   assert.equal(await again(whole), "read");
   for (const key of ["day", "timeZone", "from", "providers", "answeredBy", "apart"]) { assert.equal(await again(without(key)), "none", key); assert.equal(await again(whole), "read"); }
-  for (const key of ["id", "name", "inputTokens", "outputTokens", "state", "instead", "resumesAt", "sessions", "rest"]) { assert.equal(await again(lacks(key)), "none", key); assert.equal(await again(whole), "read"); }
+  for (const key of ["id", "name", "inputTokens", "outputTokens", "state", "instead", "resumesAt", "lastAnswerAt", "sessions", "rest"]) { assert.equal(await again(lacks(key)), "none", key); assert.equal(await again(whole), "read"); }
   assert.equal(await again({ book: "unreadable", day: "2026-01-02", timeZone: zone, from: null, skipped: 0, providers: [], answeredBy: [], apart: null }), "unreadable");
 });
 

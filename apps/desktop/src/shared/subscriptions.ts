@@ -75,8 +75,11 @@ export const apartRows = ({ apart }: Pick<SubscriptionsToday, "apart">, zone: Zo
   !apart || !zone ? [] : apart.providers.filter(one => all(one) > 0).map(one => ({ key: one.id, name: `${one.name}（自己登录的）`, amount: `${tokenWords(all(one))} Token`,
     since: `${since(clockWords(beginOf(apart.day, apart.timeZone), zone, now))} 算起` }));
 
-/** The name of the one that answers this Session in the place of another. Null: it is answered by the one it asks, or that is not known: what was read on another day does not say it. */
+/** The name of the one that answers this Session in the place of another. Null: it is answered by the one it asks, or that is not known: what was read on another day does not say it. The one it asks is back once that answers and has answered later than this Session was. */
 export function standIn(read: SubscriptionsToday | null, sessionId: string | null, now: number): string | null {
   const last = read?.book === "read" && countedToday(read, now) ? read.answeredBy.find(one => one.sessionId === sessionId) : undefined;
-  return last?.wanted && last.wanted !== last.by ? read!.providers.find(one => one.id === last.by)?.name ?? last.by : null;
+  if (!last?.wanted || last.wanted === last.by) return null;
+  const named = (id: string) => read!.providers.find(one => one.id === id), asked = named(last.wanted);
+  if (asked?.state === "in_use" && asked.lastAnswerAt && Date.parse(asked.lastAnswerAt) > Date.parse(last.at)) return null;
+  return named(last.by)?.name ?? last.by;
 }

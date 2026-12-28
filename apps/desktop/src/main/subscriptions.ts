@@ -14,9 +14,9 @@ const has = (checks: Record<string, Check>): Check => value => typeof value === 
 const tokens = { inputTokens: number, outputTokens: number };
 /** What the page goes by. */
 const whole = has({ book: value => value === "read", day, timeZone: zone, from: or(moment),
-  providers: every(has({ id: text, name: text, ...tokens, state: text, instead: or(has({ by: text, since: or(moment), overADay: value => typeof value === "boolean" })), resumesAt: or(moment),
+  providers: every(has({ id: text, name: text, ...tokens, state: text, instead: or(has({ by: text, since: or(moment), overADay: value => typeof value === "boolean" })), resumesAt: or(moment), lastAnswerAt: or(moment),
     sessions: every(has({ sessionId: text, ...tokens })), rest: or(has(tokens)) })),
-  answeredBy: every(has({ sessionId: text, wanted: or(text), by: text })),
+  answeredBy: every(has({ sessionId: text, wanted: or(text), by: text, at: moment })),
   apart: or(has({ day, timeZone: zone, providers: every(has({ id: text, name: text, ...tokens })) })) });
 
 /** A service that has no such path, or says less than is agreed, is one that does not know where the book is: the page then draws nothing of it. */
