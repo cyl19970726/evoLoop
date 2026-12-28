@@ -961,7 +961,11 @@ test("changes: a box whose Turn cannot be undone any more is put away with a lin
   await changed(page, offered);
   await box();
   assert.equal(await page.getByRole("alert").count(), 0, "the line stayed after the next press");
+  // The list of Sessions alone is not taken for it: it can be behind what was read of the changes.
   await become("working");
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(await asking(page).count(), 1);
+  await changed(page, { available: false, reason: "这一轮还在跑，停下来以后才能撤销", restore: null });
   await gone("没有撤销：又开始了新的一轮");
   await become("idle");
   await changed(page, offered);
@@ -974,6 +978,45 @@ test("changes: a box whose Turn cannot be undone any more is put away with a lin
   await asking(page).waitFor({ state: "detached" });
   await page.getByRole("status").filter({ hasText: "已撤销 2 个文件" }).waitFor();
   assert.equal(await page.getByRole("alert").count(), 0);
+});
+
+test("changes: the open box stays also with nothing else at the foot, and nothing under it resets it", { skip, timeout: 60_000 }, async t => {
+  // No check run and a pull request open: the box is all the foot has.
+  const page = await open(t, scene({ own: { ...own, pullRequest: { number: 7, url: "https://example.test/pull/7", state: "open" } } }, { "changes:uncommitted": changes([css], { undo: offered }), processes: { ...processes, check: null } }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  const asked = asking(page), confirm = asked.getByRole("button", { name: /撤销这 \d+ 个/ });
+  assert.equal(await page.getByRole("button", { name: "撤销本轮" }).count(), 0, "the button under the box resets it");
+  await page.evaluate(() => (window as any).h.set("changes:uncommitted", { refused: { message: "读不到。", code: "UNREACHABLE" } }));
+  await asked.getByRole("status").filter({ hasText: "现在读不到能退哪些" }).waitFor();
+  assert.equal(await confirm.isDisabled(), true);
+  // The range cannot be read and the undo can still be told of: its own reason is said.
+  await changed(page, { available: false, reason: "没看清它开的命令停没停，先不给撤销，过一会儿再看", restore: null }, { unavailable: "找不到这条分支是从哪里开始的" });
+  await asked.getByRole("status").filter({ hasText: "没看清它开的命令停没停" }).waitFor();
+  await changed(page, offered);
+  await confirm.and(page.locator(":not([disabled])")).waitFor();
+});
+
+test("changes: a list that changes on the same picture of the files, or twice before it is looked at, is all marked", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: offered }) }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  const asked = asking(page);
+  await changed(page, { ...offered, paths: [...offered.paths, "src/one.ts"] });
+  await asked.getByText("名单变了，看过再撤。").waitFor();
+  await changed(page, { ...offered, paths: [offered.paths[0]!, "src/one.ts", "src/two.ts"] });
+  await asked.getByText(`名单变了，看过再撤。少了：${offered.paths[1]}。`).waitFor();
+  assert.deepEqual(await listed(page), [offered.paths[0], "src/one.ts新", "src/two.ts新"]);
+});
+
+test("changes: after a press nobody answered the box does not say that nothing was undone", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: offered }) }));
+  await page.getByRole("button", { name: "撤销本轮" }).click();
+  await page.evaluate(() => { (window as any).h.refuseUndo = "没收到回话。"; (window as any).h.unanswered = true; });
+  await asking(page).getByRole("button", { name: "撤销这 2 个" }).click();
+  await page.getByText("没收到回话。").first().waitFor();
+  await changed(page, { ...offered, turnId: "turn-2" }, { tree: "tree-2" });
+  await asking(page).waitFor({ state: "detached" });
+  await page.getByText("没收到回话，不知道撤没撤：后来又跑过一轮").waitFor();
+  assert.equal(await page.getByText("没有撤销：").count(), 0);
 });
 
 test("terminal: what is pasted carries no control sequence to the shell, so it cannot end the paste early", { skip, timeout: 60_000 }, async t => {
