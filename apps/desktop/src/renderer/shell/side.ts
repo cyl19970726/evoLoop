@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { ask, useSpace } from "../data/hooks";
-import { readSide, type Side } from "../../shared/replied";
+import { onRecord, readSide, seenBefore, seenNow, type Side } from "../../shared/replied";
 import { useInFront } from "./useInFront";
 
 /** `read`: what this computer had is in it. Until then changes wait, so that none of them writes over what was there. */
@@ -45,12 +45,31 @@ export function useSide(): { side: Side; read: boolean; change: (step: Change) =
   return { side: now.side, read: now.read, change };
 }
 
-/** What is on screen of this Session has been seen: while the window is in front, up to `upTo`. */
-export function useSeen(id: string, upTo: string | null): void {
-  const { side, change } = useSide(), front = useInFront();
-  const counting = !!side.seen, known = side.seen?.[id];
+/**
+ * The side's part in the count: it begins with a list the service has just given (an older copy would leave what was replied to since looking
+ * new), and a reply to words already seen takes their place as soon as the list says it.
+ */
+export function useCounting(list: ReadonlyArray<{ id: string; repliedAt?: string | null }> | null, just: boolean): Side {
+  const { side, read, change } = useSide(), { seen } = side;
   useEffect(() => {
-    if (!front || !counting || !upTo || known && Date.parse(known) >= Date.parse(upTo)) return;
-    change(now => now.seen ? { ...now, seen: { ...now.seen, [id]: upTo } } : now);
-  }, [front, counting, upTo, known, id, change]);
+    if (!read || !list) return;
+    if (!seen) {
+      const before = just ? seenBefore(list) : null;
+      if (before) change(now => now.seen ? now : { ...now, seen: before });
+      return;
+    }
+    const taken = list.flatMap(item => onRecord(seen[item.id], item.repliedAt) !== seen[item.id] ? [[item.id, item.repliedAt!] as const] : []);
+    if (taken.length) change(now => ({ ...now, seen: { ...now.seen, ...Object.fromEntries(taken) } }));
+  }, [read, seen, list, just, change]);
+  return side;
+}
+
+/** This Session is on screen: while the window is in front, what it has replied and the answers shown (`ended`, when the last was over) are seen. */
+export function useSeen(id: string, repliedAt: string | null | undefined, ended: string | null): void {
+  const { side, change } = useSide(), front = useInFront();
+  const counting = !!side.seen, held = side.seen?.[id], next = seenNow(held, repliedAt, ended);
+  useEffect(() => {
+    if (!front || !counting || !next || next === held) return;
+    change(now => now.seen ? { ...now, seen: { ...now.seen, [id]: next } } : now);
+  }, [front, counting, next, held, id, change]);
 }

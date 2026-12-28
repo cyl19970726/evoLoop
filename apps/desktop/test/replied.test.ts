@@ -1,20 +1,47 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { later, readSide, seenBefore, unreadReply } from "../src/shared/replied";
+import { later, onRecord, readSide, seenBefore, seenNow, unreadReply } from "../src/shared/replied";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 8, 0, second)).toISOString();
 
-test("a reply later than what was seen is unread, and one on record a moment after its words is not", () => {
+test("a reply later than the one that was seen is unread, however soon it comes after", () => {
   assert.equal(unreadReply(at(60), undefined), true);
   assert.equal(unreadReply(at(600), at(60)), true);
   assert.equal(unreadReply(at(60), at(60)), false);
-  // Seen up to when the words ended; the service writes the reply down a second or two after.
-  assert.equal(unreadReply(at(62), at(60)), false);
-  assert.equal(unreadReply(at(71), at(60)), true);
+  assert.equal(unreadReply(at(68), at(60)), true);
   // Seen since: nothing new.
   assert.equal(unreadReply(at(60), at(600)), false);
   assert.equal(unreadReply(null, undefined), false);
   assert.equal(unreadReply(undefined, undefined), false);
+});
+
+test("words seen before their reply was on record stand for it, and give way to it", () => {
+  const words = "~" + at(60);
+  // The service writes the reply down a second or two after the words end.
+  assert.equal(unreadReply(at(62), words), false);
+  assert.equal(unreadReply(at(71), words), true);
+  assert.equal(unreadReply(at(30), words), false);
+  assert.equal(onRecord(words, at(62)), at(62));
+  // The one before those words is not the reply to them, and one long after is another one.
+  assert.equal(onRecord(words, at(30)), words);
+  assert.equal(onRecord(words, at(90)), words);
+  assert.equal(onRecord(at(60), at(62)), at(60));
+  // So the one after it is new, though it comes within the same ten seconds.
+  assert.equal(unreadReply(at(68), onRecord(words, at(62))), true);
+});
+
+test("what is held once a session has been on screen", () => {
+  // Its words are all here and the reply to them is not on record.
+  assert.equal(seenNow(undefined, null, at(60)), "~" + at(60));
+  assert.equal(seenNow(at(10), at(10), at(60)), "~" + at(60));
+  // It is: that is what was seen.
+  assert.equal(seenNow(at(10), at(61), at(60)), at(61));
+  assert.equal(seenNow("~" + at(60), at(61), at(60)), at(61));
+  assert.equal(seenNow(undefined, at(61), null), at(61));
+  // Nothing goes back, and nothing comes of nothing.
+  assert.equal(seenNow(at(61), at(10), at(5)), at(61));
+  assert.equal(seenNow(at(61), null, null), at(61));
+  assert.equal(seenNow(undefined, null, null), undefined);
 });
 
 test("the later of two times, whichever way each is written", () => {

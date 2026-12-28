@@ -8,7 +8,7 @@ import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
 import { comingBack, sinceStop, stateOfStop } from "../../shared/waiting";
 import { shortDay } from "../../shared/day";
-import { seenBefore, unreadReply } from "../../shared/replied";
+import { unreadReply } from "../../shared/replied";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
@@ -16,7 +16,7 @@ import { useStops } from "../pages/today/useStops";
 import { useForYou } from "../pages/today/useForYou";
 import { comingOn, memberNow, ownState, sessionStates, triesAt, waitingForYou } from "./state";
 import { useUntil } from "./useUntil";
-import { useSide } from "./side";
+import { useCounting, useSide } from "./side";
 
 function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary", title, fresh }:
   { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string; title?: string | undefined; /** Something new in it. */ fresh?: boolean | undefined }) {
@@ -68,15 +68,9 @@ function NewSession({ here, onOpen }: { here: boolean; onOpen: () => void }) {
 /** One's own sessions that are still going, and under them, shut until pressed, those put aside. */
 function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiting: Set<string>; offline: boolean; onNew: () => void; onOpen: (id: string) => void }) {
   const list = useResource("ownSessions"), zone = useZone();
-  const { side: remembered, read, change } = useSide(), { keptOpen, seen } = remembered;
+  const { keptOpen, seen } = useCounting(list.data, list.freshness === "current"), { change } = useSide();
   const showKept = (open: boolean) => change(now => ({ ...now, keptOpen: open }));
   const putAside = list.data?.filter(item => item.state === "kept") ?? [];
-  // Counting begins with a list the service has just given: an older copy would leave what was replied to since looking new.
-  const just = list.freshness === "current" ? list.data : null;
-  useEffect(() => {
-    const before = read && !seen && just ? seenBefore(just) : null;
-    if (before) change(now => now.seen ? now : { ...now, seen: before });
-  }, [read, seen, just, change]);
   const going = list.data?.filter(item => item.state !== "kept" && item.state !== "ended") ?? [];
   // One that reads as stuck may only be waiting for the words of who stopped it.
   const reads = useResources("recovery", going.filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));

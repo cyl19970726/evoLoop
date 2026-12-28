@@ -5,15 +5,32 @@
 export interface Side {
   /** Whether the Sessions put aside are shown (canvas board 127). */
   keptOpen: boolean;
-  /** By Session: up to when what it said has been seen. Null: nothing has been counted as seen yet. */
+  /**
+   * By Session: the time of the reply that was seen. Written with `~`, the words were seen up to then and the reply to them was not on record
+   * yet. Null: nothing has been counted as seen yet.
+   */
   seen: Record<string, string> | null;
 }
 
-/** A reply is written down a moment after its words are all there: within this of what was seen, it is the one that was seen. */
+/** A reply is written down a moment after its words are all there: within this of the words that were seen, it is the reply to them. */
 const writtenDown = 10_000;
+const wordsOnly = "~";
+const time = (held: string) => Date.parse(held.startsWith(wordsOnly) ? held.slice(1) : held);
+const toWords = (repliedAt: string, held: string) => held.startsWith(wordsOnly) && Date.parse(repliedAt) >= time(held) && Date.parse(repliedAt) - time(held) <= writtenDown;
 
-export const unreadReply = (repliedAt: string | null | undefined, seen: string | undefined): boolean =>
-  !!repliedAt && !(seen && Date.parse(repliedAt) - Date.parse(seen) <= writtenDown);
+export const unreadReply = (repliedAt: string | null | undefined, held: string | undefined): boolean =>
+  !!repliedAt && !(held && (Date.parse(repliedAt) <= time(held) || toWords(repliedAt, held)));
+
+/** The reply to words already seen takes their place once it is on record, so that the next one after it is new however soon it comes. */
+export const onRecord = (held: string | undefined, repliedAt: string | null | undefined): string | undefined =>
+  held && repliedAt && toWords(repliedAt, held) ? repliedAt : held;
+
+/** What is held once this is on screen: the reply on record, and the words that run past it. `ended`: when the last answer shown was over. */
+export function seenNow(held: string | undefined, repliedAt: string | null | undefined, ended: string | null): string | undefined {
+  const shown = ended && !(repliedAt && Date.parse(repliedAt) >= Date.parse(ended)) ? wordsOnly + ended : repliedAt;
+  const before = onRecord(held, repliedAt);
+  return shown && !(before && time(before) >= time(shown)) ? shown : before;
+}
 
 export const later = (one: string | null | undefined, other: string | null | undefined): string | null =>
   !one ? other ?? null : other && Date.parse(other) > Date.parse(one) ? other : one;

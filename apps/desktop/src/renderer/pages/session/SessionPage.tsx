@@ -56,8 +56,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
-  // Open and in front, what it has said counts as seen: up to the reply on record, or to the last answer whose words are all here.
-  useSeen(session.id, later(session.repliedAt, chat.data?.segments.at(-1)?.turns.reduce<string | null>((last, turn) => later(last, turn.completedAt), null)));
+  // Open and in front, what it has said counts as seen: the reply on record, and the answers whose words are all here.
+  useSeen(session.id, session.repliedAt, chat.data?.segments.at(-1)?.turns.reduce<string | null>((last, turn) => later(last, turn.completedAt), null) ?? null);
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);

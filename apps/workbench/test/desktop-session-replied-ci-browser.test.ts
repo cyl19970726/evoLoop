@@ -10,7 +10,6 @@ const listed = (...items: unknown[]) => ({ "resource:ownOptions": options(true),
 /** The chat's last answer was all there at 08:02. */
 const given = (items: unknown[], places?: Record<string, string>) => ({ chat: chat(), clock: "2026-01-01T09:00:00Z", resources: listed(...items), ...places ? { places } : {} });
 const replied = (item: Record<string, unknown>, when: string) => ({ ...item, repliedAt: when, version: 2 });
-const moment = new Date(Date.parse(at(2)) + 2_000).toISOString();
 
 const row = (page: any, name: RegExp) => page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name });
 const lit = (page: any, title: string) => row(page, new RegExp(`${title} 回完了`));
@@ -20,7 +19,9 @@ const kept = (page: any, title: string, when: string) => page.waitForFunction(([
   return !!last && JSON.parse(last[1].text).seen?.[id] === time;
 }, [title === "整理花名册" ? other.id : first.id, when], { timeout: 5_000 });
 const next = (page: any, items: unknown[]) => push(page, "resource:ownSessions", read(items));
-const away = (page: any, gone: boolean) => page.evaluate((value: boolean) => { document.documentElement.toggleAttribute("data-away", value); }, gone);
+/** What the main process says of the window: put away, or behind another. */
+const mark = (page: any, name: "data-away" | "data-behind", on: boolean) => page.evaluate(([attribute, value]: [string, boolean]) => { document.documentElement.toggleAttribute(attribute, value); }, [name, on]);
+const moments = (seconds: number) => new Date(Date.parse(at(2)) + seconds * 1_000).toISOString();
 
 test("the desktop pages: a session that has replied since it was looked at says so", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
@@ -41,33 +42,40 @@ test("the desktop pages: a session that has replied since it was looked at says 
     await kept(page, "整理花名册", at(10));
   });
 
-  await t.test("in front of it a reply is seen as it comes; with the window away it is not until it comes back", async t => {
+  await t.test("in front of it a reply is seen as it comes; with the window away or behind another it is not until it comes back", async t => {
     const { page } = await open(t, dist, given([first, other]));
     await kept(page, "整理花名册", at(1));
     await enter(page, "整理花名册");
     await next(page, [first, replied(other, at(20))]);
     await kept(page, "整理花名册", at(20));
     assert.equal(await row(page, /回完了/).count(), 0);
-    await away(page, true);
-    await next(page, [first, replied(other, at(30))]);
-    await lit(page, "整理花名册").waitFor({ timeout: 5_000 });
-    await away(page, false);
-    await lit(page, "整理花名册").waitFor({ state: "detached", timeout: 5_000 });
-    await kept(page, "整理花名册", at(30));
+    for (const [name, when] of [["data-away", at(30)], ["data-behind", at(35)]] as const) {
+      await mark(page, name, true);
+      await next(page, [first, replied(other, when)]);
+      await lit(page, "整理花名册").waitFor({ timeout: 5_000 });
+      await mark(page, name, false);
+      await lit(page, "整理花名册").waitFor({ state: "detached", timeout: 5_000 });
+      await kept(page, "整理花名册", when);
+    }
+    // The preview beside the chat has the keyboard: the page has not, and the window is still in front.
+    await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new FocusEvent("blur")); });
+    await next(page, [first, replied(other, at(40))]);
+    await kept(page, "整理花名册", at(40));
+    assert.equal(await row(page, /回完了/).count(), 0);
   });
 
-  await t.test("a reply written down a moment after its words were seen is not new, one after that is", async t => {
+  await t.test("a reply written down a moment after its words were seen is not new, and the next one is, however soon", async t => {
     const { page } = await open(t, dist, given([first, other]));
     await kept(page, "整理花名册", at(1));
+    // Its words were all there at 08:02, and the reply to them is not on record yet.
     await enter(page, "整理花名册");
-    await kept(page, "整理花名册", at(2));
+    await kept(page, "整理花名册", `~${at(2)}`);
     await toToday(page);
-    await next(page, [first, replied(other, moment)]);
-    // The list is in: a later one for the other session shows it has been drawn.
-    await next(page, [replied(first, at(40)), replied(other, moment)]);
-    await lit(page, "核对口径").waitFor({ timeout: 5_000 });
+    await next(page, [first, replied(other, moments(2))]);
+    await kept(page, "整理花名册", moments(2));
     assert.equal(await lit(page, "整理花名册").count(), 0);
-    await next(page, [first, replied(other, at(3))]);
+    // Eight seconds after those words: another reply.
+    await next(page, [first, replied(other, moments(8))]);
     await lit(page, "整理花名册").waitFor({ timeout: 5_000 });
   });
 
