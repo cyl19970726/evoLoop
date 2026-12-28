@@ -553,7 +553,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 
 **自己开的会话记 Claude 跑的命令。** 和 Codex 的命令一样看得到：命令、过没过、退出码、输出、什么时候开始、用了多久（`nativeKind: "commandExecution"`，全文用 `timeline/items/:itemId` 读）。只有开的人看得到。团队席位照旧只记工具名。写法在 `packages/adapter-claude-agent-sdk/src/command.ts`。
 
-- 先去掉密钥再截短，再写进账本。命令最多留 8 KB；输出留开头 2 KB 和末尾 6 KB，中间写明没有留下。
+- 先去掉密钥再截短，再写进账本。命令最多留 8 KB；输出留开头 2 KB 和末尾 6 KB，中间写明没有留下。Claude Code 只报很长输出的前一段，末尾从它存的那个文件里取。
 - 退出码是从 Claude Code 的话里认出来的，它没有单独一格。没过的，结果开头写着 `Exit code N`。`grep` 没找到、`diff` 有差别、`test` 不成立时，它不说退了几，这里就留空，不写 0。
 - 到点了或放到后台的命令，在这一轮里算还在跑，等它报跑完了再写结果。一轮说完它还没完，就写不知道：Claude Code 一轮一个进程，一轮完了它也跟着停。
 - 只看主线。子代理跑的命令、别的工具（读、改、搜）的输入和输出都不记。

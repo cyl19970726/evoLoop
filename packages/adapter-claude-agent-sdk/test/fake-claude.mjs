@@ -179,9 +179,13 @@ function turn(message) {
     ran("silent", "exit 7", "Exit code 7", true, "Error: Exit code 7");
     ran("nothing", "echo a | grep b", "(Bash completed with no output)", false, plain("", { returnCodeInterpretation: "No matches found" }));
     ran("refused", "sleep 600", "<tool_use_error>Blocked: sleep 600</tool_use_error>", true, "Error: Blocked: sleep 600");
-    ran("stopped", "npm run build", "[Request interrupted by user for tool use]", true, "Error: [Request interrupted by user for tool use]");
+    ran("stopped", "npm run build", "The user doesn't want to proceed with this tool use. STOP what you are doing.", true, "User rejected tool use");
     ran("picture", "cat a.png", [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }], false, plain("data:image/png;base64,AAAA", { isImage: true }));
     ran("long", `cat > a.txt <<'END'\n${"x".repeat(20_000)}\nEND\nwc -c a.txt`, "cut by the program", false, plain(`first line\n${"长".repeat(9_000)}\nlast line`));
+    // Longer still: what is reported stops somewhere, the whole is in a file.
+    writeFileSync(`${process.cwd()}/huge.txt`, `first line\n${"长\n".repeat(30_000)}API_KEY=abc last line\n`);
+    ran("huge", "npm run huge", "<persisted-output>", false, plain(`first line\n${"长\n".repeat(9_000)}`, { persistedOutputPath: `${process.cwd()}/huge.txt`, persistedOutputSize: 120_000 }));
+    ran("lost", "npm run lost", "<persisted-output>", false, plain(`first line\n${"长\n".repeat(9_000)}`, { persistedOutputPath: `${process.cwd()}/none.txt`, persistedOutputSize: 120_000 }));
     // A notice may also come before the result of one that was only slow: that is not the end of it.
     assistant([{ type: "tool_use", id: "slow", name: "Bash", input: { command: "sleep 3" } }]); notice("slow", "completed", "x"); said("slow", "slept", false, plain("slept"));
     assistant([{ type: "tool_use", id: "wrong", name: "Bash", input: { cmd: "echo x" } }]); said("wrong", "<tool_use_error>InputValidationError</tool_use_error>", true, "InputValidationError");

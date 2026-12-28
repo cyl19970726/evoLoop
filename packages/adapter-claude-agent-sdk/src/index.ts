@@ -847,7 +847,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       const { item } = open;
       if (open.ran) {
         // What the program reports beside the message is about its only result.
-        const end = endOf(value, content.length === 1 ? message.tool_use_result : undefined, open.ran.words);
+        const end = await endOf(value, content.length === 1 ? message.tool_use_result : undefined, open.ran.words);
         if (end.state !== "background") live.openTools.delete(item.id);
         await this.commandEnded(binding, live, item, open.ran, end);
         continue;

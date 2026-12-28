@@ -48,7 +48,7 @@ test("an own Session shows the commands Claude ran, how each came out, how long 
     assert.deepEqual(t.steps.filter(step => step.nativeKind === "commandExecution").map(step => [step.nativeItemId, step.state, step.exitCode]), [
       ["passed", "completed", 0], ["broke", "failed", 2], ["silent", "failed", 7],
       // It ended with 1, which nobody says: a 0 would be made up.
-      ["nothing", "completed", null], ["refused", "declined", null], ["stopped", "failed", null], ["picture", "completed", 0], ["long", "completed", 0], ["slow", "completed", 0],
+      ["nothing", "completed", null], ["refused", "declined", null], ["stopped", "failed", null], ["picture", "completed", 0], ["long", "completed", 0], ["huge", "completed", 0], ["lost", "completed", 0], ["slow", "completed", 0],
       // Left running as the Turn ended: whether it still does is not known.
       ["served", "unknown", null], ["tested", "failed", 4]]);
     const passed = t.step("passed");
@@ -62,6 +62,7 @@ test("an own Session shows the commands Claude ran, how each came out, how long 
     assert.equal((await t.opened("nothing")).detail!.output, null, "`no output` is the program's word, not the command's");
     assert.equal((await t.opened("refused")).detail!.output, "Blocked: sleep 600");
     assert.equal((await t.opened("picture")).detail!.output, null);
+    assert.equal((await t.opened("stopped")).detail!.output, null, "what the program tells the model is not what the command said");
     assert.equal((await t.opened("tested")).detail!.output, "one\n[redacted] two", "what it said after it went to the background");
   } finally { await t.close(); }
 });
@@ -75,6 +76,9 @@ test("a long command and a long output are cut, and it is said that they are", a
     assert.match(input!, /^cat > a\.txt[\s\S]*没有留下/);
     assert.match(output!, /^first line\n[\s\S]*没有留下[\s\S]*\nlast line$/);
     assert.doesNotMatch(output!, /\ufffd/, "no character is cut in two");
+    assert.match((await t.opened("huge")).detail!.output!, /^first line\n长[\s\S]*没有留下[\s\S]*长\n\[redacted\] last line$/, "its end is only in the file");
+    const lost = (await t.opened("lost")).detail!.output!;
+    assert.match(lost, /^first line\n长[\s\S]*长\n…（太长，后面的没有留下）$/, "a file that is gone: it is not said to be the end"); assert.ok(Buffer.byteLength(lost) < 9_000);
     assert.deepEqual([long.truncated, (await t.opened("passed")).truncated, t.history.partial], [true, false, false]);
   } finally { await t.close(); }
 });
@@ -93,7 +97,7 @@ test("a command shows as it runs, under the identity the history keeps", async (
       method: "item/completed", projectId: t.binding.projectId, sessionId: t.binding.sessionId, threadId: undefined, turnId: t.turn.id,
       item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", cwd: t.binding.cwd, exitCode: 0, status: "completed" } });
     assert.deepEqual(t.events.map(event => { const { item } = event.params as { item: { id: string; exitCode: number | null } }; return `${item.id} ${item.exitCode}`; }), ["passed 0", "broke 2", "silent 7",
-      "nothing null", "refused null", "stopped null", "picture 0", "long 0", "slow 0", "tested 4"], "one that goes on in the background is not over");
+      "nothing null", "refused null", "stopped null", "picture 0", "long 0", "huge 0", "lost 0", "slow 0", "tested 4"], "one that goes on in the background is not over");
   } finally { await t.close(); }
 });
 

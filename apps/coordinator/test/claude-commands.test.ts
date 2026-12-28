@@ -28,7 +28,7 @@ test("Claude's commands are listed for the terminal as Codex's are, and the last
   const { w, adapter, binding, turn } = await ran(t); await turn();
   const listed = commandsOf(await adapter.readWorkspaceHistory(binding));
   assert.deepEqual(listed.map(({ command, exitCode, state }) => [command, exitCode, state]), [["[redacted] npm test", 0, "completed"], ["npm run lint", 2, "failed"], ["exit 7", 7, "failed"],
-    ["echo a | grep b", null, "completed"], ["sleep 600", null, "failed"], ["npm run build", null, "failed"], ["cat a.png", 0, "completed"], [listed[7]!.command, 0, "completed"], ["sleep 3", 0, "completed"],
+    ["echo a | grep b", null, "completed"], ["sleep 600", null, "failed"], ["npm run build", null, "failed"], ["cat a.png", 0, "completed"], [listed[7]!.command, 0, "completed"], ["npm run huge", 0, "completed"], ["npm run lost", 0, "completed"], ["sleep 3", 0, "completed"],
     ["npm run dev", null, "failed"], ["npm run all", 4, "failed"]]);
   assert.match(listed[7]!.command, /^cat > a\.txt <<'END'\tx+…?\t…$/, "without the text it was given it is not the line that was run");
   assert.ok(listed.every(({ startedAt, endedAt, exitCode }) => startedAt && (exitCode === null || endedAt! >= startedAt)));
@@ -42,7 +42,7 @@ test("what is recorded about the Codex connection holds nothing of Claude's", as
   const bridge = new NativeObservationBridge({ service: { apply: async (value: unknown) => { saved.push(value); return value; }, invalidateConnections: async () => {} } as never, canWrite: () => true, whenWritable: async () => true,
     projects: async () => [projectId], session: async () => null, now: () => new Date().toISOString() });
   let heard = 0; adapter.onEvent(() => { heard += 1; });
-  bridge.attach({ onEvent: l => adapter.onEvent(l), onDisconnect: () => () => {}, nativeInputConnectionId: () => "codex-1" } as never); await bridge.opened();
+  bridge.attach({ onEvent: (l: Parameters<typeof adapter.onEvent>[0]) => adapter.onEvent(l), onDisconnect: () => () => {}, nativeInputConnectionId: () => "codex-1" } as never); await bridge.opened();
   await turn();
   assert.ok(heard > 0); assert.equal((bridge as unknown as { entries: Map<string, unknown> }).entries.size, 0); assert.deepEqual(saved, []);
 });
