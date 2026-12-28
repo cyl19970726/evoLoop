@@ -116,10 +116,10 @@ test("Turns that ended while nobody watched the page each count: what was typed 
 });
 
 test("where nobody can tell whether files changed, the button alone says so", () => {
-  const unsure = [{ at: 200, since: 150, unsure: true }];
+  const unsure = [{ at: 200, since: 150, unsure: true as const }];
   assert.equal(stale(unsure, page, false, fresh()), "maybe");
   assert.equal(stale(unsure, { ...page, loadedAt: 250 }, false, fresh()), null);
-  assert.equal(stale([...edits, { at: 300, since: 250, unsure: true }], page, false, fresh()), "reload", "one that is sure is enough");
+  assert.equal(stale([...edits, { at: 300, since: 250, unsure: true as const }], page, false, fresh()), "reload", "one that is sure is enough");
 });
 
 test("a click or typing in the view is the person's, the pointer going over it is not", () => {
