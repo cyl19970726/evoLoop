@@ -26,6 +26,8 @@ export async function answersPage(tunnel: () => Promise<Duplex>, port: number, p
   const asked = (async () => {
     for (let at = path, followed = 0; followed <= 3; followed += 1) {
       socket = await tunnel();
+      // A connection reset after its answer has been read, or given up on, has nobody else listening: an error of a stream with none ends the process.
+      socket.on("error", () => undefined);
       if (late) return false;
       const answer = await once(socket, port, at), status = answer.statusCode ?? 0, to = answer.headers.location;
       socket.destroy();

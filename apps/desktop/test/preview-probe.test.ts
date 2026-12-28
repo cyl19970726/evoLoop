@@ -8,7 +8,8 @@ import { answersPage } from "../src/main/preview-probe";
 
 async function listening(t: TestContext, server: Server | RawServer): Promise<number> {
   const open = new Set<Socket>();
-  server.on("connection", (socket: Socket) => { open.add(socket); });
+  // The asking side hangs up on what is not a page: a reset here is that.
+  server.on("connection", (socket: Socket) => { open.add(socket); socket.on("error", () => undefined); });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => { for (const socket of open) socket.destroy(); server.close(); });
