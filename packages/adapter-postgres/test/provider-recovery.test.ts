@@ -56,6 +56,13 @@ async function send(sessionId:string,content='Please do it'):Promise<SessionMess
   return m;
 }
 let turns=0;
+/** A Turn that runs; called, it ends. */
+async function begin(m:SessionMessageRecord){
+  const id=`turn-${++turns}`;
+  await service.beginDispatch(projectId,m.id,randomUUID(),randomUUID(),'a'.repeat(64));
+  await service.bindTurn(projectId,m.id,{id,status:'inProgress'});
+  return(end:{status:'completed'}|{status:'failed';error:typeof SPENT})=>service.settle(projectId,m.id,{id,completedAtUtc:clock.now(),...end},end.status==='completed'?'done':null);
+}
 async function failTurn(m:SessionMessageRecord,error:Parameters<SessionMessageService['settle']>[2]['error']):Promise<string>{
   const id=`turn-${++turns}`;
   await service.beginDispatch(projectId,m.id,randomUUID(),randomUUID(),'a'.repeat(64));
@@ -212,7 +219,7 @@ test('a spent quota stops the Sessions of its account and no others; each accoun
   time=Date.parse(second.nextProbeAt!);await tick();
   assert.deepEqual(asked,[{provider:'codex',model:KIMI}]);
   assert.deepEqual((await holds()).map(hold=>[hold.id,hold.state]).sort(),[[first!.id,'held'],[second.id,'released']].sort());
-  assert.equal((await gate(kimi))?.phase,'open');assert.equal((await gate(gpt))?.phase,'blocked');
+  assert.equal((await gate(kimi))?.phase,'message_pending','what was said meanwhile goes first');assert.equal((await gate(gpt))?.phase,'blocked');
   assert.equal(await stopped(kimi),null);assert.ok(await stopped(gptToo));
   const no=await release({...second,version:second.version+1});assert.equal((no as {code?:string}).code,'PROVIDER_HOLD_CHANGED','that one is over, and the other is not meant');
   assert.equal((await release(first!)).status,'applied');assert.equal((await gate(gpt))?.phase,'open');assert.equal(await stopped(gptToo),null);
@@ -237,21 +244,39 @@ test('a rejected login still stops the whole engine, and is told before a spent 
   assert.deepEqual(asked,[{provider:'codex',model:'gpt-6-sol'}],'the model its Session has');
 });
 
-test('the account is that of the Turn that failed, whatever the Session was given since; summing up is the work of the model before',async()=>{
-  const [s,gpt]=[await session(),await session()],m=await send(s);time+=1000;
-  await service.beginDispatch(projectId,m.id,randomUUID(),randomUUID(),'a'.repeat(64));await service.bindTurn(projectId,m.id,{id:'changed-in-it',status:'inProgress'});
-  time+=1000;await changeTo(s,KIMI);time+=1000;
-  await service.settle(projectId,m.id,{id:'changed-in-it',status:'failed',completedAtUtc:clock.now(),error:SPENT},null);
+test('the account is that of the Turn that failed, whatever the Session was given since; given the model of another account, its gate opens by itself',async()=>{
+  // One that names no model has the engine's own, also when it has another by now.
+  const [s,gpt,unnamed]=[await session(),await session(),await session('codex',null)],both=[await begin(await send(s)),await begin(await send(gpt)),await begin(await send(unnamed))];
+  time+=1000;await changeTo(s,KIMI);await changeTo(unnamed,KIMI);time+=1000;for(const end of both)await end({status:'failed',error:SPENT});
   const [hold]=await holds();assert.deepEqual([hold!.account,hold!.model],['','gpt-6-sol']);
-  assert.equal(await stopped(s),null,'its next Turn needs the other account');assert.ok(await stopped(gpt));
-  const {asked,tick}=recovery(refused);time=Date.parse(hold!.nextProbeAt!);await tick();assert.deepEqual(asked,[{provider:'codex',model:'gpt-6-sol'}],'the model that was refused is tried');
-  // The release opens gates of Sessions it stops. This one has left: whoever gave it another model opens it.
-  assert.equal((await gate(s))?.phase,'blocked');assert.equal((await release(hold!)).status,'applied');assert.equal((await gate(s))?.phase,'blocked');
-  const open=(await gate(s))!;
-  assert.equal((await workflow.execute(reviewer(),{type:'runtime.session.recovery.resume',projectId,operationId:randomUUID(),sessionId:s,expectedVersion:open.version,expectedCauseId:open.causeId!,
-    resumeMessageId:open.resumeMessageId,evidenceRef:'fixture://changed',reason:'another model'})).status,'applied');
-  time+=1000;await failTurn(await send(s),{...SPENT,summary:QUOTA_SPENT_SUMMING_UP});
-  const [again]=await holds();assert.deepEqual([again!.state,again!.account,again!.model],['held','','gpt-6-sol'],'the new model has done nothing yet');
+  assert.equal(await stopped(s),null,'its next Turn needs the other account');assert.ok(await stopped(gpt));assert.equal((await gate(s))?.phase,'blocked');
+  const {asked,tick}=recovery(refused);await tick();
+  for(const one of [s,unnamed])assert.equal((await gate(one))?.phase,'open');assert.equal((await gate(gpt))?.phase,'blocked');assert.equal((await holds())[0]!.state,'held');
+  time=Date.parse(hold!.nextProbeAt!);await tick();assert.deepEqual(asked,[{provider:'codex',model:'gpt-6-sol'}],'the model that was refused is tried');
+  // Once for each change: the other account is spent as well, and nothing opens until it is back or somebody chooses again.
+  time+=1000;await failTurn(await send(s),SPENT);assert.deepEqual((await holds()).map(one=>one.account).sort(),['','kimi-code']);await tick();assert.equal((await gate(s))?.phase,'blocked');
+  // Only how deep it thinks, or another model of the same account: still that quota.
+  time+=1000;await changeTo(gpt,'gpt-6-luna');await tick();assert.equal((await gate(gpt))?.phase,'blocked');
+});
+
+test('summing up is the work of the model before: a Session waits for that one with the new model too, until somebody chooses again',async()=>{
+  const [s,kimi]=[await session(),await session('codex',KIMI)],SUMMING={...SPENT,summary:QUOTA_SPENT_SUMMING_UP};
+  await (await begin(await send(s)))({status:'completed'});time+=1000;await changeTo(s,KIMI);time+=1000;await failTurn(await send(s),SUMMING);
+  const [hold]=await holds();assert.deepEqual([hold!.account,hold!.model],['','gpt-6-sol'],'the new model has done nothing yet');
+  assert.match((await stopped(s))!,/gpt-6-sol 那个账号/);assert.equal(await stopped(kimi),null);
+  const {tick}=recovery(refused);await tick();assert.equal((await gate(s))?.phase,'blocked');
+  assert.deepEqual((await uow.read(projectId,r=>r.recovery!.providerHoldImpact(hold!.id))).map(item=>[item.sessionId,item.blockedByQuotaFailure]),[[s,true]]);
+  // Back to the one before and on to the new one again: tried once more, and it is still that one's quota.
+  time+=1000;await changeTo(s,'gpt-6-sol');time+=1000;await changeTo(s,KIMI);assert.equal(await stopped(s),null);await tick();assert.equal((await gate(s))?.phase,'open');
+  time+=1000;await failTurn(await send(s),SUMMING);
+  assert.deepEqual((await holds()).map(one=>[one.id,one.state]),[[hold!.id,'held']]);assert.equal(await stopped(kimi),null,'the new model is not to blame');assert.ok(await stopped(s));
+  assert.equal((await release((await holds())[0]!)).status,'applied');assert.equal((await gate(s))?.phase,'message_pending','what waited when it closed goes first');assert.equal(await stopped(s),null);
+});
+
+test('a Leader on the same engine hears of the account that stopped as long as its own answers',async()=>{
+  const lead=await session('codex',KIMI),gpt=await session();await stops(gpt);await send(gpt);
+  const reads=telling(()=>({sessionId:lead,provider:'codex'})),same=telling(()=>({sessionId:gpt,provider:'codex'}));
+  at(61);await same.tick();assert.equal(same.told.length,0);await reads.tick();assert.equal(reads.told.length,1);assert.match(reads.told[0]!,/^【模型服务停着】Codex（gpt-6-sol 那个账号）的额度用完了/);
 });
 
 test('the Leader hears of each account by a model it knows, with what waits for that one',async()=>{
@@ -426,7 +451,7 @@ test('a provider that has stopped for an hour is told to the Leader once, whatev
   const {told,tick}=telling(()=>lead);
   at(59);await tick();assert.deepEqual(told,[],'most pauses are over by then');
   at(61);await tick();assert.equal(told.length,1);
-  assert.match(told[0]!,/Codex 的额度用完了/);assert.ok(told[0]!.includes(clockOf(0)),'since when');assert.ok(told[0]!.includes(hold.nextProbeAt!),'when it is tried again');
+  assert.match(told[0]!,/Codex（gpt-6-sol 那个账号）的额度用完了/);assert.ok(told[0]!.includes(clockOf(0)),'since when');assert.ok(told[0]!.includes(hold.nextProbeAt!),'when it is tried again');
   assert.match(told[0]!,/1 件活、2 句话/,'what waits for this provider and for nothing else');
   assert.doesNotMatch(told[0]!,/capacity|exhausted|limit/i,'not the words of the provider');
   for(let i=0;i<10;i++){time+=MINUTE;await tick();}
@@ -548,7 +573,7 @@ test('a login found gone after the Leader was told of a spent quota: it hears th
   at(61);await tick();assert.equal(told.length,1);assert.match(told[0]!,/额度用完了/);
   at(70);await tick();assert.equal(told.length,1,'nothing new');
   await nowSays(hold.id,'authentication_failed');at(90);await tick();
-  assert.equal(told.length,2);assert.match(told[1]!,/Codex .*额度用完.*登录也失效了.*要先有人重新登录/);assert.ok(told[1]!.includes(clockOf(0)),'since when');
+  assert.equal(told.length,2);assert.match(told[1]!,/Codex（gpt-6-sol 那个账号）从 .*额度用完.*登录也失效了.*要先有人重新登录/);assert.ok(told[1]!.includes(clockOf(0)),'since when');
   assert.ok(told[1]!.includes(hold.nextProbeAt!),'when it is tried again');
   await tick();await nowSays(hold.id,'quota_exhausted');at(100);await tick();await nowSays(hold.id,'authentication_failed');at(110);await tick();
   const restarted=telling(()=>lead);await restarted.tick();

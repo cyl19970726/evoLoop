@@ -105,6 +105,9 @@ test("an effort chosen for a new Session is what its first Turn is asked with; o
 test("the one before has to sum up first and has no quota left: that has its own name", async () => {
   await change(KIMI, "low"); await words("先整理");
   const refused = await until("back", view, value => value.modelProblem !== null); assert.equal(refused.modelRefused.code, "OWN_SESSION_OLD_MODEL_SPENT"); assert.match(refused.modelProblem, /^没换成：引擎要先让旧型号整理前面的话，旧型号没额度了/); assert.deepEqual(refused.model, sol);
+  // Chosen again it is tried again, and it is still the quota of the one before: nothing else is paused.
+  await change(KIMI, "high"); await words("先整理"); const again = await until("back again", view, value => value.modelRefused?.effort === "high"); assert.equal(again.modelRefused.code, "OWN_SESSION_OLD_MODEL_SPENT"); assert.deepEqual(again.model, sol);
+  assert.deepEqual((await rows("SELECT account FROM runtime_provider_hold WHERE state='held'")).map(row => row.account), [""]);
   await release(); await change(KIMI, "high"); await say("接着做"); assert.deepEqual((await asked()).at(-1), [KIMI, "high"]); await settled();
 });
 

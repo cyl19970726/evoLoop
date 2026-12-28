@@ -6,6 +6,8 @@ import { MESSAGE_SENDER_SESSION_SQL, derivedUuidSql } from "./child-loss.js";
 import { teamSessionSql } from "./own-sessions.js";
 import { sessionHeldSql } from "./held-sessions.js";
 
+export { holdStops } from "./held-sessions.js";
+
 // What the automatic recovery reads and records (migration 190): the tries of a spent quota, and the gates that open by themselves.
 // Releasing a hold and opening a gate are not done here; they go through the same commands a person uses.
 
@@ -16,10 +18,10 @@ export interface DueProbe { holdId: string; provider: "codex" | "claude"; versio
 /** Claims the next due try of each pause, with the model whose Turn failed. The try is counted before it is made, so a crash in the middle cannot repeat it without limit. */
 export async function claimDueProbes(db: Queryable, projectId: string, now: string): Promise<DueProbe[]> {
   const due = (await db.query(`SELECT h.hold_id,h.provider,h.version,h.probe_attempts,
-      -- A pause from before migration 232 does not say the model: then the one its Session has.
-      COALESCE(h.model,(SELECT rev.model FROM session_execution_profile p JOIN session_execution_profile_revision rev
+      -- A pause from before migration 232 does not say the model: then the one its Session has. Of one account and with none, it is the engine's own.
+      CASE WHEN h.account IS NOT NULL THEN h.model ELSE COALESCE(h.model,(SELECT rev.model FROM session_execution_profile p JOIN session_execution_profile_revision rev
         ON rev.project_id=p.project_id AND rev.session_id=p.session_id AND rev.revision_id=p.active_revision_id
-        WHERE p.project_id=s.project_id AND p.session_id=s.session_id), s.model) AS model
+        WHERE p.project_id=s.project_id AND p.session_id=s.session_id), s.model) END AS model
     FROM runtime_provider_hold h LEFT JOIN runtime_session s ON s.project_id=h.project_id AND s.session_id=h.cause_session_id
     WHERE h.project_id=$1 AND h.state='held' AND h.next_probe_at<=$2`, [projectId, now])).rows;
   const claimed: DueProbe[] = [];
@@ -70,8 +72,8 @@ export async function listChildLossGates(db: Queryable, projectId: string, block
 /** Categories of a failed message that say its Turn never began. */
 const NEVER_BEGAN_SQL = `('${NEVER_STARTED_FAILURE_CATEGORY}','${REFUSED_AT_START_FAILURE_CATEGORY}')`;
 
-/** Why a gate opens by itself: the provider had no room; the message that closed it was done after all; it never began. */
-export type SelfOpeningKind = "no_room" | "completed" | "never_began";
+/** Why a gate opens by itself: the provider had no room; the message that closed it was done after all; it never began; the quota was spent, and the Session has the model of another account since. */
+export type SelfOpeningKind = "no_room" | "completed" | "never_began" | "other_account";
 /**
  * SQL text: the closed gates the service opens by itself, `kind` why, and `opens_at` when. The pump that opens them (listSelfOpeningGates)
  * and what a Session says while its gate is closed (readRecoveryHold) both read this one text, so they cannot differ. `now`: a SQL expression.
@@ -80,7 +82,7 @@ export type SelfOpeningKind = "no_room" | "completed" | "never_began";
  * unconfirmed model settings, and for a message's outcome not one a person stopped. `no_room`, of a message or a Run, begins with migration
  * 190; a gate closed before it stays with the person it was left to. The other two are about messages only, and only for a day. A completed
  * message leaves `cause_state` as it was, so its processing is asked. What never began waits from when the gate first closed, and only
- * NEVER_BEGAN_OPENINGS_AN_HOUR times in the hour before that, counted from the decisions on record.
+ * NEVER_BEGAN_OPENINGS_AN_HOUR times in the hour before that, counted from the decisions on record. `other_account` once for each change, for a day.
  */
 export const selfOpeningGateSql = (now: string): string => `SELECT g.project_id,g.session_id,g.version,g.cause_id,g.resume_message_id,k.kind,k.opens_at
   FROM session_recovery_gate g
@@ -103,6 +105,9 @@ export const selfOpeningGateSql = (now: string): string => `SELECT g.project_id,
           AND ${NEVER_BEGAN_OPENINGS_AN_HOUR} > (SELECT count(*) FROM session_recovery_decision d
             JOIN session_message_processing dp ON dp.project_id=d.project_id AND dp.message_id=d.cause_id AND dp.state='failed' AND dp.failure_category IN ${NEVER_BEGAN_SQL}
             WHERE d.project_id=g.project_id AND d.session_id=g.session_id AND d.actor_id='${PROVIDER_RECOVERY_ACTOR}' AND d.created_at > g.blocked_since - interval '1 hour'))
+    UNION ALL
+    SELECT 'other_account',q.changed_at FROM spent_quota_gate q WHERE q.project_id=g.project_id AND q.session_id=g.session_id
+      AND q.changed_at > ${now} - interval '${SETTLED_GATE_MAX_AGE_MS} milliseconds' AND model_account(q.model)<>q.account
   ) k
   WHERE g.phase='blocked' AND g.queue_id IS NULL AND g.claim_id IS NULL
     AND NOT EXISTS(SELECT 1 FROM session_execution_profile e WHERE e.project_id=g.project_id AND e.session_id=g.session_id AND e.activation_state<>'active')

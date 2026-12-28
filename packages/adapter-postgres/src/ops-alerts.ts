@@ -1,4 +1,5 @@
 import type { LeaderRecipientAlert } from "@evoloop/contracts/leader-notices";
+import { CHILD_LOSS_ALERT_HOLD_MS } from "@evoloop/contracts/provider-hold";
 import type { Pool, PoolClient } from "pg";
 import { teamSessionSql } from "./own-sessions.js";
 import { sessionHeldSql } from "./held-sessions.js";
@@ -124,6 +125,9 @@ export async function listQuotaBlockedSessions(db: Queryable, projectId: string)
     WHERE g.project_id=$1 AND ${quotaClosedGateSql("g")}
       AND ${teamSessionSql("g.project_id", "g.session_id")}
       AND NOT ${sessionHeldSql("g")}
+      -- Given the model of another account just now: the service opens the gate by itself (selfOpeningGateSql).
+      AND NOT EXISTS(SELECT 1 FROM spent_quota_gate q WHERE q.project_id=g.project_id AND q.session_id=g.session_id AND model_account(q.model)<>q.account
+        AND q.changed_at > now() - interval '${CHILD_LOSS_ALERT_HOLD_MS} milliseconds')
     ORDER BY alerted,4,g.session_id LIMIT 200`, [projectId])).rows;
   const iso = (value: unknown) => new Date(value as string | Date).toISOString();
   return rows.map(row => ({ sessionId: String(row.session_id), causeKind: row.cause_kind, causeId: String(row.cause_id), blockedSince: iso(row.blocked_since),

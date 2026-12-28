@@ -429,15 +429,8 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
     return r.rows.map(row=>({sessionId:row.session_id,gatePhase:row.phase??null,blockedByQuotaFailure:!!row.blocked_by_quota,
       queuedMessages:row.queued}));
   }
-  async modelOfTurn(sessionId:string,startedAt:string,before:boolean):Promise<string|null>{
-    // A Turn is asked with the revision that stood when it was taken up: a change while it runs is a later one. A message or a Run no Turn was begun for asked nothing.
-    const r=await this.client.query(`SELECT COALESCE((SELECT p.model FROM session_execution_profile_revision p WHERE p.project_id=s.project_id AND p.session_id=s.session_id
-          AND p.created_at<=t.at ORDER BY p.version DESC LIMIT 1),s.model) AS model
-      FROM runtime_session s CROSS JOIN LATERAL (SELECT COALESCE(CASE WHEN $4::boolean THEN GREATEST(
-          (SELECT max(m.started_at) FROM session_message_processing m WHERE m.project_id=$1 AND m.session_id=$2 AND m.native_turn_id IS NOT NULL AND m.started_at<$3::timestamptz),
-          (SELECT max(r.created_at) FROM runtime_run r WHERE r.project_id=$1 AND r.session_id=$2 AND r.native_turn_id IS NOT NULL AND r.created_at<$3::timestamptz)) END,$3::timestamptz) AS at) t
-      WHERE s.project_id=$1 AND s.session_id=$2`,[this.projectId,sessionId,startedAt,before]);
-    return r.rows[0]?.model??null;
+  async modelOfTurn(sessionId:string,startedAt:string,summing:boolean):Promise<string|null>{
+    return (await this.client.query('SELECT turn_model($1,$2,$3,$4) AS model',[this.projectId,sessionId,startedAt,summing])).rows[0]?.model??null;
   }
   async openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'model'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>{
     // A rejected login is the whole engine's; a spent quota is of the account the model belongs to.

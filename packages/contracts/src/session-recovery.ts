@@ -101,8 +101,8 @@ export interface SessionRecoveryTransaction extends SessionRecoveryReader {
     sourceRunVersion:number,expectedGateVersion:number,newRunId:string,operationId:string,
     actorId:string,reason:string,evidenceRef:string,nowUtc:string):Promise<void>;
   assertStartupAllowed(sessionId:string,kind:'run'|'message',id:string):Promise<void>;
-  /** The model the Turn that began then was asked with; `before`: the one the Turn before it was. Null: the engine's own default. */
-  modelOfTurn(sessionId:string,startedAt:string,before:boolean):Promise<string|null>;
+  /** The model the Turn that began then was asked with; `summing`: the one before, which was to sum up what was said (QUOTA_SPENT_SUMMING_UP). Null: the engine's own default. */
+  modelOfTurn(sessionId:string,startedAt:string,summing:boolean):Promise<string|null>;
   /** Idempotent per provider and account, which comes of the category and the model: an active hold is kept, never replaced. Returns true when this call opened it. */
   openProviderHold(hold:Pick<ProviderHold,'id'|'provider'|'category'|'model'|'causeSessionId'|'causeMessageId'|'reason'|'quotaResetAt'|'quotaResetText'>,nowUtc:string):Promise<boolean>;
   releaseProviderHold(holdId:string,expectedVersion:number,actorId:string,reason:string,summary:NonNullable<ProviderHold['releaseSummary']>,nowUtc:string):Promise<void>;
