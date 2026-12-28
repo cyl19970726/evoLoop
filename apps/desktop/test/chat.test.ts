@@ -7,6 +7,7 @@ import type { ChatTarget } from "../src/shared/bridge";
 import { applyChat, entryPatches } from "../src/shared/chat";
 import { ChatLog, entryKey, newer } from "../src/main/chat-log";
 import { requestHandler } from "../src/main/requests";
+import { rowBuilder } from "../src/renderer/pages/agent/rows";
 import { Store } from "../src/main/store";
 import { answer, minute, said, step, turn, uuid, type FakeService } from "./fixture/service";
 import { bodies, client, seeChat, seeLink, service, signedIn, tempDir } from "./fixture/setup";
@@ -436,6 +437,27 @@ test("saved messages stand by their Turn or their time; the unread ones are last
   const words = (more: boolean, own: string[] = []) => log.arranged(more, new Set(own)).map(entry => (entry as { body: string }).body);
   assert.deepEqual(words(true, [uuid(5)]), ["一", "问二", "二", "中间", "三", "还没读"]);
   assert.deepEqual(words(false), ["很早", "一", "问二", "二", "中间", "三", "还没读", "我的"]);
+});
+
+test("a command that outlived a stop stays with its Turn: the words said since stand under the stop", () => {
+  const input = (id: string, turnId: string, body: string, at: number): WorkspaceEntry => ({ ...step(id, turnId, { occurredAt: minute(at) }), kind: "message", role: "input", phase: "unknown", body, clientId: null }) as unknown as WorkspaceEntry;
+  const cut = [turn("t1", "interrupted", minute(1)), turn("t2", "completed", minute(3))];
+  // The engine writes a command down when it ends: one that ran on after the stop comes after everything said since.
+  const record = [input("first", "t1", "跑一下", 1), input("next", "t2", "接着做", 3), answer("done", "t2", "好了"), step("command", "t1", { occurredAt: minute(2) })];
+  const shown = (log: ChatLog) => rowBuilder()([{ sessionKey: "owned:s", entries: log.arranged(false, new Set()), turns: [...log.turns.values()] } as never], { open: new Set(), details: new Map() }, [], false)
+    .map(row => row.kind === "input" || row.kind === "answer" ? (row.entry as { body: string }).body : row.kind);
+  const expected = ["跑一下", "group", "failure", "接着做", "好了"];
+  // Read while it ran, then read again with what was said since.
+  const watched = new ChatLog();
+  watched.merge([record[0]!, step("command", "t1", { occurredAt: minute(2), state: "running" })], "end");
+  watched.merge(record, "end");
+  watched.mergeTurns(cut);
+  assert.deepEqual(shown(watched), expected);
+  // And opened anew.
+  const fresh = new ChatLog();
+  fresh.merge(record, "end");
+  fresh.mergeTurns(cut);
+  assert.deepEqual(shown(fresh), expected);
 });
 
 test("whatever changes between two lists, the page ends up with the same one", () => {
