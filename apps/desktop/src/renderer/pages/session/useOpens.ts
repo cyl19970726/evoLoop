@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { ChatView, Snapshot } from "../../../shared/bridge";
 import { alreadyThere, type PreviewState } from "../../../shared/preview";
 import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
@@ -13,9 +14,7 @@ import { localAddress } from "../scene/address";
 import { firstLook, look, take, type Address, type Found, type Look, type Watched } from "./opening";
 
 /** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. */
-interface Kept { watched: Watched; pending: Address | null; chosen: number;
-  /** When the latest Turn was first seen, by this computer's clock: the preview's own times are of it too. */
-  since: number }
+interface Kept { watched: Watched; pending: Address | null; chosen: number }
 const memory = new Map<string, Kept>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -43,15 +42,16 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   const pending = useSyncExternalStore(subscribe, () => memory.get(key)?.pending ?? null);
   /** Been to this page before in this window, and not looked at it since coming back. */
   const returning = useRef(memory.has(key));
-  const now = useRef({ showing, held, open, gone: false });
-  Object.assign(now.current, { showing, held, open });
+  const listed: SceneProcesses["services"] = processes?.services ?? [];
+  const now = useRef({ showing, held, open, gone: false, listed });
+  Object.assign(now.current, { showing, held, open, listed });
   /** The application has said how the page stands: nothing waiting is put over it before that is known. */
   const [known, setKnown] = useState(false);
   /** What the application says of the page the preview shows. */
   const shown = useRef<PreviewState | null>(null);
   useEffect(() => { shown.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { shown.current = state; setKnown(true); }); }, [spaceId, session.sessionId]);
-  /** They have typed in it, or clicked in it since the latest Turn began: turning it elsewhere would lose that. */
-  const used = () => !!shown.current?.typedAt || (shown.current?.usedAt ?? 0) >= (memory.get(key)?.since ?? Infinity);
+  /** They have typed in the page, or clicked their way elsewhere in it: turning it would lose that. */
+  const theirs = () => !!shown.current?.typedAt || !!shown.current?.wandered;
   /** The address is that of the page they are looking at: nothing new to them. On another tab they do not see it, and it is marked. */
   const onIt = (page: Address) => !now.current.gone && now.current.showing && !!shown.current && alreadyThere(shown.current, page.port, page.path);
   useEffect(() => {
@@ -65,10 +65,14 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     // Coming to it is asking for what was found. One they have stayed on and used is not turned.
     const stayed = was.current && showing; was.current = showing;
     const kept = memory.get(key);
-    if (!ready || !known || !showing || held || !pending || !kept || stayed && used()) return;
-    keep(kept, null);
-    now.current.open(pending);
-  }, [ready, known, showing, held, pending, key]);
+    if (!ready || !known || !showing || held || !pending || !kept) return;
+    // Found while they were away from the page they stand on: nothing new to them.
+    if (onIt(pending)) return keep(kept, null);
+    const go = () => { keep(kept, null); now.current.open(pending); };
+    if (!stayed || !theirs()) return go();
+    // Put over what they did only where that can no longer be reached.
+    void staysPut().then(stays => { if (!stays && !now.current.gone && now.current.showing && !now.current.held && kept.pending === pending) go(); });
+  }, [ready, known, showing, held, pending, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!ready || offline || chat.freshness !== "current" || !chat.data || !processes || processes.unavailable) return;
@@ -83,8 +87,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
       .map(entry => ({ id: entry.id, turnId: entry.turnId, addresses: !all && entry.turnId === latest?.id && !kept!.watched.replies.has(entry.id)
         ? linksIn(entry.body).flatMap(href => localAddress(href) ?? []) : [] }));
     const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
-    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0, since: Date.now() }); returning.current = false; return; }
-    if ((latest?.id ?? null) !== kept.watched.turn) kept.since = Date.now();
+    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0 }); returning.current = false; return; }
     const found = look(kept.watched, { ...seen, replies: said(false) });
     // Come back in the middle of a Turn, or to one that ran while they were away: nothing of it turns the page by itself.
     if (returning.current) kept.watched.left = true;
@@ -96,14 +99,14 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     const chosen = kept.chosen;
     for (const { from, addresses } of found) {
       for (let tried = 0; ; tried += 1) {
-        const page = await firstPage(addresses);
+        const page = await firstPage(addresses), stays = !!page && await staysPut();
         // They have said which page since this was asked: theirs stands.
         if (kept.chosen !== chosen) return;
         // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
         if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
         if (page) {
           const { showing, held, gone } = now.current;
-          const what = take(kept.watched, from, page, gone || held || (showing ? used() : typingOnTheRight()));
+          const what = take(kept.watched, from, page, gone || held || stays || !showing && typingOnTheRight());
           if (what === "open") { keep(kept, null); now.current.open(page); }
           else if (what === "mark") keep(kept, onIt(page) ? null : page);
           break;
@@ -112,6 +115,12 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
         await new Promise(done => setTimeout(done, again[tried]));
       }
     }
+  };
+  /** What they did in the page the preview shows would be lost by turning it elsewhere, and it can still be reached. */
+  const staysPut = async (): Promise<boolean> => {
+    const page = shown.current;
+    if (!page || page.port === null || !theirs()) return false;
+    return now.current.listed.some(service => service.port === page.port) || !!await firstPage([{ port: page.port, path: page.path }]);
   };
   const firstPage = async (addresses: readonly Address[]): Promise<Address | null> => {
     for (const address of addresses) {

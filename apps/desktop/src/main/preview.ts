@@ -274,15 +274,17 @@ export class Previews implements PreviewHost {
       entry.refusal = null;
       say({ state: "loading", message: null, external: null });
     });
+    /** Gone elsewhere after they had clicked or typed: it stands where they took it. */
+    const taken = (to: { port?: number; path?: string }) => entry.state.usedAt !== null && (to.port !== entry.state.port || to.path !== entry.state.path) ? { wandered: true } : {};
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
       if (entry.view === view) entry.secure = url.startsWith("https:");
       // Another page stands here now: what was typed into the one before went with it. A download, or an answer with nothing, leaves that one.
-      say({ ...where(url), typedAt: null, ...refused ? { state: "failed", message: entry.refusal } : {} });
+      say({ ...where(url), ...taken(where(url)), typedAt: null, ...refused ? { state: "failed", message: entry.refusal } : {} });
       if (status < 400) forget();
       this.put(entry);
     });
-    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say(where(url)); });
+    contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say({ ...where(url), ...taken(where(url)) }); });
     contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: Date.now() }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
@@ -291,13 +293,13 @@ export class Previews implements PreviewHost {
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
     // Said so that a page somebody is at is not read again or turned elsewhere under their hands (scene/stale.ts, session/useOpens.ts).
     contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now(), ...typing(input.type) ? { typedAt: Date.now() } : {} }); });
-    contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
+    contents.on("render-process-gone", () => say({ typedAt: null, state: "failed", message: "这个页面崩了。" }));
   }
 
   private load(entry: Entry, port: number, path: string): void {
     entry.asked = port;
     // Asked for anew: nothing has been done in it.
-    this.tell(entry, { port, path, state: "loading", message: null, external: null, usedAt: null, typedAt: null });
+    this.tell(entry, { port, path, state: "loading", message: null, external: null, usedAt: null, typedAt: null, wandered: false });
     // Joined as words: a path that starts with two slashes stays a path of this server.
     void entry.view?.webContents.loadURL(`http://localhost:${port}${path}`).catch(() => undefined);
   }
