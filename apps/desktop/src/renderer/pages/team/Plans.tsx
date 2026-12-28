@@ -14,9 +14,10 @@ const looks: Record<PlanLook, { dot: string; ink: string }> = {
 /** `plans`: null while there is nothing of today to draw. `missed`: there should be, and it could not be read. */
 export function usePlans(now: number) {
   const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, read = useResource("subscriptions"), old = useTrust(read) === "old", { data } = read;
-  // The day turned: nothing of it is today's, and no event says so. Asked again when the link comes back.
+  // No event says that any of it changed. Asked for whenever this page is opened: the boxes of the chats look at it too, so it is not new to the
+  // client then. And when the day turned, which leaves nothing of today's, and when the link comes back.
   const past = data?.book === "read" && !countedToday(data, now);
-  useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "subscriptions" } }); }, [past, link, spaceId]);
+  useEffect(() => { void ask("resource.refresh", { spaceId, ref: { name: "subscriptions" } }); }, [past, link, spaceId]);
   return { read, old, plans: data?.book === "read" && zone && !past ? data : null, missed: data?.book === "unreadable" || old && (!data || past) };
 }
 

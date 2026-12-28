@@ -56,7 +56,7 @@ export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolea
   return stopCard({
     state: hold?.state ?? null, reading: hold?.reading ?? "read", cause: words?.title ?? hold?.cause ?? null, service: hold?.service ?? null,
     ...hold?.pausedFor && { pausedFor: hold.pausedFor },
-    own, retry: words?.retry ?? true, next: words?.next ?? "", tries: failure?.tries ?? null, again: failure?.again ? again : null,
+    own, retry: words?.retry ?? true, next: words?.next ?? "", returns: hold?.returns ?? false, tries: failure?.tries ?? null, again: failure?.again ? again : null,
   });
 }
 

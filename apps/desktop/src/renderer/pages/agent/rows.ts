@@ -60,10 +60,16 @@ export const failed = (step: Step): boolean => step.kind === "tool" && (step.sta
 
 /** Nothing says that it ended: it may have been left in the middle. */
 export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === null && step.state !== "completed" && !failed(step);
+/** A command that was ended from outside, as the one at work is when the person stops: the engines write it down as one that failed, with no code of its own. */
+export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" && step.state === "failed" && (step.exitCode === null || step.exitCode < 0 || step.exitCode > 128);
 /** The files a change names; "" for one the service keeps back. */
 export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
-/** The files a Turn changed: as many as the service counted, else those its steps name and that went in. */
-const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => turn.diffSummary?.filesChanged ?? new Set(steps.filter(step => !failed(step)).flatMap(filesOf)).size;
+/** The files a Turn changed: as many as the service counted, else those its steps name and that went in. Of those kept back it is only known how many one step had. */
+const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
+  if (turn.diffSummary) return turn.diffSummary.filesChanged;
+  const files = steps.filter(step => !failed(step)).map(filesOf);
+  return new Set(files.flat().filter(Boolean)).size + Math.max(0, ...files.map(names => names.filter(name => !name).length));
+};
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -91,14 +97,14 @@ export function spent(steps: readonly Step[]): number {
   return to > from ? to - from : sum;
 }
 
-/** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". */
-export function groupSummary(steps: readonly Step[], running: boolean): { words: string; failures: number } {
+/** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". `cut`: the command that was at work when the Turn was stopped, which did not fail; the card says where it stopped. */
+export function groupSummary(steps: readonly Step[], running: boolean, cut: string | null = null): { words: string; failures: number } {
   const count = new Map<StepKind, number>();
   let files = 0, failures = 0;
   for (const step of steps) {
     const kind = stepKind(step);
     count.set(kind, (count.get(kind) ?? 0) + 1);
-    if (failed(step)) failures += 1;
+    if (failed(step) && step.id !== cut) failures += 1;
     if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.length || 1);
   }
   const parts: string[] = [];
@@ -190,7 +196,7 @@ export type Row =
   | { kind: "sending"; id: string; message: OutgoingMessage }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; at: string | null }
   /** `live`: its Turn is running, so what is at work in it can be timed. */
-  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean }
+  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean; cut: string | null }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
   /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
@@ -294,7 +300,8 @@ export function rowBuilder() {
         taken.add(id);
         const turn = first.turnId ? turns.get(first.turnId) : undefined;
         const running = group.some(step => step.state === "running") && turn?.state !== "interrupted", live = turn?.state === "running";
-        push({ kind: "group", id, steps: group, open, running, live }, first.occurredAt);
+        const cut = turn && badly(turn) ? group.find(step => step.kind === "tool" && killed(step) && step === segment.entries.findLast(item => item.kind === "tool" && item.turnId === turn.id))?.id ?? null : null;
+        push({ kind: "group", id, steps: group, open, running, live, cut }, first.occurredAt);
         if (open) group.forEach((step, index) => {
           const stepId = `step:${step.id}`;
           push({ kind: "step", id: stepId, sessionKey, step, open: opened.open.has(stepId), detail: opened.details.get(step.id) ?? null, last: index === group.length - 1, live }, step.occurredAt);
@@ -338,8 +345,9 @@ export function rowBuilder() {
             const tries = from && begun && (!more || since !== null && Date.parse(since) < Date.parse(begun)) ? segment.turns.filter(item => wordsOf(item) === from).length : null;
             const its = segment.entries.filter(item => item.turnId === turn.id), done = its.filter(item => item.kind === "tool"), last = done.at(-1) ?? null;
             const spoken = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
-            // A step left open is what was cut off, also where it went on talking meanwhile.
-            const at = last && unfinished(last) ? last : its.findLast(item => item.kind === "tool" || item.kind === "reasoning" || item.kind === "message" && item.role === "assistant") ?? null;
+            // A command left open is what was cut off, also where it went on talking meanwhile. Of any other step "not known how it ended" says nothing: a
+            // search of the web never says, nor does any step of a Claude Turn that did not get done.
+            const at = last?.nativeKind === "commandExecution" && unfinished(last) ? last : its.findLast(item => item.kind === "tool" || item.kind === "reasoning" || item.kind === "message" && item.role === "assistant") ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
               said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, done),
               tries, again: again ? from : null, retryAt: again ? words.retryAt ?? null : null }, turn.completedAt ?? entry.occurredAt);

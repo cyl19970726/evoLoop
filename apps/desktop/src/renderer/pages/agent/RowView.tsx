@@ -107,7 +107,7 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone(), called = useCalled();
-  const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
+  const { me, withdraw, held, releasable, ownStop, halting, told } = useChatActions();
   const places = useContext(Standing);
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const rise = useRise(mine ? { words: entry.body, said: entry.occurredAt } : null);
@@ -115,7 +115,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
-  const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
+  const waiting = told === messageIdOf(entry) ? "" : waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
   const line = waitLine(places.get(messageIdOf(entry)), entry.blockedCode, waiting);
   const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
@@ -137,7 +137,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
       {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
-      <span title={halting ? undefined : line.unsaid || undefined}>{halting ? "停好就送" : line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
+      <span title={halting ? undefined : line.unsaid || undefined}>{halting ?? line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
@@ -190,7 +190,7 @@ function Handover({ at, by, reason, day }: { at: string; by: string; reason: str
 
 function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
   const { toggle } = useChatActions();
-  const { words, failures } = groupSummary(row.steps, row.running);
+  const { words, failures } = groupSummary(row.steps, row.running, row.cut);
   return (
     <div className="flex flex-col items-start gap-1 py-1">
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
@@ -353,7 +353,7 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
   const { turn, last } = row, { byYou, sessionId } = useChatActions(), settles = useSettles(), openFile = useContext(OpenFile);
   const [opened, setOpened] = useState(false), details = useId();
   // It rests for ten seconds where it was seen to stop; found stopped, it does not move.
-  const [still] = useState(() => !turn.completedAt || Date.now() - Date.parse(turn.completedAt) > 10_000);
+  const [still] = useState(() => longAgo(turn.completedAt));
   const box = "my-2.5 flex flex-col gap-3.5 rounded-lg border border-line-strong p-4";
   // An older one is history: what it was about in one line, and nothing to do or to wait for. What it had listed stands in the conversation again.
   if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} watch={false} now={false} /></section>;
@@ -380,6 +380,9 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
   );
 }
 
+/** Longer ago than 环环 moves after a stop, or not known when. */
+const longAgo = (at: string | null): boolean => !at || Date.now() - Date.parse(at) > 10_000;
+
 /** How many files the stopped Turn changed. `open`: the changes beside the chat, which are those of the latest Turn; null: they are not to be had here. */
 function Changed({ count, open }: { count: number; open: (() => void) | null }) {
   const words = `改了 ${count} 个文件`;
@@ -390,11 +393,13 @@ function Changed({ count, open }: { count: number; open: (() => void) | null }) 
 /** Held with no stopped Turn to say it on. */
 function Held({ latest }: { latest: Latest }) {
   const { card, go, boxed, hold } = latest;
+  // Found held, it does not move; when it stopped may be read a moment after that it did.
+  const [seen] = useState(() => Date.now()), still = !hold?.since || seen - Date.parse(hold.since) > 10_000;
   // Why it stands is not read yet: the mark that turns, and no card drawn round nothing.
   if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} watch={false} now /></div>;
   return (
     <section aria-label="停住了" className="my-2.5 rounded-lg border border-line-strong p-4">
-      <CardHead card={card} go={go} watch={boxed} now told={hold?.state === "released"} />
+      <CardHead card={card} go={go} watch={boxed} now still={still} told={hold?.state === "released"} />
     </section>
   );
 }

@@ -40,7 +40,7 @@ const sourceRun:NativeInputSource={kind:'run',runId:id(30),operationId:id(130),a
 const session:RuntimeSessionRecord={projectId:project,id:sessionId,roleId:'role',cwd:'/tmp',authorizationScope:'scope',
   model:null,sandbox:'read-only',approvalPolicy:'on-request',state:'ready',version:1,nativeThreadId:thread,
   nativeSessionId:'native-session',operationId:id(99),actorId:'agent',createdAt:now,updatedAt:now};
-function harness(){
+function harness(readOnly=false){
   const directRecords:DirectInputRecord[]=[];
   const messages=[pg(10,'replied','human-a'),pg(11,'queued','other-agent')];
   const process:SessionMessageProcessing={projectId:project,id:id(110),messageId:id(10),sessionId,
@@ -106,7 +106,7 @@ function harness(){
     onWorkspaceUpdate:(fn:(event:WorkspaceRuntimeUpdate)=>void)=>{update=fn;return()=>{update=null}},
     onWorkspaceDisconnect:(fn:()=>void)=>{disconnect=fn;return()=>{disconnect=null}},
   } as unknown as RuntimeRunner;
-  const service=new SessionTimelineService({uow,observation,runner,directInputs:{acceptedForInputs:async(p,s,ids)=>
+  const service=new SessionTimelineService({uow,observation,runner,readOnly,directInputs:{acceptedForInputs:async(p,s,ids)=>
     directRecords.filter(record=>record.projectId===p&&record.sessionId===s&&ids.includes(record.inputId))} as never});
   return {service,messages,runner,directRecords,emit:(event:WorkspaceRuntimeUpdate)=>update?.(event),
     disconnect:()=>disconnect?.(),setHistory:(v:boolean)=>{historyAvailable=v},revoke:()=>{revoked=true},
@@ -862,6 +862,26 @@ test('a queued message blocked for a missing grant carries its reason to the pag
     const clear=await h.service.page(reader,project,key,{limit:25});
     assert.equal('blockedReason' in clear.pending.find(entry=>entry.id===`message:${id(11)}`)!,false,'nothing is added when nothing blocks');
   }finally{h.service.close()}
+});
+
+test('words the service had no room for wait where they were said, with when they are sent again; a service that only reads sends nothing',async()=>{
+  const again='2026-07-23T00:05:00.000Z';
+  for(const readOnly of [false,true]){
+    const h=harness(readOnly);
+    try{
+      Object.assign(h.messages[0]!,{state:'queued',retryAt:again,blockedReason:'RATE_LIMITED: 模型服务暂时没有容量（第 2 次，最多再试 12 次），1 分钟后自动重发，不用处理。'});
+      const page=await h.service.page(reader,project,key,{limit:25}),of=(entry:WorkspaceEntry)=>entry.id===`message:${id(10)}`;
+      const words=page.entries.find(of);
+      assert.ok(words&&words.kind==='message');
+      assert.equal(words.turnId,'turn-message');assert.equal(words.state,'pending');
+      assert.equal(page.pending.some(of),false,'they are not there twice');
+      assert.equal(words.retryAt,readOnly?undefined:again);
+      assert.equal(words.blockedCode==='RATE_LIMITED',!readOnly);
+      // What brought the Turn is said of the Turn as well: by that the tries of the same words are known to be one.
+      const origin=page.turns.find(turn=>turn.id==='turn-message')?.origin;
+      assert.equal(origin?.kind==='message'&&origin.id,id(10));
+    }finally{h.service.close()}
+  }
 });
 
 test('a Run turn carries how the line took it in; a Run no entry names says so with null, never a guess (Task c58b83e2)',async()=>{

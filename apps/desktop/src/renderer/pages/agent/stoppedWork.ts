@@ -2,6 +2,7 @@
 import { goOnWords } from "./goOn";
 import type { Stopped } from "./Release";
 import { unfinished, type Row } from "./rows";
+import { messageIdOf } from "./where";
 
 export type Failure = Extract<Row, { kind: "failure" }>;
 
@@ -10,6 +11,16 @@ export function lastStop(rows: readonly Row[]): Failure | null {
   const last = rows.findLast(row => row.kind === "failure" || row.kind === "answer" || row.kind === "group" || row.kind === "input" && row.entry.state !== "pending");
   return last?.kind === "failure" ? last : null;
 }
+
+/** The person's own words that nobody has read yet: of `rows`, and of those still on their way. */
+export const ownWaiting = (rows: readonly Row[], outgoing: ReadonlyArray<{ messageId: string; state: string; other?: boolean | undefined }>, me: string): string[] => [
+  ...rows.flatMap(row => row.kind === "input" && row.entry.state === "pending" && row.entry.author.kind === "actor" && row.entry.author.id === me ? [messageIdOf(row.entry)] : []),
+  ...outgoing.flatMap(item => !item.other && item.state !== "refused" ? [item.messageId] : [])];
+/**
+ * What the line of a message that waits says while its agent is being stopped. Only words said after the press let it go on; those before them go
+ * first then. `before`: what waited when it was pressed.
+ */
+export const whileStopping = (before: ReadonlySet<string>, waiting: readonly string[]): string => waiting.some(id => !before.has(id)) ? "停好就送" : "先排着，你再说一句就送";
 
 export const waitingWords = (rows: readonly Row[], outgoing: ReadonlyArray<{ state: string }>): number =>
   rows.filter(row => row.kind === "input" && row.entry.state === "pending").length + outgoing.filter(item => item.state !== "refused").length;
