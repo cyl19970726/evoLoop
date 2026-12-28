@@ -12,17 +12,26 @@ import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
-import { OpenFile } from "../agent/context";
+import { WorkingLine } from "../agent/WorkingLine";
+import { OpenFile, OpenLinked } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
+import { WhoAnswers } from "./WhoAnswers";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
 import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
 import { PrAgain } from "./PrAgain";
+import { useEdited } from "./useEdited";
+import { isWebFile } from "./opening";
+import { filePath } from "../scene/address";
+import { FILES } from "../../../shared/preview-state";
+import { useOpensPreview } from "./useOpens";
+import { useRoot } from "./useRoot";
+import { Undone } from "./Undone";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void }
 
@@ -43,16 +52,36 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const [right, change, read] = useLeft(session.id);
   const point = useCallback((next: Pointed | null) => change({ pointed: next && fitted(next) }), [change]);
   const { boxed, wrote, away, small, leave } = useSmallBox(right.pointed);
-  const [address, setAddress] = useState<{ port: number; path: string } | null>(null);
-  const show = useCallback((next: { port: number; path: string }) => { setAddress(next); change({ open: true, tab: "preview" }); }, [change]);
-  const [file, setFile] = useState<{ path: string | null } | null>(null);
-  const openFile = useCallback((path: string | null) => { setFile({ path }); change({ open: true, tab: "changes" }); }, [change]);
+  const [address, setAddress] = useState<{ port: number; path: string; keep?: boolean } | null>(null);
+  const [file, setFile] = useState<{ path: string | null; whole?: boolean } | null>(null);
   const who = useMemo(() => ({ id: session.id, name: "它", roleId: null, sessionIds: [session.sessionId], state: session.activity, troubles: session.troubles }), [session.id, session.sessionId, session.activity, session.troubles]);
   const target = useMemo(() => ({ seatId: session.seatId }), [session.seatId]);
   const coming = session.state === "preparing" || session.state === "failed";
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
+  const edited = useEdited(session, chat);
+  // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
+  const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
+  const [picking, setPicking] = useState(false);
+  const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview", held: picking || right.pointed?.kind === "preview",
+    // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
+    open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
+  const { touched, chose, go } = opens;
+  /** The person turns to a tab, by its own button or by what they pressed in the chat. */
+  const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); else if (to === "preview") go(); change({ ...more, tab: to }); }, [tab, touched, go, change]);
+  const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
+  const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
+  // A link of a reply to a file: a web page is shown in the preview, another is read among the files.
+  const { root, need } = useRoot(session);
+  const openLinked = useCallback((path: string) => {
+    const read = () => { setFile({ path, whole: true }); turn("files", { open: true }); };
+    if (!isWebFile(path)) return read();
+    const page = { port: FILES, path: filePath(path) };
+    // Where the service cannot hand it out (an older one, or a file it does not serve) it is read as a file.
+    void ask("preview.probe", { spaceId, sessionId: session.sessionId, ...page }).then(reply => { if (reply.ok && reply.value) show(page); else read(); });
+  }, [turn, show, spaceId, session.sessionId]);
+  const linked = useMemo(() => ({ root, need, open: openLinked }), [root, need, openLinked]);
   // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
   const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;
   // The preview is put away before the dialog is opened over the page.
@@ -80,7 +109,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const head = <>
     <PageHead title={session.title} back={back} long actions={<>
       {mayEnd && <Button variant="secondary" size="compact" onClick={() => setEnding(true)}>结束会话</Button>}
-      {!right.open && <button type="button" aria-label="打开右边" title="打开右边" onClick={() => change({ open: true })} className="flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" /></button>}
+      {!right.open && <button type="button" aria-label={opens.mark ? "打开右边，预览有新的" : "打开右边"} title="打开右边" onClick={() => change({ open: true, ...opens.mark ? { tab: "preview" } : {} })}
+        className="relative flex size-8 items-center justify-center rounded-md text-text-secondary hover:bg-selected"><LineIcon name="pane" />
+        {opens.mark && <span aria-hidden="true" className="absolute right-1 top-1 size-[7px] rounded-full bg-running" />}</button>}
     </>}>{session.mode === "look" && <span className="ml-auto flex-none">只读代码</span>}</PageHead>
     {/* What the service could not do when last asked, such as a pull request that was not made. */}
     {session.problem && session.state !== "failed" && <div className="flex flex-none items-center gap-3 border-b border-border px-7 py-2">
@@ -105,22 +136,25 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
         {coming ? <>
           {head}
           {opening}
-          <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
-            {session.state === "failed" ? <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone> : <p role="status" className="text-text-secondary">正在准备</p>}
-            {session.state === "failed" && <Act session={session} what="own.retry" label="再试" />}
-          </div>
-        </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
+          {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
+            <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
+            <Act session={session} what="own.retry" label="再试" />
+          </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
+        </> : <OpenLocal.Provider value={show}><OpenLinked.Provider value={linked}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
+            {over === "kept" && tabsOf(session).includes("changes") && <div className="w-full"><Undone sessionId={session.sessionId} /></div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
               : <p role="status" className="text-text-secondary">{over === "ending" ? "正在结束。" : "已经结束"}</p>}
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
+          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} />,
+             // While it works nothing can be taken back or put back, and the directory is not looked at for this.
+             notice: tabsOf(session).includes("changes") && session.activity !== "working" ? <Undone sessionId={session.sessionId} /> : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
-        <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+        <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

@@ -22,8 +22,10 @@ export interface ChatActions {
   boxed: boolean;
   /** The one reading stopped it: what they say next sets it going. */
   ownStop: boolean;
-  /** Stop was pressed and its Turn has not ended: what is said now is kept and goes as soon as it has. */
-  halting: boolean;
+  /** Stop was pressed and its Turn has not ended: what the line of a message that waits says until then. */
+  halting: string | null;
+  /** The message sent again by itself, of which the card under it says when and why; null: none. */
+  told: string | null;
   /** Opens or closes a group of steps, or one step. */
   toggle(id: string): void;
   /** Reads one step's input and output. */
@@ -47,6 +49,11 @@ export interface ChatActions {
 }
 /** Where the page has a right half, opens its changes at a file; null: one whose path cannot be read, and only the changes are opened. */
 export const OpenFile = createContext<((path: string | null) => void) | null>(null);
+/**
+ * On a session of one's own: what a link to a file of its working directory opens. `root`: that directory, once the service has said it; `need`
+ * asks for it, when a reply first links to a full path.
+ */
+export const OpenLinked = createContext<{ root: string | null; need(): void; open(path: string): void } | null>(null);
 /** The files changed in the conversation on screen. */
 export const Changed = createContext<ReadonlySet<string>>(new Set<string>());
 

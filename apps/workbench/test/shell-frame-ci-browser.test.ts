@@ -114,9 +114,9 @@ test("the shared frame follows the drawings: one sidebar with its filled entry, 
       if (theme === "light") assert.notEqual(dot, avatar, `${label}: a ${state} dot is not its avatar's colour`);
     }
 
-    // The project: the loop at 28px, then its name; the whole row leads to the project list.
+    // The project: the mark at 28px, then its name; the whole row leads to the project list.
     const switcher = page.locator("[data-project-switch]");
-    assert.equal(await switcher.locator("svg").first().evaluate((element: Element) => `${element.getBoundingClientRect().width}:${element.getAttribute("viewBox")}`), "28:0 0 36 36", `${label}: the logo`);
+    assert.equal(await switcher.locator("svg").first().evaluate((element: Element) => `${element.getBoundingClientRect().width}:${element.getAttribute("viewBox")}`), "28:0 0 64 64", `${label}: the logo`);
     assert.match(await switcher.innerText(), /^工作台改版\s*切换项目$/, `${label}: the project's name, and what the row does for a screen reader`);
     assert.equal(await switcher.getAttribute("href"), "/", `${label}: it opens the project list`);
     const account = page.locator("[data-account-row]");

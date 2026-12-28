@@ -70,8 +70,15 @@ export function spawnClaudeProcess(options: SpawnOptions, hooks: ProcessHooks): 
     cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"],
     detached: process.platform !== "win32", windowsHide: true,
   });
+  if (!child.stdout) {
+    // No room for another open file: node gives a child without pipes, and says why only afterwards. Unheard, that ends the service.
+    child.on("error", () => undefined);
+    throw new Error("Claude Code could not be started");
+  }
   if (process.platform !== "win32") watchGroup(child);
   if (child.pid) hooks.onPid?.(child.pid);
+  // Whoever reads what it says hears of it too; heard by nobody, it would end the service.
+  child.stdout.on("error", () => undefined);
   child.stderr.on("error", () => undefined);
   child.stderr.resume();
   const write = child.stdin.write.bind(child.stdin) as (chunk: unknown, ...rest: unknown[]) => boolean;

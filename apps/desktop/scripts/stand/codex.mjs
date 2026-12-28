@@ -236,6 +236,8 @@ const methods = {
   },
   "thread/items/read": ({ threadId, itemIds }) => { const thread = threads.get(threadId), made = /^item-(\d+)$/.exec(itemIds[0]); return { data: [made ? madeItem(thread, Number(made[1])) : thread.items.find(row => row.item.id === itemIds[0])].filter(Boolean) }; },
   "thread/name/set": ({ threadId, name }) => { known(threadId, `thread not loaded: ${threadId}`); keep({ kind: "name", threadId, name }); return {}; },
+  // In no list of items, as in the real one.
+  "thread/inject_items": ({ threadId, items }) => { known(threadId, `thread not found: ${threadId}`); note({ kind: "ahead", threadId, text: items.map(item => item.content[0].text).join("\n") }); return {}; },
   "thread/archive": () => ({}),
   "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
   "turn/start": ({ threadId, input, clientUserMessageId, model, effort }) => {

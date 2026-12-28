@@ -53,6 +53,8 @@ test("a migration it does not know: everything can be read, nothing is written, 
   await until("an engine", async () => engines().length, count => count > 0);
   const opened = await open("慢慢说"); assert.equal(opened.status, 200, JSON.stringify(opened.body));
   await until("at work", () => ok(`/own-sessions/${opened.body.id}`), value => value.state === "open" && value.activity === "working");
+  // At work from the moment the words are reserved: what is cut off here is a Turn the engine has begun.
+  await until("the engine at it", () => rows<{ native_turn_id: string | null }>("SELECT p.native_turn_id FROM own_session o JOIN session_message_processing p USING(project_id,session_id) WHERE o.own_session_id=$1", [opened.body.id]), found => !!found[0]?.native_turn_id);
   let before: Record<string, unknown> = {}, stopped!: Awaited<ReturnType<typeof seatWithoutRoom>>; cut = opened.body.id;
   await restart(async () => { stopped = await seatWithoutRoom(); await applied(later); before = await everything(); }, reply => reply.status === 503);
   const said = await health();

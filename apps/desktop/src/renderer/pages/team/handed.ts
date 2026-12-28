@@ -45,7 +45,7 @@ const held = { ended: "等的那件结束了", basis: "等依据复核", reworde
  * Of what was sent back and nobody is at, what is said before that: somebody's answer or check, what holds it, a person who was given it by hand; and that nobody can tell
  * whether it is being made just now, for then it is not left lying.
  */
-const besides = ({ waits, person, stop }: Item): boolean => waits === "unsure" || !stop && (["held", "answer", "check"].includes(waits) || !!person && (waits === "take" || waits === "turn"));
+export const besides = ({ waits, person, stop }: Item): boolean => waits === "unsure" || !stop && (["held", "answer", "check"].includes(waits) || !!person && (waits === "take" || waits === "turn"));
 export { nobodyTries };
 /** As the goal map and the page of the Task call it. Somebody at it again, it is in the colour of what goes on; nobody, in red. */
 export const sentBack = placeNames.rework;
