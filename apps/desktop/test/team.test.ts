@@ -6,7 +6,8 @@ import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { teamOf } from "../src/main/team";
 import { knownName } from "../src/renderer/pages/task/side";
 import type { GoalMap } from "../src/shared/goal-map";
-import { nameOf, rowFor, withSigned, type TeamMember } from "../src/shared/team";
+import { nameOf, rowFor, signedWaits, withWaits, type TeamMember } from "../src/shared/team";
+import { memberFor, type Among } from "../src/shared/who";
 
 const role = (id: string, title: string, second: number, templateKey?: string) =>
   ({ id, state: "active", createdAtUtc: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(), proposal: { title, ...(templateKey ? { templateKey } : {}) } }) as unknown as RoleRecord;
@@ -90,14 +91,17 @@ test("a Role that several seats share is called by the Role, never by the first 
 });
 
 test("an identity is called by the team file: the one who signs with it, the duty all who sign with it share, 系统 for the service's notices", () => {
-  const row = (id: string, name: string, roleId: string, roleName: string) => ({ id, name, roleId, roleName, sessionIds: [] }) as unknown as TeamMember;
-  const members = [row("seat-a", "甲群助手", "r-group", "群助手"), row("seat-b", "乙群助手", "r-group", "群助手"), row("r-lead", "统筹", "r-lead", "统筹")];
+  const seat = (name: string, roleId: string, roleName: string) => ({ id: `seat-${name}`, name, roleId, roleName, sessionIds: [`s-${name}`] }) as unknown as TeamMember;
+  // A role without a seat is one row under the role's own name, with no other name for it.
+  const bare = (roleId: string, name: string) => ({ id: roleId, name, roleId, sessionIds: [] }) as unknown as TeamMember;
+  const members = [seat("甲群助手", "r-group", "群助手"), seat("乙群助手", "r-group", "群助手"), bare("r-lead", "统筹"), bare("r-check", "复核")];
   const written = (name: string, roleId: string, actorId: string) => ({ name, roleId, actorId, sessionId: null });
   const file = { sender: "notifier", members: [written("lead", "r-lead", "leader"), written("a", "r-group", "group-assistant"), written("b", "r-group", "group-assistant"),
-    written("需求", "r-need", "requirements"), written("c", "r-group", "mixed"), written("d", "r-lead", "mixed")] };
+    written("e", "r-check", "checker"), written("f", "r-check", "checker"), written("需求", "r-need", "requirements"), written("c", "r-group", "mixed"), written("d", "r-lead", "mixed")] };
   // The row's name, not the name the file has for it.
   assert.equal(nameOf("leader", members, file), "统筹");
   assert.equal(nameOf("group-assistant", members, file), "群助手");
+  assert.equal(nameOf("checker", members, file), "复核");
   // Written down and with no row: by the name written.
   assert.equal(nameOf("requirements", members, file), "需求");
   assert.equal(nameOf("notifier", members, file), "系统");
@@ -105,7 +109,7 @@ test("an identity is called by the team file: the one who signs with it, the dut
   for (const id of ["mixed", "stranger"]) assert.equal(nameOf(id, members, file), undefined);
   assert.equal(nameOf("leader", members, null), undefined);
   // What a page already tells stays as it was.
-  assert.equal(nameOf("seat-b", members, file), "乙群助手");
+  assert.equal(nameOf("s-乙群助手", members, file), "乙群助手");
   assert.equal(knownName("group-assistant", "me", members, file), "群助手");
   assert.equal(knownName("notifier", "me", members, file), "系统");
   assert.equal(knownName("stranger", "me", members, file), "stranger");
@@ -113,7 +117,14 @@ test("an identity is called by the team file: the one who signs with it, the dut
 
   // The map writes the identity where the service has no name for it: the list says who that is. A name the service has stays.
   const map = { tasks: [{ id: "1", waitingOn: "leader", waitingActorId: "leader" }, { id: "2", waitingOn: "王工", waitingActorId: "requirements" }, { id: "3", waitingOn: "stranger", waitingActorId: "stranger" }] } as unknown as GoalMap;
-  assert.deepEqual(withSigned(map, members, file).tasks.map(task => task.waitingOn), ["统筹", "王工", "stranger"]);
-  assert.equal(withSigned(map, members, null), map);
+  assert.deepEqual(withWaits(map, signedWaits(map, members, file)).tasks.map(task => task.waitingOn), ["统筹", "王工", "stranger"]);
+  // Nothing to say: the very same map, so that nothing is drawn again.
+  assert.equal(withWaits(map, signedWaits(map, members, null)), map);
 });
 
+test("an identity several sign with is nobody's by name, though a seat is called as their duty is", () => {
+  const rows = [{ id: "seat-1", name: "群助手", roleId: "r-group", roleName: "群助手", sessionIds: [] }, { id: "seat-2", name: "乙群助手", roleId: "r-group", roleName: "群助手", sessionIds: [] }] as unknown as TeamMember[];
+  const among = { members: rows, signs: new Map<string, string>(), onFile: { identities: new Map([["group-assistant", new Set(["seat-1", "seat-2"])]]), members: new Set(["seat-1", "seat-2"]) },
+    nameOf: () => "群助手", calledSo: (name: string | null | undefined) => rows.find(row => row.name === name) ?? null } as unknown as Among;
+  assert.equal(memberFor(among, "group-assistant", null, null), null);
+});
