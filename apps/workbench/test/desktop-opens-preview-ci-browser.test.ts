@@ -385,4 +385,36 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await settle(page);
     assert.deepEqual(await shownPorts(), [5173]);
   });
+
+  /** As the view says when it has been sent to a port's root. */
+  const atRoot = (port: number, more: Record<string, unknown> = {}) => ({ port, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: Date.now(), usedAt: null, typedAt: null, wandered: false, ...more });
+  const paths = async (sent: (name: string) => Promise<any[]>) => (await sent("preview.go")).map(input => input.path);
+
+  await t.test("left to pick the port itself, the preview opens the path the reply of this Turn gives for it, once", async t => {
+    const { page, sent } = await entered(t, { tab: "preview" }, listening([8000, -30]), [reply("地址：http://127.0.0.1:8000/page/ 页面返回正常")]);
+    await push(page, "preview", atRoot(8000));
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go"), undefined, { timeout: 5_000 });
+    // A server that sends the path back to its root is not asked over and over.
+    await push(page, "preview", atRoot(8000, { path: "/page/" }));
+    await push(page, "preview", atRoot(8000));
+    await settle(page);
+    assert.deepEqual(await paths(sent), ["/page/"]);
+  });
+
+  await t.test("not over a place they clicked their way to, nor one they typed in", async t => {
+    const { page, sent } = await entered(t, { tab: "preview" }, listening([8000, -30]), [reply("地址：http://127.0.0.1:8000/page/")]);
+    await push(page, "preview", atRoot(8000, { usedAt: Date.now(), wandered: true }));
+    await settle(page);
+    await push(page, "preview", atRoot(8000, { usedAt: Date.now(), typedAt: Date.now() }));
+    await settle(page);
+    assert.deepEqual(await paths(sent), []);
+  });
+
+  await t.test("an address the reply writes as code counts, and turns a root opened before it was said", async t => {
+    const { page } = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await push(page, "preview", atRoot(3000));
+    await settle(page);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("开好了，在 `http://localhost:3000/page/`"))) });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].path === "/page/"), undefined, { timeout: 5_000 });
+  });
 });
