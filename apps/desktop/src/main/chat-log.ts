@@ -40,10 +40,6 @@ function newerTurn(before: WorkspaceTurn, after: WorkspaceTurn): WorkspaceTurn {
 }
 
 /**
- * One Session's conversation in memory: the native record in its own order, what the event stream adds to it, and the saved messages that belong
- * to no native item. It holds one unbroken stretch that ends now; `older` says whether there is more above it.
- */
-/**
  * A Turn's entries stand together, where the Turn began. The engine writes a command down when it ends, so one that ran on after a stop comes in the
  * record after what was said since; it is of the Turn that was stopped, and is shown there. What is of no Turn, and a figure, stays with what it follows.
  */
@@ -59,6 +55,10 @@ function byTurn(entries: readonly WorkspaceEntry[]): WorkspaceEntry[] {
   return groups.flat();
 }
 
+/**
+ * One Session's conversation in memory: the native record in its own order, what the event stream adds to it, and the saved messages that belong
+ * to no native item. It holds one unbroken stretch that ends now; `older` says whether there is more above it.
+ */
 export class ChatLog {
   native: WorkspaceEntry[] = [];
   readonly saved = new Map<string, WorkspaceMessage>();
@@ -243,7 +243,9 @@ export class ChatLog {
     let latest = "";
     native.forEach((entry, index) => {
       if (entry.turnId && !first.has(entry.turnId)) first.set(entry.turnId, index);
-      const at = entry.occurredAt ?? (entry.turnId ? this.turns.get(entry.turnId)?.startedAt : null) ?? "";
+      const turn = entry.turnId ? this.turns.get(entry.turnId) : undefined, own = entry.occurredAt ?? turn?.startedAt ?? "";
+      // What ran on after its Turn ended is timed when it ended; for placing what was said, it is no later than the Turn.
+      const at = turn?.completedAt && own > turn.completedAt ? turn.completedAt : own;
       if (at > latest) latest = at;
       times.push(latest);
     });
