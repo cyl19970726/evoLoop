@@ -9,7 +9,7 @@ import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "l
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
-import { inLine, messageIdOf, wentIn } from "./where";
+import { messageIdOf, waitLine, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
 import { useCalled } from "./called";
 import { DayLine, useMinute } from "./Days";
@@ -113,6 +113,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
+  const line = waitLine(places.get(messageIdOf(entry)), entry.blockedCode, waiting);
   const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
   const went = wentIn(entry) && !pending && !broke && !gone;
@@ -133,8 +134,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
       {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
-      {/* Why it waits is said on hover, and to a reader of the screen: the line says where it stands. */}
-      <span title={halting ? undefined : waiting || undefined}>{halting ? "停好就送" : inLine(places.get(messageIdOf(entry)))}{!halting && waiting && <span className="sr-only">：{waiting}</span>}</span>
+      <span title={halting ? undefined : line.unsaid || undefined}>{halting ? "停好就送" : line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
