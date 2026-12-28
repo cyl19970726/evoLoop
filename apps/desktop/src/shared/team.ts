@@ -25,6 +25,23 @@ export interface TeamMember {
   runtime?: { provider: "codex" | "claude"; model: string | null };
   /** The one who gives the others their work. */
   lead?: true;
+  /** The Role's name, of a seat: several may share the Role. */
+  roleName?: string;
+}
+/** The one row `id` stands for: a Session is one row's, and a Role only where one row has it. */
+export function rowFor<M extends Pick<TeamMember, "roleId" | "sessionIds">>(id: string, members: readonly M[]): M | undefined {
+  const sat = members.find(each => each.sessionIds.includes(id));
+  if (sat) return sat;
+  const of = members.filter(each => each.roleId === id);
+  return of.length === 1 ? of[0] : undefined;
+}
+/** What `id` is called here: by its row; a Role that several share by its own name, never by one of them or by its number. Undefined: nobody here. */
+export function nameOf(id: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds" | "roleName">>): string | undefined {
+  const row = rowFor(id, members);
+  if (row) return row.name;
+  // A list kept from before rows had the Role's name has none to give until it is read again.
+  const of = members.find(each => each.roleId === id);
+  return of && (of.roleName ?? "智能体");
 }
 /** Whose model that is. One whose name says nothing here is called by it; without a name the engine's own is meant. */
 export function vendorOf({ provider, model }: NonNullable<TeamMember["runtime"]>): string {

@@ -45,10 +45,10 @@ export function firstLine(content: string): string {
   return line.length > most ? `${line.slice(0, most)}…` : line;
 }
 
-/** `null`: said to this person. */
-export interface Heard { id: string; at: string; from: string; to: string | null; /** Its words are not read by its id. */ inserted?: true; /** What was asked of this person, and whether it still waits for them. The words of a message are read by its id. */ asked?: { words: string; state: "open" | "answered" | "expired" } }
+/** `to` null: said to this person. `from` null: by one of those who sign alike, all of them of the squad `squad`, by its name in the file; which of them is not told. */
+export type Heard = { id: string; at: string; to: string | null; /** Its words are not read by its id. */ inserted?: true; /** What was asked of this person, and whether it still waits for them. The words of a message are read by its id. */ asked?: { words: string; state: "open" | "answered" | "expired" } } & ({ from: string; squad?: undefined } | { from: null; squad: string });
 export interface HeardRow { id: string; /** Null: one agent of its own, and `id` is `TeamMember.id`. */ squad: string | null; own: number; others: number; lead: number; you: number; /** Of `you`: those that still wait. */ waits: number }
-export interface HeardToday { rows: HeardRow[]; /** Newest first. */ all: Heard[]; /** In no row and not among them: sent by or to somebody who is not of the team. */ outside: number; /** The same: signed with what several of them sign with. */ shared: number }
+export interface HeardToday { rows: HeardRow[]; /** Newest first. */ all: Heard[]; /** In no row and not among them: sent by or to somebody who is not of the team. */ outside: number; /** The same: signed with what several sign with who are not all of one squad. */ shared: number }
 
 /**
  * Which of the list one that is written down is: of several of one role, the one whose Session is named; else the only one of the role. Another may be
@@ -104,7 +104,7 @@ const askedOf = (decisions: Asking | null) => !decisions ? [] : [
 
 export function heardToday({ day, members, file, decisions, me, since, mine }: { day: Pick<TeamDay, "owners"> & { said: readonly DaySaid[] }; members: readonly TeamMember[]; file: TeamFile;
   decisions: Asking | null; /** This person's identity. */ me: string; /** When the day began. */ since: string; /** The Sessions of this person's own. Absent or null: not read. */ mine?: ReadonlySet<string> | null }): HeardToday {
-  const signs = signing(members, file), unlisted = apart(members, file), lead = members.find(member => member.lead)?.id ?? null, here = new Set(members.map(member => member.id));
+  const signs = signing(members, file), of = squadOf(members, file), unlisted = apart(members, file), lead = members.find(member => member.lead)?.id ?? null, here = new Set(members.map(member => member.id));
   // Whose a Session was when it was read may say less than the list does now: a seat it was given to since. Who only works under the role of another has
   // no line in the list, and their Session is among those of that other in both.
   const at = (sessionId: string) => { if (unlisted.has(sessionId)) return null; const id = day.owners[sessionId]; return id && here.has(id) ? id : members.find(member => member.sessionIds.includes(sessionId))?.id ?? null; };
@@ -113,33 +113,43 @@ export function heardToday({ day, members, file, decisions, me, since, mine }: {
   const all: Heard[] = []; let outside = 0, shared = 0;
   /** Not known by whom: because several sign so, or because it is nobody of the team. */
   const leftOut = (actorId: string) => { if ((signs.get(actorId)?.size ?? 0) > 1) shared += 1; else outside += 1; };
+  /** Whose words those were: one's, or of several who sign alike and all belong to one squad, that squad's. */
+  const whose = (actorId: string): { from: string } | { from: null; squad: string } | null => {
+    const ids = signs.get(actorId), one = only(ids); if (one) return { from: one };
+    const [squad, ...more] = new Set([...ids ?? []].map(id => id && of.get(id))); return squad && !more.length ? { from: null, squad } : null;
+  };
   for (const { id, at: when, from, sessionId, inserted } of day.said) {
     // What this person says, and what is sent by the service's own identity for notices, is not one of them speaking.
     if (from === me || from === file.sender) continue;
-    const by = only(signs.get(from)), to = at(sessionId);
-    if (!by) leftOut(from); else if (!to) outside += 1; else if (by !== to) all.push({ id, at: when, from: by, to, ...inserted && { inserted } }); else if (twice.has(by)) shared += 1;
+    const by = whose(from), to = at(sessionId);
+    if (!by) leftOut(from); else if (!to) outside += 1; else if (by.from !== to) all.push({ id, at: when, ...by, to, ...inserted && { inserted } }); else if (twice.has(to)) shared += 1;
   }
   for (const { id, title, proposedBy, at: when, state, sessionId, ...turn } of askedOf(decisions)) {
     // One that was closed says when it was asked only by a newer service; without that it cannot be told of which day it is.
     if (!when || Date.parse(when) < Date.parse(since) || proposedBy === me) continue;
-    // The Session that asked tells whose it was better than an identity several may sign with.
-    const by = (sessionId ? at(sessionId) : null) ?? (proposedBy === null ? null : only(signs.get(proposedBy)));
-    if (by) all.push({ id, at: when, from: by, to: null, asked: { words: title, state } }); else if (proposedBy !== null) leftOut(proposedBy);
+    // The Session that asked tells whose it was better than an identity several may sign with. Where that is a Session of nobody here, one who has left the
+    // team may still sign as they do: it is not said to be their squad's.
+    const asker = sessionId ? at(sessionId) : null, signer = proposedBy === null ? null : whose(proposedBy), by = asker ? { from: asker } : sessionId && signer?.from === null ? null : signer;
+    if (by) all.push({ id, at: when, ...by, to: null, asked: { words: title, state } }); else if (proposedBy !== null) leftOut(proposedBy);
     // What is asked in a Session of the person's own is no word of the team, whoever began the Turn. With the list of them not read, one the person began is taken for such.
     else if (mine ? !mine.has(sessionId!) : !("began" in turn) || turn.began !== me) outside += 1;
   }
-  const of = squadOf(members, file), rows = new Map<string, HeardRow>(), row = (id: string, squad: string | null) => rows.get(id) ?? rows.set(id, { id, squad, own: 0, others: 0, lead: 0, you: 0, waits: 0 }).get(id)!;
+  const rows = new Map<string, HeardRow>(), row = (id: string, squad: string | null) => rows.get(id) ?? rows.set(id, { id, squad, own: 0, others: 0, lead: 0, you: 0, waits: 0 }).get(id)!;
   for (const squad of file.squads) row(`squad:${squad.name}`, squad.title);
   // Kept in the order of the list; one that said nothing has no line of its own.
-  const order = new Map(members.map((member, n) => [member.id, n])), alone = [...new Set(all.map(one => one.from))].filter(id => id !== lead && !of.has(id)).sort((a, b) => order.get(a)! - order.get(b)!);
+  const order = new Map(members.map((member, n) => [member.id, n])), alone = [...new Set(all.flatMap(one => one.from ?? []))].filter(id => id !== lead && !of.has(id)).sort((a, b) => order.get(a)! - order.get(b)!);
   for (const id of alone) row(id, null);
-  for (const { from, to, asked } of all) {
-    if (from === lead) continue;
-    const mine = of.get(from), counted = mine ? row(`squad:${mine}`, null) : row(from, null);
+  for (const { from, squad, to, asked } of all) {
+    // With nobody who leads, `lead` is null as well.
+    if (from !== null && from === lead) continue;
+    const mine = from === null ? squad : of.get(from), counted = row(mine ? `squad:${mine}` : from!, null);
     if (to === null) { counted.you += 1; if (asked?.state === "open") counted.waits += 1; } else if (to === lead) counted.lead += 1; else if (mine && of.get(to) === mine) counted.own += 1; else counted.others += 1;
   }
   return { rows: [...rows.values()], all: all.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)), outside, shared };
 }
+
+/** Whether a team file is in force: one always names somebody. Without it nobody is known by what they sign with, and that is no word of who belongs to the team. */
+export const hasTeamFile = (file: Pick<TeamFile, "members">): boolean => file.members.length > 0;
 
 /** What was said today and is in no line, and why. Null: nothing. */
 export const leftOutWords = ({ outside, shared }: Pick<HeardToday, "outside" | "shared">): string | null =>

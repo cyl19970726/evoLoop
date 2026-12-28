@@ -4,9 +4,9 @@
  * told by nothing yet, and not drawn.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ChevronRight, LoaderCircle } from "lucide-react";
+import { ChevronRight, LoaderCircle, Users } from "lucide-react";
 import { clockTime, everyMinute, midnightOf } from "../../../shared/day";
-import { heardToday, leftOutWords, type Heard, type HeardRow } from "../../../shared/heard";
+import { hasTeamFile, heardToday, leftOutWords, type Heard, type HeardRow } from "../../../shared/heard";
 import type { TeamMember } from "../../../shared/team";
 import { useListIf, useResource, useResources, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -55,22 +55,24 @@ function Levels({ rows, squads, leftOut, asked, nameOf }: { rows: HeardRow[]; sq
   );
 }
 
-function Recent({ all, members, onPerson, onOpenAgent, onToday }: { all: Heard[]; members: readonly TeamMember[]; onPerson: (memberId: string) => void; onOpenAgent: (memberId: string) => void; onToday: () => void }) {
+function Recent({ all, members, titleOf, onPerson, onOpenAgent, onToday }: { all: Heard[]; members: readonly TeamMember[]; /** What a squad is called, by its name in the file. */ titleOf: (squad: string) => string; onPerson: (memberId: string) => void; onOpenAgent: (memberId: string) => void; onToday: () => void }) {
   const zone = useZone(), words = useResources("messageWords", all.flatMap(one => one.asked || one.inserted ? [] : [one.id]));
   const who = (id: string, face: boolean) => {
     const member = members.find(each => each.id === id)!;
     return <button type="button" data-opens={face ? id : undefined} onClick={() => onPerson(id)} className="flex min-w-0 items-center gap-2 rounded-sm hover:underline">{face && <Face id={id} name={member.name} size="small" />}<span className={`truncate ${!face && member.lead ? "text-(--running)" : ""}`}>{member.name}</span></button>;
   };
+  // Nobody's face: it is no one of them that can be opened. A long name goes on in a second line, for cut short it would read as the squad itself.
+  const oneOf = (squad: string) => <span title="这几个人签同一个身份，分不出是哪一个" className="flex min-w-0 items-center gap-2"><span aria-hidden="true" className="flex size-[22px] flex-none items-center justify-center rounded-md border border-line-strong bg-selected text-text-secondary"><Users size={13} /></span><span className="min-w-0 break-words leading-[1.35]">{titleOf(squad)}里的一个</span></span>;
   return (
     <section aria-labelledby="heard-latest" className="flex flex-col">
       <h2 id="heard-latest" className="flex h-8 items-center text-[15px] font-semibold">最近的</h2>
       <ul className="@container rounded-lg border border-line-strong bg-card px-4">
-        {all.map(({ id, at, from, to, asked, inserted }) => {
+        {all.map(({ id, at, from, squad, to, asked, inserted }) => {
           const read = words.get(id), said = asked?.words ?? read?.data?.words;
           return (
             <li key={id} className="grid min-h-[46px] grid-cols-[44px_minmax(0,1fr)_14px_minmax(0,1fr)] items-center gap-x-2.5 gap-y-1 border-t border-border py-2 first:border-t-0 @[640px]:grid-cols-[44px_132px_14px_104px_minmax(0,1fr)_auto]">
               <time dateTime={at} className="text-label tabular-nums text-text-secondary">{clockTime(at, zone)}</time>
-              {who(from, true)}
+              {from === null ? oneOf(squad) : who(from, true)}
               <ChevronRight size={14} role="img" aria-label="发给" className="text-muted-foreground" />
               {to === null ? <span className={asked?.state === "open" ? "text-warning" : ""}>你</span> : who(to, false)}
               {inserted && to !== null
@@ -114,11 +116,13 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
               <div className="flex"><WorkParts at="heard" onGo={onPart} /></div>
+              {!hasTeamFile(file) ? <p>这个项目还没有队伍文件，认不出话是谁说的。装了就能看。</p> : <>
               {/* With only the lead speaking there is no line to draw: what it says goes down, and stands among the latest. */}
               {rows.length > 0 && (all.length > 0 || leftOut) ? <div><h2 className="flex h-8 items-center text-[15px] font-semibold">今天的消息停在哪一层</h2><Levels rows={rows} squads={file.squads.length > 0} leftOut={leftOut} asked={!!askedRead.data} nameOf={nameOf} /></div>
                 : leftOut ? <p>今天没算进来的：{leftOut}</p> : !all.length && day.whole && <p>今天还没有谁跟谁说过话。</p>}
               {!askedRead.data && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
-              {all.length > 0 && <Recent all={all.slice(0, latest)} members={members} onPerson={onPerson} onOpenAgent={onOpenAgent} onToday={onToday} />}
+              {all.length > 0 && <Recent all={all.slice(0, latest)} members={members} titleOf={name => file.squads.find(squad => squad.name === name)?.title ?? name} onPerson={onPerson} onOpenAgent={onOpenAgent} onToday={onToday} />}
+              </>}
             </div>
           </div>
         )}
