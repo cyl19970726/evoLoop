@@ -104,7 +104,7 @@ Leader、需求身份和项目所有者可以双向联系项目会话。系统�
 
 **换路径后先实跑一次。** 换 Role、换验收者或换 Session 后，新的路径必须先实际跑通一次才算落地：第一次派单要真的开出 Run，或新 Session 真的处理过一条消息。换验收者时，新的验收安排也要真正送达并由接收 Session 处理；只改配置、只换绑定、只保存一条分派记录或只在文档里写计划，都不算。保留 Run 或消息 ID、实际处理结果与读回证据，作为新路径可用的对照记录。
 
-身份文件里凭据的 `extraCommands` 只用来开放 `document.archive` 与 `document.restore`，与 `permissions` 分开：有它的身份在本项目有 write 即可对应归档或恢复，不能 `task.start`、`task.close`。改身份文件后须重启服务。
+身份文件里凭据的 `extraCommands` 只用来开放 `document.archive` 与 `document.restore`，与 `permissions` 分开：有它的身份在本项目有 write 即可对应归档或恢复，不能 `task.start`、`task.close`。存成文档的规矩除外：单有它撤不下、也恢复不了，见[规矩当文档存](../architecture/contracts.md#规矩当文档存)。改身份文件后须重启服务。
 
 **为什么 `runtime.materialCli` 与 `residentQueue.roleActors` 都要写。** 评估结论：现在不合并。两处不是同一个取值：`roleActors` 是“项目 × Role → 业务身份”，常驻队列、协作授权、消息连接器和队列绑定都读它；`materialCli` 是“项目 ×（Session 或 Role）× Session 身份 → CLI 身份 + 命令路径”，可细到 Session 或 Task，只有启用运行时才有意义。Role 级条目里二者的身份必须相同，服务用 `material_cli_actor_mismatch` 检查，所以重复的是书写成本，不是两个可以不同的事实。**同一 Role 下用独立身份签字的 Session**（如验收 Session）写一条按 `sessionId` 精确的 `materialCli`（`sessionActorId` 是调用 `session prepare` 的身份，`cliActorId` 是它自己的业务身份）：`session prepare` 这时按这条精确绑定判断，不再要求等于 `roleActors`，读回的 `config.materialCli.actorId` 就是它签字的身份，与 Session 队伍解析收件人的规则一致（精确绑定优先，Role 级只在 Role 只有一个 Session 时使用）。精确绑定指向的身份必须是本项目当前可写至少一类任务、文档或 Session 对象，否则报 `material_cli_actor_not_writer`；没有精确绑定时仍按 Role 级检查。`roleActors` 仍须有这个 Role 的项（`role_actor`）。合并的风险：要迁移私有配置；Session/Task 级覆盖会丢；只走队列、没有 `materialCli` 的 Role 仍需要 `roleActors`；由一处推导另一处，会让“谁能以这个 Role 行事”的授权隐含进 CLI 配置。较小的后续做法（本轮未做）：加载配置时二者不一致就一次性报错，或 Role 级 `materialCli.cliActorId` 缺省取 `roleActors` 的 `actorId`（向后兼容）。
 

@@ -13,6 +13,7 @@ import { bindAcceptanceRelayMessage, bumpAcceptanceRelayVersion, cancelQueuedAcc
   insertAcceptanceRelay, insertAcceptanceRelayRelease, insertSessionRetirementDecision, noteAcceptanceRelay, noteQueuedAcceptanceMessage,
   releaseAcceptanceRelay, supersedeReassignedAcceptanceRelay, updateAcceptanceRelayState } from "@evoloop/adapter-postgres/acceptance-relay";
 import { observationLinkProblem } from "./observation-link.js";
+import { configurationWrong } from "../configuration-sections.js";
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { acceptanceConditions, hasDecisionAuthority, hasPermission, isProjectMember, mayAccessSession, mayRespondAsHuman,
@@ -347,7 +348,10 @@ export class AcceptanceRelayService {
       if (mine?.result === "used" || mine?.result === "failed") return null;
       othersObserved = true; last = mine ? "notUsed" : null;
     }
-    const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, delivery.deliveryId, null).catch(() => null);
+    const method = await this.methodGuidance(projectId, task.taskId, delivery.taskRevisionId, delivery.deliveryId, null).catch(error => {
+      const wrong = configurationWrong(error);
+      return wrong && { name: null, guidance: `这一类事的方法现在读不到：${wrong.words}改好以后再读一次。` };
+    });
     const parts = await this.pieces(projectId, task.taskId, delivery.deliveryId);
     const directTarget = !convention?.acceptanceTarget || convention.acceptanceTarget === "named_agent";
     const step = task.flowSteps?.find(item => item.actorId === principal.actorId && item.state !== "passed");
@@ -361,7 +365,7 @@ export class AcceptanceRelayService {
         nextAction: "请重新核对这份交付并记录使用结果。你上次签过已使用，但最近一条观察来自另一位观察者。",
       } : {}), ...(observation ? { observation } : {}),
       ...(parts ? { parts } : {}),
-      ...(method ? { method: method.name, methodGuidance: method.guidance } : {}) };
+      ...(method ? { ...(method.name && { method: method.name }), methodGuidance: method.guidance } : {}) };
   }
 
   private async directObservation(principal: Principal, projectId: string, taskId: string,
@@ -722,14 +726,19 @@ export class AcceptanceRelayService {
     const session = await this.deps.workflow.getRuntimeSession(sender,item.projectId,item.sessionId);
     const problem = await this.deps.qualify({projectId:item.projectId,session,taskId:item.taskId,taskRevisionId:item.taskRevisionId,senderActorId:item.senderActorId,receiverActorId:item.recipientActorId});
     if (problem) { await hold(problem); return; }
-    const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
-      messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},
-      context:{taskId:item.taskId,taskRevisionId:item.taskRevisionId},
-      content:messageContent(item,await this.piecesInWords(item.projectId,item.taskId,item.deliveryId))+(await this.recordedAfterRun(item)?`\n${lateRecordAcceptanceNote}`:"")+
-        await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.deliveryId,item.roleId)
-        .then(value=>value?`\n这一类事的方法：${value.guidance}`:"",()=>"")};
     let operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);
     if (!operation) {
+      let method = "";
+      try { const value = await this.methodGuidance(item.projectId,item.taskId,item.taskRevisionId,item.deliveryId,item.roleId); if (value) method = `\n这一类事的方法：${value.guidance}`; }
+      catch (error) {
+        // The message goes out once. While the configuration that says where the page is kept is wrong, it waits, and does not go out without saying anything about it.
+        const wrong = configurationWrong(error);
+        if (wrong) { await hold(wrong.code); return; }
+      }
+      const command = {type:"session.message.post" as const,projectId:item.projectId,operationId:item.messageOperationId,
+        messageId:item.messageId,target:{kind:"owned" as const,sessionId:item.sessionId},
+        context:{taskId:item.taskId,taskRevisionId:item.taskRevisionId},
+        content:messageContent(item,await this.piecesInWords(item.projectId,item.taskId,item.deliveryId))+(await this.recordedAfterRun(item)?`\n${lateRecordAcceptanceNote}`:"")+method};
       try { await this.deps.workflow.execute(sender,command); } catch { /* Preserve the original ID until journal readback. */ }
       operation = await this.deps.workflow.getOperation(sender,item.projectId,item.messageOperationId);
     }

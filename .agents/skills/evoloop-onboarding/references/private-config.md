@@ -22,7 +22,7 @@
 - 同一 `actorId` 在同一项目里的所有条目必须是同一个 `identityKind` 和 `senderClass`，否则服务启动时拒绝整个身份文件。
 - 项目成员默认可读项目内对象；`permissions` 只决定可写哪几类对象。决定类动作（开工、关闭、阶段审阅、接受 Role、“待我决定”里的决定等）另需决定类授权：人类随类别获得，智能体服务身份必须显式写 `decisions: true`。
 - `sessionIds` 限定可写和可读完整原生记录、工具输入输出的 Session；省略或空数组表示该项目内全部 Session。
-- `extraCommands` 只接受 `document.archive`、`document.restore`，不要用它代替决定类授权。
+- `extraCommands` 只接受 `document.archive`、`document.restore`，不要用它代替决定类授权。`workRules` 列的那几份文档，单有它撤不下、也恢复不了。
 - 身份文件在启动时读，改了要重启；`session prepare` 会重读它，但只用于编制检查，HTTP 登录仍用启动时的快照。
 
 身份文件条目（数组中的一项）：

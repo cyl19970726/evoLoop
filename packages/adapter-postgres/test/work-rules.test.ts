@@ -141,6 +141,8 @@ test("a rule counts from the moment somebody agreed to it, and until then the pa
   // The text of a document that is no such page would leave everybody without one.
   await apply({ type: "document.revise", ...await on(documentId), body: "# 没有开头那几行\n", reason: "写坏了" }, writer);
   assert.match(await refused("RULE_TEXT_INVALID", await publish(documentId), user), /开头没有写明/);
+  await apply({ type: "document.revise", ...await on(documentId), body: page("第三版").replace("  maturity:", "  parts: PR、画搞\n  maturity:"), reason: "写错一样" }, writer);
+  assert.match(await refused("RULE_TEXT_INVALID", await publish(documentId), user), /不认得的零件：画搞/, "no Task of the kind could be made by it");
   assert.equal(await reads(), "第一版");
   // Written down where nothing stands: that is said, to whoever asks for it, and the page of the code does not take its place.
   rules = async () => [{ name: PAGE, documentId: randomUUID(), members: "all", asks: "user" }];
@@ -206,7 +208,6 @@ test("every command that lets a document count, or stop counting, goes through t
 });
 
 test("what the Leader agreed to the Leader takes back in one step, and one nobody agreed to is not brought along", async () => {
-  rules = async () => []; const code = await reads();
   const going = await improvement(), documentId = await rule(), first = await agree(documentId, user);
   await revise(documentId, "第二版", going); const second = await agree(documentId, lead);
   const third = await revise(documentId, "第三版", going);
@@ -222,12 +223,37 @@ test("what the Leader agreed to the Leader takes back in one step, and one nobod
   // Nothing newer stands there now, so nothing is said about it.
   assert.equal((await apply({ type: "document.returnTo", ...await on(documentId), revisionId: second, reason: "还是第二版" }, lead)).notices, undefined);
   assert.equal(await reads(), "第二版");
+  // One of the user's stands behind it, and taking the whole document down takes that one away too.
+  assert.match(await refused("RULE_NOT_AGREED", { type: "document.archive", ...await on(documentId), reason: "撤" }, lead), /以前有一版不是统筹点的头/);
+});
+
+test("a version of the Leader's own in front of the user's does not make that one the Leader's to undo", async () => {
+  const going = await improvement(), documentId = await rule(), first = await agree(documentId, user);
+  await revise(documentId, "第二版", going); const second = await agree(documentId, user);
+  await revise(documentId, "第三版", going); await agree(documentId, lead);
+  assert.match(await refused("RULE_NOT_AGREED", { type: "document.returnTo", ...await on(documentId), revisionId: first, reason: "退" }, lead), /太旧了/);
+  assert.match(await refused("RULE_NOT_AGREED", { type: "document.archive", ...await on(documentId), reason: "撤" }, lead), /以前有一版不是统筹点的头/);
+  // The first one's text by hand, spaced a little differently, is still the first one.
+  await apply({ type: "document.revise", ...await on(documentId), body: `${page("第一版")}\n \n`, reason: going }, writer);
+  assert.match(await refused("RULE_NOT_AGREED", await publish(documentId), lead), /太旧了/);
+  assert.equal(await reads(), "第三版");
+  // As far as the user's last one, the Leader may; the user may go further.
+  await apply({ type: "document.returnTo", ...await on(documentId), revisionId: second, reason: "第三版不好用" }, lead); assert.equal(await reads(), "第二版");
+  await apply({ type: "document.returnTo", ...await on(documentId), revisionId: first, reason: "还是第一版" }, user); assert.equal(await reads(), "第一版");
+});
+
+test("what only the Leader ever agreed to the Leader takes down and brings back, unless it was somebody else who took it down", async () => {
+  rules = async () => []; const code = await reads();
+  const going = await improvement(), documentId = await rule(); await revise(documentId, "第二版", going); await agree(documentId, lead);
   const operationId = randomUUID(), down = await apply({ type: "document.archive", operationId, ...await on(documentId), reason: "两版都不好用" }, lead);
   assert.match(down.notices!.join(), /撤下了：两版都不好用/);
   const kept = (await pool.query("SELECT actor_id,result FROM operation_journal WHERE project_id=$1 AND operation_id=$2", [projectId, operationId])).rows[0];
   assert.equal(kept.actor_id, "leader-actor"); assert.match(JSON.stringify(kept.result), /两版都不好用/, "who, when and why can be looked up");
   assert.equal(await reads(), code, "as if it had never been there");
-  await refused("DOCUMENT_ARCHIVED", { type: "document.returnTo", ...await on(documentId), revisionId: first, reason: "退" }, user);
+  await refused("DOCUMENT_ARCHIVED", { type: "document.returnTo", ...await on(documentId), revisionId: (await document(documentId)).adoptedRevisionId, reason: "退" }, user);
+  await apply({ type: "document.restore", ...await on(documentId), reason: "再用用" }, lead); assert.equal(await reads(), "第二版");
+  await apply({ type: "document.archive", ...await on(documentId), reason: "不要了" }, user);
+  assert.match(await refused("RULE_NOT_AGREED", { type: "document.restore", ...await on(documentId), reason: "再用用" }, lead), /不是统筹撤下的/);
   await apply({ type: "document.restore", ...await on(documentId), reason: "再用用" }, user);
   // The user brought it back: from here on only the user takes it away.
   await refused("RULE_NOT_AGREED", { type: "document.archive", ...await on(documentId), reason: "撤" }, lead);
@@ -236,7 +262,7 @@ test("what the Leader agreed to the Leader takes back in one step, and one nobod
 test("work that was given out goes on by the version it was given, sent again word for word, and whoever tries it reads that one", async () => {
   const documentId = await rule({ asks: "user", members: "all" }), given = await agree(documentId, user);
   const started = async (title: string) => { const taskId = randomUUID();
-    await apply({ type: "task.create", taskId, title, content: `# ${title}`, acceptance: "看得到", owner: deskRole, method: PAGE });
+    await apply({ type: "task.create", taskId, title, content: `# ${title}`, acceptance: "看得到", owner: deskRole, consumer: "checker", method: PAGE });
     await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "开工" }); return taskId; };
   const version = async (taskId: string) => (await uow.read(projectId, reader => reader.getTask(taskId)))!.version;
   const taskId = await started("改一个按钮"), runId = randomUUID();
@@ -271,8 +297,14 @@ test("work that was given out goes on by the version it was given, sent again wo
   const same = await tried(taskId, runId);
   assert.match(same, /方法「第一版」/); assert.ok(same.includes(given)); assert.doesNotMatch(same, /不知道/);
   // It came from no such Run: by what counts now, and it says so.
-  const other = await tried(await started("改另一个按钮"));
+  const loose = await started("改另一个按钮"), other = await tried(loose);
   assert.match(other, /方法「第二版」/); assert.ok(other.includes(newer)); assert.match(other, /不知道做的人读的是哪一版/);
+  // While it is not known which pages are kept as documents, whoever looks at their own work is told that, and not nothing.
+  const known = rules; rules = async () => { throw new ConfigurationSectionClosed("workRules"); };
+  const mine = async (of: string) => String((await relay.directForTask(checker, projectId, of) as { methodGuidance?: string } | null)?.methodGuidance);
+  assert.match(await mine(loose), /方法现在读不到.*workRules.*写错了/);
+  assert.match(await mine(taskId), /方法「第一版」/, "which one it was given is written down, and needs no configuration");
+  rules = known;
   // A page of the code changes only with the service: what was said there stays as it was, word for word.
   rules = async () => [];
   assert.doesNotMatch(await tried(await started("改第三个按钮")), /不知道/);

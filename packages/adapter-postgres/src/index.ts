@@ -83,6 +83,7 @@ const rowDocumentRevisionFields = (r: Row): Omit<DocumentRevision, "body"> => ({
   payloadRef: r.payload_ref, entrypoint: r.entrypoint, assetsManifest: r.assets_manifest ?? [],
   contentHash: r.content_hash, author: r.author, createdAt: iso(r.created_at), previousRevisionId: r.previous_revision_id, reason: r.reason, ...(r.organization_review ? { organizationReview: r.organization_review } : {}),
   ...(r.revision_number == null ? {} : { revisionNumber: Number(r.revision_number) }) });
+const rowDocumentDecision = (r: Row): DocumentDecision => ({ projectId: r.project_id, id: r.decision_id, documentId: r.document_id, revisionId: r.revision_id, actorId: r.actor_id, reason: r.reason, createdAt: iso(r.created_at) });
 const rowDocumentRevision = (r: Row): DocumentRevision => ({ ...rowDocumentRevisionFields(r), body: r.body });
 /** Every revision column except the body, so a history page never loads (or detoasts) document text. */
 const documentRevisionMetadataColumns = `r.project_id,r.document_id,r.revision_id,r.revision_number,r.format,r.media_type,
@@ -664,15 +665,21 @@ export class PgReader implements Reader {
       [this.projectId, documentId, revisionId]);
     return r.rows[0]?.adopted === true;
   }
-  async agreedText(documentId: string, contentHash: string): Promise<boolean> {
-    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM document_decision d JOIN document_revision v ON v.project_id=d.project_id AND v.document_id=d.document_id AND v.revision_id=d.revision_id
-      WHERE d.project_id=$1 AND d.document_id=$2 AND v.content_hash=$3) AS agreed`, [this.projectId, documentId, contentHash]);
-    return r.rows[0]?.agreed === true;
+  async lastAgreement(documentId: string, { except = [], body }: { except?: readonly string[]; body?: string }): Promise<DocumentDecision | null> {
+    const r = await this.client.query(`SELECT d.* FROM document_decision d JOIN document_revision v ON v.project_id=d.project_id AND v.document_id=d.document_id AND v.revision_id=d.revision_id
+      WHERE d.project_id=$1 AND d.document_id=$2 AND d.actor_id<>ALL($3::text[]) AND ($4::text IS NULL OR regexp_replace(v.body,'\\s+','','g')=regexp_replace($4,'\\s+','','g'))
+      ORDER BY d.created_at DESC,d.decision_id DESC LIMIT 1`, [this.projectId, documentId, except, body ?? null]);
+    return r.rows[0] ? rowDocumentDecision(r.rows[0]) : null;
   }
   async documentDecision(documentId: string, revisionId: string): Promise<DocumentDecision | null> {
     const r = await this.client.query(`SELECT * FROM document_decision WHERE project_id=$1 AND document_id=$2 AND revision_id=$3
-      ORDER BY created_at DESC,decision_id DESC LIMIT 1`, [this.projectId, documentId, revisionId]), row = r.rows[0];
-    return row ? { projectId: row.project_id, id: row.decision_id, documentId: row.document_id, revisionId: row.revision_id, actorId: row.actor_id, reason: row.reason, createdAt: row.created_at.toISOString() } : null;
+      ORDER BY created_at DESC,decision_id DESC LIMIT 1`, [this.projectId, documentId, revisionId]);
+    return r.rows[0] ? rowDocumentDecision(r.rows[0]) : null;
+  }
+  async archivedBy(documentId: string): Promise<string | null> {
+    const r = await this.client.query(`SELECT actor_id FROM operation_journal WHERE project_id=$1 AND command_type='document.archive' AND result->>'status'='applied' AND result->>'entityId'=$2
+      ORDER BY created_at DESC,operation_id DESC LIMIT 1`, [this.projectId, documentId]);
+    return r.rows[0]?.actor_id ?? null;
   }
   /**
    * Newest current revision first, ties by document id, paged by a (time, id) cursor: a page boundary never repeats or skips a

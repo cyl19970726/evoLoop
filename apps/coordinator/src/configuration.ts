@@ -215,10 +215,10 @@ const integrationSchema = z.strictObject({
   /**
    * Which documents are rules of how a project works (docs/architecture/contracts.md, 规矩当文档存): the page of a kind of work, read from its document once somebody
    * agreed to a version. Changing what it says does not touch this file. Not listed: the page of the code is read, as before.
+   * `members`: such a page is read by whoever is given work of its kind, so it is for everyone. Names come with what gives a version to some of them only.
    */
   workRules: z.array(z.strictObject({ projectId: z.uuid().toLowerCase(), name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).refine(value => value !== NEW_TASK_METHOD, "Not the name of a page"),
-    documentId: z.uuid().toLowerCase(), members: z.union([z.literal("all"), z.array(z.string().trim().min(1).max(100)).min(1).max(200)
-      .refine(values => new Set(values).size === values.length, "Each name once")]).default("all"), /** Who agrees at the least. */ asks: z.enum(["leader", "user"]).default("user") })).max(200)
+    documentId: z.uuid().toLowerCase(), members: z.literal("all", "Everyone reads such a page: only \"all\" for now").default("all"), /** Who agrees at the least. */ asks: z.enum(["leader", "user"]).default("user") })).max(200)
     .refine(values => (["name", "documentId"] as const).every(key => new Set(values.map(value => `${value.projectId}:${value[key]}`)).size === values.length), "One entry per page and per document").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),

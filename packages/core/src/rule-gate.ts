@@ -55,9 +55,15 @@ export async function assertRuleChange(tx: Transaction, document: Document, chan
   if (by === null) throw no(`这份是规矩「${rule.name}」。这一步是系统自动做的，没有人点过头。请统筹或者使用者本人来。`);
   if (!decides || !isLeader(by)) throw no(`这份是规矩「${rule.name}」，换一版、退回、撤下、恢复，都只能由统筹或者使用者本人来。单开的归档、恢复权在这里不算。`);
   // Whoever takes a version away has to count as much as whoever let it count. The text of an earlier one takes the present one away as well, whichever way it is put back.
-  if (change.as !== "agree" || inForce && await tx.agreedText(document.id, change.revision.contentHash)) {
+  const before = change.as === "agree" || change.as === "return" ? await tx.lastAgreement(document.id, { body: change.revision.body! }) : null;
+  if (change.as !== "agree" || inForce && before) {
     const agreed = document.adoptedRevisionId ? await tx.documentDecision(document.id, document.adoptedRevisionId) : null;
     if (document.adoptedRevisionId && !(agreed && isLeader(agreed.actorId))) throw no(`规矩「${rule.name}」生效的那一版不是统筹点的头，要拿掉它、退回旧的或者恢复它，${askUser}`);
+    // A newer version of the Leader's own stands in front of the user's, and does not make that one the Leader's to undo.
+    const theirs = await tx.lastAgreement(document.id, { except: team.leaders });
+    if (change.as === "archive" && theirs) throw no(`规矩「${rule.name}」以前有一版不是统筹点的头，撤下会连它一起拿掉，${askUser}`);
+    if (before && theirs && before.createdAt < theirs.createdAt) throw no(`规矩「${rule.name}」要换回的这一版太旧了：在它后面还有一版不是统筹点的头。统筹最远退到那一版，再往前${askUser}`);
+    if (change.as === "restore" && !isLeader(await tx.archivedBy(document.id) ?? "")) throw no(`规矩「${rule.name}」不是统筹撤下的，要恢复它，${askUser}`);
   }
   if (change.as === "archive") return rule;
   if (change.as === "return") {

@@ -128,8 +128,10 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   findReportRevisionByContentHash?(contentHash: string): Promise<{ documentId: string; revisionId: string; body: string | null } | null>;
   /** Whether this fixed revision was ever published by an immutable adoption decision. */
   hasDocumentAdoption(documentId: string, revisionId: string): Promise<boolean>;
-  /** Whether a version with exactly this text was ever agreed to. */
-  agreedText(documentId: string, contentHash: string): Promise<boolean>;
+  /** The last time somebody agreed to a version of it. `except`: somebody who is none of these; `body`: to one that says the same, however it is spaced. */
+  lastAgreement(documentId: string, of: { except?: readonly string[]; body?: string }): Promise<DocumentDecision | null>;
+  /** Who last took it out of use; null: that is not known. */
+  archivedBy(documentId: string): Promise<string | null>;
   /** Who last agreed to this version, and when; null: nobody did. */
   documentDecision(documentId: string, revisionId: string): Promise<DocumentDecision | null>;
   /** Newest current revision first; the cursor is opaque. `search` matches titles (case-insensitive substring) over every document. */

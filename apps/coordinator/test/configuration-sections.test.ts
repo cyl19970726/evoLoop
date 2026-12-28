@@ -39,7 +39,7 @@ const right = () => ({
   methodResultReviewers: [{ projectId, actorId: "owner" }],
   improvementTasks: [{ projectId }],
   numbers: [{ projectId, readerActorIds: ["reader"] }],
-  workRules: [{ projectId, name: "method-sample", documentId: roleId, members: ["writer"], asks: "leader" }],
+  workRules: [{ projectId, name: "method-sample", documentId: roleId, members: "all", asks: "leader" }],
   automaticAcceptance: [{ projectId, sessionId, recipient: "worker", sender: "acceptance" }],
   flowCheckSenders: [{ projectId, sender: "flow" }],
   leaderResultNotices: { enabled: true, targets: [{ projectId, sessionId, receiverRoleId: roleId, receiverActorId: "lead", senderActorId: "notifier" }] },
@@ -270,7 +270,7 @@ test("workRules: each is written once, by its name and by its document; what is 
   assert.deepEqual((await load({ workRules: [one] })).workRules, [{ ...one, members: "all", asks: "user" }]);
   assert.deepEqual((await load({})).workRules, []);
   await load({ workRules: [one, { ...one, projectId: randomUUID() }, { ...one, name: "method-other", documentId: randomUUID() }] }).then(loaded => assert.deepEqual(loaded.problems, []));
-  for (const wrong of [[one, { ...one, documentId: randomUUID() }], [one, { ...one, name: "method-other" }], [{ ...one, name: "new" }], [{ ...one, name: "../etc" }], [{ ...one, members: [] }], [{ ...one, members: ["a", "a"] }], [{ ...one, asks: "anybody" }]])
+  for (const wrong of [[one, { ...one, documentId: randomUUID() }], [one, { ...one, name: "method-other" }], [{ ...one, name: "new" }], [{ ...one, name: "../etc" }], [{ ...one, members: [] }], [{ ...one, members: ["writer"] }], [{ ...one, asks: "anybody" }]])
     await closes(load(changed("workRules", wrong)), "workRules", JSON.stringify(wrong));
 });
 

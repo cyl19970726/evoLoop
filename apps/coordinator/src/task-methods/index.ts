@@ -36,8 +36,10 @@ export function parseMethodSkill(name: string, body: string): TaskMethodInfo | n
 }
 
 /** What keeps a text from being the page of that name; null: nothing. */
-export const pageProblem = (name: string, body: string): string | null =>
-  parseMethodSkill(name, body) ? null : "开头没有写明是一类活的手册页（metadata.kind: task-method）";
+export function pageProblem(name: string, body: string): string | null {
+  const page = parseMethodSkill(name, body);
+  return !page ? "开头没有写明是一类活的手册页（metadata.kind: task-method）" : page.unknownParts?.length ? `parts 写了不认得的零件：${page.unknownParts.join("、")}` : null;
+}
 
 /** The rules a project keeps as documents: which ones, by the private configuration, and what one says now. `reader`: of the transaction the asker is in. */
 export interface RuleReading { of(projectId: string): Promise<WorkRule[]>; read(projectId: string, rule: WorkRule, reader?: Reader): Promise<RuleNow>;
