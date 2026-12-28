@@ -1,7 +1,7 @@
 // 谁在做 in the task's right column (docs/frontend/pages/tasks.md): two sentences — who is doing the task, and whether it is moving and, if not, the
 // recorded reason (taskSidePresentation.whoReason) — then the actions: enter the conversation, have someone else do it, confirm the acceptance.
 // Confirming acceptance and releasing stay in 运行与关联 with the full assignment history.
-import { quotaOverdueAt } from "../../shared/providerHoldPresentation";
+import { holdOf, quotaOverdueAt } from "../../shared/providerHoldPresentation";
 import { useResetDeadline } from "../../shared/useResetDeadline";
 import React from "react";
 import { hasPermission, type Task } from "@evoloop/contracts";
@@ -58,8 +58,7 @@ export function useTaskWho(projectId: string, task: Task, work: Read<LeaderWorkT
   const statusOf = useAgentStatusOf(projectId, !!agent);
   const holds = useProviderHolds(projectId, !!agent);
   const status = agent ? statusOf.statusOf(agent) : null;
-  const provider = agent?.kind === "owned" ? agent.runtime?.provider : undefined;
-  const hold = status?.kind === "held" && provider ? (holds.data?.items ?? []).find(item => item.state === "held" && item.provider === provider) : undefined;
+  const hold = status?.kind === "held" && agent?.runtime && agent.target.kind === "owned" ? holdOf(holds.data, { id: agent.target.sessionId, provider: agent.runtime.provider }) : undefined;
   useResetDeadline(quotaOverdueAt(hold?.quotaResetAt));
   const closed = task.state === "done" || task.state === "cancelled";
   // Without a registered projection there is nothing to tell whether a run is going on.

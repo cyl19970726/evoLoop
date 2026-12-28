@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ProviderHoldListing, ProviderHoldView } from "@evoloop/contracts/provider-hold";
-import { holdFacts, holdIdentifiers, holdIsHere, holdLine, holdSummary, holdTarget } from "../src/shared/providerHoldPresentation.ts";
+import { holdFacts, holdIdentifiers, holdIsHere, holdLine, holdOf, holdSummary, holdTarget } from "../src/shared/providerHoldPresentation.ts";
 import { providerHoldReadFailure } from "../src/app/providerHoldNotice.ts";
 
-const hold = (over: Partial<ProviderHoldView> = {}): ProviderHoldView => ({ projectId: "p", id: "h", provider: "codex", state: "held",
+const hold = (over: Partial<ProviderHoldView> = {}): ProviderHoldView => ({ projectId: "p", id: "h", provider: "codex", account: null, model: null, state: "held",
   category: "quota_exhausted", quotaResetAt: null, quotaResetText: null, causeSessionId: "s1", causeMessageId: "m1", reason: "x", version: 3, openedAt: "2026-11-11T02:03:00.000Z",
   releasedAt: null, releasedBy: null, releaseReason: null, releaseSummary: null,
   impact: [{ sessionId: "s1", gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 },
@@ -29,6 +29,15 @@ test("an authentication hold says so; each provider is named; a Session under tw
   assert.equal(holdSummary(undefined), null);
   assert.equal(holdSummary(listing()), null);
   assert.equal(holdSummary(listing(hold({ state: "released" }))), null);
+});
+
+test("an account that is spent stops the Sessions it names and no other of its engine; a rejected login stops all of them and is told first", () => {
+  const spent = hold({ id: "spent", account: "", model: "gpt-6-sol" }), other = hold({ id: "other", account: "kimi-code", model: "kimi-code/k", impact: [{ sessionId: "s9", gatePhase: "open", blockedByQuotaFailure: false, queuedMessages: 0 }] });
+  const of = (id: string, provider = "codex", ...more: ProviderHoldView[]) => holdOf(listing(spent, other, ...more), { id, provider })?.id;
+  assert.deepEqual([of("s3"), of("s9"), of("s7"), of("s3", "claude")], ["spent", "other", undefined, undefined]);
+  const login = hold({ id: "login", category: "authentication_failed", impact: [] });
+  assert.deepEqual([of("s3", "codex", login), of("s7", "codex", login)], ["login", "login"], "a pause of the whole engine needs no list");
+  assert.equal(of("s7", "codex", { ...login, state: "released" }), undefined); assert.equal(holdOf(undefined, { id: "s3", provider: "codex" }), undefined);
 });
 
 test("the link goes to the one affected agent, else to the runtime problems of 等你处理的 on 今天; the page turns it red only on an affected agent's own page", () => {

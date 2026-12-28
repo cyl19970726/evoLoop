@@ -103,9 +103,9 @@ export async function readCapabilityNeeds(db: Queryable, projectId: string, role
   return { role: role?.needs ?? [], task: task?.needs ?? [] };
 }
 
-/** Is this provider paused for the project (spent quota, login gone)? */
-export async function providerHeld(db: Queryable, projectId: string, provider: string): Promise<boolean> {
-  return (await db.query("SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND state='held' LIMIT 1", [projectId, provider])).rowCount === 1;
+/** Is this model paused for the project (its quota spent, or the login of the engine gone)? */
+export async function modelHeld(db: Queryable, projectId: string, { provider, model }: Pick<CapabilityTrial, "provider" | "model">): Promise<boolean> {
+  return (await db.query("SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND (account IS NULL OR account=model_account($3)) AND state='held' LIMIT 1", [projectId, provider, model])).rowCount === 1;
 }
 
 /** Who gets a piece of work: a managed Session, or the Role as it works now. Null: nobody this service can try (an outside session, a named person, a Role nobody works in). */
@@ -161,7 +161,7 @@ export async function engineWorkedSince(db: Queryable, trial: CapabilityTrial, c
         WHERE r.state='completed' AND r.updated_at>COALESCE($6::timestamptz,$3::timestamptz) AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5)
       UNION ALL SELECT m.updated_at FROM session_message_processing m JOIN runtime_session s ON s.project_id=m.project_id AND s.session_id=m.session_id
         WHERE m.state='completed' AND m.updated_at>COALESCE($6::timestamptz,$3::timestamptz) AND s.runtime_provider=$2 AND (NOT $4::boolean OR s.model IS NOT DISTINCT FROM $5))
-    SELECT EXISTS(SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND state='released' AND released_at>$3::timestamptz)
+    SELECT EXISTS(SELECT 1 FROM runtime_provider_hold WHERE project_id=$1 AND provider=$2 AND (account IS NULL OR account=model_account($5)) AND state='released' AND released_at>$3::timestamptz)
       OR (EXISTS(SELECT 1 FROM ended WHERE at>$3::timestamptz) AND NOT EXISTS(SELECT 1 FROM ended WHERE at<=$3::timestamptz)) AS worked`,
     [trial.projectId, trial.provider, trial.finishedAt, code === "QUOTA_EXHAUSTED", trial.model, before?.finishedAt ?? null])).rows[0].worked;
 }

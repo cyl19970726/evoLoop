@@ -3,12 +3,11 @@
  * while a stop holds the agent, and while the window is not in front. A command whose start is not known gets none of this.
  */
 import { useEffect, useState } from "react";
+import { inFront } from "../../shell/useInFront";
 import { useChatActions } from "./context";
 import { elapsed, stepKind, type Step } from "./rows";
 
 export const timed = (step: Step): step is Step & { occurredAt: string } => step.kind === "tool" && stepKind(step) === "command" && step.state === "running" && !!step.occurredAt;
-
-const inFront = () => document.hasFocus() && !document.documentElement.hasAttribute("data-away");
 
 /** Null: there is nothing to time, and no words come of it. */
 export function useElapsed(since: string | null): string {
