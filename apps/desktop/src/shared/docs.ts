@@ -1,12 +1,13 @@
 /**
  * 文档 (canvas boards 44, 45): the documents of the project under the tabs they are read by, and what a card shows of one. The tabs are not the
  * stored kinds: 日报 is a report that says its day, 报告 only one that was formally put out, and a Task's own text is on none of them.
+ * 手册 holds the documents the project keeps as rules (`task-methods`), and one that is there is on no other tab.
  */
 import type { Document, DocumentKind, DocumentStatus } from "@evoloop/contracts";
 import { clockTime, dayOf, midnightOf, type Zone } from "./day";
 import { fitted, type Pointed } from "./pointed";
 
-export const docTabs = [["daily", "日报"], ["spec", "方案"], ["review", "复盘"], ["report", "报告"], ["talk", "讨论"], ["other", "其他"]] as const;
+export const docTabs = [["daily", "日报"], ["spec", "方案"], ["review", "复盘"], ["report", "报告"], ["talk", "讨论"], ["manual", "手册"], ["other", "其他"]] as const;
 export type DocTab = (typeof docTabs)[number][0];
 
 export interface DocRow {
@@ -18,6 +19,8 @@ export interface DocRow {
   updatedAt: string | null;
   /** `YYYY-MM-DD`: of which day it is the daily report. */
   reportDay: string | null;
+  /** On 手册 only: a rule that could not be read, and why. No version of it stands in for the one that counts. */
+  unread?: string;
 }
 export const rowOf = (document: Document): DocRow => ({ id: document.id, title: document.title, kind: document.kind, status: document.status,
   revisionId: document.currentRevisionId, adoptedRevisionId: document.adoptedRevisionId, updatedAt: document.updatedAt ?? null, reportDay: document.reportDay ?? null });
@@ -30,15 +33,26 @@ export interface DocShelf {
   anyReport: boolean;
   /** The service is from before it could list what says no kind: none of those is under 其他. */
   unkindedUnread?: true;
+  /** Which documents are rules, or one of them, could not be read just now: it is read again. */
+  manualUnread?: true;
 }
 export interface DocFound { items: DocRow[]; nextCursor: string | null }
 
 /** What is said beside a document whose words, as they are shown, were not put out: a revision written after the one that was leaves it `published`. */
-export const markOf = (of: Pick<DocRow, "status" | "revisionId" | "adoptedRevisionId">): "草稿" | "改稿未发" | null =>
-  of.status === "draft" ? "草稿" : of.adoptedRevisionId !== null && of.adoptedRevisionId !== of.revisionId ? "改稿未发" : null;
+export const markOf = (of: Pick<DocRow, "status" | "revisionId" | "adoptedRevisionId" | "unread">): "草稿" | "改稿未发" | null =>
+  of.unread !== undefined ? null : of.status === "draft" ? "草稿" : of.adoptedRevisionId !== null && of.adoptedRevisionId !== of.revisionId ? "改稿未发" : null;
+
+/**
+ * Which version of a document is read: the last one written; of a rule, the one that counts, where one does (what was written after it is not yet
+ * how things are done).
+ */
+export const versionRead = <T>(detail: { current: T; adopted?: T | null }, rule: boolean): T => rule ? detail.adopted ?? detail.current : detail.current;
+
+/** What is left of a list once those on 手册 are taken out: each document is in one place. */
+export const notRules = <T extends { id: string }>(rows: readonly T[], manual: ReadonlyArray<{ id: string }>): T[] => rows.filter(row => !manual.some(rule => rule.id === row.id));
 
 /** Which tab a document is read under, by name: for a list that holds several kinds. */
-export const tabNameOf = (row: Pick<DocRow, "kind" | "reportDay">): string => docTabs.find(([tab]) => tab === (row.reportDay ? "daily"
+export const tabNameOf = (row: Pick<DocRow, "id" | "kind" | "reportDay">, manual: ReadonlyArray<{ id: string }> = []): string => docTabs.find(([tab]) => tab === (manual.some(rule => rule.id === row.id) ? "manual" : row.reportDay ? "daily"
   : row.kind === "spec" ? "spec" : row.kind === "organization_review" ? "review" : row.kind === "report" ? "report" : row.kind === "discussion" || row.kind === "issue" ? "talk" : "other"))![1];
 
 /** What stands beside an opened document: the ones under the same tab. Null: it is under none (found by search, or among 看全部). */

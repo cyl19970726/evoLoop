@@ -40,16 +40,18 @@ export function Mark({ of }: { of: Parameters<typeof markOf>[0] }) {
   return mark && <span className="flex-none rounded-sm border border-line-strong px-1.5 text-caption text-text-secondary">{mark}</span>;
 }
 
-export function DocCard({ row, onOpen }: { row: DocRow; onOpen: () => void }) {
-  const place = useRef<HTMLElement>(null), near = useNear(place), zone = useZone(), name = useNameOf();
-  const { current, body } = useBody(row.id, near);
+export function DocCard({ row, rule = false, onOpen }: { row: DocRow; /** On 手册: the version that counts is the one shown. */ rule?: boolean; onOpen: () => void }) {
+  const place = useRef<HTMLElement>(null), near = useNear(place), zone = useZone(), name = useNameOf(), unread = row.unread !== undefined;
+  const { current, body } = useBody(row.id, near && !unread, rule);
   const cover = body === null ? null : coverOf(withoutTitle(body, row.title));
-  const who = current && name(current.author), when = row.updatedAt ? ago(row.updatedAt, zone) : "";
+  // Of a rule, who wrote the version shown and when: the document may have been written since.
+  const changed = rule ? current?.createdAt : row.updatedAt;
+  const who = current && name(current.author), when = !unread && changed ? ago(changed, zone) : "";
   return (
     <article ref={place} className="relative flex min-w-0 flex-col overflow-hidden rounded-lg border border-border transition-colors duration-150 hover:border-line-strong has-[button:focus-visible]:shadow-[var(--focus-ring)]">
       {/* The words of the document itself: nothing on them takes a press, which opens the document. */}
       <div inert className="h-[118px] overflow-hidden border-b border-border px-[18px] py-3.5 text-text-secondary">
-        {current?.format === "html" ? <p className="flex items-center gap-2"><Frame size={16} aria-hidden="true" />画稿</p>
+        {unread ? <p className="text-warning">没读到</p> : current?.format === "html" ? <p className="flex items-center gap-2"><Frame size={16} aria-hidden="true" />画稿</p>
           : cover && <Top cover={cover} documentId={row.id} revisionId={current!.id} />}
       </div>
       <div className="flex flex-col gap-1 bg-card px-[18px] py-3">

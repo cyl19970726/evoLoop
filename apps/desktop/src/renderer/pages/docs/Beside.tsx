@@ -10,7 +10,7 @@ function Row({ row, current, onOpen }: { row: DocRow; current: boolean; onOpen: 
   const place = useRef<HTMLButtonElement>(null), near = useNear(place), zone = useZone();
   const { body } = useBody(row.id, near && !!row.reportDay);
   useEffect(() => { if (current) place.current?.scrollIntoView({ block: "nearest" }); }, [current]);
-  const under = row.reportDay ? body === null ? "" : firstWords(withoutTitle(body, row.title)) : row.updatedAt ? ago(row.updatedAt, zone) : "";
+  const under = row.unread !== undefined ? "没读到" : row.reportDay ? body === null ? "" : firstWords(withoutTitle(body, row.title)) : row.updatedAt ? ago(row.updatedAt, zone) : "";
   return (
     <button ref={place} type="button" aria-current={current ? "page" : undefined} onClick={onOpen} title={row.title}
       className={`flex w-full min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 ${current ? "bg-selected" : "hover:bg-selected"}`}>

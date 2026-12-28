@@ -1,5 +1,6 @@
 /** What 文档's pages read of a document besides its row: who wrote it, its words, and when it comes near the screen. */
 import { useEffect, useState, type RefObject } from "react";
+import { versionRead } from "../../../shared/docs";
 import { ask, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
 
 /** The name an actor goes by in the team; what the service calls it where the team does not know it. */
@@ -42,9 +43,9 @@ export function useNear(element: RefObject<Element | null>): boolean {
   return near;
 }
 
-/** The words of a row's current revision, read only once it is wanted: near the screen. */
-export function useBody(id: string, near: boolean) {
-  const current = useResourceIf("document", near ? id : null).data?.current;
+/** The words of a row as it is read (of a rule, the version that counts), asked for only once it is wanted: near the screen. */
+export function useBody(id: string, near: boolean, rule = false) {
+  const detail = useResourceIf("document", near ? id : null).data, current = detail ? versionRead(detail, rule) : undefined;
   const apart = near && current && current.body === null && current.format === "markdown" ? id : null;
   const words = useWords(apart, apart ? current!.id : null);
   return { current, body: current ? current.body ?? words?.words ?? null : null };

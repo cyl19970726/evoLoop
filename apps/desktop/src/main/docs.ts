@@ -1,7 +1,11 @@
-/** What 文档 is read from: the service's list of documents, by the kinds its tabs stand for (`shared/docs`). Metadata only; a body is read when a card or a page shows it. */
-import type { Document, Page } from "@evoloop/contracts";
-import { projectPath, ServiceError, type Api } from "./api";
-import { rowOf, type DocFound, type DocRow, type DocShelf, type DocTab } from "../shared/docs";
+/**
+ * What 文档 is read from: the service's list of documents, by the kinds its tabs stand for (`shared/docs`), and which of them are rules
+ * (手册). Metadata only; a body is read when a card or a page shows it.
+ */
+import type { Document, DocumentDetail, Page } from "@evoloop/contracts";
+import type { RuleView } from "@evoloop/contracts/work-rules";
+import { projectPath, ServiceError, UnreachableError, type Api } from "./api";
+import { notRules, rowOf, type DocFound, type DocRow, type DocShelf, type DocTab } from "../shared/docs";
 
 /** How many pages of 100 are read of one kind before its number is no total any more. */
 export const shelfPages = 5;
@@ -39,6 +43,28 @@ function together(answers: ReadonlyArray<{ items: Document[]; more: boolean }>):
   return answers.flatMap(answer => answer.items).map(rowOf).filter(row => (row.updatedAt ?? "") >= reached).sort(newestFirst);
 }
 
+/**
+ * The documents the project keeps as rules, as `task-methods` names them and in its order; one that was taken down is not there. A service from
+ * before has none. `unread`: the names, or one of the documents, could not be read just now.
+ */
+async function readManual(api: Api, projectId: string): Promise<{ rows: DocRow[]; unread: boolean }> {
+  let unread = false as boolean;
+  const failed = (error: unknown) => {
+    if (!(error instanceof ServiceError && error.status === 404)) unread = true;
+    return { error: error instanceof ServiceError || error instanceof UnreachableError ? error.failure.message : "没读到。" };
+  };
+  const answer = await api.read<{ rules?: RuleView[] }>(projectPath(projectId, "/task-methods")).catch(failed);
+  const rules = ("error" in answer ? [] : answer.rules ?? []).filter(rule => rule.state !== "taken_down");
+  const rows = await Promise.all(rules.map(async (rule): Promise<DocRow> => {
+    const read = await api.read<DocumentDetail>(projectPath(projectId, `/documents/${rule.documentId}`)).catch(failed);
+    const row = "error" in read ? { id: rule.documentId, title: rule.name, kind: null, status: "published" as const, revisionId: "", adoptedRevisionId: null, updatedAt: null, reportDay: null }
+      : rowOf(read.document);
+    const why = rule.state === "unreadable" ? rule.why : "error" in read ? read.error : undefined;
+    return why === undefined ? row : { ...row, unread: why };
+  }));
+  return { rows, unread };
+}
+
 export async function readShelf(api: Api, projectId: string): Promise<DocShelf> {
   let unkindedUnread = false as boolean;
   /** A service from before `unkinded` refuses the word: the rest is read all the same, and the page says what it could not list. */
@@ -47,15 +73,16 @@ export async function readShelf(api: Api, projectId: string): Promise<DocShelf> 
     unkindedUnread = true;
     return { items: [] as Document[], more: false };
   });
-  const read = await Promise.all(sources.map(async ([tab, queries]) => {
+  const [manual, read] = await Promise.all([readManual(api, projectId), Promise.all(sources.map(async ([tab, queries]) => {
     const answers = await Promise.all(queries.map(readOne));
     // Of one kind they come in the service's order (the daily ones by their day); two kinds together go by when they last changed.
     return { tab, rows: together(answers), more: answers.some(answer => answer.more) };
-  }));
-  const tabs = Object.fromEntries(read.map(({ tab, rows }) => [tab, rows])) as DocShelf["tabs"];
+  }))]);
+  const tabs = { ...Object.fromEntries(read.map(({ tab, rows }) => [tab, notRules(rows, manual.rows)])), manual: manual.rows } as DocShelf["tabs"];
   const one = async (kind: string) => (await api.read<Page<Document>>(projectPath(projectId, `/documents?limit=1&kind=${kind}&status=active`))).items.length > 0;
   const anyReport = tabs.report.length > 0 || await one("other_report") || await one("delivery_report");
-  return { tabs, more: read.filter(item => item.more).map(item => item.tab), anyReport, ...unkindedUnread ? { unkindedUnread: true as const } : {} };
+  return { tabs, more: read.filter(item => item.more).map(item => item.tab), anyReport, ...unkindedUnread ? { unkindedUnread: true as const } : {},
+    ...manual.unread ? { manualUnread: true as const } : {} };
 }
 
 /**
