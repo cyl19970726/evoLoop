@@ -28,18 +28,23 @@ export function stepKind(step: Step): StepKind {
 const isCommand = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" || /^(Command|Bash)$/.test(step.name);
 
 /**
- * A change written as a command: `apply_patch` and nothing else, the patch whole on the line the service gives of it. A line cut off with "…"
- * cannot be told from a patch followed by another command (the engine itself records a patch on its own as a change of files, so those are what
- * come this way), and is a command like any other; so is one with anything before, between or after. Returns the files named.
+ * A change written as a command. The service tells a patch that is all there is to a command by the files it changes, `apply_patch cat.css` or
+ * `apply_patch cat.css 等 3 个`, with none of its text. One that does not gives the line as it was written: then only `apply_patch` and nothing
+ * else counts, the patch whole on the line. A line cut off with "…" cannot be told from a patch followed by another command, and is a command like
+ * any other; so is one with anything before, between or after.
  */
-function patched(step: Step): string[] | null {
+function patched(step: Step): { name: string | null; count: number } | null {
   if (step.kind !== "tool" || !isCommand(step)) return null;
-  const whole = /^apply_patch\s+(?:<<-?\s*(['"]?)(\w+)\1\s+\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s+\2|(['"])\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s*\3)$/
-    .exec(step.preview ?? "");
+  const line = step.preview ?? "";
+  // A name begins with none of what an option, a redirection or a text handed over begins with, and holds none of what joins commands.
+  const told = /^apply_patch ([^\s<>|&;'"$`*…-][^<>|&;'"$`…]*?)(?: 等 (\d+) 个)?$/.exec(line);
+  if (told) return { name: told[1]!, count: Number(told[2] ?? 1) };
+  const whole = /^apply_patch\s+(?:<<-?\s*(['"]?)(\w+)\1\s+\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s+\2|(['"])\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s*\3)$/.exec(line);
   if (!whole) return null;
   // A header begins a line, which here is after a space: one written inside an added line follows its "+".
-  const headers = whole[0].matchAll(/ \*\*\* (?:Update File: (.+?)(?= @@| \*\*\*)|Add File: (.+?)(?= \+| \*\*\*)|Delete File: (.+?)(?= \*\*\*))/g);
-  return [...headers].map(header => { const path = (header[1] ?? header[2] ?? header[3])!; return path.slice(path.lastIndexOf("/") + 1); });
+  const headers = [...whole[0].matchAll(/ \*\*\* (?:Update File: (.+?)(?= @@| \*\*\*)|Add File: (.+?)(?= \+| \*\*\*)|Delete File: (.+?)(?= \*\*\*))/g)];
+  const path = headers[0] && (headers[0][1] ?? headers[0][2] ?? headers[0][3]);
+  return { name: path ? path.slice(path.lastIndexOf("/") + 1) : null, count: headers.length };
 }
 /** Which of the line's kinds each kind of step is. */
 const heads: Record<StepKind, Doing> = { read: "read", search: "read", web: "read", command: "command", tool: "command", edit: "edit", thought: "thinking" };
@@ -48,8 +53,8 @@ export const stepVerbs: Record<StepKind, string> = { read: "读", search: "查",
 /** What the step worked on. */
 export function stepTarget(step: Step): string {
   if (step.kind === "reasoning") return step.body.split("\n")[0]?.replace(/[*#`]/g, "") ?? "";
-  const files = patched(step);
-  if (files) return files.length > 1 ? `${files[0]} 等 ${files.length} 个` : files[0] ?? "文件";
+  const change = patched(step);
+  if (change) return change.count > 1 ? `${change.name} 等 ${change.count} 个` : change.name ?? "文件";
   const summary = step.summary.replace(/^(Read file|List files in|Search in|Changed)\s+/, "");
   return step.preview || (summary !== step.name ? summary : "") || step.name;
 }
@@ -93,7 +98,7 @@ export function groupSummary(steps: readonly Step[], running: boolean): { words:
     const kind = stepKind(step);
     count.set(kind, (count.get(kind) ?? 0) + 1);
     if (failed(step)) failures += 1;
-    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.length || 1);
+    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.count || 1);
   }
   const parts: string[] = [];
   const add = (kind: StepKind, words: (n: number) => string) => { const n = count.get(kind); if (n) parts.push(words(n)); };
@@ -217,7 +222,7 @@ export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; do
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
   if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在处理", target: "", since: null };
   const kind = stepKind(at);
-  if (patched(at)?.length === 0) return { state: "edit", doing: "正在改文件", target: "", since: null };
+  if (patched(at)?.name === null) return { state: "edit", doing: "正在改文件", target: "", since: null };
   return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
 }
 
