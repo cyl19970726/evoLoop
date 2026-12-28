@@ -356,11 +356,16 @@ export class OwnSessionService {
     try { return await opened; } finally { if (this.opening.get(key) === opened) this.opening.delete(key); }
   }
   /** The one a new Session goes on from, if it can be: the owner's own, of the same repository, with its worktree there and no Turn running. */
-  private async source(principal: Principal, projectId: string, id: string, repositoryId: string): Promise<OwnSessionRecord> {
+  private async source(principal: Principal, projectId: string, id: string, { id: repositoryId, path }: { id: string; path: string }): Promise<OwnSessionRecord> {
     const record = await this.read(projectId, records => records.get(id));
     if (!record || record.owner !== principal.actorId) return fail("NOT_FOUND", "找不到要接着的那个会话。");
-    if (record.repository?.id !== repositoryId) fail("INVALID_STATE", "要接着的那个会话不在这个仓库里。");
+    if (record.repository?.id !== repositoryId || record.repository.path !== path) fail("INVALID_STATE", "要接着的那个会话不在这个仓库里。");
     await this.read(projectId, (_, reader) => this.standsStill(record, reader, null));
+    // Stopped, as the refusal says to: what the Turn began writes on until it is stopped as well.
+    if (await this.heldByCommands(projectId, record.sessionId)) {
+      await this.quieted.get(record.sessionId)?.work;
+      if (await this.heldByCommands(projectId, record.sessionId)) fail(ownSessionContinuedBusy, "它上一轮开的命令还没停下来，停好了再来。");
+    }
     if (await repo.outOfReach(record.cwd)) fail("INVALID_STATE", "要接着的那个会话的目录现在读不到。");
     if (!await repo.directoryExists(record.cwd)) fail("INVALID_STATE", "要接着的那个会话的目录不在了。");
     return record;
@@ -386,7 +391,7 @@ export class OwnSessionService {
     const repository = request.mode === "talk" ? null
       : project.repositories.find(value => value.id === request.repositoryId) ?? fail("NOT_FOUND", "找不到这个仓库。");
     let branch: string | null = null, baseRef: string | null = null, baseCommit: string | null = null;
-    const since = this.deps.now(), source = request.continues ? await this.source(principal, projectId, request.continues, repository!.id) : null;
+    const since = this.deps.now(), source = request.continues ? await this.source(principal, projectId, request.continues, repository!) : null;
     if (repository && request.branch !== undefined) {
       // Only a branch the list itself offers: the string is then one git gave us, not one a client made up.
       await repo.checkBranchName(repository.path, request.branch);
@@ -415,8 +420,7 @@ export class OwnSessionService {
     if (source) {
       // What is kept goes under this ID: not over what one that is being made still needs.
       if (await this.read(projectId, records => records.get(request.id))) fail("ALREADY_EXISTS", "这个会话编号已经用过了。");
-      const carried = await repo.carry(source.cwd, request.id).catch(error => { throw error instanceof DomainError ? error : new DomainError("INVALID_STATE", `那边现在的样子没存下来：${said(error)}`); });
-      baseCommit = carried.commit;
+      baseCommit = await repo.carry(source.cwd, request.id, source.branch).catch(error => { throw error instanceof DomainError ? error : new DomainError("INVALID_STATE", `那边现在的样子没存下来：${said(error)}`); });
       // What it changes is all that the main line has not, what was done there included.
       baseRef = (await repo.defaultTip(repository!.path, repository!.defaultBranch).catch(() => null))?.ref ?? source.baseRef;
     }
@@ -854,7 +858,7 @@ export class OwnSessionService {
     const found = await this.read(record.projectId, records => records.unreadable(record.sessionId));
     if (!found.stuck) {
       if (record.problem !== HISTORY_LOST) return false;
-      await this.move(record, { problem: null });
+      await this.move(record, { problem: await this.missing(record) });
     } else if (found.hadTurn || record.attempts >= 3) {
       // Three replacements that could not be read either is not something another one puts right.
       if (record.problem === HISTORY_LOST) return false;
@@ -866,6 +870,9 @@ export class OwnSessionService {
     }
     return true;
   }
+
+  /** What did not come along from the Session it goes on from: said again wherever another problem took its place before it was open. */
+  private missing(record: OwnSessionRecord): Promise<string | null> { return record.mode === "branch_new" ? repo.notCarried(record.cwd) : Promise.resolve(null); }
 
   /** What came of another model, or of a change made elsewhere. */
   private async followModel(record: OwnSessionRecord): Promise<boolean> {
@@ -883,11 +890,10 @@ export class OwnSessionService {
     if (!config || !principal) return;
     let record = input;
     if (!record.prepared) {
-      let missing: string | null = null;
       try {
         await repo.makeWorkingCopy({ mode: record.mode, repository: record.repository?.path ?? null, cwd: record.cwd,
           branch: record.branch, baseCommit: record.baseCommit });
-        if (record.mode === "branch_new") missing = await repo.layOut(record.cwd, record.id);
+        if (record.mode === "branch_new") await repo.layOut(record.cwd, record.id);
         const prepare = config.repositories.find(value => value.id === record.repository?.id)?.prepare;
         if (prepare && record.repository) await repo.prepareWorkingCopy(record.cwd, prepare, this.halt.signal);
         if (record.repository) await repo.rememberIgnored(record.cwd);
@@ -896,7 +902,7 @@ export class OwnSessionService {
         if (!this.stopped) await this.move(record, { state: "failed", problem: `工作目录没建好：${said(error)}` });
         return;
       }
-      record = await this.move(record, { prepared: true, ...(missing ? { problem: missing } : {}) });
+      record = await this.move(record, { prepared: true });
       if (record.mode === "branch_new") await repo.dropCarried(record.repository!.path, record.id).catch(() => undefined);
       if (record.repository) void this.deps.hooks?.warm?.(record.cwd).catch(() => undefined);
     }
@@ -921,13 +927,14 @@ export class OwnSessionService {
     }
     if (session.state === "unknown") await this.move(record, { state: "failed", problem: "会话没建起来（引擎没有确认），可以重试。" });
     else if (session.state === "ready") {
+      const missing = await this.missing(record);
       // Speaking into a running Turn needs the Role and the Session to know each other; that is written with the state.
       await this.deps.uow.transaction(record.projectId, async tx => {
         const role = await tx.getRole(record.roleId);
         await tx.addSessionBinding({ projectId: record.projectId, id: this.deps.newId(), roleId: record.roleId, sessionId: record.sessionId,
           roleRevisionId: role!.currentRevisionId, actorId: record.owner, note: "使用者自己开的会话", createdAtUtc: this.deps.now() });
         // A problem already on the record says why this Session replaced another; it stays for the owner to read.
-        if (!await store(tx).update({ ...record, state: "open", version: record.version + 1 }))
+        if (!await store(tx).update({ ...record, state: "open", problem: record.problem ?? missing, version: record.version + 1 }))
           throw new DomainError("VERSION_CONFLICT", "the own Session changed while it was being worked on");
       });
       this.deps.nudge();

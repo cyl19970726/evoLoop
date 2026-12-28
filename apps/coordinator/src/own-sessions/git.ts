@@ -663,36 +663,57 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
 // ---- what a worktree has now, for another Session that goes on from there ----
 
 const CARRIED = "refs/evoloop/carried", LOST_MS = 86_400_000;
-export interface Carried {
-  /** Where the new branch begins: what is checked out there. */
-  commit: string;
-  /** What stays there, for the owner to read; null when nothing does. */
-  missing: string | null;
-}
-/** Keeps what a worktree has now for the Session `id`, what is not committed included, under a ref of its own. The worktree, its index and its branch are left alone. */
-export async function carry(cwd: string, id: string): Promise<Carried> {
+const named = (names: readonly string[]) => `${names.slice(0, 8).join("、")}${names.length > 8 ? ` 等 ${names.length} 处` : ""}`;
+/**
+ * Keeps what a worktree has now for the Session `id`, what is not committed included, under a ref of its own, and answers the commit the new
+ * branch begins with: what is checked out there. The worktree, its index and its branch are left alone. What of it stays there is written into
+ * what is kept: `branch`, that Session's own, can have commits that what is checked out has not.
+ */
+export async function carry(cwd: string, id: string, branch: string | null): Promise<string> {
   const directory = await gitDirectory(cwd), under = (name: string) => existsSync(join(directory, name));
   // Its branch still stands where it was, and what is checked out has a part of its commits.
   if (under("rebase-merge") || under("rebase-apply")) throw new DomainError("INVALID_STATE", "那边有一次变基做到一半，先做完或者撤掉，再从它那里接着做。");
   const state = await workingState(cwd), all = await ownRepositories(cwd);
   const { submoduleCommits } = await withLocal(await innerGitDirectories(cwd, all), await pointedAt(cwd), state.nested);
   // Submodules and repositories inside with something that is in no commit of this repository.
-  const left = [...new Set([...state.nested, ...submoduleCommits, ...all])].sort();
-  const missing = [left.length ? `没带过来：${left.slice(0, 8).join("、")}${left.length > 8 ? ` 等 ${left.length} 处` : ""}。那是单独的仓库，里面没提交的和没推的还在原来那个会话的目录里。` : "",
-    // Its files come along, half done; that it was a merge does not.
-    ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].some(under) ? "那边有一次合并没做完：改到一半的文件带过来了，合并要重新做。" : ""].join("") || null;
-  const kept = await commitOf(cwd, state.tree, `what own session ${id} begins with${missing ? `\n\n${missing}` : ""}`);
+  const inner = [...new Set([...state.nested, ...submoduleCommits, ...all])].sort();
+  const beyond = branch ? Number(await attempt(cwd, ["rev-list", "--count", `refs/heads/${branch}`, "--not", "HEAD"])) : 0;
+  const notes = [
+    beyond ? `那边没停在自己分支的最后，${branch} 上还有 ${beyond} 个提交没带过来。` : "",
+    (await putAside(directory)).length ? "那边合并以前先收起来的改动没带过来，还在原来那个会话的目录里。" : "",
+    // The files come along, half done; that it was a merge does not.
+    ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"].some(under) ? "那边有一次合并没做完：改到一半的文件带过来了，合并要重新做。"
+      : await line(cwd, ["diff", "--name-only", "--diff-filter=U"]) ? "那边有冲突没解完，文件带着冲突的记号过来了。" : ""].filter(Boolean);
+  const kept = await commitOf(cwd, state.tree, `what own session ${id} begins with\n\n${JSON.stringify({ inner, notes })}`);
   await git(cwd, ["update-ref", `${CARRIED}/${id}`, kept]);
-  return { commit: await line(cwd, ["rev-parse", `${kept}^`]), missing };
+  return line(cwd, ["rev-parse", `${kept}^`]);
 }
-/** Lays it out in the worktree just made for that Session: what was not committed is not committed here. Answers what is missing. Nothing for one that goes on from none. */
-export async function layOut(cwd: string, id: string): Promise<string | null> {
+const left = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-not-carried"]);
+/**
+ * Lays it out in the worktree just made for that Session: what was not committed is not committed here. What is not here then, whatever git
+ * had against it, is written down in the worktree's own git directory (`notCarried`). Does nothing for one that goes on from none.
+ */
+export async function layOut(cwd: string, id: string): Promise<void> {
   const kept = await line(cwd, ["for-each-ref", "--format=%(objectname)", `${CARRIED}/${id}`]);
-  if (!kept) return null;
+  if (!kept) return;
   await git(cwd, ["read-tree", "-m", "-u", "HEAD", kept], { timeoutMs: 600_000 });
   await git(cwd, ["reset", "--quiet"], { timeoutMs: 120_000 });
-  return await line(cwd, ["log", "-1", "--format=%b", kept]) || null;
+  const { inner, notes } = JSON.parse(await line(cwd, ["log", "-1", "--format=%b", kept])) as { inner: string[]; notes: string[] };
+  const differ = async () => (await changedBetween(cwd, kept, (await workingState(cwd)).tree)).filter(name => !inner.includes(name));
+  let files = await differ();
+  if (files.length) {
+    // Ignored, and tracked there all the same: git has to know of them here too, or nobody would hear of them again.
+    const ignored = new Set((await git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { maxBuffer: WHOLE_INDEX })).split("\0"));
+    const hidden = files.filter(name => ignored.has(name));
+    for (let n = 0; n < hidden.length; n += 500) await git(cwd, ["--literal-pathspecs", "add", "--intent-to-add", "--force", "--", ...hidden.slice(n, n + 500)]);
+    if (hidden.length) files = await differ();
+  }
+  const missing = [files.length ? `没带过来：${named(files)}，还在原来那个会话的目录里。` : "",
+    inner.length ? `没带过来：${named(inner)}。那是单独的仓库，里面没提交的和没推的还在原来那个会话的目录里。` : "", ...notes].join("");
+  await writeFile(await left(cwd), missing);
 }
+/** What the Session that this one goes on from had and this one has not, for the owner to read; null when that is nothing. */
+export const notCarried = (cwd: string): Promise<string | null> => left(cwd).then(path => readFile(path, "utf8")).then(text => text || null, () => null);
 export const dropCarried = (repository: string, id: string) => git(repository, ["update-ref", "-d", `${CARRIED}/${id}`]);
 /** Those of a day ago that no Session waits for: the service was stopped before it wrote the Session down, or after it had laid them out. */
 export async function dropLostCarried(repository: string, waiting: ReadonlySet<string>, now: Date): Promise<void> {

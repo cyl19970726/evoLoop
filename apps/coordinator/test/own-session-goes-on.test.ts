@@ -48,7 +48,7 @@ test("pressed twice there is one; asked for with something else under the same n
 });
 
 test("killed right after it was asked for: the uncommitted work is there once the service is back, also when that one went on meanwhile", async () => {
-  const request = asking(id); await ok("/own-sessions", request); await crash(); writeFileSync(join(cwd, "src/money.js"), "later there\n");
+  const request = asking(id); await ok("/own-sessions", request); await crash(); assert.equal(refs(), `refs/evoloop/carried/${request.id}`, "it was not made yet"); writeFileSync(join(cwd, "src/money.js"), "later there\n");
   await over(request.id); const here = await place(request.id); assert.equal(read(here, "src/money.js"), "half done\n"); assert.ok(existsSync(join(here, "新的.txt"))); assert.equal(refs(), "");
   writeFileSync(join(cwd, "src/money.js"), "half done\n");
 });

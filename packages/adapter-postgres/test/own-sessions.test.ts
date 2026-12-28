@@ -1465,3 +1465,27 @@ test("a Turn begins and ends in a Session while what it has is read for another 
     await assert.rejects(service.create(owner, projectId, { ...request("又一个", { continues: view.id }), id: asked.id }), (error: unknown) => error instanceof DomainError && ["ALREADY_EXISTS", "BRANCH_TAKEN"].includes(error.code));
   } finally { await service.stop(); service = before; }
 });
+
+test("stopped as it was told to, a command of that Turn writes on: refused until none is left", async () => {
+  const { view } = await started("停了还在写"), before = service; let there: "gone" | "cannot be told" = "cannot be told", looks = 0;
+  const looking = () => new OwnSessionService({ ...deps, hooks: { leftRunning: async () => { looks += 1; if (there === "gone") return []; throw new Error("cannot be told"); } } });
+  await working(view.sessionId); service = looking();
+  try {
+    const asked = request("接着做", { continues: view.id }), busy = (words: RegExp) => (error: unknown) => code("OWN_SESSION_CONTINUED_BUSY")(error) && words.test((error as Error).message);
+    await assert.rejects(service.create(owner, projectId, asked), busy(/正跑着一轮/)); assert.equal(looks, 0);
+    await pool.query("UPDATE session_message_processing SET interrupt_operation_id=$3 WHERE project_id=$1 AND session_id=$2 AND state='running'", [projectId, view.sessionId, randomUUID()]); await turnsStop(view.sessionId);
+    await assert.rejects(service.create(owner, projectId, asked), busy(/命令还没停下来/)); assert.ok(looks > 1); assert.equal(refs().includes("refs/evoloop/carried/"), false);
+    // Looked at for the first time, as when the page had it kept: it waits for the answer, and nobody has to press twice.
+    await service.stop(); service = looking(); there = "gone"; assert.equal((await service.create(owner, projectId, asked)).id, asked.id);
+  } finally { await service.stop(); service = before; }
+});
+
+test("what did not come along is said also after another problem took its place: not made at first, or replaced before its first Turn", async () => {
+  const { view, tree } = await started("里面有个仓库"); git(tree, "init", "-q", "里面的"); writeFileSync(join(tree, "里面的/f"), "1");
+  const made = await service.create(owner, projectId, request("接着做", { continues: view.id })), now = () => service.get(owner, projectId, made.id); await service.kick(projectId, made.id);
+  assert.equal((await pool.query("UPDATE runtime_session SET state='unknown',version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='reserved'", [projectId, made.sessionId])).rowCount, 1);
+  await service.kick(projectId, made.id); assert.match((await now()).problem!, /^会话没建起来/); await service.retry(owner, projectId, made.id, randomUUID());
+  let opened = await open({ id: made.id, sessionId: (await now()).sessionId }); assert.equal(opened.state, "open"); assert.match(opened.problem!, /^没带过来：里面的。/);
+  await unreadable(opened.sessionId); await service.kick(projectId, made.id); const replaced = await now(); assert.notEqual(replaced.sessionId, opened.sessionId);
+  opened = await open({ id: made.id, sessionId: replaced.sessionId }); assert.equal(opened.state, "open"); assert.match(opened.problem!, /^没带过来：里面的。/);
+});
