@@ -1378,7 +1378,7 @@ test("today: what a Session of one's own does, while its role stands still, is s
   const lineOf = async (on: any, title: string) => {
     await on.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
     await on.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "协作" }).click();
-    const line = on.getByRole("region", { name: "正常等着", exact: true }).getByRole("listitem").filter({ hasText: title });
+    const line = on.getByRole("region", { name: "没耽搁", exact: true }).getByRole("listitem").filter({ hasText: title });
     await line.waitFor({ timeout: 5_000 });
     return (await line.innerText()).replace(/\s+/g, " ");
   };

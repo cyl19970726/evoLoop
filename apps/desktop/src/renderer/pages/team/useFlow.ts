@@ -1,6 +1,6 @@
 /**
  * The open work as it stands now (shared/steps.ts), from the five readings that tell it, and what was written of the pieces that wait too long. 协作
- * lists it, 成员 says how much of it waits, and 今天 says 停住了 of what stands with somebody: all go by this one, so that they say the same.
+ * lists it, 成员 says how much of it is held up, and 今天 says 停住了 of what stands with somebody: all go by this one, so that they say the same.
  */
 import { useState } from "react";
 import { dayOf, turned } from "../../../shared/day";
