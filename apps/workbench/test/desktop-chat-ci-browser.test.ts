@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
-import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, type Scene, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, type Scene, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass, openWork } from "./desktop-pages-harness";
 
 // Today with one stopped agent, and a Task under way that is its.
 const stoppedDay = (recovery: unknown, tasks = [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }]) => ({
   chat: failedChat(), recovery, resources: {
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }),
-    "resource:openWork": read({ tasks, more: false }),
+    "resource:openWork": openWork(tasks),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
   }, clock: "2026-01-01T09:00:00Z" });
 
@@ -768,7 +768,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const tasks = Array.from({ length: 300 }, (_, n) => ({ id: uuid(1000 + n), title: `事项 ${n + 1}`, state: "in_progress", owner: uuid(100), updatedAt: at(1), createdAt: at(1) }));
     const finished = Array.from({ length: 30 }, (_, n) => ({ ...tasks[n]!, id: uuid(2000 + n), title: `办完 ${n + 1}`, state: "done" }));
     const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
-    const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
+    const { page } = await open(t, dist, { resources: { "resource:openWork": openWork(tasks), "resource:closings": read({ day, tasks: finished, more: false }) } });
     await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
     const doing = page.getByRole("region", { name: "正在做" }), done = page.getByRole("region", { name: "今天上线的" });
     await doing.getByRole("button", { name: "还有 292 件" }).click();
@@ -787,7 +787,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const task = (n: number, state: string) => ({ id: uuid(3000 + n), title: `重读 ${n + 1}`, state, owner: uuid(100), updatedAt: at(1), createdAt: at(1) });
     const doing = Array.from({ length: 8 }, (_, n) => task(n, "in_progress")), finished = Array.from({ length: 24 }, (_, n) => task(8 + n, "done"));
     const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
-    const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks: doing, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
+    const { page } = await open(t, dist, { resources: { "resource:openWork": openWork(doing), "resource:closings": read({ day, tasks: finished, more: false }) } });
     await toToday(page);
     // Those being done are read, and the done ones shown: whether something of one could not be looked at is only in its own record.
     await page.waitForFunction(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size === 32, undefined, { timeout: 3_000 });

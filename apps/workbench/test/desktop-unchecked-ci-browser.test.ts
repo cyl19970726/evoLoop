@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
-import { modulePath, skip, uuid, taskId, sessionId, sessionKey, at, read, words, turn, chatOf, stood, open, pages, push, toToday } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, taskId, sessionId, sessionKey, at, read, words, turn, chatOf, stood, open, pages, push, toToday, openWork } from "./desktop-pages-harness";
 import { waitingMap } from "./desktop-task-kit";
 
 const tester = uuid(101), resource = `resource:task:${taskId}`;
@@ -154,7 +154,7 @@ test("the Task's page: the box that closes and the tab say one thing of what sta
   const again = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
     "resource:goalMap": placed("rework"), [resource]: made([passed], [bad], sent), "resource:team": team,
     // In 正在做 with nobody here to go to, the row opens the Task itself.
-    "resource:openWork": read({ tasks: [{ id: taskId, title: "结算页金额换行", owner: uuid(999), state: "in_progress" }], more: false }),
+    "resource:openWork": openWork([{ id: taskId, title: "结算页金额换行", owner: uuid(999), state: "in_progress" }]),
     "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
   await toToday(again.page);
   await again.page.getByRole("region", { name: "正在做" }).getByText("结算页金额换行", { exact: true }).click();

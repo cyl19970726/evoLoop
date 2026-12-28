@@ -3,11 +3,9 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
-import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass, inHand, openWork } from "./desktop-pages-harness";
 import { longerThan, rowsAt } from "./helpers/text-rows";
 
-/** A row of the open work as the main process has it: being made, by whom. */
-const inHand = (by: string | null, more: object = {}) => ({ step: "做", waits: "work", since: at(2), by, from: null, back: false, ...more });
 /** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
 function projectOf(count: number) {
   const now = Date.parse(at(0)), shares: Array<[string, number]> = [["used", 38], ["handed_over", 24], ["waiting_you", 6], ["waiting_other", 9], ["rework", 4], ["doing", 7], ["not_started", 8], ["cancelled", 4]];
@@ -870,7 +868,7 @@ function underWay() {
   const mapped = (n: number, place: string, forYou: boolean) => ({ id: tasks[n]!.id, title: tasks[n]!.title, goalId: null, stageId: null, place, since: at(n), waitingOn: null, waitingTaskId: null,
     owner: uuid(100), forYou, closed: false, useDueAt: null, sessionId: null, pullRequest: null });
   const map = (places: Array<[string, boolean]>) => read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: places.map(([place, forYou], n) => mapped(n, place, forYou)) });
-  const resources = { "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+  const resources = { "resource:openWork": openWork(tasks), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }] }),
     "resource:goalMap": map([["waiting_you", true], ["handed_over", true], ["doing", false]]) };
   return { tasks, map, resources };
@@ -1005,7 +1003,7 @@ test("today: what went live today stands in one list, and is ticked only where i
   const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
     // 开发乙 is at something, and its one Task is among what went live: it is still shown as at work.
     "resource:team": read({ members: [member("m1", "开发甲", uuid(100), sessionId, "idle"), member("m2", "开发乙", uuid(102), uuid(202), "working")] }),
-    "resource:goalMap": map(tasks), "resource:openWork": read({ tasks: [work(used, "in_progress", uuid(102)), work(before), work(doing), work(bad)], more: false }),
+    "resource:goalMap": map(tasks), "resource:openWork": openWork([work(used, "in_progress", uuid(102)), work(before), work(doing), work(bad)]),
     "resource:closings": read({ day: "2026-01-01", tasks: [work(closedUsed, "done"), work(closedOnly, "done"), work(oldClosed, "done")], more: false }),
     [`resource:task:${oldClosed}`]: detail(oldClosed, 0, "昨天就对过了", [], "good", "2025-12-31T02:20:00.000Z"),
     // Unlooked at before it was out and by nobody since: the dot all the same, whatever was said of its use.
@@ -1309,7 +1307,7 @@ test("today: that whoever made it stands still is not said of a Task that is out
     revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null }, basis: null, proposal: { consumer: uuid(101) },
     deliveries: one.handed ? [{ id: uuid(600 + n), taskRevisionId: "rev", technicalResult: "passed", technicalEvidence: "", createdAt: at(3), artifactRef: "repo:a.md", artifactRevision: "1", projectId: uuid(1), actorId: uuid(100) }] : [],
     observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null })]));
-  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { ...details, "resource:goalMap": goalMap, "resource:openWork": read({ tasks, more: false }),
+  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { ...details, "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
     [`resource:role:${uuid(100)}`]: read({ id: uuid(100), proposal: { title: "开发" } }),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }), "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] },
       { id: "m2", name: "验收甲", roleId: uuid(106), chat: { sessionKey: "owned:tried" }, sessionId: uuid(206), state: "idle", sessionIds: [uuid(206)] }] }) } });
@@ -1330,7 +1328,7 @@ test("today: 停住了 is said of what stands with somebody, whoever's Task it i
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
     stageId: null, place: "doing", since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) });
   const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
-  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:goalMap": goalMap, "resource:openWork": read({ tasks, more: false }),
+  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:team": read({ members: [seat("m1", "开发甲", dev, "blocked", sessionId), seat("m2", "开发乙", dev, "working", other), seat("m3", "整理", tidy, "idle", uuid(203))] }) } });
   await toToday(page);
@@ -1359,7 +1357,7 @@ test("today: that who does it stands still is said before 返工, always with a 
     revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null }, basis: null, proposal: null, deliveries: [], observations: [],
     closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null })]));
   const { page } = await open(t, dist, { chat: failedChat(), recovery: { ...stopped(true), causeTaskId: tasks[1]!.id }, resources: { ...details, "resource:goalMap": goalMap,
-    "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:openWork": openWork(tasks), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
   await toToday(page);
   await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
@@ -1389,7 +1387,7 @@ test("today: one that has a card under 等你 says 等你 in 正在做, in yello
     const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
     // A question is asked about the first of them only.
     const ask = { ...request(["照现在的做", "先放着"]), title: "地址太长时换行还是缩小？", detail: "地址太长时换行还是缩小？", taskId: tasks[0]!.id };
-    return { tasks, chat: chatOf([], []), resources: { ...details, "resource:goalMap": goalMap, "resource:decisions": decided([ask]), "resource:openWork": read({ tasks, more: false }),
+    return { tasks, chat: chatOf([], []), resources: { ...details, "resource:goalMap": goalMap, "resource:decisions": decided([ask]), "resource:openWork": openWork(tasks),
       "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
       "resource:team": read({ members: [seat("m1", "开发甲", dev, "working", sessionId), seat("m3", "开发乙", halted, "blocked", its)] }), [`resource:recovery:${its}`]: read(stopped(false)) } };
   };
@@ -1431,7 +1429,7 @@ test("today: back from a Task opened in 正在做, its row is in sight, the list
   const dist = await pages();
   // Nine Tasks nobody here does, the first of which comes in only later.
   const tasks = Array.from({ length: 9 }, (_, n) => ({ id: uuid(600 + n), title: `第 ${n} 件活`, owner: uuid(101), state: "in_progress" }));
-  const work = (listed: typeof tasks) => read({ tasks: listed, more: false }), last = uuid(608);
+  const work = (listed: typeof tasks) => openWork(listed), last = uuid(608);
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null, stageId: null, since: at(n),
     place: "waiting_other", waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) });
   const detail = read({ task: { ...tasks[8]!, content: "", currentRevisionId: "rev", version: 3 }, revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null },
