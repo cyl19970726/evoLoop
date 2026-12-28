@@ -148,6 +148,7 @@ import { OrdinaryRunSealPump } from "./ordinary-run-submission/pump.js";
 import { nominatorClass, senderClassesFrom, senderFromMessage, type SenderClass, type SenderFrom } from "./session-messages/sender.js";
 import { lineRecipientConfig, resolveLineRecipient } from "./session-line/recipient.js";
 import { projectTimeZoneReader } from "./project-time-zone.js";
+import { besideConfiguration as bookBesideConfiguration, Subscriptions } from "./subscriptions/service.js";
 import { ownSessionOwner, ownerFault } from "./own-sessions/owner.js";
 import { OwnSessionSnapshot } from "./own-sessions/snapshot.js";
 import { createSessionUsability } from "./runtime/session-usability.js";
@@ -1425,6 +1426,8 @@ const app = await buildServer({ service, ...ownSessionRoutes, credentials, obser
   objectJumpPool: pool,
   goalMapPool: pool, personsOf, projectTimeZone,
   outsideSchedules, outsideTroubles: projectId => outsideWatch.troubles(projectId),
+  subscriptions: new Subscriptions({ pointer: bookBesideConfiguration(process.env.EVOLOOP_INTEGRATIONS_FILE), pool, timeZone: projectTimeZone, ownTimeZone: async () => configuredUsageTimeZone,
+    hidden: (projectId, sessionIds, actorId) => ownSessions.hidden(projectId, sessionIds, actorId), log: line => console.warn(line) }),
   capabilityTrials,
   ...taskRoutes({ pool, clock, service, personsOf }),
   workBoard: { reads: workBoardReads, hub: schedEventHub, usability: sessionUsability }, sessionUsability,
