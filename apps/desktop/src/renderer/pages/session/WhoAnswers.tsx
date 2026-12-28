@@ -2,7 +2,7 @@
  * Who answers in a session of one's own, to be pressed (canvas board 103): another model of the same company, or another step, from the next Turn
  * on. The box says the new one only once the service has answered. Where nothing can be changed it is said as it always was.
  */
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Clock3, LoaderCircle } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@evoloop/ui";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
@@ -44,6 +44,8 @@ export function WhoAnswers({ session: listed, instead, plain }: { session: OwnSe
   // An older service says no `effort` of a session: it can change neither. What can be pressed and what is said are apart: a change that waits, or
   // did not come about, is said also where there is nothing left to pick.
   const changeable = session.effort !== undefined && session.state === "open" && (same.some(item => item.model !== wanted.model.model) || depth.efforts.length > 1);
+  // Nothing left to press while the menu is up: it goes with its button, and the page it keeps aside comes back.
+  useEffect(() => { if (open && !changeable) setOpen(false); }, [open, changeable, setOpen]);
   if (!changeable && !session.next && !said) return plain;
 
   const change = async (model: string, effort: string | null) => {

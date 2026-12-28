@@ -152,14 +152,24 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await tab(page, /预览/).click();
     const asked = (name: string) => page.evaluate((wanted: string) => (window as any).sent.filter((item: any) => item[0] === wanted).length, name);
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.show"), undefined, { timeout: 5_000 });
-    const before = await asked("preview.show");
     assert.equal(await asked("preview.hide"), 0);
-    await page.getByRole("group", { name: "谁在答" }).getByRole("button").click();
+    const press = () => page.getByRole("group", { name: "谁在答" }).getByRole("button").click();
+    const back = (count: number) => page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "preview.show").length > n, count, { timeout: 5_000 });
+    await press();
     await page.getByRole("menu").waitFor({ timeout: 5_000 });
     assert.equal(await asked("preview.hide"), 1, "the page stays over the menu");
+    // Counted while the menu is up: nothing is shown under it.
+    let before = await asked("preview.show");
     await page.keyboard.press("Escape");
     await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
-    await page.waitForFunction((count: number) => (window as any).sent.filter((item: any) => item[0] === "preview.show").length > count, before, { timeout: 5_000 });
+    await back(before);
+    // The button goes while its menu is up (there is nothing else left to pick): the page comes back all the same.
+    await press();
+    await page.getByRole("menu").waitFor({ timeout: 5_000 });
+    before = await asked("preview.show");
+    await push(page, "resource:ownOptions", read({ allowed: true, reason: null, repositories: [], models: [{ ...models[0], efforts: ["medium"] }], terminal: false }));
+    await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
+    await back(before);
   });
 
   await t.test("narrowed and widened again, a page they typed in is still the one there", async t => {
