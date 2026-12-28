@@ -69,6 +69,7 @@ test("the structured Codex error fields decide before any text", () => {
   assert.equal(byStatus(401)?.category, "authentication_failed");
   assert.equal(byStatus(429)?.category, "rate_limited");
   assert.equal(byStatus(403)?.category, "provider_rejected", "a 403 is a rejected request, not a reason to pause every Session");
+  assert.equal(classify("unexpected status 404 Not Found: no such model", { httpConnectionFailed: { httpStatusCode: 404 } })?.category, "provider_rejected", "as the engine reports a model its gateway does not know");
   assert.equal(byStatus(503)?.category, "provider_unavailable");
   assert.equal(classify("overloaded", "serverOverloaded")?.category, "provider_unavailable");
   assert.equal(classify("the stream ended", { responseStreamDisconnected: { httpStatusCode: null } })?.category, "connection_lost");

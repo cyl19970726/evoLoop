@@ -273,7 +273,7 @@ export class OwnSessionService {
     return { projectId: record.projectId, id: record.id, seatId: record.seatId, sessionId: record.sessionId,
       sessionKey: `owned:${record.sessionId}`, title: record.title, mode: record.mode,
       repository: record.repository ? { id: record.repository.id, name: record.repository.name } : null, branch: record.branch,
-      ...this.models.shown(record, facts.model), state: record.state, problem,
+      ...await this.models.shown(record, facts.model), state: record.state, problem,
       firstMessage: facts.first?.state === "held" ? { messageId: facts.first.messageId, text: facts.first.content } : null,
       activity: starting ? "starting" : facts.activity, waitingYou: facts.waiting, ...(troubles?.length ? { troubles } : {}), changes, pullRequest: record.pullRequest, ...work ? { work } : {},
       createdAt: record.createdAt, lastAt: facts.lastSaid && facts.lastSaid > record.lastAt ? facts.lastSaid : record.lastAt,
@@ -346,6 +346,8 @@ export class OwnSessionService {
       if (prior.requestHash !== requestHash) fail("OPERATION_REUSED", "这个操作编号已经用过了。");
       return this.get(principal, projectId, request.id);
     }
+    // Taken into the contract ahead of what does it: one that quietly began on the main line would be missing what it was opened for.
+    if (request.continues !== undefined) fail("INVALID_STATE", "现在还不能带着要点新开一个会话。");
     return this.begin(principal, project, request, requestHash);
   }
   /**

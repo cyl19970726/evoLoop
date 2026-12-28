@@ -64,8 +64,12 @@ export interface OwnSessionOperation { operationId: string; ownSessionId: string
 /** Put aside or ending, an own Session takes up no words that wait; before its pull request they still go to the agent. */
 export const ownSessionSetAside = (value: Pick<OwnSessionRecord, "state" | "pullRequestMessageId">) =>
   value.state === "kept" || value.state === "ending" && !value.pullRequestMessageId;
-/** What the Session's next Turn is asked with, since when, and whether one has begun with it. `rejected`: the engine was told of it at once, and did not take it. */
-export interface OwnSessionModelNow { model: string; effort: string | null; since: string; begun: boolean; rejected: boolean }
+/**
+ * What the Session's next Turn is asked with, since when, and whether one has begun with it. `rejected`: the engine was told of it at once, and did not take it.
+ * `last`: what the newest Turn that did not fail was asked with, whatever was changed since; null when there is none.
+ */
+export interface OwnSessionModelNow { model: string; effort: string | null; since: string; begun: boolean; rejected: boolean;
+  last: { model: string; effort: string | null; running: boolean } | null }
 /** How a Turn went. */
 export interface OwnSessionTurnEnd { messageId: string; nativeTurnId: string | null; state: "dispatching" | "running" | "unknown" | "completed" | "failed"; failure: string | null; failureCategory: string | null; stopped: boolean }
 /** A Turn of the Session that is not known to be over. */
