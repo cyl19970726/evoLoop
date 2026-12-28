@@ -97,17 +97,15 @@ export function duration(ms: number): string {
 /** How long a command has been running, by the whole second. */
 export const elapsed = (since: string, now: number): string => duration(Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000));
 
-/** From the first step's start to the last one's end; without times, the sum of what they took. */
-export function spent(steps: readonly Step[]): number {
-  let from = Infinity, to = -Infinity, sum = 0;
+/** From the first step's start to the last one's end, so that steps at the same time count once. Null: when one of them was is not known. */
+function spent(steps: readonly Step[]): number | null {
+  let from = Infinity, to = -Infinity;
   for (const step of steps) {
-    const took = step.kind === "tool" ? step.durationMs ?? 0 : 0;
-    sum += took;
     const at = step.occurredAt ? Date.parse(step.occurredAt) : NaN;
-    if (!Number.isFinite(at)) continue;
-    from = Math.min(from, at); to = Math.max(to, at + took);
+    if (!Number.isFinite(at)) return null;
+    from = Math.min(from, at); to = Math.max(to, at + (step.kind === "tool" ? step.durationMs ?? 0 : 0));
   }
-  return to > from ? to - from : sum;
+  return to - from;
 }
 
 /** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". `cut`: the command that was at work when the Turn was stopped, which did not fail; the card says where it stopped. */
@@ -130,7 +128,7 @@ export function groupSummary(steps: readonly Step[], running: boolean, cut: stri
   add("tool", n => `用了 ${n} 次工具`);
   if (!parts.length) parts.push(`想了 ${count.get("thought") ?? 0} 次`);
   const took = spent(steps);
-  if (!running && took >= 1000) parts.push(`用时 ${duration(took)}`);
+  if (!running && took !== null && took >= 1000) parts.push(`用时 ${duration(took)}`);
   return { words: parts.join("，"), failures };
 }
 

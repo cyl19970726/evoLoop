@@ -62,15 +62,19 @@ test('zero or unusable Item timings do not create an elapsed value, and previews
   assert.equal(live?.kind==='entry'&&live.entry.kind==='tool'&&live.entry.durationMs,400);
 });
 
-test('a step told only by its end and how long it took began that much earlier, live and read again',async()=>{
+test('when a step began: as it is told, on the step itself too, else as long before its end as it took, live and read again',async()=>{
   const item={id:'slow',type:'commandExecution',command:'sleep 40',status:'completed',exitCode:0,durationMs:40_000},ended=1_700_000_040_000,began='2023-11-14T22:13:20.000Z';
   const live=(more:object,of:object=item)=>{const update=mapWorkspaceEvent('item/completed',{threadId:'thread',turnId:'turn',item:of,...more},binding,'now');return update?.kind==='entry'&&update.entry.kind==='tool'?[update.entry.occurredAt,update.entry.durationMs]:null;};
   assert.deepEqual(live({completedAtMs:ended}),[began,40_000]);
   assert.deepEqual(live({},{...item,completedAtMs:ended}),[began,40_000],'told on the item itself');
   assert.deepEqual(live({startedAtMs:ended-41_000,completedAtMs:ended}),['2023-11-14T22:13:19.000Z',40_000],'its start is told');
+  assert.deepEqual(live({completedAtMs:ended},{...item,startedAtMs:ended-41_000,completedAtMs:ended}),['2023-11-14T22:13:19.000Z',40_000],'its start is told on the item, beside it only the end');
+  assert.deepEqual(live({completedAtMs:ended},{...item,startedAtMs:0}),[began,40_000],'nought is no time');
   assert.deepEqual(live({completedAtMs:ended},{...item,durationMs:null}),['2023-11-14T22:14:00.000Z',null],'how long is not known');
-  const reader=fake(method=>method==='thread/read'?meta():method==='thread/items/list'?{data:[{turnId:'turn',completedAtMs:ended,item}],nextCursor:null}:{data:[{id:'turn',status:'completed'}],nextCursor:null});
-  assert.equal((await reader.read(binding)).entries[0]?.occurredAt,began);
+  for(const wrapped of [{completedAtMs:ended,item},{startedAtMs:null,completedAtMs:ended,item:{...item,startedAtMs:ended-40_000}}]){
+    const reader=fake(method=>method==='thread/read'?meta():method==='thread/items/list'?{data:[{turnId:'turn',...wrapped}],nextCursor:null}:{data:[{id:'turn',status:'completed'}],nextCursor:null});
+    assert.equal((await reader.read(binding)).entries[0]?.occurredAt,began);
+  }
 });
 
 test('standard pages span 21 turns and over 100 items without skipping source IDs',async()=>{

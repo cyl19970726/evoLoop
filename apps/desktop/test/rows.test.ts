@@ -33,6 +33,13 @@ test("a group counts what was done, how long it took and what did not work", () 
   assert.equal(duration(3_600_000), "1 小时");
 });
 
+test("steps at the same time count once in how long a group took, and with a time missing it is not said", () => {
+  const waited = ran("b", 1, "Command", { durationMs: 40_000 }), beside = ran("c", 2, "Command", { durationMs: 40_000 }), untimed = { occurredAt: null };
+  assert.equal(groupSummary([waited, beside], false).words, "跑了 2 条命令，用时 41 秒");
+  assert.equal(groupSummary([ran("a", 1, "Command", untimed), waited, beside], false).words, "跑了 3 条命令");
+  assert.equal(groupSummary([ran("a", 1, "Command", { ...untimed, durationMs: 40_000 })], false).words, "跑了 1 条命令");
+});
+
 test("a record knows how its turn stands; of one that is not among those read nothing is said", () => {
   const drawing = { ...common("i", 1), kind: "notice", label: "Image generation", body: "", state: "running" } as unknown as WorkspaceEntry;
   const stands = (...turns: WorkspaceTurn[]) => rowBuilder()([segment([drawing], turns)], closed, [], false).map(row => row.kind === "record" && row.turn);

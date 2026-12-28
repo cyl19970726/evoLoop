@@ -2,7 +2,7 @@
  * An agent's words. Parsed by markdown-it with raw HTML off and turned into React elements: nothing is ever put in as markup.
  * The text is cut into its top blocks and each is drawn by its own memo, so a text that grows only redraws the block being written.
  */
-import { createContext, createElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, createElement, memo, useContext, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
 import { FileText } from "lucide-react";
 import { ask } from "../../data/store";
@@ -109,12 +109,36 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   );
 }
 
+/** What is too wide is dragged sideways, by a bar that is there all the time: the one of the system hides until it is used, and nobody would know there is more. */
+const dragged = "overflow-x-auto [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-2 [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-figure-rest [&::-webkit-scrollbar-thumb]:bg-clip-content";
+
 const blockClass: Record<string, string> = {
   p: "", h1: "text-body font-semibold", h2: "text-body font-semibold", h3: "font-semibold", h4: "font-semibold", h5: "font-semibold", h6: "font-semibold",
   ul: "flex list-disc flex-col gap-1 pl-5", ol: "flex list-decimal flex-col gap-1 pl-5", li: "pl-0.5 marker:text-muted-foreground [&>ul]:mt-1 [&>ol]:mt-1",
   blockquote: "border-l-2 border-line-strong pl-3 text-text-secondary",
-  table: "w-full min-w-max text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
+  table: "w-full text-label", thead: "bg-field", th: "border-b border-border px-3 py-1.5 text-left font-semibold", td: "border-b border-border px-3 py-1.5 align-top",
 };
+
+/** How wide words stand on one line, in the size of the letters around them; a little more than they are. Words in backticks have a frame. */
+const wide = (words: string): number => [...words].reduce((sum, letter) => sum + (letter < "\u0250" ? .65 : 1.05), 0);
+/**
+ * The least each column of a table is: as wide as its longest cell, but no more than eight characters, or one long word. Below that the words
+ * would stand one to a line, or a number be cut in two; from there on the words go on below, and only a table that is still too wide is dragged.
+ */
+function leastOf(tokens: readonly Token[]): number[] {
+  const least: number[] = [];
+  let column = 0;
+  for (const token of tokens) {
+    if (token.type === "tr_open") column = 0;
+    else if (token.type === "inline") {
+      const words = (token.children ?? []).map(child => child.type === "text" ? child.content : child.type === "code_inline" ? `${child.content}  ` : child.type === "image" ? `图：${child.content}` : "").join("");
+      const longest = Math.max(0, ...words.split(/[^\u0021-\u024f]+/).map(wide));
+      least[column] = Math.max(least[column] ?? 0, Math.min(8, wide(words)), Math.min(12, longest));
+      column += 1;
+    }
+  }
+  return least;
+}
 
 /** Where a picture can be shown in its place, the page says how; elsewhere only its name is written. */
 export const PlaceImage = createContext<((src: string, alt: string) => ReactNode) | null>(null);
@@ -144,16 +168,20 @@ function inline(tokens: Token[]): ReactNode[] {
 
 /** The elements of one block's tokens. */
 function elements(tokens: Token[]): ReactNode[] {
-  const stack: Array<{ tag: string; hidden: boolean; start?: number; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
+  const stack: Array<{ tag: string; hidden: boolean; start?: number; style?: CSSProperties; children: ReactNode[] }> = [{ tag: "", hidden: false, children: [] }];
+  let least: number[] = [];
   const put = (node: ReactNode) => stack.at(-1)!.children.push(node);
   tokens.forEach((token, index) => {
-    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {}, children: [] });
+    if (token.type === "table_open") least = leastOf(tokens.slice(index, tokens.findIndex((other, at) => at > index && other.type === "table_close")));
+    if (token.nesting === 1) stack.push({ tag: token.tag, hidden: token.hidden, ...token.attrGet("start") ? { start: Number(token.attrGet("start")) } : {},
+      // With the room at its sides (px-3).
+      ...token.tag === "th" ? { style: { minWidth: `calc(${least.shift() ?? 0}em + 1.5rem)` } } : {}, children: [] });
     else if (token.nesting === -1) {
       const made = stack.pop();
       if (!made) return;
       if (made.hidden) { made.children.forEach(put); return; }
-      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined, start: made.start }, ...made.children);
-      put(made.tag === "table" ? <div key={index} className="overflow-x-auto rounded-lg border border-border" tabIndex={0}>{element}</div> : element);
+      const element = createElement(made.tag, { key: index, className: blockClass[made.tag] || undefined, start: made.start, style: made.style }, ...made.children);
+      put(made.tag === "table" ? <div key={index} className={`rounded-lg border border-border ${dragged}`} tabIndex={0}>{element}</div> : element);
     } else if (token.type === "inline") put(<span key={index}>{inline(token.children ?? [])}</span>);
     else if (token.type === "fence" || token.type === "code_block") put(<CodeBlock key={index} code={token.content.replace(/\n$/, "")} language={token.info.trim().split(/\s+/)[0] ?? ""} />);
     else if (token.type === "hr") put(<hr key={index} className="border-t border-border" />);
