@@ -262,6 +262,9 @@ test("one left running from before the latest check says nothing over it", async
   run("t4", "test4", "npm test", { status: "failed", exitCode: 1 }); run("t3", "serve3", "npm run build && npm run preview", stopped, false); assert.deepEqual(await check(), ["npm test", false], "it is told of a Turn later");
   run("t5", "test5", "npm test", { status: "completed", exitCode: 0 }); run("t5", "lint5", "npm run lint"); over("t5"); assert.deepEqual(await check(), ["npm run lint", null], "one that began after it is the latest");
   run("t6", "serve6", "npm run build && npm run preview"); run("t6", "ls6", "ls", { status: "completed", exitCode: 0 }); over("t6"); assert.deepEqual(await check(), ["npm run build", null], "what is no check does not come after it");
+  run("t7", "test7", "npm test"); run("t7", "lint7", "npm run lint"); run("t7", "test7", "npm test", { status: "completed", exitCode: 0 }, false); assert.deepEqual(await check(), ["npm test", true]);
+  over("t7"); assert.deepEqual(await check(), ["npm run lint", null], "it began later, though the other ended meanwhile");
+  assert.equal((w.state.scene as unknown as { checksOpen: Map<string, unknown> }).checksOpen.size, 0, "nothing is kept of a Turn that is over");
 });
 test("a team Session: its runtime's own record of the Turn, or the reason there is none; a shared directory is said", async t => {
   const file = { path: "a.txt", change: "update" as const, added: 1, removed: 0, patch: "p", patchTruncated: false };
