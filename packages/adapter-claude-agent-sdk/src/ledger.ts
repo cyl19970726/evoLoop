@@ -2,6 +2,7 @@ import { mkdir, open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RuntimeProtocolError, type RuntimeHistoryItem, type RuntimeObservedCapabilities, type RuntimeTurnFailure,
   type RuntimeUsage } from "@evoloop/contracts/runtime";
+import type { CommandEnd, KeptCommand, LedgerCommand } from "./command.js";
 
 /**
  * The SDK streams the closing answer as an assistant text block (recorded as commentary) and then repeats it in the result,
@@ -52,7 +53,9 @@ export type LedgerRecord =
   | { kind: "turn.process"; at: string; turnId: string; pid: number }
   | { kind: "turn.sent"; at: string; turnId: string }
   | { kind: "turn.withdrawn"; at: string; turnId: string; reason: string }
-  | { kind: "item"; at: string; turnId: string; item: RuntimeHistoryItem }
+  /** `command`: what a tool call ran, only in an own Session. It stands beside the Item, and a kind of record that is not known is passed over: a version before reads both as it always did. */
+  | { kind: "item"; at: string; turnId: string; item: RuntimeHistoryItem; command?: KeptCommand }
+  | { kind: "command.ended"; at: string; turnId: string; itemId: string; end: CommandEnd }
   | { kind: "turn.capabilities"; at: string; turnId: string; observed: RuntimeObservedCapabilities }
   | ({ kind: "turn.settled"; at: string; turnId: string } & TurnSettlement);
 
@@ -66,6 +69,8 @@ export interface LedgerTurn {
   sent: boolean;
   withdrawn: boolean;
   items: RuntimeHistoryItem[];
+  /** The commands an own Session ran, by the ID of their tool call. */
+  commands: Map<string, LedgerCommand>;
   /** First init report of the Turn process; null when none was observed. */
   capabilities: RuntimeObservedCapabilities | null;
   settled: TurnSettlement | null;
@@ -145,7 +150,7 @@ export class TurnLedger {
       if (record.kind === "turn.started") {
         if (byId.has(record.turnId)) throw new RuntimeProtocolError("Claude Turn ledger repeats a Turn");
         const turn: LedgerTurn = { turnId: record.turnId, operationId: record.operationId, input: record.input,
-          resume: record.resume, startedAt: record.at, pid: null, sent: false, withdrawn: false, items: [], capabilities: null, settled: null };
+          resume: record.resume, startedAt: record.at, pid: null, sent: false, withdrawn: false, items: [], commands: new Map(), capabilities: null, settled: null };
         byId.set(record.turnId, turn); view.turns.push(turn);
         return;
       }
@@ -155,7 +160,12 @@ export class TurnLedger {
         case "turn.process": turn.pid = record.pid; break;
         case "turn.sent": turn.sent = true; break;
         case "turn.withdrawn": turn.withdrawn = true; break;
-        case "item": addItem(turn.items, record.item); break;
+        case "item":
+          addItem(turn.items, record.item);
+          if (record.command) turn.commands.set(record.item.id, { ...record.command, startedAt: record.at, end: null });
+          break;
+        // One that was left running ends a second time, for good.
+        case "command.ended": { const command = turn.commands.get(record.itemId); if (command) command.end = { ...record.end, at: record.at }; break; }
         case "turn.capabilities": turn.capabilities ??= record.observed; break;
         case "turn.settled": {
           // The first settlement is authoritative; a later observation never rewrites a terminal Turn.
