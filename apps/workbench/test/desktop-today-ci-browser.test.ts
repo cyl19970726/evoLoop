@@ -1350,7 +1350,7 @@ test("today: what a Session of one's own does, while its role stands still, is s
     { title: "退回以后在改", at: inHand(dev, { waits: "again", back: true, unheld: true }) }]
     .map((each, n) => ({ id: uuid(500 + n), owner: dev, state: "in_progress", ...each }));
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
-    stageId: null, place: n === 2 ? "rework" : "doing", working: true, since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: n ? null : mine, waitingOn: n === 2 ? "开发甲" : null, pullRequest: null })) });
+    stageId: null, place: n === 2 ? "rework" : "doing", working: true, since: at(n), waitingOn: n === 2 ? "开发甲" : null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: n ? null : mine, pullRequest: null })) });
   const scene = (allowed: boolean) => ({ chat: failedChat(), recovery: stopped(false), resources: { "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:ownOptions": read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false }),
