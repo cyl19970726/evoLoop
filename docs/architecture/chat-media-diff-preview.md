@@ -31,7 +31,7 @@
 
 **入库来源**
 1. `imageView`：协调服务订阅执行器转发的原生事件（`runner.onRuntimeEvent`，即适配器的 `onEvent`），在 `item/completed` 时按条目里的路径复制；工作目录取自 Session 记录。Agent 本来就读过这张图，所以路径不限于工作目录，但必须是普通文件、文件头是图片、≤ 10 MB。会话里画的图（`imageGeneration`）也走这一条：引擎画完把图存在它自己的目录里，条目里的 `savedPath` 是地址，来源同样记成 `viewed`。没画成的没有 `savedPath`，不入库。
-2. 回复文本里的本地图片：Agent 消息完成时取其中 Markdown 图片的本地路径，**只**接受解析符号链接后仍在 Session 工作目录内的；外部 URL 一律不抓取。
+2. 回复文本里的本地图片：Agent 消息完成时取其中 Markdown 图片的本地路径，**只**接受解析符号链接后仍在 Session 工作目录内的；在目录外、但这一轮已经照第 1 条收下、之后没再改过的那张，不再记一行“没有保存”；外部 URL 一律不抓取。
 3. 上传：`POST …/sessions/:sessionId/attachments`。
 
 **读取**

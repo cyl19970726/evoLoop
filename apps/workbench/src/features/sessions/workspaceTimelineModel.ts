@@ -10,7 +10,7 @@ function preferredEntry(prior: WorkspaceEntry, next: WorkspaceEntry): WorkspaceE
     || next.kind === "message" && next.role === "input" && next.author.kind === "native");
   // A later conflict or duplicate is evidence, even when an earlier read could link the Item.
   if (resolved && !prior.inputBinding && (unresolved || next.kind === "message" && next.inputBinding === "unchecked")) return prior;
-  const terminal = prior.nativeItemId !== null && (prior.kind === "message" || prior.kind === "tool")
+  const terminal = prior.nativeItemId !== null && (prior.kind === "message" || prior.kind === "tool" || prior.nativeKind === "imageGeneration")
     && ["completed", "failed", "interrupted", "declined"].includes(prior.state);
   if (terminal && next.state === "running" && !(prior.kind === "message" && prior.inputBinding)) return prior;
   if (prior.kind === "message" && next.kind === "message") {

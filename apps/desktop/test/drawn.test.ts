@@ -20,11 +20,12 @@ test("a picture that came off says so; one that did not never does, and says why
     assert.deepEqual(words(over), { words: "没画成：画图的服务没说原因", look: "failed" });
 });
 
-test("one still being drawn says that only while its Turn is known to go on, and that it did not come off only once the Turn is known to be over", () => {
+test("one still being drawn says that only while its Turn is known to go on, and that it did not come off only once the Turn is known to have stopped", () => {
   assert.deepEqual(words({ state: "running" }, "running"), { words: "正在画图", look: "running" });
-  for (const over of ["completed", "failed", "interrupted", "declined"] as const)
-    assert.deepEqual(words({ state: "running" }, over), { words: "没画成：还没画完，这一轮就结束了", look: "failed" }, over);
-  for (const unread of ["unknown", "pending", null] as const) assert.deepEqual(words({ state: "running" }, unread), unsure, String(unread));
+  for (const over of ["failed", "interrupted", "declined"] as const)
+    assert.deepEqual(words({ state: "running" }, over), { words: "没画成：还没画完，这一轮就停了", look: "failed" }, over);
+  // A Turn that got done waited for its picture: how that came out was missed.
+  for (const unread of ["completed", "unknown", "pending", null] as const) assert.deepEqual(words({ state: "running" }, unread), unsure, String(unread));
   // No connection: nothing is said to be going on.
   assert.deepEqual(words({ state: "running" }, "running", zone, true), unsure);
 });

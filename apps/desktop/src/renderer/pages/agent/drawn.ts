@@ -4,11 +4,12 @@ import { readTime, type Zone } from "../../../shared/day";
 
 export type Drawn = { words: string; look: "plain" | "running" | "failed" };
 
-const over: ReadonlySet<WorkspaceState> = new Set(["completed", "failed", "interrupted", "declined"]);
+const stopped: ReadonlySet<WorkspaceState> = new Set(["failed", "interrupted", "declined"]);
 
 /**
- * `turn`: how its Turn stands, null where that has not been read. A drawing begun in one that is over will not be finished; of one not known to go on
- * or to be over, neither is said, and nothing is said to be going on without a connection.
+ * `turn`: how its Turn stands, null where that has not been read. A drawing begun in one that stopped will not be finished. One that got done waited
+ * for its picture, so how that came out was missed, and neither is said; nor is it of a Turn not known to go on or to have stopped. Nothing is said to be
+ * going on without a connection.
  */
 export function drawn(entry: Pick<WorkspaceRecord, "state" | "drawFailure" | "media">, turn: WorkspaceState | null, offline: boolean, zone: Zone, now?: number): Drawn {
   if (entry.state === "failed") {
@@ -16,7 +17,7 @@ export function drawn(entry: Pick<WorkspaceRecord, "state" | "drawFailure" | "me
     return { words: why?.reason === "usage_limit" ? `没画成：画图的额度用完了${until}` : "没画成：画图的服务没说原因", look: "failed" };
   }
   if (entry.state === "completed" || entry.media?.length) return { words: "画了一张图", look: "plain" };
-  if (entry.state === "running" && turn && over.has(turn)) return { words: "没画成：还没画完，这一轮就结束了", look: "failed" };
+  if (entry.state === "running" && turn && stopped.has(turn)) return { words: "没画成：还没画完，这一轮就停了", look: "failed" };
   if (entry.state === "running" && turn === "running" && !offline) return { words: "正在画图", look: "running" };
   return { words: "画图：不知道画成没有", look: "plain" };
 }

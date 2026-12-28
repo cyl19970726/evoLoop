@@ -61,7 +61,7 @@ test("the desktop pages: a picture the agent drew, and one that did not come off
     const talk = talkOf(page), line = (text: string | RegExp) => talk.locator("p", { hasText: text });
     await line(/^没画成：画图的额度用完了，.*\d\d:\d\d 恢复$/).waitFor({ timeout: 3_000 });
     await line(/^没画成：画图的服务没说原因$/).waitFor({ timeout: 3_000 });
-    await line(/^没画成：还没画完，这一轮就结束了$/).waitFor({ timeout: 3_000 });
+    await line(/^没画成：还没画完，这一轮就停了$/).waitFor({ timeout: 3_000 });
     assert.equal(await line(/^没画成/).locator("svg.text-destructive").count(), 3);
     assert.equal(await talk.getByText(/画了一张图|正在画图/).count(), 0);
     if (shots) await page.screenshot({ path: `${shots}/not-drawn.png` });

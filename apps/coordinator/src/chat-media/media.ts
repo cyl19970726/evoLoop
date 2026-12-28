@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, stat } from "node:fs/promises";
+import { chmod, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { hasPermission, mayAccessSession, type Principal } from "@evoloop/contracts";
 import { DomainError, type UnitOfWork } from "@evoloop/contracts/ports";
@@ -156,6 +156,16 @@ export class SessionMediaService {
     }
   }
 
+  /**
+   * A picture from outside the Session's directory that this Turn has kept, and that has not been written since. Words that name it again would
+   * be refused it for where it lies, which says that it was not kept while it is on the page above. One inside is taken in as ever.
+   */
+  private async keptAsItIs(projectId: string, sessionId: string, turnId: string, path: string, cwd: string): Promise<boolean> {
+    const at = await this.deps.store.keptInTurn(projectId, sessionId, turnId, sourceKeyOf(path));
+    if (!at) return false;
+    try { return !inside(await realpath(cwd), await realpath(path)) && (await stat(path)).mtimeMs <= Date.parse(at); } catch { return false; }
+  }
+
   /** Runtime events: a viewed image, one the agent drew (kept as viewed: the engine saved it, the agent did not name it) and local images named in a finished reply. Work is queued per Session. */
   onRuntimeEvent(event: RuntimeEvent): void {
     if (event.method !== "item/completed" || !event.projectId || !event.sessionId) return;
@@ -171,8 +181,7 @@ export class SessionMediaService {
     else if (item.type === "agentMessage" && typeof item.text === "string" && item.text)
       work = async cwd => {
         for (const p of localImageRefs(item.text as string, cwd))
-          // Named again in the words after it: it is on the page already, and refusing it for where it lies would say that it was not kept.
-          if (!await this.deps.store.keptInTurn(projectId, sessionId, turnId, sourceKeyOf(p))) await this.ingestPath(projectId, sessionId, { origin: "reply", path: p, cwd, restrictToCwd: true, turnId, itemId });
+          if (!await this.keptAsItIs(projectId, sessionId, turnId, p, cwd)) await this.ingestPath(projectId, sessionId, { origin: "reply", path: p, cwd, restrictToCwd: true, turnId, itemId });
       };
     if (!work) return;
     const run = work, key = `${projectId}:${sessionId}`;
