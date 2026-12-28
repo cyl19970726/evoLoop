@@ -156,6 +156,32 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     assert.equal((await sent("chat.send")).length, 1);
   });
 
+  const replies = "[看页面](/work/shop/index.html)、[说明](/work/shop/docs/notes.md:3)、[别处的](/work/shop-other/a.md)、[出去的](/work/shop/../a.md)";
+  const answer = { ...words("a", replies), role: "assistant" };
+  const tree = { items: [], truncated: false, root: "/work/shop" };
+  const button = (page: any, name: string) => page.getByRole("button", { name, exact: true });
+
+  await t.test("a full path into the working directory opens the file: a web page turns to the preview, another to the files", async t => {
+    const { page, sent } = await entered(t, { tab: "changes" }, { tree });
+    await says(page, false, edit, answer);
+    await button(page, "说明").click();
+    await page.getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "docs/notes.md"), undefined, { timeout: 5_000 });
+    await button(page, "看页面").click();
+    await page.getByRole("tab", { name: /预览/, selected: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await button(page, "别处的").count(), 0);
+    assert.equal(await button(page, "出去的").count(), 0);
+    assert.equal((await sent("scene.read")).filter(input => input.read.name === "tree" && input.read.path === "").length >= 1, true);
+  });
+
+  await t.test("where the service does not say where it works, a full path stays words", async t => {
+    const { page } = await entered(t, { tab: "changes" });
+    await says(page, false, edit, answer);
+    await page.getByText("看页面").waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(500);
+    assert.equal(await button(page, "看页面").count(), 0);
+  });
+
   await t.test("a page opened by itself is not loaded over the one already there, a link pressed is", async t => {
     const { page, sent } = await entered(t);
     await shows(page);

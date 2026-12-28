@@ -221,6 +221,12 @@ test("one level of the tree; nothing outside the working directory, by .. or by 
   assert.deepEqual((await w.get<SceneTree>("tree?path=gone")).body.items.map(i => [i.name, i.change]), [["c.ts", "deleted"]]);
   for (const path of ["..", "../secret", "src/../..", "/etc", "out", "in", "in/deep", ".git", "src/%00"]) assert.ok([403, 404].includes((await w.get(`tree?path=${path}`)).status), path);
 });
+test("where a Session of one's own works is told with the top of its tree, to tell a reply's full paths by; a team Session's is not", async t => {
+  const w = await world(t, { "src/a.ts": "a\n" });
+  assert.equal((await w.get<SceneTree>("tree")).body.root, w.wt);
+  assert.equal("root" in (await w.get<SceneTree>("tree?path=src")).body, false, "with the top only");
+  assert.equal("root" in (await w.get<SceneTree>("tree", team)).body, false);
+});
 test("who may look: the Session's own permission, and only the Sessions it names", async t => {
   const w = await world(t);
   for (const [principal, status] of [[who("agent", { permissions: ["task"] } as never), 403], [who("agent", { sessionIds: [team] } as never), 403], [who("agent", { sessionIds: [own] } as never), 200], [who("agent", { projectIds: [] }), 403]] as const) {
