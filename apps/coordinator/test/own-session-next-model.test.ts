@@ -4,7 +4,7 @@ import "../../../scripts/test-database-guard.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { before, test } from "node:test";
+import { test } from "node:test";
 import { at, ok, origin, over, owner, projectId, restart, rows, service, tell, tokens, until, working } from "./own-session-harness.js";
 
 const [SOL, KIMI] = ["gpt-6-sol", "kimi-code/kimi-for-coding"];
@@ -22,15 +22,17 @@ const change = async (model: string, reasoningEffort: string, more = {}) => {
 const changed = async (model: string, effort: string) => { const reply = await change(model, effort); assert.equal(reply.status, "applied", JSON.stringify(reply)); };
 const say = async (content: string) => { await ok(`/seats/${seatId}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content }); await over(one.id); };
 
-before(async () => {
+/** Said by the first test: a `before` here would not wait for the one that starts the service. */
+const open = async () => {
   one = await working(); seatId = (await ok(`/own-sessions/${one.id}`)).seatId;
   const [row] = await rows("SELECT cwd, role_id, authorization_scope FROM runtime_session WHERE session_id=$1", [one.sessionId]); cwd = row!.cwd;
   const file = at("integrations.json"), written = JSON.parse(readFileSync(file, "utf8"));
   written.runtime.grants = [{ projectId, actorId: owner, roleId: row!.role_id, authorizationScope: row!.authorization_scope, cwd, sandbox: "danger-full-access", networkAccess: true, approvalPolicy: "never", models: [SOL, KIMI] }];
   writeFileSync(file, JSON.stringify(written));
-});
+};
 
 test("changed while a Turn runs: that one goes on as it was, the next is asked with the new model and effort", async () => {
+  await open();
   assert.equal((await change(KIMI, "low")).code, "EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED", "its first Turn is not over yet");
   tell("完"); await over(one.id);
   assert.equal((await change("somebody/else", "low")).code, "FORBIDDEN");
