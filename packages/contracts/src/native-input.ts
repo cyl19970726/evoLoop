@@ -41,7 +41,8 @@ export interface NativeInputResponse {
    * reply says so in words where the question takes free text, and leaves an option-only question's list empty: it never picks an option. */
   by?: NobodyAnswered;
 }
-export type NobodyAnswered = "role_not_allowed" | "answer_timeout";
+/** `answer_timeout_stopped`: told to stop and wait for the owner, not to go on. */
+export type NobodyAnswered = "role_not_allowed" | "answer_timeout" | "answer_timeout_stopped";
 
 export interface NativeInputRecord extends NativeInputCapture {
   version: number;

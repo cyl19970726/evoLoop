@@ -55,8 +55,11 @@ const specification: Array<[string, string, string]> = [
   ["on-brand-soft", "#171717", "#eceff4"],
   ["brand-soft-hover", "#f2f2f1", "#1f2633"],
   ["brand-soft-pressed", "#ececea", "#283142"],
-  ["logo", "#2a52a8", "#2f5fd0"],
+  // The mark is the same in both themes (DEC-087): its square runs from logo-top down to logo.
+  ["logo-top", "#6fb0ff", "#6fb0ff"],
+  ["logo", "#2458d6", "#2458d6"],
   ["on-logo", "#ffffff", "#ffffff"],
+  ["logo-eye", "#0d1b36", "#0d1b36"],
   ["user-bubble", "#ececea", "#232a37"],
   ["on-user-bubble", "#171717", "#ebe9e6"],
   ["count-bg", "#171717", "#ff6b7d"],
@@ -108,7 +111,7 @@ const pairs: Array<[string, string]> = [];
 for (const text of ["text", "text-secondary", "text-muted"]) for (const surface of surfaces) pairs.push([text, surface]);
 for (const role of ["accent", "accent-strong", "running", "warning", "danger", "done"]) for (const surface of surfaces) pairs.push([role, surface]);
 pairs.push(["warning", "warning-soft"], ["danger", "danger-soft"], ["done", "done-soft"], ["text", "warning-soft"], ["text", "danger-soft"], ["text-secondary", "warning-soft"], ["text-secondary", "danger-soft"],
-  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"], ["on-ink", "ink"],
+  ["on-accent", "accent"], ["on-brand", "brand"], ["on-brand", "brand-hover"], ["on-brand", "brand-pressed"], ["on-user-bubble", "user-bubble"], ["count-fg", "count-bg"], ["on-logo", "logo"], ["logo-eye", "on-logo"], ["on-ink", "ink"],
   ["on-brand-soft", "brand-soft"], ["on-brand-soft", "brand-soft-hover"], ["on-brand-soft", "brand-soft-pressed"],
   ["text", "accent-soft"], ["text-secondary", "accent-soft"], ["text-muted", "accent-soft"], ["accent", "accent-soft"]);
 
@@ -124,6 +127,19 @@ test("every text colour reaches 4.5:1 on its background, in both modes", () => {
   }
   console.log(`checked ${pairs.length * 2} combinations; lowest ${lowest.ratio.toFixed(2)} (${lowest.label})`);
   assert.deepEqual(low, []);
+});
+
+// The visor of the mark is a shape, not text, and lies on a shade that runs from --logo-top down to --logo, of which the pair above is only the bottom edge:
+// here it is measured where it really lies. 3 is what WCAG asks of a shape. 2.95 is in no standard: it was measured from the drawing for 24px and below,
+// made after the person chose the mark on 2026-12-29, and a later change of colour may only make the mark clearer.
+test("the mark's white visor stands out from the shade it lies on, along its whole height, at both of its sizes", () => {
+  const [top, deep, visor] = ["logo-top", "logo", "on-logo"].map(name => valueOf("light", name)) as [string, string, string];
+  const shade = (y: number) => `#${[1, 3, 5].map(at => { const [from, to] = [top, deep].map(hex => parseInt(hex.slice(at, at + 2), 16)) as [number, number]; return Math.round(from + (to - from) * y / 64).toString(16).padStart(2, "0"); }).join("")}`;
+  const lowest = (from: number, to: number) => Math.min(...Array.from({ length: 101 }, (_, step) => contrast(visor, shade(from + (to - from) * step / 100))));
+  const [large, small] = [lowest(20.5, 43.5), lowest(32 - 11.5 * 1.14, 32 + 11.5 * 1.14)];
+  console.log(`visor on its shade: ${large.toFixed(2)} above 24px, ${small.toFixed(2)} at 24px and below`);
+  assert.ok(large >= 3, `above 24px: ${large.toFixed(2)}`);
+  assert.ok(small >= 2.95, `at 24px and below: ${small.toFixed(2)}`);
 });
 
 /** Hue in degrees and the spread between the strongest and weakest channel (0 to 1); a spread under 0.04 counts as no hue. */

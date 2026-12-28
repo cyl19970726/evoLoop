@@ -12,6 +12,7 @@ import { Reading } from "../../shell/Reading";
 import { LineIcon } from "../../shell/icons";
 import { Chat } from "../agent/Chat";
 import { Bubble } from "../agent/RowView";
+import { WorkingLine } from "../agent/WorkingLine";
 import { OpenFile } from "../agent/context";
 import { OpenLocal } from "../agent/Markdown";
 import { Said } from "../agent/Said";
@@ -23,6 +24,7 @@ import { useLeft } from "./left";
 import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
 import { PrAgain } from "./PrAgain";
+import { Undone } from "./Undone";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void }
 
@@ -105,18 +107,21 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
         {coming ? <>
           {head}
           {opening}
-          <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
-            {session.state === "failed" ? <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone> : <p role="status" className="text-text-secondary">正在准备</p>}
-            {session.state === "failed" && <Act session={session} what="own.retry" label="再试" />}
-          </div>
+          {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
+            <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
+            <Act session={session} what="own.retry" label="再试" />
+          </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
         </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
+            {over === "kept" && tabsOf(session).includes("changes") && <div className="w-full"><Undone sessionId={session.sessionId} /></div>}
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>
               : <p role="status" className="text-text-secondary">{over === "ending" ? "正在结束。" : "已经结束"}</p>}
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
+          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name,
+            // While it works nothing can be taken back or put back, and the directory is not looked at for this.
+            notice: tabsOf(session).includes("changes") && session.activity !== "working" ? <Undone sessionId={session.sessionId} /> : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLocal.Provider>}
       </div>
       {right.open && <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-border">
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={firstTab(session.mode, right.tab)} onTab={tab => change({ tab })} wide={right.wide} onWide={wide => change({ wide })}
