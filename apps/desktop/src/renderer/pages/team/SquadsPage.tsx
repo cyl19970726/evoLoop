@@ -13,7 +13,7 @@ import { sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
 import { stopWords } from "../../../shared/waiting";
 import { useLink, useListIf, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
-import { memberNow } from "../../shell/state";
+import { comingOn, memberNow, triesAt } from "../../shell/state";
 import { counted } from "../goals/look";
 import { Age, NothingYet } from "../ReadState";
 import { useForYou } from "../today/useForYou";
@@ -95,7 +95,8 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
   const mate = ({ id, name }: Named, named: boolean) => {
     const member = memberOf(id), words = <>{<span className="relative flex-none"><Face id={id ?? name} name={name} />{member && <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 size-2 rounded-full ring-2 ring-card ${nowOf(member).dot}`} />}</span>}{named && <span className="truncate font-semibold">{name}</span>}</>;
     if (!member) return <span key={name} title={name} className="flex min-w-0 items-center gap-2 text-text-secondary">{words}{!named && <span className="sr-only">{name}</span>}</span>;
-    const { asks, word } = nowOf(member), stop = stops.find(each => each.member.id === member.id), told = [name, stop ? stopWords(stop.cause) : asks ? "在等你" : word].filter(Boolean).join("，");
+    const { asks, coming, word } = nowOf(member), stop = stops.find(each => each.member.id === member.id);
+    const told = [name, stop ? stopWords(stop.cause) : asks ? "在等你" : word, coming && !stop && !asks && triesAt(member.retryAt, zone, new Date(clock))].filter(Boolean).join("，");
     return <button key={member.id} type="button" data-opens={member.id} aria-label={told} title={told} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className={`flex min-w-0 items-center gap-2 rounded-md transition-opacity duration-150 hover:opacity-75 ${member.id === one ? "outline outline-2 outline-offset-2 outline-line-strong" : ""}`}>{words}</button>;
   };
   /** What there is to say of some of them now: how much they are at, who stands still, who waits for the person. */
@@ -110,7 +111,9 @@ export function SquadsPage({ person, squad, onSide, onPart, onPerson, onSquad, o
     for (const why of new Set(still.map(stop => stopWords(stop.cause)))) parts.push([why, <span className="text-destructive">{names(still.filter(stop => stopWords(stop.cause) === why).map(stop => stop.member))}{why}</span>]);
     if (stuck.length) parts.push(["stuck", <span className="text-warning">{names(stuck)}可能卡住</span>]);
     if (asking.length) parts.push(["asks", <span className="text-warning">{names(asking)}在等你</span>]);
-    if (!parts.length && load && !work!.more && all.length && all.every(member => nowOf(member).now === "idle")) parts.push(["idle", all.length > 1 ? "都空着" : "空着"]);
+    const coming = all.filter(member => nowOf(member).coming && !asking.includes(member) && !still.some(stop => stop.member.id === member.id));
+    if (coming.length) parts.push(["coming", `${names(coming)}${comingOn.word}`]);
+    if (!parts.length && load && !work!.more && all.length && all.every(member => nowOf(member).now === "idle" && !nowOf(member).coming)) parts.push(["idle", all.length > 1 ? "都空着" : "空着"]);
     return parts.map(([key, words], n) => <span key={key}>{n > 0 && "，"}{words}</span>);
   };
   const card = ({ name, title: called, lead: head, people }: SquadShown, besides: readonly string[]) => {

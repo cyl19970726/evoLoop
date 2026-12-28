@@ -15,7 +15,7 @@ import { nobodyTries } from "./handed";
 
 /** `now`: goes on. `yours`: for the person. `bad`: it went wrong, or back. `late`: that is where it lies, and too long. */
 export type Look = "done" | "now" | "quiet" | "yours" | "bad" | "late";
-export interface Mark { key: string; /** Null: as it is now. */ at: string | null; text: string; look: Look }
+export interface Mark { key: string; /** Null: as it is now. */ at: string | null; text: string; look: Look; /** Said on the way over it. */ title?: string }
 /** `signed`: who that is, is told by what they sign with alone. */
 export interface Said { key: string; by: string | null; at: string; words: string; signed?: true }
 
@@ -40,6 +40,8 @@ export interface Known {
   members: readonly TeamMember[];
   /** Whom it waits for, where that is one of the team. */
   awaited: TeamMember | null;
+  /** With no connection nothing is known to be going on, nor to be tried again. */
+  offline?: boolean;
   /** How many stand still in it: each has a line under these. */
   stops: number;
   now: number;
@@ -180,7 +182,7 @@ const wordMs = 10 * minute;
 const clocksMs = 1_000;
 
 /** What the one it waits for was at since, and who else was at it; and where it lies, if they are at nothing now. */
-function meanwhile({ detail, handoffs, began, item, late, day, members, awaited, now, clock, who, me }: Known): { marks: Mark[]; going: boolean; lies: Mark | null } {
+function meanwhile({ detail, handoffs, began, item, late, day, members, awaited, offline, now, clock, who, me }: Known): { marks: Mark[]; going: boolean; lies: Mark | null } {
   if (!item || !day) return { marks: [], going: false, lies: null };
   const delivery = deliveryOf(detail), from = Math.max(time(began), day.start), turns = turnsOfEach(day, members), flow = detail.proposal?.flowName, consumer = detail.proposal?.consumer;
   const is = (member: TeamMember, id: string | null | undefined): boolean => !!id && (isSeatOf(member, id) || who(id)?.id === member.id);
@@ -244,6 +246,8 @@ function meanwhile({ detail, handoffs, began, item, late, day, members, awaited,
   }).sort(inOrder);
   const left = nothingSaid[item.waits];
   if (!awaited || !left || item.stop || item.yours || item.going || item.over || !day.whole || awaited.state !== "idle" || free === Infinity) return { marks, going, lies: null };
+  // The service asks their model again for what they were told: nothing is held against them for that.
+  if (awaited.retryAt && !offline) return { marks, going, lies: { key: "lies", at: null, look: late ? "late" : "quiet", text: `${awaited.name}正在接上`, ...Date.parse(awaited.retryAt) > now && { title: `${clock(Date.parse(awaited.retryAt))} 再试` } } };
   // Nothing is held against them where they did say something of it, where it never left them, or where it is not told since when it is theirs or what they were at: before today, or for long.
   const spoke = toTry ? spokeLast(awaited) : -Infinity, own = item.waits === "again" && delivery?.technicalResult === "failed";
   const short = item.waits === "hand" ? `，${left}` : touched !== null ? spoke >= touched ? "" : `，${left}` : lone || own || aside || since === null || spoke >= since || since < day.start ? "" : "，这件还没动静";

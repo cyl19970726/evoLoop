@@ -204,8 +204,11 @@ export interface Known {
   made: ReadonlySet<string>;
   /** Whether that Session is known to rest, or to be at another Task. */
   away: (id: string) => boolean;
-  /** Whether the one of the team who goes by that stands still, at whatever Task. `called`: and is called so by the goal map. */
-  stands?: (id: string, called?: string) => boolean;
+  /**
+   * Whether the one of the team who goes by that stands still, at whatever Task. `called`: and is called so by the goal map. `identity`: and signs
+   * with what the map gives of whom it waits for; then the name is not looked at.
+   */
+  stands?: (id: string, called?: string, identity?: string | null) => boolean;
   /** What was written of that Task since then: when it is looked at again. Absent: nobody asks for it yet. */
   again?: (taskId: string, since: string | null) => Again | "reading" | null;
   today: string;
@@ -300,9 +303,9 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     // Something was asked of somebody else on the way: the phase does not say so, the map does. Asked of the very one that has it and stands still, there
     // is nobody else to wait for; since when it waits is told as before.
     // What a Session of one's own has does not stand still with whoever's it is by its role.
-    const halts = (called?: string): boolean => !bySession && inHand(at) && !!at.by && !known.made.has(id) && known.stands?.(at.by, called) === true;
+    const halts = (called?: string, identity?: string | null): boolean => !bySession && inHand(at) && !!at.by && !known.made.has(id) && known.stands?.(at.by, called, identity) === true;
     if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) {
-      const own = halts(place.waitingOn);
+      const own = halts(place.waitingOn, place.waitingActorId);
       return { ...item, waits: "answer", by: own ? at.by : null, from: bySession ? null : at.by, going: false, since: place.since, ...own && { halted: true } };
     }
     // Nobody makes what is with one who stands still, whatever the map had them at; it is waited for since when it was.

@@ -8,7 +8,7 @@ import { atNow, flowOf, rowOf, tasksIn, toTakeUp, LEAD, longWait, standsAt, type
 import { withPast } from "../src/shared/team-day";
 import { carded as cardsOf, stopWords } from "../src/shared/waiting";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
-import { triedBy } from "../src/shared/who";
+import { meansOneOf, triedBy, type Among } from "../src/shared/who";
 import { waitedFor, waitWords } from "../src/renderer/pages/team/handed";
 import { colourOf, placeOf } from "../src/renderer/pages/goals/look";
 import { withBack, type GoalMap } from "../src/shared/goal-map";
@@ -322,7 +322,7 @@ test("at a try the Task's page says whom 协作 says it waits for, not whom the 
 test("whom a try waits for: one of the team by their name, a role of two seats as the map calls it, and nobody where it is who made it", () => {
   const member = (id: string, name: string, roleId: string) => ({ id, name, roleId, sessionIds: [`s-${id}`] }) as unknown as TeamMember;
   const members = [member("a", "开发甲", "dev"), member("b", "验收甲", "try"), member("c", "验收乙", "try")];
-  const among = { actorId: "me", members, lead: undefined, signs: new Map<string, string>(), nameOf: () => null, calledSo: (name: string | null | undefined) => members.find(each => each.name === name) ?? null, owned: null };
+  const among = { actorId: "me", members, lead: undefined, signs: new Map<string, string>(), onFile: null, nameOf: () => null, calledSo: (name: string | null | undefined) => members.find(each => each.name === name) ?? null, owned: null };
   const who = (by: string | null, heard: string | null = null) => { const found = triedBy(among, { by, from: "s-a" }, { place: "waiting_other" }, heard); return found && (found.name ?? found.it); };
   assert.equal(who("s-b", "统筹"), "验收甲");
   assert.deepEqual([who("try", "独立体验"), who("try")], ["独立体验", "对方"]);
@@ -524,6 +524,15 @@ test("who has it stands still, at another Task: that is said of it as 今天 say
     ["等你定", "等它回答", "等“测试库”", "没做成，等重做", "等独立体验试", "试过了，等关掉", "等它接"]);
   // Asked of the very one that stands still, there is nobody else to wait for.
   assert.equal(says(back, map({ place: "waiting_other", waitingOn: "开发" })), "停住了");
+  // Where the map gives the identity, that is looked at: a person who is called as the one that stands still is, is somebody else.
+  const known_as = (id: string, called?: string, identity?: string | null) => stands(id, identity ? undefined : called) && (!identity || identity === "actor-dev");
+  const of = (waitingActorId: string) => says(back, { stands: known_as, ...map({ place: "waiting_other", waitingOn: "开发", waitingActorId }) });
+  assert.deepEqual([of("actor-dev"), of("actor-person")], ["停住了", "等它回答"]);
+  // With no team file nobody has an identity written: the one who stands still is known by its name, and is still said to.
+  const dev = { id: "seat-dev", name: "开发", roleId: "role-dev", sessionIds: ["s-dev"] } as unknown as TeamMember;
+  const bare: Among = { actorId: "me", members: [dev], lead: undefined, signs: new Map(), onFile: { identities: new Map(), members: new Set() }, nameOf: () => null, calledSo: () => null, owned: null };
+  const unfiled = (id: string, called?: string, identity?: string | null) => stands(id) && meansOneOf(bare, [dev], called, identity, () => undefined);
+  assert.equal(says(back, { stands: unfiled, ...map({ place: "waiting_other", waitingOn: "开发", waitingActorId: "actor-dev" }) }), "停住了");
   // It is waited for since it was asked, and too long as it was before.
   const own = map({ place: "waiting_other", waitingOn: "开发", since: ago(40) }), [still, before] = [seen(back, own), seen(back, { ...own, stands: undefined })];
   assert.deepEqual([still, before].map(({ one }) => [one.since, one.waits, one.halted]), [[ago(40), "answer", true], [ago(40), "answer", undefined]]); assert.deepEqual(still.counts, before.counts); assert.deepEqual([still.one.by, still.one.from], [still.one.from, before.one.from]);

@@ -234,3 +234,20 @@ test("the desktop pages: today says who goes in circles with those that stand, a
     assert.equal(await row.evaluate((item: Element) => { const edge = item.getBoundingClientRect(); return [...item.querySelectorAll("p,button,[role=meter]")].filter(part => { const at = part.getBoundingClientRect(); return at.right > edge.right + 0.5 || at.width < 20; }).length; }), 0);
   });
 });
+
+test("the desktop pages: an agent the service tries again says 正在接上, and when only on the way over it", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const waiting = read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId], retryAt: at(20) }] });
+  const { page } = await open(t, dist, { chat: rested(), resources: { "resource:team": waiting }, clock: at(5) });
+  const head = page.getByRole("main").getByRole("button", { name: "正在接上" });
+  await head.waitFor({ timeout: 5_000 });
+  assert.equal((await row(page).innerText()).replace(/\s+/g, " ").trim(), "开发甲 正在接上");
+  assert.deepEqual([await head.getAttribute("title"), await row(page).getAttribute("title")], ["16:20 再试", "16:20 再试"]);
+  assert.equal(await page.getByRole("main").getByText(/再试/).count(), 0, "not written where it is not pointed at");
+  // The time comes and nothing is heard: it is not said any more.
+  await pass(page, 16 * 60_000);
+  await page.getByTitle("16:20 再试").first().waitFor({ state: "detached", timeout: 3_000 });
+  assert.equal(await page.getByTitle("16:20 再试").count(), 0);
+  assert.equal(await head.count(), 1);
+});

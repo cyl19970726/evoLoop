@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import type { TaskDetail } from "@evoloop/contracts";
 import type { OpenWork } from "../../../shared/resources";
 import type { TeamMember } from "../../../shared/team";
-import { maybeStuck, stateNow } from "../../shell/state";
+import { useZone } from "../../data/hooks";
+import { comingOn, maybeStuck, stateNow, triesAt } from "../../shell/state";
 import { placeDot } from "../agent/TaskCard";
 import type { GoalMap } from "../../../shared/goal-map";
 import { yourSession } from "../../../shared/who";
@@ -41,6 +42,7 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>;
   /** Who has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"], working: boolean | undefined) => TeamMember | typeof yourSession | "nobody" | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
+  const zone = useZone();
   return (
     <ul className={box}>
       {tasks.map(task => {
@@ -60,6 +62,8 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
         const yours = asked.has(task.id) && !still && !standing?.stopped;
         // One that goes in circles gets nowhere only with what is still its own to do.
         const stuck = !yours && !!member && !standing?.back && !standing?.stopped && !still && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
+        // The service tries its model again for them: nobody is at it until then, and it is not stopped.
+        const coming = !yours && !stuck && !still && !standing?.stopped && !offline && !!member?.retryAt && member.state === "idle" && (facts?.status.place === "doing" || facts?.status.place === "rework");
         // Its role stands still and it is not with them: they do not hold it up, and whom it waits for is said, as 目标与任务 has it.
         const away = !still && stoppedRole(task.owner) ? standing : null;
         const awaited = away?.place === "waiting_other" ? named(away)!.waitingOn : null;
@@ -69,6 +73,7 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
         const status = still ? unmade ? { words: placeOf(unmade), dot: placeDot(colourOf(unmade)) } : { words: standing?.stopped ?? "停住了", dot: "bg-destructive" }
           : yours ? { words: "等你", dot: placeDot("waiting_you") }
           : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
+          : coming ? { words: comingOn.word, dot: comingOn.dot }
           : awaited ? { words: `等${awaited}`, dot: placeDot("waiting_other") }
           : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) }
           : away ? { words: placeOf(away), dot: placeDot(colourOf(away)) } : null;
@@ -77,7 +82,7 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
             {/* Nobody to go to: the Task itself is opened. */}
             <button type="button" data-doing={task.id} onClick={event => member ? onOpenAgent(member.id) : onOpenTask(task.id, event.detail === 0)} className={line}>
               <span className="min-w-0 flex-[2] truncate font-semibold">{task.title}</span>
-              <span className={`flex min-w-[120px] flex-1 items-center gap-2 text-label ${stuck ? "text-warning" : "text-text-secondary"}`}>
+              <span title={coming ? triesAt(member?.retryAt, zone, new Date(now)) : undefined} className={`flex min-w-[120px] flex-1 items-center gap-2 text-label ${stuck ? "text-warning" : "text-text-secondary"}`}>
                 {status && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${status.dot}`} />}
                 {/* Where it is short of room the name gives way before what is said of it. */}
                 <span className="min-w-0 flex-1 truncate">

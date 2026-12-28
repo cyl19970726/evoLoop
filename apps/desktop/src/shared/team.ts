@@ -19,6 +19,8 @@ export interface TeamMember {
   sessionIds: string[];
   /** What is wrong with how the engine works in the Session above, when it was last read. Absent when nothing is, or from an older service. */
   troubles?: SessionTrouble[];
+  /** When the service asks the model again for what the Session above was told. Absent when nothing waits for that, or from an older service. */
+  retryAt?: string;
   /** What the Session above runs on. Absent when the service does not say. */
   runtime?: { provider: "codex" | "claude"; model: string | null };
   /** The one who gives the others their work. */

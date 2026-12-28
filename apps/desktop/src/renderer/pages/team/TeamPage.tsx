@@ -11,7 +11,8 @@ import { axisOf, stretchesOf, tasksOf, turnsOfEach, withPast, type DayTurn } fro
 import { everyMinute, midnightOf } from "../../../shared/day";
 import { useLink, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
-import { memberNow, waitingForYou } from "../../shell/state";
+import { memberNow, triesAt, waitingForYou } from "../../shell/state";
+import { useUntil } from "../../shell/useUntil";
 import { Age, NothingYet } from "../ReadState";
 import { waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
 import { useForYou } from "../today/useForYou";
@@ -38,12 +39,13 @@ interface Row { member: TeamMember; turns: DayTurn[]; stop: Stop | null; asked: 
 
 /** What it is at now, in the colour of how that goes. Pressed, it opens what is meant. */
 function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAgent, onOpenTask, onToday }: { row: Row; waiting: ReadonlySet<string>; own: ReadonlySet<string>; offline: boolean; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void; onToday: () => void }) {
-  const { asks, stuck, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline;
+  const { asks, stuck, coming, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline, zone = useZone();
+  useUntil(member.retryAt);
   const words = stop ? stopWords(stop.cause) : asks ? asked ? `等你定：${waitingTitle(asked)}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
   const task = !stop && !asks && !stuck && works ? at?.taskId : null;
   if (!words) return <span />;
   return (
-    <button type="button" title={words} onClick={() => task ? onOpenTask(task) : asks && !stop ? onToday() : onOpenAgent(member.id)}
+    <button type="button" title={[words, coming && !stop && !asks && triesAt(member.retryAt, zone)].filter(Boolean).join("，")} onClick={() => task ? onOpenTask(task) : asks && !stop ? onToday() : onOpenAgent(member.id)}
       className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks || stuck ? "text-warning" : works ? "" : "text-text-secondary"}`}>
       <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span>
     </button>
