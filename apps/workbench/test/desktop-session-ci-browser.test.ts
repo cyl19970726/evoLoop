@@ -411,6 +411,48 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
   });
 
+  await t.test("why it was not changed stays while nothing of who answers has changed, whatever else moved the session", async t => {
+    const one = changeable(), moved = (version: number) => read([{ ...one as object, version, pullRequest: { number: 3, url: "https://example.invalid/pr/3", state: "open" } }]);
+    const { page } = await open(t, dist, { chat: chat(), resources: held(one) });
+    await switching(page);
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    await opener(page).click();
+    await page.getByRole("menuitem", { name: "小模型" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "own.model"), undefined, { timeout: 5_000 });
+    // The session moved for another reason before the refusal got here, and again after.
+    await push(page, "resource:ownSessions", moved(2));
+    await answerWith(page, { ok: false, error: { code: "VERSION_CONFLICT", message: "这个会话刚刚变过，再看一眼。" } });
+    const why = page.getByRole("alert").filter({ hasText: "这个会话刚刚变过，再看一眼。" });
+    await why.waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", moved(3));
+    await stood(page);
+    assert.equal(await why.count(), 1);
+    assert.equal(await whoSays(page), "Claude Code 示例模型 中");
+    // Changed after all, by whoever: it is no longer true.
+    await push(page, "resource:ownSessions", read([{ ...one as object, version: 4, next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null } }]));
+    await why.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("what waits for the next Turn is said even where there is nothing left to pick", async t => {
+    const lone = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }]);
+    const one = changeable({ effort: "low", next: { model: { model: "m", name: "示例模型", runtime: "claude" }, effort: "high" } });
+    const { page } = await open(t, dist, { chat: chat(), resources: held(one, lone) });
+    await enter(page, "核对口径");
+    await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 示例模型 高 下一轮起");
+    assert.equal(await opener(page).count(), 0);
+  });
+
+  await t.test("while another company stands in, a change that waits is still named", async t => {
+    const planned = read(itsPlans([plan("claude", [], null, { state: "spent", lastAnswerAt: at(5) })], { answeredBy: [{ sessionId, wanted: "claude", by: "kimi", model: "k", at: at(10) }] }));
+    const one = changeable({ next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null } });
+    const { page } = await open(t, dist, { chat: chat(), clock: at(59), resources: { ...held(one), "resource:subscriptions": planned } });
+    await enter(page, "核对口径");
+    await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
+  });
+
   await t.test("a change that did not come about is said as the service says it", async t => {
     const { page } = await open(t, dist, { chat: chat(), resources: held(changeable({ modelProblem: "没换成，还在用 示例模型。" })) });
     await enter(page, "核对口径");
