@@ -6,6 +6,8 @@ import { renderAcceptance } from "@evoloop/core/live-use";
 import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
 import { longerThan, rowsAt } from "./helpers/text-rows";
 
+/** A row of the open work as the main process has it: being made, by whom. */
+const inHand = (by: string | null, more: object = {}) => ({ step: "做", waits: "work", since: at(2), by, from: null, back: false, ...more });
 /** A project of `count` Tasks for 目标与任务: six goals with five stages each, every place in the shares of a project a few weeks old. */
 function projectOf(count: number) {
   const now = Date.parse(at(0)), shares: Array<[string, number]> = [["used", 38], ["handed_over", 24], ["waiting_you", 6], ["waiting_other", 9], ["rework", 4], ["doing", 7], ["not_started", 8], ["cancelled", 4]];
@@ -933,7 +935,7 @@ test("today: 件 are the Tasks somebody is on: not those that stand stopped, wai
   const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
   const goal = { id: uuid(6000), outcome: "## 订单页让对账的人一次办完\n\n做到一半也能接着做", measure: null };
   const { page } = await open(t, dist, { chat: chatOf([], []), resources: {
-    "resource:openWork": read({ tasks: given.map(({ id, title, owner }) => ({ id, title, owner, state: "in_progress" })), more: false }),
+    "resource:openWork": read({ tasks: given.map(({ id, title, owner }) => ({ id, title, owner, state: "in_progress", at: inHand(owner) })), more: false }),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:goals": read({ items: [goal], nextCursor: null }),
     "resource:team": read({ members: [seat("m1", "开发甲", dev, "working", sessionId), seat("m2", "整理", uuid(101), "working", uuid(202)), seat("m3", "独立体验", halted, "blocked", its)] }),
@@ -1296,7 +1298,9 @@ test("today: that whoever made it stands still is not said of a Task that is out
     { title: "按钮按下去有反应", waitingOn: "开发甲", said: /开发甲 · 停住了/, why: "the maker was asked" },
     { title: "对账单加合计", waitingOn: "导出带上备注", more: { waitingTaskId: uuid(599) }, said: /开发甲 · 等导出带上备注/, why: "another Task is waited for" },
   ];
-  const tasks = cases.map((one, n) => ({ id: uuid(500 + n), title: one.title, owner: uuid(100), state: "in_progress" }));
+  // As the list has each: the first waits to be tried by another, the last for another Task; the other two are with the maker.
+  const rows = [inHand(uuid(101), { step: "试", waits: "try" }), inHand(uuid(100), { waits: "held" }), inHand(uuid(100)), inHand(null, { waits: "task", task: { id: uuid(599), title: null, over: null } })];
+  const tasks = cases.map((one, n) => ({ id: uuid(500 + n), title: one.title, owner: uuid(100), state: "in_progress", at: rows[n]! }));
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: cases.map((one, n) => ({ id: tasks[n]!.id, title: one.title, goalId: null,
     stageId: null, place: "waiting_other", since: at(n), waitingOn: one.waitingOn, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, ...one.more })) });
   const details = Object.fromEntries(cases.map((one, n) => [`resource:task:${tasks[n]!.id}`, read({ task: { id: tasks[n]!.id, title: one.title, state: "in_progress", owner: uuid(100), content: "", currentRevisionId: "rev", version: 3 },
@@ -1319,7 +1323,7 @@ test("today: 停住了 is said of what stands with somebody, whoever's Task it i
   const dist = await pages(), dev = uuid(100), tidy = uuid(101), other = uuid(202);
   // 开发 has two seats, of which 开发甲 stands still. The first Task is in their hands, the second in the other's, the third is 整理's and was given to 开发甲.
   const given = [["把导出改对", dev, sessionId], ["订单金额靠右对齐", dev, other], ["对账单加合计", tidy, sessionId], ["按钮按下去有反应", dev, dev]] as const;
-  const tasks = given.map(([title, owner, by], n) => ({ id: uuid(500 + n), title, owner, state: "in_progress", at: { step: "做", waits: "work", since: at(2), by, from: null, back: false } }));
+  const tasks = given.map(([title, owner, by], n) => ({ id: uuid(500 + n), title, owner, state: "in_progress", at: inHand(by) }));
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
     stageId: null, place: "doing", since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) });
   const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
@@ -1342,7 +1346,8 @@ test("today: that who does it stands still is said before 返工, always with a 
   const dist = await pages();
   const titles = ["把导出改对", "订单金额靠右对齐", "对账单加合计"];
   // 0 was sent back, 1 broke off where 开发甲 stands still, 2 waits for somebody and is nobody's here.
-  const tasks = titles.map((title, n) => ({ id: uuid(500 + n), title, owner: uuid(n === 2 ? 101 : 100), state: "in_progress" }));
+  const tasks = titles.map((title, n) => ({ id: uuid(500 + n), title, owner: uuid(n === 2 ? 101 : 100), state: "in_progress",
+    at: [inHand(uuid(100), { back: true }), inHand(uuid(100), { waits: "again" }), inHand(null, { waits: "assign" })][n]! }));
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [
     { place: "rework" }, { place: "doing", again: "broke" }, { place: "waiting_other" },
   ].map((each, n) => ({ id: tasks[n]!.id, title: titles[n], goalId: null, stageId: null, since: at(n), waitingOn: null, waitingTaskId: null, owner: tasks[n]!.owner, forYou: false, closed: false,
@@ -1372,7 +1377,7 @@ test("today: one that has a card under 等你 says 等你 in 正在做, in yello
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), dev = uuid(100), halted = uuid(103), its = uuid(203);
   const made = (owners: string[], more: Record<string, unknown> = {}) => {
-    const tasks = ["发货单地址换行", "结算页金额靠右"].slice(0, owners.length).map((title, n) => ({ id: uuid(600 + n), title, owner: owners[n]!, state: "in_progress" }));
+    const tasks = ["发货单地址换行", "结算页金额靠右"].slice(0, owners.length).map((title, n) => ({ id: uuid(600 + n), title, owner: owners[n]!, state: "in_progress", at: inHand(owners[n]!) }));
     const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
       stageId: null, place: "doing", since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, back: true, ...more })) });
     const details = Object.fromEntries(tasks.map(task => [`resource:task:${task.id}`, read({ task: { ...task, content: "", currentRevisionId: "rev", version: 3 },
