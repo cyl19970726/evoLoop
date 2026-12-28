@@ -154,7 +154,8 @@ test("the Task's page: the box that closes and the tab say one thing of what sta
 
   // Sent back by it, the map has it being done again: the tab still says why.
   const map = waitingMap();
-  await push(page, resource, made([passed], [use(11, "bad")]));
+  // As the service reads it then: no longer handed over.
+  await push(page, resource, made([passed], [use(11, "bad")], { completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [use(11, "bad")] } } }));
   await push(page, "resource:goalMap", read({ ...map, tasks: [{ ...map.tasks[0]!, place: "rework", forYou: false }] }));
   await box.waitFor({ state: "detached", timeout: 5_000 });
   await tab("验收 用了不对");

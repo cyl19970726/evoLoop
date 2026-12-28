@@ -1348,10 +1348,10 @@ test("today: that who does it stands still is said before 返工, always with a 
 test("today: one that has a card under 等你 says 等你 in 正在做, in yellow, and is not counted, unless whoever has it stands stopped", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), dev = uuid(100), halted = uuid(103), its = uuid(203);
-  const made = (owners: string[]) => {
+  const made = (owners: string[], more: Record<string, unknown> = {}) => {
     const tasks = ["发货单地址换行", "结算页金额靠右"].slice(0, owners.length).map((title, n) => ({ id: uuid(600 + n), title, owner: owners[n]!, state: "in_progress" }));
     const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
-      stageId: null, place: "doing", since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, back: true })) });
+      stageId: null, place: "doing", since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, back: true, ...more })) });
     const details = Object.fromEntries(tasks.map(task => [`resource:task:${task.id}`, read({ task: { ...task, content: "", currentRevisionId: "rev", version: 3 },
       revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "打开，打得开", createdAt: at(1), basisSetId: null }, basis: null, proposal: null, deliveries: [], observations: [],
       closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null })]));
@@ -1387,6 +1387,12 @@ test("today: one that has a card under 等你 says 等你 in 正在做, in yello
   assert.match(still, /开发乙 · 停住了/);
   assert.doesNotMatch(still, /等你/);
   assert.match(red, /bg-destructive/);
+  // So too where it is the goal map that says somebody stands stopped in it.
+  const held = await open(t, dist, made([dev], { stopped: "停住了" }));
+  await toToday(held.page);
+  await rowOf(held.page, "发货单地址换行").getByText("开发甲").waitFor({ timeout: 5_000 });
+  await held.page.getByRole("region", { name: "等你" }).getByText("地址太长时换行还是缩小？").first().waitFor({ timeout: 5_000 });
+  assert.doesNotMatch((await said(held.page, "发货单地址换行"))[0], /等你/);
 });
 
 test("today: back from a Task opened in 正在做, its row is in sight, the list opened where it has gone behind 还有", { skip, timeout: 60_000 }, async t => {

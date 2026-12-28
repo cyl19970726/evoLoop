@@ -294,7 +294,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
     reads["changes:uncommitted"] = { ...branch, range: "uncommitted", truncated: true };
     const { page } = await open(t, dist, made);
-    await page.setViewportSize({ width: 900, height: 700 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
     const list = page.getByRole("tablist", { name: "现场页签" }), left = page.getByRole("button", { name: "左边还有" });
@@ -310,8 +310,12 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     };
     const byButton = async () => { for (let pressed = 0; pressed < 6 && await left.count(); pressed++) { await left.click({ timeout: 1_000 }).catch(() => {}); await page.waitForTimeout(150); } };
     await mine.click();
+    // All of them fit: a swipe over the row moves nothing, and is not taken for the person having moved it.
+    await list.hover();
+    await page.mouse.wheel(30, 5);
+    await page.setViewportSize({ width: 900, height: 700 });
     await stood(page);
-    assert.equal(await clear(mine), true, "in sight when turned to");
+    assert.equal(await clear(mine), true, "in sight once the window is narrowed");
     await grow(12345);
     assert.equal(await clear(mine), true, "still in sight after another grew");
     // Moved by hand, by the button: it stays where it was put.
@@ -326,6 +330,14 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await stood(page);
     await grow(12345678);
     assert.equal(await clear(mine), true, "looked after again once turned to");
+    // The keyboard gone to another tab: the row stays with that one.
+    await changes.focus();
+    await grow(23456789);
+    assert.equal(await clear(changes), true, "not taken from the keyboard");
+    await changes.click();
+    await mine.focus();
+    await page.keyboard.press("Enter");
+    await stood(page);
     // By the wheel.
     await list.hover();
     await page.mouse.wheel(-2_000, 0);
