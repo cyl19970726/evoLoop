@@ -229,7 +229,7 @@ test("commands run after a question was answered stand under its card, those bef
 });
 
 test("a message the service tries again is drawn once, the later tries under it; words put into a Turn are their own", () => {
-  const message = (turnId: string, second: number) => ({ ...said("message:m1", second, "input", "看一下导出", turnId), origin: { kind: "message", id: "m1" } });
+  const message = (turnId: string, second: number) => ({ ...said("message:m1", second, "input", "看一下导出", turnId), origin: { kind: "message", id: "m1" } }) as unknown as WorkspaceEntry;
   // Put into the second try: the service says it came with the message that began the Turn, under an identity of its own.
   const put = { ...said("native:put", 12, "input", "快一点", "t2"), origin: { kind: "message", id: "m1" } } as unknown as WorkspaceEntry;
   const failure = { category: "rate_limited", message: "", summary: "x", httpStatus: null, providerCode: null };

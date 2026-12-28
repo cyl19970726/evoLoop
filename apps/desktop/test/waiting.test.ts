@@ -6,13 +6,13 @@ import test, { type TestContext } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { Client } from "../src/main/client";
-import type { Snapshot } from "../src/shared/bridge";
+import type { ChatView, Snapshot } from "../src/shared/bridge";
 import type { GoalMap, GoalMapTask } from "../src/shared/goal-map";
 import type { ResourceTypes } from "../src/shared/resources";
 import type { TeamView } from "../src/shared/team";
 import { settledTasks, sinceStop, stateOfStop, stopWords, todayCount, type StopState } from "../src/shared/waiting";
 import { notFromHere } from "../src/renderer/pages/team/GoOn";
-import { standing as whyStands } from "../src/renderer/pages/today/Stopped";
+import { chatReason, standing as whyStands } from "../src/renderer/pages/today/Stopped";
 import { goalMap } from "./fixture/goal-map";
 import { otherProjectId, projectId, uuid, type FakeService } from "./fixture/service";
 import { client, see, seeApp, seeLink, service, signedIn, tempDir, testCipher, token } from "./fixture/setup";
@@ -299,5 +299,17 @@ test("a stop whose record was read but not what can be done about it still says 
   // The engine cannot say whether words may go in, as with its login gone: the record's category is read all the same.
   assert.equal(whyStands({ state: null, why: null, cause: "模型账号的登录失效了" }), "模型账号的登录失效了");
   assert.equal(whyStands({ state: null, why: null, cause: null }), "没读到原因");
+});
+
+test("why it stands, as read in its chat: it stays said while the chat is read again, and a copy from before is not taken", () => {
+  const data = { segments: [{ entries: [{ turnId: "t1" }], turns: [{ id: "t1", state: "failed", failure: { category: "authentication_failed" } }] }] } as unknown as ChatView;
+  // Still being read for the first time: nothing is claimed yet.
+  assert.equal(chatReason({ data: null, freshness: "checking" }, undefined).words, null);
+  // A saved copy that was never read current may be of an earlier stop.
+  assert.equal(chatReason({ data, freshness: "saved" }, undefined).words, "没读到原因");
+  const first = chatReason({ data, freshness: "current" }, undefined);
+  assert.equal(first.words, "模型账号的登录失效了");
+  for (const freshness of ["checking", "saved"] as const) assert.equal(chatReason({ data, freshness }, first.kept).words, "模型账号的登录失效了");
+  assert.equal(chatReason({ data, freshness: "failed" }, first.kept).words, "没读到原因");
 });
 

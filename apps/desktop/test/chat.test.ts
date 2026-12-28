@@ -665,3 +665,13 @@ test("a figure says nothing of where a page goes: it can come long before the wo
   third.dropGivenUp(new Set([entryKey(half)]), [figure, ...lines(2, 3)], { entries: [], freshness: "live", cursor: "", resetRequired: false, turns: [], activeTurnId: null } as never, false);
   assert.ok(third.entry(entryKey(half)));
 });
+
+test("two tries of one message carry one id: what a patch by id cannot say is sent whole", () => {
+  const first = answer("message:m1", "t1", "看一下导出"), second = answer("message:m1", "t2", "看一下导出"), said = answer("a", "t2", "好");
+  // By id the second would be written over the first, and a change to the first over the second.
+  assert.equal(entryPatches(sessionKey, [first], [first, second]), null);
+  assert.equal(entryPatches(sessionKey, [first, second], [{ ...first }, second]), null);
+  // What is written after them still travels alone.
+  assert.equal(entryPatches(sessionKey, [first, second, said], [first, second, { ...said, body: "好的" } as WorkspaceEntry])?.[0]?.op, "text");
+});
+
