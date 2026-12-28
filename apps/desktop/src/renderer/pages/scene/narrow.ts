@@ -21,22 +21,23 @@ export interface Sides {
   unseen: boolean;
 }
 
-/** `has`: the page has a right side. `working`: whether it is at it, null while that is not known. `asking`: it has stopped to ask the person.
- * `filled`: the right side was left filling the page, so it is what stays up. */
-export function useSides(has: boolean, working: boolean | null, asking: boolean, filled: boolean): Sides {
+/** `has`: the page has a right side. `working`: whether it is at it, null while that is not known. `asked`: what it has stopped to ask the person,
+ * by id. `filled`: the right side was left filling the page, so it is what stays up. */
+export function useSides(has: boolean, working: boolean | null, asked: readonly string[], filled: boolean): Sides {
   const narrow = useSyncExternalStore(subscribe, () => matchMedia(query).matches) && has;
   const [picked, front] = useState<boolean | null>(null);
   // Widened, what was picked is forgotten: narrowed again it is as for the first time.
   if (!narrow && picked !== null) front(null);
   const aside = narrow && (picked ?? filled);
   const [unseen, setUnseen] = useState(false);
-  const was = useRef(working), asked = useRef(asking);
-  // It stops, or stops to ask, while another tab is up: what it said has not been seen.
+  const was = useRef(working), seen = useRef(new Set(asked)), ids = asked.join();
+  // It stops, or asks something not asked before, while another tab is up: what it said has not been seen.
   useEffect(() => {
-    if (aside && (was.current && working === false || asking && !asked.current)) setUnseen(true);
+    const news = ids.split(",").filter(id => id && !seen.current.has(id));
+    for (const id of news) seen.current.add(id);
+    if (aside && (was.current && working === false || news.length > 0)) setUnseen(true);
     was.current = working;
-    asked.current = asking;
-  }, [working, asking, aside]);
+  }, [working, ids, aside]);
   useEffect(() => { if (!aside) setUnseen(false); }, [aside]);
   return { narrow, aside, front, unseen };
 }

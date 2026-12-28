@@ -247,6 +247,7 @@ export function useOpensPreview({ session, chat, ready, showing, narrow, held, o
   /** They pressed the tab they stand on. With words typed in the page that stands it is left: 重新读取 is what turns it. */
   const go = useCallback(() => { if (!shown.current?.typedAt) turnThere(); }, [turnThere]);
   // On screen with words typed in it, the page waits for 重新读取, which says so; the tab, which would turn nothing, does not.
-  const waits = pending !== null && typed && showing;
-  return { mark: pending !== null && !waits, take: waits && !held ? turnThere : null, touched, chose, go };
+  // While something is picked the button cannot turn there: the tab says it then.
+  const waits = pending !== null && typed && showing && !held;
+  return { mark: pending !== null && !waits, take: waits ? turnThere : null, touched, chose, go };
 }

@@ -386,6 +386,9 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await tab(page, /预览/).click();
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
     await push(page, "preview", shows(3000, true));
+    // While something is picked the button cannot turn there: the tab goes on saying it.
+    await settle(page);
+    await marked(page);
     await page.getByRole("group", { name: "带着选中的一处" }).getByRole("button", { name: "移除" }).click();
     await settle(page);
     await waiting(page).waitFor({ timeout: 5_000 });

@@ -45,30 +45,38 @@ function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | nu
   }, [processes, on, loaded]);
 }
 
-/** A file's words as they were when the page that shows it was loaded, by session and path, while the window lives. */
-const loadedWords = new Map<string, { loadedAt: number; words: string }>();
+/** A file's words as the page that shows it was loaded with, by session and path, while the window lives. `late`: first read only after a Turn had
+ * begun since the load, so they may be the new ones. */
+const loadedWords = new Map<string, { loadedAt: number; words: string; late: boolean }>();
 /**
  * A file shown is looked at itself once the work is over: what wrote it may not have said so (a command that patches and goes on to something else,
- * where there is no repository to ask). When it was found with other words than the page was loaded with, by this computer's clock; else null.
+ * where there is no repository to ask). Answers the change seen so since the page was loaded, by this computer's clock: of the Turn that began
+ * last, so that what they did in the page since then is theirs. `unsure`: the words it was loaded with were not read in time to tell.
  */
-function useFileChanged(sessionId: string, state: PreviewState | null, working: boolean): number | null {
+function useFileChanged(sessionId: string, state: PreviewState | null, turns: SceneProps["turns"], working: boolean): { at: number; since: number; unsure?: true } | null {
   const io = useIO(), moved = useContext(Moved);
-  const path = state?.port === FILES && state.state === "ready" ? fileAt(state.path) : null, loadedAt = state?.loadedAt ?? null;
-  const [found, setFound] = useState<{ loadedAt: number; at: number } | null>(null);
+  // From when the load begins: what is read then is what the page is loaded with.
+  const path = state?.port === FILES && state.state !== "failed" ? fileAt(state.path) : null, loadedAt = state?.loadedAt ?? null;
+  const began = turns?.began ?? null, over = turns?.over ?? 0;
+  const [found, setFound] = useState<{ loadedAt: number; at: number; unsure?: true } | null>(null);
   useEffect(() => {
+    if (path === null || loadedAt === null) return;
     const key = `${sessionId}:${path}`;
-    // At work, only the words the page was loaded with are taken: a change half made is not read into it.
-    if (path === null || loadedAt === null || working && loadedWords.get(key)?.loadedAt === loadedAt) return;
     let gone = false;
     void io.fileNow?.(path).then(file => {
       if (gone || !file || file.kind !== "text" && file.kind !== "html") return;
-      const words = `${file.byteSize}\n${file.text}`, was = loadedWords.get(key);
-      if (was?.loadedAt !== loadedAt) loadedWords.set(key, { loadedAt, words });
-      else if (was.words !== words) setFound({ loadedAt, at: Date.now() });
+      const words = `${file.byteSize}\n${file.text}`;
+      let was = loadedWords.get(key);
+      if (was?.loadedAt !== loadedAt) loadedWords.set(key, was = { loadedAt, words, late: began !== null && began > loadedAt });
+      // At work, a change half made is not read into the page.
+      if (working) return;
+      if (was.words !== words) setFound({ loadedAt, at: Date.now() });
+      else if (was.late) setFound({ loadedAt, at: Date.now(), unsure: true });
     });
     return () => { gone = true; };
-  }, [sessionId, path, loadedAt, working, moved]); // eslint-disable-line react-hooks/exhaustive-deps
-  return found && found.loadedAt === loadedAt ? found.at : null;
+  }, [sessionId, path, loadedAt, state?.state, working, moved, over]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => !found || found.loadedAt !== loadedAt ? null
+    : { at: found.at, since: began ?? found.loadedAt, ...found.unsure ? { unsure: true as const } : {} }, [found, loadedAt, began]);
 }
 
 /** What was done for a session's latest change, kept while the window lives: turning away and back does not read its page again under the person. */
@@ -164,8 +172,8 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
-  const rewritten = useFileChanged(props.sessionId, state, props.own?.activity === "working");
-  const edited = useMemo(() => rewritten === null ? props.edited : [...props.edited ?? [], { at: rewritten, since: rewritten }], [props.edited, rewritten]);
+  const rewritten = useFileChanged(props.sessionId, state, props.turns, props.own?.activity === "working");
+  const edited = useMemo(() => rewritten ? [...props.edited ?? [], rewritten] : props.edited, [props.edited, rewritten]);
   const behind = useBehind(props.sessionId, edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.

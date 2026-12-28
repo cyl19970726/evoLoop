@@ -95,12 +95,16 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
 
   await t.test("a question it stops to ask while another tab is up is marked on 对话 too, once", async t => {
     const { page } = await entered(t, 760);
+    const question = (n: number, asks: string) => ({ id: uuid(500 + n), sessionId: uuid(801), version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true,
+      reason: null, response: null, createdAt: at(1), updatedAt: at(1), questions: [{ id: "where", header: "", question: asks, isOther: false, options: [{ label: "页面顶部", description: "" }] }] });
+    const wait = (...all: unknown[]) => push(page, "resource:decisions", read({ items: [], observedAt: at(59), sessionQuestions: all, recentlyAnswered: [], recentlyExpired: [] }));
+    // One already waiting, seen where it was asked.
+    await wait(question(0, "按钮放哪里"));
+    await page.getByText("按钮放哪里").first().waitFor({ timeout: 5_000 });
     await tab(page, "改动").click();
     await settle(page);
     assert.equal(await tab(page, /对话.*有新的/).count(), 0);
-    const question = { id: uuid(500), sessionId: uuid(801), version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null,
-      response: null, createdAt: at(1), updatedAt: at(1), questions: [{ id: "where", header: "", question: "搜索框放哪里", isOther: false, options: [{ label: "页面顶部", description: "" }] }] };
-    await push(page, "resource:decisions", read({ items: [], observedAt: at(59), sessionQuestions: [question], recentlyAnswered: [], recentlyExpired: [] }));
+    await wait(question(0, "按钮放哪里"), question(1, "搜索框放哪里"));
     await tab(page, /对话.*有新的/).waitFor({ timeout: 5_000 });
     await tab(page, /对话/).click();
     await settle(page);

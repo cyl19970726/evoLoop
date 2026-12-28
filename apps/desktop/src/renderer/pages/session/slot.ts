@@ -25,6 +25,8 @@ export interface SceneProps {
   away: boolean;
   /** The changes Turns made (session/edited.ts): a page of the preview's older than one is read again. */
   edited?: readonly { at: number; since: number; unsure?: true }[];
+  /** The Turns as seen here (session/useEdited.ts): a file the preview shows is looked at again when one is over. */
+  turns?: { began: number | null; over: number };
   /** The preview has something new that was not turned to: its tab is marked. */
   news?: boolean;
   /** A new page was found while words typed stand in the one the preview shows: 重新读取 says so, and this goes to it. */

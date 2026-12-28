@@ -6,7 +6,7 @@ import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
 import { useFloating } from "../scene/cover";
 import { firstTab, tabsOf } from "../scene/entry";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
-import { sessionsWaitingForYou } from "../../../shared/team";
+import { waitingIn } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
 import { NotDone } from "../../shell/NotDone";
 import { Reading } from "../../shell/Reading";
@@ -62,13 +62,13 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const offline = link.state === "offline" || link.state === "stopped";
   const chat = useChat(target);
   const working = chat.data?.session === "working";
-  const edited = useEdited(session, chat);
+  const { edits: edited, turns } = useEdited(session, chat);
   // ---- The preview opens by itself when a page is ready (opening.ts) ------------------------------------------------------------------------
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
   // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
-  const asking = sessionsWaitingForYou(useResource("decisions").data).has(session.sessionId);
-  const sides = useSides(!coming, chat.data ? working : null, asking, right.open && right.wide), { narrow, front } = sides;
+  const asked = waitingIn(useResource("decisions").data, [session.sessionId]);
+  const sides = useSides(!coming, chat.data ? working : null, asked, right.open && right.wide), { narrow, front } = sides;
   const opens = useOpensPreview({ session, chat, ready: read, showing: (narrow ? sides.aside : right.open) && tab === "preview", narrow, held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
@@ -164,7 +164,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
       </div>
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} found={opens.take} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} turns={turns} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

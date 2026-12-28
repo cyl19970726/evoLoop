@@ -238,11 +238,55 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
   async function filed(t: Parameters<typeof open>[0], more: Record<string, unknown> = {}) {
     const { page, sent } = await entered(t, { file: written("<h1>要买的</h1>"), "changes:turn": untold });
     await tab(page, /预览/).click();
-    await push(page, "preview", { ...nothing, port: 0, path: "/demo/index.html", loadedAt: Date.now(), typedAt: null, ...more });
+    const stands = { ...nothing, port: 0, path: "/demo/index.html", loadedAt: Date.now(), typedAt: null, ...more };
+    await push(page, "preview", stands);
     await looked(page, 1);
     await settle(page);
-    return { page, sent };
+    return { page, sent, stands };
   }
+
+  await t.test("one only clicked in since the work began is left, with a mark, though nothing has said yet that the Turn is over", async t => {
+    const { page, sent, stands } = await filed(t);
+    await push(page, "preview", { ...stands, usedAt: Date.now() });
+    await writes(page, "<h1>今天要买的</h1>");
+    // The session rests before the conversation says so.
+    await rests(page, 2);
+    await page.getByRole("button", { name: "重新读取，改过了" }).waitFor({ timeout: 5_000 });
+    await says(page, false, reply("改好了。"));
+    assert.deepEqual(await reloads(sent), []);
+  });
+
+  await t.test("clicked in before the work began, it is read again", async t => {
+    const { page, sent } = await entered(t, { file: written("<h1>要买的</h1>"), "changes:turn": untold }, chat(false));
+    await tab(page, /预览/).click();
+    await push(page, "preview", { ...nothing, port: 0, path: "/demo/index.html", loadedAt: Date.now(), usedAt: Date.now(), typedAt: null });
+    await looked(page, 1);
+    await settle(page);
+    const second = (running: boolean) => chatOf([asked, words("q2", "改标题", "t2"), ...running ? [] : [{ ...reply("改好了。"), id: "a2", nativeItemId: "a2", turnId: "t2" }]],
+      [turn(), turn({ id: "t2", startedAt: at(3), ...running ? { state: "running", completedAt: null } : { completedAt: at(4) } })], { session: running ? "working" : "idle" });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(true)) });
+    await settle(page);
+    await writes(page, "<h1>今天要买的</h1>");
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(false)) });
+    await rests(page, 2);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
+
+  await t.test("what the page is loaded with is read as the load begins, not once it is done", async t => {
+    const { page, sent } = await entered(t, { file: written("<h1>要买的</h1>"), "changes:turn": untold });
+    await tab(page, /预览/).click();
+    const stands = { ...nothing, port: 0, path: "/demo/index.html", loadedAt: Date.now(), typedAt: null };
+    await push(page, "preview", { ...stands, state: "loading" });
+    await looked(page, 1);
+    await settle(page);
+    // Written while the page still loads.
+    await writes(page, "<h1>今天要买的</h1>");
+    await push(page, "preview", stands);
+    await looked(page, 2);
+    await says(page, false, reply("改好了。"));
+    await rests(page, 2);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
 
   await t.test("a file shown is looked at itself once the work is over, whatever its steps said, and read again where its words are others", async t => {
     const { page, sent } = await filed(t);
