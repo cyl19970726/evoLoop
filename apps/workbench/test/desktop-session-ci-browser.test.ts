@@ -342,7 +342,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     bridge.request = async (name: string, input: any) => {
       const reply = await request(name, input);
       if (name !== "own.model") return reply;
-      return new Promise(resolve => { const look = () => (window as any).answer ? resolve((window as any).answer) : setTimeout(look, 20); look(); });
+      // No named function in here: the compiler wraps one in a helper of its own, which the page does not have.
+      return new Promise(resolve => { const timer = setInterval(() => { if (!(window as any).answer) return; clearInterval(timer); resolve((window as any).answer); }, 20); });
     };
   });
   const answerWith = (page: any, answer: unknown) => page.evaluate((value: unknown) => { (window as any).answer = value; }, answer);
@@ -461,14 +462,20 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
 
   await t.test("where there is nothing to change to, or the service cannot change, who answers is only said", async t => {
     const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
-    // Put aside, there is no box at all.
-    for (const [one, models, there] of [[session(5, "核对口径"), both, "示例模型"], [changeable(), plain, "示例模型"], [changeable({ state: "kept" }), both, "先留着"]] as const) {
+    for (const [one, models] of [[session(5, "核对口径"), both], [changeable(), plain]] as const) {
       const { page } = await open(t, dist, { chat: chat(), resources: holding(one, models) });
       await enter(page, "核对口径");
-      await page.getByRole("main").getByText(there, { exact: true }).first().waitFor({ timeout: 5_000 });
+      await page.getByRole("main").getByText("示例模型", { exact: true }).first().waitFor({ timeout: 5_000 });
       await stood(page);
       assert.equal(await opener(page).count(), 0);
     }
+    // Put aside while it is looked at: there is no box at all.
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(changeable()) });
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", read([changeable({ state: "kept", version: 2 })]));
+    await page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await opener(page).count(), 0);
   });
 
   await t.test("the box says who answers; while it works both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
