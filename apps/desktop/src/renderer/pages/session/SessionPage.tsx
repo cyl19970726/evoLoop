@@ -109,7 +109,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
           {session.state === "failed" ? <div className="flex flex-wrap items-center gap-3 px-7 pb-5">
             <NotDone>{`没建成${session.problem ? `：${session.problem}` : ""}`}</NotDone>
             <Act session={session} what="own.retry" label="再试" />
-          </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine doing="正在准备" /></div>}
+          </div> : <div className="mx-auto w-full max-w-[1192px] px-7 pb-3"><WorkingLine state="thinking" doing="正在准备" /></div>}
         </> : <OpenLocal.Provider value={show}><OpenFile.Provider value={tabsOf(session).includes("changes") ? openFile : null}><Chat who={who} target={target} head={() => head} onOpenAgent={onOpenAgent} opening={opening}
           footer={over ? <div className="flex flex-none flex-wrap items-center gap-3 border-t border-border px-7 py-4">
             {over === "kept" ? <p role="status" className="flex items-center gap-2"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-muted-foreground" />先留着</p>

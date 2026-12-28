@@ -440,5 +440,5 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
 
 function Working({ row }: { row: Extract<Row, { kind: "working" }> }) {
   const ran = useElapsed(row.since);
-  return <WorkingLine doing={row.doing} target={row.target} ran={row.since ? ran : null} />;
+  return <WorkingLine state={row.state} doing={row.doing} target={row.target} ran={row.since ? ran : null} />;
 }

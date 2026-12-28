@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
+import { doingNow, groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -119,4 +119,13 @@ test("a fold of steps that have ended says it changed files", () => {
   const done = { state: "completed", exitCode: 0, durationMs: 1000 };
   assert.equal(groupSummary([patch(whole("*** Update File: cat.css @@"), done)], true).words, "改了 1 个文件");
   assert.equal(groupSummary([patch(whole("*** Add File: a +a *** Add File: b +b"), done)], true).words, "改了 2 个文件");
+});
+
+test("the line is told which kind of thing is going on", () => {
+  const of = (...entries: WorkspaceEntry[]) => doingNow([asked, ...entries]).state;
+  assert.equal(of(), "thinking");
+  assert.equal(of(thought("r", 1)), "thinking");
+  assert.equal(of(tool("c", 1)), "command");
+  assert.equal(of(tool("p", 1, { nativeKind: "commandExecution", preview: "apply_patch '*** Begin Patch *** Add File: a +x *** End Patch'" })), "edit");
+  assert.equal(of(said("a", 1, "assistant", "好了", "running")), "writing");
 });

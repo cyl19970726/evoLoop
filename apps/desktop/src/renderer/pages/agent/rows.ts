@@ -3,6 +3,7 @@
  * answered. A row that did not change is the same object as last time, so the list only draws what moved.
  */
 import { serviceWords, asksToGoOn } from "./words";
+import type { Doing } from "./WorkingLine";
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
@@ -40,6 +41,8 @@ function patched(step: Step): string[] | null {
   const headers = whole[0].matchAll(/ \*\*\* (?:Update File: (.+?)(?= @@| \*\*\*)|Add File: (.+?)(?= \+| \*\*\*)|Delete File: (.+?)(?= \*\*\*))/g);
   return [...headers].map(header => { const path = (header[1] ?? header[2] ?? header[3])!; return path.slice(path.lastIndexOf("/") + 1); });
 }
+/** Which of the line's kinds each kind of step is. */
+const heads: Record<StepKind, Doing> = { read: "read", search: "read", web: "read", command: "command", tool: "command", edit: "edit", thought: "thinking" };
 export const stepVerbs: Record<StepKind, string> = { read: "读", search: "查", command: "运行", edit: "改", web: "搜网页", tool: "调用", thought: "想" };
 
 /** What the step worked on. */
@@ -189,7 +192,7 @@ export type Row =
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
   /** The one line at the bottom while it is busy. `since`: when the command it names began; null: no command, or not known. */
-  | { kind: "working"; id: string; doing: string; target: string; since: string | null }
+  | { kind: "working"; id: string; state: Doing; doing: string; target: string; since: string | null }
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
@@ -210,12 +213,12 @@ const silent = (entry: WorkspaceEntry): boolean =>
  * What is being done now, from the last entry still at work that a page draws: what the line at the bottom and the head of a chat say. A thought
  * nobody may read is not drawn, and what it goes with is said instead.
  */
-export function doingNow(entries: readonly WorkspaceEntry[]): { doing: string; target: string; since: string | null } {
+export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; doing: string; target: string; since: string | null } {
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
-  if (!at || !isStep(at)) return { doing: at ? "正在回答" : "正在处理", target: "", since: null };
+  if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在处理", target: "", since: null };
   const kind = stepKind(at);
-  if (patched(at)?.length === 0) return { doing: "正在改文件", target: "", since: null };
-  return { doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
+  if (patched(at)?.length === 0) return { state: "edit", doing: "正在改文件", target: "", since: null };
+  return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
 }
 
 export interface Opened { open: ReadonlySet<string>; details: ReadonlyMap<string, Detail> }
