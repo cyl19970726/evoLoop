@@ -68,10 +68,16 @@ test("an identity is somebody's when only one signs with it", () => {
 });
 
 test("one written down under the role of another, with a Session of its own that no seat has, is not that other", () => {
-  const list = [member("lead", { lead: true, sessionIds: ["s-now", "s-before"] })], one = (name: string, sessionId: string | null) => ({ name, roleId: "role-lead", actorId: `as-${name}`, sessionId });
+  const list = [member("lead", { lead: true, sessionId: "s-now", sessionIds: ["s-now", "s-before"] })], one = (name: string, sessionId: string | null): TeamFile["members"][number] => ({ name, roleId: "role-lead", actorId: `as-${name}`, sessionId });
   const written = (...of: Array<ReturnType<typeof one>>): TeamFile => ({ members: of, sender: null, squads: [], lines: [], leadersHear: null }), who = (...of: Array<ReturnType<typeof one>>) => [[...signers(list, written(...of))], [...seatsOf(list, written(...of)).keys()]];
   assert.deepEqual(who(one("lead", "s-now"), one("check", "s-check")), [[["as-lead", "lead"]], ["lead"]]);
-  assert.deepEqual(who(one("check", null), one("lead", "s-before")), [[["as-lead", "lead"]], ["lead"]], "nor one of which no Session is written");
+  // Taken up under that role, it is among the Sessions of the other in the list; the one that is talked to is the other's all the same.
+  assert.deepEqual(who(one("check", "s-before"), one("lead", "s-now")), [[["as-lead", "lead"]], ["lead"]]);
+  // The Session of the other was changed since: the one the queue of the role goes to is it, or the one that signs with its name; else it is not told which, as it was.
+  const [gone, check] = [one("top", "s-gone"), one("check", "s-before")];
+  assert.deepEqual(who(check, { ...gone, primary: true as const }), [[["as-top", "lead"]], ["top"]]); assert.deepEqual(who(check, { ...gone, actorId: "lead" }), [[["lead", "lead"]], ["top"]]); assert.deepEqual(who(check, gone)[1], ["check", "top"]);
+  // Two Sessions that sign alike are one to whoever reads the list.
+  assert.deepEqual(who(one("lead", "s-now"), { ...one("lead-2", "s-other"), actorId: "as-lead" }), [[["as-lead", "lead"]], ["lead", "lead-2"]]);
   // Its Session was changed since the file was written: with nobody else to be it, it is still the one of that role.
   assert.deepEqual(who(one("lead", "s-gone")), [[["as-lead", "lead"]], ["lead"]]);
 });

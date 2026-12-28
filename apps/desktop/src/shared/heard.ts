@@ -26,7 +26,8 @@ export function withSaid(said: readonly DaySaid[], events: readonly SchedEvent[]
 
 /** What is written of the team: who signs with which identity, and who belongs together. */
 export interface TeamFile {
-  members: Array<{ name: string; roleId: string; actorId: string; sessionId: string | null }>;
+  /** `primary`: of several of one role, the one whom the queue of that role goes to. */
+  members: Array<{ name: string; roleId: string; actorId: string; sessionId: string | null; primary?: true }>;
   /** The identity the service's own notices are sent with. */
   sender: string | null;
   squads: Array<{ name: string; title: string; lead: string | null; members: string[]; /** What its leader may decide of its own Tasks. */ decides: SquadRight[]; /** When the one above hears of what the leader has; null: nobody leads it. */ up: { stuck: string; again: string; done: "now" | "daily" } | null }>;
@@ -50,13 +51,21 @@ export interface HeardRow { id: string; /** Null: one agent of its own, and `id`
 export interface HeardToday { rows: HeardRow[]; /** Newest first. */ all: Heard[]; /** In no row and not among them: sent by or to somebody who is not of the team. */ outside: number; /** The same: signed with what several of them sign with. */ shared: number }
 
 /**
- * Which of the list one that is written down is: the one whose Session is named; else the only one of the role, unless another that is written down
- * is that one by its Session. Then this one has no line in the list: a Session of its own may work under the role of somebody else.
+ * Which of the list one that is written down is: of several of one role, the one whose Session is named; else the only one of the role. Another may be
+ * written down under that role, who works in a Session of its own and signs otherwise: they have no line in the list, though their Session may be
+ * among those of the one that has. That one is who the Session it is talked to in is written for, else whom the queue of the role goes to, else who
+ * signs with its name. Where none of these tells, both are taken for it.
  */
-const seatIn = (members: readonly TeamMember[], file: Pick<TeamFile, "members">, { roleId, sessionId }: TeamFile["members"][number]): TeamMember | undefined => {
-  const own = members.filter(member => member.roleId === roleId), sits = (id: string | null) => own.find(member => id !== null && member.sessionIds.includes(id));
-  return sits(sessionId) ?? (own.length === 1 && !file.members.some(one => one.roleId === roleId && sits(one.sessionId)) ? own[0] : undefined);
+const seatIn = (members: readonly TeamMember[], file: Pick<TeamFile, "members">, one: TeamFile["members"][number]): TeamMember | undefined => {
+  const own = members.filter(member => member.roleId === one.roleId), [seat] = own;
+  if (!seat || own.length > 1) return own.find(member => one.sessionId && member.sessionIds.includes(one.sessionId));
+  const written = file.members.filter(each => each.roleId === one.roleId);
+  const main = written.find(each => each.sessionId && each.sessionId === seat.sessionId) ?? written.find(each => each.primary) ?? written.find(each => each.actorId === seat.name);
+  return !main || main.actorId === one.actorId ? seat : undefined;
 };
+/** The Sessions of those that are written down and have no line in the list, with what they sign with. */
+export const apart = (members: readonly TeamMember[], file: TeamFile): Map<string, string> =>
+  new Map(file.members.flatMap(one => one.sessionId && members.some(member => member.roleId === one.roleId) && !seatIn(members, file, one) ? [[one.sessionId, one.actorId] as const] : []));
 /** By name of the file, who that is of the list. Not by what they sign with: several may sign alike, and belong together all the same. */
 export const seatsOf = (members: readonly TeamMember[], file: TeamFile): Map<string, TeamMember> =>
   new Map(file.members.flatMap(one => { const seat = seatIn(members, file, one); return seat ? [[one.name, seat] as const] : []; }));

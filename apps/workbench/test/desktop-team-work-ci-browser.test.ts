@@ -364,6 +364,9 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:teamFile": { ...file, data: { ...file.data, members } } } });
     await toWork(page); const line = lines(page, "等太久了").filter({ hasText: title });
     await asked({ by: "走查" }, "走查"); await line.getByText("等走查试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹|check-a/);
+    // Taken up under that role, their Session is among those of the lead in the list: what is done in it is not the lead's.
+    const team = day.resources["resource:team"] as { data: { members: Array<{ id: string; sessionIds: string[] }> } }; await push(page, "resource:team", { ...team, data: { ...team.data, members: team.data.members.map(one => one.id === uuid(100) ? { ...one, sessionIds: [...one.sessionIds, uuid(299)] } : one) } });
+    for (const by of ["走查", uuid(299)]) { await asked({ by }, "走查"); await page.waitForTimeout(200); await line.getByText("等走查试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/); }
     // It cannot be tried by them yet, and the map names the lead, whose Task it is.
     await asked({ by: "agent-试用", misnamed: true }, "统筹"); await line.getByText("等试用试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/);
     await asked({ by: null }, "统筹"); await line.getByText("还没人试").waitFor({ timeout: 5_000 }); assert.doesNotMatch(await words(line), /统筹/);
