@@ -671,6 +671,8 @@ test("two tries of one message carry one id: what a patch by id cannot say is se
   // By id the second would be written over the first, and a change to the first over the second.
   assert.equal(entryPatches(sessionKey, [first], [first, second]), null);
   assert.equal(entryPatches(sessionKey, [first, second], [{ ...first }, second]), null);
+  // What is put in front of the first one would be put in front of the second.
+  assert.equal(entryPatches(sessionKey, [said, first, second], [said, answer("b", "t1", "嗯"), first, second]), null);
   // What is written after them still travels alone.
   assert.equal(entryPatches(sessionKey, [first, second, said], [first, second, { ...said, body: "好的" } as WorkspaceEntry])?.[0]?.op, "text");
 });
