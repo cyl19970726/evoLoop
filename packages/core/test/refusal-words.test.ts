@@ -30,6 +30,7 @@ test("a Task of another Role is not assigned: whose it is, whose the Session is,
   assert.ok(begun.words.includes("写文档") && begun.words.includes("写代码"), begun.words);
   // In the order they have to be done, with what to write as the owner.
   assert.match(begun.words, new RegExp(`task\\.reopen.*task\\.update.*owner.*${dev}.*task\\.start.*再派`));
+  assert.match(begun.words, /已经交付.*别退/, "put back, what was handed in no longer counts");
   const waiting = await assign(docs, "todo");
   assert.doesNotMatch(waiting.words, /task\.reopen/, "it is not begun: nothing to put back"); assert.match(waiting.words, /task\.update.*task\.start.*再派/);
   // The owner may be any words, and a Role that is not there.
@@ -46,6 +47,6 @@ test("a reply to a message somebody else got is not sent: which ones can be name
   lead, { type: "session.message.post", projectId, operationId: randomUUID(), messageId: randomUUID(), target: { kind: "owned", sessionId: other }, content: "做完了", replyToMessageId }, "2026-12-28T00:00:00Z");
   const answer = await refused(post(asked));
   assert.equal(answer.code, "REPLY_TARGET_MISMATCH"); assert.equal(sent, 0);
-  assert.match(answer.words, /没发出/); assert.match(answer.words, /发给同一个收件人/); assert.match(answer.words, /去掉 --reply-to.*再发一次/); assert.ok(answer.words.includes(asked));
+  assert.match(answer.words, /没发出/); assert.match(answer.words, /发给同一个会话/); assert.match(answer.words, /去掉 --reply-to.*再发一次/); assert.ok(answer.words.includes(asked));
   await post(mine); assert.equal(sent, 1, "one that went to the same Session can be named, as before");
 });

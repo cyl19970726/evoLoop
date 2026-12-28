@@ -240,6 +240,8 @@ test("registered, handed in when its checks passed, tried, merged: one step afte
     ["tester", "independent_agent", "named_agent", "used", false, "method-change-software"]);
   assert.deepEqual(proposal!.acceptanceItems, [{ how: "打开导出页，点导出", expect: "下来一份带日期的文件" }, { how: "照 PR 说的走一遍", expect: "说到的都有，没说的没动" }]);
   assert.ok(made!.content.startsWith(`${ownSessionIsDoingIt}\n\n`), made!.content); assert.ok(made!.content.includes(one.address)); assert.match(made!.content, /\n> 导出的文件名带上日期。/);
+  // It stays there when the Leader gives the Task to somebody else.
+  assert.doesNotMatch(made!.content, /不用派人/); assert.match(made!.content, /^要是没有另外派人，/);
   assert.deepEqual([at.step, at.taskId, at.failures], ["checks_running", one.taskId, 0]);
   // Nobody is asked to find somebody for it, and nobody is reminded of it.
   const listed = (await readLeaderWorkTask(pool, projectId, one.taskId, now()))!;
