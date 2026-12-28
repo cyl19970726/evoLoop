@@ -405,16 +405,16 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     }
   });
 
-  await t.test("today: 在做 counts what somebody is on; with one standing among the lines, the heading carries no number", async t => {
+  await t.test("today: 在做 is the number of that pile, one that stands stopped among them, as on 目标与任务", async t => {
     const other = { id: uuid(301), title: "补一条验收", owner: uuid(101), state: "in_progress" };
     const { page } = await open(t, dist, stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } },
       [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, other]));
     await toToday(page);
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
-    assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
-    assert.doesNotMatch(await doing.getByRole("heading").innerText(), /件/);
-    assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*1/);
+    assert.match(await doing.getByRole("listitem").filter({ hasText: "把导出改对" }).innerText(), /开发甲 · 停住了/);
+    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件/);
+    assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
   });
 
   // Theirs to go on with and they stand still: that comes before 返工, which the Task's own page and 目标与任务 go on saying.
@@ -424,7 +424,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
     const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map } });
     await toToday(page);
-    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "把导出改对" });
     await row.getByText("停住了").waitFor({ timeout: 3_000 });
     assert.match(await row.innerText(), /开发甲 · 停住了/);
     assert.doesNotMatch(await row.innerText(), /返工/);
@@ -444,7 +444,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const { page } = await open(t, dist, { ...day, chat: chatOf([], []), resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail,
       "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }] }) } });
     await toToday(page);
-    const doing = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    const doing = page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "把导出改对" });
     await doing.getByText("返工").waitFor({ timeout: 3_000 });
     assert.doesNotMatch(await doing.innerText(), /在做/);
     await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
@@ -463,7 +463,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       deliveries: [{ id: uuid(700), createdAt: at(30), summary: "改好了", technicalResult: "passed" }], observations: [], closures: [], personalHandoff: null });
     const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail } });
     await toToday(page);
-    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "把导出改对" });
     await row.getByText("停住了").waitFor({ timeout: 3_000 });
     await page.waitForFunction((key: string) => (window as any).subscribed.includes(key), `resource:task:${taskId}`, { timeout: 3_000 });
     await page.waitForTimeout(200);
@@ -902,7 +902,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
       // What holds it is not read now; why its last turn broke off is in the chat.
       await page.getByText("连不上模型", { exact: true }).waitFor({ timeout: 3_000 });
       assert.equal(await page.getByText("没有等你的事").count(), 0);
-      assert.match(await page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
+      assert.match(await page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "把导出改对" }).innerText(), /开发甲 · 停住了/);
       // Read now, and nothing holds it any more.
       await push(page, `resource:recovery:${sessionId}`, read(old));
       await page.getByText("1 个停住了").waitFor({ state: "detached", timeout: 3_000 });
