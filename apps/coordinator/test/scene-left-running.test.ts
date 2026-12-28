@@ -26,7 +26,8 @@ test("a name never carries what was given to the program", () => {
   ["python3", "python3", "node", "server", "a.test", "server", "node", "http.server", "job", "dev"]);
   // An option nobody here knows may take a value or not: then only the program is named, and never what comes after the script.
   assert.deepEqual(["deno run -A main.ts made-up", "node --expose-gc bench.js made-up", "node --unknown bench.js made-up", "python3 -v job.py made-up", "python3 -Z job.py made-up", "python3 - https://host/x made-up",
-    "python3 -cKEY='made-up' x", "ruby -I lib job.rb made-up", "node -- server.js made-up"].map(nameOf), ["main", "bench", "node", "job", "python3", "python3", "python3", "ruby", "node"]);
+    "python3 -cKEY='made-up' x", "ruby -I lib job.rb made-up", "node -- server.js made-up", "deno run -r main.ts made-up", "node -r dotenv/config server.js made-up"].map(nameOf),
+  ["main", "bench", "node", "job", "python3", "python3", "python3", "ruby", "node", "deno", "server"]);
 });
 
 test("in a repository cloned into the directory: its commands are found, and a port held there is seen", async t => {

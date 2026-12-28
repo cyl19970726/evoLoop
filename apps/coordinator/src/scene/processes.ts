@@ -59,7 +59,8 @@ export function nameOf(args: string): string {
     const word = words[at]!;
     if (word === "run") continue;
     if (!word.startsWith("-")) { script = word; break; }
-    if (valued[kind].test(word)) at += 1; else if (word === "-" || !plain[kind].test(word) && !/^--(?!eval|print)[\w-]+=/.test(word)) break;
+    // Deno alone has a `-r` without a value.
+    if (valued[kind].test(word) && !(word === "-r" && /^deno$/i.test(program))) at += 1; else if (word === "-" || !plain[kind].test(word) && !/^--(?!eval|print)[\w-]+=/.test(word)) break;
   }
   return (script ? basename(script).replace(/\.(?:[cm]?[jt]s|py|rb)$/, "") : program).slice(0, 60) || "?";
 }
