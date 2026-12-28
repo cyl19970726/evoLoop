@@ -49,7 +49,7 @@ test("an own Session shows the commands Claude ran, how each came out, how long 
       ["passed", "completed", 0], ["broke", "failed", 2], ["silent", "failed", 7],
       // It ended with 1, which nobody says: a 0 would be made up.
       ["nothing", "completed", null], ["refused", "declined", null], ["stopped", "interrupted", null], ["picture", "completed", 0], ["long", "completed", 0], ["huge", "completed", 0], ["lost", "completed", 0],
-      ["short-of-it", "failed", 1], ["more-of-it", "failed", 1], ["one-line", "failed", 1], ["chinese", "failed", 1], ["ahead", "completed", 0], ["behind", "completed", 0], ["slow", "completed", 0],
+      ["short-of-it", "failed", 1], ["more-of-it", "failed", 1], ["chinese-middle", "failed", 1], ["with-ticks", "failed", 1], ["one-line", "failed", 1], ["chinese", "failed", 1], ["ahead", "completed", 0], ["behind", "completed", 0], ["slow", "completed", 0],
       // Left running as the Turn ended: whether it still does is not known.
       ["served", "unknown", null],
       // Stopped with the Turn: it neither passed nor failed.
@@ -96,6 +96,8 @@ test("of a failure whose output Claude Code cut itself, the end is not said to b
     const said = async (id: string) => { const step = await t.opened(id); assert.equal(step.truncated, true, id); return step.detail!.output!; };
     assert.match(await said("short-of-it"), /^first line\na+\n…（太长，中间的没有留下）\n[^…]*b\n3 failed$/, "all of its end is there");
     assert.match(await said("more-of-it"), /^first line\n…（太长，中间的没有留下）\n[^…]*b\n…（太长，后面的可能没有留下）$/);
+    assert.match(await said("chinese-middle"), /e\n…（太长，后面的可能没有留下）$/, "what is missing may be of three bytes a character, though nothing that is there is");
+    assert.match(await said("with-ticks"), /\nTests: 3 failed\n…（太长，后面的可能没有留下）$/, "the last line is there, and is not taken away because it might be half a line");
     assert.match(await said("one-line"), /^first line\n…（太长，后面的没有留下）$/, "after the piece that is missing may stand the rest of a secret");
     assert.match(await said("chinese"), /^长+\n…（太长，后面的没有留下）$/);
     assert.doesNotMatch(t.written, /cretsecret|=se/);
@@ -117,7 +119,7 @@ test("a command shows as it runs, under the identity the history keeps", async (
       item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", cwd: t.binding.cwd, exitCode: 0, status: "completed" } });
     assert.deepEqual(t.events.map(event => { const { item } = event.params as { item: { id: string; exitCode: number | null } }; return `${item.id} ${item.exitCode}`; }), ["passed 0", "broke 2", "silent 7",
       "nothing null", "refused null", "stopped null", "picture 0", "long 0", "huge 0", "lost 0",
-      "short-of-it 1", "more-of-it 1", "one-line 1", "chinese 1", "ahead 0", "behind 0", "slow 0", "left null", "early 0", "tested 4"], "one that goes on in the background is not over");
+      "short-of-it 1", "more-of-it 1", "chinese-middle 1", "with-ticks 1", "one-line 1", "chinese 1", "ahead 0", "behind 0", "slow 0", "left null", "early 0", "tested 4"], "one that goes on in the background is not over");
   } finally { await t.close(); }
 });
 

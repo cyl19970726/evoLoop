@@ -47,13 +47,14 @@ const textOf = (content: unknown): string => typeof content === "string" ? conte
 
 /**
  * What a command that failed said. Claude Code keeps the first 30,000 bytes of it, then cuts the middle out of those, and names no file with the whole;
- * so where there was about that much, what comes last here may not be its end. The missing piece is counted in characters, of one to three bytes.
+ * so where there was about that much, what comes last here may not be its end. The missing piece is counted in characters, of one to three bytes: with
+ * three it may have been that much, and that is said; with one it surely was, and then the last line is there only in part.
  */
 function ofFailure(said: string): string | Parts {
   const cut = said.length >= 10_000 ? /\n\n\.\.\. \[(\d+) characters truncated\] \.\.\.\n\n/.exec(said) : null;
   const first = cut ? said.slice(0, cut.index) : said, last = cut ? fromWholeLine(said.slice(cut.index + cut[0].length)) : said;
-  const more = Buffer.byteLength(said) + (cut ? Number(cut[1]) * (/[^\0-\x7f]/.test(said) ? 3 : 1) : 0) >= 29_000;
-  return cut || more ? { first: toWholeLine(first) || first, last: more ? toWholeLine(last) : last, more } : said;
+  const kept = Buffer.byteLength(said), gone = cut ? Number(cut[1]) : 0, more = kept + gone * 3 >= 29_000;
+  return cut || more ? { first: toWholeLine(first) || first, last: kept + gone >= 29_000 ? toWholeLine(last) : last, more } : said;
 }
 
 /**

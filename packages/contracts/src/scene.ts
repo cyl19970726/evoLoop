@@ -72,6 +72,8 @@ export interface SceneCommand {
   entryId: string; turnId: string | null; nativeItemId: string | null;
   command: string; state: "running" | "completed" | "failed"; exitCode: number | null;
   startedAt: string | null; endedAt: string | null;
+  /** It is not known how it came out, or it was ended from outside. `state` then says `failed`, for a client that does not know this. */
+  unsure?: true;
 }
 /** `terminal`: started from the owner's terminal, so not one of the agent's. */
 export interface SceneService { pid: number; name: string; port: number; since: string; by: "session" | "terminal" }

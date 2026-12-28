@@ -190,6 +190,9 @@ function turn(message) {
     const middle = (first, last, gone) => `Exit code 1\n${first}\n\n... [${gone} characters truncated] ...\n\n${last}`;
     ran("short-of-it", "npm run some", middle(`first line\n${"a".repeat(5_000)}\nAPI_KEY=se`, `cretsecret\nline 9\n${"b".repeat(5_000)}\n3 failed`, 500), true, "Error");
     ran("more-of-it", "npm run many", middle(`first line\n${"a".repeat(5_000)}`, `ne 7\n${"b".repeat(5_000)}\nline 31`, 20_011), true, "Error");
+    // About 34,000 bytes, of which only the middle is Chinese; and about 20,000, whose end is there.
+    ran("chinese-middle", "npm run mid", middle(`first line\n${"a\n".repeat(2_500)}`, `ne 7\n${"b\n".repeat(2_500)}at step195 (src/list.ts:295:17) e`, 8_000), true, "Error");
+    ran("with-ticks", "npm run ticks", middle(`first line\n${"✓ a\n".repeat(1_250)}`, `rt9\n${"✓ b\n".repeat(1_250)}Tests: 3 failed`, 5_000), true, "Error");
     ran("one-line", "npm run one", middle(`first line\n${"a ".repeat(2_500)}API_KEY=se`, "cretsecret".repeat(500), 500), true, "Error");
     ran("chinese", "npm run zh", `Exit code 1\n${"长".repeat(10_000)}`, true, "Error");
     // Two at once: the second waits for the first.
