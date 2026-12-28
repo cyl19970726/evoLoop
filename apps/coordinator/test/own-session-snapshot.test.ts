@@ -53,7 +53,7 @@ test("a Session that writes in a repository is told how to run and stop a servic
   state.tried = []; await snapshot.refresh();
   assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, TALK_INSTRUCTIONS]);
   // A service put in the background ends with its command, and one stopped by its name takes those of others with it.
-  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall", "他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑", "先把它开起来，再说做好了", "不要给本机文件的链接", "有 `request_user_input` 就用它问，给两到四个选项", "没等到回答就停在这里，不要自己猜"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
 });
 
 test("every own Session is told to ask with the tool that asks; one that is not only looking, to run the command it was given", async () => {
@@ -61,7 +61,7 @@ test("every own Session is told to ask with the tool that asks; one that is not 
   const rows = [{ ...row("look", "session-look", "look"), ...inRepository }, row("talk", "session-talk", "talk"), { ...row("talk2", "session-talk-claude", "talk"), runtime_provider: "claude" },
     { ...row("free", "session-free", "branch_new"), ...inRepository }, { ...row("one", "session-claude", "branch_new"), ...inRepository, runtime_provider: "claude" }];
   const snapshot = new OwnSessionSnapshot({ query: async () => { if (state.fail) throw new Error("connection refused"); return { rows }; } } as unknown as ConstructorParameters<typeof OwnSessionSnapshot>[0]);
-  const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", asGiven = "他给了原样的命令";
+  const told = (id: string) => snapshot.instructionsOf(projectId, id) ?? "", asks = "有 `request_user_input` 就用它问，给两到四个选项", asGiven = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
   await snapshot.refresh();
   for (const id of ["session-look", "session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asks).length, 2, `${id} is told once`);
   for (const id of ["session-talk", "session-talk-claude", "session-free", "session-claude"]) assert.equal(told(id).split(asGiven).length, 2, `${id} is told once`);

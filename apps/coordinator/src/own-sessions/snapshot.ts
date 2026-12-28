@@ -9,7 +9,7 @@ const ASKING = "要他回答才能往下做的，有 `request_user_input` 就用
  * Codex tells some models to edit files with its patch tool only, never with a shell command. That is a rule for what the model picks itself; told to
  * run `sed -i …` as it stands, it declined and named the tool, which says nothing to the person who gave the command.
  */
-const AS_GIVEN = "他给了原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
+const AS_GIVEN = "他让你跑一条原样的命令，或者说了用什么命令做，就照着跑，改文件的也一样；这一条比默认说明里“改文件要用补丁工具”优先。不跑的，用平常话说为什么，不提工具名。";
 /** The rule of a look-only own Session (docs/architecture/own-sessions.md §4). A request, not a lock. */
 export const LOOK_ONLY_INSTRUCTIONS = `这个会话只看代码：不要改任何文件，也不要提交。\n${ASKING}`;
 /** What an own Session without a repository is told. */
@@ -17,7 +17,7 @@ export const TALK_INSTRUCTIONS = `${ASKING}\n${AS_GIVEN}`;
 const serviceInstructions = (start: string) => `要给人看的服务，${start}开好以后自己打开一次地址，看到页面了再说开好了。开好以后把本机地址写在回话里就行，客户端会自己打开预览，不用说你切换不了。
 做了网页或改了网页，先把它开起来，再说做好了，把本机地址写在回话里。不要给本机文件的链接，点不开。
 ${TALK_INSTRUCTIONS}
-停服务只停这个目录里自己起的：按端口找到进程号，看清了再停。不用 pkill、killall 按名字停，这台电脑上还跑着别的服务。`;
+停服务只停这个目录里自己起的：按端口找到进程号，看清了再停。不用 pkill、killall 按名字停，这台电脑上还跑着别的服务；他让你跑的命令里有按名字停的，先告诉他会连别的一起停，问过他再跑。`;
 /** What an own Session that writes in a repository is told about the services it runs (docs/architecture/own-sessions.md §4). A request, not a lock. */
 export const SERVICE_INSTRUCTIONS = serviceInstructions("让那条命令一直开着跑，不要放到后台：命令一结束，后台的就没了。");
 /** One on Claude: each Turn is a process of its own there, and what its shell tool holds, in the background too, ends with it a few seconds after the Turn. */

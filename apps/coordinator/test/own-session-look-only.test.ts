@@ -38,7 +38,8 @@ async function opened(mode: "look" | "branch_new" | "talk", text: string) {
   const made = await ok("/own-sessions", { operationId: randomUUID(), id, messageId, text, mode, ...(mode === "talk" ? {} : { repositoryId: "app" }), model: "gpt-6-sol" });
   // While the Session is not ready its first words are shown as said: exactly as typed.
   if (made.firstMessage) assert.equal(made.firstMessage.text, text);
-  const view = await over(id);
+  // One that asks has its Turn open until it is answered.
+  const view = mode === "talk" ? await until("ready", () => ok(`/own-sessions/${id}`), value => value.state === "open" && !!value.sessionId) : await over(id);
   const cwd = (await rows("SELECT cwd FROM own_session WHERE own_session_id=$1", [id]))[0]!.cwd as string;
   return { id, messageId, view, cwd };
 }
@@ -88,5 +89,6 @@ test("a Session without a repository is told to ask with the tool that asks, and
   assert.deepEqual(received(talk.cwd), [typed]);
   assert.ok(told(talk.cwd).length >= 1);
   for (const value of told(talk.cwd)) assert.equal(value.developerInstructions, TALK_INSTRUCTIONS, JSON.stringify(value));
+  assert.equal((await ok(`/own-sessions/${talk.id}`)).waitingYou, true, "what the client says 等你 of");
   const seen = await work(); assert.equal((seen.session ?? seen).awaitingReader, true, JSON.stringify(seen).slice(0, 600));
 });
