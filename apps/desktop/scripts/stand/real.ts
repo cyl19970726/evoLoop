@@ -40,24 +40,38 @@ export async function realEngine(options: string[]): Promise<Real> {
   return { codex, gateway, model, listed: found };
 }
 
+type Entry = Record<string, unknown>;
 /**
- * The coordinator only reserves a Session for a model the program lists, and the program only lists its own. So the list is replaced by one with
- * this model in it, made at this moment from an entry the program carries. The entry offers no `apply_patch` tool: offering it was tried with Kimi,
- * which went on editing through the shell.
+ * What the program is told of one model behind the gateway. One it carries itself ("codex/gpt-6.2-sol" is its `gpt-6.2-sol`) keeps its own entry: its own
+ * instructions, tools and way of asking. Only the name changes, and what the gateway gives less of. With another model's entry it behaves like that one:
+ * an old one's words made it refuse to run the command it was given. Any other model gets an entry made from a plain one the program carries. That offers
+ * no `apply_patch` tool: offering it was tried with Kimi, which went on editing through the shell.
  */
-function catalog(codex: string, codexHome: string, { id, context_window, reasoning_levels, modalities }: Listed): string {
-  const bundled = JSON.parse(execFileSync(codex, ["debug", "models", "--bundled"], { env: { PATH: process.env.PATH, HOME: codexHome, CODEX_HOME: codexHome },
-    stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 }).toString()) as { models: Record<string, unknown>[] };
-  const plain = bundled.models.find(entry => !entry.tool_mode && !entry.use_responses_lite);
+export function entryOf(bundled: Entry[], { id, context_window, reasoning_levels, modalities }: Listed): Entry {
+  const own = bundled.find(entry => entry.slug === id.slice(id.lastIndexOf("/") + 1));
+  if (own) {
+    const least = (size: unknown) => Math.min(Number(size), context_window ?? Infinity);
+    const levels = (own.supported_reasoning_levels as { effort: string }[]).filter(({ effort }) => reasoning_levels?.includes(effort) ?? true);
+    if (!levels.length) throw new Error(`the gateway takes "${id}" at none of the depths this Codex knows`);
+    return { ...own, slug: id, visibility: "list", context_window: least(own.context_window), max_context_window: least(own.max_context_window), supported_reasoning_levels: levels,
+      default_reasoning_level: levels.some(({ effort }) => effort === own.default_reasoning_level) ? own.default_reasoning_level : levels[0]!.effort };
+  }
+  const plain = bundled.find(entry => !entry.tool_mode && !entry.use_responses_lite);
   if (!plain) throw new Error("this Codex carries no plain model entry to start from");
   const efforts = (reasoning_levels ?? ["low", "high"]).filter(level => level !== "none"), window = Math.min(context_window ?? 128_000, 272_000);
-  const entry = { ...plain, slug: id, display_name: id, description: "A model behind the stand's gateway.", priority: 1, visibility: "list",
+  return { ...plain, slug: id, display_name: id, description: "A model behind the stand's gateway.", priority: 1, visibility: "list",
     context_window: window, max_context_window: window, input_modalities: (modalities?.input ?? ["text"]).filter(kind => kind === "text" || kind === "image"),
     supported_reasoning_levels: efforts.map(effort => ({ effort, description: effort })), default_reasoning_level: efforts[0],
     model_messages: null, apply_patch_tool_type: null, supports_search_tool: false, supports_image_detail_original: false,
     service_tiers: [], additional_speed_tiers: [], availability_nux: null, upgrade: null };
+}
+
+/** The coordinator only reserves a Session for a model the program lists, and the program only lists its own. So the list is replaced, at this moment, by one with this model in it. */
+function catalog(codex: string, codexHome: string, listed: Listed): string {
+  const bundled = JSON.parse(execFileSync(codex, ["debug", "models", "--bundled"], { env: { PATH: process.env.PATH, HOME: codexHome, CODEX_HOME: codexHome },
+    stdio: ["ignore", "pipe", "ignore"], maxBuffer: 16 * 1024 * 1024 }).toString()) as { models: Entry[] };
   const file = join(codexHome, "models.json");
-  writeFileSync(file, JSON.stringify({ models: [entry] }));
+  writeFileSync(file, JSON.stringify({ models: [entryOf(bundled.models, listed)] }));
   return file;
 }
 
