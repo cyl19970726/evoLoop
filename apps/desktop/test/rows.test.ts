@@ -59,6 +59,10 @@ test("a turn that was stopped keeps the last words it said and how many files it
   assert.deepEqual(stop([told("e", 3, "apply_patch index.html 等 2 个"), told("f", 4, "apply_patch cat.css")]), ["", 2]);
   assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 3 个")]), ["", 3]);
   assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 2 个"), edit("f", 4, ["b.ts", "c.ts", "d.ts"])]), ["", 4]);
+  // A command names a file bare: it may be one a change gave by its path, or one the service keeps back, and is then not another.
+  assert.deepEqual(stop([edit("e", 3, ["web/cat.css"]), told("f", 4, "apply_patch cat.css")]), ["", 1]);
+  assert.deepEqual(stop([kept("e", 1), told("f", 4, "apply_patch .env")]), ["", 1]);
+  assert.deepEqual(stop([edit("e", 3, ["a/index.ts", "b/index.ts"]), told("f", 4, "apply_patch page.ts")]), ["", 3]);
   assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
   // Words of another turn are not its last words.
   assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
