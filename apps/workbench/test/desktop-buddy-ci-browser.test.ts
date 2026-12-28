@@ -65,7 +65,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
   });
 
   await t.test("nothing it draws past its edge is cut off", async t => {
-    const { page } = await open(t, dist, { chat: busy(command) });
+    const { page } = await open(t, dist, { chat: busy(command), clock: at(3) });
     await is(page, "work", "work-edge");
     const cut = await page.locator(".buddy").evaluate((svg: Element) => {
       const own = svg.getBoundingClientRect(), found: string[] = getComputedStyle(svg).overflow === "visible" ? [] : ["itself"];
