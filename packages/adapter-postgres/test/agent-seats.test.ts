@@ -1326,8 +1326,6 @@ test("once the last of the tries found no room either, the list says no time any
   for (let n = 1; n <= RATE_LIMIT_RETRY_DELAYS_MS.length; n++) {
     await refused();
     const { retryAt, blocked } = await seat(); assert.ok(retryAt, `try ${n}`); assert.equal(blocked, null, "it is not stopped: it goes on by itself");
-    // Its time has come.
-    await pool.query("UPDATE session_message SET retry_at=now()-interval '1 second' WHERE message_id=$1", [id]);
   }
   await refused();
   const over = await seat();
