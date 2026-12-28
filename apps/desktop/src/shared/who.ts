@@ -12,8 +12,9 @@ export interface Who { id: string; /** Null: not known who. */ name: string | nu
 export interface Among {
   actorId: string; members: readonly TeamMember[]; lead: TeamMember | undefined; /** Which of the team signs with an identity. */ signs: ReadonlyMap<string, string>;
   nameOf: (id: string) => string | null; calledSo: (name: string | null | undefined) => TeamMember | null;
-  /** What the team file has of identities: those written there, and which of the team have one, by `TeamMember.id`. Null: it is still being read. */
-  onFile: { identities: ReadonlySet<string>; members: ReadonlySet<string> } | null;
+  /** What the team file has of identities: those written there with who of the team signs with each (`signedBy`), and everyone of the team that has
+   *  one, by `TeamMember.id`. Null: it is still being read. */
+  onFile: { identities: ReadonlyMap<string, ReadonlySet<string>>; members: ReadonlySet<string> } | null;
   owned: ReadonlyArray<{ sessionId: string; title: string }> | null | undefined;
 }
 
@@ -38,7 +39,12 @@ export function meant({ actorId, members, signs, calledSo, onFile }: Among, iden
 /** Whether the map means one of these (`of`): by the identity where it gives one, else by the name, or the title of the role. */
 export function meansOneOf(among: Among, of: readonly TeamMember[], called: string | undefined, identity: string | null | undefined, titleOf: (roleId: string) => string | undefined): boolean {
   if (identity === among.actorId) return false;
-  if (identity && among.onFile) { const one = meant(among, identity, called); return of.some(each => each.id === one?.id); }
+  if (identity && among.onFile) {
+    // One that several sign with tells them from the others, not from one another.
+    const shared = among.onFile.identities.get(identity);
+    if (shared && shared.size > 1) return of.some(each => shared.has(each.id));
+    const one = meant(among, identity, called); return of.some(each => each.id === one?.id);
+  }
   return called === undefined || of.some(each => called === each.name || called === titleOf(each.roleId));
 }
 

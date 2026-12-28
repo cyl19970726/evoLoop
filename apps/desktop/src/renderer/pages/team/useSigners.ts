@@ -1,6 +1,6 @@
 /** Who wrote something, by what the service writes down of it: what they sign with, as the team file has it, and neither their Role nor their Session. */
 import { useMemo } from "react";
-import { apart, seatsOf, signers } from "../../../shared/heard";
+import { apart, seatsOf, signedBy, signers } from "../../../shared/heard";
 import { isSeatOf } from "../../../shared/steps";
 import type { TeamMember } from "../../../shared/team";
 import { useListIf, useSpace } from "../../data/hooks";
@@ -13,7 +13,7 @@ export function useSigners(members: readonly TeamMember[], /** Somebody is to be
   // What the one here wrote is theirs, though one of the team signs alike.
   const signs = useMemo(() => new Map(file ? [...signers(members, file)].filter(([id]) => id !== actorId) : []), [file, members, actorId]);
   const alone = useMemo(() => file ? apart(members, file) : new Map<string, string>(), [file, members]);
-  const onFile = useMemo(() => file ? { identities: new Set(file.members.map(one => one.actorId)), members: new Set([...seatsOf(members, file).values()].map(each => each.id)) } : null, [file, members]);
+  const onFile = useMemo(() => file ? { identities: signedBy(members, file), members: new Set([...seatsOf(members, file).values()].map(each => each.id)) } : null, [file, members]);
   return { signs, alone, onFile, nameOf: given => {
     const id = alone.get(given) ?? given;
     const written = id === actorId ? [] : file?.members.filter(one => one.actorId === id) ?? [];
