@@ -1091,7 +1091,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 - `runtime.session.executionProfile.revise` 只登记新的不可变执行配置修订，本次可改已授权的 model；它不是运行时观测到的实际模型，也不直接调用原生宿主或解除恢复门槛。已确认完整权限的 Session 可在新修订固定原生目录所列的模型和思考强度。
 - 新配置需要在同一原生 Thread 以显式配置恢复并取得肯定回读后才可启动。即使只读对账确认配置已 active，有权者仍须显式作 `runtime.session.recovery.resume`，不会因回读成功自动启动后续工作。
-- 模型与思考强度修订依赖运行时声明的 `executionProfileActivation`：Codex 只有 `0.166.0-alpha.6` 声明支持，`0.167.0-alpha.3.2`、`0.170.0` 等其他版本关闭该能力；Claude 适配器不支持，Claude Session 沿用创建时的模型。
+- 换模型、改思考强度的修订（沙箱、审批不变）有两种生效办法，看运行时声明的 `executionProfileActivation`：声明了的（Codex `0.166.0-alpha.6`）先在原 Thread 上激活并读回；没有声明的（其他 Codex 版本、Claude）保存就生效，从下一轮起每一轮都带上，正在跑的一轮不变。
 
 **不变量与失败保证。**
 

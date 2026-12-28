@@ -471,7 +471,7 @@ for(const entry of ["message","run"] as const)test("the first Claude "+entry+" u
   }finally{await h.cleanup();}
 });
 
-test("an effort-only revision applies from the next Turn: the adapter says so and re-registers the verified binding", async () => {
+test("another effort or another model applies from the next Turn: the adapter says so, re-registers the verified binding and sends it", async () => {
   const h = await setup();
   try {
     const revision1 = randomUUID(), revision2 = randomUUID();
@@ -487,7 +487,15 @@ test("an effort-only revision applies from the next Turn: the adapter says so an
     const operationId = randomUUID();
     const started = await h.adapter.startTurn(second, `${marker(operationId)}\nTask`, operationId, profile);
     assert.ok(started.id);
-    await assert.rejects(h.adapter.registerBinding({ ...second, resumeProfile: { ...second.resumeProfile!, model: "another-model" } }), /conflicting runtime binding/);
+    await settled(h.adapter, second, started.id);
+    const revision3 = randomUUID(), third: RuntimeBinding = { ...second, resumeProfile: { ...second.resumeProfile!, model: "another-model", reasoningEffort: "high", executionProfileRevisionId: revision3, earlierModels: [second.resumeProfile!.model!] } };
+    await h.adapter.registerBinding(third);
+    const next = randomUUID();
+    await settled(h.adapter, third, (await h.adapter.startTurn(third, `${marker(next)}\nTask`, next, { ...profile, revisionId: revision3, version: 3, model: "another-model", reasoningEffort: "high" } as typeof profile)).id);
+    const launch = (await h.launches()).at(-1)!;
+    assert.deepEqual([flagValues(launch.argv, "model"), flagValues(launch.argv, "effort"), flagValues(launch.argv, "resume")], [["another-model"], ["high"], [base.nativeSessionId]]);
+    await assert.rejects(h.adapter.registerBinding({ ...third, cwd: "/tmp/elsewhere" }), /conflicting runtime binding/);
+    await assert.rejects(h.adapter.registerBinding({ ...third, resumeProfile: { ...third.resumeProfile!, actorId: "somebody" } }), /conflicting runtime binding/);
   } finally { await h.cleanup(); }
 });
 

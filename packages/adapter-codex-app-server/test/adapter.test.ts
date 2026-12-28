@@ -1280,10 +1280,10 @@ test(`${expectedVersion} approved execution profile revision changes only the ow
   const priorRevisionId = "00000000-0000-4000-8000-000000000101";
   const revisionId = "00000000-0000-4000-8000-000000000102";
   const operationId = "00000000-0000-4000-8000-000000000103";
-  let authorized = false;
+  let authorized = false, confirmed = priorRevisionId;
   const adapter = testAdapter({ executable: process.execPath, spawnArgs: [fixture, "profile-transition"],
     expectedVersion,
-    verifyBinding: async () => true, authorizeExecutionProfileActivation: async () => authorized,
+    verifyBinding: async binding => binding.resumeProfile?.executionProfileRevisionId === confirmed, authorizeExecutionProfileActivation: async () => authorized,
     threadConfig: async () => undefined });
   t.after(() => adapter.close()); await adapter.open();
   const prior: RuntimeBinding = { sessionId: spec.sessionId, roleId: spec.roleId, projectId: spec.projectId,
@@ -1301,6 +1301,7 @@ test(`${expectedVersion} approved execution profile revision changes only the ow
   assert.equal(revised.nativeThreadId, prior.nativeThreadId);
   assert.equal(revised.resumeProfile?.model, "new-model");
   assert.equal(revised.resumeProfile?.executionProfileRevisionId, revisionId);
+  confirmed = revisionId;
   await assert.rejects(() => adapter.registerBinding(prior), RuntimeProtocolError);
   await assert.rejects(() => adapter.startTurn(prior, "business", "run-op"), RuntimeProtocolError);
   await adapter.startTurn(revised, "business", "run-op", { revisionId,version:2,model:"new-model",
@@ -1936,9 +1937,9 @@ for (const [expectedVersion, replaces] of [["codex-cli 0.167.0-alpha.3.2", true]
     const profile = { revisionId: 'rev-2', version: 2, model: second.resumeProfile!.model, reasoningEffort: 'low', sandbox: 'danger-full-access', approvalPolicy: 'never',
       cwd: second.cwd, authorizationScope: second.authorizationScope, provenance: 'revised' } as Parameters<typeof adapter.startTurn>[3];
     assert.equal((await adapter.startTurn(second, 'business', 'op-effort', profile)).status !== undefined, true);
-    // The old registration is gone and a different model is still a conflict.
+    // The old registration is gone, and another scope is still a conflict.
     await assert.rejects(() => adapter.startTurn(first, 'again', 'op-old', { ...profile, revisionId: 'rev-1', reasoningEffort: 'high' } as typeof profile), /not registered to this adapter and scope/);
-    await assert.rejects(() => adapter.registerBinding({ ...second, resumeProfile: { ...second.resumeProfile!, model: 'another-model' } }), /conflicting runtime binding/);
+    await assert.rejects(() => adapter.registerBinding({ ...second, authorizationScope: 'another-scope' }), /conflicting runtime binding/);
   });
 }
 

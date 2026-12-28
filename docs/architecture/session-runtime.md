@@ -520,7 +520,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 时间线思考过程 | `reasoning` Item：有摘要显示摘要，否则显示可读原生推理文字，都没有标“不可显示”；业务 Turn 以 `summary: auto` 请求摘要 | thinking 块原文；以 `--thinking-display summarized` 取得可读摘要，不改思考开关与预算；空块与 `redacted_thinking` 标“不可显示” |
 | 会话命名 | 现代协议支持 | 不支持 |
 | 归档 | 原生 `thread/archive` | 适配器账本登记，拒绝后续 Turn |
-| 模型与思考强度修订 | 仅 `0.166.0-alpha.6` 做原生激活（`executionProfileActivation`），需精确读回；其他版本只改强度时立即生效、随每轮 `turn/start` 传入；带强度的任何模型修改都不支持（预检拒绝、不保存，换模型须新建 Session） | 只改强度随下一轮生效（每轮传 SDK 的 effort 选项）；换模型不支持（带强度的模型修改同样预检拒绝），沿用创建时的模型 |
+| 模型与思考强度修订 | 仅 `0.166.0-alpha.6` 做原生激活（`executionProfileActivation`），需精确读回；其他版本换模型、改强度都从下一轮起随 `turn/start` 传入，正在跑的一轮不变 | 换模型、改强度都从下一轮起生效（每轮传 SDK 的 `model`、`effort` 选项） |
 | 原生提问桥（`request_user_input`） | 默认关闭，可按配置打开 | 不支持；提问工具被禁用 |
 | 开工前试能力 | 不落盘的 Thread，同一个 App Server 进程 | 单独一个进程，不留会话记录；当场提问只能是“没有” |
 | 明确拒绝的启动结果 | 能区分“未发送”“被拒绝” | 只能区分“未发送”，其余为未知 |
@@ -528,7 +528,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 浏览器只读桥 | 实验性，需单独配置 `browserRead` | 不支持 |
 | 进程故障的影响范围 | 共用子进程断开会影响所有在途 Turn | 只影响出问题的那个 Turn |
 
-`thread/settings/update` 只控制执行配置切换，不与补入共用开关，所以只有 `0.166.0-alpha.6` 声明执行配置切换（原生改强度）；只换模型不看这个声明。
+`thread/settings/update` 只控制执行配置切换，不与补入共用开关，所以只有 `0.166.0-alpha.6` 声明执行配置切换（原生换模型、改强度）；沙箱、审批的修订不看这个声明。
 
 ### 实际运行的模型怎样记录
 
