@@ -153,6 +153,7 @@ export function prepareWorkingCopy(cwd: string, argv: readonly string[], signal?
       child.stderr?.destroy();
       if (error) reject(error); else resolve();
     };
+    child.stderr?.on("error", () => undefined);
     child.stderr?.setEncoding("utf8").on("data", chunk => { said = (said + chunk).slice(-4000); });
     child.on("error", done);
     child.on("exit", code => {

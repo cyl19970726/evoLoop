@@ -39,10 +39,13 @@ export function git(args: string[], options: GitOptions): Promise<GitAnswer> {
     child.on("exit", watch);
     const stop = (why: string) => { stopped ??= why; if (left()) try { process.kill(-child.pid!, "SIGKILL"); } catch { gone = true; } };
     const timer = setTimeout(() => stop(`no answer within ${timeoutMs} ms`), timeoutMs);
+    child.on("error", error => { clearTimeout(timer); reject(new GitError(name, null, error.message)); });
+    // Without room for another open file there are no pipes, and the error above comes next. Unheard, that or one of a pipe ends the service.
+    if (!child.stdout) return;
+    child.stdout.on("error", error => stop(error.message)); child.stderr.on("error", () => undefined);
     child.stdout.on("data", (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) stop("answer too large"); else out.push(chunk); });
     child.stderr.on("data", (chunk: Buffer) => { if (words.length < 2000) words += chunk.toString("utf8"); });
     child.stdin.on("error", () => undefined);
-    child.on("error", error => { clearTimeout(timer); reject(new GitError(name, null, error.message)); });
     child.on("close", (code, signal) => {
       clearTimeout(timer); closed = true;
       if (stopped || code === null || !answers.includes(code)) { reject(new GitError(name, code, stopped ?? [signal && `ended by ${signal}`, words.trim().slice(0, 500)].filter(Boolean).join(": "))); return; }
