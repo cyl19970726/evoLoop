@@ -301,3 +301,26 @@ test("手册: a report that is a rule does not put 报告 there with nothing on 
   const two = await readShelf(keeping([rule, doc({ kind: "report", status: "draft" })], [ruleOn(rule, { revisionId: counted })]), projectId);
   assert.equal(two.anyReport, true);
 });
+
+test("手册: a read that failed once is not taken for what the service said of the rule", async () => {
+  const counted = randomUUID(), rule = doc({ title: "规矩", adoptedRevisionId: counted, currentRevisionId: counted }), told = doc({ title: "读不了的" });
+  const closed = new ServiceError(503, "CONFIGURATION_SECTION_CLOSED", "关着"), broke = new ServiceError(500, "INTERNAL", "一时没读到");
+  const before = await readShelf(keeping([rule, told], [ruleOn(rule, { revisionId: counted }), ruleOn(told, { state: "unreadable", why: "指纹对不上" })]), projectId);
+  const both = await readShelf(keeping([rule, told], [], { methods: closed, documents: broke }), projectId, before);
+  assert.deepEqual(rowsOf(both), [["规矩", null, "一时没读到"], ["读不了的", null, "指纹对不上"]]);
+  const again = await readShelf(keeping([rule, told], [], { methods: closed }), projectId, both);
+  assert.deepEqual(rowsOf(again), [["规矩", null, null], ["读不了的", null, "指纹对不上"]]);
+  const down = await readShelf(keeping([{ ...rule, status: "archived" }, told], [], { methods: closed }), projectId, both);
+  assert.deepEqual(down.tabs.manual.map(row => row.title), ["读不了的"]);
+});
+
+test("手册: asking whether there is a report never asks for more than the service gives at once", async () => {
+  const many = Array.from({ length: 120 }, () => doc({ kind: "spec" }));
+  const { api, asked } = listing(many);
+  await readShelf({ async read(path: string) {
+    if (path.endsWith("/task-methods")) return { rules: many.map(item => ruleOn(item)) };
+    const one = /\/documents\/([^/?]+)$/.exec(path)?.[1];
+    return one === undefined ? api.read(path) : { document: many.find(item => item.id === one) };
+  } } as unknown as Api, projectId);
+  assert.ok(asked.length > 0 && asked.every(path => Number(new URL(path, "http://x").searchParams.get("limit")) <= 100));
+});
