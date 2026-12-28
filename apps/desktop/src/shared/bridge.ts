@@ -335,7 +335,7 @@ export const requestSchemas = {
   /** Whether it answers with a web page: asked before the preview opens by itself. */
   "preview.probe": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid(), /** The client asks by itself. */ itself: z.boolean().optional() }),
   /** A picture of it. The page shows the picture and then hides the view; `preview.show` brings it back. */
   "preview.still": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.at": z.strictObject({ spaceId, sessionId: z.uuid(), x: z.number().min(0).max(20_000), y: z.number().min(0).max(20_000) }),

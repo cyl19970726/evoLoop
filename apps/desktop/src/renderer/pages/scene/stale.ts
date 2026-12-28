@@ -11,5 +11,7 @@ export interface Done { reloaded: number | null; marked: number | null }
 export function stale(edited: Edited | null, page: { state: "loading" | "ready" | "failed"; loadedAt: number | null; usedAt: number | null } | null, held: boolean, done: Done): "reload" | "mark" | null {
   if (!edited || !page || page.state !== "ready" || page.loadedAt === null || page.loadedAt >= edited.at) return null;
   if (held || done.marked === edited.at || (page.usedAt ?? 0) >= edited.since) return "mark";
+  // Marked for an earlier change and not read again since: what they did in it is still there to lose.
+  if (done.marked !== null && page.loadedAt < done.marked && (page.usedAt ?? 0) > page.loadedAt) return "mark";
   return done.reloaded === edited.at ? null : "reload";
 }

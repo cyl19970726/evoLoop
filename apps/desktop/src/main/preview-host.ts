@@ -12,7 +12,7 @@ export interface PreviewHost {
   /** Whether that address of the session's answers with a web page; nothing is shown (main/preview-probe.ts). */
   probe(spaceId: string, sessionId: string, input: { port: number; path: string }): Promise<boolean>;
   back(spaceId: string, sessionId: string): void;
-  reload(spaceId: string, sessionId: string): void;
+  reload(spaceId: string, sessionId: string, input?: { itself?: boolean }): void;
   /** A picture of the view, which stays until it is hidden. Null: there is nothing to take one of. */
   still(spaceId: string, sessionId: string): Promise<PreviewStill | null>;
   at(spaceId: string, sessionId: string, point: { x: number; y: number }): Promise<PickedElement | null>;

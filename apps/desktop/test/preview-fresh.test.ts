@@ -6,8 +6,8 @@ import { stale } from "../src/renderer/pages/scene/stale";
 import { alreadyThere, byHand, noPreview } from "../src/shared/preview";
 
 const turn = (id: string, running: boolean, more: Partial<TurnSeen> = {}): TurnSeen => ({ id, startedAt: `2026-01-0${id.slice(1)}`, running, changed: false, ...more });
-const edit = (id: string, turnId: string): StepSeen => ({ id, turnId, edits: true, command: false });
-const command = (id: string, turnId: string): StepSeen => ({ id, turnId, edits: false, command: true });
+const edit = (id: string, turnId: string): StepSeen => ({ id, turnId, edits: true, command: false, ended: true });
+const command = (id: string, turnId: string, ended = true): StepSeen => ({ id, turnId, edits: false, command: true, ended });
 
 test("a Turn that changed files is told of when it is over, with when the change was seen", () => {
   const kept = firstWatch([turn("t1", true)], [], 100);
@@ -41,10 +41,25 @@ test("where only commands ran, what changed is asked of the service", () => {
   const kept = firstWatch([turn("t1", true)], [command("s1", "t1")], 100);
   assert.deepEqual(watch(kept, [turn("t1", false)], [command("s1", "t1")], 300), ["t1"]);
   assert.equal(kept.edited, null);
-  changedBy(kept, "t1", 350);
-  assert.deepEqual(kept.edited, { at: 350, since: 100 });
+  changedBy(kept, "t1");
+  assert.deepEqual(kept.edited, { at: 100, since: 100 }, "when the command was seen");
   const quiet = firstWatch([turn("t1", true)], [], 100);
   assert.deepEqual(watch(quiet, [turn("t1", false)], [], 300), [], "nothing ran: nothing to ask");
+});
+
+test("a command after the last change seen is asked about too: what it wrote is later than the change", () => {
+  const kept = firstWatch([turn("t1", true)], [], 100);
+  watch(kept, [turn("t1", true)], [edit("s1", "t1")], 200);
+  watch(kept, [turn("t1", true)], [edit("s1", "t1"), command("s2", "t1", false)], 300);
+  watch(kept, [turn("t1", true)], [edit("s1", "t1"), command("s2", "t1")], 350);
+  assert.deepEqual(watch(kept, [turn("t1", false)], [edit("s1", "t1"), command("s2", "t1")], 400), ["t1"]);
+  assert.deepEqual(kept.edited, { at: 200, since: 100 }, "what is already known is not waited with");
+  changedBy(kept, "t1");
+  assert.deepEqual(kept.edited, { at: 350, since: 100 }, "when the command ended");
+  const before = firstWatch([turn("t1", true)], [], 100);
+  watch(before, [turn("t1", true)], [command("s1", "t1")], 200);
+  watch(before, [turn("t1", true)], [command("s1", "t1"), edit("s2", "t1")], 300);
+  assert.deepEqual(watch(before, [turn("t1", false)], [command("s1", "t1"), edit("s2", "t1")], 400), [], "nothing ran after the change");
 });
 
 const page = { state: "ready" as const, loadedAt: 100 as number | null, usedAt: null as number | null };
@@ -66,6 +81,11 @@ test("a page somebody is at is not read again: it is marked, and stays marked", 
   assert.equal(stale(edited, { ...page, usedAt: 120 }, false, fresh()), "reload", "before the Turn");
   assert.equal(stale(edited, page, false, { reloaded: null, marked: 200 }), "mark", "let go of since: still theirs to read again");
   assert.equal(stale(edited, { ...page, loadedAt: 250 }, false, { reloaded: null, marked: 200 }), null, "read again by hand");
+  const later = { at: 400, since: 300 }, marked = { reloaded: null, marked: 200 };
+  assert.equal(stale(later, { ...page, usedAt: 160 }, false, marked), "mark", "what they filled in is still in it");
+  assert.equal(stale(later, { ...page, usedAt: null }, false, marked), "reload", "marked for a pick alone: nothing in it to lose");
+  assert.equal(stale(later, { ...page, usedAt: 90 }, false, marked), "reload", "used before this page was loaded");
+  assert.equal(stale(later, { ...page, loadedAt: 250, usedAt: 260 }, false, marked), "reload", "read again since it was marked");
 });
 
 test("a click or typing in the view is the person's, the pointer going over it is not", () => {

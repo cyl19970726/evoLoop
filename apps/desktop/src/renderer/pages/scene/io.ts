@@ -57,7 +57,7 @@ export interface Preview {
   hide(): Promise<void> | void;
   go(input: { port: number; path: string; keep?: boolean }): void;
   back(): void;
-  reload(): void;
+  reload(itself?: boolean): void;
   /** A picture of the view, which stays until hidden. Null: there is nothing to take one of. */
   still(): Promise<PreviewStill | null>;
   /** What is at this place of the page the picture was taken of. */

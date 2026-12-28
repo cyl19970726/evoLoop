@@ -7,20 +7,20 @@
 export interface Edited { at: number; since: number }
 /** `changed`: the Turn's own record counts files. */
 export interface TurnSeen { id: string; startedAt: string | null; running: boolean; changed: boolean }
-/** `edits`: a step that changes files. `command`: a command, which may have. */
-export interface StepSeen { id: string; turnId: string; edits: boolean; command: boolean }
+/** `edits`: a step that changes files. `command`: a command, which may. `ended`: it is over. */
+export interface StepSeen { id: string; turnId: string; edits: boolean; command: boolean; ended: boolean }
 
 export interface Watch {
   /** Turns not over yet, and what was seen of each. */
-  open: Map<string, { since: number; at: number | null; command: boolean }>;
+  open: Map<string, { since: number; at: number | null; commandAt: number | null }>;
   /** Turns dealt with: theirs is not looked at again. */
   over: Set<string>;
-  /** Steps whose change was counted. */
+  /** Steps counted: a change once; a command when it is first seen and again when it ends, for it may write at any time between. */
   counted: Set<string>;
   /** When the latest Turn known began: one that began earlier and turns up is history read in. */
   newest: string;
-  /** Turns the service is being asked about, and when each was first seen. */
-  asked: Map<string, number>;
+  /** Turns the service is being asked about: what to take if it says files changed. */
+  asked: Map<string, Edited>;
   edited: Edited | null;
 }
 
@@ -37,13 +37,15 @@ export function firstWatch(turns: readonly TurnSeen[], steps: readonly StepSeen[
 /** Takes in what the conversation holds now. Answers the Turns that ended with only commands run: what they changed is for the service to say. */
 export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly StepSeen[], now: number): string[] {
   for (const turn of turns) {
-    if (!kept.over.has(turn.id) && !kept.open.has(turn.id) && (turn.running || (turn.startedAt ?? "") > kept.newest)) kept.open.set(turn.id, { since: now, at: null, command: false });
+    if (!kept.over.has(turn.id) && !kept.open.has(turn.id) && (turn.running || (turn.startedAt ?? "") > kept.newest)) kept.open.set(turn.id, { since: now, at: null, commandAt: null });
   }
   for (const step of steps) {
     const open = kept.open.get(step.turnId);
     if (!open) continue;
-    if (step.command) open.command = true;
-    if (step.edits && !kept.counted.has(step.id)) { kept.counted.add(step.id); open.at = now; }
+    const counted = step.command && step.ended ? `${step.id} ended` : step.id;
+    if (!(step.command || step.edits) || kept.counted.has(counted)) continue;
+    kept.counted.add(counted);
+    if (step.command) open.commandAt = now; else open.at = now;
   }
   const ask: string[] = [];
   for (const turn of turns) {
@@ -51,15 +53,17 @@ export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly S
     if (!open || turn.running) continue;
     kept.open.delete(turn.id);
     kept.over.add(turn.id);
-    if (open.at !== null || turn.changed) kept.edited = { at: open.at ?? now, since: open.since };
-    else if (open.command) { kept.asked.set(turn.id, open.since); ask.push(turn.id); }
+    const { at, commandAt, since } = open;
+    if (at !== null || turn.changed) kept.edited = { at: at ?? now, since };
+    // Commands alone, or one after the last change seen: the service knows what they changed.
+    if (commandAt !== null && (at === null ? !turn.changed : commandAt >= at)) { kept.asked.set(turn.id, { at: commandAt, since }); ask.push(turn.id); }
   }
   kept.newest = latest(turns, kept.newest);
   return ask;
 }
 
 /** The service says a Turn asked about changed files. */
-export function changedBy(kept: Watch, turnId: string, now: number): void {
-  const since = kept.asked.get(turnId);
-  if (since !== undefined) kept.edited = { at: now, since };
+export function changedBy(kept: Watch, turnId: string): void {
+  const said = kept.asked.get(turnId);
+  if (said && (!kept.edited || said.at > kept.edited.at)) kept.edited = said;
 }

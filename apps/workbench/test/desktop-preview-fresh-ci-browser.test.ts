@@ -1,5 +1,5 @@
-// The preview beside a session: its page is read again after a Turn changed files, unless somebody is at it; the button to pick an element says
-// what to do; a stopped server can be asked for again. See desktop-pages-harness.ts; the native view is not here, only what the page asks of it.
+// The preview beside a session: its page is read again after a Turn changed files, unless somebody is at it; a reply's link to a file of the
+// working directory opens it. See desktop-pages-harness.ts; the native view is not here, only what the page asks of it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood } from "./desktop-pages-harness";
@@ -67,6 +67,7 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
     await says(page, false, edit);
     assert.equal(await reloads(sent), 1);
+    assert.equal((await sent("preview.reload"))[0].itself, true, "said to be the client's own");
     assert.equal(await marked(page).count(), 0);
   });
 
@@ -129,31 +130,6 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.range === "turn"), undefined, { timeout: 5_000 });
     await settle(page);
     assert.equal(await reloads(sent), 0);
-  });
-
-  await t.test("picking says what to press, and pressing the button again calls it off", async t => {
-    const { page } = await entered(t);
-    await shows(page);
-    const pick = page.getByRole("button", { name: "选取元素" }), picking = page.getByRole("button", { name: "点一下要改的地方" });
-    await pick.click();
-    await picking.waitFor({ timeout: 5_000 });
-    assert.equal(await picking.getAttribute("aria-pressed"), "true");
-    assert.match(await picking.innerText(), /点一下要改的地方/);
-    await picking.click();
-    await pick.waitFor({ timeout: 5_000 });
-    assert.equal(await pick.getAttribute("aria-pressed"), "false");
-  });
-
-  await t.test("a stopped server can be asked for again where it is read again", async t => {
-    const { page, sent } = await entered(t);
-    await shows(page, { state: "failed", message: "这个网页服务停了（3000 端口）" }, []);
-    await page.getByRole("button", { name: "重读" }).waitFor({ timeout: 5_000 });
-    await page.getByRole("button", { name: "让它开起来" }).click();
-    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
-    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把能在预览里看的服务开起来，开好告诉我地址。"]);
-    // Pressed once: it is not said twice.
-    await page.getByRole("button", { name: "让它开起来" }).click({ force: true });
-    assert.equal((await sent("chat.send")).length, 1);
   });
 
   const replies = "[看页面](/work/shop/index.html)、[说明](/work/shop/docs/notes.md:3)、[别处的](/work/shop-other/a.md)、[出去的](/work/shop/../a.md)";

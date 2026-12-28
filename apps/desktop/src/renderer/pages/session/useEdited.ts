@@ -19,9 +19,10 @@ export function useEdited(session: OwnSession, chat: Snapshot<ChatView>): Edited
     const turns: TurnSeen[] = segments.flatMap(segment => segment.turns).map(turn => ({ id: turn.id, startedAt: turn.startedAt,
       running: turn.state === "running" || turn.state === "pending" || turn.state === "unknown", changed: !!turn.diffSummary?.filesChanged }));
     const steps: StepSeen[] = segments.flatMap(segment => segment.entries).flatMap(entry => {
-      if (entry.kind !== "tool") return [];
+      if (entry.kind !== "tool" || !entry.turnId) return [];
       const kind = stepKind(entry);
-      return [{ id: entry.id, turnId: entry.turnId, edits: entry.state !== "running" && (kind === "edit" || !!entry.files?.length), command: kind === "command" }];
+      const ended = entry.state !== "running" && entry.state !== "pending";
+      return [{ id: entry.id, turnId: entry.turnId, edits: ended && (kind === "edit" || !!entry.files?.length), command: kind === "command", ended }];
     });
     let kept = memory.get(key), unclear: string[] = [];
     if (kept) unclear = watch(kept, turns, steps, Date.now());
@@ -31,7 +32,7 @@ export function useEdited(session: OwnSession, chat: Snapshot<ChatView>): Edited
       const watched = kept;
       void ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "changes", range: "turn" } }).then(reply => {
         if (!reply.ok || !(reply.value as { files: unknown[] }).files.length) return;
-        changedBy(watched, turnId, Date.now());
+        changedBy(watched, turnId);
         setEdited(watched.edited);
       });
     }

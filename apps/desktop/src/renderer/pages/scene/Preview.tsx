@@ -127,7 +127,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
-  const behind = useBehind(props.sessionId, props.edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload());
+  const behind = useBehind(props.sessionId, props.edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
@@ -256,8 +256,6 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   // Beside the frame when there is room for the box, otherwise over the picture under what was picked.
   const beside = (aside.current?.clientWidth ?? 0) >= 248;
 
-  // Nothing picked yet: the button says what to do, and pressed again calls it off.
-  const aiming = picking && !picked, pickWords = aiming ? "点一下要改的地方" : "选取元素";
   if (!preview) return <p className="px-4 py-3 text-small text-text-secondary">这里看不了预览。</p>;
   return (
     <div className="@container flex min-h-0 flex-1 flex-col">
@@ -316,7 +314,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label={pickWords} title={aiming ? "再按一次取消" : pickWords} aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className={aiming ? "" : "@max-[400px]:hidden"}>{pickWords}</span></Button>
+        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label="选取元素" title="选取元素" aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className="@max-[400px]:hidden">选取元素</span></Button>
         </div>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
@@ -333,12 +331,12 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
       {unopened && <NotDone className="flex-none border-b border-border px-4 py-1.5 text-label">{unopened.why}</NotDone>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
-        <div role="alert" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-label">
+        <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label">
           {state?.state === "failed" && <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
-          {state?.state === "failed" && <><Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重读</Button><StartButton props={props} /></>}
+          {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重读</Button>}
         </div>
       )}
       <div ref={pane} className={`relative flex min-h-0 flex-1 p-3 ${shownPort === null ? "justify-center" : ""}`}>
@@ -405,8 +403,8 @@ function useAskedToStart(sessionId: string, working: boolean): [boolean, () => v
   return [!!now, () => { startAsked.set(sessionId, { at: Date.now(), seen: working }); redraw(); }, () => { startAsked.delete(sessionId); redraw(); }];
 }
 
-/** Asks for the server, in the words the person would have typed. */
-function StartButton({ props }: { props: SceneProps }) {
+/** Nothing to look at yet: one button that asks for it, in the words the person would have typed. */
+function NoService({ props }: { props: SceneProps }) {
   const io = useIO(), working = io.useWorking(), tell = io.useTell();
   const [waiting, asked, takeBack] = useAskedToStart(props.sessionId, working);
   const [trouble, setTrouble] = useState<string | null>(null);
@@ -419,21 +417,14 @@ function StartButton({ props }: { props: SceneProps }) {
     takeBack();
     setTrouble(failure);
   };
-  return <>
-    {/* No button where nothing can be said: offline, not permitted, or the Session is not one to talk to. */}
-    {!props.sayBlocked && <Button variant="primary" size="compact" className={`flex-none ${dimmed}`} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
-      {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
-    </Button>}
-    {trouble && <NotDone className="text-small">{trouble}</NotDone>}
-  </>;
-}
-
-/** Nothing to look at yet. */
-function NoService({ props }: { props: SceneProps }) {
   return (
     <div className="flex flex-col items-center gap-3 self-start">
       <p className="text-small">还没有能看的服务</p>
-      <StartButton props={props} />
+      {/* No button where nothing can be said: offline, not permitted, or the Session is not one to talk to. */}
+      {!props.sayBlocked && <Button variant="primary" size="compact" className={dimmed} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
+        {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
+      </Button>}
+      {trouble && <NotDone className="text-small">{trouble}</NotDone>}
     </div>
   );
 }

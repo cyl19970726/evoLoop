@@ -108,7 +108,8 @@ export class Previews implements PreviewHost {
 
   go(spaceId: string, sessionId: string, { port, path, keep }: { port: number; path: string; keep?: boolean }): void {
     const entry = this.entry(spaceId, sessionId);
-    if (keep && entry.view && alreadyThere(entry.state, port, path)) return;
+    // Taken as asked for, or the next `show` would take the port for a new one and load its first page.
+    if (keep && entry.view && alreadyThere(entry.state, port, path)) { entry.asked = port; return; }
     void this.make(entry).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
   }
   probe(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): Promise<boolean> {
@@ -119,9 +120,11 @@ export class Previews implements PreviewHost {
     // Not onto the empty page the view started with.
     if (history?.canGoBack() && local(history.getEntryAtIndex(history.getActiveIndex() - 1)?.url ?? "")) history.goBack();
   }
-  reload(spaceId: string, sessionId: string): void {
+  reload(spaceId: string, sessionId: string, { itself }: { itself?: boolean } = {}): void {
     const entry = this.found(spaceId, sessionId);
     if (!entry || entry.state.port === null) return;
+    // By itself only a page that is there and answers is read: one that hangs is ended for being read only when the person asks (below).
+    if (itself) { if (entry.state.state === "ready" && entry.state.message === null) entry.view?.webContents.reload(); return; }
     void this.revive(entry).then(async revived => {
       if (revived) return;
       const had = !!entry.view, { view } = await this.make(entry), { port, path, state } = entry.state;
