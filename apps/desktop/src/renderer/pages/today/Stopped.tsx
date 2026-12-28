@@ -1,6 +1,6 @@
 /** A stopped agent on 今天: the person can set it going right here, or is told why it stands; one that goes in circles can be stopped here. */
 import { useEffect, useRef } from "react";
-import type { ChatTarget } from "../../../shared/bridge";
+import type { ChatTarget, ChatView, Snapshot } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { useChat, useResource, useResourceIf } from "../../data/hooks";
 import { maybeStuck } from "../../shell/state";
@@ -61,10 +61,21 @@ export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "ca
   : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“接着做”。`
   : why ?? cause ?? unread;
 
-/** The service's record says nothing of why: what the head of its chat says, read there. */
+/**
+ * What the head of its chat says, as read there. `before`: what a current reading said while this stop has been on screen, kept while the chat is
+ * read again or the link is down; a copy saved before that is not taken, it may be of an earlier stop. No words: it is still first being read.
+ */
+export function chatReason({ data, freshness }: Pick<Snapshot<ChatView>, "data" | "freshness">, before: string | undefined): { kept: string | undefined; words: string | null } {
+  const kept = data && freshness === "current" ? brokeOn(data.segments) ?? unread : before;
+  return { kept, words: freshness === "failed" ? unread : kept ?? (freshness === "checking" ? null : unread) };
+}
+
+/** The service's record says nothing of why. */
 function ChatWhy({ chat }: { chat: ChatTarget }) {
-  const read = useChat(chat);
-  return <>{read.data && read.freshness === "current" && brokeOn(read.data.segments) || unread}</>;
+  const kept = useRef<string | undefined>(undefined);
+  const told = chatReason(useChat(chat), kept.current);
+  kept.current = told.kept;
+  return <>{told.words}</>;
 }
 
 /** Works and gets nowhere: `since`, `words` and `percent` are the service's (canvas board 92). */
@@ -101,7 +112,7 @@ export function StoppedList({ stuck, stops, onOpenAgent }: { stuck: Stuck[]; sto
           <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-destructive" />
           <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button>
           <span className="min-w-0 flex-1 select-text text-label text-text-secondary">
-            {standing(stop) === unread && stop.member.chat ? <ChatWhy chat={stop.member.chat} /> : standing(stop)}
+            {standing(stop) === unread && stop.member.chat ? <ChatWhy key={stop.id} chat={stop.member.chat} /> : standing(stop)}
           </span>
         </li>
       ))}

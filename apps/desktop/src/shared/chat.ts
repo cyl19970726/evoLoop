@@ -57,6 +57,9 @@ export function entryPatches(sessionKey: ChatSegment["sessionKey"], before: read
     const text = grown(old, now);
     patches.push(text === null ? { op: "entry", sessionKey, entry: now, before: null } : { op: "text", sessionKey, entryId: now.id, text });
   }
+  // Each try of one message carries its id: a patch by id cannot say which try it means.
+  const twice = (id: string): boolean => after.findIndex(entry => entry.id === id) !== after.findLastIndex(entry => entry.id === id);
+  if (patches.some(patch => patch.op === "entry" && twice(patch.entry.id))) return null;
   return patches;
 }
 
