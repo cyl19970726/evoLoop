@@ -71,9 +71,16 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await page.getByRole("button", { name: /^团队/ }).first().click();
     const waits = page.getByRole("button", { name: /看协作/ }); await waits.waitFor({ timeout: 5_000 });
     assert.equal(await words(waits), "耽搁了 2 件 没耽搁 7 件 看协作");
+    const dot = () => waits.locator("span[aria-hidden]").first().evaluate((element: Element) => getComputedStyle(element).backgroundColor), danger = await token(page, "--danger"); assert.equal(await dot(), danger);
+    // The narrowest the window gets: each of the two stays in one piece, and nothing runs out at the side.
+    const before = page.viewportSize(); await page.setViewportSize({ width: 760, height: 800 });
+    assert.equal(await waits.evaluate((element: Element) => element.scrollWidth <= element.clientWidth && [...element.querySelectorAll("b")].every(each => each.parentElement!.getClientRects().length === 1)), true); await page.setViewportSize(before);
     await push(page, "resource:goalMap", failed); await waits.getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 }); await push(page, "resource:openWork", { ...day.resources["resource:openWork"] as object, data: { ...(day.resources["resource:openWork"] as any).data, more: true } });
-    // What waits for the person is not known to be theirs, nor for whom else it is: it is not among them.
-    await page.getByRole("button", { name: /^耽搁了 至少 1 件\s*没耽搁 至少 8 件/ }).waitFor({ timeout: 5_000 });
+    // What waits for the person is not known to be theirs, nor for whom else it is: it stands in the other one, so neither is "at least", and nothing is red.
+    await page.getByRole("button", { name: /^耽搁了 1 件\s*没耽搁 8 件\s*没读全/ }).waitFor({ timeout: 5_000 }); assert.notEqual(await dot(), danger);
+    // Nothing is left open and nobody stands still, as far as was read.
+    await push(page, `resource:recovery:${uuid(206)}`, read({ gate: { phase: "open" }, hold: null })); await push(page, "resource:openWork", { ...day.resources["resource:openWork"] as object, data: { tasks: [], more: false } }); await page.getByRole("button", { name: /^有没有耽搁没读全/ }).waitFor({ timeout: 5_000 }); assert.equal(await waits.getByText("没读全", { exact: true }).count(), 0);
+    await push(page, `resource:recovery:${uuid(206)}`, day.resources[`resource:recovery:${uuid(206)}`]);
     await push(page, "resource:goalMap", day.resources["resource:goalMap"]); await push(page, "resource:openWork", failed); await page.getByRole("button", { name: /有没有耽搁没读到/ }).waitFor({ timeout: 5_000 });
     await push(page, "resource:openWork", day.resources["resource:openWork"]); await waits.click(); await lines(page, "耽搁了").first().waitFor({ timeout: 5_000 }); assert.equal(await lines(page, "耽搁了").count(), 2);
     // Not all of the list came: 协作 says "at least" where 成员 does.
@@ -106,7 +113,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     assert.notEqual(await ink(steps(page).getByRole("button", { name: /^试/ }).locator("b").last()), await token(page, "--danger"));
     await push(page, "resource:goalMap", unread("failed")); await list(page, "耽搁了").getByRole("status").getByText("没读全", { exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await lines(page, "耽搁了").count(), 1, "what waits for the person is not known to be theirs either");
-    await push(page, "resource:goalMap", map); await page.getByText("没读全", { exact: true }).waitFor({ state: "detached", timeout: 5_000 });
+    await push(page, "resource:goalMap", map); await page.getByText("没读全", { exact: true }).first().waitFor({ state: "detached", timeout: 5_000 });
   });
 
   await t.test("the list itself comes last: what was written of the work in it is waited for all the same, and nothing is put in one list to be taken to the other", async t => {
@@ -224,7 +231,7 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": read({ tasks: many, more: true }),
       ...Object.fromEntries(many.map(task => [`resource:taskFollowUp:${task.id}`, read({ followUp: null })])) } });
     await toWork(page); await steps(page).getByText("至少 60 件").waitFor({ timeout: 5_000 });
-    assert.equal(await lines(page, "耽搁了").count(), 20); await page.getByRole("button", { name: "看全部 60 件" }).click(); assert.equal(await lines(page, "耽搁了").count(), 61, "with the one that stands still at a Task that is not among them");
+    assert.equal(await lines(page, "耽搁了").count(), 20); await page.getByRole("button", { name: "看读到的 60 件" }).click(); assert.equal(await lines(page, "耽搁了").count(), 61, "with the one that stands still at a Task that is not among them");
     assert.equal(await lines(page, "耽搁了").getByText("没读", { exact: true }).count(), 41, "what was written of the rest is not read, which is not that nothing was: it is asked for twenty, the one that stands still among them");
     // Where one of them takes the place of the list, the way back is to its line, however far down that is.
     await page.setViewportSize({ width: 900, height: 700 }); await list(page, "耽搁了").getByRole("button", { name: "第 45 件活", exact: true }).click(); await column(page, "第 45 件活").waitFor({ timeout: 5_000 });
