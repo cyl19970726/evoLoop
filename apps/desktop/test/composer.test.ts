@@ -12,7 +12,7 @@ import { canInterject, profileOf } from "../src/main/resources";
 import { findSent, over, riseFor, sentFromBox } from "../src/renderer/pages/agent/sentWords";
 import { effortSaid, modelName } from "../src/renderer/pages/agent/who";
 import { litAmong, offered, rememberedWay, whenBusy, type Busy } from "../src/renderer/pages/agent/ways";
-import { inLine, placesInLine, wentIn } from "../src/renderer/pages/agent/where";
+import { inLine, waitLine, placesInLine, wentIn } from "../src/renderer/pages/agent/where";
 
 // ---- Who answers ----------------------------------------------------------------------------------------------------------------------
 
@@ -232,4 +232,12 @@ test("with nothing known yet, an answer that says neither reads as not known", a
   const spaceId = await signedIn(app, from), read = see<ResourceTypes["interjectable"]>(app, spaceId, { name: "interjectable", id: sessionId });
   await upTo(() => !!read.last?.data);
   assert.deepEqual(read.last!.data, { can: null });
+});
+
+test("words that cannot go say why beside their place; a wait for the Turn before says only its place", () => {
+  assert.deepEqual(waitLine(1, "PROVIDER_HELD", "模型服务暂停了，它停着"), { said: "排第 1：模型服务暂停了，它停着", unsaid: "" });
+  // A reason this client has no words of its own for is read as the service wrote it.
+  assert.deepEqual(waitLine(null, "A_NEW_CODE", "上一条命令还没停下来：npm"), { said: "排着：上一条命令还没停下来：npm", unsaid: "" });
+  assert.deepEqual(waitLine(2, "SESSION_BUSY", "对方正忙"), { said: "排第 2", unsaid: "对方正忙" });
+  assert.deepEqual(waitLine(3, undefined, ""), { said: "排第 3", unsaid: "" });
 });

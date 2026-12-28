@@ -3,7 +3,7 @@ import { pullRequestUrl } from "@evoloop/contracts";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import { pullRequestNumberOf } from "@evoloop/contracts/pull-requests";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
-import { stillWaiting, type TeamMember } from "../../../shared/team";
+import { signedName, stillWaiting, type Identities, type TeamMember } from "../../../shared/team";
 import { askedOf } from "../today/order";
 import type { Facts } from "./model";
 
@@ -66,14 +66,14 @@ export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | nul
 }
 
 /** As the sidebar calls it. Null: nobody here answers to it, and an identifier is not written. */
-export function knownName(id: string, me: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>): string | null {
+export function knownName(id: string, me: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>, file?: Identities | null): string | null {
   if (id === me) return "你";
   // One identity may be several seats': then nobody is named, rather than the wrong one. A Session is one seat's.
   const sat = members.filter(each => each.sessionIds.includes(id)), answering = sat.length ? sat : members.filter(each => each.roleId === id);
   if (answering.length) return answering.length === 1 ? answering[0]!.name : null;
   // A schedule writes under an identifier of its own.
   if (id.startsWith("schedule:")) return "日程";
-  return identifier.test(id) ? null : id.replace(/^(?:role|agent)-/, "");
+  return signedName(id, members, file) ?? (identifier.test(id) ? null : id.replace(/^(?:role|agent)-/, ""));
 }
 
 /** Who wrote it down (by the first wording: not read, not told), who does it, who is to try it. A row without a name is left out. */

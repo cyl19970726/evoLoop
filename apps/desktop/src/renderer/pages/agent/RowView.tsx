@@ -9,14 +9,14 @@ import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "l
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
-import { inLine, messageIdOf, wentIn } from "./where";
+import { messageIdOf, waitLine, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
+import { useCalled } from "./called";
 import { DayLine, useMinute } from "./Days";
 import { Sentence } from "./Hover";
 import { readPointed } from "../../../shared/pointed";
 import { Elapsed, RunningCommand, timed } from "./Running";
 import { Withdraw } from "./Withdraw";
-import { personName } from "./words";
 import { CardHead, cardOf, type Latest } from "./StopCard";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
@@ -37,11 +37,11 @@ export function RowView({ row, latest }: { row: Row; latest: Latest | null }) {
 /** What somebody said can be asked about and copied: the person's words plain, what is drawn from Markdown as it is drawn. A line that only says
  * what a button or the queue sent is not a sentence of anybody's. */
 function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer" }>; children: ReactNode }) {
-  const { me, agentName } = useChatActions(), { entry, at } = row;
+  const { me, agentName } = useChatActions(), { entry, at } = row, called = useCalled();
   const mine = row.kind === "input" && entry.author.kind === "actor" && entry.author.id === me;
   const sent = row.kind === "input" && (mine ? ownSessionPullRequestTexts.includes(entry.body) : !!dispatch.exec(entry.body));
   if (!entry.body.trim() || sent) return children;
-  const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
+  const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
 }
 
@@ -103,7 +103,7 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
 }
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
-  const zone = useZone();
+  const zone = useZone(), called = useCalled();
   const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
   const places = useContext(Standing);
   const mine = entry.author.kind === "actor" && entry.author.id === me;
@@ -113,7 +113,8 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
-  const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
+  const line = waitLine(places.get(messageIdOf(entry)), entry.blockedCode, waiting);
+  const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
   const went = wentIn(entry) && !pending && !broke && !gone;
   const task = !mine && dispatch.exec(entry.body)?.[1];
@@ -133,8 +134,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
       {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
-      {/* Why it waits is said on hover, and to a reader of the screen: the line says where it stands. */}
-      <span title={halting ? undefined : waiting || undefined}>{halting ? "停好就送" : inLine(places.get(messageIdOf(entry)))}{!halting && waiting && <span className="sr-only">：{waiting}</span>}</span>
+      <span title={halting ? undefined : line.unsaid || undefined}>{halting ? "停好就送" : line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
@@ -171,13 +171,13 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
 
 /** `day`: a day begins beside this line, and it says the date: before its own time, or ahead of it when the day is of what follows. */
 function Handover({ at, by, reason, day }: { at: string; by: string; reason: string; day: string | null }) {
-  const zone = useZone(), { me } = useChatActions(), now = useMinute();
+  const zone = useZone(), called = useCalled(), now = useMinute();
   const said = day && zone ? dayLabel(day, zone, now) : "", own = !!said && day === dayOf(at, zone!);
   const words = !said ? `${readTime(at, zone)} 从这里起换了一段对话` : own ? `${said} ${clockTime(at, zone)} 从这里起换了一段对话` : `${said} · 从这里起换了一段对话（${readTime(at, zone)}）`;
   return (
     <div role="separator" aria-label={said || undefined} className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{words}，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
+      <span>{words}，{called(by, by)}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );

@@ -6,8 +6,8 @@ import { ask, useLink, useResource, useResourceIf, useSpace } from "../../data/h
 
 /** The name an actor goes by in the team; what the service calls it where the team does not know it. */
 export function useNameOf(): (actorId: string) => string {
-  const me = useSpace().actorId, members = useResource("team").data?.members ?? [];
-  return actorId => actorId === me ? "你" : nameOf(actorId, members) ?? actorId.replace(/^(?:role|agent)-/, "");
+  const me = useSpace().actorId, members = useResource("team").data?.members ?? [], file = useResource("teamFile").data;
+  return actorId => actorId === me ? "你" : nameOf(actorId, members, file) ?? actorId.replace(/^(?:role|agent)-/, "");
 }
 
 export interface Words { words: string; whole: boolean; html: boolean; problem: string | null }

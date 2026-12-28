@@ -7,6 +7,7 @@ import type { ChatTarget } from "../src/shared/bridge";
 import { applyChat, entryPatches } from "../src/shared/chat";
 import { ChatLog, entryKey, newer } from "../src/main/chat-log";
 import { requestHandler } from "../src/main/requests";
+import { rowBuilder } from "../src/renderer/pages/agent/rows";
 import { Store } from "../src/main/store";
 import { answer, minute, said, step, turn, uuid, type FakeService } from "./fixture/service";
 import { bodies, client, seeChat, seeLink, service, signedIn, tempDir } from "./fixture/setup";
@@ -438,6 +439,38 @@ test("saved messages stand by their Turn or their time; the unread ones are last
   assert.deepEqual(words(false), ["很早", "一", "问二", "二", "中间", "三", "还没读", "我的"]);
 });
 
+test("a command that outlived a stop stays with its Turn: the words said since stand under the stop", () => {
+  const input = (id: string, turnId: string, body: string, at: number): WorkspaceEntry => ({ ...step(id, turnId, { occurredAt: minute(at) }), kind: "message", role: "input", phase: "unknown", body, clientId: null }) as unknown as WorkspaceEntry;
+  const cut = [turn("t1", "interrupted", minute(1)), turn("t2", "completed", minute(3))];
+  // The engine writes a command down when it ends: one that ran on after the stop comes after everything said since.
+  const record = [input("first", "t1", "跑一下", 1), input("next", "t2", "接着做", 3), answer("done", "t2", "好了"), step("command", "t1", { occurredAt: minute(2) })];
+  const shown = (log: ChatLog) => rowBuilder()([{ sessionKey: "owned:s", entries: log.arranged(false, new Set()), turns: [...log.turns.values()] } as never], { open: new Set(), details: new Map() }, [], false)
+    .map(row => row.kind === "input" || row.kind === "answer" ? (row.entry as { body: string }).body : row.kind);
+  const expected = ["跑一下", "group", "failure", "接着做", "好了"];
+  // Read while it ran, then read again with what was said since.
+  const watched = new ChatLog();
+  watched.merge([record[0]!, step("command", "t1", { occurredAt: minute(2), state: "running" })], "end");
+  watched.merge(record, "end");
+  watched.mergeTurns(cut);
+  assert.deepEqual(shown(watched), expected);
+  // And opened anew.
+  const fresh = new ChatLog();
+  fresh.merge(record, "end");
+  fresh.mergeTurns(cut);
+  assert.deepEqual(shown(fresh), expected);
+});
+
+test("a command timed when it ended does not lift what was said since above the stop", () => {
+  const input = (id: string, turnId: string, body: string, at: number): WorkspaceEntry => ({ ...step(id, turnId, { occurredAt: minute(at) }), kind: "message", role: "input", phase: "unknown", body, clientId: null }) as unknown as WorkspaceEntry;
+  const log = new ChatLog();
+  // Stopped in the second minute; the command ran on, and what is read of it carries the time it ended.
+  log.merge([input("first", "t1", "跑一下", 1), input("next", "t2", "接着做", 3), answer("done", "t2", "好了", { occurredAt: minute(5) }), step("command", "t1", { occurredAt: minute(10) })], "end");
+  log.mergeTurns([{ ...turn("t1", "interrupted", minute(1)), completedAt: minute(2) }, { ...turn("t2", "completed", minute(3)), completedAt: minute(5) }]);
+  // Put into the second Turn and not yet written down by the engine; and, later, words that were taken back.
+  log.mergeSaved([said(uuid(1), "再加一句", minute(4), { state: "completed", turnId: "t2", clientId: uuid(1) }), said(uuid(2), "撤回的那句", minute(6), { state: "completed", outcome: "cancelled" })]);
+  assert.deepEqual(log.arranged(false, new Set()).map(entry => entry.kind === "message" ? entry.body : entry.kind), ["跑一下", "tool", "接着做", "再加一句", "好了", "撤回的那句"]);
+});
+
 test("whatever changes between two lists, the page ends up with the same one", () => {
   let seed = 7;
   const random = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
@@ -631,4 +664,16 @@ test("a figure says nothing of where a page goes: it can come long before the wo
   third.merge([figure, half, ...lines(1, 3)], "end");
   third.dropGivenUp(new Set([entryKey(half)]), [figure, ...lines(2, 3)], { entries: [], freshness: "live", cursor: "", resetRequired: false, turns: [], activeTurnId: null } as never, false);
   assert.ok(third.entry(entryKey(half)));
+});
+
+test("two tries of one message carry one id: what a patch by id cannot say is sent whole", () => {
+  const tried = (turnId: string) => answer("m", turnId, "看一下导出", { id: "message:m1" });
+  const first = tried("t1"), second = tried("t2"), reply = answer("a", "t2", "好");
+  // By id the second would be written over the first, and a change to the first over the second.
+  assert.equal(entryPatches(sessionKey, [first], [first, second]), null);
+  assert.equal(entryPatches(sessionKey, [first, second], [{ ...first }, second]), null);
+  // What is put in front of the first one would be put in front of the second.
+  assert.equal(entryPatches(sessionKey, [reply, first, second], [reply, answer("b", "t1", "嗯"), first, second]), null);
+  // What is written after them still travels alone.
+  assert.equal(entryPatches(sessionKey, [first, second, reply], [first, second, { ...reply, body: "好的" } as WorkspaceEntry])?.[0]?.op, "text");
 });

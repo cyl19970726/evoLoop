@@ -220,6 +220,11 @@ export function rowBuilder() {
       // The same file changed in two Turns would be counted twice, so the files are only counted for one.
       push({ kind: "task", id: `task:${taskId}`, taskId, files: sum?.turns === 1 ? sum.files : null, added: sum?.added ?? null, removed: sum?.removed ?? null }, at);
     };
+    // When a question was answered: what was done before stands above its card, what was done after under it, so the steps part there.
+    const answered = receipts.filter(receipt => !receipt.withdrawn).map(receipt => Date.parse(receipt.at));
+    const parted = (from: string | null | undefined, to: string | null) => !!from && !!to && answered.some(at => Date.parse(from) <= at && at < Date.parse(to));
+    // Where the row of each message stands.
+    const sent = new Map<string, number>();
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
@@ -248,14 +253,21 @@ export function rowBuilder() {
         const input = entry.kind === "message" && entry.role === "input";
         if (brings && !input) { flush(); card(taskId!, entry.occurredAt); }
         if (isStep(entry)) {
-          if (group.length && group[0]!.turnId !== entry.turnId) flush();
+          if (group.length && (group[0]!.turnId !== entry.turnId || parted(group.findLast(step => step.occurredAt)?.occurredAt, entry.occurredAt))) flush();
           group.push(entry);
         } else if (!silent(entry)) {
           flush();
           const spoke = entry.occurredAt ?? (entry.turnId ? turns.get(entry.turnId)?.startedAt : null) ?? null;
           // Saved and not picked up yet is not queued: that takes a reason from the service, or a Turn that was running when the words came.
-          if (entry.kind === "message" && entry.role === "input") push({ kind: "input", id: entry.id, sessionKey, entry, at: spoke, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
-            waits: !!entry.blockedCode || !!entry.blockedReason || !entry.occurredAt || segment.turns.some(turn => turn.state === "running" && !!turn.startedAt && turn.startedAt <= entry.occurredAt!) }, entry.occurredAt);
+          if (entry.kind === "message" && entry.role === "input") {
+            const row: Extract<Row, { kind: "input" }> = { kind: "input", id: entry.id, sessionKey, entry, at: spoke, stopped: badly(entry.turnId ? turns.get(entry.turnId) : undefined),
+              waits: !!entry.blockedCode || !!entry.blockedReason || !entry.occurredAt || segment.turns.some(turn => turn.state === "running" && !!turn.startedAt && turn.startedAt <= entry.occurredAt!) };
+            // A message the service tries again comes back with every try: one row, where the first try had it, saying what the latest says. It
+            // carries its own identity; words put into a Turn name the same message as their origin and are not it.
+            const drawn = entry.id.startsWith("message:") ? sent.get(entry.id) : undefined;
+            if (drawn === undefined) { sent.set(entry.id, rows.length); push(row, entry.occurredAt); }
+            else rows[drawn] = { ...row, at: (rows[drawn] as typeof row).at };
+          }
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke }, entry.occurredAt);
           else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
@@ -324,6 +336,13 @@ export function rowBuilder() {
     before = next;
     return result;
   };
+}
+
+/** What the head of a chat says its last Turn broke on. Null: it did not break, or none is read. */
+export function brokeOn(segments: readonly ChatSegment[]): string | null {
+  const segment = segments.at(-1), id = segment?.entries.findLast(entry => entry.turnId)?.turnId;
+  const turn = segment?.turns.find(each => each.id === id);
+  return turn && (turn.failure || turn.state === "failed") ? stoppedWords(turn).title : null;
 }
 
 const turnOf = (row: Row): string | null => row.kind === "input" || row.kind === "answer" || row.kind === "record" ? row.entry.turnId
