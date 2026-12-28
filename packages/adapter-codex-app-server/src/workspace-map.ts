@@ -58,7 +58,7 @@ export const redactSecrets=(text:string):string=>text
 const startText=(text:string):string=>{
   const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');
   const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
-  return prefix.length<lines.length?prefix+'\n…':prefix;
+  return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
 };
 function commandPreview(value:unknown):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';

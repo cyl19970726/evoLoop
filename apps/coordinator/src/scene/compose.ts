@@ -11,10 +11,14 @@ type Timeline = { page(principal: Principal, projectId: string, key: string, que
 type Diffs = { read(principal: Principal, projectId: string, sessionId: string, turnId: string): Promise<TurnDiffRead> };
 type Rest = Omit<SceneDeps, "session" | "busy" | "others" | "turnDiff" | "commands" | "latestTurn">;
 
-/** The commands of the latest part of the record, oldest first. The text is the timeline's: cut, without credentials, and one line unless a text was given to the command. */
+/**
+ * The commands of the latest part of the record, oldest first. The text is the timeline's: cut, without credentials. Where it leaves out a text given to the command,
+ * the command's own start stands here, a tab for each new line: the client makes one line of a new line and would no longer know the command it was given, and takes a
+ * tab for nothing that can be run again.
+ */
 export function commandsOf(page: Pick<SessionTimelinePage, "entries">): SceneCommand[] {
   return page.entries.flatMap((entry): SceneCommand[] => entry.kind !== "tool" || entry.nativeKind !== "commandExecution" ? [] : [{
-    entryId: entry.id, turnId: entry.turnId, nativeItemId: entry.nativeItemId, command: entry.commandStart ?? entry.preview ?? entry.summary, exitCode: entry.exitCode,
+    entryId: entry.id, turnId: entry.turnId, nativeItemId: entry.nativeItemId, command: entry.commandStart?.replaceAll("\n", "\t") ?? entry.preview ?? entry.summary, exitCode: entry.exitCode,
     state: entry.state === "running" ? "running" : entry.state === "completed" ? "completed" : "failed", startedAt: entry.occurredAt,
     endedAt: entry.occurredAt && entry.durationMs !== null ? new Date(Date.parse(entry.occurredAt) + entry.durationMs).toISOString() : null }]);
 }

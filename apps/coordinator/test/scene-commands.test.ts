@@ -13,6 +13,7 @@ test("a command whose preview leaves a text out is listed as it was written, and
   const listed = commandsOf({ entries: [
     command("a", { preview: "cat > cat.css", commandStart: "cat > cat.css <<'EOF'\nbody { color: red }\nEOF" }),
     command("b", { preview: "cat > cat.css", commandStart: "cat > cat.css <<'EOF'\nbody { color: blue }\nEOF" }), command("c", { preview: "npm test" })] }).map(item => item.command);
-  assert.deepEqual(listed, ["cat > cat.css <<'EOF'\nbody { color: red }\nEOF", "cat > cat.css <<'EOF'\nbody { color: blue }\nEOF", "npm test"]);
+  assert.deepEqual(listed, ["cat > cat.css <<'EOF'\tbody { color: red }\tEOF", "cat > cat.css <<'EOF'\tbody { color: blue }\tEOF", "npm test"]);
   assert.deepEqual(listed.map(again), [false, false, true]);
+  assert.ok(listed.every(text => !text.includes("\n")), "the client makes one line of it, and what was picked of its output would no longer be known as this command's");
 });

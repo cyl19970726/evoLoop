@@ -86,6 +86,7 @@ test("what is not surely read stays as it was", () => says([
   ["git status\nnpm test # both", "git status npm test # both"],
   ["cat <<< x\nnpm test", "cat <<< x npm test"],
   ["cat > a <<EOF\nx\nEOF\necho `cat <<E\ny\nE\n`", "cat > a <<EOF x EOF echo `cat <<E y E `"],
+  ["cat > a <<EOF\nx\nEOF\necho \"`cat <<E\ny\nE\n`\"", "cat > a <<EOF x EOF echo \"`cat <<E y E `\""],
 ]));
 
 test("a preview that leaves something out comes with how the command starts, lines and all, so that two that differ can be told apart and none is run from its preview", () => {
@@ -94,6 +95,7 @@ test("a preview that leaves something out comes with how the command starts, lin
   assert.notEqual(starts(patch(update("a.ts", "+one"))), starts(patch(update("a.ts", "+two"))));
   const long = starts(`cat > ${"a".repeat(200)} <<EOF\nx\nEOF`)!;
   assert.deepEqual([Array.from(long).length, long.slice(-2)], [112, "\n…"], "cut before its first line ends, it still is no line to run");
+  assert.equal(starts(`GH_TOKEN="$(cat <<'E'\nx\nE\n)" ./deploy.sh`), "[redacted] ./deploy.sh\n…", "never one line, which could be run again");
   for (const command of ["npm test", "git status\nnpm test", "cat <<EOF 'open\nx\nEOF"]) assert.equal(starts(command), undefined, command);
 });
 

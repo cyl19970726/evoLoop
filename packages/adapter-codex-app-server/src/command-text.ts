@@ -38,9 +38,7 @@ class Reader {
       const c = line[this.at]!, next = line[this.at + 1], rest = () => line.slice(this.at, this.at + 200);
       if (c === "\\") take(2);
       else if (c === "'" || c === "`" || c === "$" && next === "'") {
-        const length = this.quoted();
-        if (c === "`" && line.slice(this.at, this.at + length).includes("<<")) throw new Unsure();
-        take(length);
+        take(this.quoted());
       }
       else if (c === '"') this.double(part, depth);
       else if ((c === "$" || c === "(") && line.startsWith("((", this.at + (c === "$" ? 1 : 0))) throw new Unsure();
@@ -71,10 +69,13 @@ class Reader {
     close("");
     return all;
   }
-  /** How long the quote is that opens here. */
+  /** How long the quote is that opens here. A command between backticks is not looked into, so it must have no text of its own. */
   private quoted(): number {
     const { line, at } = this, from = line[at] === "$" ? at + 1 : at, quote = line[from]!, escapes = quote === "`" || from > at;
-    for (let i = from + 1; i < line.length; i++) if (line[i] === "\\" && escapes) i++; else if (line[i] === quote) return i + 1 - at;
+    for (let i = from + 1; i < line.length; i++) if (line[i] === "\\" && escapes) i++; else if (line[i] === quote) {
+      if (quote === "`" && line.slice(from, i).includes("<<")) break;
+      return i + 1 - at;
+    }
     throw new Unsure();
   }
   private double(part: Part, depth: number): void {
