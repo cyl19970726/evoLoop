@@ -6,6 +6,7 @@ import { fitted, writePointed, type Pointed } from "../../../shared/pointed";
 import { useFloating } from "../scene/cover";
 import { firstTab, tabsOf } from "../scene/entry";
 import { ask, useChat, useLink, useResource, useSpace } from "../../data/hooks";
+import { sessionsWaitingForYou } from "../../../shared/team";
 import { PageHead } from "../../shell/PageHead";
 import { NotDone } from "../../shell/NotDone";
 import { Reading } from "../../shell/Reading";
@@ -66,7 +67,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const [picking, setPicking] = useState(false);
   // Narrowed, the two sides are one row of tabs. One not made yet has nothing to the right.
-  const sides = useSides(!coming, chat.data ? working : null, right.open && right.wide), { narrow, front } = sides;
+  const asking = sessionsWaitingForYou(useResource("decisions").data).has(session.sessionId);
+  const sides = useSides(!coming, chat.data ? working : null, asking, right.open && right.wide), { narrow, front } = sides;
   const opens = useOpensPreview({ session, chat, ready: read, showing: (narrow ? sides.aside : right.open) && tab === "preview", narrow, held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });

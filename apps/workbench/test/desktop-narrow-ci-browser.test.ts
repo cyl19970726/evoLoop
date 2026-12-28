@@ -93,6 +93,24 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     assert.equal(await words_(page).isVisible(), true);
   });
 
+  await t.test("a question it stops to ask while another tab is up is marked on 对话 too, once", async t => {
+    const { page } = await entered(t, 760);
+    await tab(page, "改动").click();
+    await settle(page);
+    assert.equal(await tab(page, /对话.*有新的/).count(), 0);
+    const question = { id: uuid(500), sessionId: uuid(801), version: 1, turnId: "t1", itemId: null, isBlocking: true, state: "pending", source: null, canReply: true, reason: null,
+      response: null, createdAt: at(1), updatedAt: at(1), questions: [{ id: "where", header: "", question: "搜索框放哪里", isOther: false, options: [{ label: "页面顶部", description: "" }] }] };
+    await push(page, "resource:decisions", read({ items: [], observedAt: at(59), sessionQuestions: [question], recentlyAnswered: [], recentlyExpired: [] }));
+    await tab(page, /对话.*有新的/).waitFor({ timeout: 5_000 });
+    await tab(page, /对话/).click();
+    await settle(page);
+    assert.equal(await tab(page, /有新的/).count(), 0);
+    // Seen and still waiting: turning away again does not mark it anew.
+    await tab(page, "改动").click();
+    await settle(page);
+    assert.equal(await tab(page, /对话.*有新的/).count(), 0);
+  });
+
   await t.test("widened they are two sides again, the right one where it was; narrowed again the conversation is up", async t => {
     const { page } = await entered(t, 760, { open: false });
     await tab(page, "文件").click();

@@ -21,21 +21,22 @@ export interface Sides {
   unseen: boolean;
 }
 
-/** `has`: the page has a right side. `working`: whether it is at it, null while that is not known. `filled`: the right side was left filling the
- * page, so it is what stays up. */
-export function useSides(has: boolean, working: boolean | null, filled: boolean): Sides {
+/** `has`: the page has a right side. `working`: whether it is at it, null while that is not known. `asking`: it has stopped to ask the person.
+ * `filled`: the right side was left filling the page, so it is what stays up. */
+export function useSides(has: boolean, working: boolean | null, asking: boolean, filled: boolean): Sides {
   const narrow = useSyncExternalStore(subscribe, () => matchMedia(query).matches) && has;
   const [picked, front] = useState<boolean | null>(null);
   // Widened, what was picked is forgotten: narrowed again it is as for the first time.
   if (!narrow && picked !== null) front(null);
   const aside = narrow && (picked ?? filled);
   const [unseen, setUnseen] = useState(false);
-  const was = useRef(working);
-  // It stops while another tab is up: what it said has not been seen.
+  const was = useRef(working), asked = useRef(asking);
+  // It stops, or stops to ask, while another tab is up: what it said has not been seen.
   useEffect(() => {
-    if (was.current && working === false && aside) setUnseen(true);
+    if (aside && (was.current && working === false || asking && !asked.current)) setUnseen(true);
     was.current = working;
-  }, [working, aside]);
+    asked.current = asking;
+  }, [working, asking, aside]);
   useEffect(() => { if (!aside) setUnseen(false); }, [aside]);
   return { narrow, aside, front, unseen };
 }
