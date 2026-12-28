@@ -120,6 +120,53 @@ test("the Task's page: what waits to be closed says what nobody could look at, a
   assert.equal(await row.getByRole("button").count(), 0, "there is no reason to press for");
 });
 
+test("the Task's page: the box that closes and the tab say one thing of what stands against it: a condition that did not pass, real use that did not serve", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), proposal = { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: items };
+  const passed = looked(2, "owner", "passed", "看到了");
+  // Passed as a whole, and one of its conditions did not.
+  const failed = { ...looked(6, tester, "passed", "x"), conditionReview: { taskRevisionId: "rev", results: [{ number: 1, condition: line, result: "failed", reason: "金额换行了", seen: "金额换行了" }] } };
+  const use = (minute: number, result: "good" | "bad") => ({ id: uuid(900 + minute), taskId, deliveryId: uuid(302), actorId: tester, usedAt: at(minute), where: "正式站", seen: "用了一次", result, createdAt: at(minute) });
+  const made = (observations: unknown[], records: unknown[] = [], more: Record<string, unknown> = {}) => read(detail(observations, { proposal,
+    completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records } }, ...more }));
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": read(waitingMap()), [resource]: made([passed, failed]), "resource:team": team,
+    "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
+  await toToday(page);
+  await page.getByRole("region", { name: "等你" }).getByText("结算页金额换行", { exact: true }).or(page.getByRole("region", { name: "等你" }).getByText("把导出改对", { exact: true })).first().click();
+  const box = page.getByRole("region", { name: "等你收尾" }), left = page.getByRole("region", { name: "说明和验收" });
+  const heading = (name: string) => box.getByRole("heading", { name, exact: true }).waitFor({ timeout: 5_000 });
+  const tab = async (name: string) => {
+    const found = left.getByRole("tab", { name, exact: true });
+    await found.waitFor({ timeout: 5_000 });
+    return found;
+  };
+  await heading("验收 1 条没过，等你收尾");
+  await tab("验收 1 条没过");
+
+  await push(page, resource, made([passed], [use(7, "bad")]));
+  await heading("用了不对，等你收尾");
+  assert.equal(await (await tab("验收 用了不对")).locator(".bg-destructive").count(), 1);
+  // Used again and served: the last word holds.
+  await push(page, resource, made([passed], [use(7, "bad"), use(9, "good")]));
+  await heading("验收过了，等你收尾");
+  await tab("验收 过了");
+
+  // Sent back by it, the map has it being done again: the tab still says why.
+  const map = waitingMap();
+  await push(page, resource, made([passed], [use(11, "bad")]));
+  await push(page, "resource:goalMap", read({ ...map, tasks: [{ ...map.tasks[0]!, place: "rework", forYou: false }] }));
+  await box.waitFor({ state: "detached", timeout: 5_000 });
+  await tab("验收 用了不对");
+
+  // Closed, and then found not to serve: of the delivery it was closed on.
+  await push(page, resource, made([passed], [use(13, "bad")], { task: { id: taskId, title: "结算页金额换行", state: "done", owner: uuid(100), content: "金额换行了", currentRevisionId: "rev2", version: 5 },
+    revision: { id: "rev2", content: "金额换行了", acceptance, createdAt: at(12), basisSetId: null, actorId: "owner", reason: "办完了" },
+    closures: [{ id: uuid(950), taskId, deliveryId: uuid(302), actorId: "owner", createdAt: at(12), reason: "办完了", acceptanceResult: "met", acceptanceEvidence: "看过了" }] }));
+  await push(page, "resource:goalMap", read({ ...map, tasks: [{ ...map.tasks[0]!, place: "used", forYou: false, closed: true }] }));
+  await tab("验收 用了不对");
+});
+
 test("one that could not be looked at comes just as the person presses 关掉: nothing is sent, and the box says so", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
