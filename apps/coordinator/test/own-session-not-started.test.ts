@@ -73,7 +73,7 @@ test("the next Turn is told once that commands were stopped, in fixed words, and
   const session = (stopped: boolean, ...looks: unknown[][]) => { let looked = () => {}; const quiet = new Promise<void>(done => { looked = done; });
     return { quiet, service: new OwnSessionService({ now: () => since, nudge: () => looked(), hooks: { leftRunning: async () => looks.length > 1 ? looks.shift() : looks[0] },
       uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => stopped ? { id: "turn-1", startedAt: since } : null } }) } } as unknown as OwnSessionServiceDeps) }; };
-  const said = "服务已经把你之前开的命令停掉了，它们不在跑了。占着端口的服务、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
+  const said = "服务已经把你之前在这个工作目录里开的命令停掉了，它们不在跑了。占着端口的服务、跑到别的目录去干活的、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
   const { service, quiet } = session(true, [one, { ...one, port: 4000 }], [{ ...one, port: 4000 }]);
   assert.equal(service.toldOfStopped("s"), null);
   await service.heldByCommands("p", "s"); await quiet;

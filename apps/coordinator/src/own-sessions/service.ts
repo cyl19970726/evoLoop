@@ -132,7 +132,7 @@ export function pullRequestEvery(record: Pick<OwnSessionRecord, "state" | "lastA
   return since < HOUR ? MINUTE : since < 24 * HOUR ? 10 * MINUTE : HOUR;
 }
 
-const STOPPED_WORDS = "服务已经把你之前开的命令停掉了，它们不在跑了。占着端口的服务、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
+const STOPPED_WORDS = "服务已经把你之前在这个工作目录里开的命令停掉了，它们不在跑了。占着端口的服务、跑到别的目录去干活的、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
 
 /** The commands of one stopped Turn. `without`: those no port was seen in, by the first process of each, with its start and since when. */
 interface Quieting { turn: string; began: number; quiet: boolean; why: string; tried: number; work: Promise<void> | null; without: Map<number, { start: number; at: number }> }
