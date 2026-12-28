@@ -224,6 +224,72 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     assert.equal((await gone(sent)).length, 1);
   });
 
+  const written = (words_: string) => ({ kind: "html", path: "demo/index.html", byteSize: words_.length, text: words_, truncated: false });
+  /** A session that only talks has no repository: nothing says what a command changed. */
+  const untold = { ...changes(), files: [], turnId: undefined, unavailable: "这个会话的工作目录不是一个 Git 工作树，看不了改动" };
+  const reloads = async (sent: (name: string) => Promise<any[]>) => (await sent("preview.reload")).map(input => input.itself);
+  const looked = (page: any, count: number) => page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "file").length >= n, count, { timeout: 5_000 });
+  const rests = async (page: any, version: number) => {
+    await push(page, "resource:ownSessions", read([{ ...session(1, "做个小店页面"), activity: "idle", version }]));
+    await settle(page);
+  };
+  const writes = (page: any, words_: string) => page.evaluate((value: unknown) => { (window as any).sceneReads.file = value; }, written(words_));
+  /** The preview stands on demo/index.html, its words looked at once. */
+  async function filed(t: Parameters<typeof open>[0], more: Record<string, unknown> = {}) {
+    const { page, sent } = await entered(t, { file: written("<h1>要买的</h1>"), "changes:turn": untold });
+    await tab(page, /预览/).click();
+    await push(page, "preview", { ...nothing, port: 0, path: "/demo/index.html", loadedAt: Date.now(), typedAt: null, ...more });
+    await looked(page, 1);
+    await settle(page);
+    return { page, sent };
+  }
+
+  await t.test("a file shown is looked at itself once the work is over, whatever its steps said, and read again where its words are others", async t => {
+    const { page, sent } = await filed(t);
+    await writes(page, "<h1>今天要买的</h1>");
+    // Not one step says that it changes a file.
+    await says(page, true, reply("我只改大标题。"));
+    assert.deepEqual(await reloads(sent), [], "not while it works");
+    await says(page, false, reply("改好了。"));
+    await rests(page, 2);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual(await reloads(sent), [true], "once, and as the client's own");
+  });
+
+  await t.test("a file whose words are the same is not read again; one typed into only says it has changed", async t => {
+    const same = await filed(t);
+    await says(same.page, false, reply("看过了。"));
+    await rests(same.page, 2);
+    await looked(same.page, 2);
+    await settle(same.page);
+    assert.deepEqual(await reloads(same.sent), []);
+
+    const typed = await filed(t, { usedAt: Date.now(), typedAt: Date.now() });
+    await writes(typed.page, "<h1>今天要买的</h1>");
+    await says(typed.page, false, reply("改好了。"));
+    await rests(typed.page, 2);
+    await typed.page.getByRole("button", { name: "重新读取，改过了" }).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await reloads(typed.sent), []);
+  });
+
+  await t.test("where nobody can tell what was changed, the web page the reply links to is shown", async t => {
+    for (const [link, path] of [["[demo/index.html](/work/shop/demo/index.html)", "/demo/index.html"], ["[页面](./demo/shop.html#top)", "/demo/shop.html"]] as const) {
+      const { page, sent } = await entered(t, { "changes:turn": untold });
+      await says(page, true, command);
+      await says(page, false, command, reply(`做好了：${link}，说明在 [说明](demo/notes.md)`));
+      await wentTo(page, 1);
+      assert.deepEqual(await gone(sent), [[0, path, true]]);
+    }
+    // Told that nothing of the web was written, a link alone opens nothing.
+    const told = await entered(t, { "changes:turn": changes("a.txt") });
+    await says(told.page, true, command);
+    await says(told.page, false, command, reply("页面还是 [demo/index.html](/work/shop/demo/index.html)"));
+    await told.page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "changes"), undefined, { timeout: 5_000 });
+    await told.page.waitForTimeout(500);
+    assert.deepEqual(await gone(told.sent), []);
+  });
+
   await t.test("a web page a helper of the agent's wrote is shown too", async t => {
     const helper = { ...command, id: "h1", nativeItemId: "h1", name: "Task", summary: "Task", preview: "做首页" };
     const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });

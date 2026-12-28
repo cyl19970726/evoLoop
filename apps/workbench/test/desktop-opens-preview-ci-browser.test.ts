@@ -110,20 +110,34 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   const inUse = (usedAt: number | null, typedAt: number | null, path = "/", wandered = false) =>
     ({ port: 3000, path, title: "示例小店", state: "ready", message: null, external: null, loadedAt: Date.now() - 60_000, usedAt, typedAt, wandered });
 
-  await t.test("a page they have typed in is not taken from under them, whenever they typed: its tab says there is a new one, and pressing it goes there", async t => {
+  /** 重新读取, lit for a page found and not gone to. */
+  const waiting = (page: any) => page.getByRole("button", { name: "重新读取，有新的" });
+
+  await t.test("a page they have typed in is not taken from under them, whenever they typed: pressing 预览 shows it still, and 重新读取 turns to the new one", async t => {
     const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
     // Typed before the Turn that runs was looked at.
     await push(page, "preview", inUse(Date.now() - 30_000, Date.now() - 30_000));
     await settle(page);
     await serve(page, listening([3000, -30], [3001, 1]));
-    await marked(page);
+    await waiting(page).waitFor({ timeout: 5_000 });
+    // Said on the button that turns there; its own tab, which would turn nothing, says nothing.
+    assert.equal(await tab(page, /有新的/).count(), 0);
+    await tab(page, /预览/).click();
     await settle(page);
     assert.deepEqual(await sent("preview.go"), []);
+    await tab(page, "文件").click();
+    await marked(page);
     await tab(page, /预览/).click();
+    await waiting(page).waitFor({ timeout: 5_000 });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await sent("preview.go"), []);
+    await waiting(page).click();
     await goneTo(page, 3001);
     await settle(page);
+    assert.equal(await waiting(page).count(), 0);
     assert.equal(await tab(page, /有新的/).count(), 0);
+    assert.deepEqual(await sent("preview.reload"), []);
   });
 
   await t.test("a click alone turns it as before; one they clicked their way elsewhere in is left, and marked", async t => {
@@ -196,7 +210,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.deepEqual(await sent("preview.go"), []);
   });
 
-  await t.test("come back to from another page, a page they typed in is still not turned: pressing its tab is what turns it", async t => {
+  await t.test("come back to from another page, a page they typed in is still not turned: 重新读取 is what turns it", async t => {
     const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
     // The application says how the page stands to whoever watches it anew.
     await page.evaluate(() => {
@@ -208,7 +222,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await push(page, "preview", inUse(Date.now() - 30_000, Date.now() - 30_000));
     await settle(page);
     await serve(page, listening([3000, -30], [3001, 1]));
-    await marked(page);
+    await waiting(page).waitFor({ timeout: 5_000 });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
     await page.getByRole("heading", { name: "核对口径" }).waitFor({ timeout: 5_000 });
     await enter(page, "做个小店页面");
@@ -216,6 +230,9 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await page.waitForTimeout(300);
     assert.deepEqual(await sent("preview.go"), []);
     await tab(page, /预览/).click();
+    await page.waitForTimeout(300);
+    assert.deepEqual(await sent("preview.go"), []);
+    await waiting(page).click();
     await goneTo(page, 3001);
   });
 
@@ -340,7 +357,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await settle(page);
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("改好了：http://localhost:3000/shop"))) });
     await probed(page, 3000);
-    await marked(page);
+    await waiting(page).waitFor({ timeout: 5_000 });
     await settle(page);
     assert.deepEqual(await sent("preview.go"), []);
   });
@@ -371,7 +388,7 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await push(page, "preview", shows(3000, true));
     await page.getByRole("group", { name: "带着选中的一处" }).getByRole("button", { name: "移除" }).click();
     await settle(page);
-    await marked(page);
+    await waiting(page).waitFor({ timeout: 5_000 });
     assert.deepEqual(await sent("preview.go"), []);
   });
 

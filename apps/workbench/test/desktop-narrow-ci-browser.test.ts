@@ -149,14 +149,17 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     const before = Date.now() - 30_000;
     await push(page, "preview", { ...own.preview, port: 3000, loadedAt: before, usedAt: before, typedAt: before });
     await serve(page, listening([3000, -30], [3001, 1]));
-    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+    const waiting = page.getByRole("button", { name: "重新读取，有新的" });
+    await waiting.waitFor({ timeout: 5_000 });
+    // Not on screen, it is the tab that says it.
     await page.setViewportSize({ width: 760, height: 640 });
     await tab(page, "对话", true).waitFor({ timeout: 5_000 });
+    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
     await page.setViewportSize({ width: 1280, height: 640 });
     await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
     await settle(page);
     assert.deepEqual(await sent("preview.go"), []);
-    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+    await waiting.waitFor({ timeout: 5_000 });
   });
 
   await t.test("an address pressed in the conversation turns to the preview", async t => {

@@ -27,6 +27,8 @@ export interface SceneProps {
   edited?: readonly { at: number; since: number; unsure?: true }[];
   /** The preview has something new that was not turned to: its tab is marked. */
   news?: boolean;
+  /** A new page was found while words typed stand in the one the preview shows: 重新读取 says so, and this goes to it. */
+  found?: (() => void) | null;
   /** The person said which page of the preview to look at: by a port in the terminal or on the task's page, or in the preview itself. */
   chose?(stay?: boolean): void;
   /** The preview says while an element is being picked in it. */

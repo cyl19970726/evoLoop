@@ -2,10 +2,10 @@
  * 预览: an empty frame here, the native view over it. Whatever has to lie on top first takes a picture of the view and puts that in its place.
  * Picking an element is done on such a picture: the page under it gets no events and cannot draw over the mark.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
-import { fileShown, readAddress } from "./address";
+import { fileAt, fileShown, readAddress } from "./address";
 import { FILES } from "../../../shared/preview-state";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
@@ -17,7 +17,7 @@ import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
 import { latestOf, stale, type Done } from "./stale";
-import { useEvery, useSteadyRead } from "./steady";
+import { Moved, useEvery, useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
 const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 768" }, { value: null, name: "跟着窗口" }] as const;
@@ -43,6 +43,32 @@ function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | nu
     const listening = processes.services.filter(service => service.port === on);
     if (listening.length && listening.every(service => got - (Date.parse(processes.asOf) - Date.parse(service.since)) > loaded)) again();
   }, [processes, on, loaded]);
+}
+
+/** A file's words as they were when the page that shows it was loaded, by session and path, while the window lives. */
+const loadedWords = new Map<string, { loadedAt: number; words: string }>();
+/**
+ * A file shown is looked at itself once the work is over: what wrote it may not have said so (a command that patches and goes on to something else,
+ * where there is no repository to ask). When it was found with other words than the page was loaded with, by this computer's clock; else null.
+ */
+function useFileChanged(sessionId: string, state: PreviewState | null, working: boolean): number | null {
+  const io = useIO(), moved = useContext(Moved);
+  const path = state?.port === FILES && state.state === "ready" ? fileAt(state.path) : null, loadedAt = state?.loadedAt ?? null;
+  const [found, setFound] = useState<{ loadedAt: number; at: number } | null>(null);
+  useEffect(() => {
+    const key = `${sessionId}:${path}`;
+    // At work, only the words the page was loaded with are taken: a change half made is not read into it.
+    if (path === null || loadedAt === null || working && loadedWords.get(key)?.loadedAt === loadedAt) return;
+    let gone = false;
+    void io.fileNow?.(path).then(file => {
+      if (gone || !file || file.kind !== "text" && file.kind !== "html") return;
+      const words = `${file.byteSize}\n${file.text}`, was = loadedWords.get(key);
+      if (was?.loadedAt !== loadedAt) loadedWords.set(key, { loadedAt, words });
+      else if (was.words !== words) setFound({ loadedAt, at: Date.now() });
+    });
+    return () => { gone = true; };
+  }, [sessionId, path, loadedAt, working, moved]); // eslint-disable-line react-hooks/exhaustive-deps
+  return found && found.loadedAt === loadedAt ? found.at : null;
 }
 
 /** What was done for a session's latest change, kept while the window lives: turning away and back does not read its page again under the person. */
@@ -138,7 +164,9 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
-  const behind = useBehind(props.sessionId, props.edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
+  const rewritten = useFileChanged(props.sessionId, state, props.own?.activity === "working");
+  const edited = useMemo(() => rewritten === null ? props.edited : [...props.edited ?? [], { at: rewritten, since: rewritten }], [props.edited, rewritten]);
+  const behind = useBehind(props.sessionId, edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
@@ -288,8 +316,8 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => { props.chose?.(true); preview.back(); }} />
         <span className="relative flex-none">
-          <IconButton compact label={behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
-          {behind && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
+          <IconButton compact label={props.found ? "重新读取，有新的" : behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => props.found ? props.found() : preview.reload()} />
+          {(behind || props.found) && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
         </span>
         <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>
           <input aria-label="地址" aria-invalid={elsewhere || undefined} value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
