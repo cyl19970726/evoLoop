@@ -56,7 +56,7 @@ export function StopCard({ stop, chat, slots, onOpenAgent }: { stop: Stop; chat:
 }
 
 /** Why it stands, for one the person here cannot set going. */
-export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "cause">): string => state === null ? unread
+export const standing = ({ state, why, cause }: Pick<Stop, "state" | "why" | "cause">): string => state === null ? cause ?? unread
   : state === "outdated" ? outdated
   : state === "unpermitted" ? `${cause ? `${cause}。` : ""}要统筹来点“接着做”。`
   : why ?? cause ?? unread;
