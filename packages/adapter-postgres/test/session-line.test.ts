@@ -1702,7 +1702,6 @@ test("a project in the identity file that the database does not have is reported
 });
 
 test("a Task of another Role is refused by every way of giving it out, with the steps that then work", async () => {
-  await cleanLine();
   const refusal = async (command: Parameters<WorkflowService["execute"]>[1]) => {
     const result = await workflow.execute(lead, command).catch(error => ({ status: "rejected" as const, code: (error as { code: string }).code, message: (error as Error).message }));
     assert.equal(result.status, "rejected", JSON.stringify(result)); return result as { code: string; message: string };
@@ -1737,6 +1736,8 @@ test("a Task of another Role is refused by every way of giving it out, with the 
   const back = await task(taskId);
   await apply({ type: "task.update", projectId: p, operationId: randomUUID(), taskId, expectedVersion: back.version, title: back.title, content: back.content, acceptance: back.acceptance, owner: role, reason: "改归属" });
   await apply({ type: "task.start", projectId: p, operationId: randomUUID(), taskId, expectedVersion: (await task(taskId)).version, reason: "start" });
-  await apply((await give())[1]!); await cleanLine();
+  await apply((await give())[1]!);
+  const mine = (await entries()).find(entry => entry.taskId === taskId); assert.ok(mine, "given out");
+  await apply({ type: "line.remove", projectId: p, operationId: randomUUID(), entryId: mine.id, expectedVersion: mine.version, reason: "cleanup" });
   await apply({ type: "team.configure", projectId: p, operationId: randomUUID(), expectedVersion: team + 1, reason: "as before", spec: null });
 });
