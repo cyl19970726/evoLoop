@@ -135,10 +135,10 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
         goOn(spaceId, sessionId);
       } else if (reply.ok && reply.value.status === "unconfirmed") {
         set(false, false, "还没确认它收到，正在核对。", reply.value.operationId);
-        releaseUnconfirmed(spaceId, sessionId, reply.value.operationId);
+        if (work) releaseUnconfirmed(spaceId, sessionId, reply.value.operationId);
       }
       else {
-        notReleased(spaceId, sessionId);
+        if (work) notReleased(spaceId, sessionId);
         const error = !reply.ok ? reply.error : reply.value.status === "rejected" ? reply.value.error : null;
         set(false, false, error ? refusals[error.code] ?? `没能让它接着做：${refusalWords(error)}` : null);
       }

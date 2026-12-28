@@ -42,6 +42,9 @@ test("the first unanswered for good and the second turned away: still followed; 
   const later = stop("f"); later.press(goOnWords); later.press(goOnWords); later.unconfirmed(); later.foundRefused(); later.applied();
   assert.deepEqual(sent, [goOnWords], "the first is found to have been turned away while the second is on its way");
 
+  const alone = stop("g"); alone.press(goOnWords); alone.unconfirmed(); alone.foundRefused(); alone.applied();
+  assert.deepEqual(sent, [], "the only one is found to have been turned away");
+
   const none = stop("d"); none.press(goOnWords); none.press(goOnWords); none.refused(); none.refused(); none.applied();
   assert.deepEqual(sent, [], "somebody else let it go later");
 });

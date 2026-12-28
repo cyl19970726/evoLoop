@@ -353,7 +353,9 @@ export function rowBuilder() {
             const spoken = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
             // A command or a picture left open is what was cut off, also where it went on talking meanwhile. Of any other step "not known how it ended" says nothing: a
             // search of the web never says, nor does any step of a Claude Turn that did not get done.
-            const at = its.findLast(item => item === last ? last.nativeKind === "commandExecution" && unfinished(last) : isDrawing(item) && item.state === "running" && !item.media?.length) ?? its.findLast(did) ?? null;
+            // What it did last comes first, where that was cut off itself.
+            const end = its.findLast(did), broken = end?.kind === "tool" && (killed(end) || unfinished(end) && stepKind(end) !== "web");
+            const at = (broken ? end : its.findLast(item => item === last ? last.nativeKind === "commandExecution" && unfinished(last) : isDrawing(item) && item.state === "running" && !item.media?.length)) ?? end ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
               said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, tools),
               tries, again: again ? from : null, retryAt: limited ? words.retryAt ?? null : null, done }, turn.completedAt ?? entry.occurredAt);

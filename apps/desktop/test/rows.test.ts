@@ -384,6 +384,14 @@ test("stopped at a picture: the card is at that, not at the words before it; and
   const open = ran("s", 1, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null }), after = said("b", 4, "assistant", "还在画");
   assert.deepEqual([at(drawing, after), at(open, drawing), at(open, drawing, after), at({ ...drawing, state: "completed" } as WorkspaceEntry, after)], ["i", "i", "i", "b"]);
   assert.equal(at(drawing, ran("s2", 4, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null })), "s2", "the later of two left open");
+  // What was cut off last may be half done, and that is said on 今天 too: a picture begun before it does not take its place.
+  for (const more of [{ state: "failed", exitCode: -1 }, { state: "failed", exitCode: null }, { state: "unknown", exitCode: null }]) {
+    const entries = [drawing, ran("s3", 4, "Command", { nativeKind: "commandExecution", ...more })], stopped = rowBuilder()([segment(entries, [turn("t1", { state: "interrupted" })])], closed, [], false);
+    assert.deepEqual([at(...entries), stoppedWork(stopped, lastStop(stopped), false)?.halfDone], ["s3", true], JSON.stringify(more));
+  }
+  assert.equal(at(drawing, ran("e", 4, "File change", { nativeKind: "fileChange", state: "unknown", exitCode: null })), "e");
+  assert.equal(at(drawing, ran("w", 4, "Web search", { nativeKind: "webSearch", state: "unknown", exitCode: null })), "i", "a search of the web never says how it ended");
+  assert.equal(at(drawing, ran("d", 4, "Command", { nativeKind: "commandExecution" })), "i", "one that ended was not cut off");
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {
