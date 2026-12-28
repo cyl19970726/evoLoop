@@ -8,7 +8,7 @@ import type { Failure as Refusal } from "../../../shared/bridge";
 import { useLink } from "../../data/hooks";
 import { NotDone } from "../../shell/NotDone";
 import { Buddy } from "./Buddy";
-import { goOnWords } from "./goOn";
+import { anotherWayWords, goOnWords } from "./goOn";
 import type { Hold } from "./Release";
 import { stoppedWords } from "./rows";
 import { sayHint, stopCard, type Card } from "./stop";
@@ -26,8 +26,10 @@ export interface Go {
   off: string | null;
   /** What pressing it does, said on hover. */
   hint: string;
-  /** The Session is being let go: the mark turns. */
+  /** The Session is being let go. */
   busy: boolean;
+  /** By this button: the mark turns. */
+  turns: boolean;
   /** What it says has been said. */
   pressed: boolean;
   /** Why the last press did not go through. */
@@ -41,9 +43,8 @@ export interface Latest {
   hold: Hold | null;
   card: Card;
   go: Go | null;
-  /** A button of this stop has said its words. */
-  said: boolean;
-  answer(words: string): void;
+  /** The other button of the card, to have it done another way: there wherever the first one can be pressed. */
+  another: Pick<Go, "busy" | "turns" | "pressed" | "press"> | null;
   /** The box is below: the button can stand there while the card's head is out of sight. */
   boxed: boolean;
 }
@@ -63,9 +64,10 @@ export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolea
 /**
  * The button of the latest stop. `key`: that stop's Turn, "" where there is none; what was said for it is not said twice, by this button or by the
  * other one on its card. `line`: the places of what already waits. `say` answers why the words were not taken, or null once they are kept: words
- * that were not taken leave the buttons to be pressed again.
+ * that were not taken leave the buttons to be pressed again. Where it takes a release, both ask for that first, and what the button says goes out only
+ * once it is let go (goOn.ts).
  */
-export function useGo(card: Card | null, hold: Hold | null, key: string, line: ReadonlyArray<number | null>, say: (words: string) => Promise<Refusal | null>): { go: Go | null; said: boolean; answer(words: string): void } {
+export function useGo(card: Card | null, hold: Hold | null, key: string, line: ReadonlyArray<number | null>, say: (words: string) => Promise<Refusal | null>): Pick<Latest, "go" | "another"> {
   const [answered, setAnswered] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ key: string; offline: boolean; words: string } | null>(null);
   // Said of a stop that has no Turn to name it by: forgotten once nothing holds.
@@ -85,16 +87,18 @@ export function useGo(card: Card | null, hold: Hold | null, key: string, line: R
       setRefused({ key, offline, words: offline ? "连不上服务，没发出去。" : refusalWords(why, "没发出去。") });
     });
   };
-  const does = card?.button ?? null;
+  // Which of the two asked for the release that is on its way.
+  const [other, setOther] = useState(false);
+  const does = card?.button ?? null, busy = does === "release" && !!hold?.releasing, pressed = does === "say" && said;
+  const press = (words: string) => { if (does === "release") { setOther(words === anotherWayWords); void hold?.release(words); } else if (does === "say") answer(words); };
   const go: Go | null = !does ? null : {
     off: typeof does === "object" ? does.off : null,
     hint: does === "release" ? hold?.plan ?? "" : sayHint(goOnWords, line),
-    busy: does === "release" && !!hold?.releasing,
-    pressed: does === "say" && said,
+    busy, turns: busy && !other, pressed,
     trouble: does === "release" ? hold?.trouble ?? null : refused?.key === key ? refused.words : null,
-    press: () => { if (does === "release") void hold?.release(); else if (does === "say") answer(goOnWords); },
+    press: () => press(goOnWords),
   };
-  return { go, said, answer };
+  return { go, another: does === "release" || does === "say" ? { busy, turns: busy && other, pressed, press: () => press(anotherWayWords) } : null };
 }
 
 export function GoButton({ go }: { go: Go }) {
@@ -104,7 +108,7 @@ export function GoButton({ go }: { go: Go }) {
   return <>
     <button type="button" aria-disabled={dim || undefined} aria-describedby={go.off ? why : undefined} title={go.off ?? go.hint} onClick={() => { if (!dim) go.press(); }}
       className="flex h-[30px] flex-none items-center gap-1.5 rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-brand">
-      {go.busy && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}接着做
+      {go.turns && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}接着做
     </button>
     {go.off && <span id={why} className="sr-only">{go.off}</span>}
   </>;

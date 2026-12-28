@@ -1500,6 +1500,8 @@ const shutdown = () => shuttingDown ??= putInOrder();
 async function putInOrder() {
   // First of all: from here on nobody waits for the writer's lock. The steps below wait for those who do.
   lease.leaving();
+  // Next, not after the steps that wait: words taken up meanwhile would be cut off with the engine at the end.
+  messagePump?.stop();
   try {
     await hubConnector.stop();
     clearInterval(acceptanceTimer);
@@ -1514,7 +1516,6 @@ async function putInOrder() {
     await ownSessions.stop();
     await terminalManager.stopAll();
     await seatPump.stop();
-    messagePump?.stop();
     residentQueue.stop();
     sessionLinePump.stop();
     sessionAttentionPump.stop();

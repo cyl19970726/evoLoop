@@ -24,6 +24,9 @@ const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 
 const notOurs = "只能看这个会话在本机开的服务。";
 /** What 让它开起来 says for the person, in the chat as if typed. */
 const startWords = "把能在预览里看的服务开起来，开好告诉我地址。";
+const restartWords = (port: number) => `把 localhost:${port} 的服务重新开起来，开好告诉我地址。`;
+/** The ports each session has been seen to serve, while the window lives: one of these that no longer listens is one that stopped. */
+const served = new Map<string, Set<number>>();
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 
 /**
@@ -266,6 +269,17 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
   };
   // Beside the frame when there is room for the box, otherwise over the picture under what was picked.
   const beside = (aside.current?.clientWidth ?? 0) >= 248;
+  // The server of the page that fails no longer listens: it can be asked for again. With nothing to look at at all, the button stands in the middle.
+  // While others listen, only one seen listening here is taken to have stopped: another port may be nobody's of this session, or mistyped.
+  const seen = served.get(props.sessionId) ?? new Set<number>();
+  served.set(props.sessionId, seen);
+  for (const service of services) seen.add(service.port);
+  if (state?.state === "ready") startTrouble.delete(props.sessionId);
+  const failed = state?.state === "failed" && state.port !== FILES ? state.port : null;
+  const stopped = failed !== null && shownPort !== null && !!processes.data && !processes.data.unavailable && !processes.error
+    && !services.some(service => service.port === failed) && (!services.length || seen.has(failed));
+  // Nothing picked yet: the button says what to do, and pressed again calls it off.
+  const aiming = picking && !picked, pickWords = aiming ? "点一下要改的地方" : "选取元素";
 
   if (!preview) return <p className="px-4 py-3 text-small text-text-secondary">这里看不了预览。</p>;
   return (
@@ -325,7 +339,7 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label="选取元素" title="选取元素" aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className="@max-[400px]:hidden">选取元素</span></Button>
+        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label={pickWords} title={aiming ? "再按一次取消" : pickWords} aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className={aiming ? "" : "@max-[400px]:hidden"}>{pickWords}</span></Button>
         </div>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
@@ -342,12 +356,13 @@ export function PreviewTab({ props, port, setPort, unseen = false }: { props: Sc
       {unopened && <NotDone className="flex-none border-b border-border px-4 py-1.5 text-label">{unopened.why}</NotDone>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
-        <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label">
+        <div role="alert" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-label">
           {state?.state === "failed" && <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
           {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重读</Button>}
+          {stopped && <StartButton props={props} words={seen.has(failed) ? restartWords(failed) : startWords} />}
         </div>
       )}
       <div ref={pane} className={`relative flex min-h-0 flex-1 p-3 ${shownPort === null ? "justify-center" : ""}`}>
@@ -414,28 +429,44 @@ function useAskedToStart(sessionId: string, working: boolean): [boolean, () => v
   return [!!now, () => { startAsked.set(sessionId, { at: Date.now(), seen: working }); redraw(); }, () => { startAsked.delete(sessionId); redraw(); }];
 }
 
-/** Nothing to look at yet: one button that asks for it, in the words the person would have typed. */
-function NoService({ props }: { props: SceneProps }) {
+/** Why the last asking was not sent, only to outlast the page reading itself again while it fails, which takes the button down and puts it up:
+ * forgotten once the page is read, and not believed for other words or a minute later. */
+const startTrouble = new Map<string, { why: string; words: string; at: number }>();
+
+/** Asks for the server, in the words the person would have typed. */
+function StartButton({ props, words = startWords }: { props: SceneProps; words?: string }) {
   const io = useIO(), working = io.useWorking(), tell = io.useTell();
   const [waiting, asked, takeBack] = useAskedToStart(props.sessionId, working);
-  const [trouble, setTrouble] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState(() => {
+    const kept = startTrouble.get(props.sessionId);
+    return kept && kept.words === words && Date.now() - kept.at < 60_000 ? kept.why : null;
+  });
   const start = async () => {
     if (waiting) return;
     setTrouble(null);
+    startTrouble.delete(props.sessionId);
     asked();
-    const failure = await tell(startWords);
+    const failure = await tell(words);
     if (failure === null) return;
     takeBack();
+    startTrouble.set(props.sessionId, { why: failure, words, at: Date.now() });
     setTrouble(failure);
   };
+  return <>
+    {/* No button where nothing can be said: offline, not permitted, or the Session is not one to talk to. */}
+    {!props.sayBlocked && <Button variant="primary" size="compact" className={`flex-none ${dimmed}`} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
+      {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
+    </Button>}
+    {trouble && <NotDone className="text-small">{trouble}</NotDone>}
+  </>;
+}
+
+/** Nothing to look at yet. */
+function NoService({ props }: { props: SceneProps }) {
   return (
     <div className="flex flex-col items-center gap-3 self-start">
       <p className="text-small">还没有能看的服务</p>
-      {/* No button where nothing can be said: offline, not permitted, or the Session is not one to talk to. */}
-      {!props.sayBlocked && <Button variant="primary" size="compact" className={dimmed} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
-        {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
-      </Button>}
-      {trouble && <NotDone className="text-small">{trouble}</NotDone>}
+      <StartButton props={props} />
     </div>
   );
 }
