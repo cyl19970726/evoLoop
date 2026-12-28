@@ -379,6 +379,11 @@ test("stopped at a picture: the card is at that, not at the words before it; and
   const card = rows.findLast(row => row.kind === "failure"); assert.ok(card?.kind === "failure");
   assert.equal(card.at?.id, "i");
   assert.deepEqual(rows.flatMap(row => row.kind === "group" ? [row.cut] : []), [null]);
+  // Left open, it is what was cut off, also where the agent went on talking, or an earlier command never ended; one that is there was not.
+  const at = (...entries: WorkspaceEntry[]) => { const found = rowBuilder()([segment(entries, [turn("t1", { state: "interrupted" })])], closed, [], false).findLast(row => row.kind === "failure"); return found?.kind === "failure" ? found.at?.id : undefined; };
+  const open = ran("s", 1, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null }), after = said("b", 4, "assistant", "还在画");
+  assert.deepEqual([at(drawing, after), at(open, drawing), at(open, drawing, after), at({ ...drawing, state: "completed" } as WorkspaceEntry, after)], ["i", "i", "i", "b"]);
+  assert.equal(at(drawing, ran("s2", 4, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null })), "s2", "the later of two left open");
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {
