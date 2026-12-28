@@ -408,6 +408,188 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await said(), "Claude Code 示例模型 高");
   });
 
+  // Changing who answers, in a session of one's own (canvas board 103, "干到一半换"): from the next Turn on, and only on the service's word.
+  const changeable = (more: Record<string, unknown> = {}) => session(5, "核对口径", { effort: null, next: null, ...more });
+  const offers = (models: unknown[]) => read({ allowed: true, reason: null, repositories: [], terminal: false, models });
+  const both = offers([
+    { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { model: "s", name: "小模型", runtime: "claude", default: false, efforts: ["low", "medium"], defaultEffort: "low" },
+    { model: "n", name: "另一家的", runtime: "codex", default: false, efforts: ["low"], defaultEffort: "low" }]);
+  const holding = (one: unknown, models: unknown = both) => ({ "resource:ownOptions": models, "resource:ownSessions": read([one]),
+    [`resource:recovery:${sessionId}`]: read({ gate: null, hold: null, profile: { model: "m", effort: null } }) });
+  /** The service's side: what was asked is kept, and answered with `window.answer` (nothing said back until it is set). */
+  const switching = (page: any) => page.evaluate(() => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: any) => {
+      const reply = await request(name, input);
+      if (name !== "own.model") return reply;
+      // No named function in here: the compiler wraps one in a helper of its own, which the page does not have.
+      return new Promise(resolve => { const timer = setInterval(() => { if (!(window as any).answer) return; clearInterval(timer); resolve((window as any).answer); }, 20); });
+    };
+  });
+  const answerWith = (page: any, answer: unknown) => page.evaluate((value: unknown) => { (window as any).answer = value; }, answer);
+  const whoSays = async (page: any) => (await page.getByRole("group", { name: "谁在答" }).innerText()).replace(/\s+/g, " ").trim();
+  const opener = (page: any) => page.getByRole("group", { name: "谁在答" }).getByRole("button");
+  const parts = (page: any, role: "menuitem" | "menuitemradio") => page.getByRole(role).evaluateAll((items: HTMLElement[]) =>
+    items.map(item => `${item.innerText.trim()}${item.getAttribute("aria-checked") === "true" || item.querySelector('[aria-label="已选"]') ? "*" : ""}`));
+
+  await t.test("in one's own session who answers can be changed, and says the new one only once the service has answered", async t => {
+    const one = changeable();
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(one) });
+    await switching(page);
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 示例模型 中");
+    await opener(page).click();
+    // Those of the Session's own company, and the steps of the one in use.
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型"]);
+    assert.deepEqual(await parts(page, "menuitemradio"), ["低", "中*", "高"]);
+    await page.getByRole("menuitem", { name: "小模型" }).click();
+    await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "own.model"), undefined, { timeout: 5_000 });
+    const asked = (await sent("own.model"))[0];
+    assert.deepEqual({ ...asked, spaceId: 0, operationId: 0 }, { spaceId: 0, operationId: 0, id: (one as any).id, expectedVersion: 1, model: "s", effort: null });
+    // Not yet answered: the box says what it said.
+    assert.equal(await whoSays(page), "Claude Code 示例模型 中");
+    const next = { ...one as object, version: 2, next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null } };
+    await answerWith(page, { ok: true, value: { session: next, effortInstead: null } });
+    await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
+    await opener(page).click();
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型", "小模型*"]);
+    assert.deepEqual(await parts(page, "menuitemradio"), ["低*", "中"]);
+    await page.keyboard.press("Escape");
+    // The next Turn has begun: the service says it answers now, and no more.
+    await push(page, "resource:ownSessions", read([{ ...one as object, version: 3, model: { model: "s", name: "小模型", runtime: "claude" } }]));
+    await page.getByText("下一轮起").waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低");
+  });
+
+  await t.test("who answers keeps inside the box however narrow it is, and lies over none of its buttons", async t => {
+    const next = { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null };
+    const busy = chatOf([words("q", "看一下")], [turn()], { session: "working" });
+    // Nothing else to pick and a change that waits: it is said, and there is nothing to press.
+    const nothingElse = offers([{ model: "s", name: "小模型", runtime: "claude", default: true, efforts: ["low"], defaultEffort: "low" }]);
+    for (const [said, activity, models] of [["idle", "idle", both], ["at work", "working", both], ["only said", "idle", nothingElse], ["only said, at work", "working", nothingElse]] as const) {
+      const { page } = await open(t, dist, { chat: activity === "working" ? busy : chat(), resources: { ...holding(changeable({ activity, next }), models), [`resource:interjectable:${sessionId}`]: read({ can: true }) } });
+      await enter(page, "核对口径");
+      await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+      if (activity === "working") await page.getByRole("button", { name: "停下" }).waitFor({ timeout: 5_000 });
+      const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });
+      for (const wanted of [900, 700, 560, 476, 400, 320, 285, 250]) {
+        await form.evaluate((element: HTMLElement, to: number) => { element.style.width = `${to}px`; element.style.flex = "none"; }, wanted);
+        assert.ok(await form.evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), `${said} at ${wanted} something is wider than the box`);
+        const wrong = await form.evaluate((element: HTMLElement) => {
+          const group = element.querySelector('[role="group"][aria-label="谁在答"]')!, box = element.querySelector('[class~="@container"]')!.getBoundingClientRect();
+          const others = [...element.querySelectorAll<HTMLElement>("button")].filter(other => !group.contains(other));
+          return [...group.querySelectorAll<HTMLElement>(":scope > *, :scope > button > *")].flatMap(part => {
+            const at = part.getBoundingClientRect(), holder = part.parentElement!.getBoundingClientRect();
+            const out = !at.width || at.left < box.left - 0.5 || at.right > box.right + 0.5 || at.left < holder.left - 0.5 || at.right > holder.right + 0.5 ? [`${part.textContent} out`] : [];
+            return out.concat(others.filter(other => { const by = other.getBoundingClientRect(); return at.left < by.right - 0.5 && by.left < at.right - 0.5 && at.top < by.bottom - 0.5 && by.top < at.bottom - 0.5; })
+              .map(other => `${part.textContent} over ${other.getAttribute("aria-label") ?? other.textContent}`));
+          });
+        });
+        assert.deepEqual(wrong, [], `${said} at ${wanted}`);
+        // With room, what is pressed is one line.
+        if (wanted >= 900 && models === both) assert.equal(Math.round((await opener(page).boundingBox())!.height), 30, `${said} at ${wanted} folded`);
+      }
+    }
+  });
+
+  await t.test("a step picked goes with the model in use; a change the service did not make is said in its words and nothing else moves", async t => {
+    const one = changeable({ effort: "high" });
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(one) });
+    await switching(page);
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    await answerWith(page, { ok: false, error: { code: "OWN_SESSION_FIRST_TURN", message: "第一轮做完才能换。" } });
+    await opener(page).click();
+    await page.getByRole("menuitemradio", { name: "低", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "第一轮做完才能换。" }).waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 示例模型 高");
+    const asked = (await sent("own.model"))[0];
+    assert.deepEqual([asked.model, asked.effort], ["m", "low"]);
+    // Picking what is already so asks for nothing.
+    await opener(page).click();
+    await page.getByRole("menuitem", { name: "示例模型" }).click();
+    await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
+    await stood(page);
+    assert.equal((await sent("own.model")).length, 1);
+    // A model that does not take the step wanted: the service says which it uses instead.
+    await answerWith(page, { ok: true, value: { session: { ...one as object, version: 2, next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: "low" } },
+      effortInstead: { asked: "high", used: "low" } } });
+    await opener(page).click();
+    await page.getByRole("menuitem", { name: "小模型" }).click();
+    await page.getByRole("status").filter({ hasText: "小模型没有“高”这一档，用“低”" }).waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
+  });
+
+  await t.test("why it was not changed stays while nothing of who answers has changed, whatever else moved the session", async t => {
+    const one = changeable(), moved = (version: number) => read([{ ...one as object, version, pullRequest: { number: 3, url: "https://example.invalid/pr/3", state: "open" } }]);
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(one) });
+    await switching(page);
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    await opener(page).click();
+    await page.getByRole("menuitem", { name: "小模型" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "own.model"), undefined, { timeout: 5_000 });
+    // The session moved for another reason before the refusal got here, and again after.
+    await push(page, "resource:ownSessions", moved(2));
+    await answerWith(page, { ok: false, error: { code: "VERSION_CONFLICT", message: "这个会话刚刚变过，再看一眼。" } });
+    const why = page.getByRole("alert").filter({ hasText: "这个会话刚刚变过，再看一眼。" });
+    await why.waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", moved(3));
+    await stood(page);
+    assert.equal(await why.count(), 1);
+    assert.equal(await whoSays(page), "Claude Code 示例模型 中");
+    // Changed after all, by whoever: it is no longer true.
+    await push(page, "resource:ownSessions", read([{ ...one as object, version: 4, next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null } }]));
+    await why.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("what waits for the next Turn is said even where there is nothing left to pick", async t => {
+    const lone = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }]);
+    const one = changeable({ effort: "low", next: { model: { model: "m", name: "示例模型", runtime: "claude" }, effort: "high" } });
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(one, lone) });
+    await enter(page, "核对口径");
+    await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 示例模型 高 下一轮起");
+    assert.equal(await opener(page).count(), 0);
+  });
+
+  await t.test("while another company stands in, a change that waits is still named", async t => {
+    const planned = read(itsPlans([plan("claude", [], null, { state: "spent", lastAnswerAt: at(5) })], { answeredBy: [{ sessionId, wanted: "claude", by: "kimi", model: "k", at: at(10) }] }));
+    const one = changeable({ next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null } });
+    const { page } = await open(t, dist, { chat: chat(), clock: at(59), resources: { ...holding(one), "resource:subscriptions": planned } });
+    await enter(page, "核对口径");
+    await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
+  });
+
+  await t.test("a change that did not come about is said as the service says it", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(changeable({ modelProblem: "没换成，还在用 示例模型。" })) });
+    await enter(page, "核对口径");
+    await page.getByRole("alert").filter({ hasText: "没换成，还在用 示例模型。" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("where there is nothing to change to, or the service cannot change, who answers is only said", async t => {
+    const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
+    for (const [one, models] of [[session(5, "核对口径"), both], [changeable(), plain]] as const) {
+      const { page } = await open(t, dist, { chat: chat(), resources: holding(one, models) });
+      await enter(page, "核对口径");
+      await page.getByRole("main").getByText("示例模型", { exact: true }).first().waitFor({ timeout: 5_000 });
+      await stood(page);
+      assert.equal(await opener(page).count(), 0);
+    }
+    // Put aside while it is looked at: there is no box at all.
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(changeable()) });
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    await push(page, "resource:ownSessions", read([changeable({ state: "kept", version: 2 })]));
+    await page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await opener(page).count(), 0);
+  });
+
   await t.test("the box says who answers; while it works both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
     const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true) });
     await enter(page, "核对口径");
@@ -680,6 +862,122 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("button", { name: "模型：另一个模型" }).waitFor({ timeout: 5_000 });
     await page.getByRole("button", { name: "怎么开：选一条分支" }).waitFor({ timeout: 5_000 });
     assert.equal(await page.getByRole("textbox", { name: "第一句话" }).inputValue(), "");
+  });
+
+  await t.test("levels not read yet are asked for on coming here and three times more, and no more once they are there", async t => {
+    const unread = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }]);
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: holding(changeable(), unread) });
+    const asked = async () => (await sent("resource.refresh")).filter(item => item.ref.name === "ownOptions").length;
+    const askedTimes = (times: number) => page.waitForFunction((wanted: number) =>
+      (window as any).sent.filter((item: any) => item[0] === "resource.refresh" && item[1].ref.name === "ownOptions").length === wanted, times, { timeout: 5_000 });
+    await enter(page, "核对口径");
+    await askedTimes(1);
+    for (const times of [2, 3, 4]) { await page.clock.runFor(5_000); await askedTimes(times); }
+    await page.clock.runFor(30_000);
+    assert.equal(await asked(), 4);
+    // Come here again, and they are read this time: the step can be picked, and nothing more is asked.
+    await toToday(page);
+    await enter(page, "核对口径");
+    await askedTimes(5);
+    await push(page, "resource:ownOptions", both);
+    await opener(page).waitFor({ timeout: 5_000 });
+    await page.clock.runFor(30_000);
+    assert.equal(await asked(), 5);
+    // The new session page asks as well, for the model it has in hand. Left the session first: it would ask at once itself.
+    await toToday(page);
+    await push(page, "resource:ownOptions", unread);
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
+    await askedTimes(6);
+    await push(page, "resource:ownOptions", both);
+    await page.getByRole("button", { name: /^模型：/ }).click();
+    await page.getByText("想多深").waitFor({ timeout: 5_000 });
+    await page.clock.runFor(30_000);
+    assert.equal(await asked(), 6);
+  });
+
+  await t.test("how hard to think is picked under the models where the service lists the steps, is remembered, and goes with the request", async t => {
+    const stepped = read({ ...offered([{ id: "r", name: "示例仓库", defaultBranch: "main" }]).data, models: [
+      { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+      { model: "n", name: "另一个模型", runtime: "codex", default: false, efforts: ["low", "medium"], defaultEffort: "low" }] });
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...starting, "resource:ownOptions": stepped } });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    const trigger = page.getByRole("button", { name: /^模型：/ }), says = async () => (await trigger.innerText()).replace(/\s+/g, " ").trim();
+    const steps = () => page.getByRole("menuitemradio").evaluateAll((parts: HTMLElement[]) => parts.map(part => `${part.innerText.trim()}${part.getAttribute("aria-checked") === "true" ? "*" : ""}`));
+    const pick = async (role: "menuitem" | "menuitemradio", name: string) => { await trigger.click(); await page.getByRole(role, { name, exact: true }).click(); await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 }); };
+    await page.getByRole("textbox", { name: "第一句话" }).fill("金额换行了，修一下");
+    // Nothing picked yet: the model's own step is the one lit, and said.
+    assert.match(await says(), /示例模型 中$/);
+    await trigger.click();
+    await page.getByText("想多深").waitFor({ timeout: 5_000 });
+    assert.deepEqual(await steps(), ["低", "中*", "高"]);
+    await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "第一句话", undefined, { timeout: 5_000 });
+    assert.match(await says(), /示例模型 高$/);
+    // A model that does not take the step goes back to its own; the pick is still there for one that does.
+    await pick("menuitem", "另一个模型");
+    assert.match(await says(), /另一个模型 低$/);
+    await trigger.click();
+    assert.deepEqual(await steps(), ["低*", "中"]);
+    await page.keyboard.press("Escape");
+    await pick("menuitem", "示例模型");
+    assert.match(await says(), /示例模型 高$/);
+    await page.getByRole("textbox", { name: "第一句话" }).press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    const { create } = (await sent("own.create"))[0];
+    assert.deepEqual([create.model, create.effort], ["m", "high"]);
+    await page.keyboard.press("Meta+n");
+    await trigger.waitFor({ timeout: 5_000 });
+    assert.match(await says(), /示例模型 高$/);
+  });
+
+  await t.test("in a small window the buttons of a new session keep clear of each other, and the model keeps its name", async t => {
+    const stepped = read({ ...offered([{ id: "r", name: "示例仓库", defaultBranch: "main" }]).data, models: [
+      { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "high" }] });
+    const long = "fix/the-line-under-the-changes-says-whether-the-check-passed";
+    const { page } = await open(t, dist, { chat: chat(), resources: { ...starting, "resource:ownOptions": stepped } });
+    await page.evaluate((branch: string) => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => { const reply = await request(name, input); return name === "own.branches" ? { ok: true, value: [{ name: branch, lastAt: "2025-12-31T02:00:00Z", checkedOutAt: null }] } : reply; };
+    }, long);
+    await page.keyboard.press("Meta+n");
+    const model = page.getByRole("button", { name: /^模型：/ }), how = page.getByRole("button", { name: /^怎么开：/ }), send = page.getByRole("button", { name: "发送" });
+    const clear = async (said: string) => {
+      for (const width of [760, 800, 920]) {
+        await page.setViewportSize({ width, height: 560 });
+        const spilled = await model.evaluate((button: HTMLElement) => {
+          const edge = button.getBoundingClientRect();
+          return [...button.querySelectorAll<HTMLElement>(":scope > *")].filter(part => { const at = part.getBoundingClientRect(); return at.left < edge.left - 0.5 || at.right > edge.right + 0.5; }).map(part => part.textContent);
+        });
+        assert.deepEqual(spilled, [], `${said} at ${width} out of the button of the model`);
+        const [before, own, after] = [(await how.boundingBox())!, (await model.boundingBox())!, (await send.boundingBox())!];
+        assert.ok(before.x + before.width <= own.x + 0.5 && own.x + own.width <= after.x + 0.5, `${said} at ${width} the buttons lie over one another`);
+        assert.ok((await model.getByText("示例模型", { exact: true }).boundingBox())!.width >= 30, `${said} at ${width} the name of the model is squeezed out`);
+      }
+    };
+    await model.waitFor({ timeout: 5_000 });
+    await clear("a new branch");
+    await how.click();
+    await page.getByRole("menuitem", { name: /接着已有的分支改/ }).press("Enter");
+    await page.getByRole("menuitem", { name: /fix\/the-line/ }).press("Enter");
+    await page.getByRole("button", { name: `怎么开：接着 ${long} 改` }).waitFor({ timeout: 5_000 });
+    await clear("a long branch");
+  });
+
+  await t.test("a service that lists no steps gets none drawn and none sent", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: starting });
+    await making(page);
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("textbox", { name: "第一句话" }).fill("金额换行了，修一下");
+    await page.getByRole("button", { name: "模型：示例模型" }).click();
+    await page.getByRole("menuitem", { name: "另一个模型" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("想多深").count(), 0);
+    assert.equal(await page.getByRole("menuitemradio").count(), 0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("textbox", { name: "第一句话" }).press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    assert.equal("effort" in (await sent("own.create"))[0].create, false);
   });
 
   await t.test("a model chosen in its menu, then Enter at once: the words go", async t => {

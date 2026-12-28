@@ -19,6 +19,7 @@ import { Said } from "../agent/Said";
 import { committedToEnd, prButton } from "../scene/asked";
 import { besideScene, Scene } from "../scene/Scene";
 import { chatArea, overChat, tabbed, useSides } from "../scene/narrow";
+import { WhoAnswers } from "./WhoAnswers";
 import { Act } from "./Act";
 import { EndDialog } from "./EndDialog";
 import { useLeft } from "./left";
@@ -155,7 +156,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
             {over === "kept" && <Act session={session} what="own.resume" label="接着做" />}
             {over === "ended" && <Button variant="secondary" size="compact" onClick={onNew}>新会话</Button>}
           </div> : undefined}
-          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name,
+          composer={{ placeholder: "继续说", engine: session.model.runtime, model: session.model.name, who: (plain, instead) => <WhoAnswers session={session} plain={plain} instead={instead} />,
              // While it works nothing can be taken back or put back, and the directory is not looked at for this.
              notice: tabsOf(session).includes("changes") && session.activity !== "working" ? <Undone sessionId={session.sessionId} /> : null, ...read ? { attach: { pointed: right.pointed, point, small, leave } } : {} }} /></OpenFile.Provider></OpenLinked.Provider></OpenLocal.Provider>}
       </div>

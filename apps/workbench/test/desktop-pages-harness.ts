@@ -82,6 +82,7 @@ const bridge = `function (given) {
     "own.find": nothingBack,
     "own.ending": nothingBack,
     "own.end": nothingBack,
+    "own.model": nothingBack,
     "account.dismissNotice": nothingBack,
     "storage.acknowledge": nothingBack,
     "space.select": nothingBack,

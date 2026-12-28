@@ -46,6 +46,8 @@ export interface ComposerExtras {
   engine?: Engine;
   /** The model's name where the page has it: a session of one's own. Without it, the name of the model the recovery reading gives. */
   model?: string;
+  /** Who answers, where it can be changed from the box: given what would be said otherwise, and who stands in for now. */
+  who?: (plain: ReactNode, instead: string | null) => ReactNode;
   /** A place pointed at goes with the next words, and is shown above them until then; not while the small box by it can be seen, which takes what
    * is said about it. `leave`: the person pressed into this box. */
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
@@ -53,7 +55,7 @@ export interface ComposerExtras {
   notice?: ReactNode;
 }
 
-export function Composer({ target, name, busy, hold, go = null, onSent, stop, stopping = false, sessionId, placeholder, engine, model, attach, notice, carry }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+export function Composer({ target, name, busy, hold, go = null, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, notice, carry }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
   /** The button of the latest stop, when it stands in the box. */ go?: Go | null;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
@@ -93,6 +95,8 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
   const effort = recovery?.profile ? recovery.profile.effort : undefined;
   // Whether another company answers in the place of the one this Session asks. Read again every few minutes while a box is on screen.
   const plans = useResource("subscriptions").data;
+  const byNow = standIn(plans, sessionId, Date.now());
+  const answering = <Answering engine={engine} model={model ?? modelName(recovery?.profile?.model, engine, models)} effort={effort} instead={byNow} />;
   // Asked only while it is busy.
   const can = useResourceIf("interjectable", busy && !held ? sessionId : null).data?.can;
   const state: Busy = { busy, held, stopping, can: can ?? null };
@@ -200,7 +204,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
               <Paperclip size={16} aria-hidden="true" />
             </button>
           </>}
-          <Answering engine={engine} model={model ?? modelName(recovery?.profile?.model, engine, models)} effort={effort} instead={standIn(plans, sessionId, Date.now())} />
+          {who ? who(answering, byNow) : answering}
           <div className="flex flex-none items-center gap-2">
             {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">还没停下来</span>}
             {/* Only while it is working is there a choice to make, and not while a stop holds it: then everything waits. */}
