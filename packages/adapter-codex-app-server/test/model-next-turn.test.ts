@@ -87,3 +87,20 @@ test("only the model, the effort and their revision may differ from what is regi
   const fresh = engine(A, "idle", "codex-cli 0.166.0-alpha.6");
   assert.match((await fresh.say(other, "operation-1")).reason!, /model differs/, "and its Thread names the new one before any Turn");
 });
+
+test("a change that is asked of the Thread itself is confirmed by the new model only: the one before is no answer to it", async () => {
+  for (const expectedVersion of ["codex-cli 0.166.0-alpha.6", "codex-cli 0.170.0"]) for (const answers of [A, B]) {
+    const adapter = new CodexAppServerAdapter({ expectedVersion, verifyBinding: async () => true, authorizeExecutionProfileActivation: async () => true });
+    const said = { id: "thread", sessionId: "thread", cwd: "/tmp/model" };
+    Object.assign(adapter as unknown as Record<string, unknown>, { ready: true, request: async (method: string) => {
+      if (method === "thread/read") return { thread: { ...said, model: A, status: { type: "notLoaded" } } };
+      if (method === "thread/resume") return { thread: { ...said, model: answers, status: { type: "idle" } }, model: answers, modelProvider: "gateway", cwd: said.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } };
+      if (method === "thread/turns/list") return { data: [], nextCursor: null };
+      assert.fail(method);
+    } });
+    const { reasoningEffort: _none, ...profile } = bindingWith(A, 1).resumeProfile!, now: RuntimeBinding = { ...bindingWith(A, 1), resumeProfile: profile };
+    const activated = adapter.activateExecutionProfile(now, { actorId: "owner", sessionId: "session", roleId: "role", projectId: "project", cwd: said.cwd, authorizationScope: "project", model: B,
+      sandbox: "danger-full-access", approvalPolicy: "never", executionProfileRevisionId: "revision-2" }, "revision-2", "operation-1");
+    if (answers === B) assert.equal((await activated).resumeProfile!.model, B, expectedVersion); else await assert.rejects(activated, /did not confirm/, expectedVersion);
+  }
+});

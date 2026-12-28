@@ -384,7 +384,7 @@ export class RuntimeRunner {
       const status=object(thread.status)?.type;
       // Nothing is told to the Thread before the next Turn here, and that Turn also clears the error a failed one left: a Session whose model has run out
       // of quota is the one that needs another most.
-      const nextTurn=onlyModelOrEffort(head,command)&&this.effortAppliesNextTurn(session);
+      const nextTurn=onlyModelOrEffort(session,command)&&this.effortAppliesNextTurn(session);
       if(status!=="notLoaded"&&status!=="idle"&&status!=="active"&&!(nextTurn&&status==="systemError"))
         throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生 Thread 状态不可判定，未保存新配置。");
       const unsupported=()=>new DomainError("EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED",
@@ -399,7 +399,7 @@ export class RuntimeRunner {
         const seen=new Set<string>();
         for(;;){
           const page=await this.runtime.listTurns(binding,cursor);
-          if(page.data.some(turn=>turn.status==="completed"||nextTurn&&(turn.status==="failed"||turn.status==="interrupted")))break;
+          if(page.data.some(turn=>turn.status==="completed"||nextTurn&&!!turn.completedAtUtc&&(turn.status==="failed"||turn.status==="interrupted")))break;
           if(!page.nextCursor)throw unsupported();
           if(seen.has(page.nextCursor))throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生回合分页重复，无法核实首轮。");
           seen.add(page.nextCursor);

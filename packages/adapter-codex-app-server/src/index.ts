@@ -1490,7 +1490,8 @@ export class CodexAppServerAdapter implements RuntimePort {
     const thread=object(reply?.thread),sandbox=object(reply?.sandbox);
     if(!thread||thread.id!==current.nativeThreadId||thread.sessionId!==current.nativeSessionId||
       thread.cwd!==current.cwd||!nonempty(reply?.model)||
-      (target.model!=null&&reply.model!==target.model&&!this.modelStands(current,reply.model))||
+      // The model before stands only for a Thread given back as it is: to a change of model that is asked of it here it is no answer.
+      (target.model!=null&&reply.model!==target.model&&!(target.model===current.resumeProfile?.model&&this.modelStands(current,reply.model)))||
       (thread.model!=null&&thread.model!==reply.model)||
       !nonempty(reply?.modelProvider)||reply?.cwd!==current.cwd||
       reply?.approvalPolicy!=='never'||!nativeSandboxConfirmed(sandbox,target.sandbox))
