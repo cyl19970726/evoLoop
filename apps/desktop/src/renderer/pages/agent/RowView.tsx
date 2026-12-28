@@ -4,8 +4,8 @@ import { useSettles } from "./settle";
 import { useContext, useEffect, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
-import type { WorkspaceMessage, WorkspaceRecord } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
+import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
+import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -13,6 +13,7 @@ import { messageIdOf, waitLine, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
 import { useCalled } from "./called";
 import { DayLine, useMinute } from "./Days";
+import { drawn, isDrawing } from "./drawn";
 import { Sentence } from "./Hover";
 import { readPointed } from "../../../shared/pointed";
 import { Elapsed, timed, useElapsed } from "./Running";
@@ -58,7 +59,7 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} day={row.day} />;
     case "day": return <DayLine date={row.date} />;
-    case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
+    case "record": return <RecordRow row={row} />;
     case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
     case "failure": return <Failure row={row} latest={latest} />;
     case "held": return latest && <Held latest={latest} />;
@@ -303,7 +304,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
 // ---- What happened to it --------------------------------------------------------------------------------------------------------------------
 
 /** The native source's records, in words. */
-const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图", "Image generation": "画了一张图",
+const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图",
   "Subagent activity": "子任务在进行", "Review started": "开始复查", "Review ended": "复查结束" };
 /** A plan as the native source writes it: "1. [inProgress] step". */
 
@@ -327,19 +328,22 @@ function Plan({ body }: { body: string }) {
   );
 }
 
-function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceRecord }) {
+function RecordRow({ row: { sessionKey, entry, turn } }: { row: Extract<Row, { kind: "record" }> }) {
+  const zone = useZone(), { offline } = useChatActions();
   if (entry.kind === "plan") return <Plan body={entry.body} />;
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
     <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
   );
-  const name = entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
+  const drawing = isDrawing(entry) ? drawn(entry, turn, offline, zone) : null;
+  const name = drawing ? drawing.words : entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
   // A record with no words for it is left out; its pictures, if any, are not.
   if (!name) return media;
   return (
     <div className="flex flex-col items-start py-1">
       <p className="flex min-h-7 items-center gap-2 text-label text-muted-foreground">
-        <span aria-hidden="true" className="size-[5px] flex-none rounded-full bg-idle" />
+        {drawing?.look === "failed" ? <X size={13} aria-hidden="true" className="flex-none text-destructive" />
+          : <span aria-hidden="true" className={`size-[5px] flex-none rounded-full ${drawing?.look === "running" ? "bg-running" : "bg-idle"}`} />}
         <span>{name}</span>
         {entry.imageName && <span className="font-mono text-caption">{entry.imageName}</span>}
       </p>
@@ -359,8 +363,7 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
   if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} watch={false} now={false} /></section>;
   const { card, hold } = latest, failure = turn.failure, coming = hold?.state === "resuming";
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
-  // Where saying something sets it going, something else can be said.
-  const another = card.button === "say";
+  const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
     <section ref={settles} aria-label="这一轮停了" className={box}>
       <CardHead card={card} go={latest.go} watch={latest.boxed} now still={still} told={hold?.state === "released"} />
@@ -368,8 +371,10 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {another && <button type="button" disabled={latest.said} onClick={() => latest.answer("换一种办法做，先用一句话说打算怎么做。")}
-          className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected disabled:opacity-50">换一种办法</button>}
+        {another && <button type="button" aria-disabled={dim || undefined} onClick={() => { if (!dim) another.press(); }}
+          className="flex h-[30px] items-center gap-1.5 rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
+          {another.turns && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}换一种办法
+        </button>}
         {row.changed > 0 && <Changed count={row.changed} open={openFile ? () => openFile(null) : null} />}
         {said && <button type="button" aria-expanded={opened} aria-controls={opened ? details : undefined} onClick={() => setOpened(!opened)} className="flex h-7 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">
           看详情<ChevronRight size={12} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />

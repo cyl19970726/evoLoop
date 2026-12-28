@@ -52,6 +52,12 @@ test("between steps it was thinking, or writing; and nothing is said where nothi
   assert.equal(says(null), null);
 });
 
+test("stopped at a picture it was drawing: that, and how far it had got as far as is known", () => {
+  const picture = (more: object) => says({ kind: "notice", label: "Image generation", body: "", ...more } as unknown as WorkspaceEntry);
+  assert.deepEqual([picture({ state: "running" }), picture({ state: "failed" }), picture({ state: "completed" }), picture({ state: "unknown" }), picture({ state: "unknown", media: [{}] }), picture({ state: "failed", media: [{}] })],
+    ["停在画图，没画完", "停在画图，没成", "停在画完一张图以后", "停在画图", "停在画完一张图以后", "停在画图，没成"]);
+});
+
 const at = { before: "停在改", file: "orders.html", after: "，可能只改了一半" }, body = (...states: string[]) => states.map((state, index) => `${index + 1}. [${state}] 第 ${index + 1} 步`).join("\n");
 const drawn = (plan: string | null, said = "正在改", where: typeof at | null = at) => stopLines(plan, said, where).map(line => `${line.state} ${line.words}${line.at ? " @" : ""}`);
 

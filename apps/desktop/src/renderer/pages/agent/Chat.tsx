@@ -183,21 +183,23 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
   const pressed = useRef<Pressed | null>(null), waitingOwn = ownWaiting(rows, view?.outgoing ?? [], space.actorId);
-  if (stopping.phase === "ready") pressed.current = null; else pressed.current ??= { waited: new Set(waitingOwn), run: running?.origin?.kind === "run" };
+  if (stopping.phase === "ready") pressed.current = null; else pressed.current ??= { waited: new Set(waitingOwn), run: false };
+  // That it is a Task's run can be read a moment after the press.
+  if (pressed.current && running?.origin?.kind === "run") pressed.current.run = true;
   const halting = pressed.current && whileStopping(pressed.current, waitingOwn);
   // Tried again by itself: said on the card, so not on the line of the words above it, where the service said when. Once that time has passed, what
   // came of it is not heard yet.
   useUntil(failure?.retryAt ?? undefined);
   const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted, triesAt(failure?.retryAt ?? undefined, zone) ?? "");
   const told = failure?.retryAt && !hold ? failure.again : null;
-  const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
+  const { go, another } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
   // Held with no stopped Turn to say it on: a card of its own says so.
   const alone = !failure && !busy && !!hold?.holds && hold.state !== "released";
   // One 环环 on the page: while it works it is in the line of the work, stopped it is on the card of the stop. What the card says is there to be
   // said long before the card is drawn, and longer; one that says it is coming back has no 环环.
   const yours = !offline && !((failure || alone) && hold?.state !== "resuming") && (blockedOnYou || !busy && pending.length > 0);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
-  const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
+  const latest: Latest | null = card && { hold, card, go, another, boxed };
   // Not said to be done under the card of a stop, which a later Turn that said nothing leaves the latest; nor while it is held or coming back: the gate
   // and how the Session is are read apart, and one can be behind the other.
   // What it had listed to do is on that card, ticked off as far as it got, and not a second time above it.

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import type { SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import type { ChatTarget } from "../../../shared/bridge";
 import { ask, useLink, useOperations, useResource, useResourceIf, useSpace } from "../../data/hooks";
-import { goOn, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } from "./goOn";
+import { goOn, goOnWords, notReleased, oweGoOn, releaseUnconfirmed, saidFor, watchSaid } from "./goOn";
 import { refusalWords, serviceWords, asksToGoOn } from "./words";
 import { stopTitle } from "./rows";
 import { sinceStop } from "../today/useStops";
@@ -38,7 +38,8 @@ export interface Hold {
   halfDone: boolean;
   releasing: boolean;
   trouble: string | null;
-  release: () => Promise<Released>;
+  /** `words`: what is said for the person once it is let go; to go on, where none are given. */
+  release: (words?: string) => Promise<Released>;
 }
 /** How a press ended. `unconfirmed`: nobody knows yet. `none`: the press did nothing. */
 export type Released = "applied" | "unconfirmed" | "failed" | "none";
@@ -117,13 +118,13 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const link = useLink().state;
   useEffect(() => { if (link === "online") setSent(now => now?.trouble?.includes("连不上服务") ? { ...now, trouble: null } : now); }, [link]);
 
-  const releaseRef = useRef((): Promise<Released> => Promise.resolve("none"));
-  releaseRef.current = () => {
+  const releaseRef = useRef((_words: string): Promise<Released> => Promise.resolve("none"));
+  releaseRef.current = words => {
     if (busy.current || !gate || !cause || !sessionId) return Promise.resolve("none");
     busy.current = true;
     const set = (releasing: boolean, done: boolean, trouble: string | null, unsure?: string) => setSent({ cause, turn, releasing, done, trouble, unsure });
     set(true, false, null);
-    if (work) oweGoOn(spaceId, sessionId, target, cause, work.turnId);
+    if (work) oweGoOn(spaceId, sessionId, target, cause, work.turnId, words);
     return (async (): Promise<Released> => {
       const reply = await ask("command.run", { spaceId, command: { type: "runtime.session.recovery.resume", sessionId, expectedVersion: gate.version, expectedCauseId: cause,
         resumeMessageId: gate.resumeMessageId, evidenceRef: `desktop-release:${cause}`, reason: "使用者在客户端放行" } });
@@ -157,7 +158,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const reading: Hold["reading"] = !unread ? "read" : late ? "late" : "reading";
   const closed = stopTitle(gate?.failureCategory), service = stop?.reason && !asksToGoOn(stop.reason) ? serviceWords(stop.code, stop.reason) || null : null, pausedFor = stop?.pausedFor;
   const returns = gate?.causeState !== "unknown" && mayRelease === true, since = gate?.blockedSince ?? null;
-  return useMemo(() => state && { state, holds: blocked, reading, cause: closed, service, ...pausedFor && { pausedFor }, returns, since, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() },
+  return useMemo(() => state && { state, holds: blocked, reading, cause: closed, service, ...pausedFor && { pausedFor }, returns, since, why, plan, halfDone, releasing, trouble, release: (words = goOnWords) => releaseRef.current(words) },
     [state, blocked, reading, closed, service, pausedFor, returns, since, why, plan, halfDone, releasing, trouble]);
 }
 
