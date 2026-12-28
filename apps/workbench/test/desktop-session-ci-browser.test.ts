@@ -168,6 +168,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page, panel } = await seen({ command, passed: false, staleSinceChange: false });
     // Narrowed, the conversation is up: the changes are a tab of the one row.
     await page.setViewportSize({ width: 760, height: 800 });
+    await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
     await page.getByRole("tab", { name: /^改动/ }).click();
     const line = panel.getByRole("button", { name: "检查没过", exact: true });
     await line.waitFor({ timeout: 5_000 });
@@ -175,6 +176,12 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width && words_!.height < 40, "on one line, inside");
     // Nothing of it is cut short: squeezed, the words would be hidden inside a box of their own.
     assert.equal(await line.evaluate((element: HTMLElement) => [element, ...element.querySelectorAll<HTMLElement>("*")].every(node => node.scrollWidth <= node.clientWidth || node.clientWidth === 0)), true);
+    // And beside the conversation at the narrowest there are two sides.
+    await page.setViewportSize({ width: 980, height: 800 });
+    await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
+    await stood(page);
+    const [half, there] = [await panel.boundingBox(), await line.boundingBox()];
+    assert.ok(there!.x >= half!.x && there!.x + there!.width <= half!.x + half!.width && there!.height < 40, "on one line, inside, at 980");
     const none = await seen(null);
     await stood(none.page);
     assert.equal(await none.panel.getByText(/检查|过没过/).count(), 0);
@@ -303,6 +310,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page } = await open(t, dist, { chat: chat(), resources: own, sceneReads: noted });
     await enter(page, "核对口径");
     await page.setViewportSize({ width, height: 700 });
+    if (width < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
     const side = page.getByRole("region", { name: "现场" });
     await side.getByRole("tab", { name: "文件" }).click();
     const body = side.getByRole("region", { name: notes });

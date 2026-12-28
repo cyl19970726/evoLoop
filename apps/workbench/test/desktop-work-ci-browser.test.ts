@@ -349,7 +349,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await list.hover();
     await page.mouse.wheel(30, 5);
     await changes.focus();
-    await page.setViewportSize({ width: 900, height: 700 });
+    await page.setViewportSize({ width: 980, height: 700 });
     await drawn();
     assert.equal(await clear(mine), true, "in sight once the window is narrowed");
   });
@@ -394,6 +394,15 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await push(page, "resource:ownSessions", read([session({ pullRequest: { number: 128, url: "https://example.test/pull/128", state: "merged" }, work: work("used_bad", { mergedAt: at(20) }), version: 2 })]));
     await panel.getByText("上线后").first().waitFor({ timeout: 5_000 });
     assert.deepEqual(await cut(), []);
+    // The right half is narrowest where there are only just two sides: narrower windows give its tab the whole width.
+    await page.setViewportSize({ width: 980, height: 480 });
+    await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
+    await stood(page);
+    assert.deepEqual(await cut(), [], "at 980");
+    const [there, beside] = [await panel.getByRole("button", { name: "看改动" }).boundingBox(), await panel.boundingBox()];
+    assert.ok(there!.x + there!.width <= beside!.x + beside!.width + 0.5, "看改动 is inside the panel at 980");
+    const [title, status] = [await panel.getByRole("heading").boundingBox(), await panel.getByRole("status").first().boundingBox()];
+    assert.ok(status!.y >= title!.y + title!.height - 1 || status!.x >= title!.x + title!.width - 1, "the words of where it stands run over the name at 980");
   });
 
   await t.test("after the merge and looked at again there are two columns, and the task is gone into from its name", async t => {
