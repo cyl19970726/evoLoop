@@ -28,6 +28,11 @@ const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): bo
 export const linksIn = (source: string): string[] => markdown.parse(source, {}).flatMap(token => token.children ?? [])
   .flatMap(child => child.type === "link_open" ? [String(child.attrGet("href") ?? "")] : []);
 
+/** Where the words may give an address: each link, and each run of code, which is how an address of this machine is often written. */
+export const addressesWritten = (source: string): string[] => markdown.parse(source, {}).flatMap(token => token.children ?? [])
+  .flatMap(child => child.type === "link_open" ? [String(child.attrGet("href") ?? "")]
+    : child.type === "code_inline" ? [child.content.trim().replace(/^(?=(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d)/, "http://")] : []);
+
 /** What the author wrote for each picture the words place. */
 export const captionsOf = (source: string): ReadonlyMap<string, string> => new Map(markdown.parse(source, {}).flatMap(token => token.children ?? [])
   .flatMap(child => child.type === "image" && child.content.trim() ? [[fileName(String(child.attrGet("src") ?? "")), child.content.trim()] as const] : []));
