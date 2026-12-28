@@ -65,7 +65,12 @@ before(async () => {
   const port = await new Promise<number>(done => { const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as { port: number }; probe.close(() => done(port)); }); });
   origin = `http://127.0.0.1:${port}`;
   writeFileSync(at("routes.mjs"), `import dc from "node:diagnostics_channel";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+const kill = process.kill.bind(process);
+// A process named there is one of somebody else's to this service: no signal reaches it.
+process.kill = (pid, signal) => { let named = ""; try { named = readFileSync(${JSON.stringify(at("out-of-reach"))}, "utf8"); } catch { /* none is */ }
+  if (named.split(/\\s+/).includes(String(pid)) && signal !== 0) throw Object.assign(new Error("kill EPERM"), { code: "EPERM", errno: -1, syscall: "kill" });
+  return kill(pid, signal); };
 dc.subscribe("fastify.initialization", ({ fastify }) => fastify.addHook("onRoute", route => { for (const method of [route.method].flat()) appendFileSync(${JSON.stringify(at("routes.jsonl"))}, JSON.stringify({ method, url: route.url }) + "\\n"); }));
 `);
   boot = async (up = reply => reply.ok) => {

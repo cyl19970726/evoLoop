@@ -184,6 +184,12 @@ export class PgOwnSessions implements OwnSessionStore {
     return r.rows.map(row => ({ messageId: row.message_id, state: row.state }));
   }
 
+  async stoppedTurn(sessionId: string, since: string): Promise<{ id: string; startedAt: string } | null> {
+    const r = await this.client.query(`SELECT processing_id::text AS id,started_at,interrupt_operation_id IS NOT NULL AND (state IN ('completed','failed') OR started_at<$3) AS stopped
+      FROM session_message_processing WHERE project_id=$1 AND session_id=$2 ORDER BY started_at DESC,processing_id LIMIT 1`, [this.projectId, sessionId, since]);
+    return r.rows[0]?.stopped ? { id: r.rows[0].id as string, startedAt: (r.rows[0].started_at as Date).toISOString() } : null;
+  }
+
   async unreadable(sessionId: string) {
     const r = await this.client.query(`SELECT
       EXISTS(SELECT 1 FROM session_message WHERE project_id=$1 AND session_id=$2 AND target_kind='owned' AND state='queued' AND blocked_reason=$3) AS stuck,

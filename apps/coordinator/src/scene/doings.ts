@@ -33,6 +33,8 @@ export class Doings {
   }
   /** The Turn is over, and with it every step whose end was not told: it was stopped, but what it runs may not be. */
   close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.steps = this.steps.slice(-500); }
+  /** The engine says this Turn is over. */
+  endOf(turnId: string, at: number): void { if (turnId === this.turnId) this.close(at); }
   private cutAt = 0;
   private over: string | null = null;
   /** A step was cut off so shortly ago that what it began may not show yet. */

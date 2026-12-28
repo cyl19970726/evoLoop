@@ -196,7 +196,7 @@
 
 ### 停止
 
-停止请求和实际停止是两件事。Codex 调用 `turn/interrupt` 后继续等最终的 `turn/completed`；Claude 向本 Turn 的进程发中断，10 秒内没有回应就终止它。停止请求已收到，不等于工作已经停下，也不等于副作用没有发生。消息 Turn 另有中断、人工停止与启动前预检三条路径（`session_message_processing` 的中断请求、`session_message_manual_stop_evidence` 和 `_preflight`）。
+停止请求和实际停止是两件事。Codex 调用 `turn/interrupt` 后继续等最终的 `turn/completed`；Claude 向本 Turn 的进程发中断，10 秒内没有回应就终止它。停止请求已收到，不等于工作已经停下，也不等于副作用没有发生。Codex 停下一轮，不停那一轮开的命令；自己开的会话由服务停掉它们，停干净才开下一轮（[自己开的会话](own-sessions.md)第 8 节），团队席位的会话还没有这一步。消息 Turn 另有中断、人工停止与启动前预检三条路径（`session_message_processing` 的中断请求、`session_message_manual_stop_evidence` 和 `_preflight`）。
 
 **请求停止一个 Run（DEC-043）。** 业务 Run 的范围变了、不再需要时，有 Session 类别与 Session 决定权、且持有该 Session 精确执行授权的身份提交 `runtime.run.stop`（带 Run 的当前版本和理由）。它只在 Run 上记一个**停止标记**（时间、理由、请求人，写入后不能改也不能撤），不新增 Run 状态。按 Run 当时的状态处理、拒绝码与提交规则见[领域合同 · 请求停止一个 Run](contracts.md#请求停止一个-run)。运行时一侧要知道的是：
 
@@ -397,7 +397,7 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 排队中的消息在门上被挡时写 `RECOVERY_BLOCKED:` 加上表里的原因（提供方暂停时仍是 `PROVIDER_HELD:`）。
 
-`session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。服务因为库比它新只能看时，`DRAINING` 那句读出来不带代码：没送出去的缘故已经不是排空，要等装上新版才会送。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`MEDIA_NOT_STORED`（带的图或文件不在了、读不出来）和 `IMAGE_INPUT_UNSUPPORTED`（引擎看不了图），两种都不占队首，`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
+`session_message.blocked_reason` 是队列等待原因，格式为 `CODE: 文字`（`waitCodeOf` 取开头的代码，全角冒号也认），变化时才写入并递增版本，所以不会随轮询刷版本。服务因为库比它新只能看时，`DRAINING` 那句读出来不带代码：没送出去的缘故已经不是排空，要等装上新版才会送。常用代码：`RUNTIME_NOT_READY`（运行器未就绪）、`NATIVE_STARTS_UNAVAILABLE`（原生新开 Turn 暂不可用）、`SESSION_NOT_READY`、`DRAINING`（正在排空，不开新一轮）、`SESSION_INPUT_BUSY`（同一 Session 的短锁被占）、`SESSION_BUSY`、`COMMANDS_STILL_RUNNING`（自己开的会话里，停下的那一轮开的命令还没停干净，写着程序名）、`MESSAGE_BUDGET_EXHAUSTED`、`PROVIDER_HELD`、`MESSAGE_GRANT_MISSING`（授权缺失，不占队首）、`MEDIA_NOT_STORED`（带的图或文件不在了、读不出来）和 `IMAGE_INPUT_UNSUPPORTED`（引擎看不了图），两种都不占队首，`SESSION_MESSAGES_DISABLED`、`EXECUTION_PROFILE_UNVERIFIED`。队首消息在运行器未就绪时也会带上原因（只有持写租约的协调服务写），门放开后原因自动清除。
 
 `session.message.post` 发给不能收消息的 Session 时，错误文字和 `capabilities.send.reasonCode` 用同一组代码：`SESSION_NEEDS_WAKE`（已预留或没有运行记录，需先唤醒）、`SESSION_STARTING`、`SESSION_NO_THREAD`、`SESSION_CLOSING`、`SESSION_CLOSED`、`SESSION_STATE_UNKNOWN`；外部会话接入已结束为 `LINK_ENDED`。消息一经 `session.message.post` 落库，协调服务立刻唤醒消息泵（`nudge`，一个周期里到来的多次唤醒合并成再跑一轮），不等下一次轮询。
 

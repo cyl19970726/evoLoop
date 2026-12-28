@@ -67,6 +67,7 @@ export const WAITING: Record<SeatWaitCode, string> = {
   RECOVERY_IN_PROGRESS: "会话放行后还在恢复中；话已经排队，恢复好就读。",
   TURN_UNSETTLED: "上一轮中断了，正在核对；话已经排队。",
   RATE_LIMITED: "模型服务一时没有容量，会自动再试。话已经排队，轮到时读。",
+  COMMANDS_STILL_RUNNING: "上一条命令还没停下来，停好就读。",
   MEDIA_NOT_STORED: "这句话带的图或文件不在了，或者读不出来，没有送。撤回它，重新贴一次再发。",
   IMAGE_INPUT_UNSUPPORTED: "这句话带着图，这个会话的引擎现在看不了图，没有送。撤回它，去掉图再发。",
 };

@@ -274,7 +274,7 @@ export class Previews implements PreviewHost {
       this.put(entry);
     });
     contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say(where(url)); });
-    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready" }); } });
+    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: Date.now() }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
       if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });

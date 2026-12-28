@@ -411,7 +411,7 @@ function Held({ latest }: { latest: Latest }) {
   );
 }
 
-/** A command of the stopped Turn that is still at work, on the service's word, or may be, from what the Turn left unfinished. */
+/** A command of the stopped Turn that is still at work, on the service's word; or may be, where it could not tell and the Turn left one unfinished. */
 function StillRunning({ sessionId, last }: { sessionId: string; last: Step | null }) {
   const { data, again } = useSceneRead(sessionId, { name: "changes", range: "turn" });
   const undo = data?.undo, reason = undo && !undo.available ? undo.reason : null;
@@ -422,9 +422,12 @@ function StillRunning({ sessionId, last }: { sessionId: string; last: Step | nul
     const timer = setTimeout(again, 1000);
     return () => clearTimeout(timer);
   }, [early, again, data]);
-  const command = last?.kind === "tool" && last.nativeKind === "commandExecution" ? last.preview : null;
+  // Only a step the Turn left unfinished lends its name: one that had ended is not what still runs.
+  const command = last?.kind === "tool" && last.nativeKind === "commandExecution" && last.state !== "completed" && last.state !== "failed" ? last.preview : null;
   const sure = !!reason?.startsWith("它开的命令还在跑");
-  const left = command && last!.kind === "tool" && last!.state !== "completed" && last!.state !== "failed" && !undo?.available ? command : null;
+  // Only where the service could not tell whether it stopped: any other reason there is nothing to take back says nothing of the command.
+  const unsure = !!reason?.startsWith("没看清它开的命令停没停");
+  const left = unsure ? command : null;
   if (!sure && !left) return null;
   return <p role="status" title={sure ? reason! : undefined} className="flex min-w-0 items-center gap-2 text-label">
     <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${sure ? "bg-running" : "bg-idle"}`} />
