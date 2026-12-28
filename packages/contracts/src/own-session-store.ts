@@ -66,10 +66,10 @@ export const ownSessionSetAside = (value: Pick<OwnSessionRecord, "state" | "pull
   value.state === "kept" || value.state === "ending" && !value.pullRequestMessageId;
 /**
  * What the Session's next Turn is asked with, since when, and whether one has begun with it. `rejected`: the engine was told of it at once, and did not take it.
- * `last`: what the newest Turn that did not fail was asked with, whatever was changed since; null when there is none.
+ * `last`: the newest Turn begun before that, how it stands, and what it was asked with; null when there is none.
  */
 export interface OwnSessionModelNow { model: string; effort: string | null; since: string; begun: boolean; rejected: boolean;
-  last: { model: string; effort: string | null; running: boolean } | null }
+  last: { model: string; effort: string | null; state: OwnSessionTurnEnd["state"] } | null }
 /** How a Turn went. */
 export interface OwnSessionTurnEnd { messageId: string; nativeTurnId: string | null; state: "dispatching" | "running" | "unknown" | "completed" | "failed"; failure: string | null; failureCategory: string | null; stopped: boolean }
 /** A Turn of the Session that is not known to be over. */

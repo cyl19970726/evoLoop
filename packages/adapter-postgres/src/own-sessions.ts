@@ -152,16 +152,16 @@ export class PgOwnSessions implements OwnSessionStore {
     // A Turn is asked with the revision that stood when it was taken up. A message or a Run no Turn was begun for says nothing.
     const r = await this.client.query(`SELECT p.model,p.reasoning_effort,p.created_at,h.activation_state='rejected' AS rejected,
         COALESCE(p.created_at<=GREATEST((SELECT max(t.started_at) FROM session_message_processing t WHERE t.project_id=h.project_id AND t.session_id=h.session_id AND t.native_turn_id IS NOT NULL),
-          (SELECT max(t.created_at) FROM runtime_run t WHERE t.project_id=h.project_id AND t.session_id=h.session_id AND t.native_turn_id IS NOT NULL)),false) AS begun,l.model AS last_model,l.reasoning_effort AS last_effort,l.running
+          (SELECT max(t.created_at) FROM runtime_run t WHERE t.project_id=h.project_id AND t.session_id=h.session_id AND t.native_turn_id IS NOT NULL)),false) AS begun,l.model AS last_model,l.reasoning_effort AS last_effort,l.state AS last_state
       FROM session_execution_profile h JOIN session_execution_profile_revision p ON p.project_id=h.project_id AND p.session_id=h.session_id AND p.revision_id=h.revision_id
-      LEFT JOIN LATERAL (SELECT q.model,q.reasoning_effort,t.state<>'completed' AS running
-        FROM (SELECT started_at AS at,state FROM session_message_processing WHERE project_id=h.project_id AND session_id=h.session_id AND native_turn_id IS NOT NULL AND state<>'failed'
-          UNION ALL SELECT created_at,state FROM runtime_run WHERE project_id=h.project_id AND session_id=h.session_id AND native_turn_id IS NOT NULL AND state NOT IN ('failed','interrupted')
+      LEFT JOIN LATERAL (SELECT q.model,q.reasoning_effort,CASE t.state WHEN 'interrupted' THEN 'failed' WHEN 'requested' THEN 'dispatching' ELSE t.state END AS state
+        FROM (SELECT started_at AS at,state FROM session_message_processing WHERE project_id=h.project_id AND session_id=h.session_id AND native_turn_id IS NOT NULL AND started_at<p.created_at
+          UNION ALL SELECT created_at,state FROM runtime_run WHERE project_id=h.project_id AND session_id=h.session_id AND native_turn_id IS NOT NULL AND created_at<p.created_at
           ORDER BY at DESC LIMIT 1) t
         JOIN session_execution_profile_revision q ON q.project_id=h.project_id AND q.session_id=h.session_id AND q.created_at<=t.at ORDER BY q.version DESC LIMIT 1) l ON true
       WHERE h.project_id=$1 AND h.session_id=$2`, [this.projectId, sessionId]), row = r.rows[0];
     return row?.model ? { model: row.model, effort: row.reasoning_effort, since: iso(row.created_at)!, begun: row.begun, rejected: row.rejected,
-      last: row.last_model ? { model: row.last_model, effort: row.last_effort, running: row.running } : null } : null;
+      last: row.last_model ? { model: row.last_model, effort: row.last_effort, state: row.last_state } : null } : null;
   }
   async turnsSince(sessionId: string, at: string): Promise<OwnSessionTurnEnd[]> {
     const r = await this.client.query(`SELECT message_id::text AS message_id,native_turn_id,state,failure,failure_category,interrupt_operation_id IS NOT NULL AS stopped

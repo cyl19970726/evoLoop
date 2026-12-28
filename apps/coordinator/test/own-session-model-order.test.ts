@@ -13,19 +13,19 @@ interface Turn { messageId: string; nativeTurnId: string | null; startedAt: stri
 function world() {
   let clock = Date.parse("2026-12-01T00:00:00.000Z"), n = 0;
   const now = () => new Date(clock += 1000).toISOString(), me = principalFromAuthEntry(entries[0] as never);
-  const w = { profile: { id: "r0", model: "a", effort: null as string | null, at: now() }, version: 1, turns: [] as Turn[], gate: null as Record<string, unknown> | null, opened: [] as unknown[], refuseOpen: false, asking: async () => {},
+  const w = { profile: { id: "r0", model: "a", effort: null as string | null, at: now() }, version: 1, turns: [] as Turn[], gate: null as Record<string, unknown> | null, opened: [] as unknown[], refuseOpen: false, worked: new Set<string>(), asking: async () => {},
     record: { projectId: "p", id: "o", seatId: "seat", sessionId: "s", roleId: "role", title: "t", mode: "talk", repository: null, branch: null, baseRef: null, baseCommit: null, cwd: "/tmp/x", runtime: "codex", model: "a", modelName: "甲", effort: null,
       modelChange: null as { from: { model: string } } | null, state: "open", problem: null, endHow: null, endTree: null, removing: false, prepared: true, firstMessageId: "m0", owner: "me", pullRequestMessageId: null, pullRequest: null, attempts: 0, version: 1, createdAt: now(), lastAt: now() } };
   const began = () => w.turns.filter(turn => turn.nativeTurnId), operations = new Map<string, unknown>();
   const reader = { ownSessions: { get: async () => structuredClone(w.record), update: async (next: typeof w.record) => { if (next.version !== w.record.version + 1) return false; w.record = structuredClone(next); return true; },
       operation: async (id: string) => operations.get(id) ?? null, addOperation: async (value: { operationId: string }) => { operations.set(value.operationId, value); }, activity: async () => "idle", waiting: async () => false, lastSaid: async () => null, unreadable: async () => ({ stuck: false, hadTurn: true }),
-      modelNow: async () => { const last = began().findLast(turn => turn.state !== "failed"); return { model: w.profile.model, effort: w.profile.effort, since: w.profile.at, begun: began().some(turn => turn.startedAt >= w.profile.at), rejected: false, last: last ? { ...last.asked, running: last.state === "running" } : null }; },
+      modelNow: async () => { const last = began().findLast(turn => turn.startedAt < w.profile.at); return { model: w.profile.model, effort: w.profile.effort, since: w.profile.at, begun: began().some(turn => turn.startedAt >= w.profile.at), rejected: false, last: last ? { ...last.asked, state: last.state } : null }; },
       turnsSince: async (_: string, at: string) => w.turns.filter(turn => turn.startedAt >= at).reverse() },
     getRuntimeSession: async () => ({ id: "s", version: w.version, executionProfile: { revision: { revisionId: w.profile.id, model: w.profile.model, reasoningEffort: w.profile.effort } } }), seats: { message: async () => null },
     recovery: { getRecoveryGate: async () => w.gate, getActiveProviderHold: async () => null }, sessionMessages: { getSessionMessageProcessing: async (id: string) => w.turns.find(turn => turn.messageId === id) ?? null } };
   const service = new OwnSessionService({ uow: { read: async (_: string, action: (value: unknown) => unknown) => action(reader), transaction: async (_: string, action: (value: unknown) => unknown) => action(reader) },
     configuration: async () => ({ ownSessions: { projects: [{ projectId: "p", actorId: "agent", ownerActorId: "me", models, repositories: [], maxOpen: 9, terminal: false, root: "/tmp" }] }, projectOwners: [], messages: true, inputs: true }),
-    identities: async () => entries, canWrite: () => true, now, newId: () => `id${++n}`, providers: ["codex"], refresh: async () => {}, nudge: () => {}, records: async () => [w.record], answered: async () => { await w.asking(); return false; },
+    identities: async () => entries, canWrite: () => true, now, newId: () => `id${++n}`, providers: ["codex"], refresh: async () => {}, nudge: () => {}, records: async () => [w.record], answered: async (_: string, __: string, turn: string) => { await w.asking(); return w.worked.has(turn); },
     models: async () => ({ status: "available", models: [], error: null, observedAtUtc: "", options: Object.keys(names).map(model => ({ model, supportedReasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium" })) }),
     execute: async (_: unknown, command: Record<string, any>) => {
       if (command.type !== "runtime.session.executionProfile.revise") { w.opened.push(command.expectedCauseId); if (w.refuseOpen) throw new DomainError("SESSION_BUSY", "busy"); w.gate = null; }
@@ -52,6 +52,21 @@ test("changed again while the new one runs: that one is in use, and once it has 
   s.answers(turn); await s.look(); assert.deepEqual(await s.says(), ["乙 high", "丙 low", null]); assert.equal(s.w.record.modelChange!.from.model, "b");
   s.fails(s.begin(), "provider_rejected"); await s.look();
   const [now, next, why] = await s.says(); assert.deepEqual([now, next, s.w.profile.model, s.w.gate], ["乙 high", null, "b", null]); assert.match(why!, /^没换成，还在用 乙/);
+});
+
+test("the new one got somewhere before it failed: it is in use, also when a third is chosen, and it is what the Session goes back to", async () => {
+  for (const looks of [true, false]) {
+    const s = await one(); await s.press("b", "high"); const turn = s.begin(); s.w.worked.add(turn.nativeTurnId!); s.fails(turn, "quota_exhausted"); await s.look(); assert.deepEqual(await s.says(), ["乙 high", null, null]);
+    await s.press("c", "low"); assert.deepEqual(await s.says(), ["乙 high", "丙 low", null]);
+    if (looks) { await s.look(); assert.deepEqual(await s.says(), ["乙 high", "丙 low", null]); }
+    s.w.gate = null; s.fails(s.begin(), "provider_rejected"); await s.look();
+    const [now, next, why] = await s.says(); assert.deepEqual([now, next, s.w.profile.model], ["乙 high", null, "b"]); assert.match(why!, /^没换成，还在用 乙/);
+  }
+});
+
+test("the one that ran answers and the third is refused before anybody looked: it goes back to the one that answered", async () => {
+  const s = await one(); await s.press("b", "high"); const turn = s.begin(); await s.look(); await s.press("c", "low"); s.answers(turn); s.fails(s.begin(), "provider_rejected"); await s.look();
+  assert.deepEqual([(await s.says())[0], s.w.profile.model], ["乙 high", "b"]);
 });
 
 test("changed back while the new one runs: the page says which one runs", async () => {

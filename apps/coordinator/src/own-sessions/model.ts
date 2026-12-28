@@ -47,6 +47,7 @@ const known = (level: string | null | undefined) => level && KNOWN_REASONING_EFF
 const same = (a: { model: string; effort: string | null }, b: { model: string; effort: string | null }) => a.model === b.model && a.effort === b.effort;
 const chosen = (record: OwnSessionRecord): OwnSessionChoice => ({ model: record.model, name: record.modelName, effort: record.effort });
 const store = (reader: { ownSessions?: unknown }) => reader.ownSessions as OwnSessionStore;
+const running = (turn: { state: string }) => turn.state !== "completed" && turn.state !== "failed";
 const pendingIn = (change: OwnSessionModelChange | null) => change && !change.refused ? change : null;
 
 /** Why a change was not saved, in the owner's words. */
@@ -101,8 +102,8 @@ export class OwnSessionModelWork {
     const name = await this.names(record), change = record.modelChange, waits = pendingIn(change), of = ({ model, name }: OwnSessionChoice) => ({ model, name, runtime: record.runtime });
     // The next words go by the profile, whatever the record has come to know of it.
     const next = now ? { model: now.model, name: name(now.model), effort: now.effort } : chosen(record), last = now?.last;
-    // Until a Turn begins with it, what is in use is what the newest one was asked with: the one that runs, else the one that answered.
-    const runs = now && !now.begun && (waits || last?.running) ? last ? { ...last, name: name(last.model) } : waits?.from ?? next : next;
+    // Until a Turn begins with it, what is in use is the one that runs, else the one it would go back to.
+    const runs = !now || now.begun ? next : last && running(last) ? { model: last.model, name: name(last.model), effort: last.effort } : waits ? this.standing(record, now, name) : next;
     return { model: of(runs), effort: runs.effort, next: same(runs, next) ? null : { model: of(next), effort: next.effort },
       modelProblem: change?.refused?.why ?? null, modelRefused: change?.refused ? { model: of(change.to), effort: change.to.effort, code: change.refused.code } : null };
   }
@@ -114,7 +115,8 @@ export class OwnSessionModelWork {
   private standing(record: OwnSessionRecord, { last }: OwnSessionModelNow, name: (model: string) => string): OwnSessionChoice {
     const waits = pendingIn(record.modelChange);
     if (!waits) return chosen(record);
-    return last && !last.running && !same(last, waits.from) ? { model: last.model, name: name(last.model), effort: last.effort } : waits.from;
+    // The one before this was still at work when it was changed again, and has answered since. One that failed says nothing the record did not know then.
+    return last?.state === "completed" && !same(last, waits.from) ? { model: last.model, name: name(last.model), effort: last.effort } : waits.from;
   }
 
   /** What is to be changed, before anything is: refused with why not, and nothing done. */
@@ -176,6 +178,7 @@ export class OwnSessionModelWork {
     let waits = pendingIn(record.modelChange);
     const { now, turns } = await this.read(record, async reader => ({ now: await store(reader).modelNow(record.sessionId), turns: waits ? await store(reader).turnsSince(record.sessionId, waits.at) : [] }));
     if (!now) return null;
+    if (!waits && now.begun && same(now, record)) return null;
     const name = await this.names(record), standing = this.standing(record, now, name);
     if (waits) {
       if (turns.some(turn => turn.state === "completed")) return { modelChange: null };
