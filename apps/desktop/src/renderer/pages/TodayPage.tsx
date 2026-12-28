@@ -104,7 +104,6 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // What stands under 等你, as a row or as the card of its question, is not listed or counted a second time. Only what stands there now:
   // the two readings may disagree for a while, and a Task must be in one place or the other.
   const asCard = carded(open), yours = new Set([...askedIds, ...(mapRead.data?.tasks ?? []).filter(task => forThePerson(task) && asCard.has(task.id)).map(task => task.id)]);
-  const inProgress = work?.tasks.filter(task => task.state === "in_progress") ?? [];
   const closed = closings && zone && !past ? closings : null;
   // Where a Task stands is the goal map's to say; of one done today, a map that does not yet have it closed is from before.
   const closedStanding = (id: string) => mapRead.data?.tasks.find(item => item.id === id && item.closed) ?? null;
@@ -125,12 +124,13 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const placed = new Map(map?.tasks.map(task => [task.id, task]));
   const sentBack = new Set(usedToday.filter(task => !liveIds.has(task.id)).map(task => task.id));
   const inUse = (taskId: string) => liveIds.has(taskId) || placed.get(taskId)?.place === "used" && !sentBack.has(taskId);
-  const underWay = inProgress.filter(task => !yours.has(task.id) && !inUse(task.id));
   // In the piles 目标与任务 has them in (shared/piles.ts). One used today and then found not to serve is being done again, whatever the map still says.
   const pileHere = (id: string): "doing" | "waiting_other" | "rework" | "handed_over" | "stale" => {
     const at = placed.get(id), pile = at && !sentBack.has(id) ? pileOf(at) : "doing";
     return pile === "waiting_other" || pile === "rework" || pile === "handed_over" || pile === "stale" ? pile : "doing";
   };
+  // Where 目标与任务 has it waiting, sent back or left alone it is listed though nobody began it: the two have the same Tasks under one name.
+  const underWay = (work?.tasks ?? []).filter(task => (task.state === "in_progress" || ["waiting_other", "rework", "stale"].includes(pileHere(task.id))) && !yours.has(task.id) && !inUse(task.id));
   const inPile = (pile: ReturnType<typeof pileHere>) => underWay.filter(task => pileHere(task.id) === pile);
   const beingDone = inPile("doing"), others = inPile("waiting_other"), again = inPile("rework"), handed = inPile("handed_over");
   // The longest left alone first.
@@ -371,8 +371,9 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                   </Section>}
                   {others.length > 0 && <Section name="等别人" count={doingWhole ? others.length : undefined}>{rows(cut(others), "waiting")}{rest(others)}</Section>}
                   {again.length > 0 && <Section name="返工" count={doingWhole ? again.length : undefined}>{rows(cut(again))}{rest(again)}</Section>}
-                  {handed.length > 0 && <Section name={placeNames.handed_over} count={doingWhole ? handed.length : undefined}>{rows(cut(handed))}{rest(handed)}</Section>}
-                  {atRest.length > 0 && <Stale count={atRest.length} oldest={atRest[0]!.at?.since ? since(atRest[0]!.at.since, now) : ""} open={openRest} onToggle={() => setOpenRest(value => !value)}>{rows(atRest, "stale")}</Stale>}
+                  {/* 目标与任务 counts under this name those closed with no use of them as well: no number is given here. */}
+                  {handed.length > 0 && <Section name={placeNames.handed_over}>{rows(cut(handed))}{rest(handed)}</Section>}
+                  {atRest.length > 0 && <Stale count={doingWhole ? atRest.length : undefined} oldest={atRest[0]!.at?.since ? since(atRest[0]!.at.since, now) : ""} open={openRest} onToggle={() => setOpenRest(value => !value)}>{rows(atRest, "stale")}</Stale>}
                 </>;
               })()}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>

@@ -133,12 +133,12 @@ export function Doing({ tasks, details, map, sessions, onOpenSession, asked, stu
   );
 }
 
-/** 放着没动, folded to one line: how many, and how long the longest of them has stood (canvas board 124). */
-export function Stale({ count, oldest, open, onToggle, children }: { count: number; oldest: string; open: boolean; onToggle: () => void; children: ReactNode }) {
+/** 放着没动, folded to one line: how many, and how long the longest of them has stood (canvas board 124). Neither is said where not all was read. */
+export function Stale({ count, oldest, open, onToggle, children }: { count: number | undefined; oldest: string; open: boolean; onToggle: () => void; children: ReactNode }) {
   return (
     <section aria-label="放着没动" className="flex flex-col gap-2">
       <h2><button type="button" aria-expanded={open} onClick={onToggle} className="flex min-h-[45px] w-full items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-left transition-colors duration-150 hover:bg-selected">
-        <span className="font-semibold">放着没动</span><span className="text-label text-text-secondary">{count} 件{oldest && `，最久 ${oldest}`}</span>
+        <span className="font-semibold">放着没动</span>{count !== undefined && <span className="text-label text-text-secondary">{count} 件{oldest && `，最久 ${oldest}`}</span>}
         <ChevronDown size={14} aria-hidden="true" className={`ml-auto flex-none text-muted-foreground ${open ? "rotate-180" : ""}`} />
       </button></h2>
       {open && children}
