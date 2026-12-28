@@ -32,7 +32,7 @@ Codex App Server 是对话执行边界，不是任务数据库或调度器。协
 - **HostLink 分开登记两种承载。** owned Session 须有同项目真实 ready、已绑定的 Thread；external Codex Desktop 引用只可核 open、read、manual-claim 及其证据、观察者和时间（见[具体承接与职责分开](contracts.md#具体承接与职责分开)）。只有 Desktop 实例、没有可用自动入口时，任务保留“待承接”和人工领取入口；只读领域路由显示状态，不启动模型。
 - **一个任务一个当前责任实例。** 同一 Role 增设自动工作实例时，工作说明区分“后台证据准备、已授权回看”和“人类日常讨论、目标取舍”；重大结论仍走同一任务接受入口。日常讨论产生的新决定有明确修订，受影响的自动任务重新核对，两端不各自覆盖当前方向。
 - **桌面宿主桥接不默认提供给协调服务。** 自动认知回看和分工检查只沿已登记、可派发的 owned 承载运行；桌面聊天的自动唤醒、sidebar 注册、状态监听和统一控制都不在本适配器里，工作台打开请求的环境限制见[工作台](../product/workbench.md#对象关系与能力职责)。
-- **已观察到的。** 2026-10-19 在 CLI 0.154.0 的隔离夹具上观察到：独立 App Server 可读授权的桌面线程元数据，桌面宿主可读自建线程的历史；一次桌面宿主通知后，接收会话实际读取、重算并给出限定收据（[隔离闭环实测](../research/codex-app-server-proof-20261019.md)）。这说明两端有受限的持久历史可见性，须明确 ID 和权限范围；Desktop 实时状态、sidebar/UI 同步、接管既有聊天、双写、跨进程审批，以及独立 daemon 自带同一消息入口、持续监听或可靠投递都**没有验证**。
+- **已观察到的。** 2026-10-19 在 CLI 0.154.0 的隔离夹具上观察到：独立 App Server 可读授权的桌面线程元数据，桌面宿主可读自建线程的历史；一次桌面宿主通知后，接收会话实际读取、重算并给出限定收据（隔离闭环实测）。这说明两端有受限的持久历史可见性，须明确 ID 和权限范围；Desktop 实时状态、sidebar/UI 同步、接管既有聊天、双写、跨进程审批，以及独立 daemon 自带同一消息入口、持续监听或可靠投递都**没有验证**。
 - `thread/list` 提供发现能力，但不授权扫描或接管用户的全部历史。部署形态从本地 stdio 改为远程、改账号认证或使用新的实验 API 时，先做版本固定、权限与协议验证，再扩大承诺。
 
 Agent 的常规业务入口是项目内 `evoloop-workflow` 技能和 CLI；CLI 的变更操作先进入统一协调服务，由 core 核对身份、授权、状态和基线再调用 TaskStore，工具不自行实例化适配器直写（见[架构总览](overview.md#2-系统由什么组成)）。
@@ -113,7 +113,7 @@ Agent 的常规业务入口是项目内 `evoloop-workflow` 技能和 CLI；CLI �
 | `0.167.0-alpha.3.2` | 是 | 是 | 否 | 是 | 是 | 否 | 是 |
 | `0.170.0` | 是 | 是 | 否 | 是 | 是 | 否 | 是 |
 
-- **托管压缩和执行配置切换只在 alpha.6。** 运行时声明的 `executionProfileActivation` 只有 alpha.6 为 `true`，其余版本都是 `false`；没有 `thread/settings/update` 的版本不能在已加载的 Thread 上改思考强度，强度随下一次 `turn/start` 生效。这个开关只管强度；只换模型不看它，连接以 `experimentalApi` 握手时就能用 `thread/settings/update`。
+- **托管压缩和执行配置切换只在 alpha.6。** 运行时声明的 `executionProfileActivation` 只有 alpha.6 为 `true`，其余版本都是 `false`；关着的版本不能在已加载的 Thread 上改思考强度，所以换模型、改强度都随下一次 `turn/start` 生效，不激活；沙箱或审批也变的修订仍要激活，这时模型跟着一起改，连接以 `experimentalApi` 握手时能用 `thread/settings/update`。
 - **0.167 和 0.170.0。** 标准 v2 schema 都有 `turn/steer`，`thread/settings/update` 只出现在实验 schema；两版的固定能力表都开补入、关执行配置切换。0.167 的 `CodexErrorInfo.activeTurnNotSteerable` 序列化为 `{"activeTurnNotSteerable":{"turnKind":"review"|"compact"}}`，适配器只按这个结构或精确文字判断不可补入，不按泛化的 `review`／`compaction` 文字匹配。0.167 在 `turn/start` 刚返回时会短暂以 `-32601` 拒绝 `thread/turns/list`（实测约 50 毫秒），适配器对这个读取做有界重试。0.170.0 另增加账号安全和模型提供方 RPC，以及实验的 `thread/prepareApprovedPlan`。
 - **实验能力何时开。** 适配器在下面任一情况下以 `experimentalApi` 握手，并改核实验 schema 指纹：启用工作区实验时间线（协调服务只在所选版本为 alpha.6 时自动打开 `workspaceExperimental`）、配置了动态工具（浏览器阅读桥）、或现代协议下有原生提问的监听者。
 - **`currentTime/read`。** 现代协议里，适配器只对注册表中精确绑定的 owned Thread 回答当前 Unix 秒数；缺少绑定、Thread 不符或使用 0.154 时拒绝。它只是只读时间能力，不授予 Thread／Turn 控制，也不改变权限或启动策略。
@@ -199,7 +199,7 @@ Run 状态是 `requested`、`dispatching`、`running`、`completed`、`failed`�
 
 App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clientUserMessageId` 没有经验证为跨重试的去重机制。通知没有经验证的全局重放游标，持久历史分页与 PostgreSQL 本体对账才是恢复依据；外部绑定按需另行对账。重启先处理未知派发和待验收成果，再领取新任务。通用的跨系统规则见[领域合同](contracts.md#coordinator派发对账与恢复)。
 
-**已观察到的。** 2026-10-19 在 CLI 0.154.0 的隔离夹具上（未连接真实 Task/Document 主数据）观察到：自管 Thread 创建、两轮执行、重启后分页历史与第三轮续做，独立认知线程核算产物；忽略已收到的完成事件后，以已知 Turn ID 修复了本地状态；收据确认前重连后抑制了重复派发（[实测报告](../research/codex-app-server-proof-20261019.md)）。这支持“按明确 Thread/Turn ID 保存映射并对账、本地检查点可能落后于历史、回读与收据是恢复依据”。网络断线漏事件、没有 Turn ID 的派发回执丢失、在途进程崩溃、跨驱动去重都没有在这个夹具上证明；那次实验的本地 outbox 和夹具也不能当作 PostgreSQL 运行记录或生产持久化的证据。后来接入的 TypeScript 适配器在本机跑过受控 owned Turn，有完成、重启回读与误判终态后追加纠错的记录；进程退出、审批等待、断线和升级后的 schema 仍要按实际版本核验，本机样本不能推成生产保证。
+**已观察到的。** 2026-10-19 在 CLI 0.154.0 的隔离夹具上（未连接真实 Task/Document 主数据）观察到：自管 Thread 创建、两轮执行、重启后分页历史与第三轮续做，独立认知线程核算产物；忽略已收到的完成事件后，以已知 Turn ID 修复了本地状态；收据确认前重连后抑制了重复派发（实测报告）。这支持“按明确 Thread/Turn ID 保存映射并对账、本地检查点可能落后于历史、回读与收据是恢复依据”。网络断线漏事件、没有 Turn ID 的派发回执丢失、在途进程崩溃、跨驱动去重都没有在这个夹具上证明；那次实验的本地 outbox 和夹具也不能当作 PostgreSQL 运行记录或生产持久化的证据。后来接入的 TypeScript 适配器在本机跑过受控 owned Turn，有完成、重启回读与误判终态后追加纠错的记录；进程退出、审批等待、断线和升级后的 schema 仍要按实际版本核验，本机样本不能推成生产保证。
 
 ### 受控 Session 恢复与执行配置
 
@@ -215,11 +215,16 @@ App Server 的请求 ID 只用于同一连接上的请求／响应匹配；`clie
 
 | 情况 | 适配器怎样激活 | 什么时候算 active |
 | --- | --- | --- |
-| 只改模型、沙箱、审批，Thread 未加载（例如 App Server 刚重启） | `thread/resume`（新配置） | 回执确认同一 Thread、模型、cwd、`never` 和完全访问 |
-| 只改模型、沙箱、审批，Thread 已加载 | `thread/settings/update`。已加载的 Thread 收到 `thread/resume` 只回报原有配置、不改任何东西（0.170.0 实测），所以不能靠它换模型 | `thread/read` 读回的模型等于目标；沙箱或审批也变时，再用 `thread/resume` 的回执核权限，不符就是 unknown |
+| 改模型、沙箱、审批（不改强度），Thread 未加载（例如 App Server 刚重启） | `thread/resume`（新配置） | 回执确认同一 Thread、模型、cwd、`never` 和完全访问 |
+| 改模型、沙箱、审批（不改强度），Thread 已加载 | `thread/settings/update`。已加载的 Thread 收到 `thread/resume` 只回报原有配置、不改任何东西（0.170.0 实测），所以不能靠它换模型 | `thread/read` 读回的模型等于目标；沙箱或审批也变时，再用 `thread/resume` 的回执核权限，不符就是 unknown |
 | 同时改思考强度（只在 alpha.6） | 未加载的先按原配置加载，再用 `thread/settings/update` 同时改模型和强度，空回包只表示已入队；最多 10 次 `thread/read` 读回 | 读回的模型、强度精确等于目标且 Thread 空闲；否则 unknown。从没跑过首个 Turn、没有 rollout 的 Thread 拒绝（`EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED`），先在原配置下跑完首个 Turn |
+| 沙箱、审批不变，只换模型、改强度，或者两样一起（alpha.6 以外的版本，Claude 也一样） | 不激活，也不发送什么。之后每一次 `turn/start` 都带上新的模型和强度；正在跑的那一轮不变 | 保存就是 active，见下面“下一轮起生效” |
 | 发送前就不成立：有一轮在跑、身份或许可不符、这条连接没有 `thread/settings/update` | 不发送 | 记 rejected，原配置继续有效，可以直接保存新目标 |
 | 结果停在 unknown（或协调服务在激活途中停了） | 先只读 `thread/read` 对账；没生效、Thread 空着、模型仍是旧的（或重启前已存成新的），就把同一修订再应用一次。改配置可以重复，也不启动 Turn。有一轮在跑时只读不发；重复失败按 15 秒起翻倍、最长 10 分钟再试 | 模型和强度一致且空着才认，明确被拒转 rejected；`thread/read` 没有沙箱和审批字段，旧的非完全访问 Thread 不能凭模型读回认定已升到完全访问 |
+
+**下一轮起生效。** 保存以后、下一轮开始以前，原生 Thread 报的还是旧模型：已加载的收到 `thread/resume` 不会换，没加载的接上才换（0.170.0 实测）。所以这一段里新旧都认，别的模型照旧算不对：配置档案的 `earlierModels` 列出上一轮用的模型和那以后换过的，适配器核对接上、放行、补入时用它。它从数据库里的修订和各轮的开始时间算出来，协调服务或 App Server 重启以后还在；新模型开始过一轮（失败的也算）就空了，从此只认新的。目录、授权范围、权限或执行者有一样不同，仍然不走这条路。
+
+两个模型在 App Server 的模型目录里 `comp_hash` 不同时，它会在换的那一轮先让**旧**模型把前面压成摘要；旧模型这时用不了，那一轮就失败，换不过去（0.170.0 实测，重启 App Server 也一样）。`comp_hash` 相同就原样交给新模型，不压缩。
 
 “空着”指 `idle`，或 `systemError` 且最新一轮已确认失败结束：失败的一轮会让 Thread 停在 `systemError`，直到下一次 `turn/start`。激活或对账失败时，协调服务日志写一行 `Execution profile activation failed`，带阶段、会话、修订和已去密的原生报错；自动恢复成功写 `activation recovered`。
 

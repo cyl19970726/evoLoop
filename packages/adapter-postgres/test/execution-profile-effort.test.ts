@@ -59,10 +59,10 @@ async function newSession() {
   return sessionId;
 }
 const profileOf = async (sessionId: string) => (await uow.read(p, r => r.getRuntimeSession(sessionId)))!;
-const revise = async (sessionId: string, model: string, effort: string) => {
+const revise = async (sessionId: string, model: string, effort?: string) => {
   const s = await profileOf(sessionId);
   return apply({ type: "runtime.session.executionProfile.revise", sessionId, expectedVersion: s.version, expectedExecutionProfileRevisionId: s.executionProfile!.revision.revisionId,
-    model, reasoningEffort: effort, sandbox: "danger-full-access", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "set the thinking effort" });
+    model, ...(effort ? { reasoningEffort: effort } : {}), sandbox: "danger-full-access", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "set the thinking effort" });
 };
 const gate = async (sessionId: string) => (await pool.query("SELECT phase FROM session_recovery_gate WHERE session_id=$1", [sessionId])).rows[0].phase;
 
@@ -111,31 +111,85 @@ test("a mismatch between requested and reported effort is flagged in the Run's e
   assert.ok((await workflow.listRuntimeEvents(lead, p, runId)).some(e => e.kind === "run.bound" && /requested=max observed=high MISMATCH/.test(e.detail)));
 });
 
-test("a model change that carries an effort is refused and nothing is saved where the runtime cannot switch in place; a runtime that can keeps the native activation path", async () => {
+const seen = async (sessionId: string) => {
+  const s = await profileOf(sessionId), head = s.executionProfile!;
+  return { model: s.model, head: head.revision.model, effort: head.revision.reasoningEffort, state: head.activationState, active: head.activeRevisionId === head.revision.revisionId, earlier: head.earlierModels ?? [] };
+};
+/** One Turn of a Run: begun, and over unless `leave`. */
+const turnOf = async (sessionId: string, leave = false) => {
+  const taskId = randomUUID(), runId = randomUUID();
+  await apply({ type: "task.create", taskId, title: "Turn", content: "# t", acceptance: "ok", owner: role });
+  await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "start" });
+  await apply({ type: "runtime.run.reserve", runId, taskId, sessionId, expectedVersion: (await workflow.getTask(lead, p, taskId)).task.version, input: "go" });
+  await runtime.beginDispatch(p, runId);
+  const saved = (await uow.read(p, r => r.getRuntimeRun(runId)))!;
+  const end = () => runtime.recordTurn(p, runId, `turn-${runId}`, "completed", "done", { completedAtUtc: new Date().toISOString() });
+  await runtime.bindTurn(p, runId, { id: `turn-${runId}`, status: "inProgress" }, { kind: "startReply", operationId: saved.operationId });
+  if (!leave) await end();
+  return { sent: saved.executionProfile!, end };
+};
+const [flash, pro, kimi] = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro", "kimi-code/kimi-for-coding"];
+
+test("another model with its effort is active at once where the runtime takes both with a Turn; the ones before it are kept until a Turn has begun with it", async () => {
   nextTurnRuntime = true;
-  const modelChange = await newSession();
-  const before = await profileOf(modelChange);
-  const refused = await workflow.execute(lead, { type: "runtime.session.executionProfile.revise", projectId: p, operationId: randomUUID(), sessionId: modelChange,
-    expectedVersion: before.version, expectedExecutionProfileRevisionId: before.executionProfile!.revision.revisionId, model: "deepseek/deepseek-v4-pro",
-    reasoningEffort: before.executionProfile!.revision.reasoningEffort ?? "high", sandbox: "danger-full-access", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "model only" } as never)
+  const sessionId = await newSession();
+  await revise(sessionId, flash, "high"); await turnOf(sessionId);
+  assert.deepEqual(await seen(sessionId), { model: flash, head: flash, effort: "high", state: "active", active: true, earlier: [] });
+  await revise(sessionId, pro, "max");
+  assert.deepEqual(await seen(sessionId), { model: pro, head: pro, effort: "max", state: "active", active: true, earlier: [flash] });
+  assert.equal(await gate(sessionId), "open", "the Session goes on taking words");
+  // Another effort is no other model; and changed twice before any Turn: both that were set before it stand.
+  await revise(sessionId, pro, "low"); assert.deepEqual((await seen(sessionId)).earlier, [flash]);
+  await revise(sessionId, kimi, "high"); assert.deepEqual((await seen(sessionId)).earlier, [flash, pro]);
+  // Read from the database, so another process says the same; and what is registered with the runtime is checked against it.
+  const other = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+  try {
+    const s = (await new PostgresUnitOfWork(other).read(p, r => r.getRuntimeSession(sessionId)))!, head = s.executionProfile!;
+    assert.deepEqual(head.earlierModels, [flash, pro]);
+    const binding = { owner: "evoloop-codex-app-server" as const, projectId: p, sessionId, roleId: role, cwd: s.cwd, authorizationScope: s.authorizationScope, nativeThreadId: s.nativeThreadId!, nativeSessionId: s.nativeSessionId!,
+      resumeProfile: { actorId: s.actorId, model: kimi, reasoningEffort: "high", sandbox: s.sandbox, approvalPolicy: s.approvalPolicy, executionProfileRevisionId: head.revision.revisionId } };
+    await runtime.verifyBinding(p, binding);
+    await assert.rejects(runtime.verifyBinding(p, { ...binding, resumeProfile: { ...binding.resumeProfile, model: pro } }), /differs/, "one before it is no profile to run with");
+  } finally { await other.end(); }
+  const { sent } = await turnOf(sessionId);
+  assert.deepEqual([sent.model, sent.reasoningEffort], [kimi, "high"]);
+  assert.deepEqual((await seen(sessionId)).earlier, [], "a Turn has begun with it: only this one stands");
+  await revise(sessionId, flash, "high"); await revise(sessionId, kimi, "high");
+  assert.deepEqual((await seen(sessionId)).earlier, [flash], "changed and changed back, no Turn between");
+});
+
+test("another model for a Session with no effort of its own goes the same way: a runtime that names no default has none to give", async () => {
+  nextTurnRuntime = true;
+  const sessionId = await newSession(); await turnOf(sessionId); await revise(sessionId, pro);
+  assert.deepEqual(await seen(sessionId), { model: pro, head: pro, effort: null, state: "active", active: true, earlier: [flash] });
+  const { sent } = await turnOf(sessionId); assert.deepEqual([sent.model, sent.reasoningEffort ?? null], [pro, null]);
+});
+
+test("changed while a Turn runs: that Turn keeps what it was sent with, the next one gets the new", async () => {
+  nextTurnRuntime = true;
+  const sessionId = await newSession(); await revise(sessionId, flash, "high");
+  const running = await turnOf(sessionId, true);
+  await revise(sessionId, pro, "low");
+  assert.deepEqual([running.sent.model, running.sent.reasoningEffort], [flash, "high"]);
+  assert.deepEqual((await seen(sessionId)).earlier, [flash]);
+  await running.end();
+  assert.deepEqual((await seen(sessionId)).earlier, [flash], "its end is not a Turn begun with the new one");
+  const { sent } = await turnOf(sessionId); assert.deepEqual([sent.model, sent.reasoningEffort], [pro, "low"]);
+  assert.deepEqual((await seen(sessionId)).earlier, []);
+});
+
+test("only the model and the effort go this way; a runtime that is told by thread/settings/update keeps its native activation, model and all", async () => {
+  nextTurnRuntime = true;
+  const sessionId = await newSession(), s = await profileOf(sessionId);
+  const wrong = await workflow.execute(lead, { type: "runtime.session.executionProfile.revise", projectId: p, operationId: randomUUID(), sessionId, expectedVersion: s.version,
+    expectedExecutionProfileRevisionId: s.executionProfile!.revision.revisionId, model: pro, reasoningEffort: "max", sandbox: "read-only", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "narrower" } as never)
     .catch(error => ({ status: "rejected", code: (error as { code: string }).code }));
-  assert.equal(refused.status, "rejected"); assert.equal((refused as { code: string }).code, "EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
-  const after = await profileOf(modelChange);
-  assert.equal(after.executionProfile!.revision.revisionId, before.executionProfile!.revision.revisionId, "no revision was saved");
-  assert.equal(after.version, before.version);
-  assert.equal(await gate(modelChange), "open", "the recovery gate stays open");
-  // Model and effort together: the same refusal.
-  const both = await workflow.execute(lead, { type: "runtime.session.executionProfile.revise", projectId: p, operationId: randomUUID(), sessionId: modelChange,
-    expectedVersion: before.version, expectedExecutionProfileRevisionId: before.executionProfile!.revision.revisionId, model: "deepseek/deepseek-v4-pro", reasoningEffort: "max",
-    sandbox: "danger-full-access", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "both" } as never).catch(error => ({ status: "rejected", code: (error as { code: string }).code }));
-  assert.equal((both as { code: string }).code, "EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
+  assert.equal(wrong.status, "rejected"); assert.deepEqual(await profileOf(sessionId), s, "nothing was saved");
   nextTurnRuntime = false;
-  const native = await newSession();
-  await revise(native, "deepseek/deepseek-v4-pro", "max");
-  assert.equal((await profileOf(native)).executionProfile!.activationState, "pending", "a runtime with thread/settings/update activates a model change natively");
-  const effortOnly = await newSession();
-  await revise(effortOnly, "deepseek/deepseek-flash", "max");
-  assert.equal((await profileOf(effortOnly)).executionProfile!.activationState, "pending", "and an effort change too");
+  const native = await newSession(); await revise(native, pro, "max");
+  assert.deepEqual(await seen(native), { model: flash, head: pro, effort: "max", state: "pending", active: false, earlier: [] });
+  const effortOnly = await newSession(); await revise(effortOnly, flash, "max");
+  assert.equal((await seen(effortOnly)).state, "pending", "and an effort change too");
   nextTurnRuntime = true;
 });
 

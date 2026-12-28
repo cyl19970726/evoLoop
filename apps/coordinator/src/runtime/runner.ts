@@ -10,7 +10,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { nativeChildDiagnosticSchema, ownerOf, providerOfOwner, sessionProvider, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError,
   type NativeChildDiagnosticRecord as NativeChildDiagnostic, type RuntimeProvider } from "@evoloop/contracts/runtime";
 import type { WorkflowService } from "@evoloop/core";
-import { INTERFACE_TASK_METHOD, MODEL_CHANGE_UNSUPPORTED_MESSAGE } from "@evoloop/core";
+import { INTERFACE_TASK_METHOD, onlyModelOrEffort } from "@evoloop/core";
 import { asGiven, readsPrototypePage } from "../task-methods/index.js";
 import type { GivenPage } from "@evoloop/contracts/work-rules";
 import type { SessionProfileRecord } from "@evoloop/contracts/session-assignments";
@@ -137,7 +137,8 @@ export function bindingOf(session: RuntimeSessionRecord): RuntimeBinding {
         session.executionProfile?.activeReasoningEffort?
           {reasoningEffort:session.executionProfile.activeReasoningEffort}:{}),
       sandbox:session.sandbox,approvalPolicy:session.approvalPolicy,
-      ...(session.executionProfile?{executionProfileRevisionId:session.executionProfile.activeRevisionId??session.executionProfile.revision.revisionId}:{})} };
+      ...(session.executionProfile?{executionProfileRevisionId:session.executionProfile.activeRevisionId??session.executionProfile.revision.revisionId}:{}),
+      ...(session.executionProfile?.earlierModels?{earlierModels:session.executionProfile.earlierModels}:{})} };
 }
 function specOf(session: RuntimeSessionRecord): RuntimeSessionSpec {
   return { actorId: session.actorId, sessionId: session.id, roleId: session.roleId, projectId: session.projectId,
@@ -341,8 +342,7 @@ export class RuntimeRunner {
   compactionConnectionId():string|null{
     return this.runtime.nativeInputConnectionId?.()??null;
   }
-  /** Read-only capability check, never a replacement for execute's transactional authorization/version checks. */
-  /** Whether an effort-only revision of this Session needs no native activation. */
+  /** Whether another model or effort for this Session (`onlyModelOrEffort`) needs no native activation: the next Turn carries both. */
   effortAppliesNextTurn(session:RuntimeSessionRecord):boolean {
     if(!session.nativeThreadId||!session.nativeSessionId)return false;
     try{return this.runtime.appliesEffortWithNextTurn?.(bindingOf(session))===true;}catch{return false;}
@@ -352,6 +352,7 @@ export class RuntimeRunner {
     if(!session.nativeThreadId||!session.nativeSessionId)return null;
     try{return this.runtime.allowedReasoningEfforts?.(bindingOf(session))??null;}catch{return null;}
   }
+  /** Read-only capability check, never a replacement for execute's transactional authorization/version checks. */
   async preflightExecutionProfileRevision(principal:Principal,
     command:Extract<Command,{type:"runtime.session.executionProfile.revise"}>):Promise<void> {
     if(!hasDecisionAuthority(principal,command.projectId,"session")||
@@ -381,7 +382,10 @@ export class RuntimeRunner {
         thread?.cwd!==binding.cwd)
         throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生 Thread 与当前 Session 绑定不符，未保存新配置。");
       const status=object(thread.status)?.type;
-      if(status!=="notLoaded"&&status!=="idle"&&status!=="active")
+      // Nothing is told to the Thread before the next Turn here, and that Turn also clears the error a failed one left: a Session whose model has run out
+      // of quota is the one that needs another most.
+      const nextTurn=onlyModelOrEffort(head,command)&&this.effortAppliesNextTurn(session);
+      if(status!=="notLoaded"&&status!=="idle"&&status!=="active"&&!(nextTurn&&status==="systemError"))
         throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生 Thread 状态不可判定，未保存新配置。");
       const unsupported=()=>new DomainError("EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED",
         "原 Thread 尚无可读取的 Turn，当前原生服务不支持在此状态修订模型与思考强度。未保存新配置，旧 active 配置保留；请先使用原配置完成一次已授权的正常对话，再重试修订，或按目标配置新建 Session。");
@@ -395,7 +399,7 @@ export class RuntimeRunner {
         const seen=new Set<string>();
         for(;;){
           const page=await this.runtime.listTurns(binding,cursor);
-          if(page.data.some(turn=>turn.status==="completed"))break;
+          if(page.data.some(turn=>turn.status==="completed"||nextTurn&&(turn.status==="failed"||turn.status==="interrupted")))break;
           if(!page.nextCursor)throw unsupported();
           if(seen.has(page.nextCursor))throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生回合分页重复，无法核实首轮。");
           seen.add(page.nextCursor);
@@ -411,11 +415,6 @@ export class RuntimeRunner {
         throw error;
       }
     } catch(error) { throw this.readFailure(error); }
-    if(command.reasoningEffort&&this.effortAppliesNextTurn(session)){
-      // Any model change that carries an effort needs the native in-place switch this runtime does not have: refused here, nothing saved.
-      if(head.model!==command.model)
-        throw new DomainError("EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED",MODEL_CHANGE_UNSUPPORTED_MESSAGE);
-    }
   }
   onWorkspaceUpdate(listener:(event:WorkspaceRuntimeUpdate)=>void):()=>void {
     this.workspaceUpdates.add(listener); return () => { this.workspaceUpdates.delete(listener); };
