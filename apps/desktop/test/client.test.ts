@@ -407,6 +407,31 @@ test("signing out says whom unsent words are to, and which other projects go wit
   assert.equal(app.view().currentId, spaceId);
 });
 
+const soon = { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, overAgainMs: 150, link: { firstWaitMs: 20, silenceMs: 2000 } } };
+const mapsAsked = (from: { requests: string[] }) => from.requests.filter(path => path.includes("/goal-map")).length;
+
+test("the day of the map is over with nothing said of it: it is asked for again, and today's is not", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, soon);
+  from.goalMap = goalMap(3, Date.now() - 86_400_000);
+  const spaceId = await signedIn(app, from), map = see<GoalMap>(app, spaceId, { name: "goalMap" });
+  await map.until(item => !!item.data);
+  from.goalMap = goalMap(3, Date.now());
+  await map.until(item => item.data?.today === from.goalMap!.today, "the map of today");
+  await map.until(item => item.freshness === "current");
+  const before = mapsAsked(from);
+  await new Promise(done => setTimeout(done, 400));
+  assert.equal(mapsAsked(from), before);
+});
+
+test("a map the service still counts by the day before, where its clock is behind, is not asked for without end", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, soon);
+  from.goalMap = goalMap(3, Date.now() - 86_400_000);
+  const spaceId = await signedIn(app, from);
+  await see<GoalMap>(app, spaceId, { name: "goalMap" }).until(item => !!item.data);
+  await new Promise(done => setTimeout(done, 800));
+  assert.ok(mapsAsked(from) >= 3 && mapsAsked(from) <= 7, `asked ${mapsAsked(from)} times`);
+});
+
 test("a request whose time is over on this computer takes the map of goals out of date with it", async t => {
   const dir = tempDir(t), from = await service(t), app = client(t, dir);
   from.decisions = [{ ...from.decisions[0]!, expiresAt: new Date(Date.now() + 700).toISOString() }, from.decisions[1]!];
