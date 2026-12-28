@@ -21,10 +21,10 @@ export function organised(members: readonly TeamMember[], file: TeamFile): Organ
 /** One way of two squads that spoke: by their names in the file. */
 export interface Between { from: string; to: string; count: number }
 /** `up`: how much each told the lead. */
-export function betweenSquads(all: readonly Pick<Heard, "from" | "to">[], of: ReadonlyMap<string, string>, lead: string | null): { pairs: Between[]; up: Map<string, number> } {
+export function betweenSquads(all: readonly Pick<Heard, "from" | "squad" | "to">[], of: ReadonlyMap<string, string>, lead: string | null): { pairs: Between[]; up: Map<string, number> } {
   const pairs: Between[] = [], up = new Map<string, number>();
-  for (const { from: by, to: whom } of all) {
-    const from = of.get(by), to = whom === null ? undefined : of.get(whom);
+  for (const { from: by, squad, to: whom } of all) {
+    const from = by === null ? squad : of.get(by), to = whom === null ? undefined : of.get(whom);
     if (!from) continue;
     if (whom !== null && whom === lead) { up.set(from, (up.get(from) ?? 0) + 1); continue; }
     if (!to || from === to) continue;
