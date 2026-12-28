@@ -4,7 +4,7 @@
  * one who gives the others their work. Words marked in the text go with what is said.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ago, sameKind, takenWith, versionRead, withoutTitle, type Marked } from "../../../shared/docs";
+import { ago, sameKind, takenWith, versionRead, withoutSettings, withoutTitle, type Marked } from "../../../shared/docs";
 import { draftText, writeDraft } from "../../data/draft";
 import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -62,6 +62,8 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
   const doc = read.data?.document, title = doc?.title ?? beside?.rows.find(row => row.id === id)?.title;
   const body = current?.body ?? words?.words ?? null;
   const who = current && name(current.author), when = current && ago(current.createdAt, zone);
+  // Whether this is a rule cannot be told, and what is shown was not put out: it may be one, with another version counting.
+  const unheard = !rule && (shelf ? !!shelf.manualUnknown : !!shelfRead.error) && !!doc?.adoptedRevisionId && doc.adoptedRevisionId !== latest?.id;
   // By the last written: of a rule, that says there is more than what is shown.
   const mark = doc && current && latest && <Mark of={{ status: doc.status, revisionId: latest.id, adoptedRevisionId: doc.adoptedRevisionId }} />;
   const talks = !!lead?.chat && me?.mayMessage !== false, listed = !width || width >= listFrom, side = !width || width >= besideFrom;
@@ -90,8 +92,9 @@ export function Reader({ id, back, onOpen, onOpenAgent }: { id: string; back: ()
                     <span>{[who, when].filter(Boolean).join("，")}</span>
                     {mark}
                   </p>
+                  {unheard && <p role="status" className="text-warning">手册没读到。这里是最后写的一版。</p>}
                   {body !== null && <div className="text-body leading-[1.75] [&_h1]:mt-2 [&_h1]:text-[18px] [&_h2]:mt-3 [&_h2]:text-[17px] [&_h3]:mt-2 [&_h3]:text-[15.5px]">
-                    <DocumentImages documentId={id} revisionId={current.id} words={body}><Markdown source={withoutTitle(body, doc.title)} /></DocumentImages>
+                    <DocumentImages documentId={id} revisionId={current.id} words={body}><Markdown source={withoutTitle(rule ? withoutSettings(body) : body, doc.title)} /></DocumentImages>
                   </div>}
                   {words?.problem && <p role="alert" className="text-warning">{words.problem}</p>}
                   {words && !words.problem && !words.whole && <p role="status" className="text-text-secondary">后面还有。整份在网页工作台的“文档”里看。</p>}

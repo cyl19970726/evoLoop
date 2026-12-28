@@ -1,7 +1,7 @@
 /** One document on 文档: its own first picture or table, else its first lines, then its title, who wrote it and when. */
 import { useEffect, useRef, useState } from "react";
 import { Frame } from "lucide-react";
-import { ago, coverOf, dayWords, firstWords, markOf, withoutTitle, type Cover, type DocRow } from "../../../shared/docs";
+import { ago, coverOf, dayWords, firstWords, markOf, withoutSettings, withoutTitle, type Cover, type DocRow } from "../../../shared/docs";
 import { ask, useSpace, useZone } from "../../data/hooks";
 import { Markdown, picturesNamed } from "../agent/Markdown";
 import { external, pictureFor } from "../task/place";
@@ -43,7 +43,7 @@ export function Mark({ of }: { of: Parameters<typeof markOf>[0] }) {
 export function DocCard({ row, rule = false, onOpen }: { row: DocRow; /** On 手册: the version that counts is the one shown. */ rule?: boolean; onOpen: () => void }) {
   const place = useRef<HTMLElement>(null), near = useNear(place), zone = useZone(), name = useNameOf(), unread = row.unread !== undefined;
   const { current, body } = useBody(row.id, near && !unread, rule);
-  const cover = body === null ? null : coverOf(withoutTitle(body, row.title));
+  const cover = body === null ? null : coverOf(withoutTitle(rule ? withoutSettings(body) : body, row.title));
   // Of a rule, who wrote the version shown and when: the document may have been written since.
   const changed = rule ? current?.createdAt : row.updatedAt;
   const who = current && name(current.author), when = !unread && changed ? ago(changed, zone) : "";

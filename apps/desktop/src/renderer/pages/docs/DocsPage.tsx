@@ -86,6 +86,7 @@ export function DocsPage({ at, onGo, onOpenAgent }: { at: DocsAt; onGo: (to: Doc
               {find && <button type="button" aria-label="不找了" onClick={() => onGo({ find: "" })} className="flex size-5 flex-none items-center justify-center rounded hover:bg-selected"><X size={13} aria-hidden="true" /></button>}
             </div>
           </div>
+          {shelf.manualUnknown && <p role="status" className="text-warning">手册没读到。</p>}
           {sought ? words && <Found search={words} manual={shelf.tabs.manual} onOpen={onOpen} />
             : tab ? <TabBody key={tab} shelf={shelf} tab={tab} all={!!at.all} onAll={all => onGo({ all })} onOpen={onOpen} />
               // Nothing under any tab is not nothing at all: a document that says no kind is on none of them.

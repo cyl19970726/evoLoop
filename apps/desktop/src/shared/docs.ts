@@ -35,6 +35,8 @@ export interface DocShelf {
   unkindedUnread?: true;
   /** Which documents are rules, or one of them, could not be read just now: it is read again. */
   manualUnread?: true;
+  /** Which documents are rules was never heard: one of them may stand on another tab, at the words last written. The page says so. */
+  manualUnknown?: true;
 }
 export interface DocFound { items: DocRow[]; nextCursor: string | null }
 
@@ -87,13 +89,16 @@ const picture = /!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/;
 const divider = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const coverRows = 2, coverLines = 3;
 
+/** The words without the settings block at the top (`---` to `---`), which the page of a rule carries for the service. */
+export function withoutSettings(body: string): string {
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const end = lines[0]?.trim() === "---" ? lines.findIndex((line, index) => index > 0 && line.trim() === "---") : -1;
+  return lines.slice(end + 1).join("\n");
+}
+
 /** The lines outside fenced code and the settings block at the top, each with whether it is a heading. */
 function proseOf(body: string): Array<{ text: string; heading: boolean }> {
-  const lines = body.replace(/\r\n?/g, "\n").split("\n");
-  if (lines[0]?.trim() === "---") {
-    const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-    if (end > 0) lines.splice(0, end + 1);
-  }
+  const lines = withoutSettings(body).split("\n");
   const prose: Array<{ text: string; heading: boolean }> = [];
   let fence: string | null = null;
   for (const line of lines) {
