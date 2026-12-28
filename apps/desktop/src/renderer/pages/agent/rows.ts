@@ -164,7 +164,7 @@ export type Row =
   /** `live`: its Turn is running, so what is at work in it can be timed. */
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
-  | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
+  | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord; /** Nothing says that its Turn is over. */ live: boolean }
   | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
@@ -269,7 +269,7 @@ export function rowBuilder() {
             else rows[drawn] = { ...row, at: (rows[drawn] as typeof row).at };
           }
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke }, entry.occurredAt);
-          else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
+          else push({ kind: "record", id: entry.id, sessionKey, entry, live: (turns.get(entry.turnId ?? "")?.state ?? "running") === "running" }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
           if (brings && input) card(taskId!, entry.occurredAt);
         }

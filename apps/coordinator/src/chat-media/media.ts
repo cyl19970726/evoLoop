@@ -156,7 +156,7 @@ export class SessionMediaService {
     }
   }
 
-  /** Runtime events: a viewed image and local images named in a finished reply. Work is queued per Session. */
+  /** Runtime events: a viewed image, one the agent drew (kept as viewed: the engine saved it, the agent did not name it) and local images named in a finished reply. Work is queued per Session. */
   onRuntimeEvent(event: RuntimeEvent): void {
     if (event.method !== "item/completed" || !event.projectId || !event.sessionId) return;
     const projectId = event.projectId, sessionId = event.sessionId;
@@ -165,8 +165,9 @@ export class SessionMediaService {
     if (!item || typeof item.id !== "string" || !turnId) return;
     const itemId = item.id;
     let work: ((cwd: string) => Promise<void>) | null = null;
-    if (item.type === "imageView" && typeof item.path === "string" && item.path)
-      work = async cwd => { await this.ingestPath(projectId, sessionId, { origin: "viewed", path: item.path as string, cwd, restrictToCwd: false, turnId, itemId }); };
+    const path = item.type === "imageView" ? item.path : item.type === "imageGeneration" ? item.savedPath : null;
+    if (typeof path === "string" && path)
+      work = async cwd => { await this.ingestPath(projectId, sessionId, { origin: "viewed", path, cwd, restrictToCwd: false, turnId, itemId }); };
     else if (item.type === "agentMessage" && typeof item.text === "string" && item.text)
       work = async cwd => {
         for (const p of localImageRefs(item.text as string, cwd))

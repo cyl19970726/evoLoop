@@ -4,7 +4,7 @@ import { useSettles } from "./settle";
 import { useContext, useEffect, type ReactNode, useMemo } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
-import type { WorkspaceMessage, WorkspaceRecord } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceMessage } from "@evoloop/contracts/session-timeline";
 import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
@@ -13,6 +13,7 @@ import { messageIdOf, waitLine, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
 import { useCalled } from "./called";
 import { DayLine, useMinute } from "./Days";
+import { drawn } from "./drawn";
 import { Sentence } from "./Hover";
 import { readPointed } from "../../../shared/pointed";
 import { Elapsed, RunningCommand, timed } from "./Running";
@@ -55,7 +56,7 @@ function Content({ row, latest }: { row: Row; latest: Latest | null }) {
     case "step": return <StepRow row={row} />;
     case "handover": return <Handover at={row.at} by={row.by} reason={row.reason} day={row.day} />;
     case "day": return <DayLine date={row.date} />;
-    case "record": return <RecordRow sessionKey={row.sessionKey} entry={row.entry} />;
+    case "record": return <RecordRow row={row} />;
     case "gap": return <p role="status" className="py-3 text-center text-label text-text-secondary">这里有一段读不到</p>;
     case "failure": return <Failure row={row} latest={latest} />;
     case "held": return latest && <Held latest={latest} />;
@@ -307,7 +308,7 @@ function Detail({ row }: { row: Extract<Row, { kind: "step" }> }) {
 // ---- What happened to it --------------------------------------------------------------------------------------------------------------------
 
 /** The native source's records, in words. */
-const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图", "Image generation": "画了一张图",
+const recordNames: Record<string, string> = { "Context compacted": "它整理了一次记忆，更早的细节可能记不全", Image: "看了一张图",
   "Subagent activity": "子任务在进行", "Review started": "开始复查", "Review ended": "复查结束" };
 /** A plan as the native source writes it: "1. [inProgress] step". */
 const planLine = /^\d+\.\s\[(pending|inProgress|completed|unknown)\]\s(.+)$/;
@@ -334,19 +335,22 @@ function Plan({ body }: { body: string }) {
   );
 }
 
-function RecordRow({ sessionKey, entry }: { sessionKey: SessionKey; entry: WorkspaceRecord }) {
+function RecordRow({ row: { sessionKey, entry, live } }: { row: Extract<Row, { kind: "record" }> }) {
+  const zone = useZone();
   if (entry.kind === "plan") return <Plan body={entry.body} />;
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} /> : null;
   if (entry.kind === "question" || entry.kind === "artifact") return (
     <div className="py-2.5 text-small leading-[1.7]"><Markdown source={entry.body} />{media}</div>
   );
-  const name = entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
+  const drawing = entry.label === "Image generation" ? drawn(entry, live, zone) : null;
+  const name = drawing ? drawing.words : entry.page ? `发布了一个页面：${entry.page.title}` : recordNames[entry.label];
   // A record with no words for it is left out; its pictures, if any, are not.
   if (!name) return media;
   return (
     <div className="flex flex-col items-start py-1">
       <p className="flex min-h-7 items-center gap-2 text-label text-muted-foreground">
-        <span aria-hidden="true" className="size-[5px] flex-none rounded-full bg-idle" />
+        {drawing?.look === "failed" ? <X size={13} aria-hidden="true" className="flex-none text-destructive" />
+          : <span aria-hidden="true" className={`size-[5px] flex-none rounded-full ${drawing?.look === "running" ? "bg-running" : "bg-idle"}`} />}
         <span>{name}</span>
         {entry.imageName && <span className="font-mono text-caption">{entry.imageName}</span>}
       </p>

@@ -139,6 +139,8 @@ export interface WorkspaceRecord extends WorkspaceEntryBase {
   state: WorkspaceState;
   /** Basename of an imageView Item for readers authorized to read original tool details. */
   imageName?: string;
+  /** A picture the agent had drawn did not come off (`state` is `failed`): why, and when the allowance is back, as far as the native source says. */
+  drawFailure?: { reason: 'usage_limit' | 'unreported'; resetsAt: string | null };
   /** A native input notice that supersedes an earlier attribution for the same Item. */
   inputBindingIssue?: 'multiple-sources' | 'duplicate' | 'conflict' | 'compacted';
   /** A page the Session published ("it drew this"); the entry's label is `Page`. */

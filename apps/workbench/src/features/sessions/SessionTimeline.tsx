@@ -504,13 +504,13 @@ function TimelineEntry({ process = false, item, context, title, look, sessionKey
     </article>;
   }
   // The native source's own bookkeeping, said in as little room as it deserves (list item 31): a wait takes none, a memory tidy-up is a thin line with one sentence,
-  // a picture it drew is one short line (the picture itself is not kept by the service yet).
+  // a picture it drew is one short line over the picture, and says so when there is none.
   if (item.kind === "notice" && item.nativeKind !== "imageView" && item.nativeKind !== "userMessage") {
     if (item.label === "Wait") return null;
     if (item.label === "Context compacted") return <p role="separator" className="workspace-compacted flex items-center gap-3 pl-[38px] text-caption text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-compacted="">
       <span>它在这里整理了一次记忆，更早的细节可能记不全</span></p>;
     if (item.label === "Image generation") return <div className="flex flex-col gap-1.5 pl-[38px] text-small text-text-secondary" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined} data-drew-image="">
-      <p className="flex items-center gap-2"><Icon name="image" size={16} aria-hidden="true" />它画了一张图</p>
+      <p className="flex items-center gap-2"><Icon name="image" size={16} aria-hidden="true" />{item.state === "failed" ? `没画成：${item.drawFailure?.reason === "usage_limit" ? "画图的额度用完了" : "画图的服务没说原因"}` : item.state === "running" ? "它在画一张图" : "它画了一张图"}</p>
       <MediaThumbs media={item.media} projectId={context.projectId} sessionId={sessionId} title="它画的图" />
     </div>;
     if (item.page && sessionId) return <div className="pl-[38px]" data-workspace-entry={item.id} data-turn-id={item.turnId ?? undefined}><PageCard projectId={context.projectId} sessionId={sessionId} page={item.page} /></div>;

@@ -228,7 +228,14 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const imageName=displayFileName(item.path);
     return {...b,kind:'notice',label:'Image',body:'',state:'unknown',...(imageName?{imageName:previewText(imageName)}:{})};
   }
-  const labels:Record<string,string>={imageGeneration:'Image generation',subAgentActivity:'Subagent activity',sleep:'Wait',contextCompaction:'Context compacted',enteredReviewMode:'Review started',exitedReviewMode:'Review ended'};
+  if(item.type==='imageGeneration'){
+    // The words for it are the engine's own: it says `in_progress` here where every other Item says `inProgress`.
+    const drawing=item.status==='in_progress'||item.status==='generating'?'running':state(item.status),failure=obj(item.failure);
+    const limited=failure?.type==='usageLimitExceeded';
+    return {...b,kind:'notice',label:'Image generation',body:'',state:drawing,
+      ...(drawing==='failed'?{drawFailure:{reason:limited?'usage_limit' as const:'unreported' as const,resetsAt:limited?iso(failure.resetsAt,1000):null}}:{})};
+  }
+  const labels:Record<string,string>={subAgentActivity:'Subagent activity',sleep:'Wait',contextCompaction:'Context compacted',enteredReviewMode:'Review started',exitedReviewMode:'Review ended'};
   return {...b,kind:'notice',label:labels[item.type]??'Unsupported native item',body:'',state:'unknown'};
 }
 /** Why a Turn failed, from the native `error` of the Turn: classified (quota, authentication, rate limit, connection …), with the native message bounded and stripped of credentials. */
