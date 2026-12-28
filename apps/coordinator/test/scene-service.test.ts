@@ -270,6 +270,7 @@ test("one left running from before the latest check says nothing over it", async
   run("t10", "tail", "npm test 2>&1 | tail -20"); run("t10", "lint10", "npm run lint", { status: "completed", exitCode: 0 }); run("t10", "tail", "npm test 2>&1 | tail -20", { status: "completed", exitCode: 0 }, false);
   assert.deepEqual(await check(), ["npm test", null], "it ran to its end, after the other: that its code tells nothing is said");
   run("t11", "pull", "git pull && npm test"); run("t11", "lint11", "npm run lint", { status: "completed", exitCode: 0 }); run("t11", "pull", "git pull && npm test", { status: "failed", exitCode: 1 }, false); assert.deepEqual(await check(), ["npm test", null]);
+  run("t12", "test12", "npm test"); run("t12", "lint12", "npm run lint", { status: "completed", exitCode: 0 }); run("t12", "test12", "npm test", { status: "failed", exitCode: 134 }, false); assert.deepEqual(await check(), ["npm test", false], "it ran out of memory: a check by itself, so that is no pass");
   assert.equal((w.state.scene as unknown as { checksOpen: Map<string, unknown> }).checksOpen.size, 0, "nothing is kept of a Turn that is over");
 });
 test("a check of one Session says nothing over the one another Session runs", async t => {
