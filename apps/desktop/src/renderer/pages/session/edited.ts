@@ -8,7 +8,7 @@
 export interface Edited { at: number; since: number; unsure?: true }
 /** `changed`: the Turn's own record counts files. */
 export interface TurnSeen { id: string; startedAt: string | null; running: boolean; changed: boolean }
-/** `edits`: a step that changes files. `command`: a command, which may. `ended`: it is over. */
+/** `edits`: a step that changes files. `command`: a command or another tool, which may. `ended`: it is over. */
 export interface StepSeen { id: string; turnId: string; edits: boolean; command: boolean; ended: boolean }
 
 export interface Watch {

@@ -7,7 +7,7 @@ import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { alreadyThere, byHand, FILES, filesHost, noPreview, ofFiles, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
-import { toLoad, watchTyping } from "./preview-page";
+import { toLoad, watchLoading, watchTyping } from "./preview-page";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
@@ -255,6 +255,7 @@ export class Previews implements PreviewHost {
     shutContents(contents);
     // Ahead of what says where the page is: the new address is not told with what was typed into the old one.
     watchTyping(contents, say);
+    const loading = watchLoading(contents);
     contents.on("login", (event, _details, auth, callback) => {
       if (!auth.isProxy || auth.host !== "127.0.0.1" || auth.port !== proxy.port) return;
       event.preventDefault();
@@ -289,7 +290,7 @@ export class Previews implements PreviewHost {
       this.put(entry);
     });
     contents.on("did-navigate-in-page", (_event, url, isMainFrame) => { if (isMainFrame) say({ ...where(url), ...taken(where(url)) }); });
-    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: Date.now() }); } });
+    contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: loading() }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
       if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });

@@ -29,14 +29,14 @@ type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 /**
  * A service stopped and started again on the same port leaves the preview on the stopped one's page: it is opened once more. Only when everything
  * now listening on the port the page is on started after that page was loaded: a page loaded since, by hand or by itself, is left as it is, and so
- * is one that was never cut off. Each age is told by one clock: a process's by the service's, the page's by this computer's.
+ * is one that was never cut off, or one typed into. Each age is told by one clock: a process's by the service's, the page's by this computer's.
  */
 function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | null, again: () => void): void {
   // When the list got here.
   const got = useMemo(() => Date.now(), [processes]);
-  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null;
+  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null, typed = !!state?.typedAt;
   useEffect(() => {
-    if (on === null || loaded === null || !processes) return;
+    if (on === null || loaded === null || typed || !processes) return;
     const listening = processes.services.filter(service => service.port === on);
     if (listening.length && listening.every(service => got - (Date.parse(processes.asOf) - Date.parse(service.since)) > loaded)) again();
   }, [processes, on, loaded]);
@@ -270,7 +270,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     <div className="@container flex min-h-0 flex-1 flex-col">
       {/* Short of room, what stands after the address goes to a second line: the narrowest window leaves this half 191px. */}
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
-        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
+        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => { props.chose?.(true); preview.back(); }} />
         <span className="relative flex-none">
           <IconButton compact label={behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
           {behind && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}

@@ -23,7 +23,7 @@ export function useEdited(session: OwnSession, chat: Snapshot<ChatView>): readon
       if (entry.kind !== "tool" || !entry.turnId) return [];
       const kind = stepKind(entry);
       const ended = entry.state !== "running" && entry.state !== "pending";
-      return [{ id: entry.id, turnId: entry.turnId, edits: ended && (kind === "edit" || !!entry.files?.length), command: kind === "command", ended }];
+      return [{ id: entry.id, turnId: entry.turnId, edits: ended && (kind === "edit" || !!entry.files?.length), command: kind === "command" || kind === "tool", ended }];
     });
     let kept = memory.get(key), unclear: string[] = [];
     if (kept) unclear = watch(kept, turns, steps, Date.now());

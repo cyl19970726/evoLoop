@@ -81,7 +81,7 @@ test("a Turn that only ran commands and is not the latest when it is seen to be 
   assert.equal(stale(kept.edits, { ...page, loadedAt: 50, usedAt: 160 }, false, fresh()), "mark", "what they typed during the first is still there");
 });
 
-const page = { state: "ready" as const, loadedAt: 100 as number | null, usedAt: null as number | null, message: null as string | null };
+const page = { state: "ready" as const, loadedAt: 100 as number | null, usedAt: null as number | null, typedAt: null as number | null, message: null as string | null };
 const edits = [{ at: 200, since: 150 }];
 const fresh = () => ({ reloaded: null as number | null, marked: null as number | null });
 
@@ -98,7 +98,8 @@ test("a page loaded before the change is read again, one loaded after it is left
 test("a page somebody is at is not read again: it is marked, and stays marked", () => {
   assert.equal(stale(edits, page, true, fresh()), "mark", "picking, or picked and not sent");
   assert.equal(stale(edits, { ...page, usedAt: 160 }, false, fresh()), "mark", "clicked or typed in during the Turn");
-  assert.equal(stale(edits, { ...page, usedAt: 120 }, false, fresh()), "reload", "before the Turn");
+  assert.equal(stale(edits, { ...page, usedAt: 120 }, false, fresh()), "reload", "clicked before the Turn");
+  assert.equal(stale(edits, { ...page, usedAt: 120, typedAt: 120 }, false, fresh()), "mark", "typed into before the Turn: reading it again loses that all the same");
   assert.equal(stale(edits, page, false, { reloaded: null, marked: 200 }), "mark", "let go of since: still theirs to read again");
   assert.equal(stale(edits, { ...page, loadedAt: 250 }, false, { reloaded: null, marked: 200 }), null, "read again by hand");
   assert.equal(stale(edits, { ...page, message: stuckPage }, false, fresh()), "mark", "one that does not answer is not ended for it");
