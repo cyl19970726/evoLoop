@@ -176,9 +176,10 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await shot(page, "broke-off");
     const more = card(page).getByRole("button", { name: "看详情" });
     assert.equal(await card(page).getByText("stream disconnected").count(), 0);
-    await more.click(); await card(page).getByText("stream disconnected").waitFor({ timeout: 3_000 });
+    await stood(page); await more.click(); await card(page).getByText("stream disconnected").waitFor({ timeout: 3_000 });
     assert.equal(await more.getAttribute("aria-expanded"), "true");
-    await more.click(); await card(page).getByText("stream disconnected").waitFor({ state: "detached", timeout: 3_000 });
+    // The card has just grown: it takes no press until it has stood still for a moment (settle.ts).
+    await stood(page); await more.click(); await card(page).getByText("stream disconnected").waitFor({ state: "detached", timeout: 3_000 });
   });
 
   await t.test("out of quota: what to do, and no button; once there is quota again the button is there, as the card said", async t => {
