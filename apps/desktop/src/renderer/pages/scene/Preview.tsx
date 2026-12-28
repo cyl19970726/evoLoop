@@ -23,6 +23,23 @@ const notOurs = "只能看这个会话在本机开的服务。";
 const startWords = "把能在预览里看的服务开起来，开好告诉我地址。";
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 
+/**
+ * What listened on the port each session's preview shows, when last seen: kept over leaving the tab, as the view keeps its page. A service stopped
+ * and started again leaves that page cut off, so it is opened once more. One of the processes still there: it was never cut off, and is left alone.
+ */
+const served = new Map<string, { port: number; pids: number[] }>();
+function useOpenAgain(sessionId: string, port: number | null, services: ReadonlyArray<{ pid: number; port: number }>, again: () => void): void {
+  const pids = services.filter(service => service.port === port).map(service => service.pid).sort((a, b) => a - b), seen = pids.join(" ");
+  useEffect(() => {
+    // Nothing listens just now: what was there before is what the page on screen came from.
+    if (port === null || !pids.length) return;
+    const was = served.get(sessionId);
+    served.set(sessionId, { port, pids });
+    // Another port is asked for anew as it is.
+    if (was && was.port === port && !was.pids.some(pid => pids.includes(pid))) again();
+  }, [sessionId, port, seen]);
+}
+
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
   const processes = useSteadyRead("scene.processes", {});
@@ -90,6 +107,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
 
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
+  useOpenAgain(props.sessionId, shownPort, services, () => preview?.reload());
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
