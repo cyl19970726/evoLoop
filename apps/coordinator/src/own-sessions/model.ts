@@ -3,7 +3,7 @@ import type { OwnSessionChoice, OwnSessionModelChange, OwnSessionModelNow, OwnSe
 import { ownSessionModelRefusals, ownSessionOldModelSpent, type OwnSession, type OwnSessionModel, type OwnSessionModelRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError, type Reader, type UnitOfWork } from "@evoloop/contracts/ports";
 import { QUOTA_SPENT_SUMMING_UP, type RuntimeModelList, type RuntimeProvider } from "@evoloop/contracts/runtime";
-import type { SessionRecoveryCommand } from "@evoloop/contracts/session-recovery";
+import type { SessionRecoveryCommand, SessionRecoveryGate } from "@evoloop/contracts/session-recovery";
 import { KNOWN_REASONING_EFFORTS } from "@evoloop/core";
 
 /**
@@ -16,6 +16,8 @@ export interface OwnSessionModelDeps {
   refresh(): Promise<void>;
   newId(): string;
   nudge(): void;
+  /** For the names people know the models by. */
+  configuration?(): Promise<{ ownSessions?: { projects: ReadonlyArray<{ projectId: string; models: readonly OwnSessionModel[] }> } | undefined }>;
   /** The engine's own list; null when this instance does not drive it. Absent: nobody can ask. */
   models?(runtime: RuntimeProvider): Promise<RuntimeModelList | null>;
   /** What only the engine can tell about a change, asked before it is saved; throws why not. */
@@ -29,6 +31,8 @@ export interface ModelLevels { efforts: string[]; defaultEffort: string | null }
 const LIST_MS = 3_000;
 /** A Session is between two states for a moment, as while words are on their way to the engine: tried again this often, this long. */
 const AGAIN_MS = 300, AGAIN_FOR_MS = 3_000;
+/** A gate that did not open is not tried again before that. */
+const OPEN_AGAIN_MS = 60_000;
 const PASSING = ["SESSION_BUSY", "VERSION_CONFLICT", "EXECUTION_PROFILE_CONFLICT"];
 /** Failures that are the model's own, or its account's: another one may well answer. */
 const OF_THE_MODEL: Record<string, (name: string) => string> = {
@@ -64,6 +68,8 @@ function inWords(error: unknown): unknown {
 export class OwnSessionModelWork {
   /** What was said once about a Session whose engine did not take a model and that could not be put back yet. */
   private readonly told = new Set<string>();
+  /** When a gate was last tried without anybody having pressed anything, by Session and by which closing of it. */
+  private readonly tried = new Map<string, number>();
   constructor(private readonly deps: OwnSessionModelDeps) {}
 
   /** What the engine says a model takes; null for one it does not list. The whole is null when its list cannot be had now. */
@@ -91,16 +97,24 @@ export class OwnSessionModelWork {
   private read<T>(record: OwnSessionRecord, action: (reader: Reader) => Promise<T>) { return this.deps.uow.read(record.projectId, action); }
 
   /** What clients see of it. `now`: what the Session's profile says; null while it has none. */
-  shown(record: OwnSessionRecord, now: OwnSessionModelNow | null): Pick<OwnSession, "model" | "effort" | "next" | "modelProblem" | "modelRefused"> {
-    const change = record.modelChange, waits = pendingIn(change), of = ({ model, name }: OwnSessionChoice) => ({ model, name, runtime: record.runtime });
+  async shown(record: OwnSessionRecord, now: OwnSessionModelNow | null): Promise<Pick<OwnSession, "model" | "effort" | "next" | "modelProblem" | "modelRefused">> {
+    const name = await this.names(record), change = record.modelChange, waits = pendingIn(change), of = ({ model, name }: OwnSessionChoice) => ({ model, name, runtime: record.runtime });
     // The next words go by the profile, whatever the record has come to know of it.
-    const next = now ? { model: now.model, name: this.nameOf(record, now.model), effort: now.effort } : chosen(record);
-    const runs = waits && now && !now.begun ? waits.from : next;
+    const next = now ? { model: now.model, name: name(now.model), effort: now.effort } : chosen(record), last = now?.last;
+    // Until a Turn begins with it, what is in use is what the newest one was asked with: the one that runs, else the one that answered.
+    const runs = now && !now.begun && (waits || last?.running) ? last ? { ...last, name: name(last.model) } : waits?.from ?? next : next;
     return { model: of(runs), effort: runs.effort, next: same(runs, next) ? null : { model: of(next), effort: next.effort },
       modelProblem: change?.refused?.why ?? null, modelRefused: change?.refused ? { model: of(change.to), effort: change.to.effort, code: change.refused.code } : null };
   }
-  private nameOf(record: OwnSessionRecord, model: string): string {
-    return [chosen(record), record.modelChange?.from, record.modelChange?.to].find(value => value?.model === model)?.name ?? model;
+  private async names(record: OwnSessionRecord): Promise<(model: string) => string> {
+    const offered = (await this.deps.configuration?.())?.ownSessions?.projects.find(value => value.projectId === record.projectId)?.models.filter(value => value.runtime === record.runtime) ?? [];
+    return model => [...offered, chosen(record), record.modelChange?.from, record.modelChange?.to].find(value => value?.model === model)?.name ?? model;
+  }
+  /** What the Session goes back to when the engine does not take what waits: the one that answered last. One that runs has yet to. */
+  private standing(record: OwnSessionRecord, { last }: OwnSessionModelNow, name: (model: string) => string): OwnSessionChoice {
+    const waits = pendingIn(record.modelChange);
+    if (!waits) return chosen(record);
+    return last && !last.running && !same(last, waits.from) ? { model: last.model, name: name(last.model), effort: last.effort } : waits.from;
   }
 
   /** What is to be changed, before anything is: refused with why not, and nothing done. */
@@ -122,20 +136,24 @@ export class OwnSessionModelWork {
     const levels = await this.levels(target.runtime) ?? fail("MODEL_CATALOG_UNAVAILABLE", "没换成：现在读不到引擎的模型列表，稍后再试。");
     return this.levelFor(target.runtime, levels(target.model), asked, current);
   }
-  /** Has the Session's next Turn asked with it. Done already, it does nothing: what stands on the Session is what counts. */
-  async revise(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string): Promise<void> {
+  /**
+   * Has the Session's next Turn asked with it. Done already, it does nothing: what stands on the Session is what counts. `instead`: only as long as this one
+   * stands there; false when somebody has put another in its place, and then nothing is done.
+   */
+  async revise(principal: Principal, record: OwnSessionRecord, model: string, effort: string | null, reason: string, instead?: { model: string; effort: string | null }): Promise<boolean> {
     for (const until = Date.now() + AGAIN_FOR_MS; ;) {
       const session = await this.read(record, reader => reader.getRuntimeSession(record.sessionId)), head = session?.executionProfile?.revision;
       if (!session || !head) return fail("SESSION_NOT_READY", "没换成：这个会话还没准备好，稍后再试。");
       const had = head.reasoningEffort ?? null;
-      if (head.model === model && had === effort) return;
+      if (head.model === model && had === effort) return true;
+      if (instead && !(head.model === instead.model && had === instead.effort)) return false;
       const command = { type: "runtime.session.executionProfile.revise" as const, projectId: record.projectId, operationId: this.deps.newId(), sessionId: session.id, expectedVersion: session.version,
         expectedExecutionProfileRevisionId: head.revisionId, model, ...(effort !== null || had !== null ? { reasoningEffort: effort } : {}), sandbox: "danger-full-access" as const, approvalPolicy: "never" as const,
         reason, evidenceRef: `own-session:${record.id}` };
       try {
         await this.deps.preflightModel?.(principal, command);
         const result = await this.deps.execute(principal, command);
-        if (result.status === "applied") return;
+        if (result.status === "applied") return true;
         throw new DomainError(result.code, result.message);
       } catch (error) {
         if (!(error instanceof DomainError && PASSING.includes(error.code)) || Date.now() > until) throw inWords(error);
@@ -146,9 +164,7 @@ export class OwnSessionModelWork {
   /** The record after the owner's change was saved on the Session, in the transaction that writes it. */
   async after(record: OwnSessionRecord, target: OwnSessionModel, reader: Pick<Reader, "ownSessions">): Promise<OwnSessionRecord> {
     const now = await store(reader).modelNow(record.sessionId) ?? fail("SESSION_NOT_READY", "没换成：这个会话还没准备好，稍后再试。");
-    const waits = pendingIn(record.modelChange), answered = !!waits && (await store(reader).turnsSince(record.sessionId, waits.at)).some(turn => turn.state === "completed");
-    // Changed again before the last one was answered with: what goes back, if it has to, is still the one that answered last.
-    const from = waits && !answered ? waits.from : chosen(record), to = { model: now.model, name: now.model === target.model ? target.name : this.nameOf(record, now.model), effort: now.effort };
+    const name = await this.names(record), from = this.standing(record, now, name), to = { model: now.model, name: now.model === target.model ? target.name : name(now.model), effort: now.effort };
     return { ...record, model: to.model, modelName: to.name, effort: to.effort, modelChange: same(from, to) ? null : { from, to, at: now.since, refused: null } };
   }
 
@@ -157,18 +173,23 @@ export class OwnSessionModelWork {
    * answered before, and takes words again. Returns what is to be written on the record; null when nothing is.
    */
   async follow(record: OwnSessionRecord, owner: () => Promise<Principal | null>): Promise<Partial<OwnSessionRecord> | null> {
-    const waits = pendingIn(record.modelChange);
+    let waits = pendingIn(record.modelChange);
     const { now, turns } = await this.read(record, async reader => ({ now: await store(reader).modelNow(record.sessionId), turns: waits ? await store(reader).turnsSince(record.sessionId, waits.at) : [] }));
     if (!now) return null;
+    const name = await this.names(record), standing = this.standing(record, now, name);
     if (waits) {
       if (turns.some(turn => turn.state === "completed")) return { modelChange: null };
+      // The one before was still at work when it was changed again, and has answered since.
+      waits = { ...waits, from: standing };
       const refused = await this.refusal(record, waits, now, turns[0]);
       if (refused === "answered") return { modelChange: null };
       if (refused) return this.goBack(record, waits, now, turns[0], refused, owner);
     }
-    if (same(now, record)) return null;
+    // A Turn that ran when it was changed failed only then, for the sake of the model it was asked with: nothing is left to wait for.
+    if (!now.begun) await this.openGateSince(record, owner, now.since);
+    if (same(now, record)) return waits && !same(waits.from, record.modelChange!.from) ? { modelChange: waits } : null;
     // Changed by another way than this Session's own menu.
-    const from = waits?.from ?? chosen(record), to = { model: now.model, name: this.nameOf(record, now.model), effort: now.effort };
+    const from = standing, to = { model: now.model, name: name(now.model), effort: now.effort };
     return { model: to.model, modelName: to.name, effort: to.effort, modelChange: same(from, to) ? null : { from, to, at: now.since, refused: null } };
   }
   private async refusal(record: OwnSessionRecord, { from, to }: OwnSessionModelChange, now: OwnSessionModelNow, last: OwnSessionTurnEnd | undefined): Promise<NonNullable<OwnSessionModelChange["refused"]> | "answered" | null> {
@@ -196,7 +217,8 @@ export class OwnSessionModelWork {
           if (!levels) return null;
           effort = this.levelFor(record.runtime, levels(from.model), null, to.effort);
         }
-        await this.revise(principal, record, from.model, effort, "引擎没有接受新模型，换回原来的");
+        // Its owner chose another in the meantime: that is what counts, and the next look goes by it.
+        if (!await this.revise(principal, record, from.model, effort, "引擎没有接受新模型，换回原来的", to)) return null;
       }
       if (last) await this.openGate(principal, record);
     } catch (error) {
@@ -216,14 +238,30 @@ export class OwnSessionModelWork {
    * with the person who looks at it. Where the quota of the model it has now is spent as well, the end of that pause opens it.
    */
   async openGate(principal: Principal, record: OwnSessionRecord): Promise<void> {
-    const gate = await this.read(record, async reader => {
+    const gate = await this.closedGate(record);
+    if (gate) await this.open(principal, record, gate);
+  }
+  /** The same with nobody pressing: only for a Turn that began before the change, and not again and again where it is refused. */
+  private async openGateSince(record: OwnSessionRecord, owner: () => Promise<Principal | null>, since: string): Promise<void> {
+    const gate = await this.closedGate(record, since), key = `${record.sessionId}:${gate?.version}`;
+    if (!gate || Date.now() - (this.tried.get(key) ?? 0) < OPEN_AGAIN_MS) return;
+    const principal = await owner();
+    if (!principal) return;
+    if (this.tried.size > 500) this.tried.clear();
+    this.tried.set(key, Date.now());
+    try { await this.open(principal, record, gate); this.deps.nudge(); }
+    catch (error) { if (!(error instanceof DomainError)) throw error; }
+  }
+  private closedGate(record: OwnSessionRecord, before?: string) {
+    return this.read(record, async reader => {
       const gate = await reader.recovery?.getRecoveryGate(record.sessionId);
       if (gate?.phase !== "blocked" || gate.causeKind !== "message" || !gate.causeId || gate.queueId || gate.claimId) return null;
       const turn = await reader.sessionMessages?.getSessionMessageProcessing(gate.causeId);
-      if (turn?.state !== "failed" || turn.interruptOperationId || !OF_THE_MODEL[turn.failureCategory ?? ""]) return null;
+      if (turn?.state !== "failed" || turn.interruptOperationId || !OF_THE_MODEL[turn.failureCategory ?? ""] || before && turn.startedAt >= before) return null;
       return await reader.recovery?.getHoldOfSession(record.sessionId) ? null : gate;
     });
-    if (!gate) return;
+  }
+  private async open(principal: Principal, record: OwnSessionRecord, gate: SessionRecoveryGate): Promise<void> {
     // Refused: somebody else decided first, or it is at work again.
     await this.deps.execute(principal, { type: "runtime.session.recovery.resume", projectId: record.projectId, operationId: this.deps.newId(), sessionId: record.sessionId,
       expectedVersion: gate.version, expectedCauseId: gate.causeId, resumeMessageId: gate.resumeMessageId, reason: "换了模型，接着做", evidenceRef: `own-session:${record.id}` });

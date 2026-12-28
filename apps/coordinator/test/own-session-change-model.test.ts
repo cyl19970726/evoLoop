@@ -48,6 +48,22 @@ test("refused, and nothing changes: a model that is not offered, somebody else's
   assert.equal(await revisions(), before); assert.deepEqual((await view()).model, kimi);
 });
 
+test("changed again while the new one runs: that one is in use, and what the Session goes back to once it has answered", async () => {
+  await change(SOL, "low"); const before = (await asked()).length; await words("听开关的"); await until("asked", asked, turns => turns.length === before + 1);
+  const { session } = await change(KIMI, "high"); assert.deepEqual([session.model, session.effort, session.next], [sol, "low", { model: kimi, effort: "high" }]);
+  const back = async () => (await rows("SELECT model_change->'from'->>'model' AS model FROM own_session WHERE own_session_id=$1", [id]))[0]!.model;
+  assert.equal(await back(), KIMI); tell("完"); await over(id); await until("it has answered", back, model => model === SOL);
+  await words("不收这个型号"); const refused = await until("back", view, value => value.modelProblem !== null && value.activity === "idle");
+  assert.deepEqual([refused.model, refused.effort, refused.next], [sol, "low", null]); assert.match(refused.modelProblem, /^没换成，还在用 GPT：Kimi /);
+  await change(KIMI, "low"); await say("接着做"); await settled();
+});
+
+test("changed while a Turn runs that only then fails for its model's sake: the words after it go to the new one, with nobody pressing anything", async () => {
+  await words("听开关的"); await until("at work", view, value => value.activity === "working"); await change(SOL, "low"); tell("满");
+  await until("it has failed", () => rows("SELECT 1 FROM session_message_processing p JOIN own_session o ON o.session_id=p.session_id WHERE o.own_session_id=$1 AND p.failure_category='context_window_exceeded'", [id]), found => found.length === 1);
+  await say("接着做"); assert.deepEqual((await asked()).at(-1), [SOL, "low"]); await settled(); await change(KIMI, "low"); await say("接着做"); await settled();
+});
+
 test("a level the model does not take gives way to its own default, and the reply says so; asked twice under one number it is done once", async () => {
   const press = await request(KIMI, "medium"), first = await ok(`/own-sessions/${id}/model`, press), count = await revisions();
   assert.deepEqual([first.session.next, first.effortInstead], [{ model: kimi, effort: "high" }, { asked: "medium", used: "high" }]);

@@ -11,7 +11,7 @@
  *           `runtime.nativeUserInputRoles` (integrations.json); stand.ts turns both on for the stand's own roles.
  *   读几个文件  six files read and two commands run, then an answer with a list, a table and a block of code.
  *   听开关的  goes on until told otherwise, and says what it used as it begins and at each new word in <stand>/switch/turn: `用` and it goes
- *           on, `完` and it ends, `断` and this program ends without another word.
+ *           on, `完` and it ends, `满` and it fails because the conversation no longer fits the model, `断` and this program ends without another word.
  *   出错    the same test fails twice, then the Turn ends in an error: the model service is out of reach.
  *   不收这个型号  the model service refuses the request at once, and there is no answer: what a Session's next model gives when its account may not use it.
  *   没额度  the same, with its quota spent.
@@ -159,7 +159,7 @@ async function special(thread, turnId, text, item) {
     let heard = word(); uses();
     while (!active.stop) {
       const now = word();
-      if (now && now !== heard) { heard = now; uses(); if (now.startsWith("完")) break; if (now.startsWith("断")) process.exit(1); }
+      if (now && now !== heard) { heard = now; uses(); if (now.startsWith("完")) break; if (now.startsWith("满")) return { error: { message: "The conversation is too long for this model", codexErrorInfo: "contextWindowExceeded" } }; if (now.startsWith("断")) process.exit(1); }
       await pause(50);
     }
   } else if (text.includes("原地打转")) {

@@ -14,7 +14,7 @@ const listed = (...options: Array<[string, string[], string | null, string?]>): 
   options: options.map(([model, supportedReasoningEfforts, defaultReasoningEffort, resolvedModel]) => ({ model, supportedReasoningEfforts, defaultReasoningEffort, ...(resolvedModel ? { resolvedModel } : {}) })) });
 const engine = listed(["a", ["low", "medium"], "medium"], ["b", ["low", "high", "ultra"], "high"]);
 const change = (over: Partial<OwnSessionModelChange> = {}): OwnSessionModelChange => ({ from: A, to: B, at, refused: null, ...over });
-const now = (over: Partial<OwnSessionModelNow> = {}): OwnSessionModelNow => ({ model: "b", effort: "high", since: at, begun: true, rejected: false, ...over });
+const now = (over: Partial<OwnSessionModelNow> = {}): OwnSessionModelNow => ({ model: "b", effort: "high", since: at, begun: true, rejected: false, last: null, ...over });
 const ended = (over: Partial<OwnSessionTurnEnd> = {}): OwnSessionTurnEnd => ({ messageId: "m", nativeTurnId: "t", state: "failed", failure: null, failureCategory: "provider_rejected", stopped: false, ...over });
 const failsWith = (code: string, words?: RegExp) => (error: unknown) => (error as { code: string }).code === code && (!words || words.test((error as Error).message));
 
@@ -76,23 +76,26 @@ test("a change is asked with what stands, tried again while the Session is betwe
   }
 });
 
-test("shown is what answers now and, beside it, what the next words get; after a refusal the one before, and why", () => {
+test("shown is what answers now and, beside it, what the next words get; after a refusal the one before, and why", async () => {
   const { work } = session(null), waiting = recordWith({ model: "b", modelName: "乙", effort: "high", modelChange: change() }), of = ({ model, name }: { model: string; name: string }) => ({ model, name, runtime: "codex" });
-  assert.deepEqual(work.shown(recordWith(), null), { model: of(A), effort: null, next: null, modelProblem: null, modelRefused: null });
-  assert.deepEqual(work.shown(waiting, now({ begun: false })), { model: of(A), effort: null, next: { model: of(B), effort: "high" }, modelProblem: null, modelRefused: null });
-  assert.deepEqual(work.shown(waiting, now()), { model: of(B), effort: "high", next: null, modelProblem: null, modelRefused: null }, "a Turn runs with it");
+  assert.deepEqual(await work.shown(recordWith(), null), { model: of(A), effort: null, next: null, modelProblem: null, modelRefused: null });
+  assert.deepEqual(await work.shown(waiting, now({ begun: false })), { model: of(A), effort: null, next: { model: of(B), effort: "high" }, modelProblem: null, modelRefused: null });
+  assert.deepEqual(await work.shown(waiting, now()), { model: of(B), effort: "high", next: null, modelProblem: null, modelRefused: null }, "a Turn runs with it");
   const refused = recordWith({ modelChange: change({ refused: { why: "没换成", code: null } }) });
-  assert.deepEqual(work.shown(refused, now({ model: "a", effort: null, begun: false })), { model: of(A), effort: null, next: null, modelProblem: "没换成", modelRefused: { model: of(B), effort: "high", code: null } });
-  assert.equal(work.shown(recordWith(), now({ model: "c", effort: null })).model.name, "c", "changed elsewhere to one the record does not know");
+  assert.deepEqual(await work.shown(refused, now({ model: "a", effort: null, begun: false })), { model: of(A), effort: null, next: null, modelProblem: "没换成", modelRefused: { model: of(B), effort: "high", code: null } });
+  assert.equal((await work.shown(recordWith(), now({ model: "c", effort: null }))).model.name, "c", "changed elsewhere to one the record does not know");
+  const named = session(null, [], { configuration: async () => ({ ownSessions: { projects: [{ projectId: "p", models: [{ model: "c", name: "别家的丙", runtime: "claude" }, { model: "c", name: "丙", runtime: "codex" }] }] } }) }).work;
+  assert.equal((await named.shown(recordWith(), now({ model: "c", effort: null }))).model.name, "丙", "the project does");
 });
 
 test("changed again before the last one answered: what it goes back to is still the one that answered; changed back, nothing is kept", async () => {
   const target = (model: string) => ({ model, name: model, runtime: "codex" as const });
-  const after = (record: OwnSessionRecord, stands: OwnSessionModelNow, turns: OwnSessionTurnEnd[] = []) => session(stands).work.after(record, target(stands.model), { ownSessions: { modelNow: async () => stands, turnsSince: async () => turns } } as never);
+  const after = (record: OwnSessionRecord, stands: OwnSessionModelNow) => session(stands).work.after(record, target(stands.model), { ownSessions: { modelNow: async () => stands } } as never);
+  const last = { model: "b", effort: "high" };
   const waiting = recordWith({ model: "b", modelName: "乙", effort: "high", modelChange: change() });
   assert.deepEqual((await after(recordWith(), now({ begun: false }))).modelChange, { from: A, to: { ...B, name: "b" }, at, refused: null });
-  assert.deepEqual((await after(waiting, now({ model: "c", effort: null }))).modelChange!.from, A); assert.deepEqual((await after(waiting, now({ model: "c", effort: null }), [ended()])).modelChange!.from, A, "a failed Turn is no answer");
-  assert.deepEqual((await after(waiting, now({ model: "c", effort: null }), [ended({ state: "completed" })])).modelChange!.from, B);
+  assert.deepEqual((await after(waiting, now({ model: "c", effort: null }))).modelChange!.from, A); assert.deepEqual((await after(waiting, now({ model: "c", effort: null, last: { ...last, running: true } }))).modelChange!.from, A, "a Turn that runs has not answered yet");
+  assert.deepEqual((await after(waiting, now({ model: "c", effort: null, last: { ...last, running: false } }))).modelChange!.from, B);
   assert.equal((await after(waiting, now({ model: "a", effort: null }))).modelChange, null);
 });
 
