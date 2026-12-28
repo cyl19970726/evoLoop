@@ -1,4 +1,4 @@
-// A new own Session goes on from another one (docs/architecture/own-sessions.md §2): what that one's worktree has now is there in the new one, committed or not as it was,
+// A new own Session goes on from another one (docs/architecture/own-sessions.md §4): what that one's worktree has now is there in the new one, committed or not as it was,
 // and nothing there is touched. Real git, no database.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
