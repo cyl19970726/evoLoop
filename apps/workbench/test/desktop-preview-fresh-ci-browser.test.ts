@@ -250,4 +250,103 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     await page.waitForFunction(() => (window as any).sent.filter((item: any) => item[0] === "preview.go").length === 2, undefined, { timeout: 5_000 });
     assert.equal((await sent("preview.go"))[1].keep, undefined);
   });
+
+  await t.test("picking says what to press, and pressing the button again calls it off", async t => {
+    const { page } = await entered(t);
+    await shows(page);
+    const pick = page.getByRole("button", { name: "选取元素" }), picking = page.getByRole("button", { name: "点一下要改的地方" });
+    await pick.click();
+    await picking.waitFor({ timeout: 5_000 });
+    assert.equal(await picking.getAttribute("aria-pressed"), "true");
+    assert.match(await picking.innerText(), /点一下要改的地方/);
+    await picking.click();
+    await pick.waitFor({ timeout: 5_000 });
+    assert.equal(await pick.getAttribute("aria-pressed"), "false");
+  });
+
+  /** What runs has changed: the service says so, and the page reads it again. */
+  async function serving(page: any, processes: unknown) {
+    await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, processes);
+    await push(page, "scene", { what: ["processes"] });
+    await settle(page);
+    await page.waitForTimeout(100);
+  }
+  const gone = { ...listening, services: [] };
+
+  await t.test("a server that stopped can be asked for again: one button, and none for a page that fails while its server listens", async t => {
+    const { page, sent } = await entered(t);
+    const start = page.getByRole("button", { name: "让它开起来" }), again = page.getByRole("button", { name: "重读" });
+    await shows(page, { state: "failed", message: "这个页面崩了。" });
+    await again.waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 0);
+    await serving(page, gone);
+    await start.waitFor({ timeout: 5_000 });
+    assert.equal(await start.count(), 1);
+    await start.click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把能在预览里看的服务开起来，开好告诉我地址。"]);
+  });
+
+  const other = { ...listening, services: [{ ...listening.services[0]!, pid: 2, port: 4000 }] };
+  const start = (page: any) => page.getByRole("button", { name: "让它开起来" });
+
+  await t.test("while another server listens, the button says which one stopped; none for a port never seen here, or for a list that could not be read", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page);
+    await shows(page, { port: 5173, state: "failed", message: "没有服务在听，或这个端口不是这个会话起的。" });
+    await serving(page, other);
+    assert.equal(await start(page).count(), 0);
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await start(page).waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).fails = { "scene.read": { code: "UNAVAILABLE", message: "读不到。" } }; });
+    await push(page, "scene", { what: ["processes"] });
+    await settle(page);
+    await page.waitForTimeout(100);
+    assert.equal(await start(page).count(), 0, "not on the strength of an old list");
+    await page.evaluate(() => { (window as any).fails = undefined; });
+    await serving(page, other);
+    await start(page).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把 localhost:3000 的服务重新开起来，开好告诉我地址。"]);
+  });
+
+  await t.test("why it could not be asked is still said after the page has tried again by itself", async t => {
+    const { page } = await entered(t);
+    await shows(page);
+    // The one beside 重读, which is taken down while the page is read again: the address is one the person said.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(true, { ...words("a", "[看页面](http://localhost:3000/)"), role: "assistant" })) });
+    await page.getByRole("link", { name: "看页面" }).click();
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await serving(page, gone);
+    await page.evaluate(() => { (window as any).fails = { "chat.send": { code: "UNAVAILABLE", message: "现在送不出去。" } }; });
+    await start(page).click();
+    await page.getByText("现在送不出去。").waitFor({ timeout: 5_000 });
+    await shows(page, { state: "loading" });
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await page.getByText("现在送不出去。").waitFor({ timeout: 5_000 });
+    // Once the page has been read, what went wrong before is over.
+    await shows(page);
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await start(page).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("现在送不出去。").count(), 0);
+  });
+
+  await t.test("with the address said by the person, the button stands beside reading again", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(true, { ...words("a", "[看页面](http://localhost:3000/)"), role: "assistant" })) });
+    await page.getByRole("link", { name: "看页面" }).click();
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await serving(page, gone);
+    await page.getByRole("button", { name: "让它开起来" }).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("button", { name: "让它开起来" }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "重读" }).count(), 1);
+    // Said by the person, the page stays on that port with nothing listening: the button names it.
+    await page.getByRole("button", { name: "让它开起来" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把 localhost:3000 的服务重新开起来，开好告诉我地址。"]);
+    // A file that cannot be read is no server to start.
+    await shows(page, { port: 0, path: "/index.html", state: "failed", message: "读不到这个文件。" });
+    assert.equal(await page.getByRole("button", { name: "让它开起来" }).count(), 0);
+  });
 });
