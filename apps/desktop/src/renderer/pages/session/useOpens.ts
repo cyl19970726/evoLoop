@@ -16,8 +16,8 @@ const memory = new Map<string, { watched: Watched; mark: boolean }>();
 /** A server that has only just begun may not answer yet: asked again after these. */
 const again = [2_000, 6_000];
 
-/** At the terminal of the right half: what turning away would take from under their fingers. */
-export const typingInTerminal = (): boolean => !!document.activeElement?.closest('.xterm, [role="tabpanel"][aria-label="终端"] :is(input, textarea)');
+/** The cursor is on the right half, in its terminal or in a box of one of its tabs: turning away would take that from under their fingers. */
+export const typingOnTheRight = (): boolean => !!document.activeElement?.closest('.xterm, [role="tabpanel"] :is(input, textarea, [contenteditable])');
 
 export function useOpensPreview({ session, chat, ready, showing, busy, open }: { session: OwnSession; chat: Snapshot<ChatView>;
   /** How the right half was left has been read: nothing is put over it before. */

@@ -117,6 +117,15 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.equal(await tab(page, /有新的/).count(), 0);
   });
 
+  await t.test("someone writing in a box on the right half is not turned away from it", async t => {
+    const { page, sent } = await entered(t, {});
+    await page.getByRole("tabpanel").evaluate((panel: HTMLElement) => panel.appendChild(document.createElement("textarea")).focus());
+    await serve(page, listening([3000, 1]));
+    await marked(page);
+    await tab(page, "改动", true).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await sent("preview.go"), []);
+  });
+
   await t.test("after they turned to another tab themselves in this Turn, a mark", async t => {
     const { page } = await entered(t, {});
     await tab(page, "文件").click();

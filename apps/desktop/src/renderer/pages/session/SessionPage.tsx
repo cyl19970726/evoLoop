@@ -23,7 +23,7 @@ import { useLeft } from "./left";
 import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
 import { PrAgain } from "./PrAgain";
-import { typingInTerminal, useOpensPreview } from "./useOpens";
+import { typingOnTheRight, useOpensPreview } from "./useOpens";
 
 interface Props { back: { name: string; go: () => void }; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onNew: () => void }
 
@@ -56,7 +56,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const tabs = tabsOf(session), chosen = firstTab(session.mode, right.tab), tab = tabs.includes(chosen) ? chosen : tabs[0]!;
   const picking = useRef(false), onPicking = useCallback((on: boolean) => { picking.current = on; }, []);
   const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview",
-    busy: () => picking.current || right.pointed?.kind === "preview" || typingInTerminal(),
+    busy: () => picking.current || right.pointed?.kind === "preview" || typingOnTheRight(),
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress(next); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
   const { touched } = opens;
