@@ -155,7 +155,7 @@ export const sources: Record<ResourceName, Source> = {
   taskRevisions: { read: from(id => `/tasks/${id}/revisions`) },
   taskHandoffs: { read: from(id => `/tasks/${id}/handoffs?limit=100`) },
   documents: { read: from(() => "/documents?limit=100") },
-  docShelf: { read: readShelf },
+  docShelf: { read: (api, projectId, _id, before) => readShelf(api, projectId, before as ResourceTypes["docShelf"] | undefined), partial: (body: ResourceTypes["docShelf"]) => body.manualUnread === true },
   routines: { read: from(() => "/routine-health") },
   schedules: { read: from(() => "/schedules") },
   occurrences: { read: from(id => `/schedules/${id}/occurrences`) },
