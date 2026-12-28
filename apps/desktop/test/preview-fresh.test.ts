@@ -74,6 +74,13 @@ test("every change is kept, not the last alone: the page may have seen none of t
   assert.deepEqual(unsure.edits, [{ at: 100, since: 100, unsure: true }]);
 });
 
+test("a Turn that only ran commands and is not the latest when it is seen to be over cannot be asked about: it counts at once, as unsure", () => {
+  const kept = firstWatch([turn("t1", true)], [command("s1", "t1")], 100);
+  assert.deepEqual(watch(kept, [turn("t1", false), turn("t2", false)], [command("s1", "t1"), edit("s2", "t2")], 600), []);
+  assert.deepEqual(kept.edits, [{ at: 100, since: 100, unsure: true }, { at: 600, since: 600 }]);
+  assert.equal(stale(kept.edits, { ...page, loadedAt: 50, usedAt: 160 }, false, fresh()), "mark", "what they typed during the first is still there");
+});
+
 const page = { state: "ready" as const, loadedAt: 100 as number | null, usedAt: null as number | null, message: null as string | null };
 const edits = [{ at: 200, since: 150 }];
 const fresh = () => ({ reloaded: null as number | null, marked: null as number | null });

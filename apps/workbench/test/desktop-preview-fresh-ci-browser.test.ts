@@ -18,7 +18,7 @@ const command = { id: "c1", turnId: "t1", nativeItemId: "c1", kind: "tool", name
   exitCode: 0, durationMs: 1, occurredAt: at(1), origin: null };
 const chat = (running: boolean, ...more: unknown[]) => chatOf([asked, ...more], [turn(running ? { state: "running", completedAt: null } : {})], { session: running ? "working" : "idle" });
 const listening = { commands: [], unavailable: null, check: null, asOf: at(10), services: [{ pid: 1, name: "node", port: 3000, since: at(-30), by: "session" }] };
-const changes = (files: unknown[]) => ({ range: "turn", base: null, branch: null, files, truncated: false, asOf: at(2), tree: null, unavailable: null, undo: { available: false, reason: "", restore: null } });
+const changes = (files: unknown[], turnId = "t1") => ({ range: "turn", turnId, base: null, branch: null, files, truncated: false, asOf: at(2), tree: null, unavailable: null, undo: { available: false, reason: "", restore: null } });
 
 test("the desktop pages: the preview beside a session stays fresh", { skip, timeout: 180_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
@@ -172,6 +172,15 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     await shows(page);
     await says(page, true, command);
     await holds(page, [command], [turn(), later(false)]);
+    await maybe(page).waitFor({ timeout: 5_000 });
+    assert.equal(await reloads(sent), 0);
+  });
+
+  await t.test("an answer about a Turn the page has not heard of yet does not say this one changed nothing", async t => {
+    const { page, sent } = await entered(t, {}, { "changes:turn": changes([], "t2") });
+    await shows(page);
+    await says(page, true, command);
+    await says(page, false, command);
     await maybe(page).waitFor({ timeout: 5_000 });
     assert.equal(await reloads(sent), 0);
   });

@@ -74,6 +74,13 @@ test("a start that did not happen leaves the Turn before it the latest; one whos
   const late = (await w.get<SceneChanges>("changes")).body;
   assert.deepEqual([late.files.map(f => f.path), late.undo.available && late.undo.turnId], [["b.txt"], "turn-9"]);
 });
+test("what is said of the latest Turn names that Turn, also one the engine has not begun to run for anyone to see", async t => {
+  const w = await world(t), first = await w.turn(() => w.put("a.txt", "one\n"));
+  assert.equal((await w.get<SceneChanges>("changes?range=turn")).body.turnId, first);
+  const second = await w.turn(() => {});
+  const said = (await w.get<SceneChanges>("changes?range=turn")).body; assert.deepEqual([said.turnId, said.files], [second, []]);
+  assert.equal((await w.get<SceneChanges>("changes")).body.turnId, undefined, "of no other span");
+});
 test("a start refused because a Turn runs leaves that Turn's record as it is, also when it ends in between", async t => {
   for (const between of [false, true]) {
     const w = await world(t); w.state.engine.work = () => w.put("a.txt", "agent\n"); const { id } = await w.engine().startConversationTurn(w.binding(), "words", randomUUID());
