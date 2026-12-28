@@ -849,6 +849,11 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.keyboard.press("Meta+n");
     await trigger.waitFor({ timeout: 5_000 });
     assert.match(await says(), /示例模型 高$/);
+    // In a small window the others give way before the name of the model is gone.
+    await page.setViewportSize({ width: 760, height: 560 });
+    const name = trigger.getByText("示例模型", { exact: true });
+    assert.ok((await name.boundingBox())!.width >= 30, "the name of the model is squeezed out");
+    assert.ok(await page.locator("form").evaluate((element: HTMLElement) => element.scrollWidth <= element.clientWidth), "something is wider than the box");
   });
 
   await t.test("a service that lists no steps gets none drawn and none sent", async t => {
