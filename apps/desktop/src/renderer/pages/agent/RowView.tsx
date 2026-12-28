@@ -11,12 +11,12 @@ import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
 import { inLine, messageIdOf, wentIn } from "./where";
 import { useWholeMessage, useZone, useSceneRead } from "../../data/hooks";
+import { useCalled } from "./called";
 import { DayLine, useMinute } from "./Days";
 import { Sentence } from "./Hover";
 import { readPointed } from "../../../shared/pointed";
 import { Elapsed, RunningCommand, timed } from "./Running";
 import { Withdraw } from "./Withdraw";
-import { personName } from "./words";
 import { CardHead, cardOf, type Latest } from "./StopCard";
 import { clockTime, dayLabel, dayOf, readTime } from "../../../shared/day";
 import { OpenFile, useChatActions } from "./context";
@@ -37,11 +37,11 @@ export function RowView({ row, latest }: { row: Row; latest: Latest | null }) {
 /** What somebody said can be asked about and copied: the person's words plain, what is drawn from Markdown as it is drawn. A line that only says
  * what a button or the queue sent is not a sentence of anybody's. */
 function Spoken({ row, children }: { row: Extract<Row, { kind: "input" | "answer" }>; children: ReactNode }) {
-  const { me, agentName } = useChatActions(), { entry, at } = row;
+  const { me, agentName } = useChatActions(), { entry, at } = row, called = useCalled();
   const mine = row.kind === "input" && entry.author.kind === "actor" && entry.author.id === me;
   const sent = row.kind === "input" && (mine ? ownSessionPullRequestTexts.includes(entry.body) : !!dispatch.exec(entry.body));
   if (!entry.body.trim() || sent) return children;
-  const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
+  const who = row.kind === "answer" ? agentName : mine ? "你" : entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   return <Sentence who={who} at={at} source={mine ? readPointed(entry.body)?.words ?? entry.body : entry.body} formatted={!mine}>{children}</Sentence>;
 }
 
@@ -113,7 +113,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
   const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
-  const from = entry.author.kind === "actor" ? personName(entry.author.label, me) : entry.author.label;
+  const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
   const went = wentIn(entry) && !pending && !broke && !gone;
   const task = !mine && dispatch.exec(entry.body)?.[1];
@@ -171,13 +171,13 @@ function Answer({ sessionKey, entry }: { sessionKey: SessionKey; entry: Workspac
 
 /** `day`: a day begins beside this line, and it says the date: before its own time, or ahead of it when the day is of what follows. */
 function Handover({ at, by, reason, day }: { at: string; by: string; reason: string; day: string | null }) {
-  const zone = useZone(), { me } = useChatActions(), now = useMinute();
+  const zone = useZone(), called = useCalled(), now = useMinute();
   const said = day && zone ? dayLabel(day, zone, now) : "", own = !!said && day === dayOf(at, zone!);
   const words = !said ? `${readTime(at, zone)} 从这里起换了一段对话` : own ? `${said} ${clockTime(at, zone)} 从这里起换了一段对话` : `${said} · 从这里起换了一段对话（${readTime(at, zone)}）`;
   return (
     <div role="separator" aria-label={said || undefined} className="flex items-center gap-3 py-3 text-caption text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
-      <span>{words}，{personName(by, me)}{reason ? `：${reason}` : ""}</span>
+      <span>{words}，{called(by, by)}{reason ? `：${reason}` : ""}</span>
       <span className="h-px flex-1 bg-border" />
     </div>
   );

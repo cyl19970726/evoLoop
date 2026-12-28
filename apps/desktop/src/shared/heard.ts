@@ -81,13 +81,13 @@ export function squadOf(members: readonly TeamMember[], file: TeamFile): Map<str
 }
 
 /** Everybody who signs with an identity. Null among them: written down, and not in the list. */
-function signing(members: readonly TeamMember[], file: TeamFile): Map<string, Set<string | null>> {
+function signing(members: readonly TeamMember[], file: Pick<TeamFile, "members">): Map<string, Set<string | null>> {
   const found = new Map<string, Set<string | null>>();
   for (const one of file.members) (found.get(one.actorId) ?? found.set(one.actorId, new Set()).get(one.actorId)!).add(seatIn(members, file, one)?.id ?? null);
   return found;
 }
 /** Of each identity written down, which of the team sign with it: none, where it is of a person or of one that is not in the list. */
-export const signedBy = (members: readonly TeamMember[], file: TeamFile): Map<string, Set<string>> =>
+export const signedBy = (members: readonly TeamMember[], file: Pick<TeamFile, "members">): Map<string, Set<string>> =>
   new Map([...signing(members, file)].map(([actorId, ids]) => [actorId, new Set([...ids].flatMap(id => id ? [id] : []))]));
 const only = (ids: ReadonlySet<string | null> | undefined): string | null => ids?.size === 1 ? [...ids][0]! : null;
 /** Which of the team signs with an identity. One that several sign with is nobody's, for it cannot be told whose words they were. */

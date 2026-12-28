@@ -96,7 +96,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   full: boolean; onFull: (on: boolean) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
   const taskId = live.task.id;
-  const members = useResource("team").data?.members ?? [], naming = useWho(members);
+  const members = useResource("team").data?.members ?? [], naming = useWho(members), teamFile = useResource("teamFile").data;
   const stages = useResource("stages").data, goals = useResource("goals").data;
   const map = useResource("goalMap"), stands = useStands(map.data), standing = standingOf(stands, live);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
@@ -113,7 +113,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const asRead = taskRead.freshness === "current" && heard(map) && heard(meRead);
 
   /** Who an identity or a role is, as the sidebar calls it. */
-  const name = (id: string): string => id === me ? "你" : nameOf(id, members) ?? id.replace(/^(?:role|agent)-/, "");
+  const name = (id: string): string => id === me ? "你" : nameOf(id, members, teamFile) ?? id.replace(/^(?:role|agent)-/, "");
   const day = (at: string) => !zone ? "" : dayOf(at, zone) === dayOf(now, zone) ? clockTime(at, zone)
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 
@@ -290,7 +290,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
     return at && now - Date.parse(at) >= 24 * 60 * 60_000 ? `合了 ${since(at, now)}` : null;
   };
   const trier = triedOf(naming, work?.phase ? work : null, standing), tried = trier && (trier.name ?? trier.it);
-  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of), of === live ? tried : undefined);
+  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members, teamFile) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of), of === live ? tried : undefined);
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const results = resultsOf(detail, conditions), { failed, unseen } = results, worst = against(results);
@@ -416,14 +416,14 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
           <TabsContent value="chat" className="flex min-h-0 flex-1 flex-col">{worker && <AgentPage key={worker.id} member={worker} above={asks.ids} onOpenAgent={onOpenAgent} onOpenTask={onOpenTask} taskHere={taskId} />}</TabsContent>
           <TabsContent value="handed" className="flex min-h-0 flex-1 flex-col overflow-y-auto">{handed && <Handed listed={lead !== "spec"} onShow={showPiece} delivery={handed} pull={handedPull} linked={handedPull ? [] : linked} read={pulls?.items ?? []} who={name(handed.actorId)} when={day(handed.createdAt)} pieces={pieces} to={to} />}</TabsContent>
           <TabsContent value="records" className={column}><Records detail={detail} revisions={readRevisions} unread={!history.data && history.freshness !== "checking"}
-            name={id => knownName(id, me, members) ?? "别人"} day={day} /></TabsContent>
+            name={id => knownName(id, me, members, teamFile) ?? "别人"} day={day} /></TabsContent>
         </Tabs>
       </div>
       </div>
       {full && <Full key={turned} detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(live, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
           asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null, steps.find(step => step.state === "now")?.name === "试" ? tried : undefined)}
-        people={peopleOf(detail, readRevisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(stands, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
+        people={peopleOf(detail, readRevisions, id => knownName(id, me, members, teamFile))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(stands, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );
 }

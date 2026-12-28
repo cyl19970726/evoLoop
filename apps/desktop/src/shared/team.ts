@@ -2,6 +2,8 @@ import type { ProjectSessionState } from "@evoloop/contracts/project-events";
 import type { SessionTrouble } from "@evoloop/contracts/session-observation";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { ChatTarget } from "./bridge";
+import type { GoalMap } from "./goal-map";
+import { signedBy, type TeamFile } from "./heard";
 
 /** One row of 团队 in the sidebar: one resident agent. */
 export interface TeamMember {
@@ -35,13 +37,36 @@ export function rowFor<M extends Pick<TeamMember, "roleId" | "sessionIds">>(id: 
   const of = members.filter(each => each.roleId === id);
   return of.length === 1 ? of[0] : undefined;
 }
-/** What `id` is called here: by its row; a Role that several share by its own name, never by one of them or by its number. Undefined: nobody here. */
-export function nameOf(id: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds" | "roleName">>): string | undefined {
+/** What the team file tells of identities: who is written with which, and the one the service's own notices are sent with. */
+export type Identities = Pick<TeamFile, "members" | "sender">;
+/**
+ * What an identity is called, by the team file: the one who signs with it, by their row, else by the name written; of several of one duty, the duty;
+ * of the service's notices, 系统. Undefined: not told.
+ */
+export function signedName(id: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>, file: Identities | null | undefined): string | undefined {
+  if (!file) return undefined;
+  if (id === file.sender) return "系统";
+  const [first, ...others] = file.members.filter(one => one.actorId === id), list = members as readonly TeamMember[];
+  if (!first) return undefined;
+  if (!others.length) { const [row] = signedBy(list, file).get(id) ?? []; return list.find(each => each.id === row)?.name ?? first.name; }
+  return others.every(one => one.roleId === first.roleId) ? list.find(each => each.roleId === first.roleId)?.roleName : undefined;
+}
+/** The goal map writes the identity where the service has no name for it: there it is said who that is. */
+export function withSigned(map: GoalMap, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>, file: Identities | null | undefined): GoalMap {
+  if (!file) return map;
+  return { ...map, tasks: map.tasks.map(task => {
+    const name = task.waitingActorId && task.waitingOn === task.waitingActorId ? signedName(task.waitingActorId, members, file) : undefined;
+    return name ? { ...task, waitingOn: name } : task;
+  }) };
+}
+/** What `id` is called here: by its row; a Role that several share by its own name, never by one of them or by its number; an identity as the
+ *  team file has it. Undefined: not told. */
+export function nameOf(id: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds" | "roleName">>, file?: Identities | null): string | undefined {
   const row = rowFor(id, members);
   if (row) return row.name;
   // A list kept from before rows had the Role's name has none to give until it is read again.
   const of = members.find(each => each.roleId === id);
-  return of && (of.roleName ?? "智能体");
+  return of ? of.roleName ?? "智能体" : signedName(id, members, file);
 }
 /** Whose model that is. One whose name says nothing here is called by it; without a name the engine's own is meant. */
 export function vendorOf({ provider, model }: NonNullable<TeamMember["runtime"]>): string {
