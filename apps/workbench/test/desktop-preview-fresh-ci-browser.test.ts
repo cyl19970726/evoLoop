@@ -134,6 +134,48 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     assert.equal(await reloads(sent), 0);
   });
 
+  const second = { ...edit, id: "e2", turnId: "t2", nativeItemId: "e2" };
+  const later = (running: boolean) => turn({ id: "t2", startedAt: at(3), ...running ? { state: "running", completedAt: null } : {} });
+  const holds = async (page: any, entries: unknown[], turns: unknown[]) => {
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([asked, ...entries], turns)) });
+    await settle(page);
+    await page.waitForTimeout(5);
+  };
+  const maybe = (page: any) => page.getByRole("button", { name: "重新读取，可能改过了" });
+
+  await t.test("two Turns end while the preview is away: what was typed during the first still counts", async t => {
+    const { page, sent } = await entered(t);
+    const before = await shows(page);
+    await says(page, true, edit);
+    const used = await shows(page, { loadedAt: before.loadedAt }, ["usedAt"]);
+    await page.getByRole("tab", { name: "改动" }).click();
+    await says(page, false, edit);
+    await holds(page, [edit, second], [turn(), later(true)]);
+    await holds(page, [edit, second], [turn(), later(false)]);
+    await page.getByRole("tab", { name: /预览/ }).click();
+    await shows(page, { loadedAt: before.loadedAt, usedAt: used.usedAt }, []);
+    await marked(page).waitFor({ timeout: 5_000 });
+    assert.equal(await reloads(sent), 0);
+  });
+
+  await t.test("where the service cannot tell what a command changed, the button says it may be behind", async t => {
+    const { page, sent } = await entered(t, {}, { "changes:turn": { ...changes([]), unavailable: "找不到这一轮开始时的样子" } });
+    await shows(page);
+    await says(page, true, command);
+    await says(page, false, command);
+    await maybe(page).waitFor({ timeout: 5_000 });
+    assert.equal(await reloads(sent), 0);
+  });
+
+  await t.test("an answer about a later Turn does not say the earlier one changed nothing", async t => {
+    const { page, sent } = await entered(t, {}, { "changes:turn": changes([]) });
+    await shows(page);
+    await says(page, true, command);
+    await holds(page, [command], [turn(), later(false)]);
+    await maybe(page).waitFor({ timeout: 5_000 });
+    assert.equal(await reloads(sent), 0);
+  });
+
   const replies = "[看页面](/work/shop/index.html)、[说明](/work/shop/docs/notes.md:3)、[别处的](/work/shop-other/a.md)、[出去的](/work/shop/../a.md)";
   const answer = { ...words("a", replies), role: "assistant" };
   const tree = { items: [], truncated: false, root: "/work/shop" };
