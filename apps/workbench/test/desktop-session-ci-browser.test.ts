@@ -498,13 +498,15 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   });
 
   await t.test("in the windows it was tried in, each way is a word one can read: a short one where the right side squeezes the box", async t => {
-    for (const [window, height, enlarged, squeezed] of [[1440, 900, true, true], [1000, 700, false, true], [760, 480, false, true]] as const) {
+    for (const [window, height, enlarged, squeezed] of [[1440, 900, true, true], [1000, 700, false, true], [760, 480, false, false]] as const) {
       const { page } = await open(t, dist, { chat: working, resources: boxed(true) });
       await enter(page, "核对口径");
       // The right side of a session of one's own is open until it is closed.
       await page.getByRole("region", { name: "现场" }).waitFor({ timeout: 5_000 });
       if (enlarged) await page.getByRole("button", { name: "放大右半边" }).click();
       await page.setViewportSize({ width: window, height });
+      // Under 968 the page draws itself again as one row of tabs: the words are read once it has.
+      if (window < 968) await page.getByRole("tab", { name: "对话", selected: true }).waitFor({ timeout: 5_000 });
       await way(page, "插进这一轮").waitFor({ timeout: 5_000 });
       await stood(page);
       const form = page.locator("form").filter({ has: page.getByRole("textbox", { name: "给它发消息" }) });

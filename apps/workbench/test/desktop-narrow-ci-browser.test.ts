@@ -290,6 +290,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await box(page).click();
     await page.keyboard.type("接着");
     await resize(page, 1000);
+    await page.getByRole("button", { name: "放大右半边" }).waitFor({ timeout: 5_000 });
     assert.equal(await box(page).isVisible(), true);
     assert.equal(await focused(box(page)), true);
   });
