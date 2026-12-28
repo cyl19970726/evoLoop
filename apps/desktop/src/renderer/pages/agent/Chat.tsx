@@ -186,10 +186,11 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const beforeStop = useRef<ReadonlySet<string> | null>(null), waitingOwn = ownWaiting(rows, view?.outgoing ?? [], space.actorId);
   if (stopping.phase === "ready") beforeStop.current = null; else beforeStop.current ??= new Set(waitingOwn);
   const halting = beforeStop.current && whileStopping(beforeStop.current, waitingOwn);
-  // Tried again by itself: said on the card, so not on the line of the words above it. Once that time has passed, what came of it is not heard yet.
+  // Tried again by itself: said on the card, so not on the line of the words above it, where the service said when. Once that time has passed, what
+  // came of it is not heard yet.
   useUntil(failure?.retryAt ?? undefined);
   const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted, triesAt(failure?.retryAt ?? undefined, zone) ?? "");
-  const told = failure?.again && !hold ? failure.again : null;
+  const told = failure?.retryAt && !hold ? failure.again : null;
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
   // Held with no stopped Turn to say it on: a card of its own says so.
   const alone = !failure && !busy && !!hold?.holds && hold.state !== "released";

@@ -1,7 +1,7 @@
 // 靠什么在跑, at the end of 团队 (canvas board 84): how much of each plan was used today, by whom the most, and who answers now. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, uuid, read, chatOf, open, pages, push } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, read, chatOf, open, pages, push, toToday } from "./desktop-pages-harness";
 import { aDay, at } from "./desktop-team-day";
 import { itsPlans, plan } from "./desktop-team-plans";
 
@@ -58,7 +58,14 @@ test("the desktop pages: the plans the team runs on", { skip, timeout: 180_000 }
   await t.test("a project without a zone: the service counts by the day of UTC and the page goes by the computer's clock; it is drawn, and says from when", async t => {
     const { page, sent } = await open(t, dist, { ...scene(itsPlans([], { timeZone: "UTC", answeredBy: [{ sessionId: uuid(205), wanted: "codex", by: "kimi", model: "m", at: at("14:30") }] }), { "resource:zone": read({ timeZone: null }) }), timezoneId: "Asia/Shanghai" });
     await toTeam(page); await rows(page).waitFor({ timeout: 5_000 }); assert.match(await said(part(page)), /^靠什么在跑 08:00 起 ChatGPT 640 万 Token/);
-    await page.getByRole("region", { name: "谁在做什么" }).getByText("临时用 Kimi").waitFor({ timeout: 3_000 }); assert.equal((await sent("resource.refresh")).filter((item: any) => item.ref.name === "subscriptions").length, 0);
+    await page.getByRole("region", { name: "谁在做什么" }).getByText("临时用 Kimi").waitFor({ timeout: 3_000 }); assert.equal((await sent("resource.refresh")).filter((item: any) => item.ref.name === "subscriptions").length, 1, "asked for on opening, and not again for a day that has not turned");
+  });
+
+  await t.test("each time the page is opened it is asked for again, though it was read before", async t => {
+    const { page, sent } = await open(t, dist, scene(itsPlans())), asked = async () => (await sent("resource.refresh")).filter((item: any) => item.ref.name === "subscriptions").length;
+    assert.equal(await asked(), 0);
+    await toTeam(page); await rows(page).waitFor({ timeout: 5_000 }); assert.equal(await asked(), 1);
+    await toToday(page); await rows(page).waitFor({ state: "detached", timeout: 3_000 }); await toTeam(page); await rows(page).waitFor({ timeout: 3_000 }); assert.equal(await asked(), 2);
   });
 
   await t.test("where nobody says, nothing is drawn of it and the disk and the backup are as before; what could not be read is said", async t => {

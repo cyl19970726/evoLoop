@@ -876,7 +876,7 @@ test('words the service had no room for wait where they were said, with when the
       assert.equal(words.turnId,'turn-message');assert.equal(words.state,'pending');
       assert.equal(page.pending.some(of),false,'they are not there twice');
       assert.equal(words.retryAt,readOnly?undefined:again);
-      assert.equal(words.blockedCode==='RATE_LIMITED',!readOnly);
+      assert.equal(words.blockedCode,'RATE_LIMITED');assert.match(words.blockedReason??'',readOnly?/只能看/:/自动重发/);
       // What brought the Turn is said of the Turn as well: by that the tries of the same words are known to be one.
       const origin=page.turns.find(turn=>turn.id==='turn-message')?.origin;
       assert.equal(origin?.kind==='message'&&origin.id,id(10));
