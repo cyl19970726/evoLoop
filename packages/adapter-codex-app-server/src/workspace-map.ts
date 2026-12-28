@@ -2,7 +2,7 @@ import { relative, resolve, isAbsolute, sep } from 'node:path';
 import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
   WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
 import { turnFailure } from './turn-failure.js';
-import { withoutTexts } from './command-text.js';
+import { inner as writtenIn, withoutTexts } from './command-text.js';
 import { patchesOf } from './command-patches.js';
 import type { RuntimeBinding } from '@evoloop/contracts/runtime';
 
@@ -25,6 +25,8 @@ const path=(v:unknown,cwd:string):string|null=>{
   if(rel.split(sep).some(part=>/^(?:\.env(?:\..*)?|\.ssh|\.aws|\.gnupg|.*(?:secret|token|credential|private.?key|auth.?key).*)$/i.test(part)))return null;
   return rel;
 };
+/** One directory inside another. The same one under two names is not told apart from one elsewhere, and is not taken for this. */
+const below=(dir:string,other:string):boolean=>{const rel=relative(dir,resolve(dir,other));return !!rel&&rel!=='..'&&!rel.startsWith('..'+sep)&&!isAbsolute(rel);};
 const author=(kind:'native'|'session',binding:RuntimeBinding)=>({kind,id:kind==='session'?binding.sessionId:null,label:kind==='session'?'Agent':'Native input'} as const);
 const marker=/^\[evoloop-(run|message)-operation:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\n/;
 function inputReference(value:unknown):WorkspaceMessage['inputReference']|undefined{
@@ -61,7 +63,8 @@ const startText=(text:string):string=>{
   const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
   return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
 };
-export function commandPreview(value:unknown):{preview:string;commandStart?:string}{
+/** `elsewhere`: it ran in another directory than the one a terminal opens in. A preview that is not the command to run again comes with how the command starts. */
+export function commandPreview(value:unknown,elsewhere=false):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
@@ -72,8 +75,8 @@ export function commandPreview(value:unknown):{preview:string;commandStart?:stri
       (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
       (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.'));
-  const short=withoutTexts(command,displayFileName);
-  return short===null?{preview:previewText(clean(inner))}:{preview:previewText(clean(short)),commandStart:startText(clean(inner))};
+  const short=withoutTexts(command,displayFileName),preview=previewText(clean(short??inner));
+  return !elsewhere&&preview===writtenIn(command)?{preview}:{preview,commandStart:startText(clean(inner))};
 }
 function fileChangePreview(changes:unknown,totals?:WorkspaceFileChangeTotals):string{
   if(!Array.isArray(changes)||!changes.length)return '';
@@ -228,7 +231,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const patches=item.type==='commandExecution'&&['completed','failed'].includes(state(item.status))
       ?patchesOf(str(item.command)??'',str(item.aggregatedOutput),resolve(binding.cwd,str(item.cwd)??'')):null;
     const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):patches?.changes.length?mapFileChanges(patches.changes,binding.cwd,detail):null;
-    const command=item.type==='commandExecution'?commandPreview(item.command):null;
+    const command=item.type==='commandExecution'?commandPreview(item.command,str(item.cwd)!==null&&below(binding.cwd,item.cwd as string)):null;
     const preview=command?command.preview:item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
       item.type==='webSearch'?previewText(search?.query??search?.url??''):
       item.type==='mcpToolCall'||item.type==='dynamicToolCall'||item.type==='collabAgentToolCall'||item.type==='functionCallOutput'

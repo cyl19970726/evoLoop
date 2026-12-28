@@ -15,7 +15,7 @@ interface Part { text: string; joint: string; given: string[] }
 class Unsure extends Error {}
 
 /** The words behind `zsh -lc`, or the command as it is. They may be quoted in several pieces. */
-function inner(command: string): string {
+export function inner(command: string): string {
   const all = command.trim(), shell = /^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(?=['"])/.exec(all)?.[0], text = shell && all.slice(shell.length);
   if (!text || !/^(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s'"\\;&|<>()])+$/.test(text)) return all;
   return text.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])/g, (_, single?: string, double?: string, one?: string) =>
