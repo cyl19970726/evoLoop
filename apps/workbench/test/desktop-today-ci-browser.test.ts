@@ -1064,6 +1064,10 @@ test("today: what somebody is at, or a card asks the person about, is not left a
   await push(page, "resource:openWork", listOf(true));
   await toToday(page);
   await page.waitForFunction(() => document.querySelector('section[aria-label="放着没动"] button')?.textContent?.trim() === "放着没动", undefined, { timeout: 5_000 });
+  // The day's Turns could not be read again: one may have begun since, and nothing is called left alone.
+  await push(page, "resource:openWork", listOf(false));
+  await push(page, "resource:teamDay", { ...dayOfTurns([]), freshness: "failed", error: { code: "SERVICE_UNAVAILABLE", message: "读不到" } });
+  await page.waitForFunction(() => !document.querySelector('section[aria-label="放着没动"]'), undefined, { timeout: 5_000 });
 });
 
 test("today: back from a Task that no longer waits, its row says so in grey and is not in the number", { skip, timeout: 120_000 }, async t => {

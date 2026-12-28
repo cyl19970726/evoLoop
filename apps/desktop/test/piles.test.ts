@@ -33,12 +33,14 @@ test("left alone: three days at its step with nobody at it, and only what waits 
 });
 
 test("not left alone: asked of the person by a card, with a Turn on it, taken by a person, set to begin later, or not yet read", () => {
-  const tasks = [task("carded", { place: "rework" }), task("tried"), task("taken"), task("theirs", { place: "doing" }), task("starts"), task("unread"), task("none")];
+  const tasks = [task("carded", { place: "rework" }), task("tried"), task("taken"), task("theirs", { place: "doing" }), task("redoes", { place: "rework" }), task("asked_only"), task("starts"), task("unread"), task("none")];
   const out = withPiles(map(tasks), [
     row("carded", ago(5)), row("tried", ago(5)), row("taken", ago(5), { waits: "turn", person: true }), row("theirs", ago(5), { waits: "work", person: true }),
+    // Sent back, and a person has it: their row says it is to be made again, whether or not they have said they took it. One only asked has not.
+    row("redoes", ago(5), { waits: "again", person: true }), row("asked_only", ago(5), { waits: "take", person: true }),
     { ...row("starts", ago(5)), planned: { startAt: ago(-3) } }, row("unread", ago(5)), row("none", ago(5)),
-  ], { asked: new Map([["carded", ago(1)]]), atIt: new Set(["tried"]) }, unwritten(["carded", "tried", "taken", "theirs", "starts", "none"]), now);
-  assert.deepEqual(piles(out), { carded: "rework", tried: "waiting_other", taken: "waiting_other", theirs: "doing", starts: "waiting_other", unread: "waiting_other", none: "stale" });
+  ], { asked: new Map([["carded", ago(1)]]), atIt: new Set(["tried"]) }, unwritten(["carded", "tried", "taken", "theirs", "redoes", "asked_only", "starts", "none"]), now);
+  assert.deepEqual(piles(out), { carded: "rework", tried: "waiting_other", taken: "waiting_other", theirs: "doing", redoes: "rework", asked_only: "stale", starts: "waiting_other", unread: "waiting_other", none: "stale" });
 });
 
 test("until it is known who is at what and what is asked of the person, nothing is left alone", () => {
