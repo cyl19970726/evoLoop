@@ -22,7 +22,7 @@ const look = (page: any) => page.locator("table").evaluate((found: HTMLTableElem
     })),
     least: Math.min(...[...found.querySelectorAll("th")].map(cell => cell.getBoundingClientRect().width)) };
 });
-const shoot = async (page: any, name: string) => { if (process.env.EVOLOOP_TABLE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_TABLE_SHOTS}/${name}.png` }); };
+const shoot = async (page: any, name: string) => { if (process.env.EVOLOOP_TABLE_SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.EVOLOOP_TABLE_SHOTS}/${name}.png` }); } };
 
 test("the desktop pages: a table in an answer", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
@@ -31,19 +31,20 @@ test("the desktop pages: a table in an answer", { skip, timeout: 120_000 }, asyn
 
   await t.test("the words of a cell go on below, and all of the table is seen, in a wide chat and in a narrow one", async t => {
     const { page } = await open(t, dist, answered(counted));
-    for (const width of [1280, 760]) {
+    for (const width of [760, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await stood(page);
       const seen = await look(page);
       await shoot(page, `words-${width}`);
       assert.deepEqual([seen.over, seen.hidden, seen.bar, seen.wider <= 0, seen.page], [0, 0, 0, true, 0], `${width}: ${JSON.stringify(seen)}`);
-      // What is short is whole, and so is a number: neither stands one letter under the other.
-      for (const [name, how, sum] of seen.lines) assert.deepEqual([name, how > 1, sum], [1, true, 1], `${width}: ${JSON.stringify(seen.lines)}`);
+      // What is short is whole, and so is a number: neither stands one letter under the other. Only narrow is there no room for the sentences.
+      for (const [name, how, sum] of seen.lines) assert.deepEqual([name, width > 760 || how > 2, sum], [1, true, 1], `${width}: ${JSON.stringify(seen.lines)}`);
     }
   });
 
   await t.test("a table of many columns is dragged sideways, by a bar that is there before anybody touches it", async t => {
     const { page } = await open(t, dist, answered(many));
+    await stood(page);
     const seen = await look(page);
     await shoot(page, "many");
     assert.ok(seen.over > 100 && seen.least >= 100, `no column is squeezed until its words cannot be read: ${JSON.stringify(seen)}`);
