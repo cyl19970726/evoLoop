@@ -3,12 +3,12 @@ import { useMemo } from "react";
 import { apart, signers } from "../../../shared/heard";
 import { isSeatOf } from "../../../shared/steps";
 import type { TeamMember } from "../../../shared/team";
-import { useResource, useSpace } from "../../data/hooks";
+import { useListIf, useSpace } from "../../data/hooks";
 import { knownName } from "../task/side";
 
 /** `signs`: which of the team signs with an identity, by `TeamMember.id`. Empty while the file is not read. */
-export function useSigners(members: readonly TeamMember[]): { signs: ReadonlyMap<string, string>; /** `apart`. */ alone: ReadonlyMap<string, string>; /** Null: nobody here answers to it, several do, or it is not read yet who does. */ nameOf: (id: string) => string | null } {
-  const { actorId } = useSpace(), file = useResource("teamFile").data;
+export function useSigners(members: readonly TeamMember[], /** Somebody is to be named: else the file is not asked for. */ wanted = true): { signs: ReadonlyMap<string, string>; /** `apart`. */ alone: ReadonlyMap<string, string>; /** Null: nobody here answers to it, several do, or it is not read yet who does. */ nameOf: (id: string) => string | null } {
+  const { actorId } = useSpace(), file = useListIf("teamFile", wanted).data;
   // What the one here wrote is theirs, though one of the team signs alike.
   const signs = useMemo(() => new Map(file ? [...signers(members, file)].filter(([id]) => id !== actorId) : []), [file, members, actorId]);
   const alone = useMemo(() => file ? apart(members, file) : new Map<string, string>(), [file, members]);

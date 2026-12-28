@@ -159,16 +159,12 @@ export function standsAt(row: Row): StandsAt {
 /** What nobody has is no Task still to be given out while somebody is at it all the same, as a Session of a person's own, or stands still in it. */
 const stepOf = ({ step, begun }: Pick<StandsAt, "step" | "begun">, held: boolean): StepName => begun && held ? "做" : step;
 /** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; it was sent back, also while it is made again. */
-export interface OfRow {
-  unasked: boolean; back: boolean;
-  /** It waits to be tried: by whom. Null: by nobody. Absent: it does not wait for a try. */
-  trier?: string | null;
-}
+export interface OfRow { unasked: boolean; back: boolean }
 export const nobodyTries = "还没人试";
 /** `stands`: somebody stands still in it. */
 export function rowOf(row: Row, place: Pick<GoalMapTask, "working"> | null, stands: boolean): OfRow {
   const at = standsAt(row);
-  return { unasked: (at.waits === "assign" || !!at.begun) && stepOf(at, stands || place?.working === true) === "写清", back: at.back, ...at.waits === "try" && { trier: at.by } };
+  return { unasked: (at.waits === "assign" || !!at.begun) && stepOf(at, stands || place?.working === true) === "写清", back: at.back };
 }
 
 /** Half an hour to take up what is handed on: the one line for every place that says something waits too long. */

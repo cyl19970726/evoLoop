@@ -6,17 +6,17 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { dayOf, everyMinute, midnightOf, turned } from "../../../shared/day";
-import { LEAD, longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type StepName } from "../../../shared/steps";
+import { longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type StepName } from "../../../shared/steps";
 import { seenTo } from "../../../shared/team-day";
-import type { TeamMember } from "../../../shared/team";
 import { stopWords } from "../../../shared/waiting";
-import { useListIf, useResource, useSpace, useZone } from "../../data/hooks";
+import { agentIs, triedBy, whoIs, youAre, type Who } from "../../../shared/who";
+import { useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
 import { Age, NothingYet } from "../ReadState";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
-import { Named, type Who } from "./Face";
+import { Named } from "./Face";
 import { againWords, sentBack, waitedFor, waitedMs, waitWords } from "./handed";
 import { One } from "./One";
 import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
@@ -135,44 +135,27 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   useEffect(() => everyMinute(setClock), []);
-  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo, signs, nameOf } = useFlow(clock);
+  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, among, heardOf, nameOf } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
-  const leadKnows = useLeadKnows(stops, lead), owned = useListIf("ownSessions", useResource("ownOptions").data?.allowed === true).data;
+  const leadKnows = useLeadKnows(stops, lead);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
   const tabs = <Tabs at="work" onGo={onSide} />;
   if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
 
-  const you: Who = { id: actorId, name: "你", it: "你" }, titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
-  const agent = (member: TeamMember): Who => ({ id: member.id, name: member.name, it: "它" });
-  /** `heard`: how the map calls it, for one that is not in the team. With two seats of one role it is not told which of them it is. */
-  const who = (id: string | null, heard?: string | null): Who | null => {
-    if (id === LEAD) return lead ? agent(lead) : { id, name: "统筹", it: "它" };
-    const called = calledSo(heard), mine = owned?.find(each => each.sessionId === id);
-    if (!id) return heard ? called ? agent(called) : { id: heard, name: heard, it: "对方" } : null;
-    if (id === actorId) return you;
-    if (mine) return { id, name: "你的会话", it: "它", which: mine.title };
-    const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
-    if (of.length === 1) return agent(of[0]!);
-    const signed = !of.length && members.find(each => each.id === signs.get(id)) || called;
-    if (!of.length && signed) return agent(signed);
-    // Where the map has no name for somebody it gives what they sign with, which is none.
-    const name = (heard === id ? null : heard) ?? (of.length ? null : nameOf(id)) ?? null;
-    return { id, name, it: "对方" };
-  };
+  const you = youAre(actorId), titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
+  const who = (id: string | null, heard?: string | null): Who | null => whoIs(among, id, heard);
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);
   /** What there is to say of one, in its line and beside the list. */
   const told = (item: Item) => {
     const place = item.taskId ? places.get(item.taskId) : undefined, stop = stopOf(item), done = ["try", "release", "close", "use"].includes(item.waits), long = late.has(item.key);
     // Asked for by name, and the service has it that they cannot do it: it is not theirs.
-    const asked = stop ? agent(stop.member) : item.yours ? you : item.waits === "try" && !item.by ? null : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item));
+    const asked = stop ? agentIs(stop.member) : item.yours ? you : item.waits === "try" ? triedBy(among, item, place, heardOf(place, item)) : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item));
     // What the person is asked on the way is asked by who has the work.
     const from = stop ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
-    // Where whoever was asked to try it cannot, the map has the one that made it there, who is not to try their own: then it is for nobody.
-    const to = item.waits === "try" && !stop && !item.yours && asked?.id === from?.id ? null : asked;
     const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
-    return { item, title, from: from?.id === to?.id ? null : from, to, long, still: stop && item.back ? stopWords(stop.cause) : null, words: waitWords(item, to, titleOf, long), stop };
+    return { item, title, from: from?.id === asked?.id ? null : from, to: asked, long, still: stop && item.back ? stopWords(stop.cause) : null, words: waitWords(item, asked, titleOf, long), stop };
   };
   /** What is being done about one that waits too long, or when it is looked at again. `toLead`: there is the way to the lead in its place, and the rest is said beside the list. */
   const seenOf = (item: Item, long: boolean, toLead: boolean): string | null => {

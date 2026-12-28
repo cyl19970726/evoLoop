@@ -33,16 +33,18 @@ const whenSeen = (onSeen: () => void) => (element: Element | null) => {
   return () => observer.disconnect();
 };
 
-export function Doing({ tasks, details, map, others, asked, stuck: circling, offline, now, memberOfRole, held, onOpenAgent, onOpenTask, onSeen }: {
+export function Doing({ tasks, details, map, others, asked, stuck: circling, offline, now, memberOfRole, holderOf, stopped, held, onOpenAgent, onOpenTask, onSeen }: {
   onSeen: (taskId: string) => void; offline: boolean; onOpenTask: (taskId: string, keyboard: boolean) => void;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** The Tasks a card under 等你 is about. */ asked: ReadonlyMap<string, unknown>; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
-  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>; onOpenAgent: (memberId: string) => void;
+  now: number; memberOfRole: (roleId: string) => TeamMember | undefined; /** The Tasks that stand still with somebody, and who that is, where it is one of the team. */ held: ReadonlyMap<string, TeamMember | null>;
+  /** Who of the team has a Task, by its row. */ holderOf: (at: OpenWork["tasks"][number]["at"]) => TeamMember | undefined; /** Those of the team who stand still. */ stopped: ReadonlySet<string>; onOpenAgent: (memberId: string) => void;
 }) {
   return (
     <ul className={box}>
       {tasks.map(task => {
-        // Stopped with somebody, it is them it is with; else the one of its role.
-        const detail = details.get(task.id), still = held.has(task.id), member = still ? held.get(task.id) ?? undefined : task.owner ? memberOfRole(task.owner) : undefined;
+        // Stopped with somebody, it is them it is with; else the one of its role, unless that one stands still and it was given to another.
+        const detail = details.get(task.id), still = held.has(task.id), ofRole = task.owner ? memberOfRole(task.owner) : undefined;
+        const member = still ? held.get(task.id) ?? undefined : ofRole && stopped.has(ofRole.id) ? holderOf(task.at) ?? ofRole : ofRole;
         // What the goal map says of it, unless the record read of the Task is newer than the map.
         const standing = detail ? standingOf(map, detail) : map?.tasks.find(each => each.id === task.id) ?? null;
         const facts = detail ? taskFacts(detail, standing) : null;
