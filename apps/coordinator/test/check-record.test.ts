@@ -1,5 +1,7 @@
 // What the page says of the checks that ran on one and the same code: a later one that passed does not stand for one that did not.
 import assert from "node:assert/strict";
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
 import { own, projectId, world } from "./scene-world.js";
@@ -24,6 +26,7 @@ test("one that did not pass stays until it is run again itself and passes", () =
   const all = "npm test && npm run typecheck && npm run build";
   said([[all, 1, [all, false]], ["npm run typecheck && npm run build", 0, [all, false]], ["npm test", 0, ["npm test", true]]]);
   said([["npm test", 1, ["npm test", false]], [all, 0, [all, true]]]);
+  said([["npm test", 1, ["npm test", false]], ["npm test && git status && npm run build", 0, ["npm run build", true]]]);
   // The latest of those that did not pass, and after it the one before.
   said([["npm test", 1, ["npm test", false]], ["npm run lint", 1, ["npm run lint", false]], ["npm run lint", 0, ["npm test", false]], ["npm test", 0, ["npm test", true]]]);
 });
@@ -51,7 +54,13 @@ test("the same name in another directory is another check", () => {
   said([["cd web && npm test", 1, ["npm test", false]], ["(cd api && ls); cd web && npm test", 0, ["npm test", true]]]);
   // Where it is not known in which directory one ran, its name is all there is to go by.
   said([["cd web && npm test", 1, ["npm test", false], null], ["npm test", 0, ["npm test", true], null]]);
-  for (const line of ['cd "$WEB" && npm test', "cd - && npm test", "(cd web && npm test)", "pushd web && npm test"]) said([[line, 1, ["npm test", false]], ["npm test", 0, ["npm test", true]]]);
+  for (const line of ['cd "$WEB" && npm test', "cd - && npm test", "(cd web && npm test)", "pushd web && npm test"]) for (const cwd of ["", "web"]) said([[line, 1, ["npm test", false]], ["npm test", 0, ["npm test", true], cwd]]);
+});
+
+test("of very many that did not pass, the latest 100 are kept", () => {
+  let open: OpenCheck[] = [];
+  for (let i = 0; i < 130; i++) open = withCheck(open, { command: `npm run lint:${i}`, passed: false, ran: [{ name: `npm run lint:${i}`, dir: "" }], others: [] }).open;
+  assert.deepEqual([open.length, open[0]!.command, open.at(-1)!.command], [100, "npm run lint:30", "npm run lint:129"]);
 });
 
 test("in the service: on the same code a check that passes does not cover one that did not; once the code changes it is counted anew; also after a restart", async t => {
@@ -65,7 +74,10 @@ test("in the service: on the same code a check that passes does not cover one th
   run("npm test", 1, `${w.wt}/web`); run("npm test", 0); assert.deepEqual(await check(), ["npm test", false], "that was another directory");
   run("npm test -- TOKEN=abc", 1); run("cd web && npm test", 0); assert.deepEqual(await check(), ["npm test -- [redacted]", false]);
   run("npm test -- TOKEN=abc", 0); assert.deepEqual(await check(), ["npm test -- [redacted]", true]);
+  // Nothing secret is kept: with another token it is the same check. Nor is a directory another one for its second name.
+  run("npm test -- TOKEN=abc", 1); run("npm test -- TOKEN=def", 0); assert.deepEqual(await check(), ["npm test -- [redacted]", true]);
+  const second = join(w.root, "second-name"); symlinkSync(w.wt, second); run("npm run build", 1, second); run("npm run build", 0); assert.deepEqual(await check(), ["npm run build", true]);
   // Its Turn was stopped while it ran.
   w.said("item/started", id, { id: "open", type: "commandExecution", command: "npm run lint", cwd: w.wt }, own); w.state.scene.onTurn(projectId, own, id, false); assert.deepEqual(await check(), ["npm run lint", null]);
-  run("npm run build", 0); assert.deepEqual(await check(), ["npm run lint", null]); assert.deepEqual(w.notes, []);
+  run("npm run build", 0); assert.deepEqual(await check(), ["npm run lint", null]); run("npm run lint", 0, `${w.wt}/web`); assert.deepEqual(await check(), ["npm run lint", null], "that was another directory"); assert.deepEqual(w.notes, []);
 });
