@@ -157,9 +157,9 @@ export class PgSeats implements SeatTransaction {
     return readUnsettledTurn(this.client, this.projectId, sessionId);
   }
   async retrying(sessionId: string) {
-    const r = await this.client.query(`SELECT blocked_reason FROM session_message WHERE project_id=$1 AND session_id=$2
+    const r = await this.client.query(`SELECT blocked_reason,retry_at FROM session_message WHERE project_id=$1 AND session_id=$2
       AND state='queued' AND retry_at IS NOT NULL ORDER BY created_at,message_id LIMIT 1`, [this.projectId, sessionId]);
-    return r.rows[0] ? { blockedReason: r.rows[0].blocked_reason as string | null } : null;
+    return r.rows[0] ? { blockedReason: r.rows[0].blocked_reason as string | null, retryAt: iso(r.rows[0].retry_at) } : null;
   }
   async otherProvider(sessionId: string) {
     const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM runtime_session here JOIN runtime_session other

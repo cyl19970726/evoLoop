@@ -1,6 +1,6 @@
 import type { Principal } from "@evoloop/contracts";
 import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
-import { defaultRoleSkillSelection, skillReferenceMatches, type TeamSkillsView } from "@evoloop/contracts/role-skills";
+import { defaultRoleSkillSelection, skillReferenceMatches, skillSources, type MentionedSkill, type SkillSource, type TeamSkillsView } from "@evoloop/contracts/role-skills";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { WorkflowService } from "@evoloop/core";
 import { codexReads } from "./role-runtime-view.js";
@@ -22,6 +22,11 @@ export interface TeamSkillsDeps {
 const given = new Set(["business", "added"]);
 /** Said to be missing only when it was looked for where it would be: `pdf` may come with the engine, and `project:x` needs a work directory. */
 const placeOf = /^(evoloop|project|personal):(.+)$/;
+/** A reference as its name and where it says it is from; another prefix is part of the name. */
+function parts(reference: string): Pick<MentionedSkill, "name" | "source"> {
+  const colon = reference.indexOf(":"), source = colon > 0 ? skillSources.find((one: SkillSource) => one === reference.slice(0, colon)) : undefined;
+  return source ? { name: reference.slice(colon + 1), source } : { name: reference, source: null };
+}
 
 export async function teamSkills({ service, fresh, skillRoots, home }: TeamSkillsDeps, principal: Principal, projectId: string): Promise<TeamSkillsView> {
   await fresh();
@@ -43,10 +48,15 @@ export async function teamSkills({ service, fresh, skillRoots, home }: TeamSkill
     commit ??= currentSkillCommit(roots.businessRoot).catch(() => null);
     const found = await discoverSkills({ ...roots, cwd, home: selection.add.length ? home : null }), skills = runs?.provider === "codex" ? found.skills.filter(codexReads) : found.skills;
     const business = roots.businessPaths.map(path => path.split("/").at(-2)!).filter(name => !skills.some(skill => skill.source === "evoloop" && (skill.name === name || skill.location === `.agents/skills/${name}`)));
-    const added = selection.add.filter(reference => !skills.some(skill => skillReferenceMatches(reference, skill)))
-      .flatMap(reference => { const place = placeOf.exec(reference); return place && (place[1] !== "project" || cwd) ? [place[2]!] : []; });
-    items.push({ roleId: id, missing: [...new Set([...business, ...added])],
-      skills: skills.filter(skill => given.has(decideDiscovered(skill, selection).reason)).map(({ name, source, description, contentHash }) => ({ name, source, description, contentHash })) });
+    const lost = selection.add.filter(reference => !skills.some(skill => skillReferenceMatches(reference, skill)))
+      .map((reference): MentionedSkill => { const place = placeOf.exec(reference); return { ...parts(reference), state: place && (place[1] !== "project" || cwd) ? "missing" : "unsure" }; });
+    const has = skills.filter(skill => given.has(decideDiscovered(skill, selection).reason)).map(({ name, source, description, contentHash }) => ({ name, source, description, contentHash }));
+    // What evoLoop itself gives a Role stays, whatever the selection says of it (decideSkill).
+    const own = new Set([...business, ...has.filter(skill => skill.source === "evoloop").map(skill => skill.name)]);
+    const off = selection.remove.map(parts).filter(({ name, source }) => !(own.has(name) && (source === null || source === "evoloop")));
+    items.push({ roleId: id, missing: [...new Set([...business, ...lost.filter(({ state }) => state === "missing").map(({ name }) => name)])], skills: has,
+      mentioned: [...has.map(({ name, source }): MentionedSkill => ({ name, source, state: "there" })), ...business.map((name): MentionedSkill => ({ name, source: "evoloop", state: "missing" })),
+        ...lost.filter(({ name, source }) => !(source === "evoloop" && business.includes(name))), ...off.map((one): MentionedSkill => ({ ...one, state: "off" }))] });
   }
   return { commit: await (commit ?? null), items };
 }

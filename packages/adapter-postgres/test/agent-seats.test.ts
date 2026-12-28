@@ -11,7 +11,7 @@ import pg from "pg";
 import type { AuthConfig, Principal } from "@evoloop/contracts";
 import type { DirectInputCapability, DirectInputReceipt } from "@evoloop/contracts/direct-input";
 import { DomainError } from "@evoloop/contracts/ports";
-import { RATE_LIMITED_GATE_WAIT_MS } from "@evoloop/contracts/provider-hold";
+import { RATE_LIMITED_GATE_WAIT_MS, RATE_LIMIT_RETRY_DELAYS_MS } from "@evoloop/contracts/provider-hold";
 import { inSeatSegment, seatEntryTime } from "@evoloop/contracts/seats";
 import { WorkflowService } from "@evoloop/core";
 import { SessionObservationService } from "@evoloop/core/session-observation";
@@ -1305,10 +1305,45 @@ test("words behind a message waiting to be sent again say the model service had 
     assert.match(view.waiting!.reason, PLAIN);
   }
   assert.equal((await readingSeats().message(owner, projectId, seatId, first.messageId)).waiting!.reason, "模型服务一时没有容量。这个服务现在只能看，要等装上新版才会再试。话已经排队，轮到时读。");
+  // The list says when, to those who see only the agent; not where the service can only be read, for nothing is sent there.
+  const retryAt = async (of = seats) => (await of.list(owner, projectId)).find(seat => seat.seatId === seatId)!.retryAt;
+  const due = (await pool.query("SELECT retry_at FROM session_message WHERE message_id=$1", [first.sessionMessageId])).rows[0].retry_at as Date;
+  assert.equal(await retryAt(), due.toISOString()); assert.equal(await retryAt(readingSeats()), undefined);
+  assert.equal((await seats.list(owner, projectId)).filter(seat => seat.retryAt).length, 1, "no other seat waits for it");
+  // The Session is at something else meanwhile: nothing is sent at that time.
+  const other = await running(a, "something else meanwhile"); assert.equal(await retryAt(), undefined);
+  await messages.settle(projectId, other, { id: `turn-${other}`, status: "completed", completedAtUtc: now() } as Parameters<SessionMessageService["settle"]>[2], "done");
+  assert.equal(await retryAt(), due.toISOString());
+  // Nor is a time told that has passed.
+  const clock = Date.now; Date.now = () => due.getTime();
+  try { assert.equal(await retryAt(), undefined); } finally { Date.now = clock; }
+  // Nor while the model service is paused.
+  const hold = randomUUID();
+  await pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [projectId, hold, a]);
+  assert.equal(await retryAt(), undefined);
+  await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [hold]);
   // What is sent again now needs somebody: what waits behind it does not get going by itself either.
   const recovers = async () => (await seats.message(owner, projectId, seatId, second.messageId)).waiting!.recovers;
   await pool.query("UPDATE session_message SET blocked_reason='MESSAGE_BUDGET_EXHAUSTED: x',version=version+1 WHERE message_id=$1", [first.sessionMessageId]);
-  assert.equal(await recovers(), undefined);
+  assert.equal(await recovers(), undefined); assert.equal(await retryAt(), undefined);
+});
+
+test("once the last of the tries found no room either, the list says no time any more, and that the Session stands still", async () => {
+  noGrant.clear();
+  const a = await session(), seatId = await register("tried out", a), said = await send(seatId, "no room at all", "queue"), id = said.sessionMessageId!;
+  const messages = new SessionMessageService({ uow, clock: { now }, ids: { next: randomUUID } } as ConstructorParameters<typeof SessionMessageService>[0]);
+  const seat = async () => (await seats.list(owner, projectId)).find(one => one.seatId === seatId)!;
+  const refused = async () => { await dispatched(id, a); await messages.settle(projectId, id, { id: `turn-${id}`, status: "failed",
+    completedAtUtc: now(), error: { category: "rate_limited", summary: "busy" } } as Parameters<SessionMessageService["settle"]>[2], null); };
+  for (let n = 1; n <= RATE_LIMIT_RETRY_DELAYS_MS.length; n++) {
+    await refused();
+    const { retryAt, blocked } = await seat(); assert.ok(retryAt, `try ${n}`); assert.equal(blocked, null, "it is not stopped: it goes on by itself");
+  }
+  await refused();
+  const over = await seat();
+  assert.equal((await pool.query("SELECT state FROM session_message WHERE message_id=$1", [id])).rows[0].state, "failed");
+  assert.equal(over.retryAt, undefined); assert.equal(over.blocked?.code, "RECOVERY_BLOCKED"); assert.match(over.blocked!.reason, PLAIN);
 });
 
 test("an interrupted Turn still being checked is said as that, not as the agent being busy", async () => {
