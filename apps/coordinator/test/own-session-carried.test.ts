@@ -119,3 +119,16 @@ test("a file git takes for changed as soon as it is checked out keeps nothing fr
   const commit = await carry(cwd, "new11", from.branch); assert.deepEqual([readFileSync(index).toString("hex"), statSync(index).mtimeMs], before); const here = await begin(from.repository, "new11", commit);
   assert.deepEqual([had(here, "kept"), await notCarried(here)], ["changed", null]);
 });
+
+test("a file that is here is not named for the way git would store it now; one that is here with something else in it is", async () => {
+  // Whether git takes such a file for changed hangs on the times of the file and of its index: here it does on this side alone, always.
+  const from = there(), { cwd } = from, bin = at("bin"), path = process.env.PATH, real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  put(cwd, "crlf.txt", "one\r\ntwo\r\n"); put(cwd, "run.txt", "one\r\n"); chmodSync(join(cwd, "run.txt"), 0o755); put(cwd, "cut.txt", "one\r\ntwo\r\n"); for (const name of ["crlf.txt", "run.txt", "cut.txt"]) utimesSync(join(cwd, name), 1, 1);
+  git(cwd, "add", "-A"); git(cwd, "commit", "-qm", "as it came"); put(cwd, ".gitattributes", "*.txt text\n"); git(cwd, "add", ".gitattributes"); git(cwd, "commit", "-qm", "text from now on");
+  mkdirSync(bin); writeFileSync(join(bin, "git"), `#!/bin/sh
+case "$*" in *"read-tree --reset"*) '${real}' "$@" || exit; printf 'one\\r\\n' > cut.txt; touch -t 200101010101 crlf.txt run.txt; exit;; esac
+exec '${real}' "$@"
+`, { mode: 0o755 });
+  const commit = await carry(cwd, "new12", from.branch); process.env.PATH = `${bin}:${path}`;
+  try { const here = await begin(from.repository, "new12", commit); assert.deepEqual([had(here, "crlf.txt"), await notCarried(here)], ["one\r\ntwo\r\n", "没带过来：cut.txt，还在原来那个会话的目录里。"]); } finally { process.env.PATH = path; }
+});
