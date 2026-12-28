@@ -100,6 +100,10 @@ test('a service without room: the message goes back to the queue, no pause opens
   assert.equal(inputs.length,1);
   assert.match(inputs[0]!,/sending this message again/);assert.match(inputs[0]!,/Please do it/);
   assert.equal((await service.get(projectId,m.id)).state,'processing');
+  // Every try is known by the words it began with, the refused one too: the page would otherwise take each for a Turn nobody asked for.
+  const sources=await uow.read(projectId,r=>r.nativeInputs!.findTimelineSources!(projectId,s,[firstTurn,'second-turn','nobody-knows']));
+  assert.deepEqual([...sources.found].map(([turn,source])=>[turn,source.kind==='message'&&source.messageId]).sort(),[[firstTurn,m.id],['second-turn',m.id]].sort());
+  assert.deepEqual([...sources.ambiguous],[]);
   await service.settle(projectId,m.id,{id:'second-turn',status:'completed',completedAtUtc:clock.now()},'done');
   assert.equal((await service.get(projectId,m.id)).state,'replied');
 });

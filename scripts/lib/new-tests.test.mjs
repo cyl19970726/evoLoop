@@ -45,6 +45,13 @@ test("a red that is the file's and not a test's says what stderr said, and one t
   assert.match(stays.stdout, /stays\.test\.mjs: \(the file did not exit\)\n\s+not over after 1\.5 s/, stays.stdout + stays.stderr); assert.match(stays.stdout, /good false/);
 });
 
+test("a red test comes with what its file said on stderr, down to the last line, and a green one says nothing", t => {
+  const words = 'console.error(["The service ended, and no test ended it", ...Array.from({ length: 60 }, (_, n) => `${"long ".repeat(30)}log line ${n + 1}`)].join("\\n"));';
+  const { status, out } = run(t, { "asks.test.mjs": `test("asks it", () => { ${words} assert.fail("refused"); });`, "quiet.test.mjs": 'test("fine", () => { console.error("only by the way"); });' }, "--times", "2");
+  assert.equal(status, 1, out); assert.match(out, /red: .*asks\.test\.mjs: asks it\n.*refused[^]*The service ended, and no test ended it\n[^]*log line 1\n[^]*log line 60\n/);
+  assert.equal(out.split("The service ended").length, 2, "told once, with the first red"); assert.doesNotMatch(out, /only by the way/);
+});
+
 test("a hook that fails makes its suite red, though every test in it passed", t => {
   const { status, out, line } = run(t, { "after.test.mjs": 'describe("around", () => { after(() => { throw new Error("not put away"); }); test("fine", () => {}); });', "before.test.mjs": 'describe("around", () => { before(() => { throw new Error("not set up"); }); test("fine", () => {}); });' }, "--times", "1");
   assert.equal(status, 1, out); assert.equal(line("after.test.mjs"), "✖ 1 times, 1 red", out); assert.equal(line("before.test.mjs"), "✖ 1 times, 1 red", out);

@@ -30,7 +30,10 @@ import { Said } from "./Said";
 import { Changed, ChatContext, type ChatActions } from "./context";
 import { changedIn } from "./files";
 import { saidGoOn } from "./goOn";
-import { lastStop, stoppedWork, waitingWords } from "./stoppedWork";
+import { planOf } from "./plan";
+import { triesAt } from "../../shell/state";
+import { useUntil } from "../../shell/useUntil";
+import { lastStop, ownWaiting, stoppedWork, waitingWords, whileStopping, type Pressed } from "./stoppedWork";
 import { useTrust } from "../trust";
 import { useHold } from "./Release";
 import { CardSight, cardOf, useGo, type Latest, type Sight } from "./StopCard";
@@ -39,6 +42,7 @@ import { usePointing } from "./pointing";
 import { Picked } from "./Picked";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
 import { Bubble, RowView } from "./RowView";
+import { WorkingLine } from "./WorkingLine";
 import { unsaidWait, useLate } from "./late";
 import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
 
@@ -105,7 +109,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
-  const unread = useTrust(decisionsRead) === "old";
+  const trust = useTrust(decisionsRead), unread = trust === "old";
   const name = `${spaceId}:${chatDraftKey(target)}`;
   const list = useRef<LongList<Row>>(null), [following, setFollowing] = useState(true);
   const [, setVersion] = useState(0), redraw = useCallback(() => setVersion(value => value + 1), []);
@@ -159,7 +163,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const blockedOnYou = pending.some(item => item.kind === "turn");
   // The conversation knows first that a Turn is over.
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
-  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone);
+  // Done is said once the service has said that nothing waits, and at once: that the Session itself is idle can be heard a moment later.
+  const rests = !offline && trust === "fresh" && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
+  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests);
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
@@ -178,17 +184,35 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     const reply = await ask("chat.send", { spaceId, target, content });
     return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
-  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted);
+  const pressed = useRef<Pressed | null>(null), waitingOwn = ownWaiting(rows, view?.outgoing ?? [], space.actorId);
+  if (stopping.phase === "ready") pressed.current = null; else pressed.current ??= { waited: new Set(waitingOwn), run: running?.origin?.kind === "run" };
+  const halting = pressed.current && whileStopping(pressed.current, waitingOwn);
+  // Tried again by itself: said on the card, so not on the line of the words above it, where the service said when. Once that time has passed, what
+  // came of it is not heard yet.
+  useUntil(failure?.retryAt ?? undefined);
+  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted, triesAt(failure?.retryAt ?? undefined, zone) ?? "");
+  const told = failure?.retryAt && !hold ? failure.again : null;
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
+  // Held with no stopped Turn to say it on: a card of its own says so.
+  const alone = !failure && !busy && !!hold?.holds && hold.state !== "released";
+  // One 环环 on the page: while it works it is in the line of the work, stopped it is on the card of the stop. What the card says is there to be
+  // said long before the card is drawn, and longer; one that says it is coming back has no 环环.
+  const yours = !offline && !((failure || alone) && hold?.state !== "resuming") && (blockedOnYou || !busy && pending.length > 0);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
-  // Held with no stopped Turn to say it on: a card of its own says so.
-  const shown = !failure && !busy && hold?.holds && hold.state !== "released" ? withHeld(rows) : rows;
-  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} /></div>
+  // Not said to be done under the card of a stop, which a later Turn that said nothing leaves the latest; nor while it is held or coming back: the gate
+  // and how the Session is are read apart, and one can be behind the other.
+  // What it had listed to do is on that card, ticked off as far as it got, and not a second time above it.
+  const listed = hold?.state === "resuming" ? null : failure?.plan ?? null;
+  // What it wrote beside its steps the card does not say: that stays where it was.
+  const beside = useMemo(() => { const rest = listed && planOf(listed.body).rest; return rest ? { ...listed, body: rest } : null; }, [listed]);
+  const settled = failure || alone || hold?.state === "resuming" ? rows.flatMap((row): Row[] => row.kind === "working" && row.state === "done" ? [] : row.kind === "record" && row.entry === listed ? beside ? [{ ...row, entry: beside }] : [] : [row]) : rows;
+  const shown = alone ? withHeld(settled) : settled;
+  const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} /></div>
     : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;
 
   const actions = useMemo<ChatActions>(() => ({
-    spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, ownStop: hold?.state === "words", halting: stopping.phase !== "ready",
+    spaceId, me: space.actorId, offline, held: view?.session === "blocked", sessionId, byYou, releasable: hold?.state === "ready", boxed: !footer && maySpeak, ownStop: hold?.state === "words", halting, told,
     toggle: id => {
       const open = new Set(kept(name).open);
       // What a closed step held is let go: it is read again if it is opened again.
@@ -215,7 +239,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     agentId: who.id, agentName: who.name, askAbout,
     openTask: taskId => onOpenTask && taskId !== taskHere ? () => onOpenTask(taskId) : null,
     withdraw: messageId => withdrawMessage(spaceId, messageId),
-  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, stopping.phase, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds]);
+  }), [spaceId, space.actorId, name, target, sessionId, offline, view?.session, hold?.state, halting, told, !footer, maySpeak, say, redraw, team, onOpenAgent, onOpenTask, taskHere, who.id, who.name, stoppedIds]);
 
   // A new question at the end is brought into sight only when the end was already in sight.
   const answered = (item: Pending, question: string, answer: string) => {
@@ -274,7 +298,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
-                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} />)}
+                {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={halting} onWithdrawn={withdrawn} />)}
+                {yours && <WorkingLine state="waiting" doing="等你定" />}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">
@@ -328,7 +353,7 @@ function carriedBy({ attachments }: OutgoingMessage, align: "start" | "end" = "s
 const sendStates: Record<Exclude<OutgoingMessage["state"], "waiting">, string> = { sending: "正在发", unconfirmed: "还没确认收到", refused: "没有发出去" };
 /** `begun`: the Turn these words began is under way, so they are not waiting. */
 function Outgoing({ message, target, begun = false, releasable, ownStop, halting, onWithdrawn }: {
-  message: OutgoingMessage; target: ChatTarget; begun?: boolean; releasable: boolean; ownStop: boolean; halting: boolean; onWithdrawn: (message: OutgoingMessage) => void;
+  message: OutgoingMessage; target: ChatTarget; begun?: boolean; releasable: boolean; ownStop: boolean; halting: string | null; onWithdrawn: (message: OutgoingMessage) => void;
 }) {
   const { id: spaceId } = useSpace(), { operationId, messageId, state } = message;
   const places = useContext(Standing), rise = useRise(message.other ? null : { operationId });
@@ -347,7 +372,7 @@ function Outgoing({ message, target, begun = false, releasable, ownStop, halting
   // What waits says its place in line.
   const inQueue = !going && state === "waiting" && !halting;
   const line = waitLine(places.get(messageId), message.error?.code, why);
-  const status = unsure ? message.error!.message : halting && state === "waiting" ? "停好就送" : going ? sendStates.sending
+  const status = unsure ? message.error!.message : halting && state === "waiting" ? halting : going ? sendStates.sending
     : state === "waiting" ? line.said : `${sendStates[state]}${why ? `：${why}` : ""}`;
   const hover = state === "waiting" && !halting ? line.unsaid || undefined : undefined;
   // Somebody else's words kept here are not drawn as one's own.

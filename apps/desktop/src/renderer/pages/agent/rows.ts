@@ -9,6 +9,8 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
+import { lastWords } from "../../../shared/docs";
+import { planOf } from "./plan";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -33,18 +35,18 @@ const isCommand = (step: WorkspaceTool): boolean => step.nativeKind === "command
  * else counts, the patch whole on the line. A line cut off with "…" cannot be told from a patch followed by another command, and is a command like
  * any other; so is one with anything before, between or after.
  */
-function patched(step: Step): { name: string | null; count: number } | null {
+function patched(step: Step): string[] | null {
   if (step.kind !== "tool" || !isCommand(step)) return null;
   const line = step.preview ?? "";
+  // A line the service has cut down to names gives the first and how many: the others stand blank, as ones it keeps back.
   // A name begins with none of what an option, a redirection or a text handed over begins with, and holds none of what joins commands.
   const told = /^apply_patch ([^\s<>|&;'"$`*…-][^<>|&;'"$`…]*?)(?: 等 (\d+) 个)?$/.exec(line);
-  if (told) return { name: told[1]!, count: Number(told[2] ?? 1) };
+  if (told) return [told[1]!, ...Array<string>(Math.min(9999, Math.max(0, Number(told[2] ?? 1) - 1))).fill("")];
   const whole = /^apply_patch\s+(?:<<-?\s*(['"]?)(\w+)\1\s+\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s+\2|(['"])\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s*\3)$/.exec(line);
   if (!whole) return null;
   // A header begins a line, which here is after a space: one written inside an added line follows its "+".
-  const headers = [...whole[0].matchAll(/ \*\*\* (?:Update File: (.+?)(?= @@| \*\*\*)|Add File: (.+?)(?= \+| \*\*\*)|Delete File: (.+?)(?= \*\*\*))/g)];
-  const path = headers[0] && (headers[0][1] ?? headers[0][2] ?? headers[0][3]);
-  return { name: path ? path.slice(path.lastIndexOf("/") + 1) : null, count: headers.length };
+  const headers = whole[0].matchAll(/ \*\*\* (?:Update File: (.+?)(?= @@| \*\*\*)|Add File: (.+?)(?= \+| \*\*\*)|Delete File: (.+?)(?= \*\*\*))/g);
+  return [...headers].map(header => { const path = (header[1] ?? header[2] ?? header[3])!; return path.slice(path.lastIndexOf("/") + 1); });
 }
 /** Which of the line's kinds each kind of step is. */
 const heads: Record<StepKind, Doing> = { read: "read", search: "read", web: "read", command: "command", tool: "command", edit: "edit", thought: "thinking" };
@@ -53,13 +55,33 @@ export const stepVerbs: Record<StepKind, string> = { read: "读", search: "查",
 /** What the step worked on. */
 export function stepTarget(step: Step): string {
   if (step.kind === "reasoning") return step.body.split("\n")[0]?.replace(/[*#`]/g, "") ?? "";
-  const change = patched(step);
-  if (change) return change.count > 1 ? `${change.name} 等 ${change.count} 个` : change.name ?? "文件";
+  const files = patched(step);
+  if (files) return files.length > 1 ? `${files[0]} 等 ${files.length} 个` : files[0] ?? "文件";
   const summary = step.summary.replace(/^(Read file|List files in|Search in|Changed)\s+/, "");
   return step.preview || (summary !== step.name ? summary : "") || step.name;
 }
 
 export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
+
+/** Nothing says that it ended: it may have been left in the middle. */
+export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === null && step.state !== "completed" && !failed(step);
+/** A command that was ended from outside, as the one at work is when the person stops: the engines write it down as one that failed, with no code of its own, or that of the signal. */
+export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" && step.state === "failed" && (step.exitCode === null || step.exitCode < 0 || [130, 137, 143].includes(step.exitCode));
+/** The files a change names; "" for one the service keeps back. */
+export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
+/**
+ * The files a Turn changed: as many as the service counted, else those its steps name and that went in. A change gives paths, but for those kept
+ * back, of which it is only known how many one step had. A patch written as a command names files bare, and not always all of them: such a name
+ * may be one already given by its path or one kept back, and is then not counted again; the command says how many there are at least.
+ */
+const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
+  if (turn.diffSummary) return turn.diffSummary.filesChanged;
+  const done = steps.filter(step => !failed(step)), base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  const changes = done.filter(step => step.files).map(filesOf), commands = done.filter(step => !step.files).map(filesOf);
+  const paths = new Set(changes.flat().filter(Boolean)), seen = new Set([...paths].map(base));
+  const bare = new Set(commands.flat().filter(name => name && !seen.has(base(name))).map(base));
+  return Math.max(paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.includes("") ? names.length : new Set(names).size));
+};
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -71,11 +93,8 @@ export function duration(ms: number): string {
   return minutes % 60 ? `${hours} 小时 ${minutes % 60} 分` : `${hours} 小时`;
 }
 
-/** How long a command has been running, by the whole second, and whether that is long: from a minute on it is drawn as worth a look. */
-export function elapsed(since: string, now: number): { words: string; late: boolean } {
-  const ran = Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000);
-  return { words: duration(ran), late: ran >= 60_000 };
-}
+/** How long a command has been running, by the whole second. */
+export const elapsed = (since: string, now: number): string => duration(Math.max(0, Math.floor((now - Date.parse(since)) / 1000) * 1000));
 
 /** From the first step's start to the last one's end; without times, the sum of what they took. */
 export function spent(steps: readonly Step[]): number {
@@ -90,15 +109,15 @@ export function spent(steps: readonly Step[]): number {
   return to > from ? to - from : sum;
 }
 
-/** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". */
-export function groupSummary(steps: readonly Step[], running: boolean): { words: string; failures: number } {
+/** "读了 6 个文件，跑了 2 条命令，用时 1 分 12 秒". `cut`: the command that was at work when the Turn was stopped, which did not fail; the card says where it stopped. */
+export function groupSummary(steps: readonly Step[], running: boolean, cut: string | null = null): { words: string; failures: number } {
   const count = new Map<StepKind, number>();
   let files = 0, failures = 0;
   for (const step of steps) {
     const kind = stepKind(step);
     count.set(kind, (count.get(kind) ?? 0) + 1);
-    if (failed(step)) failures += 1;
-    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.count || 1);
+    if (failed(step) && step.id !== cut) failures += 1;
+    if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.length || 1);
   }
   const parts: string[] = [];
   const add = (kind: StepKind, words: (n: number) => string) => { const n = count.get(kind); if (n) parts.push(words(n)); };
@@ -189,24 +208,31 @@ export type Row =
   | { kind: "sending"; id: string; message: OutgoingMessage }
   | { kind: "answer"; id: string; sessionKey: SessionKey; entry: WorkspaceMessage; at: string | null }
   /** `live`: its Turn is running, so what is at work in it can be timed. */
-  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean }
+  | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean; cut: string | null }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
+  /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
+   * `changed`: how many files the Turn changed. `tries`: how many times these words were sent to the model so far; null: not known. `again`: the saved
+   * message the service sends again by itself, null for none; `retryAt`: when, null: not said. */
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; last: WorkspaceTool | null; at: WorkspaceEntry | null; plan: WorkspaceRecord | null; said: string; changed: number; tries: number | null; again: string | null; retryAt: string | null; done: boolean }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
-  /** The one line at the bottom while it is busy. `since`: when the command it names began; null: no command, or not known. */
+  /** The one line at the bottom while it is busy, and once its last Turn is done. `since`: when the command it names began; null: no command, or not known. */
   | { kind: "working"; id: string; state: Doing; doing: string; target: string; since: string | null }
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
+/** What an agent does: a step, a thought, words of its own. */
+const did = (entry: WorkspaceEntry): boolean => entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "message" && entry.role === "assistant";
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
  * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on
  * its own), a wait, a record no page can draw, and the marker that a Turn stopped (the card for the Turn says that).
  */
 const internal = new Set(["Wait", "Unsupported native item", "Turn failed", "Turn interrupted"]);
+/** The saved message whose words began this Turn. One the model had no room for is sent again as it is, and each try is a Turn. */
+const wordsOf = (turn: WorkspaceTurn): string | null => turn.origin?.kind === "message" ? turn.origin.id : null;
 const badly = (turn: WorkspaceTurn | undefined): boolean => !!turn && (!!turn.failure || turn.state === "failed" || turn.state === "interrupted");
 /** Nothing to show: bookkeeping, reasoning nobody may read, and an answer that has not said a word and will not. */
 const silent = (entry: WorkspaceEntry): boolean =>
@@ -222,7 +248,7 @@ export function doingNow(entries: readonly WorkspaceEntry[]): { state: Doing; do
   const at = entries.findLast(entry => (isStep(entry) || entry.kind === "message" && entry.role === "assistant") && entry.state === "running");
   if (!at || !isStep(at)) return { state: at ? "writing" : "thinking", doing: at ? "正在回答" : "正在处理", target: "", since: null };
   const kind = stepKind(at);
-  if (patched(at)?.name === null) return { state: "edit", doing: "正在改文件", target: "", since: null };
+  if (patched(at)?.length === 0) return { state: "edit", doing: "正在改文件", target: "", since: null };
   return { state: heads[kind], doing: `正在${stepVerbs[kind]}`, target: stepTarget(at), since: kind === "command" ? at.occurredAt : null };
 }
 
@@ -240,8 +266,9 @@ const same = (a: Row, b: Row): boolean => {
 /** A builder remembers the rows it gave, to give the same ones again. */
 export function rowBuilder() {
   let before = new Map<string, Row>();
-  /** `more`: there is more above than what is in `segments`. `zone`: the project's; with none heard of, no line between days. */
-  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false, zone: Zone = null): Row[] => {
+  /** `more`: there is more above than what is in `segments`. `zone`: the project's; with none heard of, no line between days. `rests`: nothing
+   * waits, neither words nor a question: once its last Turn is done the line stays, and says so. */
+  return (segments: readonly ChatSegment[], opened: Opened, receipts: readonly Receipt[], working: boolean, more = false, zone: Zone = null, rests = false): Row[] => {
     const rows: Row[] = [], times: Array<number | null> = [];
     // A fold keeps its name when older steps of its Turn are read in above: the place on screen and what was opened go by it.
     const named = new Map([...before.values()].flatMap(row => row.kind === "group" ? row.steps.map(step => [step.id, row.id] as const) : [])), taken = new Set<string>();
@@ -265,6 +292,9 @@ export function rowBuilder() {
     const parted = (from: string | null | undefined, to: string | null) => !!from && !!to && answered.some(at => Date.parse(from) <= at && at < Date.parse(to));
     // Where the row of each message stands.
     const sent = new Map<string, number>();
+    const since = more ? segments[0]?.entries.find(entry => entry.occurredAt !== null)?.occurredAt ?? null : null;
+    // Of the tries of one message, the last one that broke: only that one has a card.
+    const cards = new Map<string, WorkspaceTurn>();
     for (const segment of segments) {
       const { sessionKey, handover } = segment;
       if (handover) push({ kind: "handover", id: `handover:${sessionKey}:${handover.at}`, ...handover, day: null }, handover.at);
@@ -272,6 +302,10 @@ export function rowBuilder() {
       const turns = new Map(segment.turns.map(turn => [turn.id, turn]));
       const lastOf = new Map<string, number>();
       segment.entries.forEach((entry, index) => { if (entry.turnId) lastOf.set(entry.turnId, index); });
+      for (const turn of segment.turns) {
+        const words = badly(turn) && lastOf.has(turn.id) && wordsOf(turn), known = words && cards.get(words);
+        if (words && !(known && (known.startedAt ?? "") > (turn.startedAt ?? ""))) cards.set(words, turn);
+      }
       let group: Step[] = [];
       const flush = () => {
         const first = group[0];
@@ -280,7 +314,9 @@ export function rowBuilder() {
         taken.add(id);
         const turn = first.turnId ? turns.get(first.turnId) : undefined;
         const running = group.some(step => step.state === "running") && turn?.state !== "interrupted", live = turn?.state === "running";
-        push({ kind: "group", id, steps: group, open, running, live }, first.occurredAt);
+        const ends = turn && badly(turn) ? segment.entries.findLast(item => item.turnId === turn.id && did(item)) : undefined;
+        const cut = ends?.kind === "tool" && killed(ends) && group.includes(ends) ? ends.id : null;
+        push({ kind: "group", id, steps: group, open, running, live, cut }, first.occurredAt);
         if (open) group.forEach((step, index) => {
           const stepId = `step:${step.id}`;
           push({ kind: "step", id: stepId, sessionKey, step, open: opened.open.has(stepId), detail: opened.details.get(step.id) ?? null, last: index === group.length - 1, live }, step.occurredAt);
@@ -315,17 +351,34 @@ export function rowBuilder() {
         }
         if (entry.turnId && lastOf.get(entry.turnId) === index) {
           const turn = turns.get(entry.turnId);
-          if (turn && badly(turn)) {
-            flush();
-            const done = segment.entries.filter((item): item is Step => item.turnId === turn.id && item.kind === "tool");
-            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried: done.filter(failed), last: done.at(-1) ?? null }, turn.completedAt ?? entry.occurredAt);
+          const from = turn ? wordsOf(turn) : null;
+          if (turn && badly(turn)) flush();
+          if (turn && badly(turn) && !(from && cards.get(from) !== turn)) {
+            const words = from ? segment.entries.findLast((item): item is WorkspaceMessage => item.id === `message:${from}` && item.kind === "message") : undefined;
+            // Back in the queue they go again by themselves, whatever they wait for by now; when, is told only while it is the provider they wait for.
+            const again = words?.state === "pending", limited = again && words.blockedCode === "RATE_LIMITED", begun = words?.sentAt ?? words?.occurredAt;
+            // Counted only where nothing of it can be further up.
+            const tries = from && begun && (!more || since !== null && Date.parse(since) < Date.parse(begun)) ? segment.turns.filter(item => wordsOf(item) === from && badly(item)).length : null;
+            const done = !!from && segment.turns.some(item => wordsOf(item) === from && item.state === "completed" && !badly(item) && (item.startedAt ?? "") > (turn.startedAt ?? ""));
+            const its = segment.entries.filter(item => item.turnId === turn.id), tools = its.filter(item => item.kind === "tool"), last = tools.at(-1) ?? null;
+            const spoken = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
+            // A command left open is what was cut off, also where it went on talking meanwhile. Of any other step "not known how it ended" says nothing: a
+            // search of the web never says, nor does any step of a Claude Turn that did not get done.
+            const at = last?.nativeKind === "commandExecution" && unfinished(last) ? last : its.findLast(did) ?? null;
+            push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
+              said: lastWords(spoken.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, tools),
+              tries, again: again ? from : null, retryAt: limited ? words.retryAt ?? null : null, done }, turn.completedAt ?? entry.occurredAt);
           }
         }
       });
       flush();
     }
+    // Words back in the queue stand at the end where the record does not name their tries: the card of the last one goes under them.
+    for (const [words, turn] of cards) {
+      const from = rows.findIndex(row => row.id === `failure:${turn.id}`), to = from < 0 ? -1 : rows.findIndex(row => row.id === `message:${words}`);
+      if (to > from) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
+    }
     // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
-    const since = more ? segments[0]?.entries.find(entry => entry.occurredAt !== null)?.occurredAt ?? null : null;
     for (const receipt of receipts) {
       const at = Date.parse(receipt.at);
       if (since !== null && at < Date.parse(since)) continue;
@@ -345,7 +398,8 @@ export function rowBuilder() {
       // What a Turn that has ended left marked as running is not what is being done.
       const over = new Set(segment?.turns.filter(turn => turn.state !== "running").map(turn => turn.id));
       push({ kind: "working", id: "working", ...doingNow(segment?.entries.filter(entry => !entry.turnId || !over.has(entry.turnId)) ?? []) }, null);
-    }
+    } else if (rests && last?.turnId && segment!.turns.some(turn => turn.id === last.turnId && turn.state === "completed" && !turn.failure))
+      push({ kind: "working", id: "working", state: "done", doing: "做完了", target: "", since: null }, null);
     // A line where the day turns. A row with no time goes with the one before; what is part of a Turn's work (a step, its stop) begins no day.
     // Above the first row only when all that is above has been read, so that reading older ones in moves no line and renames none.
     const lined: Row[] = [];

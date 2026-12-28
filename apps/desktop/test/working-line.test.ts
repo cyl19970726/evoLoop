@@ -66,6 +66,26 @@ test("the line is one row under one name while its words change, and the same ro
   assert.notEqual(third, first);
 });
 
+const mood = (entries: WorkspaceEntry[], turns: WorkspaceTurn[] = [turn("t1")], working = true, rests = false) => {
+  const row = rowBuilder()([segment(entries, turns)], closed, [], working, false, null, rests).filter(each => each.kind === "working");
+  assert.ok(row.length <= 1, "never two");
+  return row[0]?.kind === "working" ? `${row[0].state} ${row[0].doing}` : null;
+};
+
+test("a turn that got done leaves the line, resting; one that broke, was stopped, or has words after it does not", () => {
+  const over = [asked, said("a", 1, "assistant", "好了")], ended = (state: string, failure: unknown = null) => [{ ...turn("t1", state), failure } as WorkspaceTurn];
+  assert.equal(mood(over, ended("completed"), false, true), "done 做完了");
+  assert.equal(mood(over, ended("completed"), true, true), "done 做完了", "the Session is said to be idle a moment later: the line does not go and come back");
+  assert.equal(mood(over, ended("completed"), false, false), null, "something waits");
+  for (const [state, failure] of [["failed", null], ["interrupted", null], ["unknown", null], ["completed", { category: "x", summary: "x" }]] as const)
+    assert.equal(mood(over, ended(state, failure), false, true), null, state);
+  assert.equal(mood([...over, { ...said("w", 2, "input", "再看一下", "pending"), turnId: null } as WorkspaceEntry], ended("completed"), false, true), null, "words not begun on");
+  assert.equal(mood([], [], false, true), null, "nothing was ever said");
+  // One row under one name, from the work to the rest after it.
+  const build = rowBuilder(), at = (turns: WorkspaceTurn[], working: boolean) => build([segment(over, turns)], closed, [], working, false, null, true).at(-1)!;
+  assert.equal(at([turn("t1")], true).id, at(ended("completed"), false).id);
+});
+
 test("no line once the turn has ended or nothing is at work; what an ended turn left running is not told", () => {
   assert.equal(line([asked, tool("c", 1)], [turn("t1", "completed")]), null);
   assert.equal(line([asked, tool("c", 1)], undefined, false), null);
@@ -128,6 +148,7 @@ test("the line is told which kind of thing is going on", () => {
   assert.equal(of(tool("c", 1)), "command");
   assert.equal(of(tool("p", 1, { nativeKind: "commandExecution", preview: "apply_patch '*** Begin Patch *** Add File: a +x *** End Patch'" })), "edit");
   assert.equal(of(said("a", 1, "assistant", "好了", "running")), "writing");
+  for (const [name, state] of [["Read file", "read"], ["Grep", "read"], ["WebSearch", "read"], ["Edit", "edit"], ["某个工具", "command"]] as const) assert.equal(of(tool("t", 1, { name, preview: "x" })), state, name);
 });
 
 test("a service that tells a patch by its files is read as one", () => {

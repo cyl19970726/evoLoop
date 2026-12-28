@@ -379,9 +379,12 @@ export class SessionMessagePump {
         const answers=await this.deps.answers?.(message,!continuation&&!localBusyRetry)??'';
         try{
           record=continuation||localBusyRetry?record:
-            await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext);
+            await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext,
+              binding.resumeProfile?.executionProfileRevisionId);
         }
         catch(error){
+          // Nothing was written, and nothing is in its way: the next round reads the Session as it is now.
+          if(error instanceof DomainError&&error.code==='EXECUTION_PROFILE_CHANGED')return;
           if(error instanceof DomainError&&['SESSION_SET_ASIDE','SESSION_BUSY','RECOVERY_BLOCKED','PROVIDER_HELD','COMMUNICATION_TASK_REQUIRED','SESSION_BINDING_CHANGED','MESSAGE_GRANT_MISSING','MESSAGE_BUDGET_EXHAUSTED','SESSION_NOT_READY','MESSAGE_NOT_QUEUED','TODO_SOURCE_SUPERSEDED','ATTENTION_SOURCE_UNKNOWN','ATTENTION_SOURCE_EXPIRED','ACCEPTANCE_SOURCE_SUPERSEDED'].includes(error.code)){
             await this.note(message,dispatchBlockedReason(error));return;
           }

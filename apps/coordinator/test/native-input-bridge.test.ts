@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Principal, RuntimeSessionRecord } from "@evoloop/contracts";
-import type { NativeInputCapture, NativeInputEvent, NativeInputRecord } from "@evoloop/contracts/native-input";
+import type { NativeInputCapture, NativeInputEvent, NativeInputRecord, NobodyAnswered } from "@evoloop/contracts/native-input";
 import type { RuntimePort } from "@evoloop/contracts/runtime";
 import type { NativeInputService } from "@evoloop/core/native-input";
 import { NativeInputBridge } from "../src/runtime/native-input.js";
 import { writerLock } from "./writer-lock.ts";
 
 const now = "2026-10-27T06:00:00.000Z";
-function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; answerWithinMs?: number; clock?: () => string; isOther?: boolean } = {}) {
+function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; answerWithinMs?: number; clock?: () => string; isOther?: boolean; stopsFor?: (session: RuntimeSessionRecord) => boolean } = {}) {
   const projectId = randomUUID(), sessionId = randomUUID(), connectionId = randomUUID();
   const principal: Principal = { actorId: "human", identityKind: "human", projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true };
   const session = { projectId, id: sessionId, state: "ready", nativeThreadId: "thread" } as RuntimeSessionRecord;
@@ -29,7 +29,7 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
         actorId: "worker", taskId: randomUUID(), taskRevisionId: randomUUID() }, response: null, reason: null, createdAt: now, updatedAt: now };
       return record;
     },
-    async answerForNobody(_project: string, id: string, connection: string, by: "role_not_allowed" | "answer_timeout", answers: Record<string, string[]>) {
+    async answerForNobody(_project: string, id: string, connection: string, by: NobodyAnswered, answers: Record<string, string[]>) {
       if (record?.id !== id || record.connectionId !== connection || record.state !== "pending") return null;
       record = { ...record, state: "response_saved", reason: by, version: record.version + 1, response: { operationId: randomUUID(), actorId: "evoloop",
         answers, savedAt: now, attemptedAt: null, submittedAt: null, outcome: "pending", by } };
@@ -71,7 +71,7 @@ function setup(options: { mayAsk?: (session: RuntimeSessionRecord) => boolean; a
   const bridge = new NativeInputBridge({ service: service as unknown as NativeInputService,
     canWrite: lock.canWrite, whenWritable: lock.whenWritable, projects: async () => [projectId], principal: async () => principal,
     session: async () => session, executionAuthorized: async () => authority, now: options.clock ?? (() => now),
-    ...(options.mayAsk ? { mayAsk: options.mayAsk } : {}), ...(options.answerWithinMs ? { answerWithinMs: options.answerWithinMs } : {}) });
+    ...(options.mayAsk ? { mayAsk: options.mayAsk } : {}), ...(options.answerWithinMs ? { answerWithinMs: options.answerWithinMs } : {}), ...(options.stopsFor ? { stopsFor: options.stopsFor } : {}) });
   bridge.attach(runtime);
   return { bridge, projectId, principal, session, capture, runtime, service,
     emit: async (event: NativeInputEvent) => { await listener?.(event); },
@@ -219,6 +219,21 @@ test("a question nobody answers in time is released 'not answered, go on', so th
     assert.equal(f.record?.response?.by, "answer_timeout"); assert.equal(f.record?.response?.outcome, "submitted");
     await f.bridge.pump(f.projectId, [f.session]);
     assert.equal(f.instead.length, 1, "released once");
+  }
+});
+
+test("a Session the owner opened is told to stop and wait for them, a team seat goes on as before; where only an option can be given nothing is told, nor said to have been", async () => {
+  for (const isOther of [true, false]) for (const own of [true, false]) {
+    let clock = now;
+    const f = setup({ mayAsk: () => true, answerWithinMs: 6 * 3600_000, clock: () => clock, isOther, stopsFor: session => own && session.id === f.session.id });
+    await f.emit({ type: "requested", request: f.capture });
+    clock = "2026-10-27T12:00:00.000Z";
+    await f.bridge.pump(f.projectId, [f.session]);
+    const said = f.instead[0]!.q!;
+    if (!isOther) assert.deepEqual(said, []); else if (own) assert.deepEqual(said, ["他还没回，先停在这里，等他回话再做。"]); else assert.match(said[0]!, /请按你的判断继续/);
+    assert.equal(f.record?.response?.by, own && isOther ? "answer_timeout_stopped" : "answer_timeout");
+    const late = (await f.bridge.views(f.principal, f.projectId, f.session.id))[0]!.reason!;
+    if (own && isOther) { assert.match(late, /先停在这里等你/); assert.doesNotMatch(late, /判断/); } else assert.match(late, /按自己的判断接着做了/);
   }
 });
 

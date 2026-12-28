@@ -4,16 +4,13 @@
 
 本页只写工作台怎样实现。页面内容见[页面说明](README.md#页面说明)，共同原则见[设计原则](principles.md)，外壳见[布局](layout.md)，产品理由见[产品工作台](../product/workbench.md)；字段、状态与权限以[接口合同](../architecture/contracts.md)为准。
 
-使用者的主要入口换成 Mac 桌面客户端（[DEC-076](../decisions.md#用户已确定的方向)，第一版已合进主线），见[桌面客户端](../architecture/desktop-client.md)。本页的网页工作台维持现状，只修问题，不再加新功能。
-
-“现状”指当前 main 的代码。“原目标”是[前端改版 issue #229](https://github.com/cyl19970726/evoLoop/issues/229) 里已选定、还没做的网页方向，换客户端后不再实施，留作记录。
+使用者的主要入口换成 Mac 桌面客户端（[DEC-076](../decisions.md#用户已确定的方向)），见[桌面客户端](../architecture/desktop-client.md)。本页的网页工作台维持现状，只修问题，不再加新功能。
 
 ## 1. 工作台的职责与部署位置
 
 工作台是登录后使用的单页应用，只经共同 Query／Command API 读写，不在浏览器维护第二套状态机。Agent 经业务 skill＋CLI 调用同一 API，授权、固定修订与操作回执规则相同（[DEC-030](../decisions.md#用户已确定的方向)）。浏览器不引入 core、数据库驱动、平台 SDK 或凭据，共用类型只从 `@evoloop/contracts` 的浏览器出口导入。
 
-- **现状**：本机 coordinator 同源提供 `apps/workbench/dist` 与 `/api/`；开发时 Vite 把 `/api` 代理到 coordinator。
-- **原目标**：多机器方案（[#219](https://github.com/cyl19970726/evoLoop/issues/219)）后由 Hub 托管静态文件，经 Hub 网关访问各机器上的项目；单机模式不变。
+- 本机 coordinator 同源提供 `apps/workbench/dist` 与 `/api/`；开发时 Vite 把 `/api` 代理到 coordinator。
 
 公开文档站与工作台的认证空间分开。
 
@@ -32,26 +29,25 @@
 
 - `shared/` 不引用 `features/` 和 `app/`（含 `import type`）；`features/` 不引用 `app/`。
 - 领域之间只经对方的 `index.ts`，不许成环。`index.ts` 只导出别的领域实际用到的组件、函数和类型。
-- `app/` 是组装根，直接引用各页面模块，不经 `index.ts`。PR4a 按路由拆包要逐页懒加载；若页面也放进 `index.ts`，别的领域引用其中一个小函数就会把整页提前带进来。
+- `app/` 是组装根，直接引用各页面模块，不经 `index.ts`：若页面也放进 `index.ts`，别的领域引用其中一个小函数就会把整页提前带进来。
 - 别的包按包名引用，不用相对路径跨包。检查读不懂的 import 写法直接报错，不会放过。
 - `@evoloop/ui` 不引用工作台和 `@evoloop/contracts`（含 `package.json` 依赖），不发请求，文案与数据由调用方传入。
 
-领域之间现有的依赖（检查运行时会打印）：overview → workflow；roles → discussions；runtime → sessions、workflow；scheduling → workflow；sessions → discussions；team → discussions、orchestration、roles、runtime、workflow；workflow → discussions、orchestration、references、sessions。任务的分派、执行队列和运行在任务自己的“运行与关联”（`workflow/TaskRuntimeTab.tsx`）；团队下的“运行与接入”是 `ExecutionView`（执行服务、受管智能体、运行记录）；“统筹安排”（`/arrangement`）在看板下嵌入编排与执行队列（`team/ArrangementOperations.tsx`）。执行队列 `ResidentQueuePanel` 由 workflow 提供，任务页与统筹安排各用一处。
+领域之间现有的依赖由检查运行时打印。任务的分派、执行队列和运行在任务自己的“运行与关联”（`workflow/TaskRuntimeTab.tsx`）；团队下的“运行与接入”是 `ExecutionView`（执行服务、受管智能体、运行记录）；“统筹安排”（`/arrangement`）在看板下嵌入编排与执行队列（`team/ArrangementOperations.tsx`）。执行队列 `ResidentQueuePanel` 由 workflow 提供，任务页与统筹安排各用一处。
 
 **路由。** URL 承载项目、对象稳定 ID、修订和筛选，刷新或分享后回到同一位置；改标题或移动 Git 路径不改链接。历史修订 URL 不跳到最新版。导航入口由[布局](layout.md)决定，不按路由生成。
 
-- **现状**（PR4a）：TanStack Router 管地址与历史，路径 URL `/p/{项目}/{区域}/{ID}?revision=…`，`/` 是项目列表，`/ui` 是组件样例页。路由表在 `app/router.tsx`，地址清单在 `app/routePaths.ts`；页面仍由 `App.tsx` 按解析出的区域选择（`shared/routes.ts` 的 `parseRoute`），访问过的页面保持挂载；PR5 的新外壳没有改成布局路由。
+- **现状**：TanStack Router 管地址与历史，路径 URL `/p/{项目}/{区域}/{ID}?revision=…`，`/` 是项目列表，`/ui` 是组件样例页。路由表在 `app/router.tsx`，地址清单在 `app/routePaths.ts`；页面仍由 `App.tsx` 按解析出的区域选择（`shared/routes.ts` 的 `parseRoute`），访问过的页面保持挂载。
   - **旧链接**：文档正文、交付登记、消息里保存的 `#/p/…` 链接继续可用。打开带 `#/…` 的地址（书签、粘贴、Agent 只读浏览器）时先换成对应路径；渲染保存的链接时用 `appPath()` 改写为路径。合同和数据库里的保存格式不变。团队页的旧地址 `/runtime?view=roles|discussions` 与 `/runtime?session={含冒号的键}` 由 `shared/routes.ts` 的 `legacyTeamAddress` 改写到 `/roles`、`/discussions`、`/sessions`；`/runtime?session={UUID}` 就是“运行与接入”里选中该受管智能体的地址。
   - **站内跳转**：`shared/navigation.ts` 是唯一入口：`navigate()`、`currentPath()`、`onNavigate()`；只改地址栏、不通知页面的视图状态（筛选、展开项）用 `replaceQuietly()`。站内 `<a href="/p/…">` 的点击统一转成历史导航，不整页刷新，所以内存里的登录不丢；带修饰键、新标签页、下载和外站链接不拦。
   - **离开项目**：有未提交草稿时先确认，前进后退同样拦截。
-  - **拆包**：每个页面是单独的 chunk，首屏只带登录门与共用代码，外壳（`app/shell/`）登录后再加载。首屏 JS 预算以 `apps/workbench/bundle-budget.json` 为准（现为 gzip 136.5 KB；拆包前单包 392 KB，历次调整写在该文件的 `note` 里），由 `bundle-budget.test.ts` 对构建产物检查。往首屏加代码前先检查能否按需加载。命令的校验（`commandSchema`）不在首屏：它跟外壳一起取（登录页画出来就开始取），`app/recoveryIntent.ts` 用到时再引，取不下来那条命令就不发；首屏的模块不直接引 `@evoloop/contracts` 根上的值，只引类型。实测首屏体积确实增加时才提高预算，在同一改动里说明原因，预算最多比实测体积高 2 KB（2048 字节）。
+  - **拆包**：每个页面是单独的 chunk，首屏只带登录门与共用代码，外壳（`app/shell/`）登录后再加载。首屏 JS 预算以 `apps/workbench/bundle-budget.json` 为准（历次调整写在该文件的 `note` 里），由 `bundle-budget.test.ts` 对构建产物检查。往首屏加代码前先检查能否按需加载。命令的校验（`commandSchema`）不在首屏：它跟外壳一起取（登录页画出来就开始取），`app/recoveryIntent.ts` 用到时再引，取不下来那条命令就不发；首屏的模块不直接引 `@evoloop/contracts` 根上的值，只引类型。实测首屏体积确实增加时才提高预算，在同一改动里说明原因，预算最多比实测体积高 2 KB（2048 字节）。
   - **旧标签页与分块取不到**：发布后旧的 chunk 文件会消失，令牌只在页面内存里所以旧标签页会一直开着，打开没访问过的页面就取不到分块。页面边界（`app/PageBoundary.tsx`）认出这类错误（`app/chunkLoad.tsx` 的 `isChunkLoadError`），单独显示“工作台已经更新到新版本，这一页需要刷新后才能打开。刷新后需要重新输入访问令牌。”，带“刷新页面”和“重试”，原始错误放在可展开的详情里；**不自动刷新**（会丢令牌）。React.lazy 会记住第一次失败，所以页面分块经 `lazyChunk` 加载：点“重试”或再次进入该页面时先 `resetChunks()`，下一次渲染重新请求分块，只有再次失败才显示该状态。测试：`chunk-load.test.ts`、`chunk-load-failure-browser.test.ts`（1440 与 390 宽）。
   - **服务**：coordinator 对 `/p/*` 和 `/ui` 返回 `index.html`，`/api` 与静态资源不受影响；Vite 开发服务默认同样回退。页面声明 `/favicon.svg`；Safari 还会探测 `/favicon.ico`、`/apple-touch-icon.png` 和 `/apple-touch-icon-precomposed.png`，这三条统一重定向到同一图标，避免每个页面留下三个静默 404。
-- **原目标**：页面改为路由组件（布局路由承载外壳），筛选与排序用路由的 search 校验写进地址栏。以后要服务端渲染，可在同一套路由上换 TanStack Start。
 
 **读取。** 列表返回有界游标页，不首次加载全部 trace。搜索按任务、文档分组，各给来源与修订，不把不同后端的分数合并排名。
 
-- **现状**（PR4b）：读取层是 TanStack Query，在 `shared/query.ts`，缓存实例在 `app/queryClient.ts`。
+- **现状**：读取层是 TanStack Query，在 `shared/query.ts`，缓存实例在 `app/queryClient.ts`。
   - **键**：`queryKeys.project(项目, …)` 与 `queryKeys.identity(身份, …)`，键以所属范围开头。
   - **隔离**：离开一个项目时取消它在途的请求并清掉它的缓存（`leaveProject`）；登录和退出清空全部。
   - **写后重读**：写操作成功后，该项目的查询标为过期，可见的重读（`projectChanged`，由 `MutationContext.onChanged` 触发）。页面不必再按 `refresh` 自己重读一次，否则请求会被取消后重发。
@@ -59,7 +55,8 @@
   - **重读**：保留旧内容，`useProjectQuery` 返回 `checking` 供页面标“正在核对”。
   - **重试**：4xx 是结论不重试，连接中断与 5xx 最多重试两次。
   - **迁移情况**：多数页面的读取已改用 `useProjectQuery`。还有少数读取自己管理状态并显式传令牌，例如日程、微信连接、分工讨论的关联读取、智能体对话的时间线；项目列表在项目之外，按身份隔离（`queryKeys.identity`）。
-- **原目标**：所有服务端读取经 Query。缓存只加速读取，不裁定当前版本或批准状态。
+
+缓存只加速读取，不裁定当前版本或批准状态。
 
 QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状态和缺项。PG 部分在一个只读事务内取得；Git 读固定版本，不声称跨系统原子快照。服务端只装配已授权对象，前端隐藏按钮不是授权；空项目返回空态，前端不注入示例。
 
@@ -92,7 +89,7 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 **实时更新。**
 
 - **现状**：没有 SSE 或 WebSocket。Session 输出是长轮询：服务端每次最多挂起 15 秒（上限 20 秒），只有运行时提供实时更新时才会挂起，前端在上一次返回后立即发下一次。项目级变化靠定时轮询带游标的 `/session-work/changes`；另有若干页面级定时器和只读的“回读当前状态”。实时位置只在单个服务进程内有效，coordinator 重启后要重读。
-- **目标**：网页不再做实时改造。整个项目的推送口为桌面客户端新做，见[推送口](../architecture/desktop-client.md#3-推送口)；网页和手机以后要用，共用同一个。
+- 网页不再做实时改造；整个项目的推送口见[推送口](../architecture/desktop-client.md#3-推送口)。
 
 事件到达不代替业务状态。轮询只覆盖当前页面与未结束操作，后台降频，失败退避并显示最后核对时间。
 
@@ -106,26 +103,25 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 
 讨论入口准备带固定版本的交接包，再打开或在授权内创建会话。工作台不嵌入、不伪造 Codex Desktop 聊天，不自动发送消息；无法跳转时给可复制引用。
 
-- **现状**（PR4c）：`shared/identity.ts` 是唯一的身份来源，所有请求经 `shared/api.ts` 的同一处读取它。
+- **现状**：`shared/identity.ts` 是唯一的身份来源，所有请求经 `shared/api.ts` 的同一处读取它。
   - **本机令牌**：用户在登录门输入令牌，只存在页面内存，请求带 `Authorization` 头。
   - **Hub 登录**：Hub 托管工作台的静态文件（`apps/hub/src/workbench.ts`），页面带 `<meta name="evoloop-auth" content="hub">`。登录门先用同源 cookie 核对 `/api/session`，没有登录才出邮箱与密码的表单（`POST /api/auth/login`）；写请求带内存里的 `X-Hub-CSRF`，Origin 与 CSRF 校验在 Hub 一侧（#219）。`/api/session` 由 Hub 回答，除 `projectIds` 外带 `permissions`（调用者在任一项目里持有的类别）与 `projectPermissions`（每个项目各持有什么），页面按当前项目取后者；项目详情与项目列表也由 Hub 回答并带 `machine`（名称、状态、是否在线）；其余 `/api/projects/{id}/…` 与 `/api/commands` 由 Hub 转发到项目所在的机器。Hub 的错误形状 `{error:{code,message}}` 在 `shared/api.ts` 里转成与 coordinator 相同的 `{code,message}`，机器离线等 Hub 的代码在 `shared/errorCodes.ts` 里有中文。
   - **新代码**：调用 `api()` 不传令牌即用当前身份；上面说的少数读取和登录门、项目列表、操作核对仍从 `MutationContext.token` 或页面参数传令牌。
   - **401**：任何请求收到 401 视为登录失效：清空查询缓存、草稿、恢复意图和页面缓存，回登录门并说明原因。地址保留，未确认的操作回执保留给同一身份。
   - **403**：403 只说明某个对象无权读取，由页面自己说明。只有读取项目本身得到 403 时，外壳重读身份；项目已不在授权内就清掉它的缓存，回到项目列表并提示。
-  - **页面出错**：某一页渲染出错只替换这一页（`app/PageBoundary.tsx`），外壳、登录和其他已访问页面保留；路由层兜底的错误页同样是中文。页面上的“错误信息”展开后有错误信息、路由、构建 commit、时间、服务端记录编号和组件栈，可一键复制；同一份内容在显示的同时由页面经 `POST /api/projects/:id/client-errors` 交给服务保存（表 `client_render_error`，迁移 115），`GET` 同一路径读回最近的记录，不用打开控制台。选服务端而不是浏览器本地存储，是因为出错的常是别人的浏览器、截图又会被后面的画面覆盖，验收者需要在自己这边读到；保存前服务端截断并隐去令牌形态的文字，请求体只接受约定的字段（不收会话正文），每个项目只留最近 200 条、同一人 1 分钟内的同一错误只记一条。这只记页面级渲染错误，不是全站错误上报。会话页的读回（快照、实时更新）先过 `shared/sessionShapes.ts` 的形状检查，列表或资源块缺失、为 null 或类型不对时按空处理并写进 `limitations`，不再把整页带进错误边界。
-- **原目标**：组件间不再传令牌；剩下的读取迁到 `useProjectQuery` 时一并去掉。
+  - **页面出错**：某一页渲染出错只替换这一页（`app/PageBoundary.tsx`），外壳、登录和其他已访问页面保留；路由层兜底的错误页同样是中文。页面上的“错误信息”展开后有错误信息、路由、构建 commit、时间、服务端记录编号和组件栈，可一键复制；同一份内容在显示的同时由页面经 `POST /api/projects/:id/client-errors` 交给服务保存（表 `client_render_error`，迁移 115），`GET` 同一路径读回最近的记录，不用打开控制台。保存前服务端截断并隐去令牌形态的文字，请求体只接受约定的字段（不收会话正文），每个项目只留最近 200 条、同一人 1 分钟内的同一错误只记一条。这只记页面级渲染错误，不是全站错误上报。会话页的读回（快照、实时更新）先过 `shared/sessionShapes.ts` 的形状检查，列表或资源块缺失、为 null 或类型不对时按空处理并写进 `limitations`，不再把整页带进错误边界。
 
 公网访问须先有 HTTPS 与登录。Git、connector 和模型凭据只在服务端；附件下载经授权并限定内容类型。
 
 ## 5. 推荐前端技术与取舍
 
-工作台保持 React + TypeScript + Vite 单页应用。暂不用 Next.js：工作台是登录后的工具；数据在各台机器上，Hub 网关要承载机器长连接；单机模式要简单；Server Actions 会形成 API／CLI 之外的第二条写入路径，与 DEC-030 冲突。以后做公开产品时新增独立的 `apps/site`（Next.js：官网、定价、用户文档、注册、公开分享页），共用设计体系，工作台不重写。
+工作台保持 React + TypeScript + Vite 单页应用。暂不用 Next.js：工作台是登录后的工具；数据在各台机器上，Hub 网关要承载机器长连接；单机模式要简单；Server Actions 会形成 API／CLI 之外的第二条写入路径，与 DEC-030 冲突。
 
-| 责任 | 现状 | 原目标 |
-| --- | --- | --- |
-| 样式 | 已达成（#229 PR10）：旧的全局 CSS、领域 CSS、旧变量名和 `data-legacy` 区域都已删除。工作台只有样式入口 `main.css`，依次引入 token、Tailwind 主题与工具类、tw-animate-css 和 `@evoloop/ui/base.css`，不写规则；页面全部用工具类引用 token。`base.css` 在 `base` 层给整页做基础重置并设元素默认值（字体与行高、文字颜色、背景、等宽数字、焦点框、选中底色、减少动效），任何工具类都能覆盖它。`data-ui` 已不影响样式，现有标记留作“用组件库绘制”的标识，少数测试和选择器靠它定位，新页面不必再加。`style-budget.test.ts` 检查颜色字面量只在 `tokens.css`、工作台不写 CSS 规则、源码没有 `data-legacy` | Tailwind v4 + shadcn/ui（DEC-036），token 只在 `@evoloop/ui` 定义，见[设计基础](foundations.md) |
-| 动效 | 无统一做法 | Radix `data-state` + tw-animate-css；列表与布局用 Motion（`motion` 包）；尊重 `prefers-reduced-motion` |
-| 构建 | 已达成（#229 PR4a、PR5）：按路由拆包，每页一个 chunk；首屏只有登录门，外壳登录后加载；Markdown、Mermaid 与组件样例页按需加载。首屏 JS 预算以 `bundle-budget.json` 为准（gzip 136.5 KB），见上文“拆包” | 保持在预算内；提高预算要在同一改动里写明理由 |
+| 责任 | 做法 |
+| --- | --- |
+| 样式 | Tailwind v4 + shadcn/ui（DEC-036），token 只在 `@evoloop/ui` 定义，见[设计基础](foundations.md)。工作台只有样式入口 `main.css`，依次引入 token、Tailwind 主题与工具类、tw-animate-css 和 `@evoloop/ui/base.css`，不写规则；页面全部用工具类引用 token。`base.css` 在 `base` 层给整页做基础重置并设元素默认值（字体与行高、文字颜色、背景、等宽数字、焦点框、选中底色、减少动效），任何工具类都能覆盖它。`data-ui` 不影响样式，少数测试和选择器靠现有标记定位，新页面不必再加。`style-budget.test.ts` 检查颜色字面量只在 `tokens.css`、工作台不写 CSS 规则、源码没有 `data-legacy` |
+| 动效 | Radix `data-state` + tw-animate-css；尊重 `prefers-reduced-motion` |
+| 构建 | 按路由拆包，每页一个 chunk；首屏只有登录门，外壳登录后加载；Markdown、Mermaid 与组件样例页按需加载。预算见上文“拆包” |
 
 第三方组件来源与许可证记在 `apps/workbench/THIRD_PARTY.md`。
 
@@ -135,21 +131,15 @@ QueryService 返回 `observedAt`、对象与 revision、权限能力、分源状
 
 ## 6. 实现切片与验收
 
-网页改版原计划按以下顺序拆 PR。第 1 到 4 步做过的部分见上文“已达成”；第 5 步（实时与 Hub）不再为网页做。新客户端的顺序见[阶段路线](../roadmap.md)。
+改版计划已停，新客户端的顺序见[阶段路线](../roadmap.md)。
 
-1. **地基**：token 收进 `@evoloop/ui` 并接入 Tailwind 主题；基础、状态与对话流组件和组件样例页；`app/ → features/ → shared/` 分层，拆除循环，依赖检查进 `npm test`。
-2. **路由与读取**：分三个 PR：TanStack Router、路径 URL、旧链接跳转与按路由拆包；TanStack Query 替换直接请求；身份抽象。
-3. **外壳与页面**：侧栏、中间与右栏的新骨架，再依次迁移 Session、任务、文档和其余页面，每迁一页删掉该页旧 CSS。
-4. **收口**：删除旧全局 CSS，颜色字面量只允许在 `packages/ui/src/tokens.css`，由 `style-budget.test.ts` 检查（PR10 已完成）；页面截图由脚本生成（PR11 已完成）。
-5. **实时与 Hub**：coordinator 提供项目级失效事件流后，前端接入并让查询失效重读，Session 输出暂留长轮询；随 #219 接入 Hub cookie 与网关流式转发。
-
-每片验收：`npm test`、typecheck、build 通过；旧 `#/p/` 深链、历史修订链接和返回位置可用；切换项目不串入旧内容；断线后能恢复；首屏 JS 不超过 `bundle-budget.json`。
+改网页时每次验收：`npm test`、typecheck、build 通过；旧 `#/p/` 深链、历史修订链接和返回位置可用；切换项目不串入旧内容；断线后能恢复；首屏 JS 不超过 `bundle-budget.json`。
 
 ### 页面截图
 
 [页面说明](README.md#页面说明)里的截图由 `npm run docs:screenshots`（`scripts/frontend/screenshots.mjs`）生成，不手工放图：
 
-- **数据**：`scripts/frontend/fixture/` 是一个合成项目（智能体、任务、文档、目标与里程碑、日程、微信连接等），名称、标识和时间都是编的。夹具只应答读取，写入一律拒绝。个别失败状态（如 HTML 原件读不回）由场景自己拦截那一次读取；结果未知的操作的回执由场景在打开页面前写进浏览器会话。截图展示的是夹具数据下的界面，不是使用证据；真实路径的证据按[前端旅程与截图](../development/documentation.md#前端旅程与截图怎样进入仓库)进实景旅程。
+- **数据**：`scripts/frontend/fixture/` 是一个合成项目（智能体、任务、文档、目标与里程碑、日程、微信连接等），名称、标识和时间都是编的。夹具只应答读取，写入一律拒绝。个别失败状态（如 HTML 原件读不回）由场景自己拦截那一次读取；结果未知的操作的回执由场景在打开页面前写进浏览器会话。截图展示的是夹具数据下的界面，不是使用证据。
 - **画面**：先构建工作台，再逐页打开 `scripts/frontend/pages.mjs` 里列的地址。每页截 1440（右栏内嵌）和 390；有右栏的页面再截 1024，拍默认收起右栏的样子（这是 1024 的默认状态，不是场景带出来的）；登录、项目列表和账号菜单里的项目设置、结果未知的操作、仓库规范没有右栏，1024 照原样截。任务页和智能体页各留一张点开“展开右栏”/“会话详情”后的 1024 代表图（`task-drawer-1024.png`、`agent-drawer-1024.png`），其余有右栏的页面不逐一再拍抽屉打开的样子。任务页另外五个页签等补充状态只截一个宽度。输出为 `docs/assets/frontend-pages/<页面>-<宽度>.png`，文件名固定。
 - **主题**：不预存外观偏好，截到的是第一次打开时的样子，也就是默认的深色（DEC-058）。
 - **稳定**：浏览器时钟固定在 2026-11-10 11:00（Asia/Shanghai）、`zh-CN`、DPR 1，减少动态效果并关掉过渡、动画和光标；用软件光栅、单线程栅格化（GPU 栅格化每次抗锯齿边缘略有不同）；等读取停下、字体就绪后才截。PNG 压成 256 色索引图（`scripts/frontend/png.mjs`）。同一构建和夹具得到同样的字节，没变的图不重写。拉丁字母和数字用仓库里的字体（Barlow、Barlow Semi Condensed），中文用本机系统字体，换操作系统重跑会整批变化。
