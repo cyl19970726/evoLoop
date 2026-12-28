@@ -230,6 +230,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     const button = card(page).getByRole("button", { name: "接着做", exact: true });
     assert.equal(await button.getAttribute("aria-disabled"), "true");
     assert.equal(await button.evaluate((element: Element) => document.getElementById(element.getAttribute("aria-describedby")!)!.textContent), "服务版本旧，要先升级");
+    assert.equal(await card(page).getByRole("button", { name: "换一种办法" }).count(), 0, "nor is another way offered");
     await button.focus();
     assert.equal(await button.evaluate((element: Element) => element === document.activeElement), true, "the keyboard reaches it");
     await page.keyboard.press("Enter");

@@ -91,6 +91,8 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
   await t.test("a second press that goes through after an unanswered one says go on once", async t => {
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.evaluate("window.lost = true");
+    // Still being asked about: the sentence stays, and the card does not change its height under the press.
+    await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
     await release(page);
     await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await page.evaluate("window.lost = false");
@@ -194,6 +196,8 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
   await t.test("another way pressed after a go on that nobody confirmed: what was pressed last is said, once", async t => {
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.evaluate("window.lost = true");
+    // Still being asked about: the sentence stays, and the card does not change its height under the press.
+    await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
     await release(page);
     await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await stood(page); await page.getByRole("button", { name: "换一种办法" }).click();
