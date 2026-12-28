@@ -86,6 +86,24 @@ test('an explicit native pre-turn rejection is terminal rather than an uncertain
   await pump.tick();assert.equal(failed,1);assert.equal(unknown,0);
 });
 
+test('a message is taken up under the profile its Turn will be sent with: changed meanwhile, it waits a round and goes out with the new one',async()=>{
+  const target=randomUUID(),m=message(randomUUID(),target,'queued'),notes:unknown[]=[],asked:unknown[]=[],sent:unknown[]=[];
+  let current='revision-1';
+  const service={pending:async()=>[m],processing:async()=>null,preflightDispatch:async()=>{},bindTurn:async()=>{m.state='processing';},
+    session:async()=>({...session(target),model:`model of ${current}`,executionProfile:{activationState:'active',activeRevisionId:current,revision:{revisionId:current,model:`model of ${current}`,sandbox:'danger-full-access',approvalPolicy:'never'}}}),
+    noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);},
+    beginDispatch:async(...args:unknown[])=>{const revision=args[6];asked.push(revision);
+      if(revision!==current)throw new DomainError('EXECUTION_PROFILE_CHANGED','changed');return{operationId:randomUUID()};}} as unknown as SessionMessageService;
+  const runtime={isReady:()=>true,registerBinding:async()=>{},qualifyConversationThread:async()=>{if(!asked.length)current='revision-2';
+      return{available:true,reason:'ready',fingerprint:'a'.repeat(64)};},
+    startConversationTurn:async(binding:{resumeProfile?:{model:string|null}})=>{sent.push(binding.resumeProfile?.model);return{id:'turn-1',status:'inProgress',completedAtUtc:null};},
+    listTurns:async()=>({data:[],nextCursor:null}),listItems:async()=>({data:[],nextCursor:null})};
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+    canWrite:()=>true,pollIntervalMs:1000,onError:e=>{throw e;}});
+  await pump.tick();assert.deepEqual([asked,sent,notes],[['revision-1'],[],[]],'nothing was sent with the old one, and nothing is said to be in its way');
+  await pump.tick();assert.deepEqual([asked,sent],[['revision-1','revision-2'],['model of revision-2']]);
+});
+
 test('an ordinary message yields to the shared Session steer lock without closing recovery',async()=>{
   const target=randomUUID(),m=message(randomUUID(),target,'queued'),lock=new SessionSteerLock();
   let dispatches=0,starts=0,unknown=0,failed=0;const notes:Array<string|null>=[];

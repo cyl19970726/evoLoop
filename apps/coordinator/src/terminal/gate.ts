@@ -9,7 +9,8 @@
 //   6 a terminal: a Session the owner opened, open now. A preview tunnel: that, or a team seat's current main Session, not closed (the owner
 //     may watch what a seat's agent serves, never type into its directory). Either way the service says which directory it is, never the
 //     client: an own Session's from its record, a seat's as the scene tells where it is at work (scene/where.ts), the same its ports are
-//     listed from. Which ports of it are passed through is the tunnel's to say (tunnel.ts).
+//     listed from. Which ports of it are passed through is the tunnel's to say (tunnel.ts). The files of that directory as a page
+//     (scene/page-files.ts): as a terminal, an own Session only, but whether terminals are on does not matter.
 // No Host check: 1 and 2 already keep every web page out, and the service is also reached through its HTTPS entry under other names.
 // The same 4–6 are asked again every 30 seconds for every terminal, connected or not, and 2 again for every connection. A preview tunnel is
 // also let go when the Session is no longer that seat's main Session (replaced, or moved to another seat).
@@ -17,7 +18,8 @@ import type { IncomingHttpHeaders } from "node:http";
 import { HUB_IDENTITY_HEADER, type Principal } from "@evoloop/contracts";
 import { authenticate, type AuthConfig } from "../auth.js";
 
-export type TerminalUse = "terminal" | "tunnel";
+/** `page`: the files of the working directory as a page (scene/page-files.ts). Let in as a preview is, but only to a Session the owner opened. */
+export type TerminalUse = "terminal" | "tunnel" | "page";
 export interface OwnSessionFacts { state: string; ownerActorId: string; cwd: string }
 /** A team seat whose current main Session this is: the seat, the Session's runtime state, the directory it is at work in now. */
 export interface SeatSessionFacts { seatId: string; state: string; cwd: string }

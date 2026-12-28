@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36" role="img" aria-label="evoLoop">
-  <rect width="36" height="36" rx="10" fill="#2f5fd0"/>
-  <path d="M10.5 18c0-2.6 1.9-4.3 4.1-4.3 4.4 0 2.7 8.6 7.1 8.6 2.2 0 4.1-1.7 4.1-4.3s-1.9-4.3-4.1-4.3c-4.4 0-2.7 8.6-7.1 8.6-2.2 0-4.1-1.7-4.1-4.3Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="36" height="36" role="img" aria-label="evoLoop"><defs><linearGradient id="evo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6fb0ff"/><stop offset="1" stop-color="#2458d6"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#evo)"/><path d="M20 20.5c6.1 0 8.9 4.5 12 4.5s5.9-4.5 12-4.5c6.4 0 11 4.9 11 11.5S50.4 43.5 44 43.5c-6.1 0-8.9-4.5-12-4.5s-5.9 4.5-12 4.5C13.6 43.5 9 38.6 9 32s4.6-11.5 11-11.5Z" fill="#fff"/><g fill="#0d1b36"><circle cx="22.2" cy="31.6" r="5.3"/><circle cx="44.2" cy="31.6" r="5.3"/></g><g fill="#fff"><circle cx="24.1" cy="29.6" r="1.7"/><circle cx="46.1" cy="29.6" r="1.7"/></g></svg>

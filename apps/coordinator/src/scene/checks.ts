@@ -113,9 +113,12 @@ function start(words: string[]): number {
 }
 function isCheck(words: string[], depth = 0): boolean {
   if (depth > 8) return false;
-  const rest = words.slice(start(words));
+  const from = start(words), rest = words.slice(from);
+  // `command -v eslint` only asks where it is.
+  if (words.slice(words.lastIndexOf("command", from - 1) + 1, from).some(word => /^-[a-z]*v/i.test(word)) && words.slice(0, from).includes("command")) return false;
   const program = rest[0]?.split("/").at(-1), args = rest.slice(1), given = args.filter(word => !word.startsWith("-"));
-  if (!program || program === "test" || program === "[") return false;
+  // The last part of a `[[ … && … ]]` is none either.
+  if (!program || program === "test" || program === "[" || words.includes("]]")) return false;
   if (["uv", "poetry", "bundle", "pipenv"].includes(program) && ["run", "exec"].includes(given[0] ?? "")) return isCheck(args.slice(args.indexOf(given[0]!) + 1), depth + 1);
   if (runners.has(program)) return ["exec", "dlx", "x"].includes(given[0] ?? "") ? isCheck(args.slice(args.indexOf(given[0]!) + 1), depth + 1) : named.test((["run", "run-script"].includes(given[0] ?? "") ? given[1] : given[0]) ?? "");
   if (builders.has(program)) return given.some(word => !word.includes("/") && named.test(word));
@@ -158,10 +161,15 @@ export function checkOf(command: string, exitCode: number): { name: string; pass
   const own = all[at]!.words;
   if (broken || unsettled(all, at) || own.slice(0, start(own)).some(word => reserved.has(word))) return unsure;
   const last = all.at(-1)!, after = all.slice(at + 1), pipefail = pipefails(lead, first);
-  if (last.then !== "" && last.then !== ";" || after.length && !(pipefail && all.slice(at, -1).every(({ then }) => then === "|"))) return unsure;
+  let end = at; while (pipefail && all[end]!.then === "|" && all[end + 1]) end++;
+  // What stands after `check &&` runs only once the check passed. Only said of a plain list: with brackets of any kind, an `if` or a `[[` in the line `&&` may join something else.
+  const more = all.slice(end + 1), plainly = !grouped && !all.some(({ words }) => reserved.has(words[0]!) || words.includes("[["));
+  const chained = plainly && more.length > 0 && all[end]!.then === "&&" && more.slice(0, -1).every(({ then }) => then === "&&" || then === "|");
+  if (last.then !== "" && last.then !== ";" || more.length && !chained) return unsure;
   // `a || npm test` ends well when `a` does.
   if (exitCode === 0) return all[first - 1]?.then === "||" || grouped && lead.some(({ then }) => then === "||") ? unsure : { name, passed: true };
-  // It may be what ran before it that failed, or what its output went to.
+  // It may be what ran before or after it that failed, or what its output went to.
+  if (chained) return unsure;
   if (after.some(({ words }) => !passing.has(words[0]!)) || lead.some(({ words }) => words.includes("exit"))) return unsure;
   if (others.length && (grouped || errexit || first < at && lead.some(({ words }) => words.some(word => /pipe_?fail/i.test(word))))) return unsure;
   for (let i = first - 1; i >= 0 && all[i]!.then !== ";" && all[i]!.then !== "&"; i--) if (all[i]!.then !== "||" && !names.includes(i) && !quiet.has(all[i]!.words[0]!)) return unsure;

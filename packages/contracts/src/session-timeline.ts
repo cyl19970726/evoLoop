@@ -75,6 +75,8 @@ export interface WorkspaceMessage extends WorkspaceEntryBase {
   blockedReason?: string | null;
   /** Machine-readable lead of `blockedReason` (for example RUNTIME_NOT_READY, SESSION_BUSY, MESSAGE_GRANT_MISSING, DRAINING); null for a free-text reason. */
   blockedCode?: string | null;
+  /** On a pending message the provider had no room for: it is sent again by itself then, and not before. */
+  retryAt?: string;
   /**
    * What became of a saved message once it ended: `replied`, `completed_without_reply` (the Session finished its Turn and said nothing back),
    * `failed`, `cancelled`, or `interjected` (a queued message that was said into the running Turn instead; it left the queue by that, not by being withdrawn). `state` says only `completed` for both of the first two. Absent while the message is pending or running.
@@ -115,6 +117,8 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   summary: string;
   /** Bounded preview for readers authorized to read this Session's original tool details. */
   preview?: string;
+  /** How the command starts as it was written, for the same readers and only when `preview` leaves out a text given to it. Tells two such commands apart; never one line, so it is not offered to be run again. */
+  commandStart?: string;
   state: WorkspaceState;
   durationMs: number | null;
   exitCode: number | null;

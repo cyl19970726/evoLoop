@@ -26,6 +26,10 @@ export interface Hold {
   cause: string | null;
   service: string | null;
   pausedFor?: "quota" | "login";
+  /** Once that pause is over it can be set going here: its outcome is known, and the one reading may. */
+  returns: boolean;
+  /** Since when it is held; null: not known. */
+  since: string | null;
   /** Why it is stopped, in the service's words; null when it gives none. */
   why: string | null;
   /** What releasing does, in one sentence. */
@@ -152,8 +156,9 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const plan = state === "words" ? "" : planOf(work, at, task, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
   const reading: Hold["reading"] = !unread ? "read" : late ? "late" : "reading";
   const closed = stopTitle(gate?.failureCategory), service = stop?.reason && !asksToGoOn(stop.reason) ? serviceWords(stop.code, stop.reason) || null : null, pausedFor = stop?.pausedFor;
-  return useMemo(() => state && { state, holds: blocked, reading, cause: closed, service, ...pausedFor && { pausedFor }, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() },
-    [state, blocked, reading, closed, service, pausedFor, why, plan, halfDone, releasing, trouble]);
+  const returns = gate?.causeState !== "unknown" && mayRelease === true, since = gate?.blockedSince ?? null;
+  return useMemo(() => state && { state, holds: blocked, reading, cause: closed, service, ...pausedFor && { pausedFor }, returns, since, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() },
+    [state, blocked, reading, closed, service, pausedFor, returns, since, why, plan, halfDone, releasing, trouble]);
 }
 
 const button = "flex h-[30px] flex-none items-center rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover disabled:opacity-50";

@@ -30,7 +30,7 @@ function fixture() {
     sandbox:"danger-full-access",approvalPolicy:"never",reason:"approved",evidenceRef:"document:approved"};
   let status="notLoaded", failure:Error|null=new RuntimeServerError("thread/turns/list",1,-32600,"rollout not found"),
     grant=true, prior=false, writes=0, conflict=false, empty=false;
-  const calls:string[]=[];
+  const calls:string[]=[],trusted:Record<string,unknown>={};
   const native={isReady:()=>true,registerBinding:async(binding:{nativeThreadId:string;nativeSessionId:string})=>{
     calls.push("register");assert.equal(binding.nativeThreadId,session.nativeThreadId);
     assert.equal(binding.nativeSessionId,session.nativeSessionId);},
@@ -48,9 +48,9 @@ function fixture() {
       return {status:"applied",operationId:c.operationId,entityId:sessionId,version:4};},
   } as unknown as WorkflowService;
   const runner=new RuntimeRunner({runtimeFactory:()=>native as unknown as ReturnType<RuntimeRunner["nativeAdapter"]>,
-    workflow,trusted:{} as never,principals:[principal],canWrite:()=>true,allowedCwd:async()=>true,hasGrant:()=>grant});
+    workflow,trusted:trusted as never,principals:[principal],canWrite:()=>true,allowedCwd:async()=>true,hasGrant:()=>grant});
   runner.status=()=>({available:true,error:null,faults:[]});
-  return {principal,session,command,runner,workflow,calls,native:native as Record<string,unknown>,get writes(){return writes;},
+  return {principal,session,command,runner,workflow,trusted,calls,native:native as Record<string,unknown>,get writes(){return writes;},
     setEmpty:()=>{empty=true;},setStatus:(s:string)=>{status=s;},setFailure:(e:Error|null)=>{failure=e;},setGrant:(g:boolean)=>{grant=g;},
     setPrior:()=>{prior=true;},setConflict:()=>{conflict=true;}};
 }
@@ -215,20 +215,36 @@ test("an effort-only change on a runtime that applies effort with each turn/star
       assert.equal(unsupported.statusCode,409,unsupported.body);
       assert.equal(unsupported.json().code,"REASONING_EFFORT_UNSUPPORTED");
     } finally {await listed.close();}
-    // Any model change that carries an effort would need the in-place switch this runtime lacks: refused up front and nothing is saved.
+    // Another model goes the same way, with another effort or with the same one: its next Turn carries both.
     f.calls.length=0;
     const both=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},payload:{...f.command,operationId:randomUUID(),expectedVersion:f.session.version}});
-    assert.equal(both.statusCode,409,both.body);
-    assert.equal(both.json().code,"EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
-    assert.doesNotMatch(both.json().message??"",/先只改模型/,"the advice no longer points to a two-step route that cannot work");
-    assert.match(both.json().message??"",/新建 Session/);
-    assert.deepEqual(f.calls,["register","inspect","listTurns"],"only native history was read");
-    // A model change alone that keeps the Session's effort is the same thing: it was once saved as a model revision nothing could activate.
+    assert.equal(both.statusCode,200,both.body);
+    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"],"only native history was read");
     f.calls.length=0;
     const modelOnly=await app.inject({method:"POST",url:"/api/commands",headers:{authorization:`Bearer ${token}`},
       payload:{...f.command,operationId:randomUUID(),expectedVersion:f.session.version,reasoningEffort:f.session.executionProfile!.revision.reasoningEffort}});
-    assert.equal(modelOnly.statusCode,409,modelOnly.body);
-    assert.equal(modelOnly.json().code,"EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED");
-    assert.deepEqual(f.calls,["register","inspect","listTurns"],"completed history is checked before the unsupported change");
+    assert.equal(modelOnly.statusCode,200,modelOnly.body);
+    assert.deepEqual(f.calls,["register","inspect","listTurns","execute"]);
   } finally {await app.close();}
+});
+
+test("a Session whose Turns failed can be given another model where the next Turn carries it, and only there",async()=>{
+  for(const nextTurn of [true,false])for(const status of ["systemError","idle"]){
+    const f=fixture();f.native.appliesEffortWithNextTurn=()=>nextTurn;f.setFailure(null);f.setStatus(status);
+    f.native.listTurns=async()=>({data:[{id:"turn-2",status:"failed",completedAtUtc:"2026-12-01T00:00:00.000Z"},{id:"turn-1",status:"interrupted",completedAtUtc:"2026-12-01T00:00:00.000Z"}],nextCursor:null});
+    const check=()=>f.runner.preflightExecutionProfileRevision(f.principal,f.command);
+    if(nextTurn){await check();
+      // Asked for more than it works under, and that not in force: the Session's own policy already is the one asked for.
+      const profile=f.session.executionProfile!,now=profile.activeRevisionId;profile.activeRevisionId=randomUUID();profile.activationState="rejected";
+      f.trusted.getExecutionProfileRevision=async(_p:string,_s:string,id:string)=>{assert.equal(id,profile.activeRevisionId);return {...profile.revision,revisionId:id,sandbox:"workspace-write"};};
+      await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code===(status==="idle"?"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED":"RUNTIME_READ_UNAVAILABLE"),"another policy is told to the Thread itself, as before");
+      profile.activeRevisionId=now;profile.activationState="active";}
+    else await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code===(status==="idle"?"EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED":"RUNTIME_READ_UNAVAILABLE"));
+    // One that only runs is not over yet; nor is one of which only its state says so.
+    f.setStatus("active");
+    for(const status of ["inProgress","failed","interrupted"]){
+      f.native.listTurns=async()=>({data:[{id:"turn-1",status}],nextCursor:null});
+      await assert.rejects(check(),(error:unknown)=>(error as {code:string}).code==="EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED");
+    }
+  }
 });

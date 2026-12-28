@@ -53,6 +53,9 @@ test("a finished answer that comes back shorter does not shrink, and a finished 
   assert.equal(newer(full, short), full);
   assert.equal((newer(short, full) as { body: string }).body.length, 5000);
   assert.equal(newer(step("s", "t"), step("s", "t", { state: "running", durationMs: null })).kind === "tool" && (newer(step("s", "t"), step("s", "t", { state: "running" })) as { state: string }).state, "completed");
+  // Once the service was started again it no longer knows how a step ended: what was seen of it stays. What was not seen to end is not known.
+  assert.equal((newer(step("s", "t"), step("s", "t", { state: "unknown" })) as { state: string }).state, "completed");
+  assert.equal((newer(step("s", "t", { state: "running" }), step("s", "t", { state: "unknown" })) as { state: string }).state, "unknown");
   const log = new ChatLog();
   log.merge([step("s", "t", { state: "running" })], "end");
   log.mergeTurns([turn("t", "interrupted", minute(1))]);

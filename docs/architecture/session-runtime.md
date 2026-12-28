@@ -405,7 +405,7 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 会话时间线在不改变既有字段的前提下增加了可选字段（工作台可忽略）：
 
-- 消息：`blockedCode`、`outcome`（`replied`、`completed_without_reply`、`failed`、`cancelled`、`interjected`，能区分“回复了”与“执行完但没回复”）、`failureReason`。
+- 消息：`blockedCode`、`retryAt`（模型服务没有容量、排着等重发的那句话，几点再发）、`outcome`（`replied`、`completed_without_reply`、`failed`、`cancelled`、`interjected`，能区分“回复了”与“执行完但没回复”）、`failureReason`。
 - 工具步骤：文件改动 `files[]`（路径、改动类型、增删行数）、`filesTruncated`、`changeTotals`；网页搜索 `search`（动作、搜索词、去掉查询串的网址）；运行中命令输出的末尾 `outputTail`（最多 4000 字符）与 `outputTruncated`。
 - Turn：`failure`（类别、一句话摘要、原生报错、HTTP 状态、提供方代码；原生没报时类别为 `unreported`）和 `changes`（本页该 Turn 的文件数与增删行数）。
 - 一轮的文件改动：`GET /api/projects/:projectId/session-work/:key/turns/:turnId/changes`，按文件给增删行和统一 diff，合计不受 200 个文件的列表上限限制；它只读这一轮自己的文件改动（patch）步骤，命令（如 `sed`、`git` 拉取或合并）带来的改动不在其中，响应里的 `scope` 与 `limitations` 如实说明。不新增表，读原生历史。
@@ -520,7 +520,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 时间线思考过程 | `reasoning` Item：有摘要显示摘要，否则显示可读原生推理文字，都没有标“不可显示”；业务 Turn 以 `summary: auto` 请求摘要 | thinking 块原文；以 `--thinking-display summarized` 取得可读摘要，不改思考开关与预算；空块与 `redacted_thinking` 标“不可显示” |
 | 会话命名 | 现代协议支持 | 不支持 |
 | 归档 | 原生 `thread/archive` | 适配器账本登记，拒绝后续 Turn |
-| 模型与思考强度修订 | 仅 `0.166.0-alpha.6` 做原生激活（`executionProfileActivation`），需精确读回；其他版本只改强度时立即生效、随每轮 `turn/start` 传入；带强度的任何模型修改都不支持（预检拒绝、不保存，换模型须新建 Session） | 只改强度随下一轮生效（每轮传 SDK 的 effort 选项）；换模型不支持（带强度的模型修改同样预检拒绝），沿用创建时的模型 |
+| 模型与思考强度修订 | 仅 `0.166.0-alpha.6` 做原生激活（`executionProfileActivation`），需精确读回；其他版本换模型、改强度都从下一轮起随 `turn/start` 传入，正在跑的一轮不变 | 换模型、改强度都从下一轮起生效（每轮传 SDK 的 `model`、`effort` 选项） |
 | 原生提问桥（`request_user_input`） | 默认关闭，可按配置打开 | 不支持；提问工具被禁用 |
 | 开工前试能力 | 不落盘的 Thread，同一个 App Server 进程 | 单独一个进程，不留会话记录；当场提问只能是“没有” |
 | 明确拒绝的启动结果 | 能区分“未发送”“被拒绝” | 只能区分“未发送”，其余为未知 |
@@ -528,7 +528,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | 浏览器只读桥 | 实验性，需单独配置 `browserRead` | 不支持 |
 | 进程故障的影响范围 | 共用子进程断开会影响所有在途 Turn | 只影响出问题的那个 Turn |
 
-`thread/settings/update` 只控制执行配置切换，不与补入共用开关，所以只有 `0.166.0-alpha.6` 声明执行配置切换（原生改强度）；只换模型不看这个声明。
+`thread/settings/update` 只控制执行配置切换，不与补入共用开关，所以只有 `0.166.0-alpha.6` 声明执行配置切换（原生换模型、改强度）；沙箱、审批的修订不看这个声明。
 
 ### 实际运行的模型怎样记录
 
@@ -585,7 +585,7 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 | MCP 服务发起的表单请求（elicitation）一律拒绝 | `mcpServer/elicitation/request` 固定回 `decline` |
 | 原生提问 `request_user_input` 默认关闭；打开后只对本服务的子进程生效，不改用户全局配置 | `runtime.nativeUserInput`，默认 `false` |
 | 哪些职责能停下来问使用者；别的职责一问就被当场回“没有人会回答” | `runtime.nativeUserInputRoles`，默认空 |
-| 一个提问最多等多久，到时回“使用者没有回答，按判断继续”（只许选预设项的题回空答案）；使用者先存的答案优先 | `runtime.nativeUserInputAnswerHours`，默认 6；见 [Codex 接入](codex-integration.md#原生提问与业务问答) |
+| 一个提问最多等多久，到时回“使用者没有回答，按判断继续”，使用者自己开的会话回“先停在这里，等他回话再做”（只许选预设项的题回空答案）；使用者先存的答案优先 | `runtime.nativeUserInputAnswerHours`，默认 6；见 [Codex 接入](codex-integration.md#原生提问与业务问答) |
 | 未配置 `codexHome` 时，与用户共用 Codex 状态目录（登录、模型设置、历史），evoLoop 创建的 Thread 会出现在用户自己的历史里；Codex 还可能为该 Session 的每个新工作目录在共用 `config.toml` 中追加信任条目，因此试用新目录会改动使用者自己的 Codex 配置；配置专用绝对路径后独立 | `runtime.codexHome`；条目格式与清理由 Codex 自己拥有 |
 | 浏览器只有实验性的只读桥，限定精确的项目、Run 和路由 | `runtime.browserRead` |
 | 受管 Thread 由 evoLoop 排他派发，不能同时从桌面客户端向同一 Thread 输入；桌面里的既有聊天只能人工转交 | 见 [Codex 接入](codex-integration.md#普通消息与业务执行共用原会话) |
