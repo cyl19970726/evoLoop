@@ -185,13 +185,14 @@ test("the desktop pages: today says who goes in circles with those that stand, a
     const question = { id: uuid(420), title: "要不要连设置页一起改？", detail: "", proposedBy: "开发甲", at: at(3), sessionId, turnId: "t1", version: 1, taskId: null,
       questions: [{ id: "q", header: "范围", question: "要不要连设置页一起改？", options: [{ label: "要", description: "" }, { label: "不要", description: "" }], isOther: false }] };
     const decisions = (sessionQuestions: unknown[]) => read({ items: [], observedAt: at(59), sessionQuestions, recentlyAnswered: [], recentlyExpired: [] });
-    // With a Task in hand, whose row stands under 正在做, and with none, where the agent has a row of its own there.
+    // With a Task in hand, whose row stands under 正在做, and with none, where it has no row there.
     for (const work of [resources["resource:openWork"], read({ more: false, tasks: [] })]) {
+      const inHand = work === resources["resource:openWork"];
       const { page } = await open(t, dist, { chat: running(), clock: at(5), resources: { ...resources, "resource:openWork": work, "resource:team": members([circles]), "resource:decisions": decisions([question]) } });
       await toToday(page);
       await page.getByRole("region", { name: "等你" }).getByText("要不要连设置页一起改？").waitFor({ timeout: 5_000 });
       const row = page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "开发甲" }).first(), stuck = page.getByRole("main").getByText("可能卡住");
-      await row.waitFor({ timeout: 5_000 });
+      if (inHand) await row.waitFor({ timeout: 5_000 });
       assert.equal(await page.getByRole("list", { name: "停住的" }).count(), 0);
       assert.equal(await stuck.count(), 0, "said of it a second time");
       // Heard as it is seen: in the side it works, and waits for you.
@@ -200,16 +201,17 @@ test("the desktop pages: today says who goes in circles with those that stand, a
       // Answered, and it goes on in circles: it is back where it was.
       await push(page, "resource:decisions", decisions([]));
       await page.getByRole("list", { name: "停住的" }).getByText(circles.words).waitFor({ timeout: 3_000 });
-      await row.getByText("可能卡住").waitFor({ timeout: 3_000 });
+      if (inHand) await row.getByText("可能卡住").waitFor({ timeout: 3_000 });
+      else assert.equal(await page.getByRole("region", { name: "正在做" }).count(), 0);
     }
   });
 
-  await t.test("alone it is no all clear either; an agent on no Task says it in its own row; one press leads to it", async t => {
+  await t.test("alone it is no all clear either; an agent on no Task is said among those that stand; one press leads to it", async t => {
     const { page } = await open(t, dist, { chat: running(), clock: at(5), resources: { ...resources, "resource:team": members(undefined, { troubles: [circles] }) } });
     await toToday(page);
     await page.getByText("1 个可能卡住", { exact: true }).waitFor({ timeout: 5_000 });
-    const own = page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "开发乙" });
-    assert.equal(await flat(own), "开发乙 可能卡住");
+    await page.getByRole("list", { name: "停住的" }).getByText("开发乙").first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "开发乙" }).count(), 0);
     await page.getByRole("list", { name: "停住的" }).getByRole("button", { name: "去看" }).click();
     await page.getByRole("heading", { name: "开发乙" }).waitFor({ timeout: 5_000 });
   });

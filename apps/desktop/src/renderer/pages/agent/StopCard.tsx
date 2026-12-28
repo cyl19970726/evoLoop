@@ -3,15 +3,16 @@
  * where "停下" stands, when it cannot, or when no card is drawn.
  */
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { LoaderCircle } from "lucide-react";
+import { Check, LoaderCircle } from "lucide-react";
 import type { Failure as Refusal } from "../../../shared/bridge";
 import { useLink } from "../../data/hooks";
 import { NotDone } from "../../shell/NotDone";
 import { Buddy } from "./Buddy";
-import { goOnWords } from "./goOn";
+import { anotherWayWords, goOnWords } from "./goOn";
 import type { Hold } from "./Release";
-import { stepTarget, stoppedWords } from "./rows";
+import { stoppedWords } from "./rows";
 import { sayHint, stopCard, type Card } from "./stop";
+import type { StopLine } from "./stopLines";
 import type { Failure } from "./stoppedWork";
 import { refusalWords } from "./words";
 
@@ -25,8 +26,10 @@ export interface Go {
   off: string | null;
   /** What pressing it does, said on hover. */
   hint: string;
-  /** The Session is being let go: the mark turns. */
+  /** The Session is being let go. */
   busy: boolean;
+  /** By this button: the mark turns. */
+  turns: boolean;
   /** What it says has been said. */
   pressed: boolean;
   /** Why the last press did not go through. */
@@ -40,33 +43,31 @@ export interface Latest {
   hold: Hold | null;
   card: Card;
   go: Go | null;
-  /** A button of this stop has said its words. */
-  said: boolean;
-  answer(words: string): void;
+  /** The other button of the card, to have it done another way: there wherever the first one can be pressed. */
+  another: Pick<Go, "busy" | "turns" | "pressed" | "press"> | null;
   /** The box is below: the button can stand there while the card's head is out of sight. */
   boxed: boolean;
 }
 
-/** What the card of the latest stop says. Null: there is no stop to say anything of. */
-export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false): Card | null {
+/** What the card of the latest stop says. Null: there is no stop to say anything of. `again`: when the service sends the same words again, in words. */
+export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false, again = ""): Card | null {
   if (!failure && !hold) return null;
   const turn = failure?.turn ?? null, own = hold?.state === "words" || !!turn && !turn.failure && byYou;
-  const words = turn ? stoppedWords(turn, own, asked) : null, last = failure?.last ?? null;
-  const status = last?.kind === "tool" ? last.state : null;
+  const words = turn ? stoppedWords(turn, own, asked) : null;
   return stopCard({
     state: hold?.state ?? null, reading: hold?.reading ?? "read", cause: words?.title ?? hold?.cause ?? null, service: hold?.service ?? null,
-    ...hold?.pausedFor && { pausedFor: hold.pausedFor }, after: last?.kind === "tool" ? stepTarget(last) : null,
-    halfDone: hold?.halfDone ?? (status === "running" || status === "interrupted" || status === "unknown" || status === "pending"),
-    own, retry: words?.retry ?? true, next: words?.next ?? "",
+    ...hold?.pausedFor && { pausedFor: hold.pausedFor },
+    own, retry: words?.retry ?? true, next: words?.next ?? "", returns: hold?.returns ?? false, tries: failure?.tries ?? null, again: failure?.again ? again : null,
   });
 }
 
 /**
  * The button of the latest stop. `key`: that stop's Turn, "" where there is none; what was said for it is not said twice, by this button or by the
  * other one on its card. `line`: the places of what already waits. `say` answers why the words were not taken, or null once they are kept: words
- * that were not taken leave the buttons to be pressed again.
+ * that were not taken leave the buttons to be pressed again. Where it takes a release, both ask for that first, and what the button says goes out only
+ * once it is let go (goOn.ts).
  */
-export function useGo(card: Card | null, hold: Hold | null, key: string, line: ReadonlyArray<number | null>, say: (words: string) => Promise<Refusal | null>): { go: Go | null; said: boolean; answer(words: string): void } {
+export function useGo(card: Card | null, hold: Hold | null, key: string, line: ReadonlyArray<number | null>, say: (words: string) => Promise<Refusal | null>): Pick<Latest, "go" | "another"> {
   const [answered, setAnswered] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ key: string; offline: boolean; words: string } | null>(null);
   // Said of a stop that has no Turn to name it by: forgotten once nothing holds.
@@ -86,16 +87,18 @@ export function useGo(card: Card | null, hold: Hold | null, key: string, line: R
       setRefused({ key, offline, words: offline ? "连不上服务，没发出去。" : refusalWords(why, "没发出去。") });
     });
   };
-  const does = card?.button ?? null;
+  // Which of the two asked for the release that is on its way.
+  const [other, setOther] = useState(false);
+  const does = card?.button ?? null, busy = does === "release" && !!hold?.releasing, pressed = does === "say" && said;
+  const press = (words: string) => { if (does === "release") { setOther(words === anotherWayWords); void hold?.release(words); } else if (does === "say") answer(words); };
   const go: Go | null = !does ? null : {
     off: typeof does === "object" ? does.off : null,
     hint: does === "release" ? hold?.plan ?? "" : sayHint(goOnWords, line),
-    busy: does === "release" && !!hold?.releasing,
-    pressed: does === "say" && said,
+    busy, turns: busy && !other, pressed,
     trouble: does === "release" ? hold?.trouble ?? null : refused?.key === key ? refused.words : null,
-    press: () => { if (does === "release") void hold?.release(); else if (does === "say") answer(goOnWords); },
+    press: () => press(goOnWords),
   };
-  return { go, said, answer };
+  return { go, another: does === "release" || does === "say" ? { busy, turns: busy && other, pressed, press: () => press(anotherWayWords) } : null };
 }
 
 export function GoButton({ go }: { go: Go }) {
@@ -105,22 +108,23 @@ export function GoButton({ go }: { go: Go }) {
   return <>
     <button type="button" aria-disabled={dim || undefined} aria-describedby={go.off ? why : undefined} title={go.off ?? go.hint} onClick={() => { if (!dim) go.press(); }}
       className="flex h-[30px] flex-none items-center gap-1.5 rounded-md bg-brand px-3 text-label font-semibold text-on-brand transition-[opacity,background-color] duration-150 hover:bg-brand-hover aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-brand">
-      {go.busy && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}接着做
+      {go.turns && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}接着做
     </button>
     {go.off && <span id={why} className="sr-only">{go.off}</span>}
   </>;
 }
 
-function Mark({ mark, title, now }: { mark: Card["mark"]; title: string; now: boolean }) {
+/** Their own stop: nothing went wrong, it rests. Any other is a stop. */
+function Mark({ mark, title, now, still }: { mark: Card["mark"]; title: string; now: boolean; still: boolean }) {
   if (mark === "spin") return <span role={title ? undefined : "img"} aria-label={title ? undefined : "正在读"} aria-hidden={title ? true : undefined} className="flex flex-none text-muted-foreground">
     <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
   </span>;
-  if (now) return <Buddy mood="stop" mark={mark} />;
+  if (now) return <Buddy mood={mark === "amber" ? "rest" : "stop"} size={52} still={still} />;
   return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full ${mark === "red" ? "bg-destructive" : "bg-warning"}`} />;
 }
 
-/** `now`: it is stopped at this card; an older one is history, and has a dot. `watch`: the card the button belongs to, with a box below. It reports where its head is, so that the button can be there while it is out of sight. */
-export function CardHead({ card, go, watch, now }: { card: Card; go: Go | null; watch: boolean; now: boolean }) {
+/** `now`: it is stopped at this card; an older one is history, and has a dot. `still`: it stopped before anybody looked. `told`: its line is read out as it comes. `watch`: the card the button belongs to, with a box below. It reports where its head is, so that the button can be there while it is out of sight. */
+export function CardHead({ card, go, watch, now, still = false, told = false }: { card: Card; go: Go | null; watch: boolean; now: boolean; still?: boolean; told?: boolean }) {
   const report = useContext(CardSight), head = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState(false);
   useLayoutEffect(() => {
@@ -135,13 +139,36 @@ export function CardHead({ card, go, watch, now }: { card: Card; go: Go | null; 
     observer.observe(head.current!);
     return () => { observer.disconnect(); setAway(false); report("none"); };
   }, [watch, report]);
-  const here = go && !(watch && away) ? go : null;
+  const here = go && !(watch && away) ? go : null, large = now && card.mark !== "spin";
   return <>
-    <div ref={head} className="flex min-h-[30px] items-center gap-2.5">
-      <Mark mark={card.mark} title={card.title} now={now} />
-      <h3 className="min-w-0 flex-1 truncate font-semibold" title={card.title || undefined}>{card.title}</h3>
+    <div ref={head} className={`flex items-center ${large ? "gap-3.5" : "min-h-[30px] gap-2.5"}`}>
+      <Mark mark={card.mark} title={card.title} now={now} still={still} />
+      <div className="min-w-0 flex-1">
+        <h3 className={`truncate font-semibold ${large ? "text-[17px] leading-[26px]" : ""}`} title={card.title || undefined}>{card.title}</h3>
+        {now && card.line && <p role={told ? "status" : undefined} className="text-small leading-[22px]">{card.line}</p>}
+      </div>
       {here && <GoButton go={here} />}
     </div>
     {here?.trouble && <NotDone className="text-label">{here.trouble}</NotDone>}
   </>;
+}
+
+const marks: Record<StopLine["state"], string> = { done: "做完了", here: "停在这里", left: "还没做" };
+
+/** What was done, where it stopped, and what is left. */
+export function StopList({ lines }: { lines: readonly StopLine[] }) {
+  if (!lines.length) return null;
+  return <ol aria-label="做到哪了" className="overflow-hidden rounded-md border border-border bg-card">
+    {lines.map(({ state, words, at }, index) => <li key={index} className={`flex gap-2.5 border-t border-border px-3 py-2 first:border-t-0 ${state === "here" ? "bg-selected" : ""}`}>
+      <span role="img" aria-label={marks[state]} className={`flex w-[18px] flex-none items-center justify-center ${words ? "h-6" : "h-[22px]"}`}>
+        {state === "done" ? <Check size={16} className="text-(--role-green)" />
+          : state === "here" ? <span className="flex size-3.5 items-center justify-center rounded-full border-2 border-warning"><span className="size-1.5 rounded-[2px] bg-warning" /></span>
+          : <span className="size-3 rounded-full border-[1.5px] border-muted-foreground" />}
+      </span>
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {words && <p title={words} className={`line-clamp-2 text-[15px] leading-6 ${state === "here" ? "font-semibold" : state === "done" ? "text-text-secondary" : ""}`}>{words}</p>}
+        {at && <p className="text-small leading-[22px] text-warning">{at.before}{at.file && <> <span className="font-mono text-label">{at.file}</span></>}{at.after}</p>}
+      </div>
+    </li>)}
+  </ol>;
 }

@@ -55,7 +55,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions } });
     const mine = page.getByRole("navigation", { name: "我的会话" });
     assert.deepEqual(await mine.getByRole("button").allInnerTexts().then((list: string[]) => list.map(item => item.replace(/\s+/g, " ").trim())),
-      ["导出退款记录 等你", "登录页修一下 运行中", "还在建的 正在准备", "没建成的 没建成", "核对口径 昨天"]);
+      ["导出退款记录 等你", "登录页修一下 运行中", "还在建的 正在准备", "没建成的 没建成", "核对口径 昨天", "先留着 1 个"]);
     await page.getByRole("button", { name: /^新会话/ }).click();
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
     await mine.getByRole("button", { name: /登录页修一下/ }).click();
@@ -71,6 +71,33 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.keyboard.press("Meta+n");
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
     await page.getByRole("button", { name: "开一个会话" }).click();
+  });
+
+  // Where those put aside are found (canvas board 127).
+  await t.test("those put aside are one line under the rest, shut until pressed, and stay as left", async t => {
+    const one = session(5, "核对口径"), aside = session(6, "先放下的", { state: "kept" });
+    const given = (places?: Record<string, string>) => ({ chat: chat(), clock: "2026-01-01T09:00:00Z", ...(places ? { places } : {}),
+      resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([one, aside]) } });
+    const mineIn = (page: any) => {
+      const mine = page.getByRole("navigation", { name: "我的会话" });
+      return { row: (name: RegExp) => mine.getByRole("button", { name }), says: (name: RegExp) => mine.getByRole("button", { name }).waitFor({ timeout: 5_000 }) };
+    };
+    const { page } = await open(t, dist, given());
+    const { row, says } = mineIn(page);
+    await says(/先留着 1 个/);
+    assert.equal(await row(/先留着 1 个/).getAttribute("aria-expanded"), "false");
+    assert.equal(await row(/先放下的/).count(), 0);
+    await row(/先留着 1 个/).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "place.write" && item[1].page === "side" && item[1].text === '{"keptOpen":true}'), undefined, { timeout: 5_000 });
+    await row(/先放下的 昨天/).click();
+    await page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
+    // Gone on with, it stands with the rest, and the line goes with the last of them.
+    await push(page, "resource:ownSessions", read([one, { ...aside, state: "open", version: 2 }]));
+    await row(/先留着/).waitFor({ state: "detached", timeout: 5_000 });
+    await says(/先放下的 昨天/);
+
+    const shown = await open(t, dist, given({ side: JSON.stringify({ keptOpen: true }) }));
+    await mineIn(shown.page).says(/先放下的 昨天/);
   });
 
   await t.test("with no connection, what was allowed is still there to be read", async t => {
@@ -121,6 +148,34 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await push(page, "resource:ownSessions", read([{ ...work, changes: { files: 0, added: 0, removed: 0 }, version: 2 }]));
     await pass(page, 31_000);
     await button.waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("the line of the check is whole beside the ways of the same row, and says nothing where none is kept", async t => {
+    const file = { path: "src/a.ts", change: "update", added: 1, removed: 0, patch: "@@ -1 +1,2 @@\n a\n+b\n", patchTruncated: false };
+    const changes = { range: "uncommitted", base: "main", branch: "fix/x", files: [file], truncated: false, asOf: at(2), tree: "tree-1", unavailable: null, undo: { available: true, turnId: "t1", files: 1, kept: [] } };
+    const work = session(5, "核对口径", { changes: { files: 1, added: 1, removed: 0 } });
+    const command = "node --import tsx --test --test-name-pattern='the manual can be read without the source checkout' apps/coordinator/test/task-methods.test.ts";
+    const seen = async (check: unknown) => {
+      const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([work]) },
+        sceneReads: { changes, processes: { commands: [], services: [], unavailable: null, asOf: at(2), check } } });
+      await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+      await enter(page, "核对口径");
+      const panel = page.getByRole("region", { name: "现场" });
+      await panel.getByRole("button", { name: "撤销本轮" }).waitFor({ timeout: 5_000 });
+      await panel.getByRole("button", { name: "提交并创建 PR" }).waitFor({ timeout: 5_000 });
+      return { page, panel };
+    };
+    const { page, panel } = await seen({ command, passed: false, staleSinceChange: false });
+    await page.setViewportSize({ width: 760, height: 800 });
+    const line = panel.getByRole("button", { name: "检查没过", exact: true });
+    await line.waitFor({ timeout: 5_000 });
+    const [region, words_] = [await panel.boundingBox(), await line.boundingBox()];
+    assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width && words_!.height < 40, "on one line, inside");
+    // Nothing of it is cut short: squeezed, the words would be hidden inside a box of their own.
+    assert.equal(await line.evaluate((element: HTMLElement) => [element, ...element.querySelectorAll<HTMLElement>("*")].every(node => node.scrollWidth <= node.clientWidth || node.clientWidth === 0)), true);
+    const none = await seen(null);
+    await stood(none.page);
+    assert.equal(await none.panel.getByText(/检查|过没过/).count(), 0);
   });
 
   await t.test("a pull request that was not made is asked for again from the line at the top, and the changes tab says the same", async t => {
@@ -457,16 +512,17 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   // Under a stop, what is said of a command it had running is the service's word: that it runs, or that it could not tell. Nothing is made of the rest.
   await t.test("a command of a stopped Turn is said to run only where the service says so, and to maybe run only where it could not tell", async t => {
     const cut = { ...step(1), nativeKind: "commandExecution", preview: "npm test", state: "interrupted", exitCode: null };
-    // A step that had ended when the Turn was stopped is not what still runs: its name is not given to it.
+    // A step that had ended when the Turn was stopped is not what may still run.
     const done = { ...step(1), nativeKind: "commandExecution", preview: "git status", state: "completed", exitCode: 0 };
     const changes = (reason: string) => ({ range: "turn", base: null, branch: null, files: [], truncated: false, asOf: at(3), tree: null, unavailable: null, undo: { available: false, reason, restore: null } });
     const runs = "它开的命令还在跑：node（进程 123）。停掉以后才能撤销或恢复。";
     for (const [last, reason, said] of [
-      [cut, runs, "npm test 还在跑"],
-      [cut, "没看清它开的命令停没停，先不给撤销，过一会儿再看", "npm test 可能还在跑"],
+      [cut, runs, "它开的命令还在跑"],
+      [cut, "没看清它开的命令停没停，先不给撤销，过一会儿再看", "它开的命令可能还在跑"],
       [cut, "这一轮没有改文件", null],
       [cut, "只有自己开的会话能撤销", null],
       [done, runs, "它开的命令还在跑"],
+      [done, "没看清它开的命令停没停，先不给撤销，过一会儿再看", null],
     ] as const) {
       const { page } = await open(t, dist, { chat: chatOf([words("q", "跑一下"), last], [turn({ state: "interrupted" })]), resources: own, sceneReads: { "changes:turn": changes(reason) } });
       await enter(page, "核对口径");
@@ -474,7 +530,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
       await stood(page);
       if (said) await page.getByRole("status").filter({ hasText: said }).waitFor({ timeout: 5_000 });
       else assert.equal(await page.getByText(/还在跑/).count(), 0, reason);
-      assert.equal(await page.getByText("git status 还在跑").count(), 0, reason);
+      assert.equal(await page.getByRole("region", { name: "这一轮停了" }).getByText(/npm test|git status/).count(), 0, "no command is on the card");
     }
   });
 

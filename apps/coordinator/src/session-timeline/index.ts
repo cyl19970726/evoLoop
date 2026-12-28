@@ -90,6 +90,7 @@ export const messageEntry=(m:SessionMessageRecord,turnId:string|null=null,p?:Ses
     initiatingActorId:m.senderActorId},occurredAt:m.createdAt,sentAt:m.createdAt,observedAt:m.updatedAt,freshness:'persisted',truncated:false,
   order:{kind:'saved-message',key:`message:${m.id}`,position:null,generation:null},
   ...(m.state==='queued'&&m.blockedReason?{blockedReason:m.blockedReason.slice(0,600),blockedCode:waitCodeOf(m.blockedReason)}:{}),
+  ...(m.state==='queued'&&m.retryAt?{retryAt:m.retryAt}:{}),
   ...(outcomeOf(m)?{outcome:outcomeOf(m)!}:{}),
   ...(m.state==='failed'&&failureText(p)?{failureReason:failureText(p)}:{}),
 });
@@ -508,7 +509,7 @@ export class SessionTimelineService {
       const ids=[...found.values()].flatMap(source=>source.kind==='message'?[source.messageId]:[]);
       const messages=r.sessionMessages?.getSessionMessages?await r.sessionMessages.getSessionMessages(ids):
         (await Promise.all(ids.map(id=>r.sessionMessages?.getSessionMessage(id)))).filter((x):x is SessionMessageRecord=>!!x);
-      const byId=new Map(messages.map(m=>[m.id,m]));
+      const byId=new Map(messages.map(m=>[m.id,this.asItIs(m)]));
       for(const source of found.values())if(source.kind==='message'){
         const message=byId.get(source.messageId);
         if(!message||message.projectId!==projectId||message.target.kind!=='owned'||message.target.sessionId!==sessionId||
@@ -599,7 +600,7 @@ export class SessionTimelineService {
     const live=await this.decorateLive(principal,scope,this.liveRead(principal,scope),inputReading);
     const pendingById=new Map<string,WorkspaceMessage>();
     for(const m of page.messages.items)if(!displayed.has(m.id))
-      pendingById.set(m.id,messageEntry({...m,blockedReason:whileReadOnly(m.blockedReason,this.deps.readOnly)},processing.get(m.id)?.nativeTurnId??null,processing.get(m.id)));
+      pendingById.set(m.id,messageEntry(this.asItIs(m),processing.get(m.id)?.nativeTurnId??null,processing.get(m.id)));
     for(const [turnId,source] of associations.found)if(source.kind==='message'&&!displayed.has(source.messageId)){
       const message=associations.messages.get(source.messageId);
       if(message)pendingById.set(message.id,messageEntry(message,turnId));
@@ -778,6 +779,10 @@ export class SessionTimelineService {
     return {...publicInput,body:readable?bounded(record.content):'已接受的即时补充',sentAt:record.createdAt,
       author:{kind:'actor',id:record.actorId,label:record.actorId},origin:originOf(source),
       truncated:readable&&record.content.length>16000};
+  }
+  /** Where the service can only be read, nothing is sent again by itself. */
+  private asItIs(m:SessionMessageRecord):SessionMessageRecord{
+    return this.deps.readOnly?{...m,blockedReason:whileReadOnly(m.blockedReason,true),retryAt:null}:m;
   }
   private projectInput(raw:WorkspaceMessage,source:NativeInputSource|null,message:SessionMessageRecord|undefined,
     binding:InputBinding|undefined,context?:TurnContext):WorkspaceEntry{

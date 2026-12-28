@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { everyMinute, readTime } from "../../shared/day";
-import type { GoalMap, GoalMapTask, TaskPlace } from "../../shared/goal-map";
+import type { GoalMap, GoalMapTask, Pile } from "../../shared/goal-map";
 import { useResource, useSpace, useZone } from "../data/hooks";
 import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
@@ -16,6 +16,7 @@ import { Canvas, room, roomFor, type MiniBox } from "./goals/Canvas";
 import "./goals/goals.css";
 import { byGoal, isShown, leastWhole, overviewFor, zoomed, type Box, type Overview, type Zoomed } from "./goals/layout";
 import type { Mover } from "./goals/mover";
+import { pileColourOf } from "./goals/look";
 import { One } from "./goals/One";
 import { Pop, popRoom } from "./goals/Pop";
 import { Search } from "./goals/Search";
@@ -52,7 +53,7 @@ const homeOne = (goal: Box) => (size: Size, bounds: Box): View => {
 };
 const miniOf = (drawn: Overview | Zoomed): MiniBox[] => "rows" in drawn
   ? [...drawn.rows.flatMap(row => [{ box: row.card, place: null }, { box: row.tasksBox, place: null }]), ...drawn.places.map(item => ({ box: item.box, place: item.place }))]
-  : [{ box: drawn.card, place: null }, ...drawn.groups.flatMap(group => [{ box: group.card, place: null }, ...group.tasks.map(item => ({ box: item.box, place: item.task.place }))])];
+  : [{ box: drawn.card, place: null }, ...drawn.groups.flatMap(group => [{ box: group.card, place: null }, ...group.tasks.map(item => ({ box: item.box, place: pileColourOf(item.task) }))])];
 
 /** `change` is for the reader going somewhere else; `write` for how the drawing stands. Before a change it is asked how it stands: afterwards that would be said of another drawing. */
 function useWhere(first: Where, mover: RefObject<Mover | null>): [where: Where, change: (part: Partial<Where>) => void, write: (part: Partial<Where>) => void] {
@@ -197,7 +198,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
     setHover(null); change({ goal: undefined, task: null, one: null, station: null, ...fresh ? { whole: null } : {} });
   }, [change, goal]);
   const press = useCallback((task: GoalMapTask) => { setHover(null); if (goal === undefined || goalOf(map, task) !== goal) onTask(task); else { byKeys.current = keyed(); change({ task: task.id }); } }, [goal, map, change, onTask, byKeys]);
-  const toList = useCallback((only: TaskPlace) => { setHover(null); byKeys.current = keyed(); change({ view: "list", only, listTop: 0, task: null }); }, [change, byKeys]);
+  const toList = useCallback((only: Pile) => { setHover(null); byKeys.current = keyed(); change({ view: "list", only, listTop: 0, task: null }); }, [change, byKeys]);
   // What is lit has to be seen: all of the drawing, beside the list where that lies over a narrow canvas.
   const light = (item: Stuck | null) => {
     setLit(item?.id ?? null);

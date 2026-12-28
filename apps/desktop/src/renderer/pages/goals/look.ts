@@ -1,20 +1,23 @@
 /** The colours of the places on the canvas. Full green is only for what was really used. */
-import { placeNames, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
+import { placeNames, type GoalMapTask, type Pile, type TaskPlace } from "../../../shared/goal-map";
 import { undoneWords } from "../../../shared/steps";
 
 /** A square, or the small mark before a name. */
-export const mark: Record<TaskPlace, string> = {
+export const mark: Record<Pile, string> = {
+  stale: "border-foreground",
   used: "bg-(--role-green) border-(--role-green)", handed_over: "goal-handed border-(--role-green)", doing: "bg-running border-running", waiting_you: "bg-warning border-warning",
   waiting_other: "bg-warning border-warning", rework: "bg-destructive border-destructive", not_started: "border-muted-foreground", cancelled: "bg-line-strong border-line-strong",
 };
-export const ink: Record<TaskPlace, string> = {
+export const ink: Record<Pile, string> = {
+  stale: "text-foreground",
   used: "text-(--role-green)", handed_over: "text-(--role-green)", doing: "text-running", waiting_you: "text-warning", waiting_other: "text-warning", rework: "text-destructive", not_started: "text-text-secondary", cancelled: "text-text-secondary",
 };
 /** What is done with is grey: the lines to look at are the others. */
-export const stroke: Record<TaskPlace, string> = {
+export const stroke: Record<Pile, string> = {
+  stale: "var(--text)",
   used: "var(--idle)", handed_over: "var(--idle)", doing: "var(--running)", waiting_you: "var(--warning)", waiting_other: "var(--warning)", rework: "var(--danger)", not_started: "var(--text-muted)", cancelled: "var(--idle)",
 };
-export const legend: ReadonlyArray<readonly [TaskPlace, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "在等"], ["rework", "返工"], ["not_started", "没开始"], ["cancelled", "取消"]];
+export const legend: ReadonlyArray<readonly [Pile, string]> = [["used", "真用过"], ["handed_over", "交了"], ["doing", "在做"], ["waiting_you", "在等"], ["rework", "返工"], ["stale", "放着没动"], ["not_started", "没开始"], ["cancelled", "取消"]];
 /**
  * Where one Task stands, in words. Of those handed over some still wait for somebody to use them, and some were closed without a record of it.
  * Where it is the person who is to use it now, that is what is said, everywhere. What nobody is making, with nobody having sent it back, is no 返工.
@@ -28,6 +31,8 @@ export const placeOf = (task: Pick<GoalMapTask, "place" | "closed" | "forYou" | 
  * the same.
  */
 export const colourOf = (task: Pick<GoalMapTask, "place" | "again" | "stopped">): TaskPlace => task.stopped ? "rework" : task.again ? "not_started" : task.place;
+/** As `colourOf`, on the canvas of 目标与任务: what was left alone is in the colour of that pile, whatever its words say. */
+export const pileColourOf = (task: Pick<GoalMapTask, "place" | "again" | "stopped" | "stale">): Pile => task.stale ? "stale" : colourOf(task);
 /** How long, as said after where it stands. A handed-over Task's time is since it was handed over, not since it became the person's turn. */
 export const waited = (task: Pick<GoalMapTask, "place" | "forYou">, long: string): string => `${task.place === "handed_over" && task.forYou ? "交了" : "已"} ${long}`;
 /** Not all Tasks were read: what was counted is the least there are. */

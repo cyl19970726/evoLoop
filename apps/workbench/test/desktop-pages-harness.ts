@@ -122,6 +122,8 @@ const bridge = `function (given) {
     "preview.show": nothingBack,
     "preview.hide": nothingBack,
     "preview.go": nothingBack,
+    // Every port answers with a page but those a test says do not.
+    "preview.probe": input => window.holdProbes ? new Promise(done => { (window.probing ||= []).push(done); }) : !(window.notPages || []).some(no => no === input.port || no === "" + input.port + input.path),
     "preview.back": nothingBack,
     "preview.reload": nothingBack,
     "preview.live": nothingBack,
@@ -186,14 +188,14 @@ const opened = new WeakMap<TestContext, { closing: Array<() => unknown>; problem
  * What a test has opened, and what went wrong on its pages. Everything is closed before anything is asserted, in one hook: a hook that throws
  * stops the ones after it, and a browser left open keeps the process alive until the whole run is cut off.
  */
-function held(t: TestContext) {
+export function held(t: TestContext) {
   const known = opened.get(t);
   if (known) return known;
   const mine = { closing: [] as Array<() => unknown>, problems: [] as string[] };
   opened.set(t, mine);
   t.after(async () => {
     await Promise.allSettled(mine.closing.map(async close => close()));
-    assert.deepEqual(mine.problems, []);
+    assert.deepEqual(mine.problems, [], "the page reported errors");
   });
   return mine;
 }

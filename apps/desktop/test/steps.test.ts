@@ -5,6 +5,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import type { GoalMapTask } from "../src/shared/goal-map";
 import type { TeamMember } from "../src/shared/team";
 import { atNow, flowOf, rowOf, tasksIn, toTakeUp, LEAD, longWait, standsAt, type Item, type Known, type Stopped } from "../src/shared/steps";
+import { heldUp } from "../src/renderer/pages/team/heldUp";
 import { withPast } from "../src/shared/team-day";
 import { carded as cardsOf, stopWords } from "../src/shared/waiting";
 import { stepsOf, type Facts } from "../src/renderer/pages/task/model";
@@ -413,6 +414,21 @@ test("what nobody has is still to be given to somebody, begun or not; but not wh
   assert.equal(flow.back, 1);
   // It is given to somebody outside, who is not named: they have it.
   assert.deepEqual([standsAt(row("ready", { assignment: { state: "accepted", targetKind: "external", targetId: "x", recipientActorId: null } }))].map(at => [at.step, at.waits, at.by]), [["做", "turn", null]]);
+});
+
+test("the line of 成员 goes by the two lists: what stands in one is named, with its count, and nothing is said to be in time that is not known", () => {
+  const read = { unread: false, missing: false, more: false }, line = (flow: Parameters<typeof heldUp>[0], more: Partial<typeof read> = {}) => { const held = heldUp(flow, { ...read, ...more }); return held && [held.red, held.alone ?? held.parts.map(({ name, count }) => count ? `${name} ${count}` : name).join(" ")]; };
+  const of = (tasks: Parameters<typeof flowOf>[0], stops: Stopped[] = []) => flowOf(tasks, stops, known, now), late = task("a", row("ready", { assignment: null, sessionLine: null, since: ago(90) })), fine = [task("b", row("running")), task("c", row("running"))];
+  assert.deepEqual(line(of([late, ...fine])), [true, "耽搁了 1 件 没耽搁 2 件"]);
+  assert.deepEqual(line(of(fine)), [false, "没耽搁 2 件"]); assert.deepEqual(line(of([late])), [true, "耽搁了 1 件"]); assert.equal(line(of([])), null);
+  // Who stands still at no Task has a line in 协作 and is no Task: the list is named, red, and has no count.
+  const idle: Stopped = { id: "s1", memberId: "m1", since: ago(20), taskId: null };
+  assert.deepEqual(line(of(fine, [idle])), [true, "耽搁了 没耽搁 2 件"]); assert.deepEqual(line(of([], [idle])), [true, "耽搁了"]);
+  assert.deepEqual(line(of([late, ...fine]), { more: true }), [true, "耽搁了 至少 1 件 没耽搁 至少 2 件"]);
+  // Who took it up is not all read: some may stand in the wrong list, so that neither count is the least there is, and nothing is red.
+  assert.deepEqual(line(of([late, ...fine]), { missing: true, more: true }), [false, "耽搁了 1 件 没耽搁 2 件"]);
+  assert.deepEqual(line(of([]), { missing: true }), [false, "有没有耽搁没读全"]);
+  assert.deepEqual(line(of([]), { unread: true, missing: true }), [false, "有没有耽搁没读到"]);
 });
 
 test("the first four steps come to as many as there are Tasks in the lists below them", () => {

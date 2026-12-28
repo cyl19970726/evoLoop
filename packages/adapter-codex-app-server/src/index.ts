@@ -219,6 +219,11 @@ export interface CodexAppServerOptions {
   reasoningSummary?: 'auto'|'concise'|'detailed'|'none';
   /** Experimental workspace history needs explicit owner-connection opt-in after wire/store validation. */
   workspaceExperimental?: boolean;
+  /**
+   * What the model has to know ahead of an ordinary Turn and nobody said: it goes into the Thread as a developer message, which is in no list of
+   * items. Asked right before the start; the Turn starts also when it cannot be put there.
+   */
+  beforeTurn?: (binding: RuntimeBinding) => string | null;
   /** For fixtures only; production uses `app-server --stdio`. */
   spawnArgs?: string[];
   /**
@@ -1820,6 +1825,7 @@ export class CodexAppServerAdapter implements RuntimePort {
         // A Thread that was not loaded has taken the configured model with the resume.
         prior.model==null?undefined:model=>model===prior.model||profile.model!=null&&this.modelStands(binding,model)))
         throw new RuntimeUnknownError('thread/resume',null,'owned Thread did not become idle after exact full resume');
+      await this.tellFirst(binding);
       // Only the native start can consume this operation. Reserve immediately before
       // sending; a lost acknowledgement must still prohibit replay.
       const attempts=this.fullTurnAttempts.get(threadId)??new Set<string>();
@@ -1848,6 +1854,16 @@ export class CodexAppServerAdapter implements RuntimePort {
       this.conversationQualifications.delete(threadId);
       this.conversationTurnInFlight.delete(threadId);
     }
+  }
+
+  /** `beforeTurn`, put into the Thread. Bounded, and never what keeps a Turn from starting. */
+  private async tellFirst(binding: RuntimeBinding): Promise<void> {
+    try {
+      const text = this.options.beforeTurn?.(binding);
+      // Whether it got there or not, no other Thread was touched, and this one is no new one.
+      if (text) await this.request("thread/inject_items", { threadId: binding.nativeThreadId, items: [{ type: "message", role: "developer", content: [{ type: "input_text", text }] }] },
+        Math.min(this.timeout, 5_000), undefined, undefined, true);
+    } catch (error) { console.warn(`What the model was to know ahead of its Turn could not be told: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`); }
   }
 
   /** Direct input on an idle owned Session. The caller persists the message ID before invoking this method. */

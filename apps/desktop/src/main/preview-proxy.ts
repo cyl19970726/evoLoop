@@ -8,10 +8,11 @@ import { lookup } from "node:dns/promises";
 import { Agent, createServer, request as send, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import { BlockList, connect, isIP, isIPv4, type Socket } from "node:net";
 import { pipeline, type Duplex } from "node:stream";
+import { FILES, filesHost, ofFiles } from "../shared/preview";
 import { Refused } from "./tunnel";
 
 export interface ProxyDeps {
-  /** A connection to a port of the service's machine; rejects when it is not given. */
+  /** A connection to a port of the service's machine, or to what hands out the working directory's files (FILES); rejects when it is not given. */
   tunnel(port: number): Promise<Duplex>;
   /** A page could not be had: what to say of it. */
   refused?(message: string): void;
@@ -38,10 +39,14 @@ const escape = (text: string) => text.replace(/[&<>]/g, mark => mark === "&" ? "
 export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
   const user = "preview", password = randomBytes(24).toString("base64url"), expected = `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}`;
   const resolve = deps.resolve ?? (async (host: string) => (await lookup(host)).address);
-  const agent = new Agent({ keepAlive: true, maxSockets: 32 }), sockets = new Set<Duplex>();
+  const agent = new Agent({ keepAlive: true, maxSockets: 32 }), files = new Agent({ keepAlive: true, maxSockets: 8 }), sockets = new Set<Duplex>();
   // Kept tunnels are kept by the port alone: every name of this machine leads to the same one.
-  (agent as unknown as { createConnection: (options: { port: number | string }, done: (error: Error | null, socket?: Duplex) => void) => void }).createConnection =
-    (options, done) => { deps.tunnel(Number(options.port)).then(socket => done(null, socket), (error: Error) => done(error)); };
+  const opens = (pool: Agent, to: (port: number) => number) => {
+    (pool as unknown as { createConnection: (options: { port: number | string }, done: (error: Error | null, socket?: Duplex) => void) => void }).createConnection =
+      (options, done) => { deps.tunnel(to(Number(options.port))).then(socket => done(null, socket), (error: Error) => done(error)); };
+  };
+  opens(agent, port => port);
+  opens(files, () => FILES);
 
   const refuse = (response: ServerResponse, message: string) => {
     deps.refused?.(message);
@@ -50,7 +55,8 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
   };
   const forward = (incoming: IncomingMessage, response: ServerResponse, to: URL, again: boolean) => {
     const bodiless = incoming.method === "GET" || incoming.method === "HEAD";
-    const out = send({ agent, host: "localhost", port: Number(to.port || 80), method: incoming.method, path: to.pathname + to.search, headers: onward(incoming.headers), setHost: false }, answer => {
+    const own = ofFiles(to);
+    const out = send({ agent: own ? files : agent, host: own ? filesHost : "localhost", port: Number(to.port || 80), method: incoming.method, path: to.pathname + to.search, headers: onward(incoming.headers), setHost: false }, answer => {
       // What a server says may not be sayable again (a status of two digits): that is its failure, not ours.
       try { response.writeHead(answer.statusCode!, answer.headers); }
       catch { answer.destroy(); return refuse(response, `${to.host} 回的内容读不懂，没有显示。`); }
@@ -61,7 +67,7 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
       // A kept connection the server had closed meanwhile: once more, on a new one.
       if (again && bodiless && out.reusedSocket && !response.headersSent) return forward(incoming, response, to, false);
       if (response.headersSent) return void response.destroy();
-      refuse(response, error instanceof Refused ? error.message : `打不开 ${to.host}：没有服务在听，或这个端口不是这个会话起的。`);
+      refuse(response, error instanceof Refused ? error.message : own ? "打不开这个文件。" : `打不开 ${to.host}：没有服务在听，或这个端口不是这个会话起的。`);
     });
     response.on("close", () => { if (!response.writableFinished) out.destroy(); });
     if (bodiless) out.end(); else incoming.pipe(out);
@@ -85,7 +91,7 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
     client.on("error", () => client.destroy());
     if (incoming.headers["proxy-authorization"] !== expected) return void client.end('HTTP/1.1 407 Proxy Authentication Required\r\nproxy-authenticate: Basic realm="preview"\r\ncontent-length: 0\r\n\r\n');
     const [, host, port] = /^(\[[^\]]+\]|[^:]+):(\d{1,5})$/.exec(incoming.url ?? "") ?? [];
-    const reached = !host ? Promise.reject(new Error("no address")) : isLocalName(host) ? deps.tunnel(Number(port)) : Number(port) === 443 ? direct(host) : Promise.reject(new Error("not here"));
+    const reached = !host ? Promise.reject(new Error("no address")) : host.toLowerCase() === filesHost && port === "80" ? Promise.reject(new Error("files")) : isLocalName(host) ? deps.tunnel(Number(port)) : Number(port) === 443 ? direct(host) : Promise.reject(new Error("not here"));
     reached.then(other => {
       if (client.destroyed) return void other.destroy();
       sockets.add(other);
@@ -100,6 +106,6 @@ export async function startProxy(deps: ProxyDeps): Promise<PreviewProxy> {
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   return {
     port: (server.address() as { port: number }).port, user, password,
-    close: () => { server.close(); agent.destroy(); for (const socket of sockets) socket.destroy(); sockets.clear(); },
+    close: () => { server.close(); agent.destroy(); files.destroy(); for (const socket of sockets) socket.destroy(); sockets.clear(); },
   };
 }

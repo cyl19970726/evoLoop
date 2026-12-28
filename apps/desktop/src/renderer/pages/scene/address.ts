@@ -1,7 +1,18 @@
+/** A file of the working directory, by its path from there, as the preview's server of files has it; and back. */
+import { FILES, filesHost } from "../../../shared/preview-state";
+
+export const filePath = (path: string): string => new URL(`http://${filesHost}/${path.split("/").map(part => part.replace(/[%?#]/g, encodeURIComponent)).join("/")}`).pathname;
+export function fileShown(path: string): string {
+  const bare = path.replace(/[?#].*$/, "").slice(1);
+  try { return decodeURIComponent(bare); } catch { return bare; }
+}
+
 /** What is typed into the preview's address bar: a path of the server that is shown, or another port of the service's machine. */
 export function readAddress(value: string, port: number): { port: number; path: string } | null {
   const text = value.trim().replace(/^https?:\/\//i, "");
   if (!text) return null;
+  // Looking at a file: what is not said to be a port of this machine, or another machine's by how it begins, is a file's name.
+  if (port === FILES && !/^https?:\/\//i.test(value.trim()) && !/^(?:(?:localhost|127\.0\.0\.1)(?=[:/]|$)|:?\d{1,5}(?=[/?]|$))/i.test(text)) return { port, path: filePath(text.replace(/^\/+/, "")) };
   if (text.startsWith("/")) return { port, path: text };
   const match = /^(?:(?:localhost|127\.0\.0\.1):?|:)?(\d{1,5})(\/.*|\?.*)?$/i.exec(text);
   if (match) {

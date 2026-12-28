@@ -608,7 +608,7 @@ const createClaudeRuntime = (runtimeConfig: NonNullable<typeof integrations.runt
       contextMode: claude.contextMode,
       ...(claude.skillBundle ? { skillPlan: (binding: RuntimeBinding) => roleSkillPlan(binding, pluginRoot, claude.contextMode) } : {}),
       // An own Session's rule (look only) goes with every Turn's request as system prompt, never into what the owner said.
-      sessionInstructions: (binding: RuntimeBinding) => ownSessionSnapshot.instructionsOf(binding.projectId, binding.sessionId),
+      sessionInstructions: (binding: RuntimeBinding) => [ownSessionSnapshot.instructionsOf(binding.projectId, binding.sessionId), scene.told(binding.sessionId)].filter(Boolean).join("\n\n") || null,
       verifyBinding: verifyRuntimeBinding,
     });
 };
@@ -625,6 +625,7 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
   onChildDetail: createChildDetailSink(),
   workspaceExperimental: runtimeConfig.protocolVersion === "0.166.0-alpha.6",
   verifyBinding: verifyRuntimeBinding,
+  beforeTurn: binding => scene.told(binding.sessionId),
   authorizeExecutionProfileActivation: async (current,target,revisionId,operationId) => {
     const configured=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return !!configured.runtime?.enabled&&!await isBoundDynamicSession(pool,current.projectId,current.sessionId)&&
@@ -1499,6 +1500,8 @@ const shutdown = () => shuttingDown ??= putInOrder();
 async function putInOrder() {
   // First of all: from here on nobody waits for the writer's lock. The steps below wait for those who do.
   lease.leaving();
+  // Next, not after the steps that wait: words taken up meanwhile would be cut off with the engine at the end.
+  messagePump?.stop();
   try {
     await hubConnector.stop();
     clearInterval(acceptanceTimer);
@@ -1513,7 +1516,6 @@ async function putInOrder() {
     await ownSessions.stop();
     await terminalManager.stopAll();
     await seatPump.stop();
-    messagePump?.stop();
     residentQueue.stop();
     sessionLinePump.stop();
     sessionAttentionPump.stop();

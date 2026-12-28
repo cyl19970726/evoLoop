@@ -6,8 +6,9 @@ export type { GoalMapGoal, GoalMapStage, GoalMeasure, TaskPlace } from "@evoloop
 /**
  * `stopped`: of what nobody is making (`again`), what is said of the one who stands still in it. Put there by `withStands` (steps.ts), which names the lead in `waitingOn` too.
  * `back`: it was sent back and not handed over again, as its row in the list of open work has it. Put there by `withBack`.
+ * `stale`: three days at its step with nobody at it. Put there by `withPiles` (piles.ts).
  */
-export type GoalMapTask = ServedTask & { stopped?: string; back?: true };
+export type GoalMapTask = ServedTask & { stopped?: string; back?: true; stale?: true };
 export type GoalMap = Omit<Served, "tasks"> & { tasks: GoalMapTask[] };
 /** What is said of a Task in place of 返工: nobody knows how its last Run ended, so it may be at it yet; or it first waits for something. */
 const first: ReadonlySet<Waits> = new Set(["unsure", "held", "check", "task"]);
@@ -26,6 +27,11 @@ export const placesInOrder = [...openPlaces, "handed_over", "used", "cancelled"]
 export const placeNames: Record<TaskPlace, string> = {
   waiting_you: "等你", waiting_other: "等别人", rework: "返工", doing: "在做", not_started: "没开始", handed_over: "交了，还没真用", used: "真用过", cancelled: "取消",
 };
+/** The piles the pages sort the Tasks into: the places, and among them those left alone, taken out of 等别人, 返工 and 在做. */
+export type Pile = TaskPlace | "stale";
+export const pilesInOrder = ["waiting_you", "waiting_other", "rework", "doing", "stale", "not_started", "handed_over", "used", "cancelled"] as const satisfies readonly Pile[];
+export const pileNames: Record<Pile, string> = { ...placeNames, stale: "放着没动" };
+export const pileOf = (task: Pick<GoalMapTask, "place" | "stale">): Pile => task.stale ? "stale" : task.place;
 const open: ReadonlySet<TaskPlace> = new Set(openPlaces);
 /** How many Tasks are not finished. Null: not all of them were read, so there is no number. */
 export const openCount = (map: GoalMap): number | null => map.truncated ? null : map.tasks.filter(task => open.has(task.place)).length;

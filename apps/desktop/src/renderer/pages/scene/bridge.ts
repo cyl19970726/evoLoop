@@ -28,7 +28,7 @@ function previewOf(spaceId: string, sessionId: string, here: boolean): Preview {
     hide: async () => { await ask("preview.hide", at); },
     go: input => void ask("preview.go", { ...at, ...input }),
     back: () => void ask("preview.back", at),
-    reload: () => void ask("preview.reload", at),
+    reload: itself => void ask("preview.reload", { ...at, ...itself ? { itself } : {} }),
     live: () => void ask("preview.live", at),
     still: async () => { const reply = await ask("preview.still", at); return reply.ok ? reply.value : null; },
     at: async point => { const reply = await ask("preview.at", { ...at, x: Math.max(0, point.x), y: Math.max(0, point.y) }); return reply.ok ? reply.value : null; },

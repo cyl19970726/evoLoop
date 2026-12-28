@@ -150,3 +150,14 @@ test("the line is told which kind of thing is going on", () => {
   assert.equal(of(said("a", 1, "assistant", "好了", "running")), "writing");
   for (const [name, state] of [["Read file", "read"], ["Grep", "read"], ["WebSearch", "read"], ["Edit", "edit"], ["某个工具", "command"]] as const) assert.equal(of(tool("t", 1, { name, preview: "x" })), state, name);
 });
+
+test("a service that tells a patch by its files is read as one", () => {
+  const one = patch("apply_patch cat.css");
+  assert.equal(stepKind(one), "edit");
+  assert.equal(line([asked, one]), "正在改 cat.css");
+  assert.equal(line([asked, patch("apply_patch 设计 - 草稿.md 等 3 个")]), "正在改 设计 - 草稿.md 等 3 个");
+  assert.equal(groupSummary([patch("apply_patch a.ts 等 2 个", { state: "completed", exitCode: 0, durationMs: 1000 })], true).words, "改了 2 个文件");
+  for (const preview of ["apply_patch", "apply_patch -h", "apply_patch | tail -1", "apply_patch a.ts && npm test", "apply_patch < fix.patch", 'apply_patch "$P"', "apply_patch a-very-long-na…"]) {
+    assert.equal(stepKind(patch(preview)), "command", preview);
+  }
+});
