@@ -284,7 +284,43 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     assert.equal(await start.count(), 1);
     await start.click();
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
-    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把能在预览里看的服务开起来，开好告诉我地址。"]);
+    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把 localhost:3000 的服务重新开起来，开好告诉我地址。"]);
+  });
+
+  const other = { ...listening, services: [{ ...listening.services[0]!, pid: 2, port: 4000 }] };
+  const start = (page: any) => page.getByRole("button", { name: "让它开起来" });
+
+  await t.test("while another server listens, the button says which one stopped; none for a port never seen here, or for a list that could not be read", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page);
+    await shows(page, { port: 5173, state: "failed", message: "没有服务在听，或这个端口不是这个会话起的。" });
+    await serving(page, other);
+    assert.equal(await start(page).count(), 0);
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await start(page).waitFor({ timeout: 5_000 });
+    await page.evaluate(() => { (window as any).fails = { "scene.processes": { code: "UNAVAILABLE", message: "读不到。" } }; });
+    await push(page, "scene", { what: ["processes"] });
+    await settle(page);
+    await page.waitForTimeout(100);
+    assert.equal(await start(page).count(), 0, "not on the strength of an old list");
+    await page.evaluate(() => { (window as any).fails = undefined; });
+    await serving(page, other);
+    await start(page).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "chat.send"), undefined, { timeout: 5_000 });
+    assert.deepEqual((await sent("chat.send")).map(input => input.content), ["把 localhost:3000 的服务重新开起来，开好告诉我地址。"]);
+  });
+
+  await t.test("why it could not be asked is still said after the page has tried again by itself", async t => {
+    const { page } = await entered(t);
+    await shows(page);
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await serving(page, gone);
+    await page.evaluate(() => { (window as any).fails = { "chat.send": { code: "UNAVAILABLE", message: "现在送不出去。" } }; });
+    await start(page).click();
+    await page.getByText("现在送不出去。").waitFor({ timeout: 5_000 });
+    await shows(page, { state: "loading" });
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await page.getByText("现在送不出去。").waitFor({ timeout: 5_000 });
   });
 
   await t.test("with the address said by the person, the button stands beside reading again", async t => {

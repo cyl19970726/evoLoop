@@ -24,6 +24,9 @@ const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 
 const notOurs = "只能看这个会话在本机开的服务。";
 /** What 让它开起来 says for the person, in the chat as if typed. */
 const startWords = "把能在预览里看的服务开起来，开好告诉我地址。";
+const restartWords = (port: number) => `把 localhost:${port} 的服务重新开起来，开好告诉我地址。`;
+/** The ports each session has been seen to serve, while the window lives: one of these that no longer listens is one that stopped. */
+const served = new Map<string, Set<number>>();
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 
 /**
@@ -265,8 +268,13 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   // Beside the frame when there is room for the box, otherwise over the picture under what was picked.
   const beside = (aside.current?.clientWidth ?? 0) >= 248;
   // The server of the page that fails no longer listens: it can be asked for again. With nothing to look at at all, the button stands in the middle.
-  const stopped = state?.state === "failed" && state.port !== null && state.port !== FILES && shownPort !== null && !!processes.data && !processes.data.unavailable
-    && !services.some(service => service.port === state.port);
+  // While others listen, only one seen listening here is taken to have stopped: another port may be nobody's of this session, or mistyped.
+  const seen = served.get(props.sessionId) ?? new Set<number>();
+  served.set(props.sessionId, seen);
+  for (const service of services) seen.add(service.port);
+  const failed = state?.state === "failed" && state.port !== FILES ? state.port : null;
+  const stopped = failed !== null && shownPort !== null && !!processes.data && !processes.data.unavailable && !processes.error
+    && !services.some(service => service.port === failed) && (!services.length || seen.has(failed));
   // Nothing picked yet: the button says what to do, and pressed again calls it off.
   const aiming = picking && !picked, pickWords = aiming ? "点一下要改的地方" : "选取元素";
 
@@ -351,7 +359,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
           {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重读</Button>}
-          {stopped && <StartButton props={props} />}
+          {stopped && <StartButton props={props} words={seen.has(failed) ? restartWords(failed) : startWords} />}
         </div>
       )}
       <div ref={pane} className={`relative flex min-h-0 flex-1 p-3 ${shownPort === null ? "justify-center" : ""}`}>
@@ -418,18 +426,23 @@ function useAskedToStart(sessionId: string, working: boolean): [boolean, () => v
   return [!!now, () => { startAsked.set(sessionId, { at: Date.now(), seen: working }); redraw(); }, () => { startAsked.delete(sessionId); redraw(); }];
 }
 
+/** Why the last asking was not sent: the page reads itself again while it fails, and the button is taken down and put up with it. */
+const startTrouble = new Map<string, string>();
+
 /** Asks for the server, in the words the person would have typed. */
-function StartButton({ props }: { props: SceneProps }) {
+function StartButton({ props, words = startWords }: { props: SceneProps; words?: string }) {
   const io = useIO(), working = io.useWorking(), tell = io.useTell();
   const [waiting, asked, takeBack] = useAskedToStart(props.sessionId, working);
-  const [trouble, setTrouble] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState(() => startTrouble.get(props.sessionId) ?? null);
   const start = async () => {
     if (waiting) return;
     setTrouble(null);
+    startTrouble.delete(props.sessionId);
     asked();
-    const failure = await tell(startWords);
+    const failure = await tell(words);
     if (failure === null) return;
     takeBack();
+    startTrouble.set(props.sessionId, failure);
     setTrouble(failure);
   };
   return <>
