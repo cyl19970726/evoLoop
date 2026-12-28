@@ -378,6 +378,7 @@ test("stopped at a picture: the card is at that, not at the words before it; and
   const rows = rowBuilder()([segment([cut, said("a", 2, "assistant", "我来画一张"), drawing], [turn("t1", { state: "interrupted" })])], closed, [], false);
   const card = rows.findLast(row => row.kind === "failure"); assert.ok(card?.kind === "failure");
   assert.equal(card.at?.id, "i");
+  assert.deepEqual(rows.flatMap(row => row.kind === "group" ? [row.cut] : []), [null]);
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {

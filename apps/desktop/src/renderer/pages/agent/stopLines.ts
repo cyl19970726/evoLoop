@@ -23,7 +23,7 @@ function fileOf(step: Step, kind: StepKind): { name: string; count: number } {
 export function stoppedAt(entry: WorkspaceEntry | null): Place | null {
   if (!entry) return null;
   if (entry.kind === "message") return { before: "停在写回答", file: null, after: "" };
-  if (isDrawing(entry)) return { before: entry.state === "completed" || entry.media?.length ? "停在画完一张图以后" : entry.state === "running" ? "停在画图，没画完" : entry.state === "failed" ? "停在画图，没成" : "停在画图", file: null, after: "" };
+  if (isDrawing(entry)) return { before: entry.state === "failed" ? "停在画图，没成" : entry.state === "completed" || entry.media?.length ? "停在画完一张图以后" : entry.state === "running" ? "停在画图，没画完" : "停在画图", file: null, after: "" };
   if (entry.kind !== "tool") return { before: "停在想下一步", file: null, after: "" };
   const kind = stepKind(entry), [verb, what] = verbs[kind], { name, count } = fileOf(entry, kind);
   const more = name && count > 1 ? ` 等 ${count} 个` : "", over = !failed(entry) && !unfinished(entry);
