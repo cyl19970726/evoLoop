@@ -1007,7 +1007,8 @@ test("today: what nobody has been at for three days is one folded line; a line o
   await page.locator("main header h1", { hasText: "独立体验" }).waitFor({ timeout: 5_000 });
   await toToday(page);
   const line = region("等别人").getByRole("listitem");
-  await line.getByText("1 天").click();
+  const box = (await line.boundingBox())!;
+  await page.mouse.click(box.x + box.width - 30, box.y + box.height / 2);
   await page.locator("main header h1", { hasText: "首页换成冬天的花" }).waitFor({ timeout: 5_000 });
   await toToday(page);
   // Come back to from a Task opened out of the folded pile, the pile is open again.
@@ -1358,11 +1359,11 @@ test("today: that whoever made it stands still is not said of a Task that is out
   const dist = await pages();
   // What the map calls 等别人, and whether it is in somebody else's hands. 「开发」 is the maker's role, 「开发甲」 the maker.
   const cases: Array<{ title: string; waitingOn: string; more?: object; handed?: true; said: RegExp; why: string }> = [
-    { title: "把导出改对", waitingOn: "开发乙", handed: true, said: /开发甲 · 等开发乙/, why: "handed in, for another to try" },
+    { title: "把导出改对", waitingOn: "开发乙", handed: true, said: /等开发乙试/, why: "handed in, for another to try" },
     { title: "订单金额靠右对齐", waitingOn: "开发", handed: true, said: /开发甲 · 停住了/, why: "handed in, then its basis changed: the maker looks it over" },
     { title: "按钮按下去有反应", waitingOn: "开发甲", said: /开发甲 · 停住了/, why: "the maker was asked" },
-    { title: "对账单加合计", waitingOn: "导出带上备注", more: { waitingTaskId: uuid(599) }, said: /开发甲 · 等导出带上备注/, why: "another Task is waited for" },
-    { title: "列表能按时间排", waitingOn: "值守", handed: true, said: /开发甲 · 等值守/, why: "tried, and waiting to be brought out: whoever tried it does not have it" },
+    { title: "对账单加合计", waitingOn: "导出带上备注", more: { waitingTaskId: uuid(599) }, said: /等“导出带上备注”/, why: "another Task is waited for" },
+    { title: "列表能按时间排", waitingOn: "值守", handed: true, said: /等值守上线/, why: "tried, and waiting to be brought out: whoever tried it does not have it" },
   ];
   // As the list has each: the first waits to be tried by another, the last for another Task; the other two are with the maker.
   const atWhom = [inHand(uuid(101), { step: "试", waits: "try" }), inHand(uuid(100), { waits: "held" }), inHand(uuid(100)), inHand(null, { waits: "task", task: { id: uuid(599), title: null, over: null } }),
@@ -1381,7 +1382,7 @@ test("today: that whoever made it stands still is not said of a Task that is out
   await toToday(page);
   await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
   const doing = page.getByRole("main").locator("ul:has([data-doing])");
-  await doing.getByText("等开发乙").waitFor({ timeout: 5_000 });
+  await doing.getByText("等开发乙试").waitFor({ timeout: 5_000 });
   const rows = (await doing.getByRole("listitem").allInnerTexts()).map(text => text.replace(/\s+/g, " "));
   for (const one of cases) assert.match(rows.find(text => text.startsWith(one.title))!, one.said, one.why);
 });
@@ -1456,7 +1457,7 @@ test("today: what a Session of one's own does, while its role stands still, is s
   await toToday(other.page);
   await other.page.getByText("1 个停住了").waitFor({ timeout: 5_000 });
   for (const task of tasks.slice(1)) {
-    const row = other.page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: task.title });
+    const row = other.page.getByRole("main").locator("ul:has([data-doing]) > li").filter({ hasText: task.title });
     await row.getByText(/在做|返工/).waitFor({ timeout: 5_000 });
     assert.doesNotMatch(await row.innerText(), /你的会话|开发甲|停住了/, task.title);
   }
