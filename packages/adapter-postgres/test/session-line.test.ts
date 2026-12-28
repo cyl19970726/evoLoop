@@ -1709,9 +1709,16 @@ test("a Task of another Role is refused by every way of giving it out, with the 
   const team = (await workflow.getTeam(lead, p))?.version ?? 0;
   await apply({ type: "team.configure", projectId: p, operationId: randomUUID(), expectedVersion: team, reason: "one to give it to",
     spec: { members: [{ name: "lead", actorId: lead.actorId, roleId: role }, { name: "review", actorId: "human", roleId: role }], routes: [{ from: "lead", to: "review", via: "task" }] } });
-  // Its owner is no Role's ID, as on Tasks from before one was asked for; in the database nothing may be looked up by it.
-  const taskId = await newTask("归错了人");
-  await pool.query("UPDATE task SET owner='写文档的' WHERE project_id=$1 AND task_id=$2", [p, taskId]);
+  const docs = randomUUID(), docsRev = randomUUID(), taskId = randomUUID(), c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query(`INSERT INTO role_definition(project_id,role_id,version,current_revision_id,state,proposed_by,created_at_utc,review_at_utc,trial_started_at_utc)
+      VALUES($1,$2,1,$3,'trial','lead',now(),now()+interval '1 day',now())`, [p, docs, docsRev]);
+    await c.query(`INSERT INTO role_revision(project_id,role_id,revision_id,version,state,proposal,actor_id,reason,created_at_utc,review_at_utc)
+      VALUES($1,$2,$3,1,'trial','{"title":"写文档的"}'::jsonb,'lead','trial',now(),now()+interval '1 day')`, [p, docs, docsRev]);
+    await c.query("COMMIT");
+  } catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
+  await apply({ type: "task.create", projectId: p, operationId: randomUUID(), taskId, title: "归错了人", content: "# 归错了人", acceptance: "Result", owner: docs });
   const give = async () => {
     const { version } = await task(taskId), common = { projectId: p, taskId };
     return [
