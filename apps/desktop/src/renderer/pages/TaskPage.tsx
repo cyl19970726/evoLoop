@@ -48,6 +48,7 @@ import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
 import { useStill } from "./task/still";
+import { useSigners } from "./team/useSigners";
 
 type Back = { name: string; go: () => void };
 
@@ -95,7 +96,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   full: boolean; onFull: (on: boolean) => void }) {
   const space = useSpace(), spaceId = space.id, me = space.actorId, zone = useZone(), now = useNow(), online = useLink().state === "online";
   const taskId = live.task.id;
-  const members = useResource("team").data?.members ?? [];
+  const members = useResource("team").data?.members ?? [], signers = useSigners(members);
   const stages = useResource("stages").data, goals = useResource("goals").data;
   const map = useResource("goalMap"), stands = useStands(map.data), standing = standingOf(stands, live);
   const signedIn = useResource("me").data, mayMessage = signedIn?.mayMessage !== false;
@@ -288,7 +289,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
     const handed = currentDelivery(of), at = handed && mergedAtOf(handed, of.completion?.pullRequest ?? null, pulls?.items ?? []);
     return at && now - Date.parse(at) >= 24 * 60 * 60_000 ? `合了 ${since(at, now)}` : null;
   };
-  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of));
+  const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => signers.nameOf(id) ?? knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of));
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
   const results = resultsOf(detail, conditions), { failed, unseen } = results, worst = against(results);

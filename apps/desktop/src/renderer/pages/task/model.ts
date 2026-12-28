@@ -7,7 +7,7 @@ import { capabilityName } from "@evoloop/contracts/capability-names";
 import { taskAcceptanceReason } from "@evoloop/contracts/task-acceptance-words";
 import type { SessionLineEntry } from "@evoloop/contracts/session-line";
 import type { GoalMap, GoalMapTask } from "../../../shared/goal-map";
-import { leftToLead, undoneWords, type OfRow } from "../../../shared/steps";
+import { leftToLead, nobodyTries, undoneWords, type OfRow } from "../../../shared/steps";
 import { shortDay, type Zone } from "../../../shared/day";
 import { placeOf } from "../goals/look";
 
@@ -303,7 +303,11 @@ export function stepsOf(detail: Facts, me: string, name: (id: string) => string,
   }
   // Waiting for somebody, as the list says it: the step it is at says for whom.
   const at = steps.find(step => step.state === "now");
-  if (at && standing?.place === "waiting_other" && standing.waitingOn && !waiting) Object.assign(at, { note: `等${standing.waitingOn}`, tone: "idle" });
+  if (at && standing?.place === "waiting_other" && standing.waitingOn && !waiting) {
+    // At a try it is who was asked that is waited for, as 协作 has it: whom the lead wrote of it, in a note, does not stand in for them.
+    const trier = at.name === "试" && !standing.waitingTaskId ? row?.trier : undefined;
+    Object.assign(at, { note: trier === undefined ? `等${standing.waitingOn}` : trier && trier !== me ? `等${name(trier)}` : nobodyTries, tone: "idle" });
+  }
   if (at && standing?.place === "waiting_you" && at.tone !== "yours" && !waiting) Object.assign(at, { note: "等你", tone: "yours" });
   const use = steps.find(step => step.name === "真用过" && step.state === "now");
   if (use && unused) Object.assign(use, { note: `${use.note}，${unused}`, since: null });

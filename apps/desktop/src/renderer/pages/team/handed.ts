@@ -1,7 +1,7 @@
 /** What one line of 协作 says: what is waited for, how long, and what was written on how it is seen to. */
 import { readTime } from "../../../shared/day";
 import { placeNames } from "../../../shared/goal-map";
-import { undoneWords, type Item } from "../../../shared/steps";
+import { nobodyTries, undoneWords, type Item } from "../../../shared/steps";
 import type { seenTo } from "../../../shared/team-day";
 import { stopWords } from "../../../shared/waiting";
 import { duration } from "../agent/rows";
@@ -46,7 +46,7 @@ const held = { ended: "等的那件结束了", basis: "等依据复核", reworde
  * whether it is being made just now, for then it is not left lying.
  */
 const besides = ({ waits, person, stop }: Item): boolean => waits === "unsure" || !stop && (["held", "answer", "check"].includes(waits) || !!person && (waits === "take" || waits === "turn"));
-export const nobodyTries = "还没人试";
+export { nobodyTries };
 /** As the goal map and the page of the Task call it. Somebody at it again, it is in the colour of what goes on; nobody, in red. */
 export const sentBack = placeNames.rework;
 /** `to`: whom it waits for, and how they are called in a sentence; null: nobody is named. `titleOf`: the Task it waits for, where the service gives no title. `late`: it waits too long. */
