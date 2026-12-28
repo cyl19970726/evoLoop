@@ -8,7 +8,7 @@ import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
-import { at, chatOf, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
+import { at, chatOf, held, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
@@ -81,11 +81,12 @@ async function open(t: TestContext, given: Record<string, unknown>) {
     } catch { response.writeHead(404); response.end(); }
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  const page = await (await browser()).newPage({ viewport: { width: 1440, height: 900 } });
-  const problems: string[] = [];
+  // One hook for all that a test opens: with one for each page, the first to find an error left the other pages' servers listening.
+  const { closing, problems } = held(t);
+  closing.push(() => { server.closeAllConnections(); server.close(); });
+  const page = await (await browser()).newPage({ viewport: { width: 1440, height: 900 } }); closing.push(() => page.close());
   page.on("pageerror", (error: Error) => problems.push(error.message));
   page.on("console", (message: any) => { if (message.type() === "error") problems.push(message.text()); });
-  t.after(async () => { await page.close(); server.closeAllConnections(); server.close(); assert.deepEqual(problems, [], "the page reported errors"); });
   await page.addInitScript(`window.given = ${JSON.stringify(given)}; window.h = {};
     document.addEventListener("securitypolicyviolation", event => console.error("policy: " + event.violatedDirective + " " + event.blockedURI));`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
