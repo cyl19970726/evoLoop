@@ -113,6 +113,19 @@ test('another model goes with the next Turn only where the policy in force is th
     assert.deepEqual(how,nextTurn?{appliesNextTurn:true}:undefined,`${sandbox} ${approvalPolicy}`);
   }
 });
+test('an effort needs full access that is in force: with one that waits to be told, or was refused, nothing is saved',async()=>{
+  for(const activationState of ['pending','rejected'])for(const model of ['approved-model','another-model'])for(const nextTurn of [true,false]){
+    const f=await fixture(),session:any=f.session,profile=session.executionProfile,full={sandbox:'danger-full-access',approvalPolicy:'never'};f.source.state='completed';
+    Object.assign(session,full);const inForce={...profile.revision,revisionId:randomUUID()};Object.assign(profile.revision,full);Object.assign(profile,{activeRevisionId:inForce.revisionId,activationState});
+    f.recovery.getExecutionProfileRevision=async(_s:string,id:string)=>id===inForce.revisionId?inForce:null;
+    let saved=0;f.recovery.adoptExecutionProfile=async()=>{saved++;};
+    const c:any={type:'runtime.session.executionProfile.revise',projectId:f.projectId,operationId:randomUUID(),sessionId:f.sessionId,expectedVersion:3,expectedExecutionProfileRevisionId:f.profileId,model,...full,evidenceRef:'Exact grant',reason:'Think harder'};
+    const revise=(more:any)=>applySessionRecovery({...f.reader,recovery:f.recovery} as any,f.principal as any,{...c,...more},now,randomUUID,{canRevise:async()=>true,effortAppliesNextTurn:()=>nextTurn});
+    await assert.rejects(revise({reasoningEffort:'max'}),{code:'EXECUTION_PROFILE_INVALID'},`${activationState} ${model}`);assert.equal(saved,0);
+    // Without an effort it still has a way: the engine is told the policy and the model together.
+    if(model==='another-model'){await revise({});assert.equal(saved,1);}
+  }
+});
 test('resume cannot clear a failed active claim or substitute a newly posted message',async()=>{
   const f=await fixture();const c:any={type:'runtime.session.recovery.resume',projectId:f.projectId,operationId:randomUUID(),sessionId:f.sessionId,expectedVersion:1,expectedCauseId:f.source.id,resumeMessageId:f.message.id,evidenceRef:'Read original outcome',reason:'Reviewed resumption'};
   await assert.rejects(applySessionRecovery({...f.reader,queue:f.tx,recovery:f.recovery},f.principal as any,c,now,randomUUID),/explicit retryFailed/);

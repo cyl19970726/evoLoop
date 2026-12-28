@@ -229,6 +229,11 @@ test("an old Session is given full access, and that still waits to be told to th
     const sessionId = await oldSession(); await revise(sessionId, flash);
     assert.deepEqual([(await profileOf(sessionId)).sandbox, (await seen(sessionId)).state], ["danger-full-access", "pending"], "the Session's own policy is the one asked for");
     if (refused) await pool.query("UPDATE session_execution_profile SET activation_state='rejected' WHERE session_id=$1", [sessionId]);
+    const before = await profileOf(sessionId);
+    for (const model of [flash, pro]) { const reply = await workflow.execute(lead, { type: "runtime.session.executionProfile.revise", projectId: p, operationId: randomUUID(), sessionId, expectedVersion: before.version,
+      expectedExecutionProfileRevisionId: before.executionProfile!.revision.revisionId, model, reasoningEffort: "max", sandbox: "danger-full-access", approvalPolicy: "never", evidenceRef: "fixture://grant", reason: "deeper" } as never);
+      assert.deepEqual([reply.status, (reply as { code?: string }).code], ["rejected", "EXECUTION_PROFILE_INVALID"], "it could never be confirmed"); }
+    assert.deepEqual(await profileOf(sessionId), before, "nothing was saved");
     await revise(sessionId, pro);
     assert.deepEqual(await seen(sessionId), { model: flash, head: pro, effort: null, state: "pending", active: false, earlier: [] });
   }

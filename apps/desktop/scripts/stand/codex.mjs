@@ -2,7 +2,7 @@
 /**
  * A program that answers as `codex app-server` does and never asks a model anything: for trying the client against a real coordinator.
  * How long a thread's history is comes from the name of its directory: `talk-20000` has 20,000 items, ten to a Turn; `steps-800` is Turns of 400 steps.
- * What is said while it runs is kept in <state>/threads.jsonl, so a restart of the coordinator loses nothing. Each Turn has a line `asked` there: the model and the effort it was to run with.
+ * What is said while it runs is kept in <state>/threads.jsonl, so a restart of the coordinator loses nothing. Each Turn has a line `asked` there: the model and the effort it was to run with, and the process that was asked.
  *
  * Words in a message that make a Turn do something else than the usual three steps:
  *   慢慢说  a long Turn, to try saying more while it works.
@@ -233,7 +233,7 @@ const methods = {
     const thread = threads.get(threadId), id = randomUUID();
     if (thread.active) throw { code: -32600, message: "a turn is active" };
     thread.active = { id, stop: false };
-    keep({ kind: "asked", threadId, turnId: id, model: model ?? thread.model, effort: effort ?? thread.effort ?? null });
+    keep({ kind: "asked", threadId, turnId: id, pid: process.pid, model: model ?? thread.model, effort: effort ?? thread.effort ?? null });
     // Codex says it before it answers, and long before the Turn begins.
     if (input.some(part => part.text?.includes("认不出型号"))) send({ method: "warning", params: { threadId, message: `Model metadata for \`${thread.model}\` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.` } });
     setImmediate(() => void run(thread, id, input, clientUserMessageId ?? null));
