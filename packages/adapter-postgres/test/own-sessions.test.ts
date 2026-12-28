@@ -1473,7 +1473,7 @@ test("stopped as it was told to, a command of that Turn writes on: refused until
   try {
     const asked = request("接着做", { continues: view.id }), busy = (words: RegExp) => (error: unknown) => code("OWN_SESSION_CONTINUED_BUSY")(error) && words.test((error as Error).message);
     await assert.rejects(service.create(owner, projectId, asked), busy(/正跑着一轮/)); assert.equal(looks, 0);
-    await pool.query("UPDATE session_message_processing SET interrupt_operation_id=$3 WHERE project_id=$1 AND session_id=$2 AND state='running'", [projectId, view.sessionId, randomUUID()]); await turnsStop(view.sessionId);
+    await pool.query("UPDATE session_message_processing SET interrupt_operation_id=$3,interrupt_actor_id='owner',interrupt_reason='停下',interrupt_requested_at=now(),version=version+1 WHERE project_id=$1 AND session_id=$2 AND state='running'", [projectId, view.sessionId, randomUUID()]); await turnsStop(view.sessionId);
     await assert.rejects(service.create(owner, projectId, asked), busy(/命令还没停下来/)); assert.ok(looks > 1); assert.equal(refs().includes("refs/evoloop/carried/"), false);
     // Looked at for the first time, as when the page had it kept: it waits for the answer, and nobody has to press twice.
     await service.stop(); service = looking(); there = "gone"; assert.equal((await service.create(owner, projectId, asked)).id, asked.id);
