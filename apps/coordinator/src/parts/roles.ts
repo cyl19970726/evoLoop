@@ -42,7 +42,8 @@ export const roleRoutes = ({ pool, service, runner, runtimeConfig, currentProjec
       roleActorConfiguredId:configuredRoleActor?.actorId??null,
       skills:skills.map(value=>({...value,readSubcommand:`get '/api/projects/${input.projectId}/roles/${input.roleId}/skills/${value.path.split("/")[2]}?commit=${value.commit}&hash=${value.contentHash}'`}))};
   },
-  taskMethods: () => methodSource.list(),
+  taskMethods: projectId => methodSource.list(projectId),
+  workRules: projectId => methodSource.rules(projectId),
   readRoleSkill: async (projectId,roleId,name,commit,hash) => {
     // A Role may change its current skill list; an earlier fixed handoff remains readable.
     const path=`.agents/skills/${name}/SKILL.md`;

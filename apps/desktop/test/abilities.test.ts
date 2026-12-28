@@ -7,6 +7,9 @@ const came = (capability: string, outcome: string, day: string, reason = "") => 
 const opus = { provider: "claude", model: "opus" } as const;
 const trial = (...results: CapabilityTrial["results"]) => ({ ...opus, results });
 const skill = (name: string, description: string | null = null) => ({ name, description });
+type Named = NonNullable<NonNullable<RoleFacts["skills"]>["mentioned"]>[number];
+/** As `source:name`, the source left out where the settings do not say it. */
+const named = (state: Named["state"], ...all: string[]) => all.map((one): Named => { const [name, source = null] = one.split(":").reverse(); return { name: name!, source: source as Named["source"], state }; });
 const now = Date.parse("2026-01-02T12:00:00.000Z");
 /** What the service still holds that it cannot do, with what it runs on. */
 const stands = (...lacks: string[]): RoleStanding => ({ ...opus, lacks: lacks.map(capability => ({ capability, until: null })) as RoleStanding["lacks"] });
@@ -51,6 +54,33 @@ test("a skill is a column of its own: with one that has it nobody has tried it, 
   assert.deepEqual(marks(of, "b"), { "shop-lookup": "untried", gone: null, refund: "missing", reply: null });
   assert.deepEqual(of.rows.map(row => row.lacks), [["gone"], ["refund"], null]);
   assert.equal(of.rows[0]!.cells[2]?.why, "找不到它的文件");
+});
+
+test("of a skill that one has not, what its settings say: not to be used, not known to be there, or nothing", () => {
+  const of = table({
+    a: facts({ skills: { skills: [skill("reply"), skill("refund")], missing: ["gone"], mentioned: [...named("off", "personal:refund", "personal:docx"), ...named("there", "evoloop:reply", "project:refund"), ...named("missing", "personal:gone"), ...named("unsure", "docx", "pdf")] } }),
+    b: facts({ skills: { skills: [], missing: [], mentioned: [...named("off", "refund", "xlsx"), ...named("unsure", "reply")] } }),
+    c: facts({ skills: { skills: [], missing: [], mentioned: [] } }),
+  });
+  assert.deepEqual(marks(of, "a"), { refund: "untried", reply: "untried", docx: "unsure", gone: "missing", pdf: "unsure" }, "given from one place and not from another, it is given");
+  assert.deepEqual(marks(of, "b"), { refund: "off", reply: "unsure", docx: null, gone: null, pdf: null }, "one that nobody was given is no column");
+  assert.deepEqual(Object.values(marks(of, "c")), [null, null, null, null, null]);
+  assert.deepEqual(of.rows.map(row => row.lacks), [["gone"], null, null]);
+  // From an older service: nothing but what it has and has not.
+  assert.deepEqual(marks(table({ a: facts({ skills: { skills: [skill("reply")], missing: [] } }), b: facts() }), "b"), { reply: null });
+});
+
+test("one that is not to be used from one place only may be used from another: the column is of all the places it was given from", () => {
+  const b = (given: Named[], ...off: string[]) => marks(table({ a: facts({ skills: { skills: given.filter(({ state }) => state === "there").map(({ name }) => skill(name)), missing: [], mentioned: given } }), b: facts({ skills: { skills: [], missing: [], mentioned: named("off", ...off) } }) }), "b")["lookup"];
+  const project = named("there", "project:lookup"), both = named("there", "project:lookup", "personal:lookup"), engine = named("unsure", "lookup");
+  assert.deepEqual([b(project, "personal:lookup"), b(project, "project:lookup"), b(project, "lookup")], [null, "off", "off"], "it takes the one of the project, as everybody does");
+  assert.deepEqual([b(both, "personal:lookup"), b(both, "personal:lookup", "project:lookup"), b(both, "lookup")], [null, "off", "off"]);
+  assert.deepEqual([b(engine, "builtin:lookup"), b(engine, "personal:lookup"), b(engine, "lookup")], ["off", null, "off"], "named without a place and not found, it can only come with the engine");
+});
+
+test("that nothing is lacking is not said of one that was given a skill which may not be there", () => {
+  const lacks = (state: "unsure" | "off") => table({ a: facts({ trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"], skills: { skills: [], missing: [], mentioned: named(state, "pdf") } }) }).rows[0]!.lacks;
+  assert.deepEqual([lacks("unsure"), lacks("off")], [null, []]);
 });
 
 test("what could not be read is not said to be missing, and nothing is counted as if it were known", () => {
@@ -102,4 +132,6 @@ test("what a skill is for, in a sentence of Chinese: its own first one; none, wh
   assert.deepEqual(["Use the business CLI to take an assignment. Applies also to a change.", "Use it when somebody says “部署” or “上线”.", "Takes an assignment through delivery. 领任务、交东西、写下一步。"].map(inChinese), [null, null, "领任务、交东西、写下一步"], "a word of it in quotes is no sentence");
   assert.deepEqual(['Create weekly reports. Use when the user says "帮我写周报", "总结这一周" or "整理一下进展".', "Use when somebody says 「帮我写周报。」 or 『总结这一周』.", "使用者说“帮我发布。”时用它，别的时候不用。平时不用。", "登记一笔退款（先查单。再登记）。登记完说一声。", "读 AGENTS.md 和“怎么合。md”里的规矩", "没写完的“引号。后面还有"].map(inChinese),
     [null, null, "使用者说“帮我发布。”时用它，别的时候不用", "登记一笔退款（先查单。再登记）", "读 AGENTS.md 和“怎么合。md”里的规矩", "没写完的“引号"], "however much is in quotes; and what ends within quotes or brackets ends no sentence");
+  assert.deepEqual(["Use when the user says '帮我写周报', '总结这一周' or '整理一下进展'.", "Use it for the user's words ‘帮我写周报。’ or ‘总结这一周的进展’.", "Writes reports (写周报、整理进展、总结这一周的工作).", "Writes reports（写周报、整理进展、总结这一周的工作）.", "登记退款 (refund, in the business CLI of the shop)。平时不用。", "Reads what the agents' owner wrote. 看负责人写了什么。"].map(inChinese),
+    [null, null, null, null, "登记退款 (refund, in the business CLI of the shop)", "看负责人写了什么"], "nor what is in single quotes, or in brackets; an apostrophe is no quote");
 });

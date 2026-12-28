@@ -13,6 +13,7 @@
     "./required-lines": "./dist/required-lines.js",
     "./group-answer": "./dist/decision-requests/group-answer.js",
     "./roles": "./dist/roles/index.js",
+    "./work-rules": "./dist/work-rules.js",
     "./staffing": "./dist/staffing/index.js",
     "./delivery": "./dist/delivery/index.js",
     "./references": "./dist/references/index.js",

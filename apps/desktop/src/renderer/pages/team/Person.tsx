@@ -1,6 +1,6 @@
 /**
  * One agent of the team (canvas board 43): what it is there for, what it was seen to be able to do, and a box for what should be changed about it.
- * It takes nothing but whose it is, so that any page that names an agent can show it. What has no facts behind it is not drawn. Changing it is not
+ * It needs nothing but whose it is, so that any page that names an agent can show it. What has no facts behind it is not drawn. Changing it is not
  * done here: what the person says goes to the one who gives the others their work.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -8,15 +8,16 @@ import { X } from "lucide-react";
 import { abilitiesOf, asksStanding, lapsedWords, type Cell } from "../../../shared/abilities";
 import { dayOf, shortDay, type Zone } from "../../../shared/day";
 import { checkedLast, joinedAt, joinedWords } from "../../../shared/person";
-import { vendorOf, type TeamMember } from "../../../shared/team";
+import type { TeamMember } from "../../../shared/team";
 import { useResource, useResourceIf, useResources, useZone } from "../../data/hooks";
 import { Age } from "../ReadState";
 import { useTrust } from "../trust";
 import { Face } from "./Face";
 import { useGiven } from "./given";
-import { answered, roleFacts, useAnswered, without } from "./role-facts";
+import { answered, roleFacts, useAnswered, without, type RoleReads } from "./role-facts";
 import { markWords, Sign } from "./Sign";
 import { Tell } from "./Tell";
+import { useVendor } from "./useVendor";
 import { Words } from "./Words";
 
 const Part = ({ name, children }: { name: string; children: ReactNode }) => (
@@ -24,10 +25,10 @@ const Part = ({ name, children }: { name: string; children: ReactNode }) => (
 );
 const Missed = ({ words }: { words: string }) => <p role="status">{words}</p>;
 
-/** The same as its line in the table of all of them (能力), by the same marks. What is still being read is said only once it takes long. */
-function Can({ member, zone, now }: { member: TeamMember; zone: Zone; now: number }) {
-  const role = [member.roleId], trials = useResources("roleTrials", role).get(member.roleId), settings = useAnswered(useResource("roleSettings")), skills = useAnswered(useResource("roleSkills"));
-  const asks = asksStanding(member, trials?.data?.items ?? null), standing = useResources("roleStanding", asks ? role : []).get(member.roleId), pending = !trials || asks && !standing;
+/** The same as its line in the table of all of them (能力), by the same marks, but for what it is not to use. What is still being read is said only once it takes long. */
+function Can({ member, reads, zone, now }: { member: TeamMember; reads: RoleReads | undefined; zone: Zone; now: number }) {
+  const role = [member.roleId], ownTrials = useResources("roleTrials", role).get(member.roleId), ownSettings = useAnswered(useResource("roleSettings")), ownSkills = useAnswered(useResource("roleSkills"));
+  const { trials = ownTrials, settings = ownSettings, skills = ownSkills } = reads ?? {}, asks = asksStanding(member, trials?.data?.items ?? null), ownStanding = useResources("roleStanding", asks ? role : []).get(member.roleId), standing = reads?.standing ?? ownStanding, pending = !trials || asks && !standing;
   const [waited, setWaited] = useState(false); useEffect(() => { const timer = setTimeout(() => setWaited(true), 1_000); return () => clearTimeout(timer); }, []);
   const { columns, rows } = abilitiesOf([member], id => roleFacts(id, { trials: pending ? null : trials!, standing: standing?.data ?? null, settings, skills }), now), { cells, unread } = rows[0]!;
   const all = columns.flatMap((column, n) => cells[n] ? [{ ...column, cell: cells[n] }] : []);
@@ -69,9 +70,9 @@ function Checked({ id, me }: { id: string; me: string | undefined }) {
   );
 }
 
-/** `children`: what else is said of it where there is only this one column. */
-export function Person({ id, now, onClose, onOpenAgent, children }: { /** TeamMember.id */ id: string; now: number; onClose: () => void; onOpenAgent: (id: string) => void; children?: ReactNode }) {
-  const zone = useZone(), members = useResource("team").data?.members, member = members?.find(each => each.id === id), me = useResource("me").data;
+/** `reads`: what the page it is opened on has read of its role. `children`: what else is said of it where there is only this one column. */
+export function Person({ id, reads, now, onClose, onOpenAgent, children }: { /** TeamMember.id */ id: string; reads?: RoleReads; now: number; onClose: () => void; onOpenAgent: (id: string) => void; children?: ReactNode }) {
+  const zone = useZone(), vendorFor = useVendor(now), members = useResource("team").data?.members, member = members?.find(each => each.id === id), me = useResource("me").data;
   const roleRead = useResourceIf("role", member?.roleId ?? null), role = roleRead.data, missed = useTrust(roleRead) === "old";
   const seat = useResourceIf("seat", !member || member.id === member.roleId ? null : member.id).data;
   const close = useRef<HTMLButtonElement>(null);
@@ -79,7 +80,7 @@ export function Person({ id, now, onClose, onOpenAgent, children }: { /** TeamMe
   useEffect(() => { if (document.activeElement === document.body) close.current?.focus({ preventScroll: true }); }, []);
   if (!member) return null;
   const since = joinedAt(member, role, seat), lead = members!.find(each => each.lead);
-  const beside = [member.runtime && vendorOf(member.runtime), since && zone && joinedWords(since, now, zone)].filter(Boolean).join("，");
+  const beside = [vendorFor(member), since && zone && joinedWords(since, now, zone)].filter(Boolean).join("，");
   // Two of the same words say no more than one.
   const duty = role && [...new Set([role.proposal.goal, role.proposal.ownerScope].map(text => text?.trim()).filter(Boolean))].join("\n\n");
   return (
@@ -96,7 +97,7 @@ export function Person({ id, now, onClose, onOpenAgent, children }: { /** TeamMe
         </header>
         <Checked id={member.id} me={me?.actorId} />
         {role ? duty && <Part name="管什么"><Words key={duty}>{duty}</Words></Part> : missed && <Part name="管什么"><Missed words="没读到" /></Part>}
-        <Can member={member} zone={zone} now={now} />
+        <Can member={member} reads={reads} zone={zone} now={now} />
         {children}
       </div>
       {lead?.chat && me?.mayMessage !== false && <Tell about={{ key: member.id, name: member.name, label: `想让${member.name}改什么`, asks: "想让它改什么，直接说" }} lead={lead} onOpenAgent={onOpenAgent} />}

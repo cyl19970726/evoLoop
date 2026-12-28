@@ -15,6 +15,9 @@ export function useAnswered<T>(read: Snapshot<T>): Snapshot<T> {
 /** The service has nothing of the kind to tell: that is not one that was not read. */
 export const without = (read: Snapshot<unknown>) => notThere(read) || read.error?.code === "CAPABILITY_UNAVAILABLE";
 
+/** What was read of one role, where it was read already. Whoever comes to it later finds one that is asked for again empty, and would wait for it. */
+export interface RoleReads { trials: Snapshot<ResourceTypes["roleTrials"]> | undefined; standing: Snapshot<ResourceTypes["roleStanding"]> | undefined; settings: Snapshot<ResourceTypes["roleSettings"]>; skills: Snapshot<ResourceTypes["roleSkills"]> }
+
 /** `trials`: null while they, or what the service holds of them, are on their way. */
 export function roleFacts(roleId: string, { trials, standing, settings, skills }: { trials: Snapshot<ResourceTypes["roleTrials"]> | null; standing: RoleStanding | null; settings: Snapshot<ResourceTypes["roleSettings"]>; skills: Snapshot<ResourceTypes["roleSkills"]> }): RoleFacts {
   return { trials: trials && (trials.data?.items ?? (without(trials) ? [] : null)), standing,

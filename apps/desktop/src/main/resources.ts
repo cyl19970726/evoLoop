@@ -16,6 +16,7 @@ import type { TeamView } from "../shared/team";
 import type { TeamDay } from "../shared/team-day";
 import { openWorkRule, readClosings, readOpenWork, readZone } from "./today";
 import { readHealth } from "./health";
+import { readSubscriptions } from "./subscriptions";
 import { readShelf } from "./docs";
 import { readTeamDay } from "./team-day";
 import { readTold } from "./told";
@@ -174,6 +175,7 @@ export const sources: Record<ResourceName, Source> = {
   teamFile: { read: readTeamFile },
   messageWords: { read: async (api, projectId, id) => ({ words: firstLine((await api.read<{ message: Pick<SessionMessageRecord, "content"> }>(projectPath(projectId, `/session-messages/${id}`))).message.content) }) },
   health: { read: api => readHealth(api) },
+  subscriptions: { read: (api, projectId) => readSubscriptions(api, projectId) },
   me: { read: readMe },
   seat: { read: readSeat },
   zone: { read: async (api, projectId) => ({ timeZone: await readZone(api, projectId) }) },
