@@ -889,7 +889,8 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     await team.getByText("离线").waitFor({ timeout: 3_000 });
     assert.equal(await team.getByText("运行中").count(), 0);
     await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
-    await page.getByRole("region", { name: "正在做" }).waitFor({ timeout: 3_000 });
+    await page.getByRole("heading", { name: "今天" }).waitFor({ timeout: 3_000 });
+    await stood(page);
     assert.doesNotMatch(await page.locator("#root").innerText(), /运行中/);
   });
 
@@ -1205,6 +1206,35 @@ test("an agent's page opens its right half: what it changed and what it serves",
   const side = (page: any) => page.getByRole("region", { name: "现场" });
   const changed = (page: any) => page.locator('[data-group="src/money.js"]', { hasText: "const shown = format(amount);" });
   const to = (page: any, name: string) => page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: new RegExp(name) }).click();
+
+  await t.test("the line of the check says it in few words, and shows what was run when pressed", async t => {
+    const command = "node --import tsx --test --test-name-pattern='the manual can be read without the source checkout' apps/coordinator/test/task-methods.test.ts";
+    const cases = [[{ passed: true, staleSinceChange: false }, "检查通过"], [{ passed: false, staleSinceChange: false }, "检查没过"],
+      [{ passed: null, staleSinceChange: false }, "看不出过没过"], [{ passed: true, staleSinceChange: true }, "改过以后还没重跑检查"]] as const;
+    for (const [check, said] of cases) {
+      const { page } = await open(t, dist, { chat: chatOf([words("q", "改一下")], [turn()]), resources, sceneReads: { ...sceneReads,
+        processes: { ...sceneReads.processes, check: check && { command, ...check } } } });
+      await page.getByRole("button", { name: "打开右边" }).click();
+      await side(page).getByText(said, { exact: true }).waitFor({ timeout: 5_000 });
+      // Nothing of the command until it is asked for.
+      assert.equal(await side(page).getByText(command).count(), 0, said);
+      const line = side(page).getByRole("button", { name: said, exact: true });
+      assert.equal(await line.count(), 1, said);
+      await page.setViewportSize({ width: 760, height: 800 });
+      const [region, words_] = [await side(page).boundingBox(), await line.boundingBox()];
+      assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width, `${said} whole`);
+      await line.click();
+      await side(page).getByText(command, { exact: true }).waitFor({ timeout: 5_000 });
+      await line.click();
+      await side(page).getByText(command, { exact: true }).waitFor({ state: "detached", timeout: 5_000 });
+    }
+    // On the page of one of the team no check is kept at all: that none was run is not known, and not said.
+    const { page } = await opened();
+    await page.getByRole("button", { name: "打开右边" }).click();
+    await changed(page).waitFor({ timeout: 5_000 });
+    await stood(page);
+    assert.equal(await side(page).getByText(/检查|过没过/).count(), 0);
+  });
 
   await t.test("closed to begin with; opened it has the preview, the changes and the files, and nothing that writes", async t => {
     const { page, sent } = await opened();

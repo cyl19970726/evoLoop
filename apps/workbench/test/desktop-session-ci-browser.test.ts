@@ -112,6 +112,34 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await button.waitFor({ timeout: 5_000 });
   });
 
+  await t.test("the line of the check is whole beside the ways of the same row, and says nothing where none is kept", async t => {
+    const file = { path: "src/a.ts", change: "update", added: 1, removed: 0, patch: "@@ -1 +1,2 @@\n a\n+b\n", patchTruncated: false };
+    const changes = { range: "uncommitted", base: "main", branch: "fix/x", files: [file], truncated: false, asOf: at(2), tree: "tree-1", unavailable: null, undo: { available: true, turnId: "t1", files: 1, kept: [] } };
+    const work = session(5, "核对口径", { changes: { files: 1, added: 1, removed: 0 } });
+    const command = "node --import tsx --test --test-name-pattern='the manual can be read without the source checkout' apps/coordinator/test/task-methods.test.ts";
+    const seen = async (check: unknown) => {
+      const { page } = await open(t, dist, { chat: chat(), resources: { ...own, "resource:ownSessions": read([work]) },
+        sceneReads: { changes, processes: { commands: [], services: [], unavailable: null, asOf: at(2), check } } });
+      await remembered(page, { open: true, wide: false, tab: "changes", pointed: null });
+      await enter(page, "核对口径");
+      const panel = page.getByRole("region", { name: "现场" });
+      await panel.getByRole("button", { name: "撤销本轮" }).waitFor({ timeout: 5_000 });
+      await panel.getByRole("button", { name: "提交并创建 PR" }).waitFor({ timeout: 5_000 });
+      return { page, panel };
+    };
+    const { page, panel } = await seen({ command, passed: false, staleSinceChange: false });
+    await page.setViewportSize({ width: 760, height: 800 });
+    const line = panel.getByRole("button", { name: "检查没过", exact: true });
+    await line.waitFor({ timeout: 5_000 });
+    const [region, words_] = [await panel.boundingBox(), await line.boundingBox()];
+    assert.ok(words_!.x >= region!.x && words_!.x + words_!.width <= region!.x + region!.width && words_!.height < 40, "on one line, inside");
+    // Nothing of it is cut short: squeezed, the words would be hidden inside a box of their own.
+    assert.equal(await line.evaluate((element: HTMLElement) => [element, ...element.querySelectorAll<HTMLElement>("*")].every(node => node.scrollWidth <= node.clientWidth || node.clientWidth === 0)), true);
+    const none = await seen(null);
+    await stood(none.page);
+    assert.equal(await none.panel.getByText(/检查|过没过/).count(), 0);
+  });
+
   await t.test("a pull request that was not made is asked for again from the line at the top, and the changes tab says the same", async t => {
     const failed = session(5, "核对口径", { changes: { files: 3, added: 24, removed: 9 }, problem: "没建成 PR：推送被拒绝。" });
     const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { ...own, "resource:ownSessions": read([failed]) } });
