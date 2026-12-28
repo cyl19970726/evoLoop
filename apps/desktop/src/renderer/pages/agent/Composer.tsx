@@ -8,7 +8,8 @@ import type { ChatTarget, OutgoingMessage } from "../../../shared/bridge";
 import { mostAtOnce, pasteAttaches, turnedBack } from "../../../shared/attach";
 import { readPointed, shownName, writePointed, type Pointed } from "../../../shared/pointed";
 import { pointedIcons } from "./Said";
-import { ask, chatDraftKey, editMessage, useDraft, useLink, useListIf, useResourceIf, useSpace } from "../../data/hooks";
+import { standIn } from "../../../shared/subscriptions";
+import { ask, chatDraftKey, editMessage, useDraft, useLink, useListIf, useResource, useResourceIf, useSpace } from "../../data/hooks";
 import { draftText, writeDraft } from "../../data/draft";
 import { takesNone, useHanging } from "../../data/tray";
 import { NotDone } from "../../shell/NotDone";
@@ -88,6 +89,8 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
   // A service that does not say how hard it thinks has nothing written for it.
   const effort = recovery?.profile ? recovery.profile.effort : undefined;
   // Asked only while it is busy.
+  // Whether another company answers in the place of the one this Session asks. Read again every few minutes while a box is on screen.
+  const plans = useResource("subscriptions").data;
   const can = useResourceIf("interjectable", busy && !held ? sessionId : null).data?.can;
   const state: Busy = { busy, held, stopping, can: can ?? null };
   const [chosen, choose] = useWay(), ways = offered(state);
@@ -186,7 +189,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
               <Paperclip size={16} aria-hidden="true" />
             </button>
           </>}
-          <Answering engine={engine} model={model ?? modelName(recovery?.profile?.model, engine, models)} effort={effort} />
+          <Answering engine={engine} model={model ?? modelName(recovery?.profile?.model, engine, models)} effort={effort} instead={standIn(plans, sessionId, Date.now())} />
           <div className="flex flex-none items-center gap-2">
             {stop?.phase === "slow" && <span role="status" className="text-label text-text-secondary">还没停下来</span>}
             {/* Only while it is working is there a choice to make, and not while a stop holds it: then everything waits. */}

@@ -7,6 +7,7 @@ import { AlertTriangle, Check, CircleHelp } from "lucide-react";
 import type { OpenWork } from "../../shared/resources";
 import { askedNow, stillWaiting, type TeamMember } from "../../shared/team";
 import { circling } from "../../shared/troubles";
+import { whoIs, yourSession } from "../../shared/who";
 import { goalTitle } from "../../shared/goal-map";
 import { carded, forThePerson } from "../../shared/waiting";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
@@ -158,13 +159,18 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const asking = new Set(open ? askedNow(open).map(question => question.sessionId) : []);
   const stuck = members.flatMap((member): Stuck[] => { const trouble = member.sessionId && asking.has(member.sessionId) ? null : circling(member, offline); return trouble ? [{ member, since: trouble.since, words: trouble.words, percent: trouble.percent }] : []; });
   // What stands with somebody who is stopped is not being done, whatever the Task says.
-  const held = useStoppedTasks(now);
+  const { held, among: meant } = useStoppedTasks(now);
   // A role all of whose agents are stopped: what is not with one of them says whom it waits for.
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
-  /** Who has it: of what is being made, whose turn it is; of what waits to be tried, who had it before. From there on the row does not say. */
-  const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined): TeamMember | undefined => {
+  /**
+   * Who has it: of what is being made, whose turn it is; of what waits to be tried, who had it before. From there on the row does not say. A Session
+   * of one's own is nobody of the team (`yourSession`): one it was given to, or one that took it without being given it, which leaves it at work
+   * though nobody is given it. `working`: what the goal map says of that.
+   */
+  const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined, working: boolean | undefined): TeamMember | typeof yourSession | undefined => {
     const id = at?.has ?? (at?.step === "做" ? at.by : at?.step === "试" ? at.from : null), of = members.filter(member => !!id && (member.sessionIds.includes(id) || member.roleId === id));
-    return of.length === 1 ? of[0] : undefined;
+    if (of.length === 1) return of[0];
+    return working && at?.waits === "assign" || !!id && whoIs(meant, id)?.name === yourSession ? yourSession : undefined;
   };
   // An agent whose Task waits for the person is not also listed as being at something.
   // One whose Task went live is at something else now: it is listed as that.

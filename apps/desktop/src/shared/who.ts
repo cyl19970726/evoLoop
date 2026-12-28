@@ -16,6 +16,8 @@ export interface Among {
 }
 
 export const youAre = (actorId: string): Who => ({ id: actorId, name: "你", it: "你" });
+/** How a Session of one's own is called, wherever which of them it is has not to be said. */
+export const yourSession = "你的会话";
 export const agentIs = (member: TeamMember): Who => ({ id: member.id, name: member.name, it: "它" });
 
 /** `heard`: how the map calls it, for one that is not in the team. With two seats of one role it is not told which of them it is. */
@@ -24,7 +26,7 @@ export function whoIs({ actorId, members, lead, signs, nameOf, calledSo, owned }
   const called = calledSo(heard), mine = owned?.find(each => each.sessionId === id);
   if (!id) return heard ? called ? agentIs(called) : { id: heard, name: heard, it: "对方" } : null;
   if (id === actorId) return youAre(actorId);
-  if (mine) return { id, name: "你的会话", it: "它", which: mine.title };
+  if (mine) return { id, name: yourSession, it: "它", which: mine.title };
   const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
   if (of.length === 1) return agentIs(of[0]!);
   const signed = !of.length && members.find(each => each.id === signs.get(id)) || called;
