@@ -43,6 +43,43 @@ test("the desktop pages: sessions of one's own, ending them and after", { skip, 
     }
   });
 
+  await t.test("只聊 is for the time it is picked: with a repository every new one starts with code", async t => {
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: starting });
+    await making(page);
+    // What was kept from before says 只聊: the repository and the model are taken from it, that is not.
+    await remembered(page, { mode: "talk", repositoryId: "r", branch: null, model: "n" });
+    await page.keyboard.press("Meta+n");
+    const how = () => page.getByRole("button", { name: /^怎么开：/ }).getAttribute("aria-label");
+    await page.getByRole("button", { name: "模型：另一个模型" }).waitFor({ timeout: 5_000 });
+    assert.equal(await how(), "怎么开：另开一份代码改");
+    await page.getByRole("button", { name: /^怎么开：/ }).click();
+    await page.getByRole("menuitem", { name: "只聊，不带代码" }).click();
+    assert.equal(await how(), "怎么开：只聊，不带代码");
+    const box = page.getByRole("textbox", { name: "第一句话" });
+    await box.fill("厨房报价怎么比");
+    await box.press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    const [created] = await sent("own.create");
+    assert.deepEqual([created.create.mode, created.create.repositoryId], ["talk", undefined]);
+    assert.equal((await sent("place.write")).some((item: any) => JSON.parse(item.text || "{}").mode === "talk"), false, "只聊 was written down as the way to start");
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("button", { name: /^怎么开：/ }).waitFor({ timeout: 5_000 });
+    assert.equal(await how(), "怎么开：另开一份代码改");
+  });
+
+  await t.test("a 只聊 that was sent and not answered is still 只聊 on coming back: sent again it is the same one", async t => {
+    const sentBefore = { ids: { operationId: uuid(3), id: uuid(601), messageId: uuid(4) }, body: { text: "甲", mode: "talk", model: "m" } };
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: starting, drafts: { "new-session": "甲" } });
+    await making(page);
+    await remembered(page, { repositoryId: "r", model: "m", sent: sentBefore });
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("button", { name: "怎么开：只聊，不带代码" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("textbox", { name: "第一句话" }).press("Enter");
+    await page.getByRole("heading", { name: "金额换行了" }).waitFor({ timeout: 5_000 });
+    const [again] = await sent("own.create");
+    assert.deepEqual([again.create.id, again.create.mode], [uuid(601), "talk"]);
+  });
+
   await t.test("with no answer the words stay, and sent again they go under the same numbers", async t => {
     const { page, sent } = await open(t, dist, { chat: chat(), resources: starting });
     await making(page);

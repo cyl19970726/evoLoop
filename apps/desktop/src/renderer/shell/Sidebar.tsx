@@ -6,12 +6,12 @@ import { sessionsWaitingForYou, type TeamMember } from "../../shared/team";
 import { openCount } from "../../shared/goal-map";
 import type { AppView, SignOut } from "../../shared/bridge";
 import { ask, useLink, useResource, useResources, useSpace, useZone } from "../data/hooks";
-import { comingBack, sinceStop, stateOfStop } from "../../shared/waiting";
+import { comingBack, sinceStop } from "../../shared/waiting";
 import { shortDay } from "../../shared/day";
 import { LineIcon } from "./icons";
 import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
-import { useStops } from "../pages/today/useStops";
+import { stoppedByYou, useStops } from "../pages/today/useStops";
 import { useForYou } from "../pages/today/useForYou";
 import { comingOn, memberNow, ownState, sessionStates, triesAt, waitingForYou } from "./state";
 import { useUntil } from "./useUntil";
@@ -79,8 +79,7 @@ function OwnSessions({ at, waiting, offline, onNew, onOpen }: { at: Place; waiti
       </div>
       <nav aria-label="我的会话" className="flex min-h-0 flex-col gap-px overflow-y-auto">
         {going.map(item => {
-          // Only while it reads as stuck: an earlier reading of its stop says nothing once it goes on.
-          const stopped = item.activity === "blocked" && stateOfStop(sinceStop(reads.get(item.sessionId)), true) === "words";
+          const stopped = stoppedByYou(item.activity, reads.get(item.sessionId));
           const said = ownState(stopped ? { ...item, activity: "idle" } : item, item.waitingYou || waiting.has(item.sessionId), offline, shortDay(item.lastAt, zone));
           const state = item.activity === "blocked" && !offline && said.side === sessionStates.blocked.word && returns(sinceStop(reads.get(item.sessionId))) ? { dot: comingOn.dot, side: comingOn.word, sideClass: undefined } : said;
           return <Row key={item.id} here={samePlace(at, { kind: "session", id: item.id, from: at })} onOpen={() => onOpen(item.id)} name={item.title} side={state.side} sideClass={state.sideClass}

@@ -55,12 +55,15 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const model = options.models.find(item => item.model === choices?.model) ?? options.models.find(item => item.default) ?? options.models[0] ?? null;
   const { efforts, effort } = depthOf(model, choices?.effort ?? null);
   useAskForDepths(!!model && model.efforts === undefined);
-  const mode: OwnSessionMode = !repository ? "talk" : choices?.mode ?? "branch_new";
+  const sent = choices?.sent ?? null;
+  // 只聊 is for the time it is picked: with a repository every new one starts with code. One sent and not answered stays as it was sent.
+  const [talk, setTalk] = useState<boolean | null>(null);
+  const mode: OwnSessionMode = !repository || (talk ?? sent?.body.mode === "talk") ? "talk" : choices?.mode && choices.mode !== "talk" ? choices.mode : "branch_new";
   const branch = mode === "branch_existing" ? choices?.branch ?? null : null;
   const offline = link.state === "offline" || link.state === "stopped";
 
   // Sent, not answered, and it is in the list all the same: it was made. Its words are not to be sent again.
-  const sent = choices?.sent ?? null, made = !!sent && !sending && !!list.data?.some(item => item.id === sent.ids.id);
+  const made = !!sent && !sending && !!list.data?.some(item => item.id === sent.ids.id);
   useEffect(() => {
     if (!made || !sent) return;
     void draftText(spaceId, draftKey).then(kept => {
@@ -142,7 +145,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
             {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => { back.chosen(); void keep({ repositoryId: item.id, branch: null }); }} />)}
           </Pick>}
-          {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => keep({ mode: next, branch: picked })} />}
+          {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => { setTalk(next === "talk"); if (next !== "talk") void keep({ mode: next, branch: picked }); }} />}
           <span className="flex-1" />
           {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" whole wide={!!efforts.length} onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="min-w-[3em] truncate">{model.name}</span><HowHard effort={effort} /></>}>
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />
