@@ -664,6 +664,11 @@ export class PgReader implements Reader {
       [this.projectId, documentId, revisionId]);
     return r.rows[0]?.adopted === true;
   }
+  async agreedText(documentId: string, contentHash: string): Promise<boolean> {
+    const r = await this.client.query(`SELECT EXISTS(SELECT 1 FROM document_decision d JOIN document_revision v ON v.project_id=d.project_id AND v.document_id=d.document_id AND v.revision_id=d.revision_id
+      WHERE d.project_id=$1 AND d.document_id=$2 AND v.content_hash=$3) AS agreed`, [this.projectId, documentId, contentHash]);
+    return r.rows[0]?.agreed === true;
+  }
   async documentDecision(documentId: string, revisionId: string): Promise<DocumentDecision | null> {
     const r = await this.client.query(`SELECT * FROM document_decision WHERE project_id=$1 AND document_id=$2 AND revision_id=$3
       ORDER BY created_at DESC,decision_id DESC LIMIT 1`, [this.projectId, documentId, revisionId]), row = r.rows[0];

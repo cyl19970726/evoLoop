@@ -1,9 +1,12 @@
 /** The rules of a project that are kept as documents (docs/architecture/contracts.md, 规矩当文档存). What one says now is read here, and nowhere else. */
+import type { Document, DocumentRevision } from "@evoloop/contracts";
 import type { Reader } from "@evoloop/contracts/ports";
 import type { RuleNow, WorkRule } from "@evoloop/contracts/work-rules";
 
 /** The text of a Task starts to count when the Task begins, and what is said in a discussion counts for nobody: neither is agreed to by anyone. */
 const NOT_A_RULE = new Set(["task", "discussion"]);
+export const cannotBeRule = (document: Pick<Document, "kind">, revision: Pick<DocumentRevision, "format" | "body">): string | null =>
+  NOT_A_RULE.has(document.kind ?? "") ? "任务正文和讨论不能当规矩" : revision.format !== "markdown" || revision.body === null ? "点头的那一版不是 Markdown" : null;
 
 /** The version somebody agreed to. The document, its version and the hash of its text have to fit together; where they do not, it is said that it cannot be read. */
 export async function readRule(reader: Pick<Reader, "getDocument" | "getDocumentRevision" | "documentDecision">, rule: Pick<WorkRule, "documentId">, hash: (text: string) => string): Promise<RuleNow> {
@@ -14,11 +17,12 @@ export async function readRule(reader: Pick<Reader, "getDocument" | "getDocument
   if (!document.adoptedRevisionId) return { state: "not_agreed" };
   const revision = await reader.getDocumentRevision(document.id, document.adoptedRevisionId);
   if (!revision || revision.id !== document.adoptedRevisionId || revision.documentId !== document.id) return no("点过头的那一版不在了");
-  if (revision.format !== "markdown" || revision.body === null) return no("点过头的那一版不是 Markdown");
-  if (hash(revision.body) !== revision.contentHash) return no("点过头的那一版，原文和指纹对不上");
+  const wrong = cannotBeRule(document, revision);
+  if (wrong) return no(wrong);
+  if (hash(revision.body!) !== revision.contentHash) return no("点过头的那一版，原文和指纹对不上");
   const decision = await reader.documentDecision(document.id, revision.id);
   if (!decision) return no("查不到是谁点的头");
-  return { state: "in_force", documentId: document.id, revisionId: revision.id, contentHash: revision.contentHash, body: revision.body, agreedBy: decision.actorId, agreedAt: decision.createdAt };
+  return { state: "in_force", documentId: document.id, revisionId: revision.id, contentHash: revision.contentHash, body: revision.body!, agreedBy: decision.actorId, agreedAt: decision.createdAt };
 }
 
 /** One version as it was given out, whatever counts now; null: it cannot be read, or nobody ever agreed to it. */

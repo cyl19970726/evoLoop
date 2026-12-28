@@ -5,6 +5,7 @@ import type { RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { delegationTemplateSchema, type DelegationTemplate } from "@evoloop/contracts/division";
 import { hasPermission, NEW_TASK_METHOD, type ImprovementSettings, type Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
+import type { WorkRuleFacts } from "@evoloop/contracts/work-rules";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
 import { groupHarnessConfigurationSchema } from "./group-harness/configuration.js";
 import { composeTeams, type TeamComposition } from "./team-composition.js";
@@ -215,8 +216,8 @@ const integrationSchema = z.strictObject({
    * Which documents are rules of how a project works (docs/architecture/contracts.md, 规矩当文档存): the page of a kind of work, read from its document once somebody
    * agreed to a version. Changing what it says does not touch this file. Not listed: the page of the code is read, as before.
    */
-  workRules: z.array(z.strictObject({ projectId: z.uuid(), name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).refine(value => value !== NEW_TASK_METHOD, "Not the name of a page"),
-    documentId: z.uuid(), members: z.union([z.literal("all"), z.array(z.string().trim().min(1).max(100)).min(1).max(200)
+  workRules: z.array(z.strictObject({ projectId: z.uuid().toLowerCase(), name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).refine(value => value !== NEW_TASK_METHOD, "Not the name of a page"),
+    documentId: z.uuid().toLowerCase(), members: z.union([z.literal("all"), z.array(z.string().trim().min(1).max(100)).min(1).max(200)
       .refine(values => new Set(values).size === values.length, "Each name once")]).default("all"), /** Who agrees at the least. */ asks: z.enum(["leader", "user"]).default("user") })).max(200)
     .refine(values => (["name", "documentId"] as const).every(key => new Set(values.map(value => `${value.projectId}:${value[key]}`)).size === values.length), "One entry per page and per document").default([]),
   automaticAcceptance: z.array(z.strictObject({
@@ -429,6 +430,13 @@ export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadI
   return { sender: entry.senderActorId && mayWrite(people, projectId, entry.senderActorId) ? entry.senderActorId : null, everyMs: entry.remindEveryMinutes * 60_000, leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
     owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
     timeZone: loaded.projectTimeZones.find(zone => zone.projectId.toLowerCase() === projectId.toLowerCase())?.timeZone ?? "Asia/Shanghai" };
+}
+/** Which documents of the project are rules, and who may agree to a version of one (packages/core/src/rule-gate.ts). `people`: asked only where there is one. */
+export async function workRuleFacts(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "workRules" | "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">,
+  projectId: string, people: () => Promise<readonly Principal[]>): Promise<WorkRuleFacts> {
+  const rules = loaded.workRules.filter(rule => rule.projectId === projectId.toLowerCase());
+  return rules.length ? { rules, owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null, improvement: improvementSettings(loaded, projectId, await people()) }
+    : { rules, owner: null, improvement: null };
 }
 /** Feishu collaboration is granted to this actor in this project. */
 export const hasFeishuActorGrant = (feishu: IntegrationFile["feishu"], projectId: string, actorId: string): boolean =>

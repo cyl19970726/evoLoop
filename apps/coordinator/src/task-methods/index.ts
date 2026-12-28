@@ -35,6 +35,10 @@ export function parseMethodSkill(name: string, body: string): TaskMethodInfo | n
     ...(kinds.length && { parts: kinds }), ...(unknown.length && { unknownParts: unknown }) };
 }
 
+/** What keeps a text from being the page of that name; null: nothing. */
+export const pageProblem = (name: string, body: string): string | null =>
+  parseMethodSkill(name, body) ? null : "开头没有写明是一类活的手册页（metadata.kind: task-method）";
+
 /** The rules a project keeps as documents: which ones, by the private configuration, and what one says now. `reader`: of the transaction the asker is in. */
 export interface RuleReading { of(projectId: string): Promise<WorkRule[]>; read(projectId: string, rule: WorkRule, reader?: Reader): Promise<RuleNow>;
   /** One version as it was given out, whatever counts now; null: it cannot be read. */
@@ -51,7 +55,7 @@ export function taskMethodSource(root: string, documents?: RuleReading) {
     const found = await documents!.read(projectId, rule, reader);
     if (found.state !== "in_force") return { rule: { ...rule, ...found }, page: null };
     const { body, state, ...version } = found, info = parseMethodSkill(rule.name, body);
-    if (!info) return { rule: { ...rule, state: "unreadable", why: "开头没有写明是一类活的手册页（metadata.kind: task-method）" }, page: null };
+    if (!info) return { rule: { ...rule, state: "unreadable", why: pageProblem(rule.name, body)! }, page: null };
     const { contentHash, ...document } = version;
     return { rule: { ...rule, state, ...version }, page: { ...info, contentHash, document } };
   };

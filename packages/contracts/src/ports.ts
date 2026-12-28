@@ -128,6 +128,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   findReportRevisionByContentHash?(contentHash: string): Promise<{ documentId: string; revisionId: string; body: string | null } | null>;
   /** Whether this fixed revision was ever published by an immutable adoption decision. */
   hasDocumentAdoption(documentId: string, revisionId: string): Promise<boolean>;
+  /** Whether a version with exactly this text was ever agreed to. */
+  agreedText(documentId: string, contentHash: string): Promise<boolean>;
   /** Who last agreed to this version, and when; null: nobody did. */
   documentDecision(documentId: string, revisionId: string): Promise<DocumentDecision | null>;
   /** Newest current revision first; the cursor is opaque. `search` matches titles (case-insensitive substring) over every document. */
@@ -193,6 +195,11 @@ export interface Transaction extends Reader, Omit<RoleTransaction, "getTask" | "
   capability?: import("./capabilities.js").CapabilityVerdict | null;
   /** 改进任务: who wrote this command (null: the service made it by itself), and what the project settled about them, read only for a Task of that method; null: off. */
   improvement?: { by: string | null; now: string; settings(): Promise<import("./live-use.js").ImprovementSettings | null>; hash(text: string): string };
+  /**
+   * Which documents are rules (./work-rules.ts), read only when something would make a document count or not count any more. `by`: who wrote this command (null: the
+   * service made it by itself); `decides`: they may decide about documents, which a single extra command is not. `problem`: what keeps a text from being that page.
+   */
+  workRules?: { by: string | null; decides: boolean; facts(): Promise<import("./work-rules.js").WorkRuleFacts>; problem(name: string, body: string): string | null };
   /** Line entries that wait to be tried again, so the entry behind them may begin. */
   waitsForTrial?: ReadonlySet<string>;
   /** Lock the current coordinator generation until commit for an externally reviewed stop. */

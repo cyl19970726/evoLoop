@@ -20,7 +20,7 @@ import { dirname, resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { roleSkillReferences } from "./session-preparation/skills.js";
 import { readRule, readRuleVersion } from "@evoloop/core/work-rules";
-import { taskMethodSource } from "./task-methods/index.js";
+import { pageProblem, taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
 import { effectiveRoleRevisionId } from "./session-preparation/role-notices.js";
 import { defaultRoleSkillSelection, type RoleSkillSelection } from "@evoloop/contracts/role-skills";
@@ -80,7 +80,7 @@ import { staticRecoveryAuthority } from "./runtime/recovery-authority.js";
 import { readEvaluationMaterial } from "./runtime/evaluation-sources.js";
 import { evaluationPacketMediaType } from "./runtime/evaluation-materials.js";
 import { configurationReport, ConfigurationSectionClosed, orWithout, whatStands } from "./configuration-sections.js";
-import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, findReaderProblems, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, knowledgeServesProject, loadIntegrations, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
+import { activeTaskTimingGrants, currentThreadConfig, drivenRuntimeProviders, findReaderProblems, hasExactEngineeringActionGrant, hasFeishuActorGrant, hasTaskTimingGrant, improvementSenderProblems, improvementSettings, workRuleFacts, knowledgeServesProject, loadIntegrations, selectMaterialCli, templatesAtStart, useOwnSessions, useRoleCompositions, useTeamCompositions } from "./configuration.js";
 import { readRoleCompositions, unreadableProjects, roleSourceLines, type RoleComposition, type UnreadableRole } from "./role-composition.js";
 import { compositionReport, readTeamCompositions, type TeamComposition, type UnreadableTeam } from "./team-composition.js";
 import { OpenVikingKnowledgeRepository } from "@evoloop/adapter-wiki-openviking";
@@ -196,7 +196,7 @@ const pool = new pg.Pool({ connectionString: databaseIsNewer ? readOnlyUrl(datab
 const skillSourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
 /** Method skills (the per-Task "how this kind of work is done and accepted") are read from the same source checkout as Role skills. */
 const methodSource = taskMethodSource(skillSourceRoot, {
-  of: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).workRules.filter(rule => rule.projectId === projectId),
+  of: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).workRules.filter(rule => rule.projectId === projectId.toLowerCase()),
   read: (projectId, rule, reader) => reader ? readRule(reader, rule, text => hasher.hash(text)) : uow.read(projectId, own => readRule(own, rule, text => hasher.hash(text))),
   version: (projectId, documentId, revisionId) => uow.read(projectId, own => readRuleVersion(own, documentId, revisionId, text => hasher.hash(text))),
 });
@@ -339,6 +339,7 @@ const service = new WorkflowService({
   projectOwner: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
   improvementTasks: async projectId => { const loaded = await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return improvementSettings(loaded, projectId, loaded.improvementTasks.length ? await currentIdentity() : []); },
+  workRules: { facts: async projectId => workRuleFacts(await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE), projectId, currentIdentity), problem: pageProblem },
   hubDecisionRecipient: (projectId, actorId) => hubConnector.decisionRecipientProof(projectId, actorId),
   canReceiveHandoff: async (projectId, actorId) => (await currentIdentity()).some(entry =>
     entry.actorId === actorId && hasPermission(entry, projectId, "task")),

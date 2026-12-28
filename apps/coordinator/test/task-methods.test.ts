@@ -110,7 +110,7 @@ test("what a Run was given is what it and whoever checks it read, though the pag
   const now: RuleNow = { state: "in_force", documentId, revisionId: randomUUID(), contentHash: hash(other), body: other, agreedBy: "owner", agreedAt: "2026-12-28T02:00:00.000Z" };
   const source = taskMethodSource(root, { of: async () => [{ name: "method-sample", documentId, members: "all", asks: "user" }], read: async () => now,
     version: async (_, id, revisionId) => { const body = id === documentId && texts.get(revisionId); return body ? { body, contentHash: hash(body), agreedBy: "owner", agreedAt: "2026-12-28T01:00:00.000Z" } : null; } });
-  const given = async (page: GivenPage) => { const got = await source.forHandoff("method-sample", project, page); return got!.state === "skill" ? got.method.title : got!.state; };
+  const given = async (page: GivenPage) => { const got = await source.forHandoff("method-sample", project, page); return got?.state === "skill" ? got.method.title : got?.state; };
   const code = (await taskMethodSource(root).describe("method-sample", project))!;
   assert.equal(await given({ name: "method-sample", contentHash: hash(texts.get(before)!), document: { documentId, revisionId: before } }), "先前的一版");
   assert.equal(await given({ name: "method-sample", contentHash: code.contentHash, commit: code.commit! }), "照原型改界面", "given before the project kept it as a document");
