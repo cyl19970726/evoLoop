@@ -69,14 +69,18 @@ export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === nu
 export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" && step.state === "failed" && (step.exitCode === null || step.exitCode < 0 || [130, 137, 143].includes(step.exitCode));
 /** The files a change names; "" for one the service keeps back. */
 export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
-/** The files a Turn changed: as many as the service counted, else those its steps name and that went in. Of those kept back it is only known how many one step had. */
+/**
+ * The files a Turn changed: as many as the service counted, else those its steps name and that went in, and never more than there were. A change
+ * gives paths, but for those kept back, of which it is only known how many one step had. A patch written as a command names files bare, and not
+ * always all of them: such a name may be one already given by its path or one kept back, and the command says only how many there are at least.
+ */
 const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
   if (turn.diffSummary) return turn.diffSummary.filesChanged;
-  const done = steps.filter(step => !failed(step)), files = done.map(filesOf);
-  const back = files.map((names, i) => done[i]!.files ? names.filter(name => !name).length : 0);
-  // What a line cut down to names leaves out may be what another step names: such a step only says how many there are at least.
-  const told = files.map((names, i) => !done[i]!.files && names.includes("") ? names.length : 0);
-  return Math.max(new Set(files.flat().filter(Boolean)).size + Math.max(0, ...back), ...told);
+  const done = steps.filter(step => !failed(step)), base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  const changes = done.filter(step => step.files).map(filesOf), commands = done.filter(step => !step.files).map(filesOf);
+  const paths = new Set(changes.flat().filter(Boolean)), seen = new Set([...paths].map(base));
+  const bare = new Set(commands.flat().filter(name => name && !seen.has(base(name))).map(base));
+  return Math.max(paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.length));
 };
 
 export function duration(ms: number): string {
