@@ -41,10 +41,11 @@ export function rowFor<M extends Pick<TeamMember, "roleId" | "sessionIds">>(id: 
 export type Identities = Pick<TeamFile, "members" | "sender">;
 /**
  * What an identity is called, by the team file: the one who signs with it, by their row, else by the name written; of several of one duty, the duty;
- * of the service's notices, 系统. Undefined: not told.
+ * of the service's notices, 系统. Undefined: not told. Only for one written as a word for the service: one that reads as a name already, as 走查 does,
+ * stands as it is, and the name in the file is not put in its place.
  */
 export function signedName(id: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>, file: Identities | null | undefined): string | undefined {
-  if (!file) return undefined;
+  if (!file || !/^[\w.:-]+$/.test(id)) return undefined;
   if (id === file.sender) return "系统";
   const [first, ...others] = file.members.filter(one => one.actorId === id), list = members as readonly TeamMember[];
   if (!first) return undefined;
