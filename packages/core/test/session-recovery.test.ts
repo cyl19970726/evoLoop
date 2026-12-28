@@ -101,6 +101,16 @@ test('profile revision upgrades the same model with exact authority and cannot b
   assert.equal(adopted.reasoningEffort,'max','running original Turn keeps its own fixed launch profile');
   f.source.state='unknown';await assert.rejects(applySessionRecovery(tx,f.principal as any,c,now,randomUUID,{canRevise:async()=>true}),/active or unknown/);
 });
+test('an effort goes back to the engine\'s own default only when that is asked for, and only on Claude',async()=>{
+  const f=await fixture(),session:any=f.session,tx:any={...f.reader,recovery:f.recovery};
+  const c:any={type:'runtime.session.executionProfile.revise',projectId:f.projectId,operationId:randomUUID(),sessionId:f.sessionId,expectedVersion:3,expectedExecutionProfileRevisionId:f.profileId,model:'another-model',sandbox:'danger-full-access',approvalPolicy:'never',evidenceRef:'Reviewed',reason:'Another model'};
+  Object.assign(session,{sandbox:'danger-full-access',approvalPolicy:'never'});Object.assign(session.executionProfile.revision,{sandbox:'danger-full-access',approvalPolicy:'never',reasoningEffort:'high'});f.source.state='completed';
+  const adopted:any[]=[];f.recovery.adoptExecutionProfile=async(r:any)=>{adopted.push(r);};
+  const revise=(reasoningEffort?:string|null)=>applySessionRecovery(tx,f.principal as any,reasoningEffort===undefined?c:{...c,reasoningEffort},now,randomUUID,{canRevise:async()=>true});
+  for(const runtimeProvider of ['codex','claude']){session.runtimeProvider=runtimeProvider;await assert.rejects(revise(),/cannot be cleared/);}
+  session.runtimeProvider='codex';await assert.rejects(revise(null),/cannot be cleared/);
+  session.runtimeProvider='claude';await revise(null);assert.equal(adopted.length,1);assert.equal(adopted[0].model,'another-model');assert.equal(adopted[0].reasoningEffort??null,null);
+});
 test('another model goes with the next Turn only where the policy in force is the one asked for: the Session itself names the newest already',async()=>{
   for(const [sandbox,approvalPolicy,nextTurn] of [['danger-full-access','never',true],['workspace-write','never',false],['danger-full-access','on-request',false]] as const){
     const f=await fixture(),session:any=f.session,profile=session.executionProfile,full={sandbox:'danger-full-access',approvalPolicy:'never'};f.source.state='completed';

@@ -504,7 +504,8 @@ test("model list comes from the CLI initialize response without sending a prompt
   try {
     const listed = await h.adapter.listModels();
     assert.equal(listed.status, "available");
-    assert.deepEqual(listed.models, ["claude-fake-1"]);
+    assert.deepEqual(listed.models, ["claude-fake-1", "fake-alias"]);
+    assert.deepEqual(listed.options.map(option => option.resolvedModel), [undefined, "claude-fake-2"], "a short name says which model it stands for");
     assert.deepEqual(listed.options[0]!.supportedReasoningEfforts, ["low", "high"]);
     const [launch] = await h.launches();
     assert.doesNotMatch(launch!.argv.join(" "), /--session-id|--resume/);

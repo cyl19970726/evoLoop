@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ListItemsOptions, ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeCapabilityListing, RuntimeCompactionObservation, RuntimeEvent, RuntimeModelList, RuntimeUsage, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeTurn, RuntimeTurnFailure, RuntimeWorkPage } from "@evoloop/contracts/runtime";
-import { UNREADABLE_THREAD, ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
+import { QUOTA_SPENT_SUMMING_UP, UNREADABLE_THREAD, ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProfileRefusedError, RuntimeProtocolError, RuntimeServerError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import type { NativeInputCapture, NativeInputEvent, NativeInputQuestion } from "@evoloop/contracts/native-input";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceRuntimeUpdate } from "@evoloop/contracts/session-timeline";
@@ -14,7 +14,7 @@ import { mapWorkItem } from "./work-trace.js";
 import { mapWorkspaceEvent } from "./workspace-map.js";
 import { WorkspaceHistoryReader } from "./workspace-read.js";
 import { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
-export { redactSecrets } from "./workspace-map.js";
+export { commandPreview, redactSecrets } from "./workspace-map.js";
 export { unknownModel } from "./unknown-model.js";
 export { checkUsedSurface, compareCodexVersions, pinnedFeatures, versionAllowed, type ProtocolCheck, type ProtocolFeatures } from "./protocol-surface.js";
 
@@ -368,6 +368,8 @@ export class CodexAppServerAdapter implements RuntimePort {
   private approvals = new Set<(request: RuntimeApprovalRequest) => void | Promise<void>>();
   private declaredTools = new Map<string, Set<string>>();
   private profileTransitionThreads = new Set<string>();
+  /** Turns whose context the engine began to sum up and has not. Not in its history afterwards, so kept from what it says meanwhile. */
+  private summingUp = new Set<string>();
   private conversationQualifications = new Map<string,{fingerprint:string;observedAt:number;model:string|null;status:string}>();
   /** Ephemeral thread/start proof; never reconstructed from a persisted binding or history. */
   private freshThreads = new Map<string,{connectionId:string;binding:RuntimeBinding;config:string;tools:string;claimed:boolean}>();
@@ -949,6 +951,13 @@ export class CodexAppServerAdapter implements RuntimePort {
         return;
       }
       const turn = object(params?.turn);
+      if (nonempty(params?.turnId) && object(params?.item)?.type === "contextCompaction") {
+        if (message.method === "item/completed") this.summingUp.delete(params.turnId);
+        else if (message.method === "item/started") {
+          this.summingUp.add(params.turnId);
+          if (this.summingUp.size > 200) this.summingUp.delete(this.summingUp.values().next().value!);
+        }
+      }
       const status=object(params?.status)?.type??params?.status;
       if(nonempty(params?.turnId)||nonempty(turn?.id)||
         message.method==='thread/status/changed'&&['active','systemError','unknown'].includes(String(status)))
@@ -2148,6 +2157,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     if (this.features.modern &&
         result?.nextCursor !== null && !nonempty(result?.nextCursor))
       throw new RuntimeProtocolError("invalid turns continuation cursor");
+    for (const turn of turns) if (turn?.error?.category === "quota_exhausted" && this.summingUp.has(turn.id)) turn.error = { ...turn.error, summary: QUOTA_SPENT_SUMMING_UP };
     return { data: turns as RuntimeTurn[], nextCursor: nonempty(result?.nextCursor) ? result.nextCursor : null };
   }
 

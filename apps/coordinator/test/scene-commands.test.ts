@@ -17,3 +17,9 @@ test("a command whose preview leaves a text out is listed as it was written, and
   assert.deepEqual(listed.map(again), [false, false, true]);
   assert.ok(listed.every(text => !text.includes("\n")), "the client makes one line of it, and what was picked of its output would no longer be known as this command's");
 });
+
+test("a command of which it is not known how it came out, or that was ended from outside, is listed and said to be one", () => {
+  const listed = commandsOf({ entries: (["completed", "failed", "declined", "running", "unknown", "interrupted"] as const).map(state => ({ ...command(state, { preview: "npm test" }), state } as WorkspaceEntry)) });
+  // The page keeps the latest of the same text: without these an earlier one that passed would stand for it. A client from before reads `failed`.
+  assert.deepEqual(listed.map(({ state, unsure }) => [state, unsure]), [["completed", undefined], ["failed", undefined], ["failed", undefined], ["running", undefined], ["failed", true], ["failed", true]]);
+});

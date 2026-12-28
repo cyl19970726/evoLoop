@@ -75,13 +75,15 @@ export interface SceneCommand {
   entryId: string; turnId: string | null; nativeItemId: string | null;
   command: string; state: "running" | "completed" | "failed"; exitCode: number | null;
   startedAt: string | null; endedAt: string | null;
+  /** It is not known how it came out, or it was ended from outside. `state` then says `failed`, for a client that does not know this. */
+  unsure?: true;
 }
 /** `terminal`: started from the owner's terminal, so not one of the agent's. */
 export interface SceneService { pid: number; name: string; port: number; since: string; by: "session" | "terminal" }
-/** The latest finished command that looks like a check. Read from its exit code, never counted or guessed. */
+/** The latest command that looks like a check and is over. Read from its exit code, never counted or guessed. */
 export interface SceneCheck {
   command: string;
-  /** Null when the exit code is not the check's own (piped on, or `|| true`). */
+  /** Null when the exit code is not the check's own (piped on, or `|| true`), or how it ended is not known. */
   passed: boolean | null;
   /** The working tree differs from what it was when the check ended. */
   staleSinceChange: boolean;

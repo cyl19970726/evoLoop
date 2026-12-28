@@ -11,7 +11,7 @@ export interface OwnSessionActor { projectId: string; sessionId: string; actorId
 export interface OwnSessionEntries {
   runtime: Array<{ projectId: string; actorId: string; roleId: string; authorizationScope: string; cwd: string;
     sandbox: "read-only" | "workspace-write" | "danger-full-access"; approvalPolicy: "on-request" | "untrusted" | "never";
-    networkAccess: boolean; model: string }>;
+    networkAccess: boolean; model: string; models: string[] }>;
   messages: Array<{ enabled: boolean; senderKind: "hub" | "local"; maxTurns?: number; projectId: string; sessionId: string; senderActorId: string;
     receiverActorId: string; receiverRoleId: string; cwd: string }>;
   inputs: Array<{ projectId: string; sessionId: string; senderActorId: string; canSteer: true; canStart: true }>;
@@ -32,7 +32,9 @@ export async function ownSessionEntries(input: {
     if (input.roots && !await realPathInsideRoots(input.roots, session.cwd)) continue;
     entries.runtime.push({ projectId: session.projectId, actorId: session.owner, roleId: session.roleId,
       authorizationScope: ownSessionScope(session.id), cwd: session.cwd, sandbox: "danger-full-access", approvalPolicy: "never",
-      networkAccess: true, model: session.model });
+      networkAccess: true, model: session.model,
+      // What it may be changed to: the project's models of its own engine; and what it goes back to when the engine does not take one, offered or not.
+      models: [...new Set([...project.models.filter(value => value.runtime === session.runtime).map(value => value.model), ...(session.modelChange ? [session.modelChange.from.model] : [])])] });
     if (!entries.roles.some(value => value.projectId === session.projectId && value.roleId === session.roleId))
       entries.roles.push({ projectId: session.projectId, roleId: session.roleId });
     entries.actors.push({ projectId: session.projectId, sessionId: session.sessionId, actorId: project.actorId });

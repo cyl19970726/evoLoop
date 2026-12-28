@@ -11,6 +11,7 @@ import type { SessionKey } from "./session-work.js";
  */
 const id = z.uuid();
 const branch = z.string().trim().min(1).max(250);
+const effort = z.string().trim().min(1).max(40);
 
 /** `branch_new`: a new branch off the default one. `branch_existing`: continue a branch. `look`: a detached checkout.
  * `talk`: an empty directory. The first two and `look` each get their own worktree. */
@@ -19,6 +20,8 @@ export type OwnSessionMode = z.infer<typeof ownSessionMode>;
 export type OwnSessionState = "preparing" | "open" | "kept" | "ending" | "ended" | "failed";
 
 export interface OwnSessionModel { model: string; name: string; runtime: RuntimeProvider }
+/** `effort`: how deep it thinks; null is the engine's own default. */
+export interface OwnSessionNextModel { model: OwnSessionModel; effort: string | null }
 export interface OwnSessionChanges { files: number; added: number; removed: number }
 export interface OwnSessionPullRequest { number: number; url: string; state: "open" | "merged" | "closed" }
 
@@ -53,7 +56,16 @@ export interface OwnSession {
   /** The first words, cut short, until renamed. */
   title: string;
   mode: OwnSessionMode; repository: { id: string; name: string } | null; branch: string | null;
+  /** What answers now, as confirmed for the Session and not as asked for. */
   model: OwnSessionModel;
+  /** How deep it thinks now; null is the engine's own default. Left out by a service that cannot change either. */
+  effort?: string | null;
+  /** What answers from its next Turn on, once that was asked for. Null when nothing changes; left out as `effort` is. */
+  next?: OwnSessionNextModel | null;
+  /** Why the change asked for last did not come about, in plain words, and what answers instead. Gone with the next change that is asked for. */
+  modelProblem?: string | null;
+  /** With `modelProblem`: what was asked for then, and `code` where more can be offered than those words (`ownSessionOldModelSpent`). */
+  modelRefused?: OwnSessionNextModel & { code: string | null } | null;
   state: OwnSessionState;
   /** One sentence in plain words, as seats write theirs. */
   problem: string | null;
@@ -76,7 +88,9 @@ export interface OwnSessionOptions {
   /** Why not, when not allowed. */
   reason: string | null;
   repositories: Array<{ id: string; name: string; defaultBranch: string }>;
-  models: Array<OwnSessionModel & { default: boolean }>;
+  /** `efforts`: the levels the engine says this model takes, and `defaultEffort` the one it uses unasked. Both are left out while the engine's own
+   * list is not read, and by a service that takes no `effort`: nothing is offered then, and none is sent. */
+  models: Array<OwnSessionModel & { default: boolean; efforts?: string[]; defaultEffort?: string | null }>;
   terminal: boolean;
 }
 /** Most recent first. One with `checkedOutAt` cannot be chosen. */
@@ -84,7 +98,12 @@ export interface OwnSessionBranch { name: string; lastAt: string; checkedOutAt: 
 
 export const ownSessionCreateRequest = z.strictObject({ operationId: id, id, messageId: id,
   text: z.string().trim().min(1).max(16000), mode: ownSessionMode,
-  repositoryId: z.string().min(1).max(100).optional(), branch: branch.optional(), model: z.string().min(1).max(200) })
+  repositoryId: z.string().min(1).max(100).optional(), branch: branch.optional(), model: z.string().min(1).max(200),
+  /** One of the model's `efforts`; left out, the engine's own default. */
+  effort: effort.optional(),
+  /** The own Session this one goes on from: its new branch begins with what that one has now, and what is not committed there is there too, still not
+   * committed. That one is left as it is. */
+  continues: id.optional() })
   .superRefine((value, context) => {
     const issue = (path: string, message: string) => context.addIssue({ code: "custom", path: [path], message });
     if (value.mode === "talk" && value.repositoryId !== undefined) issue("repositoryId", "talk takes no repository");
@@ -92,11 +111,36 @@ export const ownSessionCreateRequest = z.strictObject({ operationId: id, id, mes
     if (value.mode === "branch_existing" && value.branch === undefined) issue("branch", "name the branch to continue");
     if ((value.mode === "talk" || value.mode === "branch_new") && value.branch !== undefined)
       issue("branch", "this mode takes no branch");
+    if (value.continues !== undefined && value.mode !== "branch_new") issue("continues", "going on from another one takes a new branch");
   });
 /** `retry`, `resume` and `pull-request`. */
 export const ownSessionActionRequest = z.strictObject({ operationId: id });
 export const ownSessionRenameRequest = z.strictObject({ operationId: id, expectedVersion: z.number().int().positive(),
   title: z.string().trim().min(1).max(100) });
+/** `POST …/own-sessions/:id/model`: another model of the same `runtime`, or another `effort`, from the next Turn on; a running Turn goes on as it is.
+ * `effort: null` is the model's own default. */
+export const ownSessionModelRequest = /* @__PURE__ */ z.strictObject({ operationId: id, expectedVersion: z.number().int().positive(),
+  model: z.string().min(1).max(200), effort: effort.nullable() });
+export type OwnSessionModelRequest = z.infer<typeof ownSessionModelRequest>;
+export interface OwnSessionModelReply {
+  session: OwnSession;
+  /** The model does not take the level asked for: its own default stands instead. */
+  effortInstead: { asked: string; used: string | null } | null;
+}
+/** What a refused change of the model is told apart by; the message says it in words. */
+export const ownSessionModelRefusals = {
+  /** Of another `runtime`: that takes a new Session. */
+  otherRuntime: "OWN_SESSION_OTHER_RUNTIME",
+  /** The project does not offer it. */
+  notOffered: "MODEL_NOT_AUTHORIZED",
+  /** Its first Turn is not over. */
+  firstTurn: "OWN_SESSION_FIRST_TURN",
+} as const;
+/** `OwnSession.modelRefused.code`: before it changes over the engine has the model before sum up what was said, and that one's quota is spent. The same change
+ * is refused again until there is quota; a new Session that goes on from this one (`continues`) needs nothing of it. */
+export const ownSessionOldModelSpent = "OWN_SESSION_OLD_MODEL_SPENT";
+/** The Session to go on from (`continues`) has a Turn running: wait for it, or stop it first. */
+export const ownSessionContinuedBusy = "OWN_SESSION_CONTINUED_BUSY";
 /** `plain` is taken only with nothing uncommitted. `expectedTree` is the one `ending` showed (null without a worktree):
  * edits made since then refuse the request, so the owner looks again. Edits made after it was accepted, while the Session
  * stops, put it back to `open` with a `problem`. With `discard` and `plain`, `dropUnsent` names the words `ending` listed

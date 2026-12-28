@@ -332,7 +332,8 @@ test("each route answers with the contract's shape; the two lists are bare array
   };
   const fields = (value: object, expected: object) => assert.deepEqual(Object.keys(value).sort(), Object.keys(expected).sort());
   const session = { projectId: 1, id: 1, seatId: 1, sessionId: 1, sessionKey: 1, title: 1, mode: 1, repository: 1, branch: 1, model: 1, state: 1,
-    problem: 1, firstMessage: 1, activity: 1, waitingYou: 1, changes: 1, pullRequest: 1, createdAt: 1, lastAt: 1, version: 1 } satisfies Record<keyof OwnSession, 1>;
+    problem: 1, firstMessage: 1, activity: 1, waitingYou: 1, changes: 1, pullRequest: 1, createdAt: 1, lastAt: 1, version: 1,
+    effort: 1, next: 1, modelProblem: 1, modelRefused: 1 } satisfies Record<keyof OwnSession, 1>;
 
   const options = await call<OwnSessionOptions>("GET", "/options");
   fields(options, { allowed: 1, reason: 1, repositories: 1, models: 1, terminal: 1 } satisfies Record<keyof OwnSessionOptions, 1>);
