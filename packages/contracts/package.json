@@ -83,6 +83,7 @@
     "./native-input": "./dist/native-input.js",
     "./native-observation": "./dist/native-observation.js",
     "./work-index": "./dist/work-index.js",
+    "./work-rules": "./dist/work-rules.js",
     "./work-board": "./dist/work-board.js",
     "./project-events": "./dist/project-events.js",
     "./leader-notices": "./dist/leader-notices.js",

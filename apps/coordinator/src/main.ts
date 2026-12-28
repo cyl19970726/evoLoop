@@ -19,6 +19,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, resolve, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { roleSkillReferences } from "./session-preparation/skills.js";
+import { readRule } from "@evoloop/core/work-rules";
 import { taskMethodSource } from "./task-methods/index.js";
 import { businessSkillDirs, claudePlanContent, codexSkillConfig, discoverSkills, materializeSkillPlan } from "./session-preparation/role-skills.js";
 import { effectiveRoleRevisionId } from "./session-preparation/role-notices.js";
@@ -194,7 +195,10 @@ if (databaseIsNewer) console.error(`数据库比这个服务新，这个服务�
 const pool = new pg.Pool({ connectionString: databaseIsNewer ? readOnlyUrl(databaseUrl) : databaseUrl, max: 8, connectionTimeoutMillis: 5000, query_timeout: 15000 });
 const skillSourceRoot = fileURLToPath(new URL("../../../", import.meta.url));
 /** Method skills (the per-Task "how this kind of work is done and accepted") are read from the same source checkout as Role skills. */
-const methodSource = taskMethodSource(skillSourceRoot);
+const methodSource = taskMethodSource(skillSourceRoot, {
+  of: async projectId => (await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE)).workRules.filter(rule => rule.projectId === projectId),
+  read: (projectId, rule, reader) => reader ? readRule(reader, rule, text => hasher.hash(text)) : uow.read(projectId, own => readRule(own, rule, text => hasher.hash(text))),
+});
 pool.on("error", () => { /* Requests receive explicit unavailable responses; credentials are never logged. */ });
 // The pool stops listening to a connection it has lent out. The database going away in the middle of a transaction must fail that transaction, not end the process.
 pool.on("connect", client => { client.on("error", () => { /* Whoever has it gets the error from the query. */ }); });
@@ -345,7 +349,7 @@ const service = new WorkflowService({
   ...(integrations.runtime?.enabled ? { runtimeProvider: integrations.runtime.provider,
     runtimeProviders: drivenRuntimeProviders(integrations.runtime) } : {}),
   // Task b5993311: a Task that declares the `merged` boundary closes only on the repository's own merge fact, and a new delivery Task must declare a boundary.
-  taskMethods: { describe: name => methodSource.describe(name),
+  taskMethods: { describe: (name, projectId, reader) => methodSource.describe(name, projectId, reader),
     // With the section wrong it is not known who looks: the Task stays open, and does not close as if nobody did.
     resultReviewer: projectId => loadedAtStart.methodResultReviewers.find(value => value.projectId === projectId)?.actorId ?? null },
   mergeFacts: gitMergeFacts(() => loadedAtStart.repositories), requireInterfaceDeclaration: true, requireInterfaceMethod: true, requireCompletionBoundary: true, requireTaskStage: true,
@@ -712,7 +716,7 @@ const runner = runtimeFactory ? new RuntimeRunner({ runtimeFactory, autoRecover:
         {kind:"task",id:run.taskId,revisionId:run.taskRevisionId});
     return {command: entry.command, actorId: entry.cliActorId};
   },
-  taskMethodForHandoff: name => methodSource.forHandoff(name),
+  taskMethodForHandoff: (name, projectId) => methodSource.forHandoff(name, projectId),
   roleContextForRun: async (session,run) => {
     if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session.roleId))return null;
     const principal=(await currentIdentity()).find(value=>isProjectMember(value,run.projectId));
@@ -915,7 +919,7 @@ const acceptanceRelay = new AcceptanceRelayService({pool,workflow:service,messag
     .find(x=>x.projectId===projectId)?.sessionId??null,
   qualify:async input => (await acceptanceCapabilityProblems(input))[0]??null,
   capabilities:acceptanceCapabilityProblems,
-  taskMethodForHandoff:name=>methodSource.forHandoff(name),
+  taskMethodForHandoff:(name,projectId)=>methodSource.forHandoff(name,projectId),
   boundRecipient:async (projectId,session)=>{
     const current=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return (current.runtime?.enabled ? selectMaterialCli(current.runtime.materialCli,projectId,session.id,session.actorId,

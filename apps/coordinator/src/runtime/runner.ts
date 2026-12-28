@@ -221,7 +221,7 @@ export class RuntimeRunner {
     cliEntryForRun?(session: RuntimeSessionRecord | null, run: RuntimeRunRecord): Promise<CliBootstrap | null>;
     roleContextForRun?(session: RuntimeSessionRecord, run: RuntimeRunRecord): Promise<RoleContextReference | null>;
     /** The Task revision's method as a handoff states it; absent: handoffs say nothing about methods. */
-    taskMethodForHandoff?(name: string | null | undefined): Promise<import("../task-methods/index.js").TaskMethodForHandoff | null>;
+    taskMethodForHandoff?(name: string | null | undefined, projectId: string): Promise<import("../task-methods/index.js").TaskMethodForHandoff | null>;
     readDocumentOriginal?: ReadDocumentOriginal;
     profileForSession?(principal: Principal, session: RuntimeSessionRecord): Promise<SessionProfileRecord | null>;
     readEvaluationMaterial?: ReadEvaluationMaterial;
@@ -1207,10 +1207,10 @@ export class RuntimeRunner {
     }
     const cliEntry = await this.deps.cliEntryForRun?.(session, run) ?? null;
     const roleContext = session && cliEntry ? await this.deps.roleContextForRun?.(session,run) ?? null : null;
-    const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method) ?? null;
+    const taskMethod = await this.deps.taskMethodForHandoff?.(fixed.revision.method, run.projectId) ?? null;
     const proposal = current.revision?.id === run.taskRevisionId ? current.proposal ?? null : null;
     const prototypePage = readsPrototypePage(fixed.revision.method, fixed.revision.visualEvidence?.affectsInterface, proposal?.parts)
-      ? await this.deps.taskMethodForHandoff?.(INTERFACE_TASK_METHOD) ?? null : null;
+      ? await this.deps.taskMethodForHandoff?.(INTERFACE_TASK_METHOD, run.projectId) ?? null : null;
     const built = buildLightweightInput(run, fixed.revision, fixed.basis, documents, cliEntry, roleContext, proposal, taskMethod, prototypePage);
     return { protocol: built.protocol, body: built.input, revision: fixed.revision, fixedRevisions };
   }

@@ -39,6 +39,7 @@ const right = () => ({
   methodResultReviewers: [{ projectId, actorId: "owner" }],
   improvementTasks: [{ projectId }],
   numbers: [{ projectId, readerActorIds: ["reader"] }],
+  workRules: [{ projectId, name: "method-sample", documentId: roleId, members: ["writer"], asks: "leader" }],
   automaticAcceptance: [{ projectId, sessionId, recipient: "worker", sender: "acceptance" }],
   flowCheckSenders: [{ projectId, sender: "flow" }],
   leaderResultNotices: { enabled: true, targets: [{ projectId, sessionId, receiverRoleId: roleId, receiverActorId: "lead", senderActorId: "notifier" }] },
@@ -58,7 +59,7 @@ const changed = (path: string, value: unknown): File => {
   return whole;
 };
 const load = async (content: unknown, options: { allowedRoots?: readonly string[] | null } = { allowedRoots: null }) => { const path = file(); await put(path, content); return loadIntegrations(path, options); };
-const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "improvementTasks", "numbers", "automaticAcceptance",
+const CLOSED = ["directInputs", "repositories", "feishu", "knowledge", "scheduling", "residentQueue", "sessionMessages", "messageConnectors", "methodResultReviewers", "improvementTasks", "numbers", "workRules", "automaticAcceptance",
   "flowCheckSenders", "leaderResultNotices", "runtime.browserRead", "runtime.delegationTemplates", "runtime.grants"];
 const READ = [...CLOSED, "sessionStallMinutes", "alerts", "staffing", "projectOwners", "orchestration", "runtime.materialCli", "runtime.dailyBudget", "runtime.contextBudget", "runtime.nativeUserInputRoles"];
 
@@ -262,6 +263,15 @@ test("a request that needs a closed section is told which one, and /health names
     const health = await app.inject({ url: "/health" });
     assert.equal(health.statusCode, 200); assert.deepEqual(health.json().configuration, { state: "partly", sections: [{ section: "sessionMessages", state: "closed" }] });
   } finally { await app.close(); }
+});
+
+test("workRules: each is written once, by its name and by its document; what is not said goes to everyone and is the user's to agree to", async () => {
+  const one = { projectId, name: "method-sample", documentId: roleId };
+  assert.deepEqual((await load({ workRules: [one] })).workRules, [{ ...one, members: "all", asks: "user" }]);
+  assert.deepEqual((await load({})).workRules, []);
+  await load({ workRules: [one, { ...one, projectId: randomUUID() }, { ...one, name: "method-other", documentId: randomUUID() }] }).then(loaded => assert.deepEqual(loaded.problems, []));
+  for (const wrong of [[one, { ...one, documentId: randomUUID() }], [one, { ...one, name: "method-other" }], [{ ...one, name: "new" }], [{ ...one, name: "../etc" }], [{ ...one, members: [] }], [{ ...one, members: ["a", "a"] }], [{ ...one, asks: "anybody" }]])
+    await closes(load(changed("workRules", wrong)), "workRules", JSON.stringify(wrong));
 });
 
 test("improvementTasks: a project that is not listed has nothing settled; a listed one says who its Leader and its user are, and in which zone its days are", async () => {

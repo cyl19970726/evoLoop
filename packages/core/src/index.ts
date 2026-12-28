@@ -116,7 +116,8 @@ export interface WorkflowDependencies { uow: UnitOfWork; clock: Clock; ids: IdFa
   isHumanActor?: import("./acceptance-signable.js").ActorIsHuman;
   /** Reads the project's method skills. Absent (unit fixtures): a Task's method is stored unchecked and closing asks nobody to look. */
   taskMethods?: {
-    describe(name: string): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
+    /** `reader`: of the transaction the asker is in, for a page the project keeps as a document. */
+    describe(name: string, projectId: string, reader?: Reader): Promise<import("@evoloop/contracts").TaskMethodInfo | null>;
     /** The identity asked to look at the result of a closed Task whose method is new or on trial; null: nobody is asked. */
     resultReviewer?(projectId: string): string | null;
   };
@@ -306,7 +307,7 @@ export class WorkflowService {
     });
     const method = revision?.method;
     if (!revision || !method) return;
-    const info = method === NEW_TASK_METHOD ? null : await methods.describe(method).catch(() => null);
+    const info = method === NEW_TASK_METHOD ? null : await methods.describe(method, command.projectId).catch(() => null);
     if (info?.maturity === "approved") return;
     const knownSubjects = [...new Set((this.deps.decisionRequestRecipients ?? []).flatMap(actor =>
       actor.actorId === reviewer && isProjectMember(actor, command.projectId) && actor.decisionSubject ? [actor.decisionSubject] : []))];
@@ -761,7 +762,7 @@ export class WorkflowService {
         let visualEvidence = undefined as Awaited<ReturnType<typeof taskVisualEvidence>> | undefined;
         await collect(async () => { visualEvidence = await taskVisualEvidence(tx, command.affectsInterface, documentIds); });
         let method = undefined as Awaited<ReturnType<WorkflowService["checkedMethod"]>> | undefined;
-        await collect(async () => { method = await this.checkedMethod(command.method ?? null); });
+        await collect(async () => { method = await this.checkedMethod(tx, command.projectId, command.method ?? null); });
         // Who accepts is one field. `decision` is the only way to a Task with no acceptance, and only a cognition research Task in a
         // stage, consumed by its own owner and created with Task decision authority, may be one.
         const decisionOnly = command.acceptanceTarget === "decision";
@@ -799,7 +800,7 @@ export class WorkflowService {
         let parts: TaskPart[] | undefined, flowName: string | undefined;
         const before = problems.length;
         await collect(async () => {
-          const page = decisionOnly ? null : await this.methodParts(command.method ?? null);
+          const page = decisionOnly ? null : await this.methodParts(tx, command.projectId, command.method ?? null);
           flowName = command.parts || page ? (await claimingFlow())?.flowName : undefined;
           parts = agreedParts({ written: command.parts, prior: undefined, methodChanged: true, interface: command.affectsInterface === true, interfaceChanged: true, page: flowName ? null : page });
           const problem = taskPartsProblem(parts, { boundary: command.completionBoundary, affectsInterface: command.affectsInterface, decisionOnly, flowName });
@@ -1010,12 +1011,12 @@ export class WorkflowService {
           throw new DomainError("INCOMPLETE_PROPOSAL", "Stage task needs consumer, evidence and stop condition");
         const keepsPin = !!priorProposal?.flowName && consumer === priorProposal.consumer && acceptanceTarget === priorProposal.acceptanceTarget &&
           acceptanceMode === priorProposal.acceptanceMode;
-        const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(command.method);
+        const method = command.method === undefined ? prior.method ?? null : await this.checkedMethod(tx, command.projectId, command.method);
         const methodChanged = method !== (prior.method ?? null), interfaceChanged = (affectsInterface === true) !== (prior.visualEvidence?.affectsInterface === true);
         const decisionOnly = !!priorProposal && !acceptanceMode && !priorProposal.useRequired;
         // The page is read only when the pieces are worked out again: renaming a Task never depends on it.
         const parts = agreedParts({ written: command.parts, prior: priorProposal?.parts, methodChanged, interface: affectsInterface === true, interfaceChanged,
-          page: keepsPin || decisionOnly || !methodChanged && !interfaceChanged && !command.parts ? null : await this.methodParts(method) });
+          page: keepsPin || decisionOnly || !methodChanged && !interfaceChanged && !command.parts ? null : await this.methodParts(tx, command.projectId, method) });
         const partsChanged = !sameParts(parts, priorProposal?.parts);
         if (partsChanged) {
           // Going on with fewer pieces changes what was agreed; one more is only one more to bring.
@@ -1480,14 +1481,14 @@ export class WorkflowService {
   }
 
   /** A named method must be a method skill the service can read; `new` and null need no skill. */
-  private async checkedMethod(method: string | null): Promise<string | null> {
-    if (method && method !== NEW_TASK_METHOD && this.deps.taskMethods && !await this.deps.taskMethods.describe(method))
+  private async checkedMethod(reader: Reader, projectId: string, method: string | null): Promise<string | null> {
+    if (method && method !== NEW_TASK_METHOD && this.deps.taskMethods && !await this.deps.taskMethods.describe(method, projectId, reader))
       throw new DomainError("TASK_METHOD_UNKNOWN", `没有名为 ${method} 的方法 skill（.agents/skills/${method}/SKILL.md，metadata.kind 须为 task-method）；没做过的一类事写 new`);
     return method;
   }
   /** What the method's page asks a Task of its kind to hand in; null when it names nothing. */
-  private async methodParts(method: string | null): Promise<{ title: string; parts: PartKind[] } | null> {
-    const page = method && method !== NEW_TASK_METHOD ? await this.deps.taskMethods?.describe(method) : null;
+  private async methodParts(reader: Reader, projectId: string, method: string | null): Promise<{ title: string; parts: PartKind[] } | null> {
+    const page = method && method !== NEW_TASK_METHOD ? await this.deps.taskMethods?.describe(method, projectId, reader) : null;
     if (page?.unknownParts?.length)
       throw new DomainError("TASK_METHOD_PARTS_UNKNOWN", `方法「${page.title}」那一页的 parts 写了不认得的零件：${page.unknownParts.join("、")}。只认 ${Object.values(partWords).map(word => word.title).join("、")}。先改好那一页，或者换一个方法。`);
     return page?.parts?.length ? { title: page.title, parts: page.parts } : null;

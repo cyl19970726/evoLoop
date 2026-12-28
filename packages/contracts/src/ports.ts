@@ -128,6 +128,8 @@ export interface Reader extends ReferenceReader, RoleReader, SchedulingReader, D
   findReportRevisionByContentHash?(contentHash: string): Promise<{ documentId: string; revisionId: string; body: string | null } | null>;
   /** Whether this fixed revision was ever published by an immutable adoption decision. */
   hasDocumentAdoption(documentId: string, revisionId: string): Promise<boolean>;
+  /** Who last agreed to this version, and when; null: nobody did. */
+  documentDecision(documentId: string, revisionId: string): Promise<DocumentDecision | null>;
   /** Newest current revision first; the cursor is opaque. `search` matches titles (case-insensitive substring) over every document. */
   listDocuments(limit: number, cursor?: string, kind?: DocumentListKind,
     status?: DocumentStatusFilter, search?: string): Promise<Page<Document>>;

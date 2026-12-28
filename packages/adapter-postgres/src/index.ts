@@ -664,6 +664,11 @@ export class PgReader implements Reader {
       [this.projectId, documentId, revisionId]);
     return r.rows[0]?.adopted === true;
   }
+  async documentDecision(documentId: string, revisionId: string): Promise<DocumentDecision | null> {
+    const r = await this.client.query(`SELECT * FROM document_decision WHERE project_id=$1 AND document_id=$2 AND revision_id=$3
+      ORDER BY created_at DESC,decision_id DESC LIMIT 1`, [this.projectId, documentId, revisionId]), row = r.rows[0];
+    return row ? { projectId: row.project_id, id: row.decision_id, documentId: row.document_id, revisionId: row.revision_id, actorId: row.actor_id, reason: row.reason, createdAt: row.created_at.toISOString() } : null;
+  }
   /**
    * Newest current revision first, ties by document id, paged by a (time, id) cursor: a page boundary never repeats or skips a
    * document. A document that gains a revision moves to the front on the next read. 交付报告 is a relation (a Delivery names the
