@@ -19,3 +19,19 @@ export function linkedFile(href: string, changed: ReadonlySet<string>): string |
   const bare = href.replace(/#.*$/, "").replace(/^\.\//, "");
   try { return namedFile(decodeURIComponent(bare), changed); } catch { return namedFile(bare, changed); }
 }
+
+/** A path with its "." and ".." taken out. */
+const flat = (path: string): string => "/" + path.split("/").reduce<string[]>((out, part) => { if (part === "..") out.pop(); else if (part && part !== ".") out.push(part); return out; }, []).join("/");
+
+/**
+ * A link to a full path inside the directory a session works in (`root`, as the service gives it), as the path from there. Told apart by whole
+ * directories; one that leads out of it, or is the directory itself, is null. A line number after it is not part of the name.
+ */
+export function fromRoot(href: string, root: string | null): string | null {
+  if (!root || !href.startsWith("/") || href.startsWith("//")) return null;
+  let bare = href.replace(/#.*$/, "");
+  try { bare = decodeURIComponent(bare); } catch { /* taken as it is written */ }
+  bare = bare.replace(/(:\d+)+$/, "");
+  const from = flat(root).replace(/\/$/, "") + "/", to = flat(bare);
+  return !bare.endsWith("/") && to.startsWith(from) ? to.slice(from.length) : null;
+}

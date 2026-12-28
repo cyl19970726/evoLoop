@@ -15,6 +15,7 @@ import { refused, useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
+import { latestOf, stale, type Done } from "./stale";
 import { useEvery, useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
@@ -27,17 +28,32 @@ type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 /**
  * A service stopped and started again on the same port leaves the preview on the stopped one's page: it is opened once more. Only when everything
  * now listening on the port the page is on started after that page was loaded: a page loaded since, by hand or by itself, is left as it is, and so
- * is one that was never cut off. Each age is told by one clock: a process's by the service's, the page's by this computer's.
+ * is one that was never cut off, or one typed into. Each age is told by one clock: a process's by the service's, the page's by this computer's.
  */
 function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | null, again: () => void): void {
   // When the list got here.
   const got = useMemo(() => Date.now(), [processes]);
-  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null;
+  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null, typed = !!state?.typedAt;
   useEffect(() => {
-    if (on === null || loaded === null || !processes) return;
+    if (on === null || loaded === null || typed || !processes) return;
     const listening = processes.services.filter(service => service.port === on);
     if (listening.length && listening.every(service => got - (Date.parse(processes.asOf) - Date.parse(service.since)) > loaded)) again();
   }, [processes, on, loaded]);
+}
+
+/** What was done for a session's latest change, kept while the window lives: turning away and back does not read its page again under the person. */
+const done = new Map<string, Done>();
+
+/** Reads the page again after a Turn changed files, or says on the button that it is, or may be, behind (stale.ts). */
+function useBehind(sessionId: string, edited: SceneProps["edited"], state: PreviewState | null, held: boolean, again: () => void): "mark" | "maybe" | null {
+  let kept = done.get(sessionId);
+  if (!kept) done.set(sessionId, kept = { reloaded: null, marked: null });
+  const what = stale(edited ?? [], state, held, kept), at = latestOf(edited ?? []);
+  useEffect(() => {
+    if (!what) return;
+    if (what === "reload") { kept.reloaded = at; again(); } else kept.marked = at;
+  }, [what, at]); // eslint-disable-line react-hooks/exhaustive-deps
+  return what === "reload" ? null : what;
 }
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
@@ -46,12 +62,14 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   // The agent's first, then what the person started in the terminal. The one shown does not give way to another that appears.
   const services = [...processes.data?.services ?? []].sort((a, b) => Number(a.by === "terminal") - Number(b.by === "terminal"));
   const last = useRef<number | null>(null);
-  const shownPort = port ?? (services.some(service => service.port === last.current) ? last.current : services[0]?.port ?? null);
+  const [state, setState] = useState<PreviewState | null>(null);
+  // Where no port has been said, a page they have typed into is asked for again, not the first listed: coming back would lose what is in it.
+  const typedOn = state?.typedAt && services.some(service => service.port === state.port) ? state.port : null;
+  const shownPort = port ?? typedOn ?? (services.some(service => service.port === last.current) ? last.current : services[0]?.port ?? null);
   last.current = shownPort;
   const fromTerminal = services.find(service => service.port === shownPort)?.by === "terminal";
 
   const [width, setWidth] = useState<number | null>(390);
-  const [state, setState] = useState<PreviewState | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   /** While a picture stands in for the view. */
   const [still, setStill] = useState<Still | null>(null);
@@ -69,12 +87,14 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const [typed, setTyped] = useState<string | null>(null);
   const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), aside = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
   /** Read inside callbacks that outlive a drawing. */
-  const now = useRef({ port: shownPort, width, picking: false, preview });
-  Object.assign(now.current, { port: shownPort, width, preview });
+  /** The application has said how the page stands: nothing is asked of it before, or a page typed into could be put aside unseen. */
+  const known = state !== null;
+  const now = useRef({ port: shownPort, width, picking: false, preview, known });
+  Object.assign(now.current, { port: shownPort, width, preview, known });
 
   const show = useCallback(() => {
-    const element = frame.current, { port: to, width: wide, picking: held, preview: view } = now.current;
-    if (!element || !view || to === null || held || isCovered()) return;
+    const element = frame.current, { port: to, width: wide, picking: held, preview: view, known: said } = now.current;
+    if (!element || !view || !said || to === null || held || isCovered()) return;
     // Inside the frame's edge, where the still is drawn too: nothing moves when one takes the other's place.
     const box = element.getBoundingClientRect(), rect = { x: box.x + element.clientLeft, y: box.y + element.clientTop, width: element.clientWidth, height: element.clientHeight };
     if (rect.width < 1 || rect.height < 1) return;
@@ -105,9 +125,12 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     void drawn().then(() => { if (!now.current.picking && !isCovered()) setStill(null); });
   }, [show]);
 
+  const onPicking = props.picking;
+  useEffect(() => { if (!picking) return; onPicking?.(true); return () => onPicking?.(false); }, [picking, onPicking]);
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
+  const behind = useBehind(props.sessionId, props.edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
@@ -122,7 +145,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     // A page that slides into place changes no size: where the frame came to rest is measured when it has stopped.
     document.addEventListener("animationend", show, true);
     return () => { observer.disconnect(); window.removeEventListener("resize", show); document.removeEventListener("animationend", show, true); };
-  }, [show, shownPort, width]);
+  }, [show, shownPort, width, known]);
 
   const leave = useCallback(() => {
     now.current.picking = false;
@@ -229,6 +252,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     setElsewhere(!to && !!address.trim());
     setTold(!to && !!address.trim());
     if (!to || !to.port) return;
+    props.chose?.();
     setPort(to.port);
     preview?.go(to);
   };
@@ -240,8 +264,11 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     <div className="@container flex min-h-0 flex-1 flex-col">
       {/* Short of room, what stands after the address goes to a second line: the narrowest window leaves this half 191px. */}
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
-        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
-        <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
+        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => { props.chose?.(true); preview.back(); }} />
+        <span className="relative flex-none">
+          <IconButton compact label={behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
+          {behind && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
+        </span>
         <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>
           <input aria-label="地址" aria-invalid={elsewhere || undefined} value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
             onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
@@ -267,7 +294,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[240px]">
               {services.map(service => (
-                <DropdownMenuItem key={`${service.pid}:${service.port}`} onSelect={() => { setElsewhere(false); setPort(service.port); preview.go({ port: service.port, path: "/" }); }}>
+                <DropdownMenuItem key={`${service.pid}:${service.port}`} onSelect={() => { props.chose?.(); setElsewhere(false); setPort(service.port); preview.go({ port: service.port, path: "/" }); }}>
                   <span className="flex-none font-mono">:{service.port}</span><span className="min-w-0 flex-1 truncate">{service.name}</span>
                   {service.by === "terminal" && <span className="flex-none text-text-secondary">终端里开的</span>}
                   {service.port === shownPort && <Check size={13} className="flex-none" aria-label="已选" />}
