@@ -122,6 +122,15 @@ test("an identity is called by the team file: the one who signs with it, the dut
   assert.equal(withWaits(map, signedWaits(map, members, null)), map);
 });
 
+test("an identity that reads as a name stands as it is: the name in the file is not put in its place", () => {
+  const members = [{ id: "seat-lead", name: "统筹", roleId: "r-lead", sessionIds: ["s-lead"] }] as unknown as TeamMember[];
+  // Written down under the role of the lead, with no line in the list.
+  const file = { sender: "notifier", members: [{ name: "lead", roleId: "r-lead", actorId: "leader", sessionId: "s-lead", primary: true }, { name: "check-a", roleId: "r-lead", actorId: "走查", sessionId: "s-other" }] };
+  assert.equal(nameOf("走查", members, file), undefined);
+  assert.equal(knownName("走查", "me", members, file), "走查");
+  assert.equal(nameOf("leader", members, file), "统筹");
+});
+
 test("an identity several sign with is nobody's by name, though a seat is called as their duty is", () => {
   const rows = [{ id: "seat-1", name: "群助手", roleId: "r-group", roleName: "群助手", sessionIds: [] }, { id: "seat-2", name: "乙群助手", roleId: "r-group", roleName: "群助手", sessionIds: [] }] as unknown as TeamMember[];
   const among = { members: rows, signs: new Map<string, string>(), onFile: { identities: new Map([["group-assistant", new Set(["seat-1", "seat-2"])]]), members: new Set(["seat-1", "seat-2"]) },
