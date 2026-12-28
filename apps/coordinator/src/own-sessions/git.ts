@@ -690,6 +690,25 @@ export async function carry(cwd: string, id: string, branch: string | null): Pro
 }
 const left = (cwd: string) => line(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "evoloop-not-carried"]);
 /**
+ * Of `names`, which the tree here has otherwise than `kept`, those whose file is not the one kept, byte for byte. A file that was committed before its
+ * line endings had a rule is stored anew whenever git looks into it, and whether it does hangs on the times of the file and of the index.
+ */
+async function notHere(cwd: string, kept: string, names: string[]): Promise<string[]> {
+  const same = new Set<string>();
+  for (let n = 0; n < names.length; n += 500) {
+    const files = new Map<string, string>();
+    for (const name of names.slice(n, n + 500)) {
+      const found = await lstat(join(cwd, name)).catch(() => null);
+      if (found?.isFile()) files.set(name, found.mode & 0o100 ? "100755" : "100644");
+    }
+    if (!files.size) continue;
+    const hashes = (await git(cwd, ["hash-object", "--no-filters", "--", ...files.keys()], { timeoutMs: 600_000 })).split("\n");
+    const here = new Set([...files].map(([name, mode], i) => `${mode} blob ${hashes[i]}\t${name}`));
+    for (const row of (await git(cwd, ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", kept, "--", ...files.keys()])).split("\0")) if (here.has(row)) same.add(row.slice(row.indexOf("\t") + 1));
+  }
+  return names.filter(name => !same.has(name));
+}
+/**
  * Lays it out in the worktree just made for that Session: what was not committed is not committed here. What is not here then, whatever git
  * had against it, is written down in the worktree's own git directory (`notCarried`). Does nothing for one that goes on from none.
  */
@@ -708,6 +727,7 @@ export async function layOut(cwd: string, id: string): Promise<void> {
     const hidden = files.filter(name => ignored.has(name));
     for (let n = 0; n < hidden.length; n += 500) await git(cwd, ["--literal-pathspecs", "add", "--intent-to-add", "--force", "--", ...hidden.slice(n, n + 500)]);
     if (hidden.length) files = await differ();
+    files = await notHere(cwd, kept, files);
   }
   const missing = [files.length ? `没带过来：${named(files)}，还在原来那个会话的目录里。` : "",
     inner.length ? `没带过来：${named(inner)}。那是单独的仓库，里面没提交的和没推的还在原来那个会话的目录里。` : "", ...notes].join("");
