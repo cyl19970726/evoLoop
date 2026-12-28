@@ -130,8 +130,8 @@ test("every text colour reaches 4.5:1 on its background, in both modes", () => {
 });
 
 // The visor of the mark is a shape, not text, and lies on a shade that runs from --logo-top down to --logo, of which the pair above is only the bottom edge:
-// here it is measured where it really lies. 3 is what WCAG asks of a shape. 2.95 is in no standard: it was measured from the drawing the person chose on
-// 2026-12-29, and a later change of colour may only make the mark clearer.
+// here it is measured where it really lies. 3 is what WCAG asks of a shape. 2.95 is in no standard: it was measured from the drawing for 24px and below,
+// made after the person chose the mark on 2026-12-29, and a later change of colour may only make the mark clearer.
 test("the mark's white visor stands out from the shade it lies on, along its whole height, at both of its sizes", () => {
   const [top, deep, visor] = ["logo-top", "logo", "on-logo"].map(name => valueOf("light", name)) as [string, string, string];
   const shade = (y: number) => `#${[1, 3, 5].map(at => { const [from, to] = [top, deep].map(hex => parseInt(hex.slice(at, at + 2), 16)) as [number, number]; return Math.round(from + (to - from) * y / 64).toString(16).padStart(2, "0"); }).join("")}`;

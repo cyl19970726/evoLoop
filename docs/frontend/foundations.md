@@ -115,7 +115,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `logo.svg` | 主标；Mac 客户端的应用图标也由它画出来（`apps/desktop/scripts/package.mjs`） |
+| `logo.svg` | 主标；Mac 客户端的应用图标各个大小都由它画出来（`apps/desktop/scripts/package.mjs`） |
 | `logo-dark.svg` | 深色界面用的，和 `logo.svg` 一样 |
 | `logo-small.svg` | 24px 及以下；浏览器标签页图标 `apps/workbench/public/favicon.svg` 是它的副本 |
 
