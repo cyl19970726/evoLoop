@@ -60,6 +60,17 @@ test("a turn that was stopped keeps the last words it said and how many files it
   // Of files the service keeps back only how many is known.
   const kept = (id: string, count: number) => edit(id, 3, [], { files: Array.from({ length: count }, () => ({ path: null, kind: "update", added: 1, removed: 0 })) });
   assert.deepEqual(stop([edit("e", 3, ["a.ts"]), kept("f", 3), kept("g", 1)]), ["", 4]);
+  // A patch the service tells by its first name and a number: the ones left out may be those another step names, and are not counted again.
+  const told = (id: string, second: number, line: string) => ran(id, second, "Command", { nativeKind: "commandExecution", preview: line });
+  assert.deepEqual(stop([told("e", 3, "apply_patch index.html 等 2 个"), told("f", 4, "apply_patch cat.css")]), ["", 2]);
+  assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 3 个")]), ["", 3]);
+  assert.deepEqual(stop([told("e", 3, "apply_patch a.ts 等 2 个"), edit("f", 4, ["b.ts", "c.ts", "d.ts"])]), ["", 4]);
+  // A command names a file bare: it may be one a change gave by its path, or one the service keeps back, and is then not another.
+  assert.deepEqual(stop([edit("e", 3, ["web/cat.css"]), told("f", 4, "apply_patch cat.css")]), ["", 1]);
+  assert.deepEqual(stop([kept("e", 1), told("f", 4, "apply_patch .env")]), ["", 1]);
+  assert.deepEqual(stop([edit("e", 3, ["a/index.ts", "b/index.ts"]), told("f", 4, "apply_patch page.ts")]), ["", 3]);
+  // One patch that names a file twice changed one.
+  assert.deepEqual(stop([told("e", 3, "apply_patch '*** Begin Patch *** Delete File: a.ts *** Add File: a.ts +x *** End Patch'")]), ["", 1]);
   assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
   // Words of another turn are not its last words.
   assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
@@ -379,6 +390,19 @@ test("stopped at a picture: the card is at that, not at the words before it; and
   const card = rows.findLast(row => row.kind === "failure"); assert.ok(card?.kind === "failure");
   assert.equal(card.at?.id, "i");
   assert.deepEqual(rows.flatMap(row => row.kind === "group" ? [row.cut] : []), [null]);
+  // Left open, it is what was cut off, also where the agent went on talking, or an earlier command never ended; one that is there was not.
+  const at = (...entries: WorkspaceEntry[]) => { const found = rowBuilder()([segment(entries, [turn("t1", { state: "interrupted" })])], closed, [], false).findLast(row => row.kind === "failure"); return found?.kind === "failure" ? found.at?.id : undefined; };
+  const open = ran("s", 1, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null }), after = said("b", 4, "assistant", "还在画");
+  assert.deepEqual([at(drawing, after), at(open, drawing), at(open, drawing, after), at({ ...drawing, state: "completed" } as WorkspaceEntry, after)], ["i", "i", "i", "b"]);
+  assert.equal(at(drawing, ran("s2", 4, "Command", { nativeKind: "commandExecution", state: "unknown", exitCode: null })), "s2", "the later of two left open");
+  // What was cut off last may be half done, and that is said on 今天 too: a picture begun before it does not take its place.
+  for (const more of [{ state: "failed", exitCode: -1 }, { state: "failed", exitCode: null }, { state: "unknown", exitCode: null }]) {
+    const entries = [drawing, ran("s3", 4, "Command", { nativeKind: "commandExecution", ...more })], stopped = rowBuilder()([segment(entries, [turn("t1", { state: "interrupted" })])], closed, [], false);
+    assert.deepEqual([at(...entries), stoppedWork(stopped, lastStop(stopped), false)?.halfDone], ["s3", true], JSON.stringify(more));
+  }
+  assert.equal(at(drawing, ran("e", 4, "File change", { nativeKind: "fileChange", state: "unknown", exitCode: null })), "e");
+  assert.equal(at(drawing, ran("w", 4, "Web search", { nativeKind: "webSearch", state: "unknown", exitCode: null })), "i", "a search of the web never says how it ended");
+  assert.equal(at(drawing, ran("d", 4, "Command", { nativeKind: "commandExecution" })), "i", "one that ended was not cut off");
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {

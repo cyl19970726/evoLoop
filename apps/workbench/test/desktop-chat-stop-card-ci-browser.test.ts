@@ -299,7 +299,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     const said = (n: number, more: object) => ({ ...words("message:m1", "把导出跑过", `t${n}`), nativeItemId: `q${n}`, occurredAt: at(n * 5), origin, ...more });
     const tries = (count: number, more: object, session = "idle") => chatOf(Array.from({ length: count }, (_, n) => said(n + 1, more)),
       Array.from({ length: count }, (_, n) => turn({ id: `t${n + 1}`, state: "failed", failure, origin, startedAt: at(n * 5 + 5), completedAt: at(n * 5 + 6) })), { session });
-    const waits = { state: "pending", blockedCode: "RATE_LIMITED", blockedReason: "RATE_LIMITED: 模型服务暂时没有容量（第 2 次，最多再试 12 次），5 分钟后自动重发，不用处理。", retryAt: at(20) };
+    const waits = { state: "pending", blockedCode: "RATE_LIMITED", blockedReason: "RATE_LIMITED: 模型服务暂时没有容量（第 2 次，最多再试 12 次），5 分钟后自动重发，不用处理。", retryAt: new Date(Date.parse(at(20)) + 20_000).toISOString() };
     const { page } = await open(t, dist, { chat: tries(2, waits), clock: at(17) });
     await card(page).getByRole("heading", { name: "被模型服务限流了", exact: true }).waitFor({ timeout: 5_000 });
     assert.equal(await card(page).count(), 1, "one card for all the tries");
@@ -314,8 +314,10 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     const line = await back.evaluate((element: Element) => { const range = document.createRange(); range.selectNodeContents(element); return range.getClientRects().length; });
     assert.equal(line, 1, "撤回 stands on one line");
     await page.setViewportSize({ width: 1280, height: 800 });
-    // That time has passed, and nothing is heard of it yet: when is not said any more.
+    // That time has passed, and nothing is heard of it yet: when is not said any more. Not on the minute, when the page is drawn again all the same.
     await pass(page, 3 * 60_000 + 1_000);
+    await card(page).getByText("第 2 次没成，16:20 再试", { exact: true }).waitFor({ timeout: 3_000 });
+    await pass(page, 20_000);
     await card(page).getByText("第 2 次没成", { exact: true }).waitFor({ timeout: 3_000 });
     // They wait for the service now, and go by themselves all the same: said on their line, and nothing to press.
     await push(page, "chat", { kind: "snapshot", snapshot: read(tries(2, { state: "pending", blockedCode: "DRAINING", blockedReason: "DRAINING: 服务正在收尾，稍后送到。" })) });

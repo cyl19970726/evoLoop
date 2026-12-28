@@ -17,6 +17,8 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 const calls: unknown[][] = [], note = (...call: unknown[]) => { calls.push(call); };
 const terminals: any[] = [...given.terminals ?? []], watching = new Map<string, (event: TerminalEvent) => void>();
 let previewState: ((state: PreviewState) => void) | null = null;
+// Written out: the module that has it brings its schemas, whose making the page's policy reports.
+let previewSaid = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, typedAt: null } as PreviewState;
 const none = { data: null, error: null, reading: false, again: () => undefined };
 /** Whether the agent has a Turn under way, as the test says. */
 let working = !!given.working;
@@ -87,7 +89,8 @@ const io: SceneIO = {
     at: async point => { note("at", point); return point.y > 530 ? { selector: "form.login > button.primary", text: "登录", rect: { x: 24, y: 540, width: 342, height: 44 } } : null; },
     // Answered as the test says; without a word from it, the first press of a session is asked about.
     outside: given.elsewhere ? null : async agreed => { note("outside", agreed); return (window as any).h.outside ?? (agreed ? "opened" : "ask"); },
-    watch: listener => { previewState = listener; return () => { previewState = null; }; },
+    // As the application does: how the page stands is said at once to whoever watches anew.
+    watch: listener => { previewState = listener; listener(previewSaid); return () => { previewState = null; }; },
   },
 };
 
@@ -117,7 +120,7 @@ function App() {
   calls, asked: () => [...asked], set: (key: string, value: unknown) => { reads.set(key, value); tell(); }, refuse: null,
   work: (value: boolean) => { working = value; tell(); },
   cover: async () => { (window as any).h.release = await coverPreview(); note("covered"); },
-  preview: (state: PreviewState) => previewState?.(state),
+  preview: (state: PreviewState) => { previewSaid = state; previewState?.(state); },
   terminal: (id: string, event: TerminalEvent) => watching.get(id)?.(event),
   output: (id: string, text: string) => watching.get(id)?.({ kind: "data", bytes: new TextEncoder().encode(text), replayed: false }),
 };

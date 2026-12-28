@@ -9,16 +9,7 @@ export const previewPort = z.number().int().min(1).max(65535);
 export const previewPath = z.string().max(4000).regex(/^\/[^\u0000-\u001f\u007f\\]*$/);
 export type PreviewRect = z.infer<typeof previewRect>;
 
-export interface PreviewState {
-  port: number | null; path: string; title: string; state: "loading" | "ready" | "failed";
-  /** Why it failed, or what the page tried that is not done here. */
-  message: string | null;
-  /** An address outside that the page asked to go to: it is opened in the person's own browser only when they say so. */
-  external: string | null;
-  /** When the page was last loaded, by this computer's clock. Null: none has been. */
-  loadedAt: number | null;
-}
-export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null };
+export * from "./preview-state";
 
 /** `ask`: nothing was opened; this session has to be asked first. */
 export type PreviewOutside = "ask" | "opened";
