@@ -161,4 +161,114 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await page.setViewportSize({ width: 1280, height: 640 });
     await page.getByRole("button", { name: "收起右半边" }).waitFor({ timeout: 5_000 });
   });
+
+  // ---- What is half done stays across a narrowing: the tab's content is only unseen ----------------------------------------------------------
+
+  const patch = "@@ -0,0 +1,3 @@\n+一\n+二\n+三\n";
+  const changed = { range: "uncommitted", base: "main", branch: "fix/x", files: [{ path: "a.txt", change: "add", added: 3, removed: 0, patch, patchTruncated: false }],
+    truncated: false, asOf: at(9), tree: "t", unavailable: null, undo: { available: false, reason: "" } };
+  const changes = { processes: listening(), changes: changed, "changes:uncommitted": changed, "changes:turn": { ...changed, range: "turn" }, "changes:branch": { ...changed, range: "branch" } };
+  /** A session's page at this width with a list of changes, its right half as said. */
+  async function reading(t: Parameters<typeof open>[0], width: number, kept: Record<string, unknown> = {}, talk: unknown = chat()) {
+    const opened = await open(t, dist, { chat: talk, resources: own, sceneReads: changes }), { page } = opened;
+    await page.evaluate((text: string) => {
+      const bridge = (window as any).evoloop, request = bridge.request, subscribe = bridge.subscribe;
+      (window as any).typed = [];
+      bridge.request = async (name: string, input: any) => {
+        if (name === "terminal.list") return { ok: true, value: { allowed: true, reason: null, items: [{ id: "term-1", title: "zsh", state: "open" }] } };
+        if (name === "terminal.input") { (window as any).typed.push(input.data); return { ok: true, value: null }; }
+        if (name.startsWith("terminal.")) return { ok: true, value: null };
+        const answer = await request(name, input);
+        return name === "place.read" ? { ok: true, value: { text } } : answer;
+      };
+      bridge.subscribe = (topic: any, listener: any) => topic.kind === "terminal" ? (queueMicrotask(() => listener({ kind: "state", state: "open" })), () => {}) : subscribe(topic, listener);
+    }, JSON.stringify({ open: true, wide: false, tab: "changes", pointed: null, ...kept }));
+    await page.setViewportSize({ width, height: 640 });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
+    await page.getByRole("heading", { name: "做个小店页面" }).waitFor({ timeout: 5_000 });
+    await settle(page);
+    return opened;
+  }
+  const resize = async (page: any, width: number) => { await page.setViewportSize({ width, height: 640 }); await settle(page); await page.waitForTimeout(100); };
+  const small = (page: any) => page.getByRole("textbox", { name: "对选中的说一句" });
+  const typed = (page: any): Promise<string> => page.evaluate(() => (window as any).typed.join(""));
+  const focused = (locator: any): Promise<boolean> => locator.evaluate((element: Element) => element === document.activeElement);
+
+  await t.test("what is half written by a pick is still there after narrowing and widening, and the box of the chat shows the pick meanwhile", async t => {
+    const { page } = await reading(t, 1280);
+    await page.locator("[data-gutter]").first().click();
+    await small(page).fill("这里改成");
+    await resize(page, 760);
+    await tab(page, "对话", true).waitFor({ timeout: 5_000 });
+    assert.equal(await small(page).isVisible(), false);
+    // Nothing stands on the tab now: the pick is on the box of the chat.
+    const chip = page.getByRole("group", { name: "带着选中的一处" });
+    await chip.waitFor({ timeout: 5_000 });
+    await resize(page, 1280);
+    await small(page).waitFor({ timeout: 5_000 });
+    assert.equal(await small(page).inputValue(), "这里改成");
+    assert.equal(await chip.count(), 0);
+  });
+
+  await t.test("a terminal left up takes no keys while the conversation is up, and takes none from the box when the window widens", async t => {
+    const { page } = await reading(t, 1280, { tab: "terminal" });
+    const shell = page.locator("textarea.xterm-helper-textarea");
+    await shell.waitFor({ state: "attached", timeout: 5_000 });
+    await shell.focus();
+    await resize(page, 760);
+    await tab(page, "对话", true).waitFor({ timeout: 5_000 });
+    await page.keyboard.type("ls");
+    assert.equal(await typed(page), "", "nothing unseen is typed into");
+    await box(page).click();
+    await page.keyboard.type("先写");
+    await resize(page, 1280);
+    await page.keyboard.type("完");
+    assert.equal(await box(page).inputValue(), "先写完");
+    assert.equal(await typed(page), "");
+  });
+
+  await t.test("a terminal first put up by widening does not take the cursor from the box", async t => {
+    const { page } = await reading(t, 760, { tab: "terminal" });
+    await box(page).click();
+    await page.keyboard.type("先写");
+    await resize(page, 1280);
+    await page.locator("textarea.xterm-helper-textarea").waitFor({ state: "attached", timeout: 5_000 });
+    await page.waitForTimeout(300);
+    await page.keyboard.type("完");
+    assert.equal(await focused(box(page)), true);
+    assert.equal(await box(page).inputValue(), "先写完");
+    assert.equal(await typed(page), "");
+  });
+
+  await t.test("a right side that filled the page, left for 对话 while narrow, comes back as two sides", async t => {
+    const { page } = await reading(t, 1100, { wide: true });
+    await resize(page, 760);
+    await tab(page, "改动", true).waitFor({ timeout: 5_000 });
+    await tab(page, "对话").click();
+    await box(page).click();
+    await page.keyboard.type("接着");
+    await resize(page, 1000);
+    assert.equal(await box(page).isVisible(), true);
+    assert.equal(await focused(box(page)), true);
+  });
+
+  await t.test("the conversation stands where it was left, whichever tab was up and however wide", async t => {
+    const long = chatOf([asked, ...Array.from({ length: 60 }, (_, n) => ({ ...reply(`第 ${n + 1} 段话。`), id: `p${n}` }))], [turn()], { session: "idle" });
+    const { page } = await reading(t, 760, {}, long);
+    const para = page.getByText("第 30 段话。", { exact: true });
+    await page.getByText("第 60 段话。", { exact: true }).waitFor({ timeout: 5_000 });
+    await para.evaluate((element: Element) => element.scrollIntoView({ block: "start" })).catch(() => {});
+    await settle(page);
+    await para.waitFor({ timeout: 5_000 });
+    const top = (await rect(para)).y;
+    await tab(page, "改动").click();
+    await settle(page);
+    await tab(page, /对话/).click();
+    await settle(page);
+    assert.ok(Math.abs((await rect(para)).y - top) < 2, `${(await rect(para)).y} was ${top}`);
+    await resize(page, 1280);
+    await resize(page, 760);
+    await para.waitFor({ timeout: 5_000 });
+    assert.ok(Math.abs((await rect(para)).y - top) < 60, `${(await rect(para)).y} was ${top}`);
+  });
 });
