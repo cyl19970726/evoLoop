@@ -7,6 +7,7 @@ import { Button, LoadingState } from "@evoloop/ui";
 import type { OwnSession, OwnSessionWork, OwnSessionWorkStep } from "@evoloop/contracts/own-sessions";
 import type { ConsumerObservation } from "@evoloop/contracts";
 import { shortDay } from "../../../shared/day";
+import { rowFor } from "../../../shared/team";
 import { stepNames, workShown, type StepMark, type StepTone } from "../../../shared/work";
 import { useLink, useResource, useResourceIf, useSpace, useZone } from "../../data/hooks";
 import { Asks, useTaskAsks } from "../task/Asks";
@@ -83,7 +84,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   const { rows, twice } = detail ? triedOf(detail, installedAt) : { rows: [], twice: false };
 
   const pr = own.pullRequest!;
-  const member = tester ? members.find(each => each.roleId === tester || each.sessionIds.includes(tester)) : undefined;
+  const member = tester ? rowFor(tester, members) : undefined;
   const watch = (work.step === "trying" || work.step === "to_use") && member && onOpenAgent;
   // Used, the Task is closed and there is nowhere left to say it was wrong.
   const wrong = work.step === "owner_only" && work.taskId && onOpenTask;

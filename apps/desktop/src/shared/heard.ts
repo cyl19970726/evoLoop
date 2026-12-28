@@ -148,6 +148,9 @@ export function heardToday({ day, members, file, decisions, me, since, mine }: {
   return { rows: [...rows.values()], all: all.sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)), outside, shared };
 }
 
+/** Whether a team file is in force: one always names somebody. Without it nobody is known by what they sign with, and that is no word of who belongs to the team. */
+export const hasTeamFile = (file: Pick<TeamFile, "members">): boolean => file.members.length > 0;
+
 /** What was said today and is in no line, and why. Null: nothing. */
 export const leftOutWords = ({ outside, shared }: Pick<HeardToday, "outside" | "shared">): string | null =>
   [outside && `${outside} 条，发的或收的不在团队里`, shared && `${shared} 条，几个人共用一个身份，分不出是谁`].filter(Boolean).join("；") || null;

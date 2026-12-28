@@ -1,12 +1,13 @@
 /** What 文档's pages read of a document besides its row: who wrote it, its words, and when it comes near the screen. */
 import { useEffect, useState, type RefObject } from "react";
 import { versionRead } from "../../../shared/docs";
+import { nameOf } from "../../../shared/team";
 import { ask, useLink, useResource, useResourceIf, useSpace } from "../../data/hooks";
 
 /** The name an actor goes by in the team; what the service calls it where the team does not know it. */
 export function useNameOf(): (actorId: string) => string {
   const me = useSpace().actorId, members = useResource("team").data?.members ?? [];
-  return actorId => actorId === me ? "你" : members.find(member => member.roleId === actorId || member.sessionIds.includes(actorId))?.name ?? actorId.replace(/^(?:role|agent)-/, "");
+  return actorId => actorId === me ? "你" : nameOf(actorId, members) ?? actorId.replace(/^(?:role|agent)-/, "");
 }
 
 export interface Words { words: string; whole: boolean; html: boolean; problem: string | null }
