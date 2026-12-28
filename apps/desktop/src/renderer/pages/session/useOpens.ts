@@ -170,7 +170,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
       }
     }
   };
-  /** The web files a Turn wrote, in the order written as far as its steps tell; a command's are for the service to say. */
+  /** The web files a Turn wrote, in the order written as far as its steps tell; a command's and another tool's are for the service to say. */
   const writtenBy = async (turnId: string, steps: Array<Extract<WorkspaceEntry, { kind: "tool" }>>): Promise<string[]> => {
     const byStep = steps.flatMap(step => (step.files ?? []).flatMap(file => file.kind === "delete" ? [] : file.movedTo ?? file.path ?? []));
     const reply = await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "changes", range: "turn" } });
@@ -181,7 +181,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   };
   const showFile = async (kept: Kept, turnId: string, entries: readonly WorkspaceEntry[], changed: boolean) => {
     const chosen = kept.chosen, had = kept.watched.opened.size, steps = entries.flatMap(entry => entry.kind === "tool" ? [entry] : []);
-    if (!changed && !steps.some(step => step.files?.length || ["edit", "command"].includes(stepKind(step)))) return;
+    if (!changed && !steps.some(step => step.files?.length || ["edit", "command", "tool"].includes(stepKind(step)))) return;
     const written = await writtenBy(turnId, steps);
     if (!written.some(isWebFile)) return;
     // A server that answers with a page is what is looked at; the file is not put beside it. Where it answers is not always its first page: asked
