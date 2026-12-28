@@ -67,8 +67,10 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const services = [...processes.data?.services ?? []].sort((a, b) => Number(a.by === "terminal") - Number(b.by === "terminal"));
   const [state, setState] = useState<PreviewState | null>(null);
   const before = lastShown.get(props.sessionId) ?? null;
+  // Where no port has been said, a page they have typed into is asked for again, not the first listed: coming back would lose what is in it.
+  const typedOn = state?.typedAt && (state.port === FILES || services.some(service => service.port === state.port)) ? state.port : null;
   // A file shown is still what is looked at, whatever listens; a server, for as long as it is listed.
-  const shownPort = port ?? (before === FILES || services.some(service => service.port === before) ? before : services[0]?.port ?? (state?.port === FILES ? FILES : null));
+  const shownPort = port ?? typedOn ?? (before === FILES || services.some(service => service.port === before) ? before : services[0]?.port ?? (state?.port === FILES ? FILES : null));
   if (shownPort !== null) lastShown.set(props.sessionId, shownPort);
   const fromTerminal = services.find(service => service.port === shownPort)?.by === "terminal";
 
@@ -90,12 +92,14 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const [typed, setTyped] = useState<string | null>(null);
   const pane = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), aside = useRef<HTMLDivElement>(null), picture = useRef<HTMLImageElement>(null);
   /** Read inside callbacks that outlive a drawing. */
-  const now = useRef({ port: shownPort, width, picking: false, preview });
-  Object.assign(now.current, { port: shownPort, width, preview });
+  /** The application has said how the page stands: nothing is asked of it before, or a page typed into could be put aside unseen. */
+  const known = state !== null;
+  const now = useRef({ port: shownPort, width, picking: false, preview, known });
+  Object.assign(now.current, { port: shownPort, width, preview, known });
 
   const show = useCallback(() => {
-    const element = frame.current, { port: to, width: wide, picking: held, preview: view } = now.current;
-    if (!element || !view || to === null || held || isCovered()) return;
+    const element = frame.current, { port: to, width: wide, picking: held, preview: view, known: said } = now.current;
+    if (!element || !view || !said || to === null || held || isCovered()) return;
     // Inside the frame's edge, where the still is drawn too: nothing moves when one takes the other's place.
     const box = element.getBoundingClientRect(), rect = { x: box.x + element.clientLeft, y: box.y + element.clientTop, width: element.clientWidth, height: element.clientHeight };
     if (rect.width < 1 || rect.height < 1) return;
@@ -146,7 +150,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     // A page that slides into place changes no size: where the frame came to rest is measured when it has stopped.
     document.addEventListener("animationend", show, true);
     return () => { observer.disconnect(); window.removeEventListener("resize", show); document.removeEventListener("animationend", show, true); };
-  }, [show, shownPort, width]);
+  }, [show, shownPort, width, known]);
 
   const leave = useCallback(() => {
     now.current.picking = false;

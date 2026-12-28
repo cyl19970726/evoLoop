@@ -29,10 +29,12 @@ export interface PreviewState {
   loadedAt: number | null;
   /** When the person last clicked or typed in a page of this view, by the same clock. Null: never. */
   usedAt: number | null;
-  /** When they last typed in the page that is loaded. Null: not in this one. */
+  /** When a key was last pressed in the page that stands here. Null: none has been, and nothing typed would be lost by leaving it. */
   typedAt: number | null;
+  /** They clicked or typed and the page then went elsewhere: it stands where they took it. */
+  wandered: boolean;
 }
-export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null, typedAt: null };
+export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null, typedAt: null, wandered: false };
 
 /** What is said of a page that no longer answers: it is read again only when the person asks, for that ends its process. */
 export const stuckPage = "页面没有响应。点刷新会停掉它重开。";

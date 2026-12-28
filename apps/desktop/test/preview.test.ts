@@ -5,6 +5,7 @@ import { connect, type Socket } from "node:net";
 import test, { type TestContext } from "node:test";
 import { WebSocket } from "ws";
 import { isLocalName, isPrivate, startProxy, type PreviewProxy } from "../src/main/preview-proxy";
+import { noPreview, typing } from "../src/shared/preview";
 import { duplexOver, Refused } from "../src/main/tunnel";
 import type { PreviewHost } from "../src/main/preview-host";
 import { requestHandler } from "../src/main/requests";
@@ -238,4 +239,9 @@ test("a tunnel that is refused is told in the service's words, and one taken bac
   stream.resume();
   await new Promise(done => stream.once("close", done));
   assert.equal(over, 2);
+});
+
+test("a key pressed in the view is typing, a click or scrolling is not, and a session starts with none", () => {
+  assert.deepEqual(["keyDown", "rawKeyDown", "mouseDown", "mouseWheel", "keyUp"].map(typing), [true, true, false, false, false]);
+  assert.equal(noPreview.typedAt, null);
 });

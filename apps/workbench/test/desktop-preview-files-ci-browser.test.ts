@@ -145,11 +145,49 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
     await tab(page, /预览/).click();
     await says(page, true, edit("index.html"));
-    await push(page, "preview", { ...nothing, port: 0, path: "/about.html", loadedAt: 1, usedAt: Date.now() + 1_000 });
+    await push(page, "preview", { ...nothing, port: 0, path: "/about.html", loadedAt: 1, usedAt: Date.now(), typedAt: Date.now(), wandered: false });
     await says(page, false, edit("index.html"), reply("做好了。"));
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe" && item[1].port === 0), undefined, { timeout: 5_000 });
     await settle(page);
     assert.deepEqual(await gone(sent), []);
+  });
+
+  await t.test("a page typed in is not turned to a file a later Turn writes while they are on another tab", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
+    await says(page, true, edit("index.html"));
+    await says(page, false, edit("index.html"), reply("做好了。"));
+    await wentTo(page, 1);
+    await push(page, "preview", { ...nothing, port: 0, path: "/index.html", loadedAt: 1, usedAt: Date.now(), typedAt: Date.now(), wandered: false });
+    await tab(page, "文件").click();
+    const second = (running: boolean) => chatOf([asked, edit("index.html"), reply("做好了。"), words("q2", "再做一页", "t2"), { ...edit("about.html"), id: "e2", nativeItemId: "e2", turnId: "t2" },
+      ...running ? [] : [{ ...reply("也做好了。"), id: "a2", nativeItemId: "a2", turnId: "t2" }]],
+    [turn(), turn({ id: "t2", startedAt: at(3), ...running ? { state: "running", completedAt: null } : { completedAt: at(4) } })], { session: running ? "working" : "idle" });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(true)) });
+    await settle(page);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(second(false)) });
+    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+    await settle(page);
+    assert.equal((await gone(sent)).length, 1);
+  });
+
+  await t.test("a server still running whose first page is no page keeps the file from being shown", async t => {
+    const said = await entered(t, { processes: listening([3000, -30]), "changes:turn": changes("index.html") });
+    await said.page.evaluate(() => { (window as any).notPages = ["3000/"]; });
+    await says(said.page, true, edit("index.html"));
+    await says(said.page, false, edit("index.html"), reply("接口页在 http://localhost:3000/docs"));
+    await wentTo(said.page, 1);
+    await said.page.waitForTimeout(500);
+    assert.deepEqual((await gone(said.sent)).map(go => [go[0], go[1]]), [[3000, "/docs"]]);
+
+    const on = await entered(t, { processes: listening([3000, -30]), "changes:turn": changes("index.html") });
+    await on.page.evaluate(() => { (window as any).notPages = ["3000/"]; });
+    await tab(on.page, /预览/).click();
+    await push(on.page, "preview", { ...nothing, port: 3000, path: "/app/", loadedAt: 1 });
+    await says(on.page, true, edit("index.html"));
+    await says(on.page, false, edit("index.html"), reply("改好了。"));
+    await on.page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe" && item[1].path === "/app/"), undefined, { timeout: 5_000 });
+    await settle(on.page);
+    assert.deepEqual(await gone(on.sent), []);
   });
 
   await t.test("somebody who turned to another tab in the Turn gets the mark alone", async t => {
