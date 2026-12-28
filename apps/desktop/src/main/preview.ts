@@ -5,8 +5,9 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { alreadyThere, byHand, FILES, filesHost, noPreview, ofFiles, stuckPage, typing, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { alreadyThere, byHand, FILES, filesHost, noPreview, ofFiles, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
+import { toLoad, watchTyping } from "./preview-page";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
@@ -94,8 +95,8 @@ export class Previews implements PreviewHost {
       if (entry.gone || entry.turn !== turn) return;
       this.put(entry);
       view.setVisible(true);
-      // One whose view was given up is opened where it was.
-      if (entry.asked !== port) this.load(entry, port, entry.asked === null && entry.state.port === port ? entry.state.path : "/");
+      const path = toLoad(entry.asked, entry.state, port);
+      if (path === null) entry.asked = port; else this.load(entry, port, path);
       this.trim();
     }).catch(() => this.tell(entry, { state: "failed", message: "预览没有开起来。" }));
   }
@@ -216,6 +217,8 @@ export class Previews implements PreviewHost {
     }
     entry.proxy?.close();
     entry.proxy = null; entry.made = null; entry.asked = null;
+    // What was typed went with the page. The view's own word that it went is no longer taken.
+    if (entry.state.typedAt !== null) this.tell(entry, { typedAt: null });
   }
   private trim(): void {
     const idle = [...this.entries].filter(([, entry]) => entry.view && !entry.shown).sort(([, a], [, b]) => a.used - b.used);
@@ -250,6 +253,8 @@ export class Previews implements PreviewHost {
     const contents = view.webContents;
     const say = (more: Partial<PreviewState>) => { if (entry.view === view) this.tell(entry, more); };
     shutContents(contents);
+    // Ahead of what says where the page is: the new address is not told with what was typed into the old one.
+    watchTyping(contents, say);
     contents.on("login", (event, _details, auth, callback) => {
       if (!auth.isProxy || auth.host !== "127.0.0.1" || auth.port !== proxy.port) return;
       event.preventDefault();
@@ -279,8 +284,7 @@ export class Previews implements PreviewHost {
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
       if (entry.view === view) entry.secure = url.startsWith("https:");
-      // Another page stands here now: what was typed into the one before went with it. A download, or an answer with nothing, leaves that one.
-      say({ ...where(url), ...taken(where(url)), typedAt: null, ...refused ? { state: "failed", message: entry.refusal } : {} });
+      say({ ...where(url), ...taken(where(url)), ...refused ? { state: "failed", message: entry.refusal } : {} });
       if (status < 400) forget();
       this.put(entry);
     });
@@ -288,12 +292,12 @@ export class Previews implements PreviewHost {
     contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: Date.now() }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
-      if (isMainFrame && code !== -3) say({ typedAt: null, state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
+      if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
     });
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
     // Said so that a page somebody is at is not read again or turned elsewhere under their hands (scene/stale.ts, session/useOpens.ts).
-    contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now(), ...typing(input.type) ? { typedAt: Date.now() } : {} }); });
-    contents.on("render-process-gone", () => say({ typedAt: null, state: "failed", message: "这个页面崩了。" }));
+    contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now() }); });
+    contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
   }
 
   private load(entry: Entry, port: number, path: string): void {
