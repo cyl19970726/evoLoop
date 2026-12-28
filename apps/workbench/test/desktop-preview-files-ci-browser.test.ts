@@ -223,4 +223,13 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "about.html"), undefined, { timeout: 5_000 });
     assert.equal((await gone(sent)).length, 1);
   });
+
+  await t.test("a web page a helper of the agent's wrote is shown too", async t => {
+    const helper = { ...command, id: "h1", nativeItemId: "h1", name: "Task", summary: "Task", preview: "做首页" };
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
+    await says(page, true, helper);
+    await says(page, false, helper, reply("做好了。"));
+    await wentTo(page, 1);
+    assert.deepEqual(await gone(sent), [[0, "/index.html", true]]);
+  });
 });
