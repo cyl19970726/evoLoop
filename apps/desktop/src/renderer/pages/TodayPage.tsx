@@ -187,12 +187,12 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     return !!id && whoIs(meant, id)?.name === yourSession ? yourSession : undefined;
   };
   // One's own Sessions at work stand there too: with only those running, the page said nothing was being done. Each as the side words it, so the
-  // two never differ: one that waits for the person is not at work.
+  // two never differ: one that waits for the person is not at work. One the person stopped stands there too, and says so.
   const waitedOn = sessionsWaitingForYou(decisions.data);
   const halted = useResources("recovery", (ownAsking.data ?? []).filter(item => item.state === "open" && item.activity === "blocked").map(item => item.sessionId));
   const atWork = (ownAsking.data ?? []).flatMap(item => {
     if (item.state !== "open") return [];
-    const asks = item.waitingYou || waitedOn.has(item.sessionId);
+    const asks = item.waitingYou || waitedOn.has(item.sessionId) || item.work?.step === "asks_owner";
     // One the person stopped rests until they say something: listed so that it is not lost, and not among what waits for them.
     if (!asks && stoppedByYou(item.activity, halted.get(item.sessionId))) return [{ item, id: item.id, title: item.title, word: "你让它停下了", dot: "bg-idle", stuck: false, rests: true, saidAt: item.lastAt }];
     if (item.activity !== "working") return [];
@@ -203,7 +203,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // The number is that of the ones the side writes 运行中. One whose Task is listed stands in the list as that Task, and not a second time.
   const runningSessions = atWork.filter(one => one.word === sessionStates.working.word).length;
   const listed = new Set(underWay.map(task => task.id)), hadBy = new Set(underWay.map(task => task.at?.has ?? (task.at?.step === "做" ? task.at.by : task.at?.step === "试" ? task.at.from : null)));
-  const sessions = atWork.filter(({ item }) => !(item.work?.taskId && listed.has(item.work.taskId)) && !hadBy.has(item.sessionId));
+  // One that rests stands there whatever its Task says: the line of a Task has no words for a stop by the person.
+  const sessions = atWork.filter(({ item, rests }) => rests || !(item.work?.taskId && listed.has(item.work.taskId)) && !hadBy.has(item.sessionId));
   // How many run is said only of a list that is read and not from before, or where it is known that there are none to read.
   const sessionsKnown = ownAllowed ? !!ownAsking.data && ownTrust !== "old" && !offline : ownOptions.data?.allowed === false || notThere(ownOptions);
   const ownMissed = ownAllowed && missed(ownAsking), ownOld = ownAllowed && stale(ownAsking);
@@ -316,7 +317,9 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const progressUnread = missed(stagesRead) || missed(milestonesRead);
   // Beside the heading: what the lines under it are, or nothing.
   const lines = beingDone.length, tasksSaid = doingWhole && doing && doing === lines ? doing : undefined;
-  const doingSaid = !sessions.length ? tasksSaid : !sessionsKnown ? undefined : !lines ? `${sessions.length} 个会话` : tasksSaid && `${tasksSaid} 件任务，${sessions.length} 个会话`;
+  // It counts what is being done: one that rests is on its line only.
+  const atIt = sessions.filter(one => !one.rests).length;
+  const doingSaid = !atIt ? tasksSaid : !sessionsKnown ? undefined : !lines ? `${atIt} 个会话` : tasksSaid && `${tasksSaid} 件任务，${atIt} 个会话`;
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">

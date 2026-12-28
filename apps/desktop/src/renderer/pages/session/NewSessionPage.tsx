@@ -56,9 +56,17 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const { efforts, effort } = depthOf(model, choices?.effort ?? null);
   useAskForDepths(!!model && model.efforts === undefined);
   const sent = choices?.sent ?? null;
-  // 只聊 is for the time it is picked: with a repository every new one starts with code. One sent and not answered stays as it was sent.
-  const [talk, setTalk] = useState<boolean | null>(null);
-  const mode: OwnSessionMode = !repository || (talk ?? sent?.body.mode === "talk") ? "talk" : choices?.mode && choices.mode !== "talk" ? choices.mode : "branch_new";
+  // 只聊 is for the time it is picked: with a repository every new one starts with code. One that left as 只聊, got no answer and still has its words
+  // in the box is still 只聊 on coming back, so that sending it again is the same one: judged once, as the page is come to, not as words are typed.
+  const [talk, setTalk] = useState<boolean | null>(null), judged = useRef(false);
+  useEffect(() => {
+    if (!choices || judged.current) return;
+    judged.current = true;
+    const waiting = choices.sent;
+    if (waiting?.body.mode !== "talk" || waiting.repicked) return;
+    void draftText(spaceId, draftKey).then(kept => { if (kept.trim() === waiting.body.text) setTalk(was => was ?? true); });
+  }, [choices, spaceId]);
+  const mode: OwnSessionMode = !repository || talk ? "talk" : choices?.mode && choices.mode !== "talk" ? choices.mode : "branch_new";
   const branch = mode === "branch_existing" ? choices?.branch ?? null : null;
   const offline = link.state === "offline" || link.state === "stopped";
 
@@ -71,9 +79,17 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
       if (kept.trim() !== sent.body.text) return setTrouble("上一次已经建成了。再按发送进去看。");
       writeDraft(spaceId, draftKey, "");
       void keep({ sent: null, branch: null });
+      setTalk(null);
       setTrouble(null);
     });
   }, [made, sent, spaceId, keep]);
+
+  const pickMode = (next: OwnSessionMode, picked: string | null) => {
+    setTalk(next === "talk");
+    // What left without an answer is no longer what the page goes by: on coming back the choice made since stands.
+    const since = sent ? { sent: { ...sent, repicked: next !== "talk" } } : null;
+    if (next !== "talk") void keep({ mode: next, branch: picked, ...since }); else if (since) void keep(since);
+  };
 
   const send = async () => {
     const words = text.trim();
@@ -145,7 +161,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
           {repository && mode !== "talk" && <Pick label={`仓库：${repository.name}`} onClose={back.onCloseAutoFocus} shown={<><GitBranch size={13} aria-hidden="true" className="flex-none" /><span className="truncate">{repository.name}</span></>}>
             {options.repositories.map(item => <Choice key={item.id} name={item.name} chosen={item.id === repository.id} onSelect={() => { back.chosen(); void keep({ repositoryId: item.id, branch: null }); }} />)}
           </Pick>}
-          {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={(next, picked) => { setTalk(next === "talk"); if (next !== "talk") void keep({ mode: next, branch: picked }); }} />}
+          {repository && choices && <Modes box={box} spaceId={spaceId} repositoryId={repository.id} mode={mode} branch={branch} onMode={pickMode} />}
           <span className="flex-1" />
           {model && <Pick label={`模型：${model.name}（${engineNames[model.runtime]}）`} align="end" whole wide={!!efforts.length} onClose={back.onCloseAutoFocus} shown={<><EngineMark engine={model.runtime} /><span className="min-w-[3em] truncate">{model.name}</span><HowHard effort={effort} /></>}>
             <Models models={options.models} chosen={model.model} onSelect={next => { back.chosen(); void keep({ model: next }); }} />

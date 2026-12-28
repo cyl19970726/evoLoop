@@ -1675,15 +1675,18 @@ test("today: a Session of one's own that is at work is listed under 正在做, a
   const held = (n: number, hold: unknown, onWords = false) => ({ [`resource:recovery:${uuid(800 + n)}`]: read({ gate: gate("blocked"), hold, onWords }) });
   const mine = { ...held(5, null, true), ...held(6, { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: true }) };
   const halted = await see({ ...quiet, ...sessions(own(5, "导出对账", { activity: "blocked" }), own(6, "批量改名", { activity: "blocked" })), ...mine });
-  const listed = halted.getByRole("region", { name: "正在做" });
-  await listed.getByText("你让它停下了").waitFor({ timeout: 5_000 });
-  assert.deepEqual(await rows(listed), ["值日表改两处 你的会话 · 运行中 19 分钟", "导出对账 你的会话 · 你让它停下了 19 分钟"]);
+  const under = halted.getByRole("region", { name: "正在做" });
+  await under.getByText("你让它停下了").waitFor({ timeout: 5_000 });
+  assert.deepEqual(await rows(under), ["值日表改两处 你的会话 · 运行中 19 分钟", "导出对账 你的会话 · 你让它停下了 19 分钟"]);
   assert.match(await numbers(halted), /没有等你的事.*会话运行中\s*1/);
-  await listed.getByRole("button", { name: /导出对账/ }).click();
+  // The heading counts what is being done, not what rests.
+  assert.match(await under.getByRole("heading").innerText(), /正在做\s*1 个会话/);
+  await under.getByRole("button", { name: /导出对账/ }).click();
   await halted.getByRole("heading", { name: "导出对账" }).waitFor({ timeout: 5_000 });
   // With nothing else at work it is still said that nothing is being done.
   const alone = await see({ ...quiet, "resource:ownOptions": allowed, "resource:ownSessions": read([own(5, "导出对账", { activity: "blocked" })]), ...mine });
   await alone.getByRole("region", { name: "正在做" }).getByText("你让它停下了").waitFor({ timeout: 5_000 });
+  assert.doesNotMatch(await alone.getByRole("region", { name: "正在做" }).getByRole("heading").innerText(), /个会话/);
   assert.match(await numbers(alone), /在做\s*0/);
 
   // Beside a Task: each counted as what it is. The number of Sessions is that of the ones the side says are at work; one whose Task is listed
