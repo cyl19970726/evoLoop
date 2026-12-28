@@ -3,6 +3,7 @@ import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpd
   WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
 import { turnFailure } from './turn-failure.js';
 import { withoutTexts } from './command-text.js';
+import { patchesOf } from './command-patches.js';
 import type { RuntimeBinding } from '@evoloop/contracts/runtime';
 
 const obj=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
@@ -99,7 +100,7 @@ function diffCounts(kind:WorkspaceFileChange['kind'],diff:string):{added:number;
   return {added,removed};
 }
 /**
- * The files of a `fileChange` Item with their added and removed line counts. The list stops at 200 files and the diffs (only when `detail`) at 20 KB a file
+ * The files of a `fileChange` Item, or of the patches in a command (command-patches.ts), with their added and removed line counts. The list stops at 200 files and the diffs (only when `detail`) at 20 KB a file
  * and 200 KB in all; the totals always cover every file, so a cut list still draws a correct summary.
  */
 export function mapFileChanges(changes:unknown,cwd:string,detail:boolean):{files:WorkspaceFileChange[];truncated:boolean;totals:WorkspaceFileChangeTotals}{
@@ -223,7 +224,10 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     }else if(item.type==='webSearch'){name='Web search';search=mapWebSearch(item);summary=webSearchSummary(search);}
     else if(item.type==='collabAgentToolCall'){name='Agent collaboration';summary=safe(item.tool)??name;}
     else if(item.type==='functionCallOutput'){name='Tool result';summary=safe(item.name)??name;}
-    const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):null;
+    // Over, whichever way: a command that failed may have patched files before it did.
+    const patches=item.type==='commandExecution'&&['completed','failed'].includes(state(item.status))
+      ?patchesOf(str(item.command)??'',str(item.aggregatedOutput),resolve(binding.cwd,str(item.cwd)??'')):null;
+    const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):patches?.changes.length?mapFileChanges(patches.changes,binding.cwd,detail):null;
     const command=item.type==='commandExecution'?commandPreview(item.command):null;
     const preview=command?command.preview:item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
       item.type==='webSearch'?previewText(search?.query??search?.url??''):
@@ -239,7 +243,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
       ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
       ...(fileChanges?{files:fileChanges.files,filesTruncated:fileChanges.truncated,changeTotals:fileChanges.totals}:{}),
-      ...(search?{search}:{})};
+      ...(patches?.trouble?{patch:patches.trouble}:{}),...(search?{search}:{})};
   }
   if(item.type==='imageView'){
     const imageName=displayFileName(item.path);

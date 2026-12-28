@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 /** Longer or deeper than anybody writes: such a line is not read. */
 const LIMITS = { chars: 200_000, depth: 20 };
 /** With one of these in front of a command, taking commands out would make another line of it. */
@@ -123,6 +125,28 @@ function patched(part: Part, before: string): string[] | null {
   if (!text || part.given.length > 1 || !alone.test(part.text) || !/^\s*\*\*\* Begin Patch\s*$/.test(text.split("\n", 1)[0]!) || before.startsWith("|") || part.joint.startsWith("|")) return null;
   // What a patch puts into a file starts with a sign or a space.
   return [...text.matchAll(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/gm)].map(([, name]) => name!.trim());
+}
+
+/** A patch on a line. `dir`: where the line had gone before it, from where it began; null when that is not sure. `told`: what it prints is not sent elsewhere. */
+export interface PatchGiven { text: string; dir: string | null; told: boolean }
+const goes = /^(?:cd|pushd|popd)(?:\s|$)/, plainly = /^cd\s+(?:'([^']+)'|"([^"$`\\]+)"|([^\s'"$`\\*?~<>(){}[\]-][^\s'"$`\\*?<>(){}[\]]*))$/;
+/** The patches of a line, in their order. None when the line is not surely read. */
+export function patchesIn(command: string): PatchGiven[] {
+  if (command.length > LIMITS.chars || !command.includes("<<")) return [];
+  try {
+    const all = new Reader(inner(command)).parts(), found: PatchGiven[] = [];
+    if (all.some(part => reserved.test(part.text))) return [];
+    let dir: string | null = "";
+    for (const [n, part] of all.entries()) {
+      const before = all[n - 1]?.joint ?? "";
+      if (patched(part, before)) found.push({ text: part.given[0]!, dir, told: !part.text.includes(">") });
+      // In a pipe or in the background it only moves itself.
+      if (!goes.test(part.text) || before === "|" || before === "|&" || ["|", "|&", "&"].includes(part.joint)) continue;
+      const to = plainly.exec(part.text), name = to && (to[1] ?? to[2] ?? to[3])!;
+      dir = !name || before === "||" ? null : posix.isAbsolute(name) ? name : dir === null ? null : posix.join(dir, name);
+    }
+    return found;
+  } catch (error) { if (error instanceof Unsure) return []; throw error; }
 }
 
 /**

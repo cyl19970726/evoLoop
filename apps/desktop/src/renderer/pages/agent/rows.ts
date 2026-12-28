@@ -64,6 +64,9 @@ export function stepTarget(step: Step): string {
 
 export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
 
+/** A command with a patch in it that did not go in: it is not told by how the command ended. */
+export const patchTrouble = (step: Step): string | null => step.kind !== "tool" || !step.patch ? null : step.patch === "failed" ? "补丁没打上" : "补丁没全打上";
+
 /** Nothing says that it ended: it may have been left in the middle. */
 export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === null && step.state !== "completed" && !failed(step);
 /** A command that was ended from outside, as the one at work is when the person stops: the engines write it down as one that failed, with no code of its own, or that of the signal. */
@@ -76,12 +79,14 @@ export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.file
  * may be one already given by its path or one kept back, and is then not counted again; the command says how many there are at least.
  */
 const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
-  if (turn.diffSummary) return turn.diffSummary.filesChanged;
-  const done = steps.filter(step => !failed(step)), base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  // What a command patched before it went on is changed also when the command failed, and is not in the engine's own count.
+  const beside = (step: WorkspaceTool) => isCommand(step) && !!step.files, counted = turn.diffSummary?.filesChanged ?? 0;
+  if (turn.diffSummary && !steps.some(beside)) return counted;
+  const done = steps.filter(step => !failed(step) || beside(step)), base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
   const changes = done.filter(step => step.files).map(filesOf), commands = done.filter(step => !step.files).map(filesOf);
   const paths = new Set(changes.flat().filter(Boolean)), seen = new Set([...paths].map(base));
   const bare = new Set(commands.flat().filter(name => name && !seen.has(base(name))).map(base));
-  return Math.max(paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.includes("") ? names.length : new Set(names).size));
+  return Math.max(counted, paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.includes("") ? names.length : new Set(names).size));
 };
 
 export function duration(ms: number): string {
@@ -119,6 +124,7 @@ export function groupSummary(steps: readonly Step[], running: boolean, cut: stri
     count.set(kind, (count.get(kind) ?? 0) + 1);
     if (failed(step) && step.id !== cut) failures += 1;
     if (kind === "edit" && step.kind === "tool") files += step.changeTotals?.files ?? (patched(step)?.length || 1);
+    else if (step.kind === "tool" && isCommand(step)) files += step.changeTotals?.files ?? 0;
   }
   const parts: string[] = [];
   const add = (kind: StepKind, words: (n: number) => string) => { const n = count.get(kind); if (n) parts.push(words(n)); };

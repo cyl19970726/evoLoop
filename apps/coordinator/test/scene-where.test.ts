@@ -41,6 +41,14 @@ test("it changed a file in another working tree: the pane lists that tree's chan
   assert.deepEqual((await w.get<SceneChanges>("changes?range=uncommitted")).body.files.map(f => f.path), ["home.txt"], "the owner's own Session stays where it is");
 });
 
+test("a patch written as a command, with another command after it, tells the tree as a change does; one that did not go in does not", async t => {
+  const w = await seat(t), id = w.turn();
+  const command = `apply_patch <<'E'\n*** Begin Patch\n*** Update File: ${join(w.one, "a.txt")}\n@@\n-a\n+b\n*** End Patch\nE\nls`;
+  const ran = (aggregatedOutput: string) => w.said("item/completed", id, { id: randomUUID(), type: "commandExecution", command, cwd: w.wt, status: "completed", exitCode: 0, aggregatedOutput });
+  ran("Failed to find expected lines in a.txt:\na\n"); assert.equal(await w.at(), w.wt);
+  ran(`Success. Updated the following files:\nM ${join(w.one, "a.txt")}\n`); assert.equal(await w.at(), w.one);
+});
+
 test("a file opened from the tree is read in the directory the tree is of; what is not there is not looked for elsewhere", async t => {
   const w = await seat(t), media = new SessionMediaService({ uow: { read: async (_p: string, work: (r: object) => unknown) => work({ getRuntimeSession: async (id: string) => ({ id, projectId, cwd: w.wt }) }) }, canWrite: () => true,
     directory: (project: string, session: string, cwd: string) => w.state.scene.directory(project, session, cwd) } as unknown as MediaServiceDeps);

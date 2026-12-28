@@ -125,11 +125,13 @@ export interface WorkspaceTool extends WorkspaceEntryBase {
   detailAvailable: boolean;
   detailReason: string | null;
   detail?: { input: string | null; output: string | null; error: string | null; resources: string[] };
-  /** A file-change step: its files with line counts (at most 200; `filesTruncated` says more were changed). Absent for other tools. */
+  /** A file-change step, or a command that patched files before it went on (`nativeKind` stays `commandExecution`): its files with line counts (at most 200; `filesTruncated` says more were changed). Absent for other tools. */
   files?: WorkspaceFileChange[];
   filesTruncated?: boolean;
   /** Totals over every changed file of the step, including those beyond the listed ones. */
   changeTotals?: WorkspaceFileChangeTotals;
+  /** A command with a patch in it that did not go in: `failed`, it changed nothing; `incomplete`, of several files or patches some may have been changed. The exit code may be that of another command on the line. */
+  patch?: 'failed' | 'incomplete';
   /** A web-search step: what was searched or opened. */
   search?: WorkspaceWebSearch;
   /** A command that is still running or has just run: the end of its output so far, redacted, for readers who may read this Session's tool previews. */
