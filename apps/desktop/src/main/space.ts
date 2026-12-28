@@ -9,6 +9,7 @@ import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type
 import type { GoalMap, GoalMapTask } from "../shared/goal-map";
 import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from "../shared/resources";
 import { stillWaiting, type TeamView } from "../shared/team";
+import { endOf, writtenZone } from "../shared/day";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "../shared/local";
 import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
@@ -148,6 +149,9 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private day: ReturnType<typeof setTimeout> | null = null;
+  private resting: ReturnType<typeof setTimeout> | null = null;
+  /** Of which member, and for which time the service gave, the list has been asked for again. */
+  private readonly retried = new Set<string>();
   private readonly untoldClock: ReturnType<typeof setInterval>;
   /** Readings asked for once more in a moment. */
   private readonly followed = new Set<ReturnType<typeof setTimeout>>();
@@ -220,6 +224,7 @@ export class Space {
     this.link.stop();
     if (this.expiry) clearTimeout(this.expiry);
     if (this.day) clearTimeout(this.day);
+    if (this.resting) clearTimeout(this.resting);
     clearInterval(this.untoldClock);
     for (const after of this.followed) clearTimeout(after);
     for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
@@ -240,7 +245,8 @@ export class Space {
         // What the event changes here and the position go into one transaction: after a crash the event comes again, or was handled.
         // A copy that cannot be written does not stop the event: it is worked out once more, for what is on screen.
         const touched = store.keep<ResourceRef[] | null>(() => { const refs = this.apply(frame); store.setPosition(frame.seq, frame.at); return refs; }, null) 
-          ?? [...affectedBy(frame).map(item => item.ref), ...frame.kind === "session.state" ? [{ name: "team" } as const] : []];
+          ?? [...affectedBy(frame).map(item => item.ref),
+            ...frame.kind === "session.state" || rereads(this.held<TeamView>("team") ?? undefined, frame, !!this.open.get("team:")?.reading) ? [{ name: "team" } as const] : []];
         for (const ref of touched) this.touched(ref);
         if (frame.kind === "object.changed" && frame.sessionId && ["message", "direct_input", "run"].includes(frame.objectType)) this.chats.touched(frame.sessionId);
         return;
@@ -529,15 +535,16 @@ export class Space {
     this.tell();
   }
   /**
-   * The day agreed for real use comes with nothing said of it, so the map, which says whom it then waits for, is asked for again. Looked at
-   * whenever what is counted changes, the map among it, and at the day itself.
+   * The day agreed for real use comes with nothing said of it, and so does the next day, by which the map counts how late a thing is: the map is
+   * asked for again. Looked at whenever what is counted changes, the map among it, and at the time itself.
    */
   private comes(): void {
     if (this.day) clearTimeout(this.day);
     this.day = null;
-    const map = this.held<GoalMap>("goalMap");
-    // Those the map could not have counted yet: its own time was before their day.
-    const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []));
+    const map = this.held<GoalMap>("goalMap"), zone = map && Date.parse(map.today) ? writtenZone(map.timeZone) : null;
+    // Those the map could not have counted yet: its own time was before their day. And the end of the day it was counted for.
+    const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []),
+      ...zone ? [endOf(map!.today, zone).getTime()] : []);
     if (!Number.isFinite(due)) return;
     // At the day; and where the service's clock is behind this one and its map still from before it, again after longer each time, up to a
     // quarter of an hour or so.
@@ -546,6 +553,23 @@ export class Space {
     if (wait > 0) { this.day = setTimeout(() => this.comes(), Math.min(wait, 2 ** 31 - 1)); return; }
     this.asked = { due, at: Date.now(), times: (before?.times ?? 0) + 1 };
     this.touched(mapRef);
+  }
+  /**
+   * The time a model is tried again goes by with nothing said of it where something else holds it back, as a pause for quota does: the list is
+   * asked for a while after, once for each time the service gave.
+   */
+  private retries(): void {
+    if (this.resting) clearTimeout(this.resting);
+    this.resting = null;
+    const now = Date.now(), waits = (this.held<TeamView>("team")?.members ?? []).flatMap(({ id, retryAt }) => {
+      const key = `${id} ${retryAt}`, at = Date.parse(retryAt ?? "") + (this.deps.overAgainMs ?? 15_000);
+      return Number.isFinite(at) && !this.retried.has(key) ? [{ key, at }] : [];
+    });
+    const gone = waits.filter(one => one.at <= now);
+    for (const { key } of gone) this.retried.add(key);
+    // Those still to come are looked at again once this reading has changed what is held.
+    if (gone.length) this.touched({ name: "team" });
+    else if (waits.length) this.resting = setTimeout(() => this.retries(), Math.min(Math.min(...waits.map(one => one.at)) - now, 2 ** 31 - 1));
   }
   /** Counted once for all that changed together, after it has. */
   private tell(): void {
@@ -556,7 +580,7 @@ export class Space {
   private reading<T>(ref: ResourceRef): Snapshot<T> | null { const item = this.open.get(keyOf(ref)); return item ? this.snapshot(item) as Snapshot<T> : null; }
   /** What waits for the person here: the decisions and questions, the Tasks, and the stops to end — the same as the number beside 今天. */
   private number(): void {
-    this.comes();
+    this.comes(); this.retries();
     const decisions = this.reading<DecisionsForMe>({ name: "decisions" });
     if (!decisions) return;
     const map = this.reading<GoalMap>(mapRef);

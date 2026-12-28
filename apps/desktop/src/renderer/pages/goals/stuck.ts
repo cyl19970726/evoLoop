@@ -3,6 +3,7 @@ import { goalTitle, placeNames, type GoalMap, type GoalMapTask, type TaskPlace }
 import { since } from "../today/order";
 import { byGoal, longestFirst } from "./layout";
 import { counted, placeOf } from "./look";
+import { stationOf } from "./stations";
 
 export interface Stuck {
   id: string; title: string; more: string | null;
@@ -30,7 +31,7 @@ export function stuck(map: GoalMap, now: number): Stuck[] {
   const loose = (byGoal(map).find(row => !row.goal)?.tasks ?? []).filter(task => task.place !== "cancelled");
   // One for each goal. Looking back on a stage is not the person's to do: it is said as it stands, in no colour of theirs.
   const reviews = map.goals.flatMap((goal): Stuck[] => {
-    const due = map.stages.filter(stage => stage.goalId === goal.id && stage.reviewForYou);
+    const due = map.stages.filter(stage => stage.goalId === goal.id && stationOf(map, stage).state === "counting");
     return due.length ? [{ id: `review:${goal.id}`, place: null, title: `${due.length === 1 ? `阶段「${due[0]!.name}」` : `${due.length} 个阶段`}统筹在数`, more: goalTitle(goal), taskIds: [], taskId: null, goalId: goal.id }] : [];
   });
   const group = (id: string, place: TaskPlace | null, tasks: GoalMapTask[], title: string, more: string | null): Stuck[] => tasks.length ? [{ id, place, title, more, taskIds: of(tasks), taskId: null }] : [];

@@ -40,9 +40,9 @@ export function meant({ actorId, members, signs, calledSo, onFile }: Among, iden
 export function meansOneOf(among: Among, of: readonly TeamMember[], called: string | undefined, identity: string | null | undefined, titleOf: (roleId: string) => string | undefined): boolean {
   if (identity === among.actorId) return false;
   if (identity && among.onFile) {
-    // One that several sign with tells them from the others, not from one another.
+    // Written for some of the team it is one of those and no other. Which, where several sign with it, is not told.
     const shared = among.onFile.identities.get(identity);
-    if (shared && shared.size > 1) return of.some(each => shared.has(each.id));
+    if (shared?.size) return of.some(each => shared.has(each.id));
     const one = meant(among, identity, called); return of.some(each => each.id === one?.id);
   }
   return called === undefined || of.some(each => called === each.name || called === titleOf(each.roleId));

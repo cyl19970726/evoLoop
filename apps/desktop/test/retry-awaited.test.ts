@@ -1,6 +1,6 @@
 /** A seat the service tries again by itself, and whom the goal map says a Task waits for, by identity. */
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SeatSummary } from "@evoloop/contracts/seats";
 import type { GoalMapTask } from "../src/shared/goal-map";
@@ -9,7 +9,7 @@ import { meansOneOf, memberFor, triedBy, whoIs, type Among } from "../src/shared
 import { rereads, teamOf, withSessionState } from "../src/main/team";
 import { memberNow, triesAt } from "../src/renderer/shell/state";
 import { uuid } from "./fixture/service";
-import { client, see, seeLink, service, signedIn, tempDir } from "./fixture/setup";
+import { client, see, seeLink, service, signedIn, tempDir, testCipher } from "./fixture/setup";
 
 const since = "2026-01-01T00:00:00Z", later = "2026-01-01T12:05:00Z";
 const roles = [{ id: "dev", state: "active", version: 1, createdAtUtc: since, proposal: { title: "开发" } }] as unknown as RoleRecord[];
@@ -52,7 +52,9 @@ const agent = (id: string, name: string, roleId: string) => ({ id, name, roleId,
 /** `written`: the identities of the team file and which of the team they are; `null`: the file is still being read. */
 const amongOf = (members: TeamMember[], written: Array<[string, string | null]> | null): Among => {
   const identities = written && new Map(written.map(([identity]) => [identity, new Set(written.flatMap(([each, id]) => each === identity && id ? [id] : []))] as const));
-  return { actorId: "me", members, lead: undefined, signs: new Map([...identities ?? []].flatMap(([identity, ids]) => ids.size === 1 ? [[identity, [...ids][0]!] as const] : [])),
+  // As `signers` has it: an identity that any other signs with, in the list or not, is nobody's.
+  const signs = new Map((written ?? []).flatMap(([identity, id]) => id && written!.every(([each, other]) => each !== identity || other === id) ? [[identity, id] as const] : []));
+  return { actorId: "me", members, lead: undefined, signs,
     onFile: identities && { identities, members: new Set([...identities.values()].flatMap(ids => [...ids])) },
     nameOf: () => null, calledSo: name => { const of = members.filter(each => each.name === name); return of.length === 1 ? of[0]! : null; }, owned: null };
 };
@@ -95,6 +97,8 @@ test("an identity several of the team sign with says it is one of them, not whic
   const second = agent("d", "验收乙", "try"), shared = amongOf([open, check, second], [["act", "b"], ["act", "d"], ["actor-a", "a"]]);
   const means = (of: TeamMember) => meansOneOf(shared, [of], "验收", "act", () => "验收");
   assert.deepEqual([means(check), means(second), means(open)], [true, true, false]);
+  // One of those who share it has no line in the list: the other is still one the map may mean.
+  assert.equal(meansOneOf(amongOf([open, check], [["act", "b"], ["act", null]]), [check], "验收", "act", () => "验收"), true);
   // Which of them is not told, so it goes by the name the map gives.
   assert.deepEqual([shown(whoIs(shared, null, "验收", "act")), memberFor(shared, "role-gone", "act", "验收")], [["验收", "验收"], null]);
 });
@@ -145,4 +149,55 @@ test("closed before the list is read again: it is read once the client is back",
   const back = client(t, dir), again = see<TeamView>(back, spaceId, { name: "team" });
   await back.start();
   await again.until(() => one(again)?.retryAt === retryAt, "read once back");
+});
+
+/** One agent of the team, resting until the time `given` answers, or not waiting at all. */
+async function resting(t: TestContext, given: () => string | undefined) {
+  const from = await service(t), sessionId = uuid(200);
+  const app = client(t, tempDir(t), testCipher, { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, overAgainMs: 100, link: { firstWaitMs: 20, silenceMs: 2000 } } });
+  from.routes = (_method, path) => path === "/seats" ? { status: 200, body: [{ projectId: uuid(1), seatId: uuid(500), roleId: uuid(100), name: "小开", createdAt: since, current: { sessionId }, sessionKey: `owned:${sessionId}`, ...given() ? { retryAt: given() } : {} }] } : null;
+  const spaceId = await signedIn(app, from), team = see<TeamView>(app, spaceId, { name: "team" }), link = seeLink(app, spaceId);
+  await team.until(item => item.freshness === "current"); await link.until(item => item.state === "online");
+  return { from, app, spaceId, team, sessionId, one: () => team.last!.data!.members.find(item => item.id === uuid(500))!, reads: () => from.requests.filter(path => path.endsWith("/seats")).length,
+    message: () => from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(900), revision: 2, sessionId, seatId: null }),
+    atRest: () => from.emit({ kind: "session.state", sessionId, sessionKey: `owned:${sessionId}`, seatId: uuid(500), state: "idle" }) };
+}
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+test("the time it is to be tried passes with nothing said: the list is read once more, a while after, and once for each time given", async t => {
+  const first = Date.now() + 1_500, second = first + 700, iso = (at: number) => new Date(at).toISOString();
+  let given = first;
+  const { one, reads, team } = await resting(t, () => iso(given)), before = reads();
+  given = second;
+  await team.until(() => one().retryAt === iso(second), "read after the first time");
+  await pause(1_200);
+  assert.equal(reads(), before + 2);
+  await pause(500);
+  assert.equal(reads(), before + 2, "not again for a time already asked about");
+});
+
+test("with the copy unwritable, what is told of one that waits still has the list read again", async t => {
+  let given: string | undefined = "2099-01-01T00:00:00Z";
+  const { app, spaceId, message, team, one } = await resting(t, () => given);
+  (app.opened(spaceId)!.store as unknown as { setPosition: () => void }).setPosition = () => { throw Object.assign(new Error("database or disk is full"), { errcode: 13 }); };
+  given = undefined;
+  message();
+  await team.until(() => one().retryAt === undefined, "read again");
+});
+
+test("told of a message while the list is being read: what that reading brings may be from before, and it is read once more", async t => {
+  let given: string | undefined = "2099-01-01T00:00:00Z", let_go = () => {};
+  const { from, message, atRest, reads, team, one } = await resting(t, () => given);
+  from.late.set("/seats", new Promise<void>(done => { let_go = done; }));
+  const before = reads();
+  atRest();
+  while (reads() === before) await pause(5);
+  await pause(20);
+  // The answer on its way was made with the wait still there.
+  given = undefined;
+  message();
+  await pause(50);
+  from.late.delete("/seats"); let_go();
+  await team.until(item => item.freshness === "current" && one().retryAt === undefined, "read once more");
+  assert.equal(reads(), before + 2);
 });

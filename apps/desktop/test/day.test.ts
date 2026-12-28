@@ -4,7 +4,7 @@ import test from "node:test";
 import { ServiceError, UnreachableError, type Api } from "../src/main/api";
 import { sources } from "../src/main/resources";
 import { readClosings, readZone } from "../src/main/today";
-import { clockTime, dayLabel, dayOf, everyMinute, headDate, midnightOf, readTime, shortDay, turned } from "../src/shared/day";
+import { clockTime, dayLabel, dayOf, endOf, everyMinute, headDate, midnightOf, readTime, shortDay, turned } from "../src/shared/day";
 
 // This computer is somewhere else than the project: whatever is by its clock shows.
 process.env.TZ = "America/Los_Angeles";
@@ -120,4 +120,12 @@ test("the line between two days says 今天, 昨天, or the date and weekday, by
   // A date is a date, however far the zone is from UTC.
   assert.equal(dayLabel("2026-12-23", "Pacific/Kiritimati", now), "12月23日周三");
   assert.equal(dayLabel("2026-12-24", null, now), "");
+});
+
+test("a day is over at the midnight that ends it in the zone, far zones and changed clocks among them", () => {
+  const over = (day: string, at: string) => endOf(day, at).toISOString();
+  assert.equal(over("2026-01-01", "Asia/Shanghai"), "2026-01-01T16:00:00.000Z");
+  assert.deepEqual([over("2026-01-01", "Pacific/Kiritimati"), over("2026-01-01", "Etc/GMT+12")], ["2026-01-01T10:00:00.000Z", "2026-01-02T12:00:00.000Z"]);
+  // A day of 23 hours: the clocks go forward in it.
+  assert.equal(over("2026-03-08", "America/Los_Angeles"), "2026-03-09T07:00:00.000Z");
 });
