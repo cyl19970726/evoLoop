@@ -23,8 +23,8 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
   const dist = await pages();
 
   /** A session's page, looked at once: what it lists and says then is known to it. `kept`: how its right half was left. */
-  async function entered(t: Parameters<typeof open>[0], kept: Record<string, unknown>, services: unknown = listening(), said: unknown[] = []) {
-    const opened = await open(t, dist, { chat: chat(...said), resources: own, sceneReads: { processes: services } }), { page } = opened;
+  async function entered(t: Parameters<typeof open>[0], kept: Record<string, unknown>, services: unknown = listening(), said: unknown[] = [], resources: typeof own = own) {
+    const opened = await open(t, dist, { chat: chat(...said), resources, sceneReads: { processes: services } }), { page } = opened;
     await page.evaluate((text: string) => {
       const bridge = (window as any).evoloop, request = bridge.request;
       bridge.request = async (name: string, input: unknown) => { const answer = await request(name, input); return name === "place.read" ? { ok: true, value: { text } } : answer; };
@@ -213,5 +213,60 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await enter(page, "做个小店页面");
     await marked(page);
     await tab(page, "改动", true).waitFor({ timeout: 5_000 });
+  });
+
+  /** The preview shows this port, with a key pressed in the page or only clicks and scrolling. */
+  const shows = (port: number, typed: boolean) => ({ port, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: Date.now(), typedAt: typed ? Date.now() : null });
+  const probed = (page: any, port: number) => page.waitForFunction((wanted: number) => (window as any).sent.some((item: any) => item[0] === "preview.probe" && item[1].port === wanted), port, { timeout: 5_000 });
+
+  await t.test("a page they have pressed a key in is not turned to a new address, nor marked", async t => {
+    const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await push(page, "preview", shows(3000, true));
+    await serve(page, listening([3000, -30], [3001, 1]));
+    await probed(page, 3001);
+    await settle(page);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("改好了：http://localhost:3000/shop"))) });
+    await probed(page, 3000);
+    await settle(page);
+    assert.deepEqual(await sent("preview.go"), []);
+    assert.equal(await tab(page, /有新的/).count(), 0);
+  });
+
+  await t.test("one only clicked and scrolled in is turned as before", async t => {
+    const { page } = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await push(page, "preview", shows(3000, false));
+    await serve(page, listening([3000, -30], [3001, 1]));
+    await goneTo(page, 3001);
+  });
+
+  await t.test("typed in, but what it shows can no longer be reached: turned", async t => {
+    const { page } = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await push(page, "preview", shows(3000, true));
+    await page.evaluate(() => { (window as any).notPages = [3000]; });
+    await serve(page, listening([3001, 1]));
+    await goneTo(page, 3001);
+  });
+
+  await t.test("a mark made before they typed is not acted on", async t => {
+    const picked = { kind: "preview", label: "button", where: ["http://localhost:3000/"], quote: "" };
+    const { page, sent } = await entered(t, { tab: "preview", pointed: picked }, listening([3000, -30]));
+    await serve(page, listening([3000, -30], [3001, 1]));
+    await marked(page);
+    await push(page, "preview", shows(3000, true));
+    await page.getByRole("group", { name: "带着选中的一处" }).getByRole("button", { name: "移除" }).click();
+    await page.waitForFunction(() => !document.querySelector('[role="tab"] .sr-only'), undefined, { timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual(await sent("preview.go"), []);
+  });
+
+  await t.test("come back to the session, the page typed in is asked for again, not the first listed", async t => {
+    const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30], [5173, -30]), [], { ...own, preview: shows(5173, true) });
+    const shownPorts = async () => [...new Set((await sent("preview.show")).map(input => input.port))];
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.show"), undefined, { timeout: 5_000 });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
+    await page.getByRole("heading", { name: "核对口径" }).waitFor({ timeout: 5_000 });
+    await enter(page, "做个小店页面");
+    await settle(page);
+    assert.deepEqual(await shownPorts(), [5173]);
   });
 });
