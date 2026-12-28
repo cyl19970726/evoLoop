@@ -267,6 +267,9 @@ test("one left running from before the latest check says nothing over it", async
   run("t8", "serve8", "npm run build && npm run preview"); run("t8", "test8", "npm test", { status: "failed", exitCode: 1 }); run("t8", "serve8", "npm run build && npm run preview", { status: "failed", exitCode: 143 }, false);
   assert.deepEqual(await check(), ["npm test", false], "it was killed: its code does not say which of the two failed");
   run("t9", "long9", "npm run build"); run("t9", "test9", "npm test", { status: "completed", exitCode: 0 }); run("t9", "long9", "npm run build", { status: "failed", exitCode: 2 }, false); assert.deepEqual(await check(), ["npm run build", false], "how it came out is known, and it ended last");
+  run("t10", "tail", "npm test 2>&1 | tail -20"); run("t10", "lint10", "npm run lint", { status: "completed", exitCode: 0 }); run("t10", "tail", "npm test 2>&1 | tail -20", { status: "completed", exitCode: 0 }, false);
+  assert.deepEqual(await check(), ["npm test", null], "it ran to its end, after the other: that its code tells nothing is said");
+  run("t11", "pull", "git pull && npm test"); run("t11", "lint11", "npm run lint", { status: "completed", exitCode: 0 }); run("t11", "pull", "git pull && npm test", { status: "failed", exitCode: 1 }, false); assert.deepEqual(await check(), ["npm test", null]);
   assert.equal((w.state.scene as unknown as { checksOpen: Map<string, unknown> }).checksOpen.size, 0, "nothing is kept of a Turn that is over");
 });
 test("a check of one Session says nothing over the one another Session runs", async t => {
