@@ -33,6 +33,12 @@ test("a group counts what was done, how long it took and what did not work", () 
   assert.equal(duration(3_600_000), "1 小时");
 });
 
+test("a record knows whether its turn is over; one whose turn is not among those read is not called over", () => {
+  const drawing = { ...common("i", 1), kind: "notice", label: "Image generation", body: "", state: "running" } as unknown as WorkspaceEntry;
+  const live = (...turns: WorkspaceTurn[]) => rowBuilder()([segment([drawing], turns)], closed, [], false).map(row => row.kind === "record" && row.live);
+  assert.deepEqual([live(turn("t1", { state: "running" })), live(turn("t1")), live()], [[true], [false], [true]]);
+});
+
 test("a row that did not change is the same object, so the list does not draw it again", () => {
   const first = said("q", 0, "input", "一"), second = said("r", 1, "assistant", "二");
   const build = rowBuilder();
