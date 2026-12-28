@@ -6,7 +6,7 @@
  */
 import { terminalOpenRequest, type Terminal, type TerminalList } from "@evoloop/contracts/terminal";
 import type { TerminalPush, TerminalRunning } from "./terminal";
-import { previewPath, previewPort, previewRect, type PickedElement, type PreviewOutside, type PreviewState, type PreviewStill } from "./preview";
+import { previewAt, previewPath, previewRect, type PickedElement, type PreviewOutside, type PreviewState, type PreviewStill } from "./preview";
 import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
@@ -329,11 +329,11 @@ export const requestSchemas = {
   "scene.restore": sceneRestoreRequest.extend({ spaceId, sessionId: z.uuid(), undoId: z.uuid() }),
   /** Asks the agent of one's own session to commit and open a pull request. `id` is the session's own id, not its Session's. */
   /** The preview (shared/preview.ts). `rect` is where its frame stands in the page; `width` null: as wide as that. */
-  "preview.show": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, rect: previewRect, width: z.number().int().min(200).max(2000).nullable() }),
+  "preview.show": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewAt, rect: previewRect, width: z.number().int().min(200).max(2000).nullable() }),
   "preview.hide": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath, /** The client asks by itself. */ keep: z.boolean().optional() }),
+  "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewAt, path: previewPath, /** The client asks by itself. */ keep: z.boolean().optional() }),
   /** Whether it answers with a web page: asked before the preview opens by itself. */
-  "preview.probe": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
+  "preview.probe": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewAt, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid(), /** The client asks by itself. */ itself: z.boolean().optional() }),
   /** A picture of it. The page shows the picture and then hides the view; `preview.show` brings it back. */

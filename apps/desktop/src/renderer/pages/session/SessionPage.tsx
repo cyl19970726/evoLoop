@@ -25,6 +25,9 @@ import { useSmallBox } from "./smallbox";
 import { justMade, notSent } from "./made";
 import { PrAgain } from "./PrAgain";
 import { useEdited } from "./useEdited";
+import { isWebFile } from "./opening";
+import { filePath } from "../scene/address";
+import { FILES } from "../../../shared/preview";
 import { useOpensPreview } from "./useOpens";
 import { useRoot } from "./useRoot";
 
@@ -67,12 +70,15 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); change({ ...more, tab: to }); }, [tab, touched, change]);
   const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
-  // A link of a reply to a file: a web page is for the preview, another is read among the files.
+  // A link of a reply to a file: a web page is shown in the preview, another is read among the files.
   const { root, need } = useRoot(session);
   const openLinked = useCallback((path: string) => {
-    if (/\.html?$/i.test(path)) return turn("preview", { open: true });
-    setFile({ path, whole: true }); turn("files", { open: true });
-  }, [turn]);
+    const read = () => { setFile({ path, whole: true }); turn("files", { open: true }); };
+    if (!isWebFile(path)) return read();
+    const page = { port: FILES, path: filePath(path) };
+    // Where the service cannot hand it out (an older one, or a file it does not serve) it is read as a file.
+    void ask("preview.probe", { spaceId, sessionId: session.sessionId, ...page }).then(reply => { if (reply.ok && reply.value) show(page); else read(); });
+  }, [turn, show, spaceId, session.sessionId]);
   const linked = useMemo(() => ({ root, need, open: openLinked }), [root, need, openLinked]);
   // Put aside or over: its conversation is read, and there is no box. One that is ending and held still needs its box, to be let go.
   const over = session.state === "kept" || session.state === "ended" || session.state === "ending" && chat.data?.session !== "blocked" ? session.state : null;

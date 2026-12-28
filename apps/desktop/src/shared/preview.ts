@@ -5,6 +5,14 @@ const size = z.number().min(0).max(20_000);
 /** Where the frame for it stands, in the page's own CSS pixels. */
 export const previewRect = z.strictObject({ x: z.number().min(-20_000).max(20_000), y: z.number().min(-20_000).max(20_000), width: size, height: size });
 export const previewPort = z.number().int().min(1).max(65535);
+/**
+ * Not a port: the files of the session's working directory, which the service hands out as they lie (`scene/page/tunnel`), shown where no server
+ * of the session's is. In the view they have a name of their own, which leads nowhere else.
+ */
+export const FILES = 0;
+export const filesHost = "page.localhost";
+/** A port, or FILES. */
+export const previewAt = z.union([z.literal(FILES), previewPort]);
 /** A path of the server that is shown: it can name no other one. */
 export const previewPath = z.string().max(4000).regex(/^\/[^\u0000-\u001f\u007f\\]*$/);
 export type PreviewRect = z.infer<typeof previewRect>;

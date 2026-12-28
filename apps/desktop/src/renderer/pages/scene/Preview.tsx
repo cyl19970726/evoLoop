@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
-import { readAddress } from "./address";
+import { fileShown, readAddress } from "./address";
+import { FILES } from "../../../shared/preview";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
@@ -62,12 +63,13 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   // The agent's first, then what the person started in the terminal. The one shown does not give way to another that appears.
   const services = [...processes.data?.services ?? []].sort((a, b) => Number(a.by === "terminal") - Number(b.by === "terminal"));
   const last = useRef<number | null>(null);
-  const shownPort = port ?? (services.some(service => service.port === last.current) ? last.current : services[0]?.port ?? null);
+  const [state, setState] = useState<PreviewState | null>(null);
+  // With no server listed, a file the view shows is still what is looked at, also after coming back.
+  const shownPort = port ?? (services.some(service => service.port === last.current) ? last.current : services[0]?.port ?? (state?.port === FILES ? FILES : null));
   last.current = shownPort;
   const fromTerminal = services.find(service => service.port === shownPort)?.by === "terminal";
 
   const [width, setWidth] = useState<number | null>(390);
-  const [state, setState] = useState<PreviewState | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   /** While a picture stands in for the view. */
   const [still, setStill] = useState<Still | null>(null);
@@ -204,7 +206,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   };
 
   // Where the view is: a page may have moved itself to another port of the session's, and is left there.
-  const at = shownPort === null ? "" : state?.port ? `localhost:${state.port}${state.path}` : `localhost:${shownPort}/`;
+  // A file is called by its name: its address is this computer's own making.
+  const at = shownPort === null ? "" : state?.port === FILES ? fileShown(state.path) : state?.port ? `localhost:${state.port}${state.path}` : shownPort === FILES ? "" : `localhost:${shownPort}/`;
   // Said of the page that was pressed on: gone with it, also when that page comes back.
   if (unopened && unopened.at !== at) setUnopened(null);
   const trouble = state?.state === "failed" ? state.message ?? "打不开这个地址。" : state?.message ?? null;
@@ -242,12 +245,12 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const marked = picked?.element ?? hover;
   const address = typed ?? at;
   const go = () => {
-    const to = readAddress(address, shownPort ?? 0);
+    const to = readAddress(address, shownPort ?? -1);
     setTyped(null);
     // What cannot be read as a place here is another machine's: said, not silently put back.
     setElsewhere(!to && !!address.trim());
     setTold(!to && !!address.trim());
-    if (!to || !to.port) return;
+    if (!to || to.port < 0) return;
     props.chose?.();
     setPort(to.port);
     preview?.go(to);
@@ -276,12 +279,12 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         {preview.outside && (
           <span className="relative flex-none">
             <IconButton ref={outsideButton} compact label="在浏览器里打开" icon={<ExternalLink aria-hidden="true" />} aria-haspopup="dialog" aria-expanded={leaving}
-              disabled={picking || shownPort === null || state?.state !== "ready" || state.port === null} onClick={() => { if (leaving) openLeaving(false); else void openOutside(false); }} />
+              disabled={picking || shownPort === null || state?.state !== "ready" || state.port === null || state.port === FILES} onClick={() => { if (leaving) openLeaving(false); else void openOutside(false); }} />
             {/* Its corner lies over the edge of the question under it. */}
             {leaving && <i aria-hidden="true" className="absolute left-1/2 top-[calc(100%+1px)] z-20 size-2.5 -translate-x-1/2 rotate-45 border-l border-t border-line-strong bg-card" />}
           </span>
         )}
-        {(services.length > 1 || fromTerminal) && (
+        {(services.length > 1 || fromTerminal || shownPort === FILES && services.length > 0) && (
           <DropdownMenu open={which} onOpenChange={openWhich}>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label="看哪个服务" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">

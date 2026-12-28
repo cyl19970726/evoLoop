@@ -4,15 +4,21 @@
  */
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { SceneChanges, SceneTree } from "@evoloop/contracts/scene";
+import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatView, Snapshot } from "../../../shared/bridge";
 import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
+import { fromRoot, linkedFile } from "../agent/files";
 import { linksIn } from "../agent/Markdown";
-import { localAddress } from "../scene/address";
-import { firstLook, look, take, type Address, type Found, type Look, type Watched } from "./opening";
+import { stepKind } from "../agent/rows";
+import { FILES } from "../../../shared/preview";
+import { filePath, localAddress } from "../scene/address";
+import { firstLook, isWebFile, look, take, webFile, type Address, type Found, type Look, type Watched } from "./opening";
 
-/** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. */
-interface Kept { watched: Watched; pending: Address | null; chosen: number }
+/** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. `over`: Turns
+ * that have ended and been looked at for a web file, or had ended before the first look. */
+interface Kept { watched: Watched; pending: Address | null; chosen: number; over: Set<string> }
 const memory = new Map<string, Kept>();
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -40,8 +46,8 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   const pending = useSyncExternalStore(subscribe, () => memory.get(key)?.pending ?? null);
   /** Been to this page before in this window, and not looked at it since coming back. */
   const returning = useRef(memory.has(key));
-  const now = useRef({ showing, held, open, gone: false });
-  Object.assign(now.current, { showing, held, open });
+  const now = useRef({ showing, held, open, gone: false, services: processes?.services ?? [] });
+  Object.assign(now.current, { showing, held, open, services: processes?.services ?? [] });
   useEffect(() => {
     now.current.gone = false;
     return () => { now.current.gone = true; const kept = memory.get(key); if (kept) kept.watched.left = true; };
@@ -67,12 +73,22 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
       .map(entry => ({ id: entry.id, turnId: entry.turnId, addresses: !all && entry.turnId === latest?.id && !kept!.watched.replies.has(entry.id)
         ? linksIn(entry.body).flatMap(href => localAddress(href) ?? []) : [] }));
     const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
-    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0 }); returning.current = false; return; }
+    if (!kept) {
+      memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0, over: new Set(turns.filter(turn => turn.state === "completed").map(turn => turn.id)) });
+      returning.current = false;
+      return;
+    }
     const found = look(kept.watched, { ...seen, replies: said(false) });
     // Come back in the middle of a Turn, or to one that ran while they were away: nothing of it turns the page by itself.
     if (returning.current) kept.watched.left = true;
     returning.current = false;
     if (found.length) void act(kept, found, kept.watched.turn);
+    // A Turn that is over, its last words whole: a web file it wrote is shown where no server answers.
+    if (latest?.state !== "completed" || kept.over.has(latest.id)) return;
+    const mine = segments.flatMap(segment => segment.entries).filter(entry => entry.turnId === latest.id);
+    if (mine.some(entry => entry.kind === "message" && entry.role === "assistant" && entry.truncated)) return;
+    kept.over.add(latest.id);
+    void showFile(kept, latest.id, mine, !!latest.diffSummary?.filesChanged);
   }, [ready, offline, chat.freshness, chat.data, processes, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = async (kept: Kept, found: Found[], turn: string | null) => {
@@ -95,6 +111,36 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
         await new Promise(done => setTimeout(done, again[tried]));
       }
     }
+  };
+  /** The web files a Turn wrote, in the order written as far as its steps tell; a command's are for the service to say. */
+  const writtenBy = async (turnId: string, steps: Array<Extract<WorkspaceEntry, { kind: "tool" }>>): Promise<string[]> => {
+    const byStep = steps.flatMap(step => (step.files ?? []).flatMap(file => file.kind === "delete" ? [] : file.movedTo ?? file.path ?? []));
+    const reply = await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "changes", range: "turn" } });
+    const said = reply.ok ? reply.value as SceneChanges : null;
+    if (!said || said.unavailable || said.turnId !== turnId) return byStep;
+    const order = new Map(byStep.map((path, index) => [path, index]));
+    return said.files.filter(file => file.change !== "delete").map(file => file.path).sort((a, b) => (order.get(a) ?? -1) - (order.get(b) ?? -1));
+  };
+  const showFile = async (kept: Kept, turnId: string, entries: readonly WorkspaceEntry[], changed: boolean) => {
+    const chosen = kept.chosen, steps = entries.flatMap(entry => entry.kind === "tool" ? [entry] : []);
+    if (!changed && !steps.some(step => step.files?.length || ["edit", "command"].includes(stepKind(step)))) return;
+    const written = await writtenBy(turnId, steps);
+    if (!written.some(isWebFile)) return;
+    // A server that answers with a page is what is looked at; the file is not put beside it.
+    if (await firstPage(now.current.services.map(service => ({ port: service.port, path: "/" })))) return;
+    const links = entries.flatMap(entry => entry.kind === "message" && entry.role === "assistant" ? linksIn(entry.body) : []);
+    const tree = links.some(href => href.startsWith("/")) ? await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "tree", path: "" } }) : null;
+    const root = tree?.ok ? (tree.value as SceneTree).root ?? null : null, names = new Set(written);
+    const path = webFile(written, links.flatMap(href => fromRoot(href, root) ?? linkedFile(href, names) ?? []))!;
+    const page = await firstPage([{ port: FILES, path: filePath(path) }]);
+    // Meanwhile they may have said which page, and then theirs stands.
+    if (!page || kept.chosen !== chosen) return;
+    // The next Turn has begun: said, and not turned to.
+    if (kept.watched.turn !== turnId) { if (!kept.watched.opened.size) keep(kept, page); return; }
+    const { showing, held, gone } = now.current;
+    const what = take(kept.watched, "file", page, gone || held || !showing && typingOnTheRight());
+    if (what === "open") { keep(kept, null); now.current.open(page); }
+    else if (what === "mark") keep(kept, page);
   };
   const firstPage = async (addresses: readonly Address[]): Promise<Address | null> => {
     for (const address of addresses) {
