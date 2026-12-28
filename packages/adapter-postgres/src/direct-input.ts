@@ -117,7 +117,7 @@ export class PgDirectInputs {
   }
   async reserve(projectId:string,sessionId:string,actorId:string,command:DirectInputCommand,
     grant:DirectInputGrant,fingerprint:string,origin?:"hub",
-    claim?:(tx:Pick<Transaction,"seats">)=>Promise<void>):Promise<{record:DirectInputRecord;created:boolean}>{
+    claim?:(tx:Pick<Transaction,"seats">)=>Promise<void>,profileRevisionId?:string|null):Promise<{record:DirectInputRecord;created:boolean}>{
     return this.transaction(projectId,async client=>{
       const prior=await client.query(`SELECT * FROM session_direct_input WHERE project_id=$1 AND
         (input_id=$2 OR operation_id=$3) FOR UPDATE`,[projectId,command.inputId,command.operationId]);
@@ -199,6 +199,10 @@ export class PgDirectInputs {
         if(await this.providerHeld(projectId,sessionId,client))
           throw new DomainError("PROVIDER_HELD","the model provider is paused (quota or authentication); queue the message instead, it goes out with the release");
         if(!grant.canStart)throw new DomainError("DIRECT_GRANT_MISSING","Direct start is not authorized");
+        // The Turn would be asked with the profile read before the Session was locked here (core session-messages `beginDispatch` says why that cannot be).
+        if(profileRevisionId!==undefined&&((await client.query("SELECT revision_id FROM session_execution_profile WHERE project_id=$1 AND session_id=$2",
+          [projectId,sessionId])).rows[0]?.revision_id??null)!==profileRevisionId)
+          return refuse("PROFILE_CHANGED: the model or the effort was changed before the input was added; saved as a queued ordinary message");
         const count=(await client.query(`SELECT count(*)::integer AS n FROM session_message_processing p
           JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
           WHERE p.project_id=$1 AND p.session_id=$2 AND m.sender_actor_id=$3
