@@ -2,7 +2,7 @@
  * Opens a session's preview by itself (opening.ts says when), or marks its tab where the person is at something else and keeps the address for when
  * they look. What has been seen is kept while the window lives, so that coming back to a page does not take a server or a reply for new.
  */
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { ChatView, Snapshot } from "../../../shared/bridge";
 import { alreadyThere, type PreviewState } from "../../../shared/preview";
@@ -47,23 +47,28 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   Object.assign(now.current, { showing, held, open });
   /** What the application says of the page the preview shows. */
   const shown = useRef<PreviewState | null>(null);
-  useEffect(() => { shown.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { shown.current = state; }); }, [spaceId, session.sessionId]);
+  useEffect(() => { shown.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { shown.current = state; setKnown(true); }); }, [spaceId, session.sessionId]);
   /** They have typed in it, or clicked in it since the latest Turn began: turning it elsewhere would lose that. */
   const used = () => !!shown.current?.typedAt || (shown.current?.usedAt ?? 0) >= (memory.get(key)?.since ?? Infinity);
+  /** The application has said how the page stands: nothing waiting is put over it before that is known. */
+  const [known, setKnown] = useState(false);
+  /** The address is that of the page they are looking at: nothing new to them. On another tab they do not see it, and it is marked. */
+  const onIt = (page: Address) => !now.current.gone && now.current.showing && !!shown.current && alreadyThere(shown.current, page.port, page.path);
   useEffect(() => {
     now.current.gone = false;
     return () => { now.current.gone = true; const kept = memory.get(key); if (kept) kept.watched.left = true; };
   }, [key]);
-  // On the preview already, or come to it by its mark: only the address changes, and the mark goes with it.
-  const was = useRef(false);
+  // On the preview already, or come to it by its mark: only the address changes, and the mark goes with it. Found on it when they come back to
+  // the page is not coming to it: what they typed there is still in it.
+  const was = useRef(showing);
   useEffect(() => {
     // Coming to it is asking for what was found. One they have stayed on and used is not turned.
     const stayed = was.current && showing; was.current = showing;
     const kept = memory.get(key);
-    if (!ready || !showing || held || !pending || !kept || stayed && used()) return;
+    if (!ready || !known || !showing || held || !pending || !kept || stayed && used()) return;
     keep(kept, null);
     now.current.open(pending);
-  }, [ready, showing, held, pending, key]);
+  }, [ready, known, showing, held, pending, key]);
 
   useEffect(() => {
     if (!ready || offline || chat.freshness !== "current" || !chat.data || !processes || processes.unavailable) return;
@@ -95,13 +100,12 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
         // They have said which page since this was asked: theirs stands.
         if (kept.chosen !== chosen) return;
         // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
-        if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size) keep(kept, page); return; }
+        if (kept.watched.turn !== turn) { if (page && !kept.watched.opened.size && !onIt(page)) keep(kept, page); return; }
         if (page) {
           const { showing, held, gone } = now.current;
           const what = take(kept.watched, from, page, gone || held || (showing ? used() : typingOnTheRight()));
           if (what === "open") { keep(kept, null); now.current.open(page); }
-          // The page they are on is nothing new to them.
-          else if (what === "mark") keep(kept, shown.current && alreadyThere(shown.current, page.port, page.path) ? null : page);
+          else if (what === "mark") keep(kept, onIt(page) ? null : page);
           break;
         }
         if (tried === again.length) break;
