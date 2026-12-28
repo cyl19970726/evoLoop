@@ -313,6 +313,9 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
   await t.test("why it could not be asked is still said after the page has tried again by itself", async t => {
     const { page } = await entered(t);
     await shows(page);
+    // The one beside 重读, which is taken down while the page is read again: the address is one the person said.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(true, { ...words("a", "[看页面](http://localhost:3000/)"), role: "assistant" })) });
+    await page.getByRole("link", { name: "看页面" }).click();
     await shows(page, { state: "failed", message: "打不开这个地址。" });
     await serving(page, gone);
     await page.evaluate(() => { (window as any).fails = { "chat.send": { code: "UNAVAILABLE", message: "现在送不出去。" } }; });
