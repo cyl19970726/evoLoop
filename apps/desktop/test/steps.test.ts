@@ -595,3 +595,13 @@ test("a Session of the person's own has it, though it was given to nobody: it is
   // At work is who makes it: that says nothing of who is to close it.
   assert.equal(flowOf([task("a", row("awaiting_close", { since: ago(300), delivery: passed }))], [], { ...known, map: new Map([place("a", { working: true })]) }, now).long.length, 1);
 });
+
+test("a Task a Session of one's own took without being given it is not said to stand with whoever's it is, and nobody is named for it", () => {
+  const back = standsAt(row("rework", { sentBack: true, delivery: sentBack, assignment: null, responsible: { kind: "role", id: "role-dev", label: "" } }));
+  assert.equal(back.unheld, true);
+  assert.equal(standsAt(row("running")).unheld, undefined, "given to somebody");
+  const place = (working: boolean) => new Map([["a", { id: "a", place: "rework", working, owner: "role-dev" } as GoalMapTask]]);
+  const seen = (working: boolean) => { const flow = flowOf([{ id: "a", title: "甲", at: back }], [], { ...known, map: place(working), stands: id => id === "role-dev" }, now); const item = [...flow.long, ...flow.fine, ...flow.rest][0]!; return [!!item.halted, item.by]; };
+  assert.deepEqual(seen(false), [true, "role-dev"], "nobody is at it, and whose it is stands still");
+  assert.deepEqual(seen(true), [false, null], "at work, and nobody given it: a Session of a person's own has it");
+});
