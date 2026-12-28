@@ -46,7 +46,7 @@ Document Table 与 Git 正式文档的连接按[项目数据](../architecture/pr
 
 确认一项过程结论值得长期使用后，先看它回答读者哪一个问题，再改该页的唯一正文：目标和判据归产品定义，完整跨 Session 接力归核心场景及其所指的各页，Role/Task/Run 与数据权威归项目数据和合同，实际命令归 Agent CLI，工程检查归开发规范，当前做到哪里归阶段路线。原过程 Document、Task、PR 与使用观察保留固定修订和失败历史；在正文只写已成立的规则、适用版本和未验边界，不复制逐次 Run 流水账。领域责任者维护自己的页，Leader 安排跨域顺序，实际验收由 Task 声明的验收方完成；小修无需让所有领域重复审批。
 
-**图随所属事实改。** 页里还在用的图，事实变了就改图源、重生成交互图和预览图，不只手改生成物；改后在浏览器核宽窄屏可读。四张[产品卫星图](../product/definition.md#四张产品卫星图)的源是 `assets/company-*-loop.workflow.json`，任务状态图的源是 `assets/task-states.lifecycle.json`，架构各页的图以 `assets/` 下各自的图源为权威。见[架构图与正文的位置](#架构图与正文的位置)。
+**图随所属事实改。** 页里还在用的图，事实变了就改图源、重生成交互图和预览图，不只手改生成物；改后在浏览器核宽窄屏可读。四张[产品卫星图](../product/definition.md#四张产品卫星图)的源是 `assets/company-*-loop.workflow.json`，全图的源是 `assets/core-model-map.architecture.json`，任务状态图的源是 `assets/task-states.lifecycle.json`，架构各页的图以 `assets/` 下各自的图源为权威。见[架构图与正文的位置](#架构图与正文的位置)。
 
 ## 吸收检查
 

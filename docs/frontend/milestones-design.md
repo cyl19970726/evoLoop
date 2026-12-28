@@ -30,10 +30,11 @@
 
 ## 三、验证阶梯（M0 到 M4）
 
-`GET /api/projects/:projectId/ladder` 从**该项目登记的仓库**读 `docs/roadmap.md`，读法、字段和错误码见 [Agent CLI](../development/agent-cli.md) 的“验证阶梯”。页面规则：
+`GET /api/projects/:projectId/ladder` 从**该项目登记的仓库**读 `docs/roadmap.md`，读法、字段和错误码见 [Agent CLI](../development/agent-cli.md) 的“验证阶梯”。现在没有页面显示验证阶梯，接口还在；下面是要显示时的页面规则：
 
 - 没有路线图的项目（`available:false`）不渲染阶梯，也不写“读不到”；只有读文件出错才写“阶梯读不到”。不得给别的项目显示 evoLoop 的 M0 到 M4。
 - 没有阶段补某一级时写“暂无阶段补这一级”，不隐藏。
+- 页面写 `source.commit` 的短哈希，让人看出读的是哪一版路线图。
 
 ## 四、版面
 
@@ -48,7 +49,7 @@
 | 阶段还没有任务 | “还没有任务”，不写“进行 0 · 卡住 0” |
 | 没有任何登记了短名的阶段 | 整块写“这个项目还没有阶段”，给提出阶段的入口，不画空表 |
 
-只有一行标“当前”。
+只有一行标“当前”。“已到期待回看”旁写明按哪天算：“按 <timeZone> 的 <today> 算”。
 
 ## 五、状态词与推导
 
