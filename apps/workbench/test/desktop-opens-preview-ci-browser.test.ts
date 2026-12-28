@@ -417,4 +417,16 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("开好了，在 `http://localhost:3000/page/`"))) });
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].path === "/page/"), undefined, { timeout: 5_000 });
   });
+
+  await t.test("gone back by its button, it stays on the page they went back to", async t => {
+    const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("开好了：http://127.0.0.1:3000/page/"))) });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go"), undefined, { timeout: 5_000 });
+    await push(page, "preview", atRoot(3000, { path: "/page/" }));
+    await page.getByRole("button", { name: "后退" }).click();
+    await push(page, "preview", atRoot(3000));
+    await settle(page);
+    await page.waitForTimeout(500);
+    assert.deepEqual(await paths(sent), ["/page/"]);
+  });
 });

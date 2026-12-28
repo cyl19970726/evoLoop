@@ -93,6 +93,34 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     await marked(page).waitFor({ state: "detached", timeout: 5_000 });
   });
 
+  await t.test("what was typed before the Turn began is not lost to its change", async t => {
+    const { page, sent } = await entered(t);
+    await shows(page, { usedAt: 1, typedAt: 1 });
+    await says(page, true, edit);
+    await says(page, false, edit);
+    await marked(page).waitFor({ timeout: 5_000 });
+    assert.equal(await reloads(sent), 0);
+  });
+
+  await t.test("a service started again on the same port does not read a page typed into", async t => {
+    const { page, sent } = await entered(t, {}, { processes: { ...listening, services: [{ ...listening.services[0], since: at(10) }] } });
+    await shows(page, { loadedAt: Date.now() - 60_000, usedAt: 1, typedAt: 1 }, []);
+    await page.waitForTimeout(300);
+    assert.equal(await reloads(sent), 0);
+    // With nothing typed in it, it is.
+    await shows(page, { loadedAt: Date.now() - 50_000 }, []);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
+
+  await t.test("what another tool wrote, as a helper of the agent's does, is asked about too", async t => {
+    const helper = { ...command, id: "h1", nativeItemId: "h1", name: "Task", summary: "Task", preview: "改首页" };
+    const { page } = await entered(t, {}, { "changes:turn": changes([{ path: "index.html", kind: "modified", added: 1, removed: 1 }]) });
+    await shows(page);
+    await says(page, true, helper);
+    await says(page, false, helper);
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
+  });
+
   await t.test("with an element picked and not yet sent the page is left, and marked", async t => {
     const picked = { kind: "preview", label: "button", where: ["http://localhost:3000/"], quote: "" };
     const { page, sent } = await entered(t, { pointed: picked });
@@ -190,14 +218,15 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
   const tree = { items: [], truncated: false, root: "/work/shop" };
   const button = (page: any, name: string) => page.getByRole("button", { name, exact: true });
 
-  await t.test("a full path into the working directory opens the file: a web page turns to the preview, another to the files", async t => {
+  await t.test("a full path into the working directory opens that file among the files, a web page as another", async t => {
     const { page, sent } = await entered(t, { tab: "changes" }, { tree });
     await says(page, false, edit, answer);
     await button(page, "说明").click();
     await page.getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "docs/notes.md"), undefined, { timeout: 5_000 });
     await button(page, "看页面").click();
-    await page.getByRole("tab", { name: /预览/, selected: true }).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "index.html"), undefined, { timeout: 5_000 });
+    await page.getByRole("tab", { name: "文件", selected: true }).waitFor({ timeout: 5_000 });
     assert.equal(await button(page, "别处的").count(), 0);
     assert.equal(await button(page, "出去的").count(), 0);
     assert.equal((await sent("scene.read")).filter(input => input.read.name === "tree" && input.read.path === "").length >= 1, true);
