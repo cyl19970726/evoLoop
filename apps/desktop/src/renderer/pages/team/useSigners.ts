@@ -13,7 +13,8 @@ export function useSigners(members: readonly TeamMember[]): { signs: ReadonlyMap
   const signs = useMemo(() => new Map(file ? [...signers(members, file)].filter(([id]) => id !== actorId) : []), [file, members, actorId]);
   return { signs, nameOf: id => {
     const written = id === actorId ? [] : file?.members.filter(one => one.actorId === id) ?? [];
-    if (written.length) return members.find(member => member.id === signs.get(id))?.name ?? (written.length === 1 ? written[0]!.name : null);
+    // One that has no line in the list goes by what the page of a Task calls them: the name in the file is for the file.
+    if (written.length) return members.find(member => member.id === signs.get(id))?.name ?? (written.length === 1 ? knownName(id, actorId, members) ?? written[0]!.name : null);
     // An identity as it stands is no name: before the file is read it may be anybody's.
     return file || id === actorId || id.startsWith("schedule:") || members.some(member => isSeatOf(member, id)) ? knownName(id, actorId, members) : null;
   } };

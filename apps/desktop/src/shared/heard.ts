@@ -49,14 +49,17 @@ export interface Heard { id: string; at: string; from: string; to: string | null
 export interface HeardRow { id: string; /** Null: one agent of its own, and `id` is `TeamMember.id`. */ squad: string | null; own: number; others: number; lead: number; you: number; /** Of `you`: those that still wait. */ waits: number }
 export interface HeardToday { rows: HeardRow[]; /** Newest first. */ all: Heard[]; /** In no row and not among them: sent by or to somebody who is not of the team. */ outside: number; /** The same: signed with what several of them sign with. */ shared: number }
 
-/** Which of the list one that is written down is: the only one of the role, else the one whose Session is named. */
-const seatIn = (members: readonly TeamMember[], { roleId, sessionId }: TeamFile["members"][number]): TeamMember | undefined => {
-  const own = members.filter(member => member.roleId === roleId);
-  return own.length === 1 ? own[0] : own.find(member => sessionId && member.sessionIds.includes(sessionId));
+/**
+ * Which of the list one that is written down is: the one whose Session is named; else the only one of the role, unless another that is written down
+ * is that one by its Session. Then this one has no line in the list: a Session of its own may work under the role of somebody else.
+ */
+const seatIn = (members: readonly TeamMember[], file: Pick<TeamFile, "members">, { roleId, sessionId }: TeamFile["members"][number]): TeamMember | undefined => {
+  const own = members.filter(member => member.roleId === roleId), sits = (id: string | null) => own.find(member => id !== null && member.sessionIds.includes(id));
+  return sits(sessionId) ?? (own.length === 1 && !file.members.some(one => one.roleId === roleId && sits(one.sessionId)) ? own[0] : undefined);
 };
 /** By name of the file, who that is of the list. Not by what they sign with: several may sign alike, and belong together all the same. */
 export const seatsOf = (members: readonly TeamMember[], file: TeamFile): Map<string, TeamMember> =>
-  new Map(file.members.flatMap(one => { const seat = seatIn(members, one); return seat ? [[one.name, seat] as const] : []; }));
+  new Map(file.members.flatMap(one => { const seat = seatIn(members, file, one); return seat ? [[one.name, seat] as const] : []; }));
 /** The squad of each, by `TeamMember.id`. The one all of them report to stands above, wherever it is written down. */
 export function squadOf(members: readonly TeamMember[], file: TeamFile): Map<string, string> {
   const seats = seatsOf(members, file), of = new Map<string, string>();
@@ -67,7 +70,7 @@ export function squadOf(members: readonly TeamMember[], file: TeamFile): Map<str
 /** Everybody who signs with an identity. Null among them: written down, and not in the list. */
 function signing(members: readonly TeamMember[], file: TeamFile): Map<string, Set<string | null>> {
   const found = new Map<string, Set<string | null>>();
-  for (const one of file.members) (found.get(one.actorId) ?? found.set(one.actorId, new Set()).get(one.actorId)!).add(seatIn(members, one)?.id ?? null);
+  for (const one of file.members) (found.get(one.actorId) ?? found.set(one.actorId, new Set()).get(one.actorId)!).add(seatIn(members, file, one)?.id ?? null);
   return found;
 }
 const only = (ids: ReadonlySet<string | null> | undefined): string | null => ids?.size === 1 ? [...ids][0]! : null;
@@ -89,7 +92,7 @@ export function heardToday({ day, members, file, decisions, me, since, mine }: {
   // Whose a Session was when it was read may say less than the list does now: a seat it was given to since.
   const at = (sessionId: string) => { const id = day.owners[sessionId]; return id && here.has(id) ? id : members.find(member => member.sessionIds.includes(sessionId))?.id ?? null; };
   // Two that are written down and have one line in the list between them: what one says to the other looks like words to oneself.
-  const seats = file.members.flatMap(one => seatIn(members, one)?.id ?? []), twice = new Set(seats.filter((id, n) => seats.indexOf(id) !== n));
+  const seats = file.members.flatMap(one => seatIn(members, file, one)?.id ?? []), twice = new Set(seats.filter((id, n) => seats.indexOf(id) !== n));
   const all: Heard[] = []; let outside = 0, shared = 0;
   /** Not known by whom: because several sign so, or because it is nobody of the team. */
   const leftOut = (actorId: string) => { if ((signs.get(actorId)?.size ?? 0) > 1) shared += 1; else outside += 1; };

@@ -472,6 +472,31 @@ test("who changed the Session they are talked to in is known by the one before, 
   assert.deepEqual([tried(team), tried(known)], [true, false]);
 });
 
+test("who is to try it was written down, and the service names whose Task it is instead: the name the goal map has is not theirs", () => {
+  const at = (more: object) => { const { waits, by, misnamed } = standsAt(row("awaiting_acceptance", { delivery: handed(), ...more })); return [waits, by, misnamed]; };
+  assert.deepEqual(at({ responsible: { kind: "role", id: "role-dev", label: "" } }), ["try", "role-try", true]);
+  assert.deepEqual(at({ responsible: { kind: "session", id: "s-dev", label: "" } }), ["try", "role-try", true]);
+  assert.deepEqual(at({ responsible: { kind: "consumer", id: "role-try", label: "" } }), ["try", "role-try", undefined]);
+  assert.deepEqual(at({ delivery: handed({ consumer: null }) }), ["try", null, undefined], "nobody was");
+});
+
+test("who has it stands still, at another Task: that is said of it as 今天 says it, and it counts as it did", () => {
+  const since = { since: ago(60), sentBack: true, delivery: sentBack }, back = row("rework", since), stands = (id: string) => ["s-dev", "role-dev"].includes(id), elsewhere: Stopped = { id: "x", memberId: "seat-dev", since: ago(20), cause: "连不上模型", taskId: "b" };
+  const seen = (item: LeaderWorkTask, more: Partial<Known> = {}) => { const { steps, long, fine, back } = flowOf([task("a", item), task("b", row("running"))], [elsewhere], { ...known, stands, ...more }, now), one = [...long, ...fine].find(each => each.key === "a")!;
+    return { words: waitWords(one, it, () => "测试库", long.includes(one)), counts: [steps.map(step => step.count), long.length, fine.length, back], one }; };
+  const says = (item: LeaderWorkTask, more: Partial<Known> = {}) => seen(item, more).words, map = (more: Partial<GoalMapTask>) => ({ map: new Map([place("a", more)]) });
+  assert.equal(says(back), "停住了"); assert.equal(says(back, { stands: undefined }), "返工"); assert.equal(says(back, { stands: () => false }), "返工");
+  const { one, counts } = seen(back); assert.deepEqual([one.stop, one.since, one.back, one.waits], [undefined, ago(60), true, "again"], "why it stands still is said where it does"); assert.deepEqual(counts, seen(back, { stands: undefined }).counts);
+  assert.deepEqual([row("running"), row("unknown"), row("awaiting_delivery"), row("running", since), row("blocked", { pendingImpactCount: 1 })].map(item => says(item)), Array(5).fill("停住了"));
+  assert.equal(seen(row("running", since), map({ working: true })).one.going, false, "the map was read before it stopped");
+  // The person's own, what waits for somebody else or another Task, and what nobody makes say what they did.
+  assert.deepEqual([says(back, { carded: new Map([["a", ago(5)]]) }), says(row("rework", since), map({ place: "waiting_other", waitingOn: "小林" })), says(row("blocked", { dependencies: [{ taskId: "t9", title: "测试库", state: "todo", acceptanceSatisfied: false }] })), says(row("rework", { latestRun: { runId: "x", state: "failed" } })),
+    says(row("awaiting_acceptance", { delivery: handed() }), { stands: () => true }), says(row("awaiting_close", { delivery: passed }), { stands: () => true }), says(row("awaiting_assignment", { taskState: "todo", assignment: { state: "assigned", targetKind: "owned", targetId: "s-dev", recipientActorId: null } }))],
+    ["等你定", "等它回答", "等“测试库”", "没做成，等重做", "等独立体验试", "试过了，等关掉", "等它接"]);
+  // Another of its Sessions is at it by the Turns of the day.
+  assert.equal(says(back, { made: new Set(["a"]) }), "返工");
+});
+
 test("a line says what is waited for, in words", () => {
   const words = (item: LeaderWorkTask, more: Partial<Known> = {}, stops: Stopped[] = []) => { const flow = flowOf([task("a", item)], stops, { ...known, ...more }, now); return waitWords([...flow.long, ...flow.fine, ...flow.rest][0]!, it, id => id === "t9" ? "测试库" : undefined, flow.long.length > 0); };
   const on = (state: string, title: string | null = "测试库") => row("blocked", { dependencies: [{ taskId: "t9", title, state, acceptanceSatisfied: false }] });

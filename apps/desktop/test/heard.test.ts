@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SchedEvent } from "@evoloop/contracts/work-board";
-import { firstLine, heardToday, signers, squadOf, withSaid, type DaySaid, type TeamFile } from "../src/shared/heard";
+import { firstLine, heardToday, seatsOf, signers, squadOf, withSaid, type DaySaid, type TeamFile } from "../src/shared/heard";
 import type { TeamMember } from "../src/shared/team";
 
 const member = (id: string, more: Partial<TeamMember> = {}): TeamMember => ({ id, name: id, roleId: `role-${id}`, chat: null, sessionId: `s-${id}`, state: null, sessionIds: [`s-${id}`], ...more }) as TeamMember;
@@ -65,6 +65,15 @@ test("an identity is somebody's when only one signs with it", () => {
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "as-y", sessionId: "sy" }]), [["as-x", "x"], ["as-y", "y"]]);
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "both", sessionId: "sx" }, { name: "y", roleId: "r", actorId: "both", sessionId: "sy" }]), []);
   assert.deepEqual(signs([{ name: "x", roleId: "r", actorId: "as-x", sessionId: null }]), [], "two seats of the role, and it is not said which");
+});
+
+test("one written down under the role of another, with a Session of its own that no seat has, is not that other", () => {
+  const list = [member("lead", { lead: true, sessionIds: ["s-now", "s-before"] })], one = (name: string, sessionId: string | null) => ({ name, roleId: "role-lead", actorId: `as-${name}`, sessionId });
+  const written = (...of: Array<ReturnType<typeof one>>): TeamFile => ({ members: of, sender: null, squads: [], lines: [], leadersHear: null }), who = (...of: Array<ReturnType<typeof one>>) => [[...signers(list, written(...of))], [...seatsOf(list, written(...of)).keys()]];
+  assert.deepEqual(who(one("lead", "s-now"), one("check", "s-check")), [[["as-lead", "lead"]], ["lead"]]);
+  assert.deepEqual(who(one("check", null), one("lead", "s-before")), [[["as-lead", "lead"]], ["lead"]], "nor one of which no Session is written");
+  // Its Session was changed since the file was written: with nobody else to be it, it is still the one of that role.
+  assert.deepEqual(who(one("lead", "s-gone")), [[["as-lead", "lead"]], ["lead"]]);
 });
 
 test("a question is of the day it was asked on, also when it was answered since; with no time of asking it is left out", () => {
