@@ -91,10 +91,10 @@ const sameBinding = (a: RuntimeBinding, b: RuntimeBinding): boolean =>
   (["sessionId", "roleId", "projectId", "nativeThreadId", "nativeSessionId", "cwd", "authorizationScope", "owner"] as const).every(key => a[key] === b[key]) &&
   (["actorId","model","reasoningEffort","sandbox","approvalPolicy","executionProfileRevisionId"] as const).every(key =>
     (a.resumeProfile?.[key] ?? null) === (b.resumeProfile?.[key] ?? null));
-/** Same Thread, scope and profile except the effort and the execution profile revision that carries it. */
-const effortRevisionOnly = (a: RuntimeBinding, b: RuntimeBinding): boolean =>
+/** Same Thread, scope and profile except the model, the effort and the execution profile revision that carries them. */
+const nextTurnRevisionOnly = (a: RuntimeBinding, b: RuntimeBinding): boolean =>
   (["sessionId", "roleId", "projectId", "nativeThreadId", "nativeSessionId", "cwd", "authorizationScope", "owner"] as const).every(key => a[key] === b[key]) &&
-  (["actorId", "model", "sandbox", "approvalPolicy"] as const).every(key => (a.resumeProfile?.[key] ?? null) === (b.resumeProfile?.[key] ?? null));
+  (["actorId", "sandbox", "approvalPolicy"] as const).every(key => (a.resumeProfile?.[key] ?? null) === (b.resumeProfile?.[key] ?? null));
 const ZERO_TURN_REFUSAL = 'EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED';
 /** A failed local check before the first settings request is a refusal. A lost connection or an unanswered read is not: it says nothing about the change. */
 const refusedBeforeSending = (error: unknown): unknown => error instanceof RuntimeProtocolError && !(error instanceof RuntimeServerError) &&
@@ -219,6 +219,11 @@ export interface CodexAppServerOptions {
   reasoningSummary?: 'auto'|'concise'|'detailed'|'none';
   /** Experimental workspace history needs explicit owner-connection opt-in after wire/store validation. */
   workspaceExperimental?: boolean;
+  /**
+   * What the model has to know ahead of an ordinary Turn and nobody said: it goes into the Thread as a developer message, which is in no list of
+   * items. Asked right before the start; the Turn starts also when it cannot be put there.
+   */
+  beforeTurn?: (binding: RuntimeBinding) => string | null;
   /** For fixtures only; production uses `app-server --stdio`. */
   spawnArgs?: string[];
   /**
@@ -709,6 +714,8 @@ export class CodexAppServerAdapter implements RuntimePort {
       // detached: own process group, so close() also stops shells and tools the App Server started.
       stdio: ["pipe", "pipe", "pipe"], env: this.environment, detached: process.platform !== "win32",
     });
+    // Without room for another open file node gives a child without pipes, and says why only afterwards. There is nothing to connect to then.
+    if (!child.stdout) throw await new Promise<Error>(said => child.once("error", said));
     this.child = child;
     this.connectionId=randomUUID();
     this.childStartedAtUtc=new Date().toISOString();
@@ -723,6 +730,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     // stderr is not persisted in diagnostics or the database: it may contain private paths or content. A bounded tail is kept in memory for the
     // host's private sink (onChildDetail) and goes nowhere else.
     let stderrTail=Buffer.alloc(0),stderrTruncated=false;
+    child.stderr.on("error",()=>undefined);
     child.stderr.on("data",(chunk:Buffer)=>{
       stderrTail=Buffer.concat([stderrTail,chunk]);
       if(stderrTail.length>STDERR_TAIL_BYTES){stderrTail=stderrTail.subarray(stderrTail.length-STDERR_TAIL_BYTES);stderrTruncated=true;}
@@ -801,6 +809,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if (bufferedBytes + rest.length > this.maxLineBytes) { overflow(); return; }
       buffered.push(Buffer.from(rest)); bufferedBytes += rest.length;
     });
+    child.stdout.on("error", () => { if (this.child === child) this.disconnect("stdout error", "stdout_closed"); });
     child.stdout.once("end", () => {
       if (this.child === child && bufferedBytes) { const last = Buffer.concat(buffered); buffered = []; bufferedBytes = 0; emit(last); }
       if (this.child === child) this.disconnect("stdout closed", "stdout_closed");
@@ -813,9 +822,12 @@ export class CodexAppServerAdapter implements RuntimePort {
       const child = spawn(this.executable, ["--version"], { stdio: ["ignore", "pipe", "pipe"], env: this.environment });
       let output = "";
       const timer = setTimeout(() => { child.kill(); reject(new RuntimeProtocolError("version probe timed out")); }, this.timeout);
+      const failed = (error: Error) => { clearTimeout(timer); reject(error); };
+      child.on("error", failed);
+      if (!child.stdout) return; // no room for another open file: the error comes next
+      child.stdout.on("error", failed); child.stderr.on("error", () => undefined);
       child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); if (output.length > 256) child.kill(); });
       child.stderr.resume();
-      child.on("error", error => { clearTimeout(timer); reject(error); });
       child.on("close", code => { clearTimeout(timer); code === 0 ? resolveVersion(output.trim()) : reject(new RuntimeProtocolError("version probe failed")); });
     });
   }
@@ -1181,13 +1193,13 @@ export class CodexAppServerAdapter implements RuntimePort {
   async registerBinding(binding: RuntimeBinding): Promise<void> {
     this.validateBinding(binding);
     if (!this.options.verifyBinding || !await this.options.verifyBinding(binding)) throw new RuntimeProtocolError("binding provenance not verified");
-    // The trusted store has confirmed this binding. Where effort rides on each turn/start (no thread/settings/update), a revision that
-    // changed only the effort replaces the registered one; any other difference is still a conflict.
+    // The trusted store has confirmed this binding. Where model and effort ride on each turn/start (no thread/settings/update), a revision that
+    // changed only those replaces the registered one; any other difference is still a conflict.
     this.rememberBinding(binding, true);
   }
 
   /** Exact, unused thread/start proof on this owner connection; no native Turn has been attempted. */
-  /** Without thread/settings/update (Codex 0.167 and others) effort cannot change on a live Thread; it rides on each turn/start. */
+  /** Without thread/settings/update (Codex 0.167 and others) neither model nor effort can change on a live Thread; they ride on each turn/start. */
   appliesEffortWithNextTurn(_binding: RuntimeBinding): boolean { return !this.features.executionProfileSwitch; }
   /** Codex levels plus the gateway's `max` (not `none`: the profile table cannot store it); what a model really lists is checked against the model catalog. */
   allowedReasoningEfforts(_binding: RuntimeBinding): readonly string[] { return CODEX_REASONING_EFFORTS; }
@@ -1206,11 +1218,18 @@ export class CodexAppServerAdapter implements RuntimePort {
       throw new RuntimeProtocolError('connector receiver binding requires the pinned restricted native profile');
   }
 
-  private rememberBinding(binding: RuntimeBinding, replaceEffortRevision = false): void {
+  /** Whether the Thread may name this model: the configured one or, until a Turn has begun with it, one of those before it. */
+  private modelStands(binding: RuntimeBinding, model: unknown): boolean {
+    const profile = binding.resumeProfile;
+    return profile?.model == null || model === profile.model ||
+      !this.features.executionProfileSwitch && nonempty(model) && profile.earlierModels?.includes(model) === true;
+  }
+
+  private rememberBinding(binding: RuntimeBinding, replaceNextTurnRevision = false): void {
     this.validateBinding(binding);
     const existing = this.bindings.get(binding.nativeThreadId);
     if (existing && !sameBinding(existing, binding) &&
-      !(replaceEffortRevision && !this.features.executionProfileSwitch && effortRevisionOnly(existing, binding)))
+      !(replaceNextTurnRevision && !this.features.executionProfileSwitch && nextTurnRevisionOnly(existing, binding)))
       throw new RuntimeProtocolError("conflicting runtime binding");
     this.bindings.set(binding.nativeThreadId, binding);
   }
@@ -1483,7 +1502,8 @@ export class CodexAppServerAdapter implements RuntimePort {
     const thread=object(reply?.thread),sandbox=object(reply?.sandbox);
     if(!thread||thread.id!==current.nativeThreadId||thread.sessionId!==current.nativeSessionId||
       thread.cwd!==current.cwd||!nonempty(reply?.model)||
-      (target.model!=null&&reply.model!==target.model)||
+      // The model before stands only for a Thread given back as it is: to a change of model that is asked of it here it is no answer.
+      (target.model!=null&&reply.model!==target.model&&!(target.model===current.resumeProfile?.model&&this.modelStands(current,reply.model)))||
       (thread.model!=null&&thread.model!==reply.model)||
       !nonempty(reply?.modelProvider)||reply?.cwd!==current.cwd||
       reply?.approvalPolicy!=='never'||!nativeSandboxConfirmed(sandbox,target.sandbox))
@@ -1646,14 +1666,14 @@ export class CodexAppServerAdapter implements RuntimePort {
     return this.confirmRevision(current,revised);
   }
 
-  private async nativeThreadIdle(binding:RuntimeBinding,allowNotLoaded=false,expectedModel?:string):Promise<boolean>{
+  private async nativeThreadIdle(binding:RuntimeBinding,allowNotLoaded=false,expected?:(model:unknown)=>boolean):Promise<boolean>{
     const result=object(await this.request('thread/read',{threadId:binding.nativeThreadId,includeTurns:false}));
     const thread=object(result?.thread);
     if(thread?.id!==binding.nativeThreadId||thread?.sessionId!==binding.nativeSessionId||thread?.cwd!==binding.cwd)
       throw new RuntimeProtocolError('native idle check does not match owned Session');
     const status=object(thread.status)?.type;
     return (status==='idle'||allowNotLoaded&&status==='notLoaded')&&
-      (expectedModel===undefined||thread.model===expectedModel||
+      (expected===undefined||expected(thread.model)||
         allowNotLoaded&&status==='notLoaded'&&thread.model==null);
   }
 
@@ -1715,13 +1735,12 @@ export class CodexAppServerAdapter implements RuntimePort {
       if(thread?.id!==binding.nativeThreadId||thread?.sessionId!==binding.nativeSessionId||thread?.cwd!==binding.cwd)
         return unavailable('Native Thread identity does not match the owned Session');
       const status=object(thread.status)?.type;
-      if(thread.model!=null&&(!nonempty(thread.model)||
-        binding.resumeProfile.model!=null&&thread.model!==binding.resumeProfile.model))
+      if(thread.model!=null&&(!nonempty(thread.model)||!this.modelStands(binding,thread.model)))
         return unavailable('Owned native Thread model differs from the fixed profile');
       let terminalFailedTurn:RuntimeTurn|null=null;
       if(status==='systemError'){
         // A loaded Thread with an unknown model cannot use a failed Turn to prove safe admission.
-        if(!nonempty(thread.model)||thread.model!==binding.resumeProfile.model)
+        if(!nonempty(thread.model)||binding.resumeProfile.model==null||!this.modelStands(binding,thread.model))
           return unavailable('Owned native Thread model cannot be verified against the fixed profile');
         const latest=(await this.listTurns(binding)).data[0];
         if(latest?.status!=='failed'||!latest.completedAtUtc)
@@ -1793,8 +1812,11 @@ export class CodexAppServerAdapter implements RuntimePort {
         if(!afterResume.available||afterResume.fingerprint!==prior.fingerprint)
           throw new RuntimeUnknownError('thread/resume',null,'owned failed Thread changed after exact full resume');
         this.conversationQualifications.delete(threadId);
-      }else if(!await this.nativeThreadIdle(binding,resumed.usedStartProof,prior.model??undefined))
+      }else if(!await this.nativeThreadIdle(binding,resumed.usedStartProof,
+        // A Thread that was not loaded has taken the configured model with the resume.
+        prior.model==null?undefined:model=>model===prior.model||profile.model!=null&&this.modelStands(binding,model)))
         throw new RuntimeUnknownError('thread/resume',null,'owned Thread did not become idle after exact full resume');
+      await this.tellFirst(binding);
       // Only the native start can consume this operation. Reserve immediately before
       // sending; a lost acknowledgement must still prohibit replay.
       const attempts=this.fullTurnAttempts.get(threadId)??new Set<string>();
@@ -1804,7 +1826,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       try{
         started=object(await this.request('turn/start',{
           threadId,input:userInput(input,extra?.images),clientUserMessageId:operationId,
-          cwd:binding.cwd,...(prior.model!=null?{model:prior.model}:{}),
+          cwd:binding.cwd,...((profile.model??prior.model)!=null?{model:profile.model??prior.model}:{}),
           ...(profile.reasoningEffort?{effort:profile.reasoningEffort}:{}),
           summary:this.options.reasoningSummary??'auto',sandboxPolicy:FULL_POLICY,approvalPolicy:'never',
         }));
@@ -1823,6 +1845,16 @@ export class CodexAppServerAdapter implements RuntimePort {
       this.conversationQualifications.delete(threadId);
       this.conversationTurnInFlight.delete(threadId);
     }
+  }
+
+  /** `beforeTurn`, put into the Thread. Bounded, and never what keeps a Turn from starting. */
+  private async tellFirst(binding: RuntimeBinding): Promise<void> {
+    try {
+      const text = this.options.beforeTurn?.(binding);
+      // Whether it got there or not, no other Thread was touched, and this one is no new one.
+      if (text) await this.request("thread/inject_items", { threadId: binding.nativeThreadId, items: [{ type: "message", role: "developer", content: [{ type: "input_text", text }] }] },
+        Math.min(this.timeout, 5_000), undefined, undefined, true);
+    } catch (error) { console.warn(`What the model was to know ahead of its Turn could not be told: ${error instanceof Error ? error.message.slice(0, 200) : "unknown"}`); }
   }
 
   /** Direct input on an idle owned Session. The caller persists the message ID before invoking this method. */
@@ -1865,7 +1897,7 @@ export class CodexAppServerAdapter implements RuntimePort {
         throw new RuntimeProtocolError('active Thread readback does not match owned Session');
       if(object(thread.status)?.type!=='active')
         throw new RuntimeProtocolError('owned Thread has no active Turn to steer');
-      if(binding.resumeProfile.model!=null&&thread.model!==binding.resumeProfile.model)
+      if(!this.modelStands(binding,thread.model))
         throw new RuntimeProtocolError('active Thread model differs from fixed profile');
       // `expectedTurnId` is the authority the native runtime checks. A review/start Turn and its
       // execution child are not reported with the same ID in turns/list, so a local list comparison

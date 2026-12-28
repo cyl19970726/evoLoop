@@ -55,6 +55,8 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     const { page, sent } = await open(t, dist, scene());
     await choose(page, file("订单.csv", "text/csv", "a,b\n"), file("登录.png", "image/png", png));
     await tray(page).getByRole("img", { name: "登录.png" }).waitFor({ timeout: 5_000 });
+    // The whole of it, small: a slice from the middle does not say which picture it is.
+    assert.equal(await tray(page).getByRole("img", { name: "登录.png" }).evaluate((element: Element) => getComputedStyle(element).objectFit), "contain");
     // Words came with the picture: they are what was meant.
     await paste(page, "从表里复制的字");
     await paste(page, "");

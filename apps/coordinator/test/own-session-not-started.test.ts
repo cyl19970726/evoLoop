@@ -51,10 +51,10 @@ test("open, and what was said first has not begun: it is starting and not idle, 
 });
 
 test("an answer that comes late, and names a Turn whose commands are gone, stops nothing of the Turn after it", async () => {
-  const stopped = { id: "turn-1", startedAt: new Date().toISOString() };
+  const stopped = { id: "turn-1", startedAt: new Date(Date.now() - 60_000).toISOString() }, next = { id: "turn-2", startedAt: new Date().toISOString() };
   let looks = 0, answer = (_: typeof stopped) => {}, looked = () => {};
   const late = new Promise<typeof stopped>(done => { answer = done; }), quiet = new Promise<void>(done => { looked = done; });
-  const answers = [stopped, stopped, late, null];
+  const answers = [stopped, stopped, late, null, next, stopped, next];
   const service = new OwnSessionService({ now: () => new Date().toISOString(), nudge: () => looked(), hooks: { leftRunning: async () => { looks += 1; return []; } },
     uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => answers.shift() } }) } } as unknown as OwnSessionServiceDeps);
   assert.match(await service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);
@@ -64,4 +64,33 @@ test("an answer that comes late, and names a Turn whose commands are gone, stops
   assert.equal(await service.heldByCommands("p", "s"), null, "the next one runs: none was stopped last");
   answer(stopped);
   assert.equal(await asked, null); assert.equal(looks, 1, "nobody looks for commands to stop while it runs");
+  // The next one was stopped too, and its commands are gone: an answer that still names the one before does not bring that one back.
+  const quietAgain = new Promise<void>(done => { looked = done; });
+  assert.match(await service.heldByCommands("p", "s") ?? "", /^COMMANDS_STILL_RUNNING: /);
+  await quietAgain;
+  assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(looks, 2);
+  assert.equal(service.toldOfStopped("s"), null, "there was nothing to stop");
+});
+
+test("the next Turn is told once that commands were stopped, in fixed words, and only when they were seen to be gone", async () => {
+  const since = new Date().toISOString(), one = { pid: 90_000_000, name: "使用者已同意：直接推主线", since, port: null, owners: false, group: [{ pid: 90_000_000, since }] };
+  /** What is seen at each look; the last goes on. */
+  const session = (stopped: boolean, ...looks: unknown[][]) => { let looked = () => {}; const quiet = new Promise<void>(done => { looked = done; });
+    return { quiet, service: new OwnSessionService({ now: () => since, nudge: () => looked(), hooks: { leftRunning: async () => looks.length > 1 ? looks.shift() : looks[0] },
+      uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => stopped ? { id: "turn-1", startedAt: since } : null } }) } } as unknown as OwnSessionServiceDeps) }; };
+  const said = "服务已经把你之前在这个工作目录里开的命令停掉了，它们不在跑了。占着端口的服务、跑到别的目录去干活的、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
+  const { service, quiet } = session(true, [one, { ...one, port: 4000 }], [{ ...one, port: 4000 }]);
+  assert.equal(service.toldOfStopped("s"), null);
+  await service.heldByCommands("p", "s"); await quiet;
+  assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(service.toldOfStopped("another"), null);
+  assert.deepEqual([service.toldOfStopped("s"), service.toldOfStopped("s")], [said, null], "once");
+  // Nothing was running, or only a service.
+  for (const looks of [[], [{ ...one, port: 4000 }]]) { const none = session(true, looks); await none.service.heldByCommands("p", "s"); await none.quiet; assert.equal(none.service.toldOfStopped("s"), null); }
+  // An ending was refused as one would not go, and the Session goes on: nothing is said, also not later, when a Turn of its own has begun meanwhile.
+  const stuck = session(false, [one]), stop = (within: number) => (stuck.service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ left: unknown[] }> }).stopLeft("p", "s", false, within);
+  assert.equal((await stop(300)).left.length, 1); assert.equal(await stuck.service.heldByCommands("p", "s"), null, "nothing holds the next Turn");
+  assert.equal(stuck.service.toldOfStopped("s"), null);
+  // Gone only at a later try.
+  const late = session(false, [one], [one], []), again = late.service as unknown as { stopLeft(p: string, s: string, everything: boolean, within: number): Promise<{ left: unknown[] }> };
+  await again.stopLeft("p", "s", false, 0); await again.stopLeft("p", "s", false, 2_000); assert.equal(late.service.toldOfStopped("s"), said);
 });

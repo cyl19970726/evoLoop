@@ -8,7 +8,7 @@ import { ServiceError, type Api } from "../src/main/api";
 import { findDocuments, readShelf, shelfPages } from "../src/main/docs";
 import { affectedBy, sources } from "../src/main/resources";
 import { resourceFits } from "../src/main/shapes";
-import { ago, coverOf, firstWords, markOf, notRules, sameKind, tabNameOf, tabsShown, versionRead, withoutSettings, withoutTitle, type DocShelf } from "../src/shared/docs";
+import { ago, coverOf, firstWords, lastWords, markOf, notRules, sameKind, tabNameOf, tabsShown, versionRead, withoutSettings, withoutTitle, type DocShelf } from "../src/shared/docs";
 
 const projectId = randomUUID(), zone = "Asia/Shanghai";
 let count = 0;
@@ -149,6 +149,19 @@ test("the first words of a document are never a table's markup", () => {
   assert.equal(firstWords("## 本周\n\n| 目标 | 要到 |\n| --- | --- |\n| 回得快 | 10 分钟 |"), "本周", "a heading says more than the names of columns");
   assert.equal(firstWords("| 目标 | **要到** |\n| :-- | --: |\n| 回得快 | 10 分钟 |"), "目标，要到", "nothing but a table: what its columns are called");
   assert.equal(firstWords("甲 | 乙，中间没有横线"), "甲 | 乙，中间没有横线", "a bar in a sentence is not a table");
+  // The end of what was said: one sentence, not the line it stands in, and no row of a table.
+  assert.equal(lastWords("先看了三处写法。接着改 **导出** 那一处，改完再跑一遍"), "接着改 导出 那一处，改完再跑一遍");
+  assert.equal(lastWords("看过了。\n\n他说“好。”那就改成深绿。"), "那就改成深绿。");
+  assert.equal(lastWords("他说“就这样吧。”"), "他说“就这样吧。”");
+  assert.equal(lastWords("Read v1.2 of a.ts. Now the tests"), "Now the tests");
+  assert.equal(lastWords("按花种算：\n\n| 花 | 几单 |\n| --- | --- |\n| 玫瑰 | 12"), "按花种算：");
+  assert.equal(lastWords("| 花 | 几单 |"), "");
+  // What stands in code or in an address ends no sentence, and what is no word is none.
+  for (const whole of ["给按钮的颜色加上 !important", "正在把 if (a !== b) 换成 if (a === b)", "正在看 https://shop.example/orders?id=3 这一页", "用 order?.total ?? 0 代替原来的写法", "按钮上的字改成\"接着做。\""])
+    assert.equal(lastWords(whole), whole);
+  assert.equal(lastWords("三处都改好了。🎉"), "三处都改好了。");
+  assert.equal(lastWords("Does it work? Trying it now"), "Trying it now");
+  assert.equal(lastWords("改好了!接着看下一处"), "接着看下一处");
 });
 
 test("a first heading that says the title again is not said twice", () => {
