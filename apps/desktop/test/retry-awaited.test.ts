@@ -179,7 +179,7 @@ test("the time it is to be tried passes with nothing said: the list is read once
 test("with the copy unwritable, what is told of one that waits still has the list read again", async t => {
   let given: string | undefined = "2099-01-01T00:00:00Z";
   const { app, spaceId, message, team, one } = await resting(t, () => given);
-  (app.opened(spaceId)!.store as unknown as { setPosition: () => void }).setPosition = () => { throw new Error("写不进"); };
+  (app.opened(spaceId)!.store as unknown as { setPosition: () => void }).setPosition = () => { throw Object.assign(new Error("database or disk is full"), { errcode: 13 }); };
   given = undefined;
   message();
   await team.until(() => one().retryAt === undefined, "read again");
