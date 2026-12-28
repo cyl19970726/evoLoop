@@ -283,7 +283,7 @@
 
 ![智能体页，空闲而队伍里有两项，390：右栏从底部升起](../../assets/frontend-pages/agent-queued-390.png)
 
-改版前真实使用的截图见[实景旅程](../journeys/current-work.md#3-从任务核对具体承接者)。
+改版前真实使用时的走法见[实景旅程](../journeys/current-work.md#3-从任务核对具体承接者)。
 
 ## 代码与测试
 
