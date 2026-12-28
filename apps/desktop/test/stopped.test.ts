@@ -32,7 +32,7 @@ test("which stops a release ends, and which it does not", () => {
 });
 
 // What the card of a stop shows, one case for each row of the table it was decided in.
-const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, own: false, retry: true, next: "这一轮到此结束。", returns: true, ...given });
+const facts = (given: Partial<Facts>): Facts => ({ state: "ready", reading: "read", cause: "连不上模型", service: null, own: false, retry: true, next: "这一轮到此结束。", returns: true, tries: null, again: null, ...given });
 
 test("a stop of one's own: that it was stopped and no command, and the button says go on", () => {
   assert.deepEqual(stopCard(facts({ state: "words", own: true, cause: "你让它停下了" })), { mark: "amber", title: "你让它停下了", button: "say", line: null });
@@ -81,6 +81,16 @@ test("cannot be released: the service's sentence as it is, also for one an older
 test("nothing holds it and the Turn did not get done: go on beside the reason, or what would help", () => {
   assert.deepEqual(stopCard(facts({ state: null })), { mark: "red", title: "连不上模型", button: "say", line: null });
   assert.deepEqual(stopCard(facts({ state: null, retry: false, cause: "模型额度用完了", next: "要给模型账号充值，或等额度恢复。" })), { mark: "red", title: "模型额度用完了", button: null, line: "要给模型账号充值，或等额度恢复。" });
+  // Sent again by itself: which try it was and when the next is, and nothing to press, which would say the same words twice.
+  const full = { state: null, cause: "被模型服务限流了" } as const;
+  assert.deepEqual(stopCard(facts({ ...full, tries: 2, again: "09:31 再试" })), { mark: "red", title: "被模型服务限流了", button: null, line: "第 2 次没成，09:31 再试" });
+  assert.equal(stopCard(facts({ ...full, tries: 2, again: "" })).line, "第 2 次没成", "that time has just passed");
+  assert.equal(stopCard(facts({ ...full, tries: null, again: "09:31 再试" })).line, "09:31 再试", "not all of the tries are read");
+  assert.deepEqual(stopCard(facts({ ...full, tries: null, again: "" })), { mark: "red", title: "被模型服务限流了", button: null, line: null });
+  // No more tries: how many there were, and the button.
+  for (const state of [null, "ready"] as const) assert.deepEqual([stopCard(facts({ ...full, state, tries: 13 })).line, stopCard(facts({ ...full, state, tries: 13 })).button], ["试了 13 次都没成", state ? "release" : "say"]);
+  assert.equal(stopCard(facts({ ...full, tries: 1 })).line, null, "once is what the title says");
+  assert.equal(stopCard(facts({ ...full, state: "unreleasable", reading: "late", tries: 13 })).line, "试了 13 次都没成", "nor is it lost where what holds it was not read");
   assert.deepEqual(stopCard(facts({ state: "released" })), { mark: "red", title: "连不上模型", button: null, line: "可以接着做了，正在按顺序送出。" });
 });
 

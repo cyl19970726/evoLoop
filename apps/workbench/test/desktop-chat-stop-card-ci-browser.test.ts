@@ -274,6 +274,43 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     assert.ok((await stopCard.boundingBox())!.y < (await page.getByText("再看一下日志").boundingBox())!.y, "what waits stands under the card");
   });
 
+  await t.test("words the model has no room for: one card under them says which try it was and when the next is, with nothing to press; after the last one, how many there were, and the button", async t => {
+    const origin = { kind: "message", id: "m1", operationId: uuid(71), label: null, taskId: null, taskRevisionId: null }, failure = { category: "rate_limited", summary: "x", message: "429 too many requests" };
+    // Each try is a Turn, and brings the words again.
+    const said = (n: number, more: object) => ({ ...words("message:m1", "把导出跑过", `t${n}`), nativeItemId: `q${n}`, occurredAt: at(n * 5), origin, ...more });
+    const tries = (count: number, more: object, session = "idle") => chatOf(Array.from({ length: count }, (_, n) => said(n + 1, more)),
+      Array.from({ length: count }, (_, n) => turn({ id: `t${n + 1}`, state: "failed", failure, origin, startedAt: at(n * 5 + 5), completedAt: at(n * 5 + 6) })), { session });
+    const waits = { state: "pending", blockedCode: "RATE_LIMITED", blockedReason: "RATE_LIMITED: 模型服务暂时没有容量（第 2 次，最多再试 12 次），5 分钟后自动重发，不用处理。", retryAt: at(20) };
+    const { page } = await open(t, dist, { chat: tries(2, waits), clock: at(17) });
+    await card(page).getByRole("heading", { name: "被模型服务限流了", exact: true }).waitFor({ timeout: 5_000 });
+    assert.equal(await card(page).count(), 1, "one card for all the tries");
+    await card(page).getByText("第 2 次没成，16:20 再试", { exact: true }).waitFor({ timeout: 3_000 });
+    const mine = page.getByText("把导出跑过", { exact: true }), back = page.getByRole("button", { name: "撤回", exact: true });
+    assert.equal(await mine.count(), 1);
+    assert.ok((await mine.boundingBox())!.y < (await card(page).boundingBox())!.y, "the card stands under the words");
+    assert.equal(await page.getByText(/没有容量|自动重发/).count(), 0, "not said a second time on the line of the words");
+    for (const name of ["接着做", "换一种办法"]) assert.equal(await page.getByRole("button", { name, exact: true }).count(), 0, name);
+    await shot(page, "limited");
+    await page.setViewportSize({ width: 420, height: 700 });
+    const line = await back.evaluate((element: Element) => { const range = document.createRange(); range.selectNodeContents(element); return range.getClientRects().length; });
+    assert.equal(line, 1, "撤回 stands on one line");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // That time has passed, and nothing is heard of it yet: when is not said any more.
+    await pass(page, 3 * 60_000 + 1_000);
+    await card(page).getByText("第 2 次没成", { exact: true }).waitFor({ timeout: 3_000 });
+    // They wait for the service now, and go by themselves all the same: said on their line, and nothing to press.
+    await push(page, "chat", { kind: "snapshot", snapshot: read(tries(2, { state: "pending", blockedCode: "DRAINING", blockedReason: "DRAINING: 服务正在收尾，稍后送到。" })) });
+    await page.getByText(/正在收尾/).first().waitFor({ state: "attached", timeout: 3_000 });
+    assert.equal(await card(page).getByText("第 2 次没成", { exact: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(tries(13, { state: "failed", failureReason: "rate_limited: 没有容量" }, "blocked")) });
+    await push(page, recoveryKey, read({ ...held({}), gate: { ...gate("blocked"), failureCategory: "rate_limited" } }));
+    await inCard(page);
+    assert.equal(await card(page).count(), 1);
+    await card(page).getByText("试了 13 次都没成", { exact: true }).waitFor({ timeout: 3_000 });
+    await shot(page, "limited-out");
+  });
+
   await t.test("in a narrow window the button stands on the line of the send button", async t => {
     const { page } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
     await inCard(page);

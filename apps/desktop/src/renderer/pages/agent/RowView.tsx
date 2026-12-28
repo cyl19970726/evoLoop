@@ -107,7 +107,7 @@ function Sent({ line, at, body }: { line: string; at: string | null; body: strin
 
 function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; entry: WorkspaceMessage; stopped: boolean; waits: boolean }) {
   const zone = useZone(), called = useCalled();
-  const { me, withdraw, held, releasable, ownStop, halting } = useChatActions();
+  const { me, withdraw, held, releasable, ownStop, halting, told } = useChatActions();
   const places = useContext(Standing);
   const mine = entry.author.kind === "actor" && entry.author.id === me;
   const rise = useRise(mine ? { words: entry.body, said: entry.occurredAt } : null);
@@ -115,7 +115,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
   // Held by a stop, everything saved waits. Not picked up after a moment, it waits too.
   const late = useLate(unsaidWait), pending = entry.state === "pending", queued = pending && (waits || held || late), gone = entry.outcome === "cancelled", broke = entry.state === "failed";
   const media = entry.media?.length ? <Media sessionKey={sessionKey} media={entry.media} words={entry.body} align="end" /> : null;
-  const waiting = waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
+  const waiting = told === messageIdOf(entry) ? "" : waitReason(entry.blockedCode, entry.blockedReason, releasable, ownStop), wrong = messageFailure(entry.failureReason);
   const line = waitLine(places.get(messageIdOf(entry)), entry.blockedCode, waiting);
   const from = entry.author.kind === "actor" ? called(entry.author.id, entry.author.label) : entry.author.label;
   // Read by the Turn that was running when they were said.
@@ -137,7 +137,7 @@ function Input({ sessionKey, entry, stopped, waits }: { sessionKey: SessionKey; 
     {pending && !queued && <p role="status" className="text-label text-text-secondary">正在发</p>}
     {queued && <p role="status" className="flex items-center gap-2 text-label text-text-secondary">
       {!halting && <WayIcon way="queue" size={14} className="text-warning" />}
-      <span title={halting ? undefined : line.unsaid || undefined}>{halting ? "停好就送" : line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
+      <span title={halting ? undefined : line.unsaid || undefined}>{halting ?? line.said}{!halting && line.unsaid && <span className="sr-only">：{line.unsaid}</span>}</span>
       {entry.id.startsWith("message:") && <Withdraw className={quietButton} run={() => withdraw(entry.id.slice("message:".length))} />}
     </p>}
     {/* Under the words only when they did not get through; a Turn that ran and stopped says so where its answer would be. */}
