@@ -75,7 +75,9 @@ export async function applySessionRecovery(tx:Transaction,principal:Principal,co
       throw new DomainError('PROFILE_ACTIVATION_UNRESOLVED','Reconcile the original activation before changing its target');
     if(command.sandbox!=='danger-full-access'||command.approvalPolicy!=='never')
       throw new DomainError('EXECUTION_PROFILE_INVALID','The target must use the approved full-access execution policy');
-    if(command.reasoningEffort&&(session.sandbox!=='danger-full-access'||session.approvalPolicy!=='never'))
+    // The target is full access (above), so this asks for it to be in force: an engine takes an effort only then, and the saved revision could never be confirmed.
+    const samePolicy=await onlyModelOrEffort(profile,command,id=>recovery.getExecutionProfileRevision(session.id,id));
+    if(command.reasoningEffort&&!samePolicy)
       throw new DomainError('EXECUTION_PROFILE_INVALID','Model and effort changes require an already confirmed full-access Session');
     if(profile.revision.model===command.model&&
       (profile.revision.reasoningEffort??null)===(command.reasoningEffort??null)&&
@@ -89,8 +91,7 @@ export async function applySessionRecovery(tx:Transaction,principal:Principal,co
       model:command.model,reasoningEffort:command.reasoningEffort??null,sandbox:command.sandbox,approvalPolicy:command.approvalPolicy,
       provenance:'revised',operationId:command.operationId,actorId:principal.actorId,
       reason:command.reason,evidenceRef:command.evidenceRef,createdAt:now};
-    const appliesNextTurn=authority.effortAppliesNextTurn?.(session)===true&&
-      await onlyModelOrEffort(profile,command,id=>recovery.getExecutionProfileRevision(session.id,id));
+    const appliesNextTurn=samePolicy&&authority.effortAppliesNextTurn?.(session)===true;
     // Who asks for another effort only did not ask for the model: while that one is still pending or was rejected, it must not come into force with it.
     if(appliesNextTurn&&profile.revision.model===command.model&&profile.activationState!=='active'&&profile.activeRevisionId!==profile.revision.revisionId)
       throw new DomainError('PROFILE_NOT_ACTIVE','Reconcile and confirm the registered execution profile before changing only the effort');
