@@ -66,6 +66,34 @@ test("the line is one row under one name while its words change, and the same ro
   assert.notEqual(third, first);
 });
 
+const mood = (entries: WorkspaceEntry[], turns: WorkspaceTurn[] = [turn("t1")], working = true, rests = false) => {
+  const row = rowBuilder()([segment(entries, turns)], closed, [], working, false, null, rests).filter(each => each.kind === "working");
+  assert.ok(row.length <= 1, "never two");
+  return row[0]?.kind === "working" ? `${row[0].mood} ${row[0].doing}` : null;
+};
+
+test("thinking and writing are one mood; reading, looking up, running and changing are work", () => {
+  const seen = (entry: WorkspaceEntry) => mood([asked, entry])!.split(" ")[0];
+  assert.equal(mood([asked]), "think 正在处理");
+  for (const entry of [thought("r", 1), thought("r", 1, { readable: true, body: "先看日志" }), said("a", 1, "assistant", "好", "running")]) assert.equal(seen(entry), "think", entry.kind);
+  for (const more of [{}, { name: "Read file", preview: "a.ts" }, { name: "Grep", preview: "x" }, { name: "Edit", preview: "a.ts" }, { name: "WebSearch", preview: "x" }, { name: "某个工具", preview: "x" }])
+    assert.equal(seen(tool("c", 1, more)), "work", JSON.stringify(more));
+});
+
+test("a turn that got done leaves the line, resting; one that broke, was stopped, or has words after it does not", () => {
+  const over = [asked, said("a", 1, "assistant", "好了")], ended = (state: string, failure: unknown = null) => [{ ...turn("t1", state), failure } as WorkspaceTurn];
+  assert.equal(mood(over, ended("completed"), false, true), "rest 做完了");
+  assert.equal(mood(over, ended("completed"), true, true), "rest 做完了", "the Session is said to be idle a moment later: the line does not go and come back");
+  assert.equal(mood(over, ended("completed"), false, false), null, "something waits");
+  for (const [state, failure] of [["failed", null], ["interrupted", null], ["unknown", null], ["completed", { category: "x", summary: "x" }]] as const)
+    assert.equal(mood(over, ended(state, failure), false, true), null, state);
+  assert.equal(mood([...over, { ...said("w", 2, "input", "再看一下", "pending"), turnId: null } as WorkspaceEntry], ended("completed"), false, true), null, "words not begun on");
+  assert.equal(mood([], [], false, true), null, "nothing was ever said");
+  // One row under one name, from the work to the rest after it.
+  const build = rowBuilder(), at = (turns: WorkspaceTurn[], working: boolean) => build([segment(over, turns)], closed, [], working, false, null, true).at(-1)!;
+  assert.equal(at([turn("t1")], true).id, at(ended("completed"), false).id);
+});
+
 test("no line once the turn has ended or nothing is at work; what an ended turn left running is not told", () => {
   assert.equal(line([asked, tool("c", 1)], [turn("t1", "completed")]), null);
   assert.equal(line([asked, tool("c", 1)], undefined, false), null);

@@ -39,6 +39,7 @@ import { usePointing } from "./pointing";
 import { Picked } from "./Picked";
 import { askedAbout, pendingId, Question, withoutAdvice, type Pending } from "./Question";
 import { Bubble, RowView } from "./RowView";
+import { WorkingLine } from "./WorkingLine";
 import { unsaidWait, useLate } from "./late";
 import { placeSending, rowBuilder, type Detail, type Receipt, type Row, type SentAt, type Step, waitReason, withHeld } from "./rows";
 
@@ -157,7 +158,9 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const blockedOnYou = pending.some(item => item.kind === "turn");
   // The conversation knows first that a Turn is over.
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
-  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone);
+  // Done is said once nothing is known to wait, and at once: that the Session itself is idle can be heard a moment later.
+  const rests = !offline && !!decisions && !unread && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
+  const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests);
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
   for (const item of going) if (!memo.sentAt.has(item.operationId)) memo.sentAt.set(item.operationId, { turns: new Set(segments.flatMap(segment => segment.turns.map(turn => turn.id))), idle: !busy });
@@ -178,6 +181,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }, [spaceId, target, sessionId]);
   const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted);
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
+  // One 环环 on the page: while it works it is in the line of the work, stopped it is on the card of the stop.
+  const yours = !offline && !card && (blockedOnYou || !busy && pending.length > 0);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
   // Held with no stopped Turn to say it on: a card of its own says so.
@@ -273,6 +278,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} />)}
+                {yours && <WorkingLine mood="wait" doing="等你定" />}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">

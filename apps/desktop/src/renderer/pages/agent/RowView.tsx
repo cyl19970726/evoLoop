@@ -1,7 +1,7 @@
 /** One row of the conversation. Each kind of thing has its own shape: the person's words, the agent's, what it did, what stopped it. */
 import { unsaidWait, useLate } from "./late";
 import { useSettles } from "./settle";
-import { useContext, useEffect, type ReactNode, useMemo } from "react";
+import { useContext, useEffect, type ReactNode, useMemo, useRef } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord } from "@evoloop/contracts/session-timeline";
@@ -202,7 +202,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
 }
 
 function mark(step: Step) {
-  if (step.state === "running") return { node: <span className="running-mark size-[7px] rounded-full bg-running" />, word: "进行中" };
+  if (step.state === "running") return { node: <span className="size-[7px] rounded-full bg-running" />, word: "进行中" };
   if (failed(step)) return { node: <X size={13} className="text-destructive" />, word: "失败" };
   if (step.state === "unknown" || step.state === "interrupted") return { node: <CircleHelp size={13} className="text-warning" />, word: "结果未确认" };
   return { node: <Check size={13} className="text-(--role-green)" />, word: "完成" };
@@ -364,7 +364,7 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
   return (
     <section ref={settles} aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
-      <CardHead card={card} go={latest?.go ?? null} watch={!!latest?.boxed} />
+      <CardHead card={card} go={latest?.go ?? null} watch={!!latest?.boxed} now={!!latest} />
       {/* Where it stopped. A last step that did not pass is in the list below already; the title of one's own stop says it. */}
       {last && !failed(last) && !own && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span></p>}
       {tried.length > 0 && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
@@ -395,10 +395,10 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
 function Held({ latest }: { latest: Latest }) {
   const { card, go, boxed } = latest;
   // Why it stands is not read yet: the mark that turns, and no card drawn round nothing.
-  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} watch={false} /></div>;
+  if (!card.title) return <div className="my-2.5"><CardHead card={card} go={null} watch={false} now /></div>;
   return (
     <section aria-label="停住了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
-      <CardHead card={card} go={go} watch={boxed} />
+      <CardHead card={card} go={go} watch={boxed} now />
       {card.line && <p>{card.line}</p>}
     </section>
   );
@@ -442,6 +442,8 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
 }
 
 function Working({ row }: { row: Extract<Row, { kind: "working" }> }) {
-  const ran = useElapsed(row.since);
-  return <WorkingLine doing={row.doing} target={row.target} ran={row.since ? ran : null} />;
+  const ran = useElapsed(row.since), worked = useRef(false);
+  // Done while this line was looked at: it settles down. Done before: it is found at rest.
+  if (row.mood !== "rest") worked.current = true;
+  return <WorkingLine mood={row.mood} doing={row.doing} target={row.target} ran={row.since ? ran : null} still={!worked.current} />;
 }

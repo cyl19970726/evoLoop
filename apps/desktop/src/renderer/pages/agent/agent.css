@@ -3,7 +3,6 @@
 @keyframes agent-pulse { 50% { opacity: 0.35; } }
 
 .appear { animation: agent-appear 150ms ease-out; }
-.running-mark { animation: agent-pulse 1.6s ease-in-out infinite; }
 .writing-mark { animation: agent-pulse 1s ease-in-out infinite; }
 
 
@@ -36,7 +35,7 @@
 .buddy-still [class^="buddy-"] { animation: none !important; }
 
 @media (prefers-reduced-motion: reduce) {
-  .appear, .running-mark, .writing-mark { animation: none; }
+  .appear, .writing-mark { animation: none; }
   .buddy [class^="buddy-"] { animation: none !important; }
 }
 /* The person is reading the chat: the box keeps the focus for the input method and shows no cursor. */

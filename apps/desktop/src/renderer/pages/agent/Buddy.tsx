@@ -4,7 +4,6 @@
  * Drawn on a 64 grid; what it waves and what it leaves behind reach past the edge, so nothing around it may cut it off.
  */
 import { useId, type CSSProperties } from "react";
-import "./agent.css";
 
 export type Mood = "think" | "work" | "wait" | "rest" | "stop";
 

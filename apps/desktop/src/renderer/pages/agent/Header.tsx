@@ -134,7 +134,7 @@ function ProgressLine({ step }: { step: Row }) {
   return (
     <li className={`flex h-[30px] items-center gap-2.5 text-label ${running ? "text-foreground" : "text-text-secondary"}`}>
       <span aria-hidden="true" className="flex w-4 flex-none justify-center">
-        {running ? <span className="running-mark size-[7px] rounded-full bg-running" /> : broke ? <X size={13} className="text-destructive" />
+        {running ? <span className="size-[7px] rounded-full bg-running" /> : broke ? <X size={13} className="text-destructive" />
           : step.state === "unknown" ? <CircleHelp size={13} className="text-warning" /> : <Check size={13} className="text-(--role-green)" />}
       </span>
       <span className="sr-only">{running ? "进行中" : broke ? "失败" : "完成"}：</span>
