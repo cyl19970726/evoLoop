@@ -105,12 +105,14 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
 
   await t.test("a Turn that ended while another tab was up is read again on coming back to the preview", async t => {
     const { page, sent } = await entered(t);
-    await shows(page);
+    const before = await shows(page);
     await page.getByRole("tab", { name: "改动" }).click();
     await says(page, true, edit);
     await says(page, false, edit);
     assert.equal(await reloads(sent), 0);
     await page.getByRole("tab", { name: /预览/ }).click();
+    // The main process tells whoever watches anew what the view shows; this bridge keeps nothing.
+    await shows(page, { loadedAt: before.loadedAt }, []);
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.reload"), undefined, { timeout: 5_000 });
   });
 
