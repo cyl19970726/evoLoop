@@ -6,7 +6,7 @@
  */
 import { terminalOpenRequest, type Terminal, type TerminalList } from "@evoloop/contracts/terminal";
 import type { TerminalPush, TerminalRunning } from "./terminal";
-import { previewPath, previewPort, previewRect, type PickedElement, type PreviewOutside, type PreviewState, type PreviewStill } from "./preview";
+import { previewAt, previewPath, previewRect, type PickedElement, type PreviewOutside, type PreviewState, type PreviewStill } from "./preview";
 import { webdocZoom, type WebdocState } from "./webdoc";
 import { z } from "zod";
 import type { ProjectSessionState } from "@evoloop/contracts/project-events";
@@ -16,7 +16,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import { resourceRef, type ResourceName, type ResourceTypes } from "./resources";
 import { sceneRestoreRequest, sceneUndoRequest, type SceneRestored, type SceneUndone } from "@evoloop/contracts/scene";
-import { ownSessionCreateRequest, ownSessionEndRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding } from "@evoloop/contracts/own-sessions";
+import { ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, type OwnSession, type OwnSessionBranch, type OwnSessionEnding, type OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
 import { sceneRead, type ScenePush, type SceneReads } from "./scene";
 import { copiedPictureLimit } from "./picture";
 import type { DocFound } from "./docs";
@@ -329,13 +329,13 @@ export const requestSchemas = {
   "scene.restore": sceneRestoreRequest.extend({ spaceId, sessionId: z.uuid(), undoId: z.uuid() }),
   /** Asks the agent of one's own session to commit and open a pull request. `id` is the session's own id, not its Session's. */
   /** The preview (shared/preview.ts). `rect` is where its frame stands in the page; `width` null: as wide as that. */
-  "preview.show": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, rect: previewRect, width: z.number().int().min(200).max(2000).nullable() }),
+  "preview.show": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewAt, rect: previewRect, width: z.number().int().min(200).max(2000).nullable() }),
   "preview.hide": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
+  "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewAt, path: previewPath, /** The client asks by itself. */ keep: z.boolean().optional() }),
   /** Whether it answers with a web page: asked before the preview opens by itself. */
-  "preview.probe": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
+  "preview.probe": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewAt, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
-  "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid() }),
+  "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid(), /** The client asks by itself. */ itself: z.boolean().optional() }),
   /** A picture of it. The page shows the picture and then hides the view; `preview.show` brings it back. */
   "preview.still": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.at": z.strictObject({ spaceId, sessionId: z.uuid(), x: z.number().min(0).max(20_000), y: z.number().min(0).max(20_000) }),
@@ -358,6 +358,8 @@ export const requestSchemas = {
   "own.pullRequest": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   /** The same request again is answered by what it did the first time: keep it until there is an answer. */
   "own.create": z.strictObject({ spaceId, create: ownSessionCreateRequest }),
+  /** Another model of the same company, or another step, from the next Turn on. */
+  "own.model": ownSessionModelRequest.extend({ spaceId, id: z.uuid() }),
   "own.retry": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   "own.resume": z.strictObject({ spaceId, id: z.uuid(), operationId: z.uuid() }),
   "own.branches": z.strictObject({ spaceId, repository: z.string().min(1).max(100), q: z.string().max(250) }),
@@ -447,6 +449,7 @@ export interface RequestValues {
   "terminal.resize": null;
   "own.pullRequest": OwnSession;
   "own.create": OwnSession;
+  "own.model": OwnSessionModelReply;
   "own.retry": OwnSession;
   "own.resume": OwnSession;
   "own.branches": OwnSessionBranch[];

@@ -1,10 +1,10 @@
 /** 卡住的 (canvas board Goals, at the right): what wants something done, each with one thing to press. */
 import { useSettles } from "../agent/settle";
-import type { TaskPlace } from "../../../shared/goal-map";
+import type { Pile } from "../../../shared/goal-map";
 import type { Stuck } from "./stuck";
 
 export const stuckWide = 252;
-const edge = (place: TaskPlace | null): string => place === "handed_over" ? "border-l-(--role-green)" : place === "rework" ? "border-l-destructive" : place ? "border-l-warning" : "border-l-text-secondary";
+const edge = (place: Pile | null): string => place === "handed_over" ? "border-l-(--role-green)" : place === "rework" ? "border-l-destructive" : place === "stale" ? "border-l-foreground" : place ? "border-l-warning" : "border-l-text-secondary";
 
 interface Presses { onLight: (item: Stuck | null) => void; onTask: (taskId: string) => void; onGoal: (goalId: string) => void }
 function Item({ item, lit, onLight, onTask, onGoal }: { item: Stuck; lit: boolean } & Presses) {

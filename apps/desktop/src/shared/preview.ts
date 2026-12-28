@@ -1,28 +1,18 @@
 /** 预览: a native view of a development server of the service's machine, drawn by the main process over the page. */
 import { z } from "zod";
+import { FILES } from "./preview-state";
 
 const size = z.number().min(0).max(20_000);
 /** Where the frame for it stands, in the page's own CSS pixels. */
 export const previewRect = z.strictObject({ x: z.number().min(-20_000).max(20_000), y: z.number().min(-20_000).max(20_000), width: size, height: size });
 export const previewPort = z.number().int().min(1).max(65535);
+/** A port, or FILES. */
+export const previewAt = z.union([z.literal(FILES), previewPort]);
 /** A path of the server that is shown: it can name no other one. */
 export const previewPath = z.string().max(4000).regex(/^\/[^\u0000-\u001f\u007f\\]*$/);
 export type PreviewRect = z.infer<typeof previewRect>;
 
-export interface PreviewState {
-  port: number | null; path: string; title: string; state: "loading" | "ready" | "failed";
-  /** Why it failed, or what the page tried that is not done here. */
-  message: string | null;
-  /** An address outside that the page asked to go to: it is opened in the person's own browser only when they say so. */
-  external: string | null;
-  /** When the page was last loaded, by this computer's clock. Null: none has been. */
-  loadedAt: number | null;
-  /** When a key was last pressed in the page that stands here. Null: none has been, and nothing typed would be lost by leaving it. */
-  typedAt: number | null;
-}
-export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, typedAt: null };
-/** Of what a view is told of its own input, typing: what it leaves in a page is lost when the page is left. */
-export const typing = (type: string): boolean => type === "keyDown" || type === "rawKeyDown";
+export * from "./preview-state";
 
 /** `ask`: nothing was opened; this session has to be asked first. */
 export type PreviewOutside = "ask" | "opened";

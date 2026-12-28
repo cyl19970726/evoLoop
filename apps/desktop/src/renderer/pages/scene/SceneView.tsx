@@ -62,8 +62,8 @@ function Side(props: Props) {
   useEffect(() => {
     const asked = props.file;
     if (!asked) return;
-    to("changes");
-    if (asked.path !== null) setFocus({ path: asked.path });
+    if (asked.whole) { to("files"); setFile(asked.path); }
+    else { to("changes"); if (asked.path !== null) setFocus({ path: asked.path }); }
     props.sought?.();
   }, [props.file]); // eslint-disable-line react-hooks/exhaustive-deps
   // Not made yet, never made, or over: there is nothing to read, and what is not drawn reads nothing (the preview puts its page away). The pull
@@ -97,7 +97,7 @@ function Side(props: Props) {
               <button key={key} type="button" role="tab" aria-selected={key === tab} onClick={() => to(key)}
                 className={`flex flex-none items-center gap-1.5 border-b-2 px-3 text-small ${key === tab ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}>
                 <Icon size={14} aria-hidden="true" className={key === "pr" && work ? workClass : undefined} />{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
-                {key === "preview" && props.news && tab !== "preview" && <><span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-running" /><span className="sr-only">有新的</span></>}
+                {key === "preview" && props.news && <><span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-running" /><span className="sr-only">有新的</span></>}
               </button>
             );
           })}

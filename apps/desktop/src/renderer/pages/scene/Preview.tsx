@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
-import { readAddress } from "./address";
+import { fileShown, readAddress } from "./address";
+import { FILES } from "../../../shared/preview-state";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
@@ -15,6 +16,7 @@ import { refused, useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
+import { latestOf, stale, type Done } from "./stale";
 import { useEvery, useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
@@ -22,35 +24,57 @@ const widths = [{ value: 390, name: "手机 390" }, { value: 768, name: "平板 
 const notOurs = "只能看这个会话在本机开的服务。";
 /** What 让它开起来 says for the person, in the chat as if typed. */
 const startWords = "把能在预览里看的服务开起来，开好告诉我地址。";
+const restartWords = (port: number) => `把 localhost:${port} 的服务重新开起来，开好告诉我地址。`;
+/** The ports each session has been seen to serve, while the window lives: one of these that no longer listens is one that stopped. */
+const served = new Map<string, Set<number>>();
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 
 /**
  * A service stopped and started again on the same port leaves the preview on the stopped one's page: it is opened once more. Only when everything
  * now listening on the port the page is on started after that page was loaded: a page loaded since, by hand or by itself, is left as it is, and so
- * is one that was never cut off. Each age is told by one clock: a process's by the service's, the page's by this computer's.
+ * is one that was never cut off, or one typed into. Each age is told by one clock: a process's by the service's, the page's by this computer's.
  */
 function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | null, again: () => void): void {
   // When the list got here.
   const got = useMemo(() => Date.now(), [processes]);
-  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null;
+  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null, typed = !!state?.typedAt;
   useEffect(() => {
-    if (on === null || loaded === null || !processes) return;
+    if (on === null || loaded === null || typed || !processes) return;
     const listening = processes.services.filter(service => service.port === on);
     if (listening.length && listening.every(service => got - (Date.parse(processes.asOf) - Date.parse(service.since)) > loaded)) again();
   }, [processes, on, loaded]);
 }
+
+/** What was done for a session's latest change, kept while the window lives: turning away and back does not read its page again under the person. */
+const done = new Map<string, Done>();
+
+/** Reads the page again after a Turn changed files, or says on the button that it is, or may be, behind (stale.ts). */
+function useBehind(sessionId: string, edited: SceneProps["edited"], state: PreviewState | null, held: boolean, again: () => void): "mark" | "maybe" | null {
+  let kept = done.get(sessionId);
+  if (!kept) done.set(sessionId, kept = { reloaded: null, marked: null });
+  const what = stale(edited ?? [], state, held, kept), at = latestOf(edited ?? []);
+  useEffect(() => {
+    if (!what) return;
+    if (what === "reload") { kept.reloaded = at; again(); } else kept.marked = at;
+  }, [what, at]); // eslint-disable-line react-hooks/exhaustive-deps
+  return what === "reload" ? null : what;
+}
+
+/** What each session's preview showed last, while the window lives: come back to, it shows that again. */
+const lastShown = new Map<string, number>();
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
   const io = useIO(), { preview } = io;
   const processes = useSteadyRead("scene.processes", {});
   // The agent's first, then what the person started in the terminal. The one shown does not give way to another that appears.
   const services = [...processes.data?.services ?? []].sort((a, b) => Number(a.by === "terminal") - Number(b.by === "terminal"));
-  const last = useRef<number | null>(null);
   const [state, setState] = useState<PreviewState | null>(null);
+  const before = lastShown.get(props.sessionId) ?? null;
   // Where no port has been said, a page they have typed into is asked for again, not the first listed: coming back would lose what is in it.
-  const typedOn = state?.typedAt && services.some(service => service.port === state.port) ? state.port : null;
-  const shownPort = port ?? typedOn ?? (services.some(service => service.port === last.current) ? last.current : services[0]?.port ?? null);
-  last.current = shownPort;
+  const typedOn = state?.typedAt && (state.port === FILES || services.some(service => service.port === state.port)) ? state.port : null;
+  // A file shown is still what is looked at, whatever listens; a server, for as long as it is listed.
+  const shownPort = port ?? typedOn ?? (before === FILES || services.some(service => service.port === before) ? before : services[0]?.port ?? (state?.port === FILES ? FILES : null));
+  if (shownPort !== null) lastShown.set(props.sessionId, shownPort);
   const fromTerminal = services.find(service => service.port === shownPort)?.by === "terminal";
 
   const [width, setWidth] = useState<number | null>(390);
@@ -114,6 +138,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
+  const behind = useBehind(props.sessionId, props.edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
@@ -191,7 +216,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   };
 
   // Where the view is: a page may have moved itself to another port of the session's, and is left there.
-  const at = shownPort === null ? "" : state?.port ? `localhost:${state.port}${state.path}` : `localhost:${shownPort}/`;
+  // A file is called by its name: its address is this computer's own making.
+  const at = shownPort === null ? "" : state?.port === FILES ? fileShown(state.path) : state?.port ? `localhost:${state.port}${state.path}` : shownPort === FILES ? "" : `localhost:${shownPort}/`;
   // Said of the page that was pressed on: gone with it, also when that page comes back.
   if (unopened && unopened.at !== at) setUnopened(null);
   const trouble = state?.state === "failed" ? state.message ?? "打不开这个地址。" : state?.message ?? null;
@@ -229,26 +255,40 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const marked = picked?.element ?? hover;
   const address = typed ?? at;
   const go = () => {
-    const to = readAddress(address, shownPort ?? 0);
+    const to = readAddress(address, shownPort ?? -1);
     setTyped(null);
     // What cannot be read as a place here is another machine's: said, not silently put back.
     setElsewhere(!to && !!address.trim());
     setTold(!to && !!address.trim());
-    if (!to || !to.port) return;
+    if (!to || to.port < 0) return;
     props.chose?.();
     setPort(to.port);
     preview?.go(to);
   };
   // Beside the frame when there is room for the box, otherwise over the picture under what was picked.
   const beside = (aside.current?.clientWidth ?? 0) >= 248;
+  // The server of the page that fails no longer listens: it can be asked for again. With nothing to look at at all, the button stands in the middle.
+  // While others listen, only one seen listening here is taken to have stopped: another port may be nobody's of this session, or mistyped.
+  const seen = served.get(props.sessionId) ?? new Set<number>();
+  served.set(props.sessionId, seen);
+  for (const service of services) seen.add(service.port);
+  if (state?.state === "ready") startTrouble.delete(props.sessionId);
+  const failed = state?.state === "failed" && state.port !== FILES ? state.port : null;
+  const stopped = failed !== null && shownPort !== null && !!processes.data && !processes.data.unavailable && !processes.error
+    && !services.some(service => service.port === failed) && (!services.length || seen.has(failed));
+  // Nothing picked yet: the button says what to do, and pressed again calls it off.
+  const aiming = picking && !picked, pickWords = aiming ? "点一下要改的地方" : "选取元素";
 
   if (!preview) return <p className="px-4 py-3 text-small text-text-secondary">这里看不了预览。</p>;
   return (
     <div className="@container flex min-h-0 flex-1 flex-col">
       {/* Short of room, what stands after the address goes to a second line: the narrowest window leaves this half 191px. */}
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
-        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
-        <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
+        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => { props.chose?.(true); preview.back(); }} />
+        <span className="relative flex-none">
+          <IconButton compact label={behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
+          {behind && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
+        </span>
         <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>
           <input aria-label="地址" aria-invalid={elsewhere || undefined} value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
             onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}
@@ -260,12 +300,12 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
         {preview.outside && (
           <span className="relative flex-none">
             <IconButton ref={outsideButton} compact label="在浏览器里打开" icon={<ExternalLink aria-hidden="true" />} aria-haspopup="dialog" aria-expanded={leaving}
-              disabled={picking || shownPort === null || state?.state !== "ready" || state.port === null} onClick={() => { if (leaving) openLeaving(false); else void openOutside(false); }} />
+              disabled={picking || shownPort === null || state?.state !== "ready" || state.port === null || state.port === FILES} onClick={() => { if (leaving) openLeaving(false); else void openOutside(false); }} />
             {/* Its corner lies over the edge of the question under it. */}
             {leaving && <i aria-hidden="true" className="absolute left-1/2 top-[calc(100%+1px)] z-20 size-2.5 -translate-x-1/2 rotate-45 border-l border-t border-line-strong bg-card" />}
           </span>
         )}
-        {(services.length > 1 || fromTerminal) && (
+        {(services.length > 1 || fromTerminal || shownPort === FILES && services.length > 0) && (
           <DropdownMenu open={which} onOpenChange={openWhich}>
             <DropdownMenuTrigger asChild>
               <button type="button" aria-label="看哪个服务" disabled={picking} className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-label hover:bg-selected">
@@ -297,7 +337,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label="选取元素" title="选取元素" aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className="@max-[400px]:hidden">选取元素</span></Button>
+        <Button variant={picking ? "primary" : "secondary"} size="compact" aria-label={pickWords} title={aiming ? "再按一次取消" : pickWords} aria-pressed={picking} disabled={shownPort === null} className="flex-none" onClick={() => void pick()}><MousePointer2 aria-hidden="true" /><span className={aiming ? "" : "@max-[400px]:hidden"}>{pickWords}</span></Button>
         </div>
         {leaving && (
           <div ref={question} role="dialog" data-held aria-labelledby="outside-title" aria-describedby="outside-words"
@@ -314,12 +354,13 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
       {unopened && <NotDone className="flex-none border-b border-border px-4 py-1.5 text-label">{unopened.why}</NotDone>}
       {trouble && (
         // Above the frame, never in it: the view lies over whatever is drawn there.
-        <div role="alert" className="flex flex-none items-center gap-2 border-b border-border px-4 py-1.5 text-label">
+        <div role="alert" className="flex flex-none flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-label">
           {state?.state === "failed" && <X size={14} aria-hidden="true" className="flex-none text-destructive" />}
           <span className="min-w-0 truncate" title={external ?? undefined}>{trouble}{external && ` ${external}`}</span>
           {/* Only https leaves for the person's own browser. */}
           {external?.startsWith("https:") && <Button variant="secondary" size="compact" className="flex-none" onClick={() => io.openExternal(external)}>在浏览器里打开</Button>}
           {state?.state === "failed" && <Button variant="secondary" size="compact" className="flex-none" onClick={() => preview.reload()}>重读</Button>}
+          {stopped && <StartButton props={props} words={seen.has(failed) ? restartWords(failed) : startWords} />}
         </div>
       )}
       <div ref={pane} className={`relative flex min-h-0 flex-1 p-3 ${shownPort === null ? "justify-center" : ""}`}>
@@ -386,28 +427,44 @@ function useAskedToStart(sessionId: string, working: boolean): [boolean, () => v
   return [!!now, () => { startAsked.set(sessionId, { at: Date.now(), seen: working }); redraw(); }, () => { startAsked.delete(sessionId); redraw(); }];
 }
 
-/** Nothing to look at yet: one button that asks for it, in the words the person would have typed. */
-function NoService({ props }: { props: SceneProps }) {
+/** Why the last asking was not sent, only to outlast the page reading itself again while it fails, which takes the button down and puts it up:
+ * forgotten once the page is read, and not believed for other words or a minute later. */
+const startTrouble = new Map<string, { why: string; words: string; at: number }>();
+
+/** Asks for the server, in the words the person would have typed. */
+function StartButton({ props, words = startWords }: { props: SceneProps; words?: string }) {
   const io = useIO(), working = io.useWorking(), tell = io.useTell();
   const [waiting, asked, takeBack] = useAskedToStart(props.sessionId, working);
-  const [trouble, setTrouble] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState(() => {
+    const kept = startTrouble.get(props.sessionId);
+    return kept && kept.words === words && Date.now() - kept.at < 60_000 ? kept.why : null;
+  });
   const start = async () => {
     if (waiting) return;
     setTrouble(null);
+    startTrouble.delete(props.sessionId);
     asked();
-    const failure = await tell(startWords);
+    const failure = await tell(words);
     if (failure === null) return;
     takeBack();
+    startTrouble.set(props.sessionId, { why: failure, words, at: Date.now() });
     setTrouble(failure);
   };
+  return <>
+    {/* No button where nothing can be said: offline, not permitted, or the Session is not one to talk to. */}
+    {!props.sayBlocked && <Button variant="primary" size="compact" className={`flex-none ${dimmed}`} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
+      {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
+    </Button>}
+    {trouble && <NotDone className="text-small">{trouble}</NotDone>}
+  </>;
+}
+
+/** Nothing to look at yet. */
+function NoService({ props }: { props: SceneProps }) {
   return (
     <div className="flex flex-col items-center gap-3 self-start">
       <p className="text-small">还没有能看的服务</p>
-      {/* No button where nothing can be said: offline, not permitted, or the Session is not one to talk to. */}
-      {!props.sayBlocked && <Button variant="primary" size="compact" className={dimmed} aria-disabled={waiting || undefined} aria-busy={waiting || undefined} onClick={() => void start()}>
-        {waiting && <LoaderCircle aria-hidden="true" className="animate-spin" />}让它开起来
-      </Button>}
-      {trouble && <NotDone className="text-small">{trouble}</NotDone>}
+      <StartButton props={props} />
     </div>
   );
 }

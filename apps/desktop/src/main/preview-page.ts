@@ -20,3 +20,10 @@ export function watchTyping(contents: { on(event: string, listener: (...args: an
   contents.on("did-fail-load", (_event, code: number, _description, _url, isMainFrame: boolean) => { if (isMainFrame && code !== -3) say({ typedAt: null }); });
   contents.on("render-process-gone", () => say({ typedAt: null }));
 }
+
+/** When the load of what stands there began, by this computer's clock: what changed from then on may not be in it. */
+export function watchLoading(contents: { on(event: string, listener: (...args: any[]) => void): unknown }, now: () => number = Date.now): () => number {
+  let began = now();
+  contents.on("did-start-navigation", (details: { isMainFrame: boolean; isSameDocument: boolean }) => { if (details.isMainFrame && !details.isSameDocument) began = now(); });
+  return () => began;
+}

@@ -127,6 +127,7 @@ export class SceneService implements TurnStarts {
     const place = this.ownPlace(projectId, sessionId);
     if (!running) this.doings(projectId, sessionId)?.endOf(turnId, Date.now());
     if (!place) return;
+    if (!running) for (const [id, open] of this.checksOpen) if (open.sessionId === sessionId && open.turnId === turnId) { this.checksOpen.delete(id); if (!open.passedBy) this.keepCheck(projectId, sessionId, open.command, null); }
     if (running) place.marks.seen(turnId); else void place.marks.ended(turnId).then(() => this.emit(projectId, sessionId, ["changes", "files"]));
   }
   /** One thing the agent does, and the files its engine says it changed: what tells its changes from the owner's. */
@@ -162,16 +163,35 @@ export class SceneService implements TurnStarts {
       if (await real(await this.directory(other.projectId, other.sessionId, other.cwd)) === here) return true;
     return false;
   }
-  /** A command of any Session ended. A check is kept with the working tree it ran on. */
-  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null): void {
-    this.emit(projectId, sessionId, ["processes"]);
-    const place = this.ownPlace(projectId, sessionId), inner = innerCommand(command), check = exitCode === null ? null : checkOf(inner, exitCode);
-    if (!place || !check) return;
+  /**
+   * The checks that run, by their item, in the order they began: Codex does not tell the end of one that ran as its Turn was stopped. `passedBy`: one that
+   * began later has ended. That is the latest then: `npm run build && npm run preview`, left running, says nothing of the `npm test` after it.
+   */
+  private readonly checksOpen = new Map<string, { sessionId: string; turnId: string; command: string; passedBy: boolean }>();
+  onCommandBegun(projectId: string, sessionId: string, turnId: string, itemId: string, command: string): void {
+    if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command, passedBy: false });
+  }
+  onCommandEnded(projectId: string, sessionId: string, itemId: string): void { this.checksOpen.delete(`${sessionId}:${itemId}`); this.emit(projectId, sessionId, ["processes"]); }
+  /**
+   * A command of any Session ended. One whose end nobody saw, or that a signal stopped, says nothing over a check that began later and has ended; one that
+   * ran to its end is the latest check, also where its code does not tell how it came out.
+   */
+  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = ""): void {
+    const id = `${sessionId}:${itemId}`, own = this.checksOpen.get(id), stopped = exitCode === null || (exitCode < 0 || exitCode > 128) && checkOf(innerCommand(command), exitCode)?.passed == null;
+    if ((own ? !stopped || !own.passedBy : exitCode !== null) && this.keepCheck(projectId, sessionId, command, exitCode))
+      for (const [other, open] of this.checksOpen) if (other === id) break; else if (open.sessionId === sessionId) open.passedBy = true;
+    this.onCommandEnded(projectId, sessionId, itemId);
+  }
+  /** A check is kept with the working tree it ran on. */
+  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null): boolean {
+    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0);
+    if (!place || !check) return false;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
       const { tree } = await place.shadow.look(view => view.snapshot()), none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
-      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(check.name), passed: check.passed }));
+      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(check.name), passed: exitCode === null ? null : check.passed }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
+    return true;
   }
   /** Before a line is given to the shell (`active`), and when the shell waits for the next one. What changes in between is the owner's. */
   async terminalActive(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void> {
@@ -234,7 +254,7 @@ export class SceneService implements TurnStarts {
       this.look(projectId, sessionId, cwd, place, now);
       const state = await this.undoState(projectId, sessionId, own, place, view, turn, now);
       const unread = [...now.unsaved.filter(file => file.unread).map(file => file.path), ...(turn && startOf(turn)?.closed || []).map(dir => `${dir.path}/`)].sort();
-      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...unread.length ? { unread } : {}, undo: state.undo };
+      const base = { range, branch: now.branch, asOf, tree: now.tree, unavailable: null, ...range === "turn" && turn?.turnId ? { turnId: turn.turnId } : {}, ...unread.length ? { unread } : {}, undo: state.undo };
       if (range === "uncommitted") { const { files, truncated } = await diffFiles(view, await this.headTree(place, now), now.tree); return { ...base, base: now.head, files, truncated }; }
       if (range === "branch") {
         const name = own?.base ?? ((await place.shadow.theirs(["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { answers: [0, 1] })).text.trim() || null);
@@ -258,13 +278,15 @@ export class SceneService implements TurnStarts {
     });
   }
   async tree(principal: Principal, projectId: string, sessionId: string, path: string): Promise<SceneTree> {
-    const { cwd } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
-    if (!place) return listTree(cwd, path, null);
+    const { cwd, own } = await this.see(principal, projectId, sessionId), place = await this.repository(cwd);
+    // Where it works is said for a Session of one's own alone, with the top of its tree.
+    const root = path === "" && (own || this.mine(projectId, sessionId)) ? { root: cwd } : {};
+    if (!place) return { ...await listTree(cwd, path, null), ...root };
     const changed = await place.shadow.look(async view => {
       const now = await view.snapshot(); this.look(projectId, sessionId, cwd, place, now);
       return new Map((await view.changes(await this.headTree(place, now), now.tree)).map(c => [c.path, !c.before ? "added" : !c.after ? "deleted" : "modified"] as [string, SceneTreeEntry["change"]]));
     });
-    return listTree(cwd, path, changed);
+    return { ...await listTree(cwd, path, changed), ...root };
   }
   async processes(principal: Principal, projectId: string, sessionId: string): Promise<SceneProcesses> {
     const { cwd, own } = await this.see(principal, projectId, sessionId), shared = !own && await this.shared(projectId, sessionId, cwd);
