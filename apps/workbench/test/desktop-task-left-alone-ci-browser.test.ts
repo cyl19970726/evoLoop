@@ -24,6 +24,7 @@ test("the desktop pages: the page of a Task left alone says whom it waits for, h
   const member = (id: string, name: string, roleId: string, key: string, session: string) => ({ id, name, roleId, chat: { sessionKey: key }, sessionId: session, state: "idle", sessionIds: [session] });
   const scene = kit.scene(task, { clock: at(20) });
   const { page } = await open(t, dist, { ...scene, resources: { ...scene.resources, "resource:goalMap": map(ago(13)), "resource:openWork": listed(ago(13)),
+    [`resource:taskAssignment:${taskId}`]: read({ assignment: { state: "assigned", target: { kind: "owned", sessionId } } }),
     "resource:teamDay": read({ day: "2026-01-01", zone: "Asia/Shanghai", turns: [], said: [], owners: {}, after: { task: null, message: null }, whole: true }),
     [`resource:taskFollowUp:${taskId}`]: read({ followUp: null }),
     "resource:team": read({ members: [member("m1", "开发甲", dev, sessionKey, sessionId), member("m2", "独立体验", tester, "owned:try", uuid(202))] }) } });
