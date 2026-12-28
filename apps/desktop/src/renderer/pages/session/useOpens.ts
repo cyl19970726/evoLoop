@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { ChatView, Snapshot } from "../../../shared/bridge";
-import { alreadyThere, type PreviewState } from "../../../shared/preview";
+import { alreadyThere, type PreviewState } from "../../../shared/preview-state";
 import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
 import { addressesWritten } from "../agent/Markdown";
