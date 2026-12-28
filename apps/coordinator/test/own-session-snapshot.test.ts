@@ -53,5 +53,5 @@ test("a Session that writes in a repository is told how to run and stop a servic
   state.tried = []; await snapshot.refresh();
   assert.deepEqual(told(), [LOOK_ONLY_INSTRUCTIONS, SERVICE_INSTRUCTIONS, null]);
   // A service put in the background ends with its command, and one stopped by its name takes those of others with it.
-  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
+  for (const words of ["不要放到后台", "自己打开一次地址", "按端口找到进程号", "不用 pkill、killall", "先把它开起来，再说做好了", "不要给本机文件的链接", "有提问工具就用提问工具问"]) assert.ok(SERVICE_INSTRUCTIONS.includes(words), words);
 });
