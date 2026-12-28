@@ -1,16 +1,13 @@
 /** What a menu of models holds (canvas board 103): them under the engine each runs on, and how hard to think under that. */
 import { Check } from "lucide-react";
 import { DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSegment, DropdownMenuSegmented, DropdownMenuSeparator } from "@evoloop/ui";
-import type { OwnSessionModel } from "@evoloop/contracts/own-sessions";
+import type { OwnSessionModel, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { Bars, EngineMark } from "./Answering";
 import { effortSaid, engineNames, type Engine } from "./who";
 
-/** What the service says of how hard a model can think. An older one says nothing. */
-type Depths = { efforts?: readonly string[]; defaultEffort?: string };
-
 /** The steps this model takes, and the one in use: the one picked where the model takes it, otherwise its own; null where neither is known. */
-export function depthOf(model: OwnSessionModel | null, picked: string | null): { efforts: readonly string[]; effort: string | null } {
-  const { efforts = [], defaultEffort } = (model ?? {}) as Depths;
+export function depthOf(model: OwnSessionOptions["models"][number] | null, picked: string | null): { efforts: readonly string[]; effort: string | null } {
+  const efforts = model?.efforts ?? [], defaultEffort = model?.defaultEffort;
   return { efforts, effort: [picked, defaultEffort].find(effort => !!effort && efforts.includes(effort)) ?? null };
 }
 

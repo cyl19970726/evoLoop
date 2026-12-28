@@ -6,8 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { OwnSessionCreateRequest, OwnSessionMode } from "@evoloop/contracts/own-sessions";
 import { ask, useSpace } from "../../data/hooks";
 
-/** `effort`: how hard to think, sent only where the service listed the steps (an older one lists none, and takes none). */
-export type Body = Omit<OwnSessionCreateRequest, "operationId" | "id" | "messageId"> & { effort?: string };
+export type Body = Omit<OwnSessionCreateRequest, "operationId" | "id" | "messageId">;
 export interface Sent { ids: Pick<OwnSessionCreateRequest, "operationId" | "id" | "messageId">; body: Body }
 export interface Choices { mode: OwnSessionMode; repositoryId: string | null; branch: string | null; model: string | null; effort: string | null; sent: Sent | null }
 
