@@ -41,6 +41,7 @@ const session = (r: QueryResultRow): RuntimeSessionRecord => ({
       createdAt:iso(r.profile_revision.created_at) },
     activationState:r.profile_activation_state,activeRevisionId:r.profile_active_revision_id,
     activeModel:r.profile_active_model,activeReasoningEffort:r.profile_active_reasoning_effort,
+    ...(r.profile_earlier_models?.length?{earlierModels:r.profile_earlier_models}:{}),
     activationOperationId:r.profile_activation_operation_id,
     attemptedAt:r.profile_attempted_at?iso(r.profile_attempted_at):null,
     activationEvidence:r.profile_activation_evidence,
@@ -94,7 +95,14 @@ export class PgRuntimeStore {
     h.activation_state AS profile_activation_state,h.active_revision_id AS profile_active_revision_id,
     active.model AS profile_active_model,active.reasoning_effort AS profile_active_reasoning_effort,
     h.activation_operation_id AS profile_activation_operation_id,h.attempted_at AS profile_attempted_at,
-    h.activation_evidence AS profile_activation_evidence
+    h.activation_evidence AS profile_activation_evidence,
+    CASE WHEN p.version>1 AND h.activation_state='active' THEN ARRAY(SELECT r.model FROM session_execution_profile_revision r
+      WHERE r.project_id=s.project_id AND r.session_id=s.session_id AND r.version<p.version AND r.model<>p.model
+        AND r.version>=COALESCE((SELECT max(b.version) FROM session_execution_profile_revision b WHERE b.project_id=s.project_id AND b.session_id=s.session_id
+          AND b.created_at<=GREATEST(
+            (SELECT max(t.started_at) FROM session_message_processing t WHERE t.project_id=s.project_id AND t.session_id=s.session_id AND t.native_turn_id IS NOT NULL),
+            (SELECT max(t.created_at) FROM runtime_run t WHERE t.project_id=s.project_id AND t.session_id=s.session_id AND t.native_turn_id IS NOT NULL))),1)
+      GROUP BY r.model ORDER BY min(r.version)) END AS profile_earlier_models
     FROM runtime_session s LEFT JOIN runtime_session_actual_model am ON am.project_id=s.project_id AND am.session_id=s.session_id
     LEFT JOIN session_execution_profile h ON h.project_id=s.project_id AND h.session_id=s.session_id
     LEFT JOIN session_execution_profile_revision p ON p.project_id=h.project_id AND p.session_id=h.session_id AND p.revision_id=h.revision_id

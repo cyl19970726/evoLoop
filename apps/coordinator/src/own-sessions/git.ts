@@ -153,6 +153,7 @@ export function prepareWorkingCopy(cwd: string, argv: readonly string[], signal?
       child.stderr?.destroy();
       if (error) reject(error); else resolve();
     };
+    child.stderr?.on("error", () => undefined);
     child.stderr?.setEncoding("utf8").on("data", chunk => { said = (said + chunk).slice(-4000); });
     child.on("error", done);
     child.on("exit", code => {
@@ -170,6 +171,8 @@ export interface WorkingState {
   /** Stands for all of it, what is inside submodules included: two equal marks are the same content. */
   mark: string;
   dirty: boolean;
+  /** What `changes.files` counts, those inside submodules by their whole path. */
+  names: string[];
   /** Submodules holding changes that are not committed. */
   nested: string[];
   /**
@@ -178,7 +181,7 @@ export interface WorkingState {
    */
   ignored: string[];
 }
-async function one(cwd: string): Promise<{ tree: string; files: number; added: number; removed: number; head: string; ignored: string[] }> {
+async function one(cwd: string): Promise<{ tree: string; names: string[]; added: number; removed: number; head: string; ignored: string[] }> {
   const directory = await mkdtemp(join(tmpdir(), "evoloop-index-"));
   try {
     const index = join(directory, "index"), env = { GIT_INDEX_FILE: index };
@@ -196,17 +199,17 @@ async function one(cwd: string): Promise<{ tree: string; files: number; added: n
     await git(cwd, ["add", "--all", "--", ".", ...bare.map(path => `:(exclude,literal)${path}`)], { env, timeoutMs: 120_000 });
     const tree = (await git(cwd, ["write-tree"], { env })).trim();
     const head = await line(cwd, ["rev-parse", "HEAD"]);
-    let files = bare.length, added = 0, removed = 0;
+    const names = [...bare]; let added = 0, removed = 0;
     for (const row of (await git(cwd, ["diff", "--numstat", "--no-renames", "-z", "HEAD", tree], { env: NO_INDEX })).split("\0")) {
       const [plus, minus, path] = row.split("\t");
       if (path === undefined) continue;
-      files++; added += Number(plus) || 0; removed += Number(minus) || 0;
+      names.push(path); added += Number(plus) || 0; removed += Number(minus) || 0;
     }
     // Listed as if everything were committed: beside files that are not in the index git names none of the ignored ones of a directory, so
     // from the worktree's own index a `.env` in a new directory shows up only after the commit. The repositories left out above are in too.
     for (const path of bare) await git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${head},${path}`], { env });
     const ignored = (await git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"], { env })).split("\0").filter(Boolean);
-    return { tree, files, added, removed, head, ignored };
+    return { tree, names, added, removed, head, ignored };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 /** A line of every tracked file, however many there are. */
@@ -315,17 +318,19 @@ async function keepable(directory: string): Promise<boolean> {
  */
 export async function workingState(cwd: string): Promise<WorkingState> {
   const own = await one(cwd);
-  const changes = { files: own.files, added: own.added, removed: own.removed };
+  const names = [...own.names], changes = { files: 0, added: own.added, removed: own.removed };
   const nested: string[] = [], inside: string[] = [], ignored = [...own.ignored, ...await unseen(cwd)];
   for (const path of await submodules(cwd)) {
     const at = join(cwd, path), state = await one(at);
     ignored.push(...[...state.ignored, ...await unseen(at)].map(name => `${path}/${name}`));
     inside.push(`${path}\0${state.tree}\0${state.head}`);
-    changes.files += state.files; changes.added += state.added; changes.removed += state.removed;
-    if (state.files) nested.push(path);
+    for (const name of state.names) names.push(`${path}/${name}`);
+    changes.added += state.added; changes.removed += state.removed;
+    if (state.names.length) nested.push(path);
   }
+  changes.files = names.length;
   const mark = inside.length ? createHash("sha1").update([own.tree, ...inside].join("\0")).digest("hex") : own.tree;
-  return { changes, tree: own.tree, mark, dirty: changes.files > 0, nested, ignored };
+  return { changes, tree: own.tree, mark, dirty: changes.files > 0, names, nested, ignored };
 }
 
 /** The files that differ between two trees `workingState` wrote. */
@@ -608,7 +613,7 @@ export async function keepNested(cwd: string, id: string, inner: readonly InnerG
     const module = inner[n]!;
     if (module.checkout) {
       const state = await one(module.checkout);
-      if (state.files) await git(module.checkout, ["update-ref", DISCARDED,
+      if (state.names.length) await git(module.checkout, ["update-ref", DISCARDED,
         await commitOf(module.checkout, state.tree, `discarded in submodule of own session ${id}`)]);
     }
     for (const tip of await putAside(module.directory)) await inGit(module, ["update-ref", `refs/evoloop/aside/${tip.slice(0, 12)}`, tip]);
@@ -661,7 +666,7 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
 export const STILL_OLD = "GitHub 上还是旧的一版。", NOT_PUSHED = "推送没成功，", OLDER = NOT_PUSHED + STILL_OLD;
-/** Why nothing was looked at any further, and why nothing is known though the commits got there. */
+/** Why it is not there while something is not committed, and why nothing is known though the commits got there. */
 export const UNCOMMITTED = "还有没提交的改动。", UNREAD = "查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。";
 /**
  * The open pull request of this branch, from the repository its commits go to: somebody else's fork may have a branch of the same name, and so may the
@@ -679,19 +684,21 @@ export async function openPullRequest(cwd: string, branch: string, recorded: num
   const one = ours.find(value => value.number === recorded) ?? ours[0];
   return one ? { number: one.number, url: one.url, state: "open" } : null;
 }
+/** What is not committed, by how many files and which. */
+export interface NotCommitted { files: number; names: readonly string[] }
 /**
- * Whether the pull request is really there: everything committed, the remote branch at the local head, and an open pull request
- * of this branch. What the agent says about it counts for nothing. `mark` is the content that was found committed. `known` is false where
+ * Whether the pull request is really there: the remote branch at the local head, and an open pull request of this branch. With something not
+ * committed it is there all the same, and `left` says what stands beside it; where it is not there, that is why (`UNCOMMITTED`). What the agent says about it counts for nothing. `mark` is the content that was found committed. `known` is false where
  * GitHub did not answer: then `missing` says why not, and nothing is known to be missing. `again`: it was asked for some time ago, and what is not on
  * GitHub now may have been committed since; that is not said to be a push that failed. `changedSince`: everything was committed when it was asked for,
  * so what is not committed now is newer than the question and no part of the answer.
  */
-export async function pullRequestFacts(cwd: string, branch: string, { again = false, changedSince = false, recorded = null, signal }: { again?: boolean; changedSince?: boolean; recorded?: number | null; signal?: AbortSignal } = {}): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string;
+export async function pullRequestFacts(cwd: string, branch: string, { again = false, changedSince = false, recorded = null, signal }: { again?: boolean; changedSince?: boolean; recorded?: number | null; signal?: AbortSignal } = {}): Promise<{ pullRequest: OwnSessionPullRequest | null; missing: string | null; mark: string; left: NotCommitted | null;
   /** What was committed is on GitHub, and still no pull request was found: none is open, or it could not be asked. */
   pushed: "none" | "unread" | null; known: boolean }> {
   const state = await workingState(cwd);
-  const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true) => ({ pullRequest: null, missing, mark: state.mark, pushed, known });
-  if (state.dirty && !changedSince) return nothing(UNCOMMITTED);
+  const left = state.dirty && !changedSince ? { files: state.changes.files, names: state.names } : null;
+  const nothing = (missing: string, pushed: "none" | "unread" | null = null, known = true) => ({ pullRequest: null, mark: state.mark, left: null, ...left ? { missing: UNCOMMITTED, pushed: null, known: true } : { missing, pushed, known } });
   if (await attempt(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]) !== branch) return nothing(`工作目录不在分支 ${branch} 上。`);
   const head = await line(cwd, ["rev-parse", "HEAD"]);
   // Null: the remote could not be asked, which says nothing of what is there. Empty: it has no such branch.
@@ -705,7 +712,7 @@ export async function pullRequestFacts(cwd: string, branch: string, { again = fa
   let pullRequest: OwnSessionPullRequest | null;
   try { pullRequest = await openPullRequest(cwd, branch, recorded, signal); }
   catch { return nothing(UNREAD, "unread", false); }
-  return pullRequest ? { pullRequest, missing: null, mark: state.mark, pushed: null, known: true } : nothing("这条分支还没有开着的 PR。", "none");
+  return pullRequest ? { pullRequest, missing: null, mark: state.mark, left, pushed: null, known: true } : nothing("这条分支还没有开着的 PR。", "none");
 }
 
 /** What `gh` says of a pull request now. */

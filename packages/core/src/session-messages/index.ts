@@ -415,7 +415,7 @@ export class SessionMessageService {
     });
   }
   async beginDispatch(projectId:string,messageId:string,processingId:string,operationId:string,readOnlyPolicyFingerprint:string,
-    roleContext:string|null=null):Promise<SessionMessageProcessing>{
+    roleContext:string|null=null,profileRevisionId?:string|null):Promise<SessionMessageProcessing>{
     return this.deps.uow.transaction(projectId,async tx=>{
       if(!/^[a-f0-9]{64}$/.test(readOnlyPolicyFingerprint))throw new DomainError('POLICY_PROOF_MISSING','Session execution admission fingerprint is required');
       const {item,session,grant}=await this.admission(projectId,messageId,tx);
@@ -423,6 +423,10 @@ export class SessionMessageService {
       await store.assertCurrentLeaderSource(messageId);
       await store.assertSessionVacant(session.id);
       await tx.recovery?.assertStartupAllowed(session.id,'message',messageId);
+      // The Turn is asked with the profile that was read before all this. Read again under the gate's lock: one that was changed meanwhile would be taken for the
+      // one the Turn ran under, and the engine would name another model from then on.
+      if(profileRevisionId!==undefined&&((await tx.getRuntimeSession(session.id))?.executionProfile?.revision.revisionId??null)!==profileRevisionId)
+        throw new DomainError('EXECUTION_PROFILE_CHANGED','the model or the effort was changed while this message was being prepared; it goes out with the new one');
       const now=this.deps.clock.now();
       const processing:SessionMessageProcessing={projectId,id:processingId,messageId,sessionId:session.id,operationId,
         receiverActorId:grant.receiverActorId,

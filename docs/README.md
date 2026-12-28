@@ -1,6 +1,6 @@
 # 文档导航
 
-本目录维护 evoLoop 的产品定义、目标架构、开发方法及可公开研究。第一次了解产品，沿下方理解路径阅读；已有具体工作，再用任务入口定位章节。产品页描述期望体验，当前实现程度另见[阶段路线](roadmap.md#当前基线)，不要把设计中的完整旅程当成已上线服务。
+本目录维护 evoLoop 的产品定义、目标架构、开发方法。第一次了解产品，沿下方理解路径阅读；已有具体工作，再用任务入口定位章节。产品页描述期望体验，当前实现程度另见[阶段路线](roadmap.md#当前基线)，不要把设计中的完整旅程当成已上线服务。
 
 ## 产品文档地图
 
@@ -159,8 +159,7 @@ evoLoop 面向一个人与多个 Agent 持续推进的软件项目。希望减�
 
 ## 依据与状态
 
-- [研究与探索](research/README.md)：统一收录候选调查、设计审阅与运行时研究。原验证目录已合并到这里，后续探索也使用此入口。
-- [路线图历史](references/roadmap-history.md)：2026-10-20 至 10-29 的按日实施与验收记录，以及从阶段路线移出的 11-09 至 12-26 记录，原文保留；当前状态以[阶段路线](roadmap.md)为准。
+- 旧材料（调研报告、外置 Wiki 归档、路线图历史）已从现行内容删掉（DEC-086），只留[接入 skill 的试跑记录](research/onboarding-skill-trials.md)。要看取仓库历史：提交 `aefa81ee1` 里的 `docs/research/`、`docs/archive/`、`docs/references/roadmap-history.md`。正文里提到的审阅报告和首片实测是 `design-review-20261020.md`，隔离闭环实测是 `codex-app-server-proof-20261019.md`，Codex 调查是 `codex-app-server-20261019.md`，原型审阅是 `workbench-prototype-review.md`。
 - [Task 定时复制：实施前分析](references/task-timing-copy-design.md)：普通 Task 一次与每日复制在实施前的字段、授权与时间分析；现行规则见[接口与协作合同](architecture/contracts.md#普通-task-的一次与每日复制)。
 - [来源与演进](references/lineage.md)：觉察、工作台协作经历与本轮方向之间的关系，以及哪些旧方案被替换。
 

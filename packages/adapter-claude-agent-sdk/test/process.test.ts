@@ -1,7 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import type { ChildProcess } from "node:child_process";
+import { ChildProcess } from "node:child_process";
 import { endGroup, signalGroup, spawnClaudeProcess } from "../src/process.js";
 
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -69,4 +69,19 @@ test("once nobody is left in the group its number may be another program's: that
   await wait(1_500); state.taken = true;
   controller.abort(); signalGroup(child, "SIGKILL"); await endGroup(child);
   assert.deepEqual(sent, []);
+});
+
+test("no room to start one is said at once, and what node says about it afterwards ends nothing", async t => {
+  t.mock.method(ChildProcess.prototype as unknown as { spawn(options: unknown): unknown }, "spawn", function (this: ChildProcess) {
+    process.nextTick(() => this.emit("error", Object.assign(new Error("spawn claude EMFILE"), { code: "EMFILE" })));
+    return -24;
+  });
+  assert.throws(() => start(""), /could not be started/);
+  await wait(20);
+});
+
+test("what it says can stop being readable without ending the service", async () => {
+  const { child } = start("setTimeout(() => {}, 100)");
+  child.stdout!.destroy(new Error("read EIO")); child.stderr!.destroy(new Error("read EIO"));
+  await once(child, "exit");
 });
