@@ -334,7 +334,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
     { model: "s", name: "小模型", runtime: "claude", default: false, efforts: ["low", "medium"], defaultEffort: "low" },
     { model: "n", name: "另一家的", runtime: "codex", default: false, efforts: ["low"], defaultEffort: "low" }]);
-  const held = (one: unknown, models: unknown = both) => ({ "resource:ownOptions": models, "resource:ownSessions": read([one]),
+  const holding = (one: unknown, models: unknown = both) => ({ "resource:ownOptions": models, "resource:ownSessions": read([one]),
     [`resource:recovery:${sessionId}`]: read({ gate: null, hold: null, profile: { model: "m", effort: null } }) });
   /** The service's side: what was asked is kept, and answered with `window.answer` (nothing said back until it is set). */
   const switching = (page: any) => page.evaluate(() => {
@@ -353,7 +353,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
 
   await t.test("in one's own session who answers can be changed, and says the new one only once the service has answered", async t => {
     const one = changeable();
-    const { page, sent } = await open(t, dist, { chat: chat(), resources: held(one) });
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(one) });
     await switching(page);
     await enter(page, "核对口径");
     await opener(page).waitFor({ timeout: 5_000 });
@@ -385,7 +385,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
 
   await t.test("a step picked goes with the model in use; a change the service did not make is said in its words and nothing else moves", async t => {
     const one = changeable({ effort: "high" });
-    const { page, sent } = await open(t, dist, { chat: chat(), resources: held(one) });
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: holding(one) });
     await switching(page);
     await enter(page, "核对口径");
     await opener(page).waitFor({ timeout: 5_000 });
@@ -413,7 +413,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
 
   await t.test("why it was not changed stays while nothing of who answers has changed, whatever else moved the session", async t => {
     const one = changeable(), moved = (version: number) => read([{ ...one as object, version, pullRequest: { number: 3, url: "https://example.invalid/pr/3", state: "open" } }]);
-    const { page } = await open(t, dist, { chat: chat(), resources: held(one) });
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(one) });
     await switching(page);
     await enter(page, "核对口径");
     await opener(page).waitFor({ timeout: 5_000 });
@@ -437,7 +437,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   await t.test("what waits for the next Turn is said even where there is nothing left to pick", async t => {
     const lone = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }]);
     const one = changeable({ effort: "low", next: { model: { model: "m", name: "示例模型", runtime: "claude" }, effort: "high" } });
-    const { page } = await open(t, dist, { chat: chat(), resources: held(one, lone) });
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(one, lone) });
     await enter(page, "核对口径");
     await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
     assert.equal(await whoSays(page), "Claude Code 示例模型 高 下一轮起");
@@ -447,14 +447,14 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
   await t.test("while another company stands in, a change that waits is still named", async t => {
     const planned = read(itsPlans([plan("claude", [], null, { state: "spent", lastAnswerAt: at(5) })], { answeredBy: [{ sessionId, wanted: "claude", by: "kimi", model: "k", at: at(10) }] }));
     const one = changeable({ next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null } });
-    const { page } = await open(t, dist, { chat: chat(), clock: at(59), resources: { ...held(one), "resource:subscriptions": planned } });
+    const { page } = await open(t, dist, { chat: chat(), clock: at(59), resources: { ...holding(one), "resource:subscriptions": planned } });
     await enter(page, "核对口径");
     await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
     assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
   });
 
   await t.test("a change that did not come about is said as the service says it", async t => {
-    const { page } = await open(t, dist, { chat: chat(), resources: held(changeable({ modelProblem: "没换成，还在用 示例模型。" })) });
+    const { page } = await open(t, dist, { chat: chat(), resources: holding(changeable({ modelProblem: "没换成，还在用 示例模型。" })) });
     await enter(page, "核对口径");
     await page.getByRole("alert").filter({ hasText: "没换成，还在用 示例模型。" }).waitFor({ timeout: 5_000 });
   });
@@ -463,7 +463,7 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
     // Put aside, there is no box at all.
     for (const [one, models, there] of [[session(5, "核对口径"), both, "示例模型"], [changeable(), plain, "示例模型"], [changeable({ state: "kept" }), both, "先留着"]] as const) {
-      const { page } = await open(t, dist, { chat: chat(), resources: held(one, models) });
+      const { page } = await open(t, dist, { chat: chat(), resources: holding(one, models) });
       await enter(page, "核对口径");
       await page.getByRole("main").getByText(there, { exact: true }).first().waitFor({ timeout: 5_000 });
       await stood(page);
