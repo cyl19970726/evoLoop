@@ -524,6 +524,10 @@ test("who has it stands still, at another Task: that is said of it as 今天 say
     ["等你定", "等它回答", "等“测试库”", "没做成，等重做", "等独立体验试", "试过了，等关掉", "等它接"]);
   // Asked of the very one that stands still, there is nobody else to wait for.
   assert.equal(says(back, map({ place: "waiting_other", waitingOn: "开发" })), "停住了");
+  // Where the map gives the identity, that is looked at: a person who is called as the one that stands still is, is somebody else.
+  const known_as = (id: string, called?: string, identity?: string | null) => stands(id, identity ? undefined : called) && (!identity || identity === "actor-dev");
+  const of = (waitingActorId: string) => says(back, { stands: known_as, ...map({ place: "waiting_other", waitingOn: "开发", waitingActorId }) });
+  assert.deepEqual([of("actor-dev"), of("actor-person")], ["停住了", "等它回答"]);
   // It is waited for since it was asked, and too long as it was before.
   const own = map({ place: "waiting_other", waitingOn: "开发", since: ago(40) }), [still, before] = [seen(back, own), seen(back, { ...own, stands: undefined })];
   assert.deepEqual([still, before].map(({ one }) => [one.since, one.waits, one.halted]), [[ago(40), "answer", true], [ago(40), "answer", undefined]]); assert.deepEqual(still.counts, before.counts); assert.deepEqual([still.one.by, still.one.from], [still.one.from, before.one.from]);

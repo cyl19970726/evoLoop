@@ -1,0 +1,90 @@
+/** A seat the service tries again by itself, and whom the goal map says a Task waits for, by identity. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { RoleRecord } from "@evoloop/contracts/roles";
+import type { SeatSummary } from "@evoloop/contracts/seats";
+import type { GoalMapTask } from "../src/shared/goal-map";
+import type { TeamMember, TeamView } from "../src/shared/team";
+import { memberFor, triedBy, whoIs, type Among } from "../src/shared/who";
+import { rereads, teamOf, withSessionState } from "../src/main/team";
+import { memberNow, triesAt } from "../src/renderer/shell/state";
+import { uuid } from "./fixture/service";
+import { client, see, seeLink, service, signedIn, tempDir } from "./fixture/setup";
+
+const since = "2026-01-01T00:00:00Z", later = "2026-01-01T12:05:00Z";
+const roles = [{ id: "dev", state: "active", version: 1, createdAtUtc: since, proposal: { title: "开发" } }] as unknown as RoleRecord[];
+const seat = (more: object = {}) => [{ seatId: "seat-1", roleId: "dev", name: "小开", createdAt: since, current: { sessionId: "s1" }, ...more }] as unknown as SeatSummary[];
+const board = (state: "idle" | "working") => [{ sessionId: "s1", state: "ready", current: state === "working" ? {} : null, health: { recoveryGate: "open" } }] as never;
+const member = (more: Partial<TeamMember> = {}): TeamMember => ({ id: "seat-1", name: "小开", roleId: "dev", chat: null, sessionId: "s1", state: "idle", sessionIds: ["s1"], ...more });
+const none = new Set<string>();
+
+test("the time the service tries again is kept with the seat, and dropped as soon as its state changes", () => {
+  const team = teamOf(roles, [], board("idle"), seat({ retryAt: later }));
+  assert.equal(team.members[0]!.retryAt, later);
+  assert.ok(!("retryAt" in teamOf(roles, [], board("idle"), seat()).members[0]!), "an older service says nothing");
+  assert.ok(!("retryAt" in withSessionState(team, "s1", "working")!.members[0]!));
+});
+
+test("the list is read again when a Session comes to rest, and when something is told of what one that waits was asked", () => {
+  const team: TeamView = { members: [member({ retryAt: later })] }, plain: TeamView = { members: [member()] };
+  const state = (sessionId: string, next: string) => ({ kind: "session.state", sessionId, state: next }) as never;
+  const message = (sessionId: string) => ({ kind: "object.changed", objectType: "message", sessionId }) as never;
+  assert.deepEqual([rereads(plain, state("s1", "idle")), rereads(plain, state("s1", "working")), rereads(plain, state("s9", "idle"))], [true, false, false]);
+  assert.deepEqual([rereads(team, message("s1")), rereads(plain, message("s1")), rereads(team, message("s9"))], [true, false, false]);
+});
+
+test("one the service tries again is coming back, not resting; with no connection, at work or stopped it is said as that", () => {
+  const said = (more: Partial<TeamMember>, offline = false) => memberNow(member(more), none, none, offline).word;
+  assert.equal(said({ retryAt: later }), "正在接上");
+  assert.deepEqual([said({}), said({ retryAt: later }, true), said({ retryAt: later, state: "working" }), said({ retryAt: later, state: "blocked" })], ["空闲", "空闲", "运行中", "停住了"]);
+});
+
+test("when it is tried again is said on the way over it, and not once that time has passed", () => {
+  const zone = "Asia/Shanghai";
+  assert.equal(triesAt(later, zone, new Date("2026-01-01T12:00:00Z")), "20:05 再试");
+  assert.equal(triesAt(later, zone, new Date("2026-01-01T12:05:00Z")), undefined);
+  assert.equal(triesAt(undefined, zone), undefined);
+});
+
+const agent = (id: string, name: string, roleId: string) => ({ id, name, roleId, sessionIds: [`s-${id}`] }) as unknown as TeamMember;
+const members = [agent("a", "小开", "dev"), agent("b", "小验", "try")];
+const among: Among = { actorId: "me", members, lead: undefined, signs: new Map([["actor-b", "b"]]), nameOf: () => null, calledSo: name => members.find(each => each.name === name) ?? null, owned: null };
+const shown = (found: ReturnType<typeof whoIs>) => found && [found.name, found.it];
+
+test("whom the map waits for is known by the identity it gives, not by a name two may go by", () => {
+  assert.deepEqual(shown(whoIs(among, null, "小林", "me")), ["你", "你"]);
+  assert.deepEqual(shown(whoIs(among, null, "别名", "actor-b")), ["小验", "它"]);
+  // A person who is called as one of the team is.
+  assert.deepEqual(shown(whoIs(among, null, "小开", "actor-person")), ["小开", "对方"]);
+  // Where the map gives none, by the name as before.
+  assert.deepEqual(shown(whoIs(among, null, "小开")), ["小开", "它"]);
+  assert.deepEqual(shown(whoIs(among, null, "小开", null)), ["小开", "它"]);
+  // Who has it by the row is who has it, whatever else is said of whom it waits for.
+  assert.deepEqual(shown(whoIs(among, "s-a", "别名", "actor-b")), ["小开", "它"]);
+});
+
+test("a try waits for whom the map gives the identity of", () => {
+  const place = (waitingActorId: string | null) => ({ place: "waiting_other", waitingActorId }) as GoalMapTask;
+  const who = (waitingActorId: string | null, heard: string) => shown(triedBy(among, { by: "role-gone", from: "s-a" }, place(waitingActorId), heard));
+  assert.deepEqual([who("actor-b", "别名"), who("actor-person", "小验"), who(null, "小验")], [["小验", "它"], ["小验", "对方"], ["小验", "它"]]);
+  assert.equal(triedBy(among, { by: "me", from: "s-a" }, place("actor-b"), "别名")?.name, "小验", "the row has the one here, the map the one asked");
+  assert.deepEqual([memberFor(among, "role-gone", "actor-b", "小开")?.id, memberFor(among, "role-gone", "actor-person", "小开") ?? null, memberFor(among, "role-gone", null, "小开")?.id], ["b", null, "a"]);
+});
+
+test("read from the service: the time comes with the seat, goes when the state changes, and the list is read again", async t => {
+  const from = await service(t), app = client(t, tempDir(t)), sessionId = uuid(200);
+  let retryAt: string | undefined = "2099-01-01T00:00:00Z";
+  const read = () => ({ projectId: uuid(1), seatId: uuid(500), roleId: uuid(100), name: "小开", createdAt: since, current: { sessionId }, sessionKey: `owned:${sessionId}`, ...retryAt ? { retryAt } : {} });
+  from.routes = (_method, path) => path === "/seats" ? { status: 200, body: [read()] } : null;
+  const spaceId = await signedIn(app, from), team = see<TeamView>(app, spaceId, { name: "team" }), link = seeLink(app, spaceId);
+  const one = () => team.last!.data!.members.find(item => item.id === uuid(500))!;
+  await team.until(item => item.freshness === "current"); await link.until(item => item.state === "online");
+  assert.equal(one().retryAt, retryAt);
+  // What it was asked is taken back: nothing is said of the Session's state.
+  retryAt = undefined;
+  from.emit({ kind: "object.changed", objectType: "message", objectId: uuid(900), revision: 2, sessionId });
+  await team.until(() => one().retryAt === undefined, "taken back");
+  retryAt = "2099-01-02T00:00:00Z";
+  from.emit({ kind: "session.state", sessionId, sessionKey: `owned:${sessionId}`, seatId: uuid(500), state: "idle" });
+  await team.until(() => one().retryAt === retryAt, "read once it rests");
+});
