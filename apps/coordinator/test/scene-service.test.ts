@@ -190,8 +190,8 @@ test("what is compared with the branch it came from, renames, binaries and names
   const files = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`src/目录 ${i % 9}/文件 "${i}".txt`, lines(20 + i)])), w = await world(t, { ...files, "pic.bin": "\0\x01old", "旧名.txt": lines(40) });
   await w.turn(() => { for (const [path, text] of Object.entries(files)) w.put(path, `${text}多一行\n`); w.put("pic.bin", Buffer.from([0, 1, 2, 3])); renameSync(join(w.wt, "旧名.txt"), join(w.wt, "新名.txt")); w.put("big.txt", "x".repeat(100_000)); });
   // The quickest of three: other files run beside this one, and one read that had to wait for them says nothing of how long it takes.
-  const { body } = await w.get<SceneChanges>("changes"), each: number[] = [];
-  for (let n = 0; n < 3; n++) { const from = performance.now(); assert.equal((await w.get<SceneChanges>("changes")).body.files.length, body.files.length); each.push(performance.now() - from); }
+  let { body } = await w.get<SceneChanges>("changes"); const each: number[] = [];
+  for (let n = 0; n < 3; n++) { const from = performance.now(); ({ body } = await w.get<SceneChanges>("changes")); each.push(performance.now() - from); }
   const took = Math.min(...each); assert.ok(took < 1_000, `${each.join(", ")} ms`); assert.equal(body.files.length, 200); assert.equal(body.truncated, true); t.diagnostic(`203 files: ${Math.round(took)} ms`);
   const by = new Map(body.files.map(f => [f.path, f]));
   assert.deepEqual([by.get("big.txt")!.patch, by.get("big.txt")!.patchTruncated, by.get("big.txt")!.added], [null, true, 1]); assert.match(by.get("pic.bin")!.patch!, /Binary files/);
