@@ -357,13 +357,14 @@ const counterpartGone = async (cwd: string, branch: string) => await attempt(cwd
   && await attempt(cwd, ["rev-parse", "--verify", "--quiet", `${branch}@{upstream}`]) === null;
 /**
  * Commits the remote does not have: beyond the branch's copy there, else beyond where the branch started. One that was there before
- * (`existed`) may have had some at the start already: of it all count that no remote branch has, where git has seen any. Not where its
- * counterpart is gone: what was there, merged as one commit perhaps, cannot be told any more.
+ * (`existed`) may have had some at the start already, and so has one that began with commits no remote branch has: of it all count that
+ * none has, where git has seen any. Not where its counterpart is gone: what was there, merged as one commit perhaps, cannot be told any more.
  */
 export async function unpushed(cwd: string, branch: string | null, baseCommit: string | null, existed = false): Promise<number> {
   if (!branch) return onNoBranch(cwd);
   const remote = await attempt(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`]);
-  const everywhere = !remote && existed && !!await attempt(cwd, ["for-each-ref", "--count=1", "refs/remotes"]) && !await counterpartGone(cwd, branch);
+  const seen = async (...having: string[]) => !!await attempt(cwd, ["for-each-ref", "--count=1", ...having, "refs/remotes"]);
+  const everywhere = !remote && (existed || !!baseCommit && !await seen("--contains", baseCommit)) && await seen() && !await counterpartGone(cwd, branch);
   const from = remote ? [remote] : everywhere ? ["--remotes"] : baseCommit ? [baseCommit] : null;
   return from ? Number(await line(cwd, ["rev-list", "--count", "HEAD", "--not", ...from])) : 0;
 }
@@ -657,6 +658,48 @@ export async function removeWorkingCopy(repository: string | null, cwd: string, 
       if (await registered()) await remove();
     }
   } else await rm(cwd, { recursive: true, force: true });
+}
+
+// ---- what a worktree has now, for another Session that goes on from there ----
+
+const CARRIED = "refs/evoloop/carried", LOST_MS = 86_400_000;
+export interface Carried {
+  /** Where the new branch begins: what is checked out there. */
+  commit: string;
+  /** What stays there, for the owner to read; null when nothing does. */
+  missing: string | null;
+}
+/** Keeps what a worktree has now for the Session `id`, what is not committed included, under a ref of its own. The worktree, its index and its branch are left alone. */
+export async function carry(cwd: string, id: string): Promise<Carried> {
+  const directory = await gitDirectory(cwd), under = (name: string) => existsSync(join(directory, name));
+  // Its branch still stands where it was, and what is checked out has a part of its commits.
+  if (under("rebase-merge") || under("rebase-apply")) throw new DomainError("INVALID_STATE", "那边有一次变基做到一半，先做完或者撤掉，再从它那里接着做。");
+  const state = await workingState(cwd), all = await ownRepositories(cwd);
+  const { submoduleCommits } = await withLocal(await innerGitDirectories(cwd, all), await pointedAt(cwd), state.nested);
+  // Submodules and repositories inside with something that is in no commit of this repository.
+  const left = [...new Set([...state.nested, ...submoduleCommits, ...all])].sort();
+  const missing = [left.length ? `没带过来：${left.slice(0, 8).join("、")}${left.length > 8 ? ` 等 ${left.length} 处` : ""}。那是单独的仓库，里面没提交的和没推的还在原来那个会话的目录里。` : "",
+    // Its files come along, half done; that it was a merge does not.
+    ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"].some(under) ? "那边有一次合并没做完：改到一半的文件带过来了，合并要重新做。" : ""].join("") || null;
+  const kept = await commitOf(cwd, state.tree, `what own session ${id} begins with${missing ? `\n\n${missing}` : ""}`);
+  await git(cwd, ["update-ref", `${CARRIED}/${id}`, kept]);
+  return { commit: await line(cwd, ["rev-parse", `${kept}^`]), missing };
+}
+/** Lays it out in the worktree just made for that Session: what was not committed is not committed here. Answers what is missing. Nothing for one that goes on from none. */
+export async function layOut(cwd: string, id: string): Promise<string | null> {
+  const kept = await line(cwd, ["for-each-ref", "--format=%(objectname)", `${CARRIED}/${id}`]);
+  if (!kept) return null;
+  await git(cwd, ["read-tree", "-m", "-u", "HEAD", kept], { timeoutMs: 600_000 });
+  await git(cwd, ["reset", "--quiet"], { timeoutMs: 120_000 });
+  return await line(cwd, ["log", "-1", "--format=%b", kept]) || null;
+}
+export const dropCarried = (repository: string, id: string) => git(repository, ["update-ref", "-d", `${CARRIED}/${id}`]);
+/** Those of a day ago that no Session waits for: the service was stopped before it wrote the Session down, or after it had laid them out. */
+export async function dropLostCarried(repository: string, waiting: ReadonlySet<string>, now: Date): Promise<void> {
+  for (const row of (await git(repository, ["for-each-ref", "--format=%(refname:lstrip=3)%00%(committerdate:unix)", CARRIED])).split("\n")) {
+    const [id, at] = row.split("\0");
+    if (id && at && !waiting.has(id) && Number(at) * 1000 < now.getTime() - LOST_MS) await dropCarried(repository, id);
+  }
 }
 
 /** Why the remote is not at the local head: what it has is an older one of ours. */
