@@ -8,7 +8,7 @@ import { ServiceError, type Api } from "../src/main/api";
 import { findDocuments, readShelf, shelfPages } from "../src/main/docs";
 import { affectedBy, sources } from "../src/main/resources";
 import { resourceFits } from "../src/main/shapes";
-import { ago, coverOf, firstWords, markOf, notRules, sameKind, tabNameOf, tabsShown, versionRead, withoutTitle, type DocShelf } from "../src/shared/docs";
+import { ago, coverOf, firstWords, markOf, notRules, sameKind, tabNameOf, tabsShown, versionRead, withoutSettings, withoutTitle, type DocShelf } from "../src/shared/docs";
 
 const projectId = randomUUID(), zone = "Asia/Shanghai";
 let count = 0;
@@ -262,9 +262,42 @@ test("手册: where the rules or a rule's document cannot be read just now, the 
   assert.deepEqual(without.tabs.manual, []);
   assert.deepEqual(without.tabs.spec.map(row => row.title).sort(), ["方案", "规矩"].sort());
   assert.equal(without.manualUnread, true);
+  assert.equal(without.manualUnknown, true, "which documents are rules was never heard: the page says so");
   const half = await readShelf(keeping([rule], [ruleOn(rule, { revisionId: counted })], { documents: closed }), projectId);
   assert.deepEqual(rowsOf(half), [["method-sample", null, "关着"]]);
   assert.equal(half.manualUnread, true);
   assert.equal(sources.docShelf.partial?.(half as never), true);
   assert.equal(sources.docShelf.partial?.(without as never), true);
+});
+
+test("手册: once it was heard which documents are rules, a failed reading of that keeps them where they were", async () => {
+  const counted = randomUUID(), rule = doc({ title: "规矩", adoptedRevisionId: counted }), gone = doc({ title: "后来撤下的", adoptedRevisionId: counted });
+  const all = [rule, gone, doc({ title: "方案" })], closed = new ServiceError(503, "CONFIGURATION_SECTION_CLOSED", "关着");
+  const before = await readShelf(keeping(all, [ruleOn(rule, { revisionId: counted }), ruleOn(gone, { revisionId: counted })]), projectId);
+  const after = await readShelf(keeping([rule, { ...gone, status: "archived" }, all[2]!], [], { methods: closed }), projectId, before);
+  assert.deepEqual(rowsOf(after), [["规矩", "改稿未发", null]], "one taken down meanwhile is not listed");
+  assert.deepEqual(after.tabs.spec.map(row => row.title), ["方案"], "and never goes back to stand as any other document");
+  assert.equal(after.manualUnread, true);
+  assert.equal(after.manualUnknown, undefined);
+  const still = await readShelf(keeping([rule], [], { methods: closed }), projectId, after);
+  assert.deepEqual(rowsOf(still).map(row => row[0]), ["规矩"]);
+  const blind = await readShelf(keeping(all, [], { methods: closed }), projectId, await readShelf(keeping(all, [], { methods: closed }), projectId));
+  assert.equal(blind.manualUnknown, true, "what was never heard is not known from a copy of not having heard it");
+});
+
+test("手册: the settings at the head of a rule's page are not words of it", () => {
+  const page = "---\nname: method-sample\nmetadata:\n  kind: task-method\n  title: 改软件\n---\n\n# 改软件\n\n先查。";
+  assert.equal(withoutTitle(withoutSettings(page), "改软件").trim(), "先查。");
+  assert.equal(withoutSettings("---\r\nname: a\r\n---\r\n正文"), "正文");
+  assert.equal(withoutSettings("开头\n---\n后面"), "开头\n---\n后面", "a line in the middle is a line");
+  assert.equal(withoutSettings("---\n只有一道线"), "---\n只有一道线");
+});
+
+test("手册: a report that is a rule does not put 报告 there with nothing on it", async () => {
+  const counted = randomUUID(), rule = doc({ kind: "report", title: "规矩", adoptedRevisionId: counted, currentRevisionId: counted });
+  const shelf = await readShelf(keeping([rule], [ruleOn(rule, { revisionId: counted })]), projectId);
+  assert.equal(shelf.anyReport, false);
+  assert.deepEqual(tabsShown(shelf), ["manual"]);
+  const two = await readShelf(keeping([rule, doc({ kind: "report", status: "draft" })], [ruleOn(rule, { revisionId: counted })]), projectId);
+  assert.equal(two.anyReport, true);
 });
