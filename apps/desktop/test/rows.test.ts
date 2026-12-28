@@ -5,6 +5,7 @@ import type { ChatSegment } from "../src/shared/bridge";
 import { brokeOn, duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
+import { lastStop, stoppedWork, waitingWords } from "../src/renderer/pages/agent/stoppedWork";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -230,11 +231,26 @@ test("commands run after a question was answered stand under its card, those bef
 test("a message the service tries again is drawn once, the later tries under it; words put into a Turn are their own", () => {
   const message = (turnId: string, second: number) => ({ ...said("message:m1", second, "input", "看一下导出", turnId), origin: { kind: "message", id: "m1" } });
   // Put into the second try: the service says it came with the message that began the Turn, under an identity of its own.
-  const put = { ...said("native:put", 12, "input", "快一点", "t2"), origin: { kind: "message", id: "m1" } };
+  const put = { ...said("native:put", 12, "input", "快一点", "t2"), origin: { kind: "message", id: "m1" } } as unknown as WorkspaceEntry;
   const failure = { category: "rate_limited", message: "", summary: "x", httpStatus: null, providerCode: null };
   const rows = rowBuilder()([segment([message("t1", 1), message("t2", 10), put],
     [turn("t1", { state: "failed", failure }), turn("t2", { state: "failed", failure })])], closed, [], false);
   assert.deepEqual(ids(rows), ["message:m1", "failure:t1", "native:put", "failure:t2"]);
+  // What the card of the last stop offers to take up is what the Turn began with, not what was put into it.
+  assert.equal(stoppedWork(rows, lastStop(rows), false)?.words, "看一下导出");
+});
+
+test("the one row of a message tried again stands where the first try had it, and says what the latest says", () => {
+  const message = (turnId: string, second: number, state: string) => ({ ...said("message:m1", second, "input", "看一下导出", turnId), state, origin: { kind: "message", id: "m1" } }) as unknown as WorkspaceEntry;
+  const failure = { category: "rate_limited", message: "", summary: "x", httpStatus: null, providerCode: null };
+  // The first try was read while it waited, and not again since.
+  const rows = rowBuilder()([segment([message("t1", 1, "pending"), message("t2", 10, "completed")],
+    [turn("t1", { state: "failed", failure }), turn("t2")])], closed, [], false);
+  assert.deepEqual(ids(rows), ["message:m1", "failure:t1"]);
+  const [row] = rows;
+  assert.equal(row?.kind === "input" && row.entry.state, "completed");
+  assert.equal(row?.kind === "input" && row.stopped, false);
+  assert.equal(waitingWords(rows, []), 0);
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {
