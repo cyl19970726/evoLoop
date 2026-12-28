@@ -12,12 +12,13 @@ import { LinkLine } from "./LinkLine";
 import { cameFrom, places, samePlace, type Place } from "./places";
 import { useStops } from "../pages/today/useStops";
 import { useForYou } from "../pages/today/useForYou";
-import { comingOn, memberNow, ownState, sessionStates, waitingForYou } from "./state";
+import { comingOn, memberNow, ownState, sessionStates, triesAt, waitingForYou } from "./state";
+import { useUntil } from "./useUntil";
 
-function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary" }:
-  { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string }) {
+function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary", title }:
+  { here: boolean; onOpen: () => void; mark: ReactNode; name: string; side?: ReactNode; sideClass?: string; title?: string | undefined }) {
   return (
-    <button type="button" aria-current={here ? "page" : undefined} onClick={onOpen}
+    <button type="button" aria-current={here ? "page" : undefined} onClick={onOpen} title={title}
       className="selected-mark flex h-8 w-full flex-none items-center gap-2.5 rounded-md px-2.5 text-left text-[13.5px] text-text-secondary hover:bg-selected-on-shell">
       {mark}
       <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -27,9 +28,10 @@ function Row({ here, onOpen, mark, name, side, sideClass = "text-text-secondary"
 }
 
 function MemberRow({ member, waiting, own, returning, offline, here, onOpen }: { member: TeamMember; waiting: Set<string>; /** Sessions the one here stopped. */ own: ReadonlySet<string>; returning: ReadonlySet<string>; offline: boolean; here: boolean; onOpen: () => void }) {
-  const { asks, stuck, word, dot } = memberNow(member, waiting, own, offline, returning);
+  const { asks, stuck, coming, word, dot } = memberNow(member, waiting, own, offline, returning), zone = useZone();
+  useUntil(member.retryAt);
   const side = asks ? <>{word && <span className="sr-only">{word}，</span>}{waitingForYou.word}</> : !stuck && member.sessionIds.length > 1 && !(member.chat && "seatId" in member.chat) ? `${member.sessionIds.length} 个` : word;
-  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined}
+  return <Row here={here} onOpen={onOpen} name={member.name} side={side} sideClass={asks || stuck ? "text-warning" : undefined} title={coming ? triesAt(member.retryAt, zone) : undefined}
     mark={<span aria-hidden="true" className={`mx-[1px] size-1.5 flex-none rounded-full ${dot}`} />} />;
 }
 

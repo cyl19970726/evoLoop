@@ -35,7 +35,7 @@ import { affectedBy, sources } from "./resources";
 import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
-import { teamRule, withSessionState } from "./team";
+import { rereads, teamRule, withSessionState } from "./team";
 import { openWorkRule } from "./today";
 
 /** A resource at least one page is looking at. */
@@ -295,13 +295,14 @@ export class Space {
     for (const { ref, version } of affectedBy(event)) {
       if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
     }
+    const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, again = !!team && rereads(team, event);
     if (event.kind === "session.state") {
-      const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, next = team && withSessionState(team, event.sessionId, event.state);
+      const next = team && withSessionState(team, event.sessionId, event.state);
       // With troubles it is read again as well: a reading under way when the Turn ended may have brought them from before.
-      const again = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
-      if (next) { this.patch({ name: "team" }, next); if (again) touched.push({ name: "team" }); }
+      const behind = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
+      if (next) { this.patch({ name: "team" }, next); if (behind || again) touched.push({ name: "team" }); }
       else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
-    }
+    } else if (again) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     return touched;
   }
 

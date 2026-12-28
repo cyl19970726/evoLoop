@@ -32,7 +32,7 @@ function useStanding(clock: number, /** The Turns of the day are wanted though n
   const known = rest.every(({ read, here, trust }) => here || trust === "old" || notThere(read) || trust === "fresh" && !(past && read === dayRead)), missing = known && rest.some(({ here, trust }) => !here || trust === "old" && !offline);
 
   const places = new Map(map?.tasks.map(task => [task.id, task])), listed = withPast(team?.members ?? [], dayRead.data?.owners);
-  const { among, signs, alone, nameOf, members, lead, heardOf, calledSo, byOf: seatOf, fromOf } = useWho(listed, ofDay || stops.length > 0);
+  const { among, signs, alone, nameOf, members, lead, heardOf, awaitedOf, calledSo, byOf: seatOf, fromOf } = useWho(listed, ofDay || stops.length > 0);
   /** Whose turn it is, as the team lists them. */
   const byOf = (id: string | null, at: Pick<Item, "by" | "waits" | "misnamed">): string | null => seatOf(id ? places.get(id) : undefined, at);
   const seated = (work?.tasks ?? []).map(task => { const by = byOf(task.id, task.at), from = fromOf(task.at.from); return by === task.at.by && from === task.at.from ? task : { ...task, at: { ...task.at, by, from } }; });
@@ -40,15 +40,17 @@ function useStanding(clock: number, /** The Turns of the day are wanted though n
     const read = stands.get(sessionId), reading = !read || read.freshness === "checking" && !sinceStop(read);
     return { id, memberId: member.id, since, cause, ...taskId !== undefined && { taskId }, ...reading && { reading: true as const } };
   });
-  // Of a role with several seats, all of them. The goal map calls one of the team by their name, or by the title of their role.
+  // Of a role with several seats, all of them. Where the goal map gives the identity it waits for, that says whether it is one of them; else it calls
+  // one of the team by their name, or by the title of their role.
   const still = new Set(stops.filter(stop => !alone.has(stop.sessionId)).map(stop => stop.member.id)), roles = useResources("role", [...new Set(stops.map(stop => stop.member.roleId))]);
-  const standsStill = (id: string, called?: string): boolean => {
+  const standsStill = (id: string, called?: string, identity?: string | null): boolean => {
     const sat = members.filter(each => each.sessionIds.includes(id)), of = sat.length ? sat : members.filter(each => each.roleId === id);
-    return of.length > 0 && of.every(each => still.has(each.id)) && (called === undefined || of.some(each => called === each.name || called === roles.get(each.roleId)?.data?.proposal.title));
+    return of.length > 0 && of.every(each => still.has(each.id))
+      && (identity ? of.some(each => signs.get(identity) === each.id) : called === undefined || of.some(each => called === each.name || called === roles.get(each.roleId)?.data?.proposal.title));
   };
   const facts: Known = { map: places, stands: standsStill, carded: carded(askedRead.data && stillWaiting(askedRead.data, new Date(now))), ...atNow(seated, turns ?? [], members, rest[2]!.trust === "fresh"), today, dayOf: at => zone ? dayOf(at, zone) : "" };
   const drawn = (more: Partial<Known>) => flowOf(work?.tasks ?? [], stopped, { ...facts, ...more }, now);
-  return { drawn, stopped, known, workRead, teamRead, mapRead, stops, work, team, map, now, rest, missing, places, members, lead, offline, dayRead, turns, among, heardOf, calledSo, signs, nameOf, byOf };
+  return { drawn, stopped, known, workRead, teamRead, mapRead, stops, work, team, map, now, rest, missing, places, members, lead, offline, dayRead, turns, among, heardOf, awaitedOf, calledSo, signs, nameOf, byOf };
 }
 
 /** The open Tasks that stand still with somebody, as 协作 has them, and who of the team that is, where it is one. `among`: by what it tells who is meant. */

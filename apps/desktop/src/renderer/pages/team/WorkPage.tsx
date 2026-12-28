@@ -136,7 +136,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   useEffect(() => everyMinute(setClock), []);
-  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, among, heardOf, nameOf } = useFlow(clock);
+  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, among, heardOf, awaitedOf, nameOf } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
   const leadKnows = useLeadKnows(stops, lead);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
@@ -146,7 +146,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
 
   const you = youAre(actorId), titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
-  const who = (id: string | null, heard?: string | null): Who | null => whoIs(among, id, heard);
+  const who = (id: string | null, heard?: string | null, awaited?: string | null): Who | null => whoIs(among, id, heard, awaited);
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);
   /** What there is to say of one, in its line and beside the list. */
   const told = (item: Item) => {
@@ -154,7 +154,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
     // A Session of one's own is nobody of the team: it is named to whoever can have such Sessions. To anybody else neither it nor who sent the work back is.
     const session = !stop && !item.yours && !!item.ownSession && item.waits !== "answer";
     // Asked for by name, and the service has it that they cannot do it: it is not theirs.
-    const asked = stop ? agentIs(stop.member) : item.yours ? you : session ? ownAllowed ? { id: yourSession, name: yourSession, it: "它" } : null : item.waits === "try" ? triedBy(among, item, place, heardOf(place, item)) : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item));
+    const asked = stop ? agentIs(stop.member) : item.yours ? you : session ? ownAllowed ? { id: yourSession, name: yourSession, it: "它" } : null : item.waits === "try" ? triedBy(among, item, place, heardOf(place, item)) : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item), awaitedOf(place, item));
     // What the person is asked on the way is asked by who has the work.
     const from = stop || session && !ownAllowed ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
     const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
