@@ -22,8 +22,11 @@ function patchId(root: string, diff: string): Promise<string | null> {
     const child = spawn("git", ["-C", root, "patch-id", "--stable"], { stdio: ["pipe", "pipe", "ignore"], env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
     let out = "";
     const timer = setTimeout(() => { child.kill(); resolve(null); }, 10_000);
+    const unknown = () => { clearTimeout(timer); resolve(null); };
+    child.once("error", unknown);
+    if (!child.stdout) return; // no room for another open file: the error comes next
+    child.stdout.on("error", unknown);
     child.stdout.on("data", chunk => { out += String(chunk); });
-    child.once("error", () => { clearTimeout(timer); resolve(null); });
     child.once("close", () => { clearTimeout(timer); resolve(out.trim().split(/\s+/)[0] || null); });
     child.stdin.on("error", () => undefined);
     child.stdin.end(diff);
