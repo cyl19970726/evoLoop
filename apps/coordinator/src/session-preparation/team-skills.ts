@@ -24,7 +24,7 @@ const given = new Set(["business", "added"]);
 const placeOf = /^(evoloop|project|personal):(.+)$/;
 /** A reference as its name and where it says it is from; another prefix is part of the name. */
 function parts(reference: string): Pick<MentionedSkill, "name" | "source"> {
-  const colon = reference.indexOf(":"), source = skillSources.find((one: SkillSource) => one === reference.slice(0, colon));
+  const colon = reference.indexOf(":"), source = colon > 0 ? skillSources.find((one: SkillSource) => one === reference.slice(0, colon)) : undefined;
   return source ? { name: reference.slice(colon + 1), source } : { name: reference, source: null };
 }
 
@@ -56,7 +56,7 @@ export async function teamSkills({ service, fresh, skillRoots, home }: TeamSkill
     const off = selection.remove.map(parts).filter(({ name, source }) => !(own.has(name) && (source === null || source === "evoloop")));
     items.push({ roleId: id, missing: [...new Set([...business, ...lost.filter(({ state }) => state === "missing").map(({ name }) => name)])], skills: has,
       mentioned: [...has.map(({ name, source }): MentionedSkill => ({ name, source, state: "there" })), ...business.map((name): MentionedSkill => ({ name, source: "evoloop", state: "missing" })),
-        ...lost, ...off.map((one): MentionedSkill => ({ ...one, state: "off" }))] });
+        ...lost.filter(({ name, source }) => !(source === "evoloop" && business.includes(name))), ...off.map((one): MentionedSkill => ({ ...one, state: "off" }))] });
   }
   return { commit: await (commit ?? null), items };
 }

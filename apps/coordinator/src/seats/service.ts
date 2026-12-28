@@ -160,11 +160,12 @@ export class SeatService {
       heldCount: held.filter(value => value.seatId === seat.seatId).length, ...(retryAt ? { retryAt } : {}), ...(takesImages === null ? {} : { takesImages }),
       ...(troubles?.length ? { troubles } : {}) };
   }
-  /** When what the model service had no room for is sent again without anybody doing anything; null as well where that is not so. */
+  /** When what the model service had no room for is sent again without anybody doing anything; null as well where that is not so, as while the
+   * Session is at work: a Task may have begun meanwhile, and nothing is sent before it ends. */
   private async retryAt(reader: Reader, sessionId: string): Promise<string | null> {
     if (this.deps.readOnly) return null;
     const again = await seats(reader).retrying(sessionId);
-    if (!again || !clearsByItself(again.blockedReason)) return null;
+    if (!again || !clearsByItself(again.blockedReason) || Date.parse(again.retryAt) <= Date.now() || await seats(reader).busy(sessionId)) return null;
     const { held, pausedFor } = await seats(reader).stop(sessionId);
     return held || pausedFor ? null : again.retryAt;
   }

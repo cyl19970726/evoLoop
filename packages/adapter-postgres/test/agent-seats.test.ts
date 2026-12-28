@@ -1310,6 +1310,19 @@ test("words behind a message waiting to be sent again say the model service had 
   const due = (await pool.query("SELECT retry_at FROM session_message WHERE message_id=$1", [first.sessionMessageId])).rows[0].retry_at as Date;
   assert.equal(await retryAt(), due.toISOString()); assert.equal(await retryAt(readingSeats()), undefined);
   assert.equal((await seats.list(owner, projectId)).filter(seat => seat.retryAt).length, 1, "no other seat waits for it");
+  // The Session is at something else meanwhile: nothing is sent at that time.
+  const other = await running(a, "something else meanwhile"); assert.equal(await retryAt(), undefined);
+  await messages.settle(projectId, other, { id: `turn-${other}`, status: "completed", completedAtUtc: now() } as Parameters<SessionMessageService["settle"]>[2], "done");
+  assert.equal(await retryAt(), due.toISOString());
+  // Nor is a time told that has passed.
+  const clock = Date.now; Date.now = () => due.getTime();
+  try { assert.equal(await retryAt(), undefined); } finally { Date.now = clock; }
+  // Nor while the model service is paused.
+  const hold = randomUUID();
+  await pool.query(`INSERT INTO runtime_provider_hold(project_id,hold_id,provider,state,category,cause_session_id,reason,version,opened_at)
+    VALUES($1,$2,'codex','held','quota_exhausted',$3,'spent',1,now())`, [projectId, hold, a]);
+  assert.equal(await retryAt(), undefined);
+  await pool.query("UPDATE runtime_provider_hold SET state='released',version=version+1,released_at=now(),released_by='owner' WHERE hold_id=$1", [hold]);
   // What is sent again now needs somebody: what waits behind it does not get going by itself either.
   const recovers = async () => (await seats.message(owner, projectId, seatId, second.messageId)).waiting!.recovers;
   await pool.query("UPDATE session_message SET blocked_reason='MESSAGE_BUDGET_EXHAUSTED: x',version=version+1 WHERE message_id=$1", [first.sessionMessageId]);

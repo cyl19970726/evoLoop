@@ -83,7 +83,7 @@ export interface SeatSummary extends Seat {
   heldCount: number;
   /**
    * The model service had no room for what its current Session was asked, and the service asks again by itself at this time. Absent: nothing waits for that
-   * (also once the tries are used up), it is being asked again now, somebody has to act first, or the service is older.
+   * (also once the tries are used up), its Session is at work (nothing is sent before it ends), the time has come, somebody has to act first, or the service is older.
    */
   retryAt?: string;
   /** Whether the engine of its current Session takes pictures; absent while that is not known. Files go to every engine. */

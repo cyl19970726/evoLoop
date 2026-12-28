@@ -68,6 +68,8 @@ test("every skill the settings name, and which of three it is: not to be used, t
         "?:pdf unsure", "builtin:docx unsure", "?:tools:lint unsure", "?:repo-own off", "personal:old off", "?:xlsx off"]);
     // Without a Session it is not known where its project skills would be.
     assert.deepEqual(await mentioned({ paths: [], add: ["project:repo-own"] }), ["project:repo-own unsure"]);
+    // A name that only begins like a source says nothing of where it is from; one named twice is told once.
+    assert.deepEqual(await mentioned({ paths: [path("shop-refund")], add: ["builtins", "evoloop:shop-refund"], remove: ["projects"] }), ["evoloop:shop-refund missing", "?:builtins unsure", "?:projects off"]);
     // One that evoLoop gives it stays, whatever is written: it is not said to be unused.
     assert.deepEqual(await mentioned({ remove: ["evoloop-workflow", "evoloop:evoloop-workflow", "personal:evoloop-workflow"] }), ["evoloop:evoloop-workflow there", "personal:evoloop-workflow off"]);
   } finally { await l.cleanup(); }

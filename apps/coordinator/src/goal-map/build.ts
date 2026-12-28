@@ -81,7 +81,8 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const nothing = place === "doing" && !atWork ? cameToNothing(task) : null, toLead = nothing === "merged" || nothing === "stuck";
   // The pages call the lead 统筹 and nothing else (docs/frontend/principles.md).
   let waitingOn: string | null = null, waitingActorId: string | null = null;
-  const somebody = (id: string) => { waitingActorId = id; return lookup.name(id); };
+  // Whoever follows a Task up may have written a Role there.
+  const somebody = (id: string) => { waitingActorId = lookup.role(id) === null ? id : null; return lookup.name(id); };
   const person = (id: string | null, kind: string) => id ? somebody(id) : kind === "leader" ? "统筹" : null;
   if (place === "used" || place === "cancelled") waitingOn = null;
   else if (place === "handed_over") waitingOn = !closed && facts.useBy ? somebody(facts.useBy) : null;

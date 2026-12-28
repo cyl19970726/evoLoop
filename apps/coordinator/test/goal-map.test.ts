@@ -6,7 +6,7 @@ import type { LeaderWorkTask } from "@evoloop/contracts/work-index";
 import { buildGoalMap, goalMapTask } from "../src/goal-map/build.ts";
 
 const consumer = "person", other = "lead", revision = "r2";
-const lookup = { name: (id: string) => `名字 ${id}`, role: (id: string) => `职责 ${id}`, session: () => null, title: (id: string) => `任务 ${id}`,
+const lookup = { name: (id: string) => `名字 ${id}`, role: (id: string) => id === "role" ? "职责 role" : null, session: () => null, title: (id: string) => `任务 ${id}`,
   person: (id: string) => id === consumer || id === other };
 const reader = (actorId: string) => ({ actorId, canReview: false, canAccept: true, human: true });
 
@@ -135,6 +135,8 @@ test("who is waited for is told by ID too, but only where it is somebody: a name
   assert.equal(who(accepted("human_required", { phase: "awaiting_live_use" } as never, { useBy: consumer })), consumer);
   const closing = (id: string | null) => who(accepted("human_required", { phase: "awaiting_close", responsible: { kind: "leader", id, label: "x" } } as never));
   assert.deepEqual([closing(other), closing(null)], [other, null], "the lead by no name is nobody in particular");
+  // Who follows a Task up may write anything there: a Role is none, whatever it was written down as.
+  assert.equal(closing("role"), null);
   // A Role, a Session and another Task are no identity, whatever their name is.
   assert.equal(who(accepted("independent_agent")), null);
   assert.equal(who(accepted("human_required", { phase: "ready", responsible: { kind: "role", id: "role", label: "x" } } as never)), null);
