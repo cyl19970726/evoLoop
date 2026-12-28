@@ -15,6 +15,7 @@ import { refused, useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
+import { latestOf, stale, type Done } from "./stale";
 import { useEvery, useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
@@ -27,17 +28,32 @@ type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 /**
  * A service stopped and started again on the same port leaves the preview on the stopped one's page: it is opened once more. Only when everything
  * now listening on the port the page is on started after that page was loaded: a page loaded since, by hand or by itself, is left as it is, and so
- * is one that was never cut off. Each age is told by one clock: a process's by the service's, the page's by this computer's.
+ * is one that was never cut off, or one typed into. Each age is told by one clock: a process's by the service's, the page's by this computer's.
  */
 function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | null, again: () => void): void {
   // When the list got here.
   const got = useMemo(() => Date.now(), [processes]);
-  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null;
+  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null, typed = !!state?.typedAt;
   useEffect(() => {
-    if (on === null || loaded === null || !processes) return;
+    if (on === null || loaded === null || typed || !processes) return;
     const listening = processes.services.filter(service => service.port === on);
     if (listening.length && listening.every(service => got - (Date.parse(processes.asOf) - Date.parse(service.since)) > loaded)) again();
   }, [processes, on, loaded]);
+}
+
+/** What was done for a session's latest change, kept while the window lives: turning away and back does not read its page again under the person. */
+const done = new Map<string, Done>();
+
+/** Reads the page again after a Turn changed files, or says on the button that it is, or may be, behind (stale.ts). */
+function useBehind(sessionId: string, edited: SceneProps["edited"], state: PreviewState | null, held: boolean, again: () => void): "mark" | "maybe" | null {
+  let kept = done.get(sessionId);
+  if (!kept) done.set(sessionId, kept = { reloaded: null, marked: null });
+  const what = stale(edited ?? [], state, held, kept), at = latestOf(edited ?? []);
+  useEffect(() => {
+    if (!what) return;
+    if (what === "reload") { kept.reloaded = at; again(); } else kept.marked = at;
+  }, [what, at]); // eslint-disable-line react-hooks/exhaustive-deps
+  return what === "reload" ? null : what;
 }
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
@@ -114,6 +130,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());
+  const behind = useBehind(props.sessionId, props.edited, state, picking || props.pointed?.kind === "preview", () => preview?.reload(true));
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
@@ -247,8 +264,11 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     <div className="@container flex min-h-0 flex-1 flex-col">
       {/* Short of room, what stands after the address goes to a second line: the narrowest window leaves this half 191px. */}
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
-        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
-        <IconButton compact label="重新读取" icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
+        <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => { props.chose?.(true); preview.back(); }} />
+        <span className="relative flex-none">
+          <IconButton compact label={behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
+          {behind && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
+        </span>
         <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>
           <input aria-label="地址" aria-invalid={elsewhere || undefined} value={address} spellCheck={false} disabled={picking} onChange={event => { setTyped(event.target.value); setElsewhere(false); }} onBlur={() => setTyped(null)}
             onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) go(); }}

@@ -2,14 +2,14 @@
  * An agent's words. Parsed by markdown-it with raw HTML off and turned into React elements: nothing is ever put in as markup.
  * The text is cut into its top blocks and each is drawn by its own memo, so a text that grows only redraws the block being written.
  */
-import { createContext, createElement, memo, useContext, useState, type ReactNode } from "react";
+import { createContext, createElement, memo, useContext, useEffect, useState, type ReactNode } from "react";
 import MarkdownIt from "markdown-it";
 import { FileText } from "lucide-react";
 import { ask } from "../../data/store";
 import { localAddress } from "../scene/address";
 import { CopiedIcon, useCopied } from "./Bar";
-import { Changed, OpenFile } from "./context";
-import { linkedFile, namedFile } from "./files";
+import { Changed, OpenFile, OpenLinked } from "./context";
+import { fromRoot, linkedFile, namedFile } from "./files";
 
 // Line breaks are kept: agents write one thought a line.
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
@@ -27,6 +27,11 @@ const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): bo
 /** Where each link of the words leads, in order: what can be pressed in them. */
 export const linksIn = (source: string): string[] => markdown.parse(source, {}).flatMap(token => token.children ?? [])
   .flatMap(child => child.type === "link_open" ? [String(child.attrGet("href") ?? "")] : []);
+
+/** Where the words may give an address: each link, and each run of code, which is how an address of this machine is often written. */
+export const addressesWritten = (source: string): string[] => markdown.parse(source, {}).flatMap(token => token.children ?? [])
+  .flatMap(child => child.type === "link_open" ? [String(child.attrGet("href") ?? "")]
+    : child.type === "code_inline" ? [child.content.trim().replace(/^(?=(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d)/, "http://")] : []);
 
 /** What the author wrote for each picture the words place. */
 export const captionsOf = (source: string): ReadonlyMap<string, string> => new Map(markdown.parse(source, {}).flatMap(token => token.children ?? [])
@@ -68,9 +73,11 @@ export const OpenOutside = createContext<((url: string) => void) | null>(null);
 export function Link({ href, children }: { href: string; children: ReactNode }) {
   const [shut, setShut] = useState(false);
   const here = useContext(OpenLocal), address = here && localAddress(href), openFile = useContext(OpenFile), changed = useContext(Changed), outside = useContext(OpenOutside);
+  const linked = useContext(OpenLinked), full = !!linked && href.startsWith("/"), need = linked?.need;
+  useEffect(() => { if (full) need?.(); }, [full, need]);
   if (!openable(href)) {
-    const path = openFile && linkedFile(href, changed);
-    return path ? <FileButton onClick={() => openFile(path)}>{children}</FileButton> : <span>{children}</span>;
+    const open = linked?.open ?? openFile, path = open && (fromRoot(href, linked?.root ?? null) ?? linkedFile(href, changed));
+    return path ? <FileButton onClick={() => open(path)}>{children}</FileButton> : <span>{children}</span>;
   }
   const open = () => address ? here!(address) : outside ? outside(href) : void ask("external.open", { url: href }).then(reply => setShut(!reply.ok));
   return <>
