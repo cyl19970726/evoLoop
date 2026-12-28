@@ -46,12 +46,12 @@ export function Doing({ tasks, details, map, others, asked, stuck: circling, off
       {tasks.map(task => {
         // Stopped with somebody, it is them it is with; else the one of its role, unless that one stands still and it was given to another.
         const detail = details.get(task.id), still = held.has(task.id), ofRole = task.owner ? memberOfRole(task.owner) : undefined;
+        // What the goal map says of it, unless the record read of the Task is newer than the map.
+        const standing = detail ? standingOf(map, detail) : map?.tasks.find(each => each.id === task.id) ?? null;
         const holder = !still && ofRole && stoppedRole(task.owner) ? holderOf(task.at, standing?.working) : undefined;
         const member = still ? held.get(task.id) ?? undefined : holder === yourSession ? undefined : holder ?? ofRole;
         // Nobody of the team to go to where it is a Session of one's own: the Task is opened.
         const name = holder === yourSession ? yourSession : member?.name;
-        // What the goal map says of it, unless the record read of the Task is newer than the map.
-        const standing = detail ? standingOf(map, detail) : map?.tasks.find(each => each.id === task.id) ?? null;
         const facts = detail ? taskFacts(detail, standing) : null;
         const changed = detail ? detail.deliveries?.at(-1)?.createdAt ?? detail.revision.createdAt : null;
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
