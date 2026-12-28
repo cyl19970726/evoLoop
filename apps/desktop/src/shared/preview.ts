@@ -15,8 +15,10 @@ export interface PreviewState {
   message: string | null;
   /** An address outside that the page asked to go to: it is opened in the person's own browser only when they say so. */
   external: string | null;
+  /** When the page was last loaded, by this computer's clock. Null: none has been. */
+  loadedAt: number | null;
 }
-export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null };
+export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null };
 
 /** `ask`: nothing was opened; this session has to be asked first. */
 export type PreviewOutside = "ask" | "opened";

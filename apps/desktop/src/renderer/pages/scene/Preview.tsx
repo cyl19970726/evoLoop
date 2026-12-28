@@ -2,10 +2,11 @@
  * 预览: an empty frame here, the native view over it. Whatever has to lie on top first takes a picture of the view and puts that in its place.
  * Picking an element is done on such a picture: the page under it gets no events and cannot draw over the mark.
  */
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton } from "@evoloop/ui";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, LoaderCircle, MousePointer2, RotateCw, X } from "lucide-react";
 import { readAddress } from "./address";
+import type { SceneProcesses } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
 import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
@@ -24,20 +25,19 @@ const startWords = "把能在预览里看的服务开起来，开好告诉我地
 type Still = NonNullable<Awaited<ReturnType<Preview["still"]>>>;
 
 /**
- * What listened on the port each session's preview shows, when last seen: kept over leaving the tab, as the view keeps its page. A service stopped
- * and started again leaves that page cut off, so it is opened once more. One of the processes still there: it was never cut off, and is left alone.
+ * A service stopped and started again on the same port leaves the preview on the stopped one's page: it is opened once more. Only when everything
+ * now listening on the port the page is on started after that page was loaded: a page loaded since, by hand or by itself, is left as it is, and so
+ * is one that was never cut off. Each age is told by one clock: a process's by the service's, the page's by this computer's.
  */
-const served = new Map<string, { port: number; pids: number[] }>();
-function useOpenAgain(sessionId: string, port: number | null, services: ReadonlyArray<{ pid: number; port: number }>, again: () => void): void {
-  const pids = services.filter(service => service.port === port).map(service => service.pid).sort((a, b) => a - b), seen = pids.join(" ");
+function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | null, again: () => void): void {
+  // When the list got here.
+  const got = useMemo(() => Date.now(), [processes]);
+  const on = state?.state === "ready" ? state.port : null, loaded = state?.loadedAt ?? null;
   useEffect(() => {
-    // Nothing listens just now: what was there before is what the page on screen came from.
-    if (port === null || !pids.length) return;
-    const was = served.get(sessionId);
-    served.set(sessionId, { port, pids });
-    // Another port is asked for anew as it is.
-    if (was && was.port === port && !was.pids.some(pid => pids.includes(pid))) again();
-  }, [sessionId, port, seen]);
+    if (on === null || loaded === null || !processes) return;
+    const listening = processes.services.filter(service => service.port === on);
+    if (listening.length && listening.every(service => got - (Date.parse(processes.asOf) - Date.parse(service.since)) > loaded)) again();
+  }, [processes, on, loaded]);
 }
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
@@ -107,7 +107,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
 
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
-  useOpenAgain(props.sessionId, shownPort, services, () => preview?.reload());
+  useOpenAgain(state, processes.data, () => preview?.reload());
   useEvery(state?.state === "failed", () => preview?.reload());
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
