@@ -151,13 +151,22 @@ export class SeatService {
     const stopped = unsettled ? recoveryBlock(unsettled)
       : !block && seat.currentSessionId && !await seats(reader).running(seat.currentSessionId)
         ? await this.stopped(reader, seat.currentSessionId) : null;
+    const retryAt = !block && !stopped && seat.currentSessionId ? await this.retryAt(reader, seat.currentSessionId) : null;
     const troubles = seat.currentSessionId ? this.deps.troubles?.(seat.projectId, seat.currentSessionId) : null;
     const takesImages = await this.takesImages(reader, seat.currentSessionId);
     return { projectId: seat.projectId, seatId: seat.seatId, roleId: seat.roleId, name: seat.name, createdBy: seat.createdBy,
       createdAt: seat.createdAt, current: current ? publicTenure(current) : null, roleName: role?.proposal.title ?? "",
       sessionKey: seat.currentSessionId ? sessionKey(seat.currentSessionId) : null, blocked: block ? seatBlock(block) : stopped,
-      heldCount: held.filter(value => value.seatId === seat.seatId).length, ...(takesImages === null ? {} : { takesImages }),
+      heldCount: held.filter(value => value.seatId === seat.seatId).length, ...(retryAt ? { retryAt } : {}), ...(takesImages === null ? {} : { takesImages }),
       ...(troubles?.length ? { troubles } : {}) };
+  }
+  /** When what the model service had no room for is sent again without anybody doing anything; null as well where that is not so. */
+  private async retryAt(reader: Reader, sessionId: string): Promise<string | null> {
+    if (this.deps.readOnly) return null;
+    const again = await seats(reader).retrying(sessionId);
+    if (!again || !clearsByItself(again.blockedReason)) return null;
+    const { held, pausedFor } = await seats(reader).stop(sessionId);
+    return held || pausedFor ? null : again.retryAt;
   }
   private async takesImages(reader: Reader, sessionId: string | null): Promise<boolean | null> {
     const session = sessionId && this.deps.takesImages ? await reader.getRuntimeSession(sessionId) : null;
