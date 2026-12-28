@@ -101,6 +101,8 @@ test("for twelve hours another one answers whoever asks for it: it is not in use
   assert.deepEqual(state(today(hours), "codex"), ["others_answer", null, by("deepseek", null, true), null], "over a day, and no hour that is not known");
   assert.deepEqual([state(today([own, ...hours]), "codex"), of(today([own, ...hours]), "codex").lastAnswerAt], [["others_answer", null, by("deepseek", utc("2026-12-27T00:30:00")), null], utc("2026-12-26T23:00:00")]);
   assert.deepEqual(state(today(hours, { from: at("2026-12-26T20:00:00") }), "codex"), ["others_answer", null, by("deepseek", null), null], "the book is no day old");
+  // Past the gateway it did answer today: it is not known when, but it is less than a day ago.
+  assert.deepEqual(state(today(hours, { own: { timeZone: zone, used: [use({ engine: "codex" })] } }), "codex"), ["others_answer", null, by("deepseek", null), null]);
   assert.deepEqual([state(today(hours), "kimi")[0], state(today(hours), "deepseek")[0]], ["in_use", "in_use"]);
 });
 
@@ -111,10 +113,10 @@ test("a failure, too many at once or a request taken back change nothing; the on
   }
 });
 
-test("while several Sessions are answered by it and by another one in turn, it is in use; after five silent minutes it is not", () => {
-  const own = line("2026-12-27T09:00:00"), other = (when: string) => line(when, { by: "kimi-code-cn", req: "codex/gpt-9", thread: "thread-b" });
-  assert.deepEqual(state(today([own, other("2026-12-27T09:00:05"), other("2026-12-27T09:04:59")]), "codex"), ["in_use", null, null, null]);
-  assert.deepEqual(state(today([own, other("2026-12-27T09:00:05"), other("2026-12-27T09:05:00")]), "codex"), ["others_answer", null, by("kimi", utc("2026-12-27T09:00:05")), null]);
+test("while several Sessions are answered by it and by another one in turn, it is in use; five minutes after its own last answer it is not, whether or not anybody still asks", () => {
+  const lines = [line("2026-12-27T09:00:00"), line("2026-12-27T09:00:05", { by: "kimi-code-cn", req: "codex/gpt-9", thread: "thread-b" }), line("2026-12-27T09:04:58", { by: "kimi-code-cn", req: "codex/gpt-9", thread: "thread-b" })], asked = (when: string) => state(today(lines, { now: at(when) }), "codex");
+  assert.deepEqual(asked("2026-12-27T09:04:59"), ["in_use", null, null, null]);
+  for (const when of ["2026-12-27T09:05:00", "2026-12-27T12:00:00", "2026-12-27T23:00:00"]) assert.deepEqual(asked(when), ["others_answer", null, by("kimi", utc("2026-12-27T09:00:05")), null], when);
 });
 
 test("who is not told what the rest of this computer used gets no sum it could be worked out from", () => {
@@ -217,6 +219,16 @@ test("of a long book only the end is read, whatever the pieces are cut into; wha
   const read = (await book.read(noon + 3_600_000))!;
   assert.ok(read.answers.length > 2 && read.answers.length < 12);
   assert.equal(read.from, (read.answers as Answer[])[0]!.end, "no more than so much is read, and it says from when");
+});
+
+test("a reading that broke off is begun again, and nothing of it is there twice", async t => {
+  const lines = (from: number) => Array.from({ length: 40 }, (_, index) => numbered("2026-12-27T09:00:00", from + index)).join("");
+  let asked = 0, breaks = Infinity;
+  const { file, book, outputs } = await place(t, { chunk: { valueOf: () => { if ((asked += 1) === breaks) throw new Error("made up"); return 4096; } } as unknown as number });
+  await writeFile(file, lines(1)); assert.equal((await book.read(noon))!.answers.length, 40);
+  await appendFile(file, lines(41)); breaks = asked + 3;
+  assert.equal(await outputs(), null);
+  assert.deepEqual((await outputs())![0], Array.from({ length: 80 }, (_, index) => index + 1));
 });
 
 test("cut to nothing while it is read, and long again by the next time: what is new is read from its beginning", async t => {

@@ -5,7 +5,7 @@ import { KEPT_MS, type Answer, type BookRead } from "./book.js";
 const NAMES: Record<string, string> = { codex: "ChatGPT", claude: "Claude", kimi: "Kimi", deepseek: "DeepSeek" };
 /** An engine that refused, and the line of the book that says who it was: the same Session, so close to each other. */
 const SAME_REFUSAL_MS = 10 * 60_000;
-/** Several Sessions at once can be answered by it and by another one in turn: it is still in use, unless it has been silent for so long. */
+/** Several Sessions at once can be answered by it and by another one in turn: it is still in use, unless its own last answer is so long ago. */
 const IN_TURN_MS = 5 * 60_000;
 const QUARTER = 15 * 60_000;
 
@@ -87,7 +87,7 @@ function stateOf(id: string, answers: readonly Answer[], pauses: readonly QuotaP
     Math.abs(answer.end - pause.openedAt) <= SAME_REFUSAL_MS) || pause.engine === id && pause.openedAt >= reach && !answers.some(answer => answer.thread === pause.thread)));
   const said = { spentSince: null, instead: null, resumesAt: null, lastAnswerAt: iso(answered?.end) };
   if (spent || pause) return { ...said, state: "spent", spentSince: iso(spent ? answered && spent.end : pause!.openedAt), instead, resumesAt: pause?.resetAt != null && pause.resetAt > now ? iso(pause.resetAt) : null };
-  if (instead && other!.end - after >= IN_TURN_MS) return { ...said, state: "others_answer", instead };
+  if (instead && now - after >= IN_TURN_MS) return { ...said, state: "others_answer", instead };
   if (answered || direct) return { ...said, state: "in_use" };
   return { ...said, state: answers.some(answer => answer.by === id || answer.wanted === id) ? "no_answer" : "quiet" };
 }
