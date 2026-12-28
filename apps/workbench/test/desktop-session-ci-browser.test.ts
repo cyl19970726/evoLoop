@@ -443,6 +443,30 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
+  // Under a stop, what is said of a command it had running is the service's word: that it runs, or that it could not tell. Nothing is made of the rest.
+  await t.test("a command of a stopped Turn is said to run only where the service says so, and to maybe run only where it could not tell", async t => {
+    const cut = { ...step(1), nativeKind: "commandExecution", preview: "npm test", state: "interrupted", exitCode: null };
+    // A step that had ended when the Turn was stopped is not what still runs: its name is not given to it.
+    const done = { ...step(1), nativeKind: "commandExecution", preview: "git status", state: "completed", exitCode: 0 };
+    const changes = (reason: string) => ({ range: "turn", base: null, branch: null, files: [], truncated: false, asOf: at(3), tree: null, unavailable: null, undo: { available: false, reason, restore: null } });
+    const runs = "它开的命令还在跑：node（进程 123）。停掉以后才能撤销或恢复。";
+    for (const [last, reason, said] of [
+      [cut, runs, "npm test 还在跑"],
+      [cut, "没看清它开的命令停没停，先不给撤销，过一会儿再看", "npm test 可能还在跑"],
+      [cut, "这一轮没有改文件", null],
+      [cut, "只有自己开的会话能撤销", null],
+      [done, runs, "它开的命令还在跑"],
+    ] as const) {
+      const { page } = await open(t, dist, { chat: chatOf([words("q", "跑一下"), last], [turn({ state: "interrupted" })]), resources: own, sceneReads: { "changes:turn": changes(reason) } });
+      await enter(page, "核对口径");
+      await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.range === "turn"), undefined, { timeout: 5_000 });
+      await stood(page);
+      if (said) await page.getByRole("status").filter({ hasText: said }).waitFor({ timeout: 5_000 });
+      else assert.equal(await page.getByText(/还在跑/).count(), 0, reason);
+      assert.equal(await page.getByText("git status 还在跑").count(), 0, reason);
+    }
+  });
+
   // Their own stop: it is said on one card, with one button.
   const waiting = (n: number) => ({ operationId: uuid(800 + n), messageId: uuid(820 + n), content: `排着的第 ${n} 句`, state: "waiting", queued: true, createdAt: at(3) });
   const ended = (more: Record<string, unknown> = {}) => chatOf([words("q", "看一下")], [turn({ state: "interrupted" })], more);
@@ -1178,6 +1202,55 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await page.getByRole("tab", { name: "预览", selected: true }).waitFor({ timeout: 5_000 });
     await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.go" && item[1].port === 3000), undefined, { timeout: 5_000 });
     assert.deepEqual(await sent("external.open"), []);
+  });
+
+  await t.test("its preview is opened once more when the service of the page it is on was stopped and started again, and left alone otherwise", async t => {
+    /** What listens, by port: each process, and how many seconds ago it started. */
+    const running = (...listening: Array<[port: number, pid: number, ago: number]>) => ({ commands: [], unavailable: null, check: null, asOf: new Date().toISOString(),
+      services: listening.map(([port, pid, ago]) => ({ pid, name: "node", port, since: new Date(Date.now() - ago * 1000).toISOString(), by: "session" })) });
+    /** The page on `port`, loaded `ago` seconds ago. */
+    const shown = (port: number, ago: number, state = "ready") => ({ port, path: "/", title: "", state, message: null, external: null, loadedAt: Date.now() - ago * 1000 });
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "开服务")], [turn()]), sceneReads: { processes: running([3000, 101, 600]) },
+      resources: { "resource:ownOptions": options(true), "resource:ownSessions": read([session(5, "核对口径")]), preview: shown(3000, 60) } });
+    await enter(page, "核对口径");
+    await page.getByRole("tab", { name: "预览" }).click();
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.show" && item[1].port === 3000), undefined, { timeout: 5_000 });
+    const reads = () => page.evaluate(() => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "processes").length);
+    /** The service says what runs has changed, and the page reads it again. */
+    const now = async (processes: unknown) => {
+      const before = await reads();
+      await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, processes);
+      await push(page, "scene", { what: ["processes"] });
+      await page.waitForFunction((count: number) => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "processes").length > count, before, { timeout: 5_000 });
+      await stood(page);
+    };
+    const opened = async () => (await sent("preview.reload")).length;
+    const openedAgain = (times: number) => page.waitForFunction((count: number) => (window as any).sent.filter((item: any) => item[0] === "preview.reload").length === count, times, { timeout: 5_000 });
+    // Read again with the same process, with one more beside it, and with nothing listening: the page was never cut off.
+    await now(running([3000, 101, 600]));
+    await now(running([3000, 101, 600], [3000, 102, 5]));
+    await now(running());
+    assert.equal(await opened(), 0);
+    // Another process on the same port, started since the page was loaded.
+    await now(running([3000, 203, 5]));
+    await openedAgain(1);
+    // Loaded again, by this or by hand or by the page itself: the list that comes late says nothing new.
+    await push(page, "preview", shown(3000, 0, "loading"));
+    await push(page, "preview", shown(3000, 0));
+    await now(running([3000, 304, 30]));
+    assert.equal(await opened(), 1);
+    // The page has moved itself to another port: that one's service is what counts, not the one picked.
+    await push(page, "preview", shown(5173, 60));
+    await now(running([3000, 405, 5], [5173, 900, 600]));
+    assert.equal(await opened(), 1);
+    await now(running([3000, 405, 600], [5173, 901, 5]));
+    await openedAgain(2);
+    // Restarted while the reader is on another tab: the page kept for it is the old one's, and is opened once more on coming back.
+    await push(page, "preview", shown(3000, 60));
+    await page.getByRole("tab", { name: "文件" }).click();
+    await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, running([3000, 506, 5]));
+    await page.getByRole("tab", { name: "预览" }).click();
+    await openedAgain(3);
   });
 
   await t.test("what the button said in its earlier words is still one line", async t => {
