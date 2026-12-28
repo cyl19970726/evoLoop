@@ -69,6 +69,10 @@ test("stopped: its own command is gone, a service on a port and another Session'
   await say(session, "跑脚本");
   const second = await own.nth(2);
   assert.deepEqual([alive(first), alive(second)], [false, true], "one of them runs, not two");
+  // The model still sees it as running: it is told once, ahead of that Turn, and only the Session it was stopped in.
+  const [{ thread }] = await rows<{ thread: string }>("SELECT native_thread_id AS thread FROM runtime_session WHERE session_id=$1", [session.sessionId]) as [{ thread: string }];
+  const told = readFileSync(at("codex/threads.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { kind: string; threadId: string; text: string }).filter(line => line.kind === "ahead");
+  assert.deepEqual(told.map(line => line.threadId), [thread]); assert.match(told[0]!.text, /^你之前开的命令里，这些已经由服务停掉，没有在跑了：[^、]+。/);
   assert.equal(await turns(beside, "跑脚本"), 1);
   await press(session); await press(beside);
   await until("both are gone", async () => alive(second) || alive(theirs), there => !there);

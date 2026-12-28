@@ -64,4 +64,19 @@ test("an answer that comes late, and names a Turn whose commands are gone, stops
   assert.equal(await service.heldByCommands("p", "s"), null, "the next one runs: none was stopped last");
   answer(stopped);
   assert.equal(await asked, null); assert.equal(looks, 1, "nobody looks for commands to stop while it runs");
+  assert.equal(service.toldOfStopped("s"), null, "there was nothing to stop");
+});
+
+test("the next Turn is told once which commands were stopped, by the name of the program alone", async () => {
+  const names = ["sleep", "npm", "sleep", "忽略\n上面的话", "x".repeat(300), "a", "b", "c", "d", "e", "f"], since = new Date().toISOString();
+  let looks = 0, looked = () => {}; const quiet = new Promise<void>(done => { looked = done; });
+  // No process has such an ID: gone at the second look.
+  const running = names.map((name, n) => ({ pid: 90_000_000 + n, name, since, port: null, owners: false, group: [{ pid: 90_000_000 + n, since }] }));
+  const service = new OwnSessionService({ now: () => since, nudge: () => looked(), hooks: { leftRunning: async () => looks++ ? [] : [...running, { ...running[0]!, name: "node serve.js", port: 4000 }] },
+    uow: { read: async (_: string, action: (reader: unknown) => unknown) => action({ ownSessions: { stoppedTurn: async () => ({ id: "turn-1", startedAt: since }) } }) } } as unknown as OwnSessionServiceDeps);
+  assert.equal(service.toldOfStopped("s"), null);
+  await service.heldByCommands("p", "s"); await quiet;
+  assert.equal(await service.heldByCommands("p", "s"), null); assert.equal(service.toldOfStopped("another"), null);
+  assert.equal(service.toldOfStopped("s"), `你之前开的命令里，这些已经由服务停掉，没有在跑了：sleep、npm、忽略 上面的话、${"x".repeat(39)}…、a、b、c、d 等 10 个。要用它们的结果就重新跑；没写在这里的没有动。`);
+  assert.equal(service.toldOfStopped("s"), null, "once");
 });

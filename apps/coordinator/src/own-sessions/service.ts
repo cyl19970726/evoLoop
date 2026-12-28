@@ -148,6 +148,8 @@ export class OwnSessionService {
    * after a restart the record of the Turn says that it was stopped, and its commands are looked at once more.
    */
   private readonly quieted = new Map<string, Quieting>();
+  /** By Session, the commands stopped since its last Turn, by the names of their programs. In memory only: after a restart nothing is told of them. */
+  private readonly gone = new Map<string, Set<string>>();
   private readonly startedAt: string;
   /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
   private readonly shown = new Map<string, string>();
@@ -641,6 +643,7 @@ export class OwnSessionService {
       const now = left && (may ? left.filter(may) : left);
       if (now?.length) {
         stopped = true;
+        const gone = this.gone.get(sessionId) ?? new Set<string>(); this.gone.set(sessionId, gone); for (const { name } of now) gone.add(name);
         // What could not be told halfway is looked at again.
         await stopCommands(now).catch(() => {});
       }
@@ -661,6 +664,15 @@ export class OwnSessionService {
     if (now?.turn !== turn.id) this.quieted.set(sessionId, now = { turn: turn.id, began: Date.parse(turn.startedAt), quiet: false, why: "正在停上一轮开的命令，停好就送", tried: 0, work: null, without: new Map() });
     if (!now.quiet && !now.work && !this.stopped && Date.now() - now.tried > COMMAND_AGAIN_MS) now.work = this.quieten(projectId, sessionId, now).catch(error => { console.warn(`The commands of a stopped Turn could not be stopped: ${said(error)}`); });
     return now.quiet ? null : `COMMANDS_STILL_RUNNING: ${now.why}`;
+  }
+  /**
+   * What the model is told ahead of the next Turn, once: the engine shows it a command as running that was stopped after its Turn was. None is left by
+   * then (`heldByCommands`). Null when none was stopped. The names are the agent's own doing: short, and on one line.
+   */
+  toldOfStopped(sessionId: string): string | null {
+    const names = [...this.gone.get(sessionId) ?? []].map(name => name.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim()).map(name => name.length > 40 ? `${name.slice(0, 39)}…` : name);
+    this.gone.delete(sessionId);
+    return names.length ? `你之前开的命令里，这些已经由服务停掉，没有在跑了：${names.slice(0, 8).join("、")}${names.length > 8 ? ` 等 ${names.length} 个` : ""}。要用它们的结果就重新跑；没写在这里的没有动。` : null;
   }
   private async quieten(projectId: string, sessionId: string, now: Quieting): Promise<void> {
     const ready = (seen: Left[]) => {
