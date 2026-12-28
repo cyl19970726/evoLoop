@@ -257,7 +257,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   onDisconnect(listener: (reason: string) => void): () => void { this.disconnects.add(listener); return () => this.disconnects.delete(listener); }
   private readonly events = new Set<(event: RuntimeEvent) => void>();
   /**
-   * The end of each command of an own Session, whole as it was run: the checks are told by it. No thread is named: these are no events of the Codex
+   * The beginning and the end of each command of an own Session, whole as it was run: the checks are told by it. No thread is named: these are no events of the Codex
    * connection, and what is recorded about that one goes by the thread.
    */
   onEvent(listener: (event: RuntimeEvent) => void): () => void { this.events.add(listener); return () => this.events.delete(listener); }
@@ -878,8 +878,10 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     if (entry.kind === "tool" && end.output) { const tail = liveTail(end.output); entry.outputTail = tail.value; entry.outputTruncated = tail.truncated || !!end.cut; }
     this.emitWorkspace(binding, live, { kind: "entry", entry });
     if (end.state === "background") return;
-    const event: RuntimeEvent = { method: "item/completed", projectId: binding.projectId, sessionId: binding.sessionId, turnId: live.turnId, params: { turnId: live.turnId,
-      item: { type: "commandExecution", id: item.id, command: line, cwd: binding.cwd, exitCode: end.exitCode, status: end.state } } };
+    this.commandTold(binding, live, "item/completed", { id: item.id, command: line, exitCode: end.exitCode, status: end.state });
+  }
+  private commandTold(binding: RuntimeBinding, live: LiveTurn, method: "item/started" | "item/completed", item: { id: string; command: string; exitCode?: number | null; status?: string }): void {
+    const event: RuntimeEvent = { method, projectId: binding.projectId, sessionId: binding.sessionId, turnId: live.turnId, params: { turnId: live.turnId, item: { type: "commandExecution", ...item, cwd: binding.cwd } } };
     for (const listener of this.events) try { listener(event); } catch { /* an observer cannot break the Turn */ }
   }
 
@@ -914,6 +916,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
       if (binding) {
         if (item.type === "toolCall") live.openTools.set(item.id, { item, ...(ran ? { ran } : {}) });
         this.emitWorkspace(binding, live, { kind: "entry", entry: this.liveEntry(binding, live, item, item.type === "toolCall" ? "running" : "completed", ran?.command) });
+        if (ran) this.commandTold(binding, live, "item/started", { id: item.id, command: ran.line });
       }
     }
   }

@@ -127,6 +127,7 @@ export class SceneService implements TurnStarts {
     const place = this.ownPlace(projectId, sessionId);
     if (!running) this.doings(projectId, sessionId)?.endOf(turnId, Date.now());
     if (!place) return;
+    if (!running) for (const [id, open] of this.checksOpen) if (open.sessionId === sessionId && open.turnId === turnId) { this.checksOpen.delete(id); this.keepCheck(projectId, sessionId, open.command, null); }
     if (running) place.marks.seen(turnId); else void place.marks.ended(turnId).then(() => this.emit(projectId, sessionId, ["changes", "files"]));
   }
   /** One thing the agent does, and the files its engine says it changed: what tells its changes from the owner's. */
@@ -162,15 +163,22 @@ export class SceneService implements TurnStarts {
       if (await real(await this.directory(other.projectId, other.sessionId, other.cwd)) === here) return true;
     return false;
   }
-  /** A command of any Session ended. A check is kept with the working tree it ran on. */
-  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null): void {
-    this.emit(projectId, sessionId, ["processes"]);
-    const place = this.ownPlace(projectId, sessionId), inner = innerCommand(command), check = exitCode === null ? null : checkOf(inner, exitCode);
+  /** The checks that run, by their item: Codex does not tell the end of one that ran as its Turn was stopped. */
+  private readonly checksOpen = new Map<string, { sessionId: string; turnId: string; command: string }>();
+  onCommandBegun(projectId: string, sessionId: string, turnId: string, itemId: string, command: string): void {
+    if (this.ownPlace(projectId, sessionId) && checkOf(innerCommand(command), 0)) this.checksOpen.set(`${sessionId}:${itemId}`, { sessionId, turnId, command });
+  }
+  onCommandEnded(projectId: string, sessionId: string, itemId: string): void { this.checksOpen.delete(`${sessionId}:${itemId}`); this.emit(projectId, sessionId, ["processes"]); }
+  /** A command of any Session ended; without an exit code it is not known how. */
+  onCommand(projectId: string, sessionId: string, command: string, exitCode: number | null, itemId = ""): void { this.onCommandEnded(projectId, sessionId, itemId); this.keepCheck(projectId, sessionId, command, exitCode); }
+  /** A check is kept with the working tree it ran on. */
+  private keepCheck(projectId: string, sessionId: string, command: string, exitCode: number | null): void {
+    const place = this.ownPlace(projectId, sessionId), check = checkOf(innerCommand(command), exitCode ?? 0);
     if (!place || !check) return;
     void place.marks.serial(async () => {
       // Which tree it ran on, not a copy of it.
       const { tree } = await place.shadow.look(view => view.snapshot()), none = (await place.shadow.run(["mktree"], { input: "" })).text.trim();
-      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(check.name), passed: check.passed }));
+      await place.shadow.setRef("refs/check", await place.shadow.commit(none, { tree, command: this.deps.redact(check.name), passed: exitCode === null ? null : check.passed }));
     }).then(() => this.emit(projectId, sessionId, ["processes"]), error => this.deps.note(`a check was not kept: ${words(error)}`));
   }
   /** Before a line is given to the shell (`active`), and when the shell waits for the next one. What changes in between is the owner's. */

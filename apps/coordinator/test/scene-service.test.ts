@@ -232,10 +232,24 @@ test("the latest check: its own command, whether it passed, and whether somethin
   const w = await world(t), check = async () => (await w.get<SceneProcesses>("processes")).body.check; assert.equal(await check(), null);
   const ran = async (command: string, exit: number | null) => { w.state.scene.onCommand(projectId, own, command, exit); await w.state.scene.uncommitted(w.wt); };
   await ran("/bin/zsh -lc 'TOKEN=abc npm test -- TOKEN=abc'", 1); assert.deepEqual(await check(), { command: "npm test -- [redacted]", passed: false, staleSinceChange: false });
-  await ran("git status", 0); await ran("npm test", null); assert.equal((await check())!.passed, false, "neither is a finished check");
+  await ran("git status", 0); assert.equal((await check())!.passed, false, "no check");
   w.put("a.txt", "fixed\n"); assert.equal((await check())!.staleSinceChange, true);
   await ran("npm test | tail -3", 0); assert.deepEqual(await check(), { command: "npm test", passed: null, staleSinceChange: false });
   w.restart(); assert.deepEqual(await w.state.scene.latestCheck(projectId, own), { command: "npm test", passed: null, staleSinceChange: false });
+});
+test("a check nobody knows the end of is the latest one all the same: what an earlier one said is not said for it", async t => {
+  const w = await world(t), passed = async () => (await w.get<SceneProcesses>("processes")).body.check?.passed, id = "turn-1", settled = () => w.state.scene.uncommitted(w.wt);
+  const run = (item: string, command: string, end?: { status: string; exitCode: number | null }, turnId = id) => { const it = { id: item, type: "commandExecution", command, cwd: w.wt };
+    w.said("item/started", turnId, it, own); if (end) w.said("item/completed", turnId, { ...it, ...end }, own); };
+  const good = async (item: string) => { run(item, "npm test", { status: "completed", exitCode: 0 }); await settled(); assert.equal(await passed(), true); };
+  await good("a"); run("b", "npm test", { status: "interrupted", exitCode: null }); await settled(); assert.equal(await passed(), null, "ended from outside");
+  await good("c"); run("d", "npm test", { status: "declined", exitCode: null }); await settled(); assert.equal(await passed(), true, "it did not run");
+  // Codex does not tell the end of what was running as its Turn was stopped.
+  run("e", "ls"); run("f", "npm test"); await settled(); assert.equal(await passed(), true, "it runs: how it ends will be told");
+  w.state.scene.onTurn(projectId, own, "turn-0", false); await settled(); assert.equal(await passed(), true, "another Turn's end is not its end");
+  w.state.scene.onTurn(projectId, own, id, false); await settled(); assert.equal(await passed(), null, "the Turn is over, and its end was not told");
+  w.said("item/completed", id, { id: "f", type: "commandExecution", command: "npm test", cwd: w.wt, status: "failed", exitCode: 1 }, own); await settled(); assert.equal(await passed(), false, "told late");
+  await good("g"); w.state.scene.onTurn(projectId, own, id, false); await settled(); assert.equal(await passed(), true, "nothing was left open");
 });
 test("a team Session: its runtime's own record of the Turn, or the reason there is none; a shared directory is said", async t => {
   const file = { path: "a.txt", change: "update" as const, added: 1, removed: 0, patch: "p", patchTruncated: false };

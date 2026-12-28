@@ -80,7 +80,7 @@ export interface SceneService { pid: number; name: string; port: number; since: 
 /** The latest finished command that looks like a check. Read from its exit code, never counted or guessed. */
 export interface SceneCheck {
   command: string;
-  /** Null when the exit code is not the check's own (piped on, or `|| true`). */
+  /** Null when the exit code is not the check's own (piped on, or `|| true`), or how it ended is not known. */
   passed: boolean | null;
   /** The working tree differs from what it was when the check ended. */
   staleSinceChange: boolean;
