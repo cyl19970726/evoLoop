@@ -1351,7 +1351,7 @@ test("today: what a Session of one's own does, while its role stands still, is s
     .map((each, n) => ({ id: uuid(500 + n), owner: dev, state: "in_progress", ...each }));
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
     stageId: null, place: n === 2 ? "rework" : "doing", working: true, since: at(n), waitingOn: n === 2 ? "开发甲" : null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: n ? null : mine, pullRequest: null })) });
-  const scene = (allowed: boolean) => ({ chat: failedChat(), recovery: stopped(false), resources: { "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
+  const scene = (allowed: boolean) => ({ clock: at(20), chat: failedChat(), recovery: stopped(false), resources: { "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:ownOptions": read({ allowed, reason: allowed ? null : "只有项目所有者能开。", repositories: [], models: [], terminal: false }),
     "resource:ownSessions": read([{ projectId: uuid(1), id: uuid(601), seatId: uuid(701), sessionId: mine, sessionKey: `owned:${mine}`, title: "核对口径", mode: "branch_new", repository: { id: "r", name: "示例仓库" },
@@ -1372,7 +1372,7 @@ test("today: what a Session of one's own does, while its role stands still, is s
   const lineOf = async (on: any, title: string) => {
     await on.getByRole("navigation", { name: "入口" }).getByRole("button", { name: "团队" }).click();
     await on.getByRole("navigation", { name: "看哪一面" }).getByRole("button", { name: "协作" }).click();
-    const line = on.getByRole("region", { name: /^(等太久了|正常等着)$/ }).getByRole("listitem").filter({ hasText: title });
+    const line = on.getByRole("region", { name: "正常等着", exact: true }).getByRole("listitem").filter({ hasText: title });
     await line.waitFor({ timeout: 5_000 });
     return (await line.innerText()).replace(/\s+/g, " ");
   };
