@@ -1,6 +1,6 @@
 import { requestSchemas, topicSchema, type Failure, type Reply, type RequestName, type RequestValues, type Topic } from "../shared/bridge";
 import type { z } from "zod";
-import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { OwnSession, OwnSessionModelReply } from "@evoloop/contracts/own-sessions";
 import type { SceneRestored, SceneUndone } from "@evoloop/contracts/scene";
 import type { Client } from "./client";
 import { previewOpener } from "./preview-outside";
@@ -115,6 +115,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "scene.restore": ({ spaceId, sessionId, undoId, ...body }) => flat(spaceId, space => space.engine.act<SceneRestored>(`/sessions/${sessionId}/scene/undo/${undoId}/restore`, body)),
     "own.pullRequest": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSession>(`/own-sessions/${id}/pull-request`, body)),
     "own.create": input => flat(input.spaceId, space => space.engine.actOnSession("/own-sessions", input.create)),
+    "own.model": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.act<OwnSessionModelReply>(`/own-sessions/${id}/model`, body)),
     "own.retry": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/retry`, body)),
     "own.resume": ({ spaceId, id, ...body }) => flat(spaceId, space => space.engine.actOnSession(`/own-sessions/${id}/resume`, body)),
     "own.find": input => flat(input.spaceId, space => space.engine.findOwn(input.id)),
