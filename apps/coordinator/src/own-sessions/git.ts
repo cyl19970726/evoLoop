@@ -324,7 +324,8 @@ export async function workingState(cwd: string): Promise<WorkingState> {
     const at = join(cwd, path), state = await one(at);
     ignored.push(...[...state.ignored, ...await unseen(at)].map(name => `${path}/${name}`));
     inside.push(`${path}\0${state.tree}\0${state.head}`);
-    names.push(...state.names.map(name => `${path}/${name}`)); changes.added += state.added; changes.removed += state.removed;
+    for (const name of state.names) names.push(`${path}/${name}`);
+    changes.added += state.added; changes.removed += state.removed;
     if (state.names.length) nested.push(path);
   }
   changes.files = names.length;

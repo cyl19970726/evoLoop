@@ -81,8 +81,10 @@ export const awaitsAnswer = (problem: string | null): boolean => !!problem?.star
 export const ofPullRequest = (problem: string | null): boolean => [NOT_KNOWN, NOT_MADE, NOT_UPDATED, PUSHED, MADE].some(words => problem?.startsWith(words));
 /** Whether a new one was asked for. The other words are about one that was there: once it is merged or closed there is nothing left of them. */
 export const ofNewOne = (problem: string | null): boolean => !!problem && (problem.startsWith(NOT_MADE) || problem.startsWith(NOT_KNOWN + WHETHER_MADE));
-/** Whether something was not committed when it was asked for. All other words were written with everything committed. */
-export const leftUncommitted = (problem: string | null): boolean => problem === NOT_UPDATED + UNCOMMITTED || problem === NOT_MADE + UNCOMMITTED;
+/** With something not committed it is there, and not all that was committed is in it. */
+export const notAllIn = NOT_UPDATED + UNCOMMITTED;
+/** Whether something was not committed when it was asked for. Of the words that say something is missing, all others were written with everything committed. */
+export const leftUncommitted = (problem: string | null): boolean => problem === notAllIn || problem === NOT_MADE + UNCOMMITTED;
 
 /**
  * What is written down when a pull request was asked for and is not there. Where one is open it was to be brought up to date: it is there, so it is
@@ -94,11 +96,12 @@ export const pullRequestProblem = ({ pushed, missing, known }: Pick<Awaited<Retu
   : !open ? `${NOT_MADE}${missing}` : pushed ? `${PUSHED}${pushed === "none" ? " PR 可能已经关了或者合了。" : missing}` : `${NOT_UPDATED}${missing}`;
 
 /**
- * What was written down, said of the working directory as it is now. What was left beside a pull request is what is there now. The two others were
- * written when everything was committed, so what is not committed now was changed since. Any other words are given as they are. Nothing is stored.
+ * What was written down, said of the working directory as it is now. What was left beside a pull request is what is there now, and with a commit
+ * since that was not pushed it is no longer all in there. The two others were written when everything was committed, so what is not committed now was
+ * changed since. Any other words are given as they are. Nothing is stored.
  */
 export async function problemNow(problem: string | null, { cwd, branch, files, names }: { cwd: string; branch: string | null } & NotCommitted): Promise<string | null> {
-  if (saysLeft(problem)) return leftBeside({ files, names });
+  if (saysLeft(problem)) return files && branch && await aheadOfRemote(cwd, branch) ? notAllIn : leftBeside({ files, names });
   const pushed = problem?.startsWith(PUSHED), older = problem === NOT_UPDATED + OLDER || problem === NOT_UPDATED + STILL_OLD;
   if (!pushed && !older) return problem;
   const ahead = branch ? await aheadOfRemote(cwd, branch) : null;

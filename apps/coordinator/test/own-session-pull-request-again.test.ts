@@ -101,6 +101,13 @@ test("one that is open with the last commit in it is made, and what was left bes
     assert.deepEqual([await own.look(), own.recorded()], [beside, "#5 open"]);
     own.becomes("merged"); open(); await own.look(2 * MINUTE); assert.deepEqual([own.recorded(), own.said()], ["#5 merged", null]);
   }
+  // Committed since and not pushed, with that file still there: not all of it is in there now, and pressing again says the same.
+  const since = session(beside, pull(5)); open(5); since.write("记一笔", "done.log"); since.git("commit", "-q", "--allow-empty", "-m", "又一件");
+  assert.equal(await since.look(), `PR 没更新成：${left}`); assert.deepEqual(await since.asked("open"), ["open", `PR 没更新成：${left}`, 5]);
+  since.push(); since.turn(); assert.equal(await since.look(), beside);
+  // Whether that is so was not to be asked: what was said stays, and it is asked again.
+  since.away(true); since.turn(); assert.equal(await since.look(), beside);
+  since.git("commit", "-q", "--allow-empty", "-m", "再一件"); since.away(false); assert.equal(await since.look(10 * MINUTE), `PR 没更新成：${left}`);
   // Not in it, or none at all: what is not committed is still what is missing.
   const behind = session(null, pull(5)); open(5); behind.commit("没推"); behind.write("记一笔", "done.log");
   assert.deepEqual(await behind.asked("open"), ["open", `PR 没更新成：${left}`, 5]);

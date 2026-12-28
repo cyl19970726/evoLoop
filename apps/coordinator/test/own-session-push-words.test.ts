@@ -87,6 +87,10 @@ test("what was left beside a pull request is said as it is now, by a few names t
   assert.equal(await now(), null, "committed or taken away since");
   for (const name of ["d.txt", "c.txt", "b.txt", "a.txt"]) writeFileSync(join(cwd, name), "x\n");
   assert.equal(await now(), "PR 开好了，还有 4 个文件没提交：a.txt、b.txt、c.txt 等。");
+  // All of it is in there only while nothing was committed since that is not.
+  const pushed = () => git(cwd, "update-ref", "refs/remotes/origin/work", "refs/heads/work"); pushed(); assert.equal((await now())!.startsWith("PR 开好了"), true);
+  git(cwd, "-c", "user.name=试验", "-c", "user.email=test@example.test", "commit", "-q", "--allow-empty", "-m", "又一件");
+  assert.equal(await now(), "PR 没更新成：还有没提交的改动。"); pushed(); assert.equal((await now())!.startsWith("PR 开好了"), true);
   assert.equal(leftBeside({ files: 1, names: ["记录\n第二行.log"] }), "PR 开好了，还有 1 个文件没提交：记录 第二行.log。");
   assert.equal(leftBeside({ files: 1, names: [`${"很深/".repeat(60)}done.log`] })!.length < 100, true); assert.match(leftBeside({ files: 1, names: [`${"很深/".repeat(60)}done.log`] })!, /…[^…]*done\.log。$/);
   assert.equal(leftBeside({ files: 0, names: [] }), null);

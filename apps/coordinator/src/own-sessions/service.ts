@@ -19,7 +19,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { awaitsAnswer, leftBeside, leftUncommitted, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
+import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -1002,16 +1002,15 @@ export class OwnSessionService {
         const open = await repo.openPullRequest(record.cwd, record.branch!, recorded, this.halt.signal);
         found = open && open.number !== recorded ? open : null;
         // That it is there does not say that everything is in it: what was said of it is looked into again, and not simply taken back.
-        if (open && saysLeft(problem)) {
-          const { changes, names } = await repo.workingState(record.cwd);
-          problem = leftBeside({ files: changes.files, names });
-        } else if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
+        const working = open && saysLeft(problem) ? await repo.workingState(record.cwd) : null, beside = working && leftBeside({ files: working.changes.files, names: working.names });
+        if (working && !beside) problem = null;
+        else if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
           const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
           if (!facts.known) {
             if (!found) throw new Error(facts.missing!);
             askLater();
           }
-          problem = facts.pullRequest ? facts.left && leftBeside(facts.left) : pullRequestProblem(facts, !!open);
+          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem(facts, !!open);
         } else if (ofPullRequest(problem)) {
           // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
           if (record.pullRequest?.state === "open") { askLater(); return; }
