@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { RuntimeNotSentError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
@@ -20,7 +18,7 @@ test("a Session that is not the owner's own passes through untouched and nothing
   const never = () => { throw new Error("must not be called"); };
   for (const method of ["startTurn", "startConversationTurn", "startConnectorTurn"] as const) {
     const engine = { [method](this: unknown, ...args: unknown[]) { seen.push(this, args); return promise; } }, plain = engine[method];
-    const wrapped = withTurnCopies(engine as never, { own: () => false, held: () => null, before: never, after: never, notStarted: never }) as unknown as typeof engine;
+    const wrapped = withTurnCopies(engine as never, { own: () => false, mine: () => false, held: never, before: never, after: never, notStarted: never }) as unknown as typeof engine;
     const binding = w.binding(team), extra = { any: 1 }, answer = wrapped[method]!(binding, "words", "op", extra, undefined);
     assert.equal(answer, promise, "the engine's own promise, not one made from it");
     assert.equal(seen[0], engine); assert.deepEqual(seen[1], [binding, "words", "op", extra, undefined]); assert.equal((seen[1] as unknown[])[0], binding);
@@ -36,7 +34,7 @@ test("while a Turn is held the engine is not even asked whether the Thread is fr
   const w = await world(t), answer = Promise.resolve({ available: true, reason: null, fingerprint: "f" }), asked: unknown[] = [];
   const engine = { qualifyConversationThread(this: unknown, binding: unknown) { asked.push(this, binding); return answer; } };
   let held: string | null = "COMMANDS_STILL_RUNNING: 上一条命令还没停下来：sleep";
-  w.state.scene.holdStarts((_project, session) => session === own ? Promise.resolve(held) : null);
+  const mine = (_project: string, session: string) => session === own; w.state.scene.holdStarts({ mine, held: async () => held });
   const wrapped = withTurnCopies(engine as never, w.state.scene) as unknown as typeof engine;
   assert.deepEqual(await wrapped.qualifyConversationThread(w.binding()), { available: false, reason: held, fingerprint: null });
   assert.equal(asked.length, 0);
@@ -44,6 +42,12 @@ test("while a Turn is held the engine is not even asked whether the Thread is fr
   assert.deepEqual(await wrapped.qualifyConversationThread(w.binding()), await answer);
   assert.equal(asked[0], engine);
   assert.equal(wrapped.qualifyConversationThread(w.binding(team)), answer);
+  // Once it is let through, the engine asks itself again on the way to its start: nothing may come between, not even a look at the database.
+  let looks = 0; w.state.scene.holdStarts({ mine, held: async () => { looks += 1; throw new Error("the database is away"); } });
+  type Binding = ReturnType<typeof w.binding>;
+  const starting = { qualifyConversationThread: async (_binding: Binding) => ({ available: true }), async startConversationTurn(binding: Binding, _words: string, _operation: string) { return { id: (await this.qualifyConversationThread(binding)).available ? "turn-1" : "refused" }; } };
+  assert.deepEqual(await (withTurnCopies(starting as never, w.state.scene) as unknown as typeof starting).startConversationTurn(w.binding(), "words", "op"), { id: "turn-1" });
+  assert.equal(looks, 0);
 });
 test("every way a Turn starts is copied before the engine works, once", async t => {
   const w = await world(t);
@@ -290,26 +294,6 @@ test("closed: no look at services is set again, not even by one under way when i
   assert.deepEqual(look.soon, [], "nothing left to look at");
   (w.state.scene as unknown as { soonNext(l: unknown): void }).soonNext(look);          // a look that was under way finishes
   assert.equal(look.soonTimer, null, "and sets nothing");
-});
-
-test("without a repository: what began while a Turn went on is the agent's; right after a Turn an empty look is not believed", async t => {
-  const talk = randomUUID(), cwd = realpathSync(mkdtempSync(join(tmpdir(), "talk-"))), turns: Array<{ from: number; to: number | null }> = [];
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const w = await world(t, undefined, { session: async (_p, id) => id === talk ? { cwd } : null, turnTimes: async () => turns });
-  const look = () => w.state.scene.leftRunning(projectId, talk);
-  assert.deepEqual(await look(), [], "it never had a Turn");
-  // As a command is once its Turn is stopped: nobody's child, in the Session's directory.
-  const began = Date.now(), pid = Number(execFileSync("/bin/sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], { cwd }).toString());
-  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
-  assert.deepEqual(await look(), [], "nobody knows of a Turn it could belong to");
-  turns.push({ from: began - 1_000, to: Date.now() });
-  assert.deepEqual((await look()).map(one => [one.pid, one.name, one.port]), [[pid, "sleep", null]]);
-  process.kill(pid, "SIGKILL");
-  for (let n = 0; n < 50; n += 1) { try { process.kill(pid, 0); await new Promise(done => setTimeout(done, 20)); } catch { break; } }
-  turns[0]!.to = Date.now();
-  await assert.rejects(look(), "what it began last may not show yet");
-  turns[0]!.to = Date.now() - 60_000;
-  assert.deepEqual(await look(), []);
 });
 
 test("a working tree that is gone has nothing running in it, also after a restart", async t => {

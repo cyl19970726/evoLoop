@@ -48,16 +48,30 @@ export async function listProcesses(pids: number[] | "all" = "all"): Promise<Map
 /** What it runs, without its arguments: they may carry a secret. */
 export function nameOf(args: string): string {
   const words = args.split(/\s+/), program = basename(words[0] ?? "").replace(/^-/, "");
-  // Program text given on the line is not a name.
-  const text = words.slice(1).find(word => !word.startsWith("-") || /^-(e|p|c|pe)$|^--(eval|print)$/.test(word))?.startsWith("-");
-  const script = !text && /^(node|bun|deno|python[\d.]*|ruby|tsx)$/i.test(program) ? words.slice(1).find(word => !word.startsWith("-") && word !== "run") : undefined;
+  let script: string | undefined;
+  if (/^(node|bun|deno|python[\d.]*|ruby|tsx)$/i.test(program)) for (let at = 1; at < words.length; at += 1) {
+    const word = words[at]!;
+    if (word === "run") continue;
+    if (!word.startsWith("-")) { script = word; break; }
+    // Program text given on the line is not a name, also with other letters before it (`-uc`).
+    if (/^-[a-zA-Z]*[ecp]$|^--(eval|print)(=|$)/.test(word)) break;
+    // What follows any other option may be its value: only these are known to take none, or to be followed by what runs.
+    if (!word.includes("=") && !/^(-[uBmOsSEI]+|--(watch|test|inspect|inspect-brk|hot|smol|bun|no-[\w-]+|allow-[\w-]+|enable-[\w-]+|experimental-[\w-]+|trace-[\w-]+|preserve-[\w-]+))$/.test(word)) at += 1;
+  }
   return (script ? basename(script).replace(/\.(?:[cm]?[jt]s|py|rb)$/, "") : program).slice(0, 60) || "?";
 }
-/** The working tree this directory belongs to: the innermost repository on the way up. */
-async function belongs(cwd: string, worktree: string): Promise<boolean> {
+/** The working tree this directory belongs to: the innermost repository on the way up. `nested`: a repository further in belongs to it as well. */
+async function belongs(cwd: string, worktree: string, nested = false): Promise<boolean> {
   if (cwd !== worktree && !cwd.startsWith(`${worktree}/`)) return false;
+  if (nested) return true;
   for (let at = cwd; at !== worktree; at = dirname(at)) if (await lstat(join(at, ".git")).then(() => true, () => false)) return false;
   return true;
+}
+/** What this user's processes listen on, by process. Null: this machine has no `lsof`. */
+async function listening(): Promise<Map<number, number[]> | null> {
+  if (!tools.lsof) return null;
+  const found = blocks(await run(tools.lsof, ["-nP", "-w", "-a", "-u", String(process.getuid?.() ?? 0), "-iTCP", "-sTCP:LISTEN", "-Fpn"]));
+  return new Map([...found].map(([pid, names]) => [pid, [...new Set(names.map(name => Number(name.slice(name.lastIndexOf(":") + 1))).filter(n => n > 0))]]));
 }
 /**
  * Ports this user's processes listen on from inside the working tree. The directory decides, not the process tree: a service that was sent to
@@ -66,11 +80,11 @@ async function belongs(cwd: string, worktree: string): Promise<boolean> {
 export async function listServices(worktree: string, options: { terminalPids?: number[]; servicePid?: number } = {}): Promise<SceneService[] | null> {
   const { lsof } = tools;
   if (!lsof) return null;
-  const uid = String(process.getuid?.() ?? 0), root = await realpath(worktree).catch(() => null);
+  const root = await realpath(worktree).catch(() => null);
   if (!root) return [];
-  const listening = blocks(await run(lsof, ["-nP", "-w", "-a", "-u", uid, "-iTCP", "-sTCP:LISTEN", "-Fpn"]));
-  if (!listening.size) return [];
-  const homes = blocks(await run(lsof, ["-nP", "-w", "-a", "-p", [...listening.keys()].join(","), "-d", "cwd", "-Fpn"])), mine: number[] = [];
+  const ports = (await listening())!;
+  if (!ports.size) return [];
+  const homes = blocks(await run(lsof, ["-nP", "-w", "-a", "-p", [...ports.keys()].join(","), "-d", "cwd", "-Fpn"])), mine: number[] = [];
   for (const [pid, [cwd]] of homes) if (cwd && await belongs(cwd, root)) mine.push(pid);
   if (!mine.length) return [];
   const terminals = options.terminalPids ?? [], about = await listProcesses([...mine, ...terminals]), ttys = new Set(terminals.flatMap(pid => { const tty = about.get(pid)?.tty; return tty && !/^\?+$/.test(tty) ? [tty] : []; }));
@@ -79,7 +93,7 @@ export async function listServices(worktree: string, options: { terminalPids?: n
     const what = about.get(pid);
     // The engine itself runs in the working tree as well; what it started is a child of it, not of this service.
     if (!what || pid === self || what.ppid === self) continue;
-    for (const port of new Set(listening.get(pid)!.map(name => Number(name.slice(name.lastIndexOf(":") + 1))).filter(n => n > 0)))
+    for (const port of ports.get(pid)!)
       out.push({ pid, name: nameOf(what.args), port, since: what.since, by: ttys.has(what.tty) ? "terminal" : "session" });
   }
   return out.sort((a, b) => a.port - b.port || a.pid - b.pid);
@@ -100,42 +114,52 @@ async function homes(pids: number[]): Promise<Map<number, string>> {
   return new Map([...blocks(await run(lsof, ["-nP", "-w", "-a", "-p", pids.join(","), "-d", "cwd", "-Fpn"]))].flatMap(([pid, [cwd]]) => cwd ? [[pid, cwd] as const] : []));
 }
 /**
- * Which of these an engine talks with: what they read and what they write both end in its hands, so they are its helpers (an MCP server, for one) and serve it
- * between Turns as well. A command has nothing to read from it (Codex: `/dev/null` or a terminal), or writes to a file (Claude). `engines`: who may hold the
- * other ends, by process.
+ * What is no command among these, each given with the processes above it, up to what this service started itself. `engines`: one that a wrapper started and gave
+ * its own input and output to (Codex installed by npm is a Node program that starts the real one) is the engine, however many such there are. `helpers`: one the
+ * engine talks with, or under such a one: what it reads and what it writes both end in the engine's hands (an MCP server, for one), and it serves it between
+ * Turns as well. A command has nothing to read from it (Codex: `/dev/null` or a terminal), or writes to a file (Claude).
  */
-async function helpers(engines: Map<number, number>, parentOf: (pid: number) => number | undefined): Promise<Set<number>> {
-  const out = new Set<number>(), held = new Map<number, Set<string>>();
+async function noCommands(ways: number[][], parentOf: (pid: number) => number | undefined): Promise<{ engines: Set<number>; helpers: Set<number> }> {
+  const engines = new Set<number>(), helpers = new Set<number>(), all = new Set(ways.flat());
+  if (!all.size) return { engines, helpers };
+  const { same, talks } = await ends([...all], parentOf);
+  for (const way of ways) {
+    let engine = way.length - 1;
+    while (engine > 0 && same(way[engine - 1]!, way[engine]!)) { engine -= 1; engines.add(way[engine]!); }
+    if (way.slice(0, engine).some(pid => talks(pid, way[engine]!))) helpers.add(way[0]!);
+  }
+  return { engines, helpers };
+}
+/** What these processes read from and write to: whether two have the very same ends, and whether one's other ends are held by the other. */
+async function ends(pids: number[], parentOf: (pid: number) => number | undefined): Promise<{ same(one: number, other: number): boolean; talks(one: number, engine: number): boolean }> {
   if (process.platform === "linux") {
     const link = (pid: number, fd: string) => readlink(`/proc/${pid}/fd/${fd}`).catch(() => "");
     // Both ends of a pipe have one name there; those of a socket, which Node makes instead, do not, and nothing tells which belong together. But a child of the
     // engine's has only what the engine gave it. The engine's own three are not what it made for a helper.
-    const inherited = new Map<number, string[]>();
-    for (const engine of new Set(engines.values())) {
-      const all = await Promise.all((await readdir(`/proc/${engine}/fd`).catch(() => [])).map(async fd => [Number(fd), await link(engine, fd)] as const));
-      held.set(engine, new Set(all.flatMap(([fd, name]) => fd > 2 && name.startsWith("pipe:") ? [name] : []))); inherited.set(engine, all.flatMap(([fd, name]) => fd <= 2 ? [name] : []));
-    }
-    for (const [pid, engine] of engines) {
-      const ends = await Promise.all([link(pid, "0"), link(pid, "1")]);
-      if (ends.every(name => held.get(engine)!.has(name) || name.startsWith("socket:") && parentOf(pid) === engine && !inherited.get(engine)!.includes(name))) out.add(pid);
-    }
-    return out;
+    const names = new Map(await Promise.all(pids.map(async pid => [pid, new Map(await Promise.all((await readdir(`/proc/${pid}/fd`).catch(() => [])).map(async fd => [Number(fd), await link(pid, fd)] as const)))] as const)));
+    const two = (pid: number) => [names.get(pid)?.get(0) ?? "", names.get(pid)?.get(1) ?? ""];
+    return { same: (one, other) => two(one).every((name, at) => /^(pipe|socket):/.test(name) && name === two(other)[at]),
+      talks: (one, engine) => { const all = [...names.get(engine) ?? []];
+        return two(one).every(name => name.startsWith("pipe:") && all.some(([fd, held]) => fd > 2 && held === name) || name.startsWith("socket:") && parentOf(one) === engine && !all.some(([fd, held]) => fd <= 2 && held === name)); } };
   }
   const { lsof } = tools;
-  if (!lsof || !engines.size) return out;
+  if (!lsof) return { same: () => false, talks: () => false };
   // Each end is told with its own number and that of the other end.
-  const ends = new Map<number, Map<string, { own: string; other: string }>>(); let pid = 0, fd = "", own = "";
-  for (const line of (await run(lsof, ["-nP", "-w", "-p", [...new Set([...engines.keys(), ...engines.values()])].join(","), "-Fpfdn"])).split("\n")) {
+  const told = new Map<number, Map<string, { own: string; other: string }>>(); let pid = 0, fd = "", own = "";
+  for (const line of (await run(lsof, ["-nP", "-w", "-p", pids.join(","), "-Fpfdn"])).split("\n")) {
     const value = line.slice(1);
-    if (line[0] === "p") ends.set(pid = Number(value), new Map()); else if (line[0] === "f") { fd = value; own = ""; } else if (line[0] === "d") own = value;
-    else if (line[0] === "n" && own && value.startsWith("->0x")) ends.get(pid)!.set(fd, { own, other: value.slice(2) });
+    if (line[0] === "p") told.set(pid = Number(value), new Map()); else if (line[0] === "f") { fd = value; own = ""; } else if (line[0] === "d") own = value;
+    else if (line[0] === "n" && own && value.startsWith("->0x")) told.get(pid)!.set(fd, { own, other: value.slice(2) });
   }
-  for (const engine of new Set(engines.values())) held.set(engine, new Set([...ends.get(engine)?.values() ?? []].map(end => end.own)));
-  for (const [one, engine] of engines) { const reads = ends.get(one)?.get("0"), writes = ends.get(one)?.get("1"); if (reads && writes && held.get(engine)!.has(reads.other) && held.get(engine)!.has(writes.other)) out.add(one); }
-  return out;
+  const two = (one: number) => [told.get(one)?.get("0"), told.get(one)?.get("1")];
+  return { same: (one, other) => two(one).every((end, at) => !!end && end.own === two(other)[at]?.own),
+    talks: (one, engine) => { const held = new Set([...told.get(engine)?.values() ?? []].map(end => end.own)); return two(one).every(end => !!end && held.has(end.other)); } };
 }
-/** A command left running: what is said of it, and all its processes, each after the one that started it. The processes are not for a page. */
-export interface LeftRunning extends SceneRunning { group: Array<{ pid: number; since: string }> }
+/**
+ * A command left running: what is said of it, and all its processes, each after the one that started it. The processes are not for a page. `loose`: it hangs on
+ * nothing any more, so who began it is only told by when. `holds`: it holds terminals of its own (tmux), which are opened to outlive the one they were opened in.
+ */
+export interface LeftRunning extends SceneRunning { group: Array<{ pid: number; since: string }>; loose: boolean; holds: boolean }
 /** The start of one process told twice differs by less than this. */
 const SAME_START_MS = 500;
 /**
@@ -167,15 +191,16 @@ export async function stopCommands(commands: LeftRunning[]): Promise<void> {
  * them when it began while a tool of the agent's ran, belongs to the engine or lost its parent, and it or something it started is at work in here. So the
  * engine's own helpers, with what they started, and what the owner started from a terminal or an editor are not, also when that program itself was opened
  * while a tool ran: then the system is its parent, as it is of a command that lost its own, and only what it is tells them apart.
+ * With `nested` one at work in a repository further in counts as well.
  * Throws when this cannot be told: a list that is not whole, or a process of which nothing says where it is at work.
  */
-export async function leftRunning(worktree: string, options: { startedIn(from: number, to: number): boolean; terminalPids?: number[]; servicePid?: number }): Promise<LeftRunning[]> {
+export async function leftRunning(worktree: string, options: { startedIn(from: number, to: number): boolean; terminalPids?: number[]; servicePid?: number; nested?: boolean }): Promise<LeftRunning[]> {
   const root = await realpath(worktree).catch(() => null);
   if (!root) return [];
   const all = await listProcesses("all"), self = options.servicePid ?? process.pid, terminals = new Set(options.terminalPids ?? []), children = new Map<number, number[]>();
   for (const [pid, { ppid }] of all) { const list = children.get(ppid); if (list) list.push(pid); else children.set(ppid, [pid]); }
-  // What this service started itself is an engine or a helper of its own, never a command.
-  const begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self) return false; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
+  // What this service started itself is an engine or a helper of its own, never a command; nor is the engine such a one started for it.
+  const inner = new Set<number>(), begun = (pid: number) => { const what = all.get(pid); if (!what || what.zombie || what.ppid === self || inner.has(pid)) return false; const at = Date.parse(what.since); return options.startedIn(at, at + what.slack + TOLD_LATE_MS); };
   /** Its parent is gone, or it hangs on this service by way of the engine. */
   const engines = (pid: number): boolean => {
     for (let at = all.get(pid)!.ppid, first = true; ; first = false) {
@@ -187,11 +212,17 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
       at = up.ppid;
     }
   };
-  const groups: number[][] = []; let starts = [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && engines(pid));
+  const groups: number[][] = [], candidates = () => [...all.keys()].filter(pid => pid !== self && !terminals.has(pid) && begun(pid) && !begun(all.get(pid)!.ppid) && engines(pid));
+  let starts = candidates();
   /** Up to what this service started itself. */
   const above = (pid: number): number[] => { const way = [pid]; for (let at = all.get(pid)!.ppid; at > 1 && at !== self && all.has(at); at = all.get(at)!.ppid) way.push(at); return all.get(way.at(-1)!)!.ppid === self ? way : []; };
-  const ways = new Map(starts.map(pid => [pid, above(pid)])), serving = await helpers(new Map([...ways.values()].flatMap(way => way.slice(0, -1).map(pid => [pid, way.at(-1)!] as const))), pid => all.get(pid)?.ppid);
-  starts = starts.filter(pid => !ways.get(pid)!.some(one => serving.has(one)));
+  for (;;) {
+    const found = await noCommands(starts.map(above).filter(way => way.length), pid => all.get(pid)?.ppid), engine = starts.filter(pid => found.engines.has(pid));
+    if (!engine.length) { starts = starts.filter(pid => !found.helpers.has(pid)); break; }
+    // What such an engine began is looked at in its place.
+    for (const pid of engine) inner.add(pid);
+    starts = candidates();
+  }
   const orphans = await programs(starts.filter(pid => all.get(pid)!.ppid <= 1));
   for (const pid of starts) {
     if (windowed(orphans.get(pid) ?? "", root)) continue;
@@ -214,12 +245,14 @@ export async function leftRunning(worktree: string, options: { startedIn(from: n
     const again = await whereabouts(still); for (const [pid, cwd] of again) if (pid !== process.pid) where.set(pid, cwd);
     missing = still.filter(pid => !again.has(pid)); if (missing.length) await new Promise(done => setTimeout(done, 40));
   }
-  const out: LeftRunning[] = [], services = await listServices(worktree, { ...options, terminalPids: [...terminals] }) ?? [];
+  // By process and not by directory: a service begun here may be at work in a repository further in.
+  const out: LeftRunning[] = [], ports = await listening() ?? new Map<number, number[]>();
   for (const group of groups) {
-    const here: number[] = []; for (const pid of group) { const cwd = where.get(pid); if (cwd && await belongs(cwd, root)) here.push(pid); }
+    const here: number[] = []; for (const pid of group) { const cwd = where.get(pid); if (cwd && await belongs(cwd, root, options.nested)) here.push(pid); }
     // The one that does the work, not the shells around it.
     const pid = here.find(one => !(children.get(one) ?? []).some(child => here.includes(child)));
-    if (pid !== undefined) out.push({ pid, name: nameOf(all.get(pid)!.args), since: all.get(pid)!.since, port: services.find(service => group.includes(service.pid))?.port ?? null,
+    if (pid !== undefined) out.push({ pid, name: nameOf(all.get(pid)!.args), since: all.get(pid)!.since, port: group.flatMap(one => ports.get(one) ?? [])[0] ?? null,
+      loose: !above(group[0]!).length, holds: /^(tmux:?|screen|zellij)$/i.test(basename(all.get(group[0]!)!.args.split(/\s/)[0]!)),
       group: group.flatMap(one => { const what = all.get(one)!; return what.zombie ? [] : [{ pid: one, since: what.since }]; }) });
   }
   return out.sort((a, b) => a.pid - b.pid);

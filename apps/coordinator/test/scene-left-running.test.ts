@@ -1,0 +1,103 @@
+// What counts as a command the agent left running, and what must never be stopped with it. All processes here are real.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { leftRunning, nameOf } from "../src/scene/processes.js";
+import { projectId, world } from "./scene-world.js";
+
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+const directory = (t: TestContext, name: string) => { const dir = realpathSync(mkdtempSync(join(tmpdir(), name))); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+/** As a command is once its shell is gone: nobody's child. Ended with everything under it. */
+const loose = (t: TestContext, script: string, cwd: string) => {
+  const pid = Number(execFileSync("/bin/bash", ["-c", `set -m; { ${script}; } >/dev/null 2>&1 </dev/null & echo $!`], { cwd }).toString());
+  t.after(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ } }); return pid;
+};
+const eventually = async <T>(look: () => Promise<T>, ok: (value: T) => boolean) => { for (let n = 0; ; n += 1) { const value = await look(); if (ok(value) || n > 100) return value; await wait(100); } };
+const server = "require('net').createServer().listen(0, '127.0.0.1')";
+const startedAfter = (at: number) => ({ startedIn: (_from: number, to: number) => to >= at });
+
+test("a name never carries what was given to the program", () => {
+  assert.deepEqual(["python3 -uc KEY='made-up';print(1)", "python3 -Bc import os", "node -pe 1+1", "node --env-file .env server.js", "node --import tsx --test a.test.ts", "node --watch server.js",
+    "node --some-new-option words", "python3 -m http.server 80", "python3 -u job.py", "bun run dev"].map(nameOf),
+  ["python3", "python3", "node", "server", "a.test", "server", "node", "http.server", "job", "dev"]);
+});
+
+test("in a repository cloned into the directory: its commands are found, and a port held there is seen", async t => {
+  const dir = directory(t, "left-nested-"), since = Date.now() - 500, clone = join(dir, "foo"); mkdirSync(clone); execFileSync("git", ["init", "-q", clone]);
+  const at = async () => (await leftRunning(dir, { ...startedAfter(since), nested: true })).map(one => [one.name, one.port !== null]);
+  const command = loose(t, "exec sleep 60", clone);
+  assert.deepEqual(await eventually(at, found => found.length > 0), [["sleep", false]]);
+  process.kill(command, "SIGKILL"); await eventually(at, found => !found.length);
+  // Begun in the directory itself, as `npm --prefix foo run dev` is; the one that holds the port is at work in the clone.
+  loose(t, `(cd foo && exec '${process.execPath}' -e "${server}"); true`, dir);
+  assert.equal((await eventually(at, found => found.some(([, port]) => port))).filter(([, port]) => !port).length, 0, "no part of it counts as a command without a port");
+});
+
+test("an engine begun by way of a wrapper is no command, and only this directory's commands under it are", async t => {
+  const dir = directory(t, "left-engine-"), other = directory(t, "left-other-"), since = Date.now() - 500;
+  writeFileSync(join(other, "engine.mjs"), `import { spawn } from "node:child_process"; process.stdin.resume();
+for (const [cwd, long] of [[${JSON.stringify(dir)}, "61"], [${JSON.stringify(other)}, "62"]]) spawn("sleep", [long], { cwd, stdio: "ignore", detached: true });
+// One it talks with, as it does with a helper.
+spawn("cat", [], { cwd: ${JSON.stringify(dir)}, stdio: ["pipe", "pipe", "ignore"] });`);
+  writeFileSync(join(other, "wrapper.mjs"), `import { spawn } from "node:child_process"; spawn(process.execPath, [${JSON.stringify(join(other, "engine.mjs"))}], { stdio: "inherit" });`);
+  const wrapper = spawn(process.execPath, [join(other, "wrapper.mjs")], { cwd: other, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  t.after(() => { const all = execFileSync("/bin/ps", ["-ax", "-o", "pid=,ppid="]).toString().trim().split("\n").map(line => line.trim().split(/\s+/).map(Number)), group = [wrapper.pid!];
+    for (let i = 0; i < group.length; i += 1) group.push(...all.filter(([, parent]) => parent === group[i]).map(([pid]) => pid!)); for (const pid of group) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } });
+  const found = await eventually(() => leftRunning(dir, { ...startedAfter(since), nested: true }), all => all.length > 0);
+  assert.deepEqual(found.map(one => [one.name, one.group.length]), [["sleep", 1]]);
+});
+
+test("a Session without a repository: what a step began is the agent's, and not what began beside it", async t => {
+  const talk = randomUUID(), dir = directory(t, "left-talk-"), turn: { now: { from: number; to: number | null } | null } = { now: null };
+  const w = await world(t, undefined, { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => turn.now });
+  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, held: async () => null });
+  const look = async () => (await w.state.scene.leftRunning(projectId, talk)).map(one => [one.name, one.port, one.owners]);
+  const step = (id: string, running: boolean) => w.state.scene.onStep(projectId, talk, { id, turnId: "turn", kind: "tool", running, durationMs: null });
+  assert.deepEqual(await look(), [], "it never had a Turn");
+  turn.now = { from: Date.now() - 60_000, to: null };
+  const theirs = loose(t, "exec sleep 60", dir); await wait(300);
+  assert.deepEqual(await look(), [], "the Turn went on, but no step of the agent's");
+  process.kill(theirs, "SIGKILL"); await wait(2_500);
+  step("a", true); const own = loose(t, "exec sleep 60", dir); await wait(100);
+  assert.deepEqual(await look(), [["sleep", null, false]]);
+  // Its Turn is stopped: the step is cut off, and what it began last may not show yet.
+  process.kill(own, "SIGKILL"); await wait(100);
+  w.state.scene.onTurn(projectId, talk, "turn", false); turn.now.to = Date.now();
+  await assert.rejects(look(), /just now/);
+  await wait(2_100);
+  assert.deepEqual(await look(), []);
+});
+
+test("what the owner may have begun is said to be theirs: begun while a terminal was at work, or what holds terminals itself", async t => {
+  const talk = randomUUID(), dir = directory(t, "left-owner-"), w = await world(t, undefined, { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => ({ from: Date.now(), to: null }) });
+  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, held: async () => null });
+  const look = async () => (await w.state.scene.leftRunning(projectId, talk)).map(one => [one.name, one.owners]);
+  w.state.scene.onStep(projectId, talk, { id: "a", turnId: "turn", kind: "tool", running: true, durationMs: null });
+  const holds = loose(t, "exec -a tmux sleep 60", dir); await wait(200);
+  assert.deepEqual(await look(), [["tmux", true]]);
+  process.kill(holds, "SIGKILL");
+  await w.state.scene.terminalActive(projectId, talk, "terminal", true);
+  const daemon = loose(t, "exec sleep 60", dir); await wait(200);
+  await w.state.scene.terminalActive(projectId, talk, "terminal", false);
+  assert.deepEqual(await look(), [["sleep", true]]);
+  process.kill(daemon, "SIGKILL"); await wait(1_500);
+  loose(t, "exec sleep 60", dir); await wait(200);
+  assert.deepEqual(await look(), [["sleep", false]], "the terminal is done");
+});
+
+test("a Session without a repository, after a restart: the Turn that was cut off counts to the start of the service and not longer", async t => {
+  const talk = randomUUID(), dir = directory(t, "left-again-"), w = await world(t, undefined, { session: async (_p, id) => id === talk ? { cwd: dir } : null, latestTurn: async () => ({ from: began, to: null }) });
+  w.state.scene.holdStarts({ mine: (_project, session) => session === talk, held: async () => null });
+  const scene = w.state.scene as unknown as { since: number }, began = Date.now() - 1_000;
+  loose(t, "exec sleep 60", dir); await wait(1_200); scene.since = Date.now(); await wait(1_200);
+  const later = loose(t, "exec sleep 61", dir); await wait(100);
+  const found = await w.state.scene.leftRunning(projectId, talk);
+  assert.equal(found.length, 1); assert.notEqual(found[0]!.pid, later);
+  // Nothing of it is left: that is known although nobody ever wrote down that the Turn ended.
+  process.kill(found[0]!.pid, "SIGKILL"); await wait(200);
+  assert.deepEqual(await w.state.scene.leftRunning(projectId, talk), []);
+});

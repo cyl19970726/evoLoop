@@ -128,10 +128,10 @@ export interface OwnSessionStore extends OwnSessionReader {
   /** By the Turns' own records. The Session's activity says `blocked` before it says `working`, and cannot answer this. */
   unfinishedTurns(sessionId: string): Promise<OwnSessionTurn[]>;
   /**
-   * The latest Turn, by its own ID, if somebody asked for it to be stopped and it is over; null otherwise. One begun before `since`, when this
+   * The latest Turn, by its own ID and with when it began, if somebody asked for it to be stopped and it is over; null otherwise. One begun before `since`, when this
    * service was started, is over as well, whatever is written of it: its engine is gone.
    */
-  stoppedTurn(sessionId: string, since: string): Promise<string | null>;
+  stoppedTurn(sessionId: string, since: string): Promise<{ id: string; startedAt: string } | null>;
   /** Whether words wait because the Session's native conversation cannot be read, and whether it ever had a Turn. */
   unreadable(sessionId: string): Promise<{ stuck: boolean; hadTurn: boolean }>;
   /** The seat (kind `own`) and its record together. */

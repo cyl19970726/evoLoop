@@ -32,13 +32,15 @@ export interface OwnSessionConfigured {
   messages: boolean; inputs: boolean;
 }
 /** What other parts of the service add; each is left out where this instance has not got it. */
+/** `owners`: it may as well be the owner's (`SceneService.leftRunning`). */
+type Left = LeftRunning & { owners: boolean };
 export interface OwnSessionHooks {
   closeTerminals?(projectId: string, sessionId: string, why: "session_ended" | "kept"): Promise<void>;
   openTerminals?(projectId: string, sessionId: string): Promise<OwnSessionEnding["terminals"]>;
   latestCheck?(projectId: string, sessionId: string): Promise<SceneCheck | null>;
   services?(projectId: string, sessionId: string): Promise<Array<Pick<SceneService, "pid" | "name" | "port">>>;
   /** What the Session's commands left running in its directory; throws while that cannot be told. */
-  leftRunning?(projectId: string, sessionId: string): Promise<LeftRunning[]>;
+  leftRunning?(projectId: string, sessionId: string): Promise<Left[]>;
   /** Told when some of them were stopped after a stop. */
   commandsStopped?(projectId: string, sessionId: string): void;
   /** Told of a new worktree; never awaited. */
@@ -111,6 +113,11 @@ const TURN_STOP_MS = 7_000, COMMAND_STOP_MS = 4_000;
  * whatever could still come up has.
  */
 const COMMAND_AGAIN_MS = 5_000, COMMAND_RETRY_MS = 1_000;
+/**
+ * A service that starts itself again (its code was changed) holds no port for a moment. So one begun before the Turn that was stopped is taken for a command
+ * only once no port was seen in it for this long. What the stopped Turn began itself goes at once.
+ */
+const SERVICE_BACK_MS = 8_000;
 const HISTORY_LOST = "引擎读不到这个会话的历史，话发不进去。可以结束它，工作目录和分支都还在。";
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 /**
@@ -125,6 +132,9 @@ export function pullRequestEvery(record: Pick<OwnSessionRecord, "state" | "lastA
   return since < HOUR ? MINUTE : since < 24 * HOUR ? 10 * MINUTE : HOUR;
 }
 
+/** The commands of one stopped Turn. `without`: since when no port was seen in one that was begun before it, by its first process. */
+interface Quieting { turn: string; began: number; quiet: boolean; why: string; tried: number; work: Promise<void> | null; without: Map<string, number> }
+
 export class OwnSessionService {
   private readonly running = new Map<string, Promise<void>>();
   private timer: NodeJS.Timeout | undefined;
@@ -137,7 +147,7 @@ export class OwnSessionService {
    * The Turn that was stopped last, by Session, and its commands: whether none is left, and else why the next Turn waits. Kept in memory only:
    * after a restart the record of the Turn says that it was stopped, and its commands are looked at once more.
    */
-  private readonly quieted = new Map<string, { turn: string; quiet: boolean; why: string; tried: number; work: Promise<void> | null }>();
+  private readonly quieted = new Map<string, Quieting>();
   private readonly startedAt: string;
   /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
   private readonly shown = new Map<string, string>();
@@ -613,22 +623,26 @@ export class OwnSessionService {
     if (still) fail("STILL_RUNNING", `${still}。会话没有结束，改动都还在；过一会儿再点。`);
     return stopped || commands.stopped;
   }
-  private stillWords(left: LeftRunning[] | null): string | null {
+  private stillWords(left: Left[] | null): string | null {
     if (!left) return "没看清它开的命令停没停";
     return left.length ? `它开的命令停不掉：${left.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、")}` : null;
   }
-  /** Stops the commands the agent left. Says whether any was stopped, and what is left when the time is up: null when that cannot be told. */
-  private async stopLeft(projectId: string, sessionId: string, everything: boolean, within = COMMAND_STOP_MS): Promise<{ stopped: boolean; left: LeftRunning[] | null }> {
+  /**
+   * Stops the commands the agent left; with `everything` also services on a port and what may be the owner's. `ready`: which of them may be stopped already, out of
+   * everything that was seen. Says whether any was stopped, and what is left when the time is up: null when that cannot be told.
+   */
+  private async stopLeft(projectId: string, sessionId: string, everything: boolean, within = COMMAND_STOP_MS, ready?: (seen: Left[]) => (one: Left) => boolean): Promise<{ stopped: boolean; left: Left[] | null }> {
     const look = this.deps.hooks?.leftRunning;
     let stopped = false;
     if (!look) return { stopped, left: [] };
     for (const since = Date.now(); ;) {
-      const left = await look(projectId, sessionId).then(all => all.filter(one => everything || one.port === null), () => null);
+      const seen = await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
       if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left };
-      if (left) {
+      const now = left && (may ? left.filter(may) : left);
+      if (now?.length) {
         stopped = true;
         // What could not be told halfway is looked at again.
-        await stopCommands(left).catch(() => {});
+        await stopCommands(now).catch(() => {});
       }
       await delay(200);
     }
@@ -643,13 +657,20 @@ export class OwnSessionService {
     const turn = await this.read(projectId, records => records.stoppedTurn(sessionId, this.startedAt));
     if (!turn) { this.quieted.delete(sessionId); return null; }
     let now = this.quieted.get(sessionId);
-    if (now?.turn !== turn) this.quieted.set(sessionId, now = { turn, quiet: false, why: "正在停上一轮开的命令，停好就送", tried: 0, work: null });
+    if (now?.turn !== turn.id) this.quieted.set(sessionId, now = { turn: turn.id, began: Date.parse(turn.startedAt), quiet: false, why: "正在停上一轮开的命令，停好就送", tried: 0, work: null, without: new Map() });
     if (!now.quiet && !now.work && !this.stopped && Date.now() - now.tried > COMMAND_AGAIN_MS) now.work = this.quieten(projectId, sessionId, now).catch(error => { console.warn(`The commands of a stopped Turn could not be stopped: ${said(error)}`); });
     return now.quiet ? null : `COMMANDS_STILL_RUNNING: ${now.why}`;
   }
-  private async quieten(projectId: string, sessionId: string, now: { quiet: boolean; why: string; tried: number; work: Promise<void> | null }): Promise<void> {
+  private async quieten(projectId: string, sessionId: string, now: Quieting): Promise<void> {
+    const key = (one: Left) => `${one.group[0]!.pid} ${one.group[0]!.since}`;
+    const ready = (seen: Left[]) => {
+      const without = new Set(seen.filter(one => one.port === null).map(key));
+      for (const one of now.without.keys()) if (!without.has(one)) now.without.delete(one);
+      for (const one of without) if (!now.without.has(one)) now.without.set(one, Date.now());
+      return (one: Left) => Date.parse(one.group[0]!.since) >= now.began - 1_000 || Date.now() - now.without.get(key(one))! >= SERVICE_BACK_MS;
+    };
     try {
-      const { stopped, left } = await this.stopLeft(projectId, sessionId, false, now.tried ? COMMAND_RETRY_MS : COMMAND_STOP_MS);
+      const { stopped, left } = await this.stopLeft(projectId, sessionId, false, now.tried ? COMMAND_RETRY_MS : COMMAND_STOP_MS, ready);
       if (stopped) this.deps.hooks?.commandsStopped?.(projectId, sessionId);
       if (left?.length === 0) { now.quiet = true; this.deps.nudge(); return; }
       const names = left && [...new Set(left.map(one => one.name))];
@@ -1059,7 +1080,7 @@ export class OwnSessionService {
     // runs, a service on a port included. Every round of an ending comes by here, also after a restart.
     // A directory without a repository stays, and a service in it goes on.
     const still = this.stillWords((await this.stopLeft(record.projectId, record.sessionId, !!record.repository)).left);
-    if (still) { await this.trouble(record, `${still}。工作树没删，改动都还在，会再试。`); return; }
+    if (still) { await this.trouble(record, `${still}。${record.repository ? "工作树没删，改动都还在" : "目录和里面的东西都还在"}，会再试。`); return; }
     const state = await this.readable(record) ? await repo.standing(record.cwd) : null;
     // Also where the owner was shown none, the directory being gone, and it is there again.
     if (state && state.mark !== record.endTree) { await this.reopen(record, !!session); return; }

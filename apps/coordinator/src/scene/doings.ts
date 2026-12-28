@@ -7,7 +7,7 @@ const EARLY_MS = 250, LATE_MS = 50;
 /** Steps the model asked for in one breath begin this close together. */
 const TOGETHER_MS = 1_000;
 /** A command that was only just begun when its Turn was stopped may come up a little later, and is still that step's. */
-export const SHOWS_MS = 2_000;
+const SHOWS_MS = 2_000;
 interface Span { id: string; from: number; to: number | null }
 /** One thing the agent does, as either engine reports it. */
 export interface Step { id: string; turnId: string; kind: "tool" | "words"; running: boolean; durationMs: number | null; at: number }
@@ -33,6 +33,8 @@ export class Doings {
   }
   /** The Turn is over, and with it every step whose end was not told: it was stopped, but what it runs may not be. */
   close(at: number): void { for (const step of this.steps) if (step.to === null) { step.to = at + SHOWS_MS; this.cutAt = at; } this.over = this.turnId; this.steps = this.steps.slice(-500); }
+  /** The engine says this Turn is over. */
+  endOf(turnId: string, at: number): void { if (turnId === this.turnId) this.close(at); }
   private cutAt = 0;
   private over: string | null = null;
   /** A step was cut off so shortly ago that what it began may not show yet. */

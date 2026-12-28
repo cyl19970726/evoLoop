@@ -124,7 +124,7 @@ export function ownSessionParts({ pool, uow, lease, clock, ids, service, runner,
       leftRunning: (projectId, sessionId) => scene.leftRunning(projectId, sessionId), commandsStopped: (projectId, sessionId) => scene.commandsStopped(projectId, sessionId),
       warm: worktree => scene.warm(worktree), forget: worktree => { void scene.forget(worktree); } } });
   // The one place where the next Turn waits for the commands of the one that was stopped, whatever begins it.
-  scene.holdStarts((projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) === null ? null : ownSessions.heldByCommands(projectId, sessionId));
+  scene.holdStarts({ mine: (projectId, sessionId) => ownSessionSnapshot.openerOf(projectId, sessionId) !== null, held: (projectId, sessionId) => ownSessions.heldByCommands(projectId, sessionId) });
   const ownSessionQuestions = new OwnSessionQuestionService({ uow, seats: seatService, open: () => openQuestions(pool), canWrite: lease.canWrite,
     own: (principal, projectId, id) => ownSessions.own(principal, projectId, id), work: record => ownSessions.work(record),
     now: () => clock.now(), newId: () => ids.next(), nudge: () => { void seatPump.nudge(); void messagePump?.nudge(); } });

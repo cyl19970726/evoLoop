@@ -86,6 +86,30 @@ test("a Session without a repository: its command is stopped as well, and its se
   await press(session);
   await until("its command is gone", async () => alive(first), there => !there);
   assert.ok(alive(served));
+  // Ended, its directory stays: what still runs there is stopped, and the service goes on.
+  const last = command("exec sleep 600"); await say(session, "留个命令"); const left = await last.nth(1);
+  await over(session.id);
+  await until("ended", async () => { const view = await ok(`/own-sessions/${session.id}`);
+    if (view.state === "open") await mine(`/own-sessions/${session.id}/end`, { operationId: randomUUID(), expectedVersion: view.version, expectedTree: null, how: "plain" }); return view; }, view => view.state === "ended");
+  assert.deepEqual([alive(left), alive(served)], [false, true]); assert.ok(existsSync(cwd));
+});
+
+test("a service of an earlier Turn that is just starting itself again is not taken for a command; a command of an earlier Turn goes as well", async () => {
+  // Gives its port back when it is told to, and has one again three seconds later, as one that watches its files does.
+  const again = at("again"), service = command(`exec '${process.execPath}' -e "const { existsSync, rmSync } = require('fs'); let server; const up = () => { server = require('net').createServer().listen(0, '127.0.0.1'); }; up();
+setInterval(() => { if (server && existsSync('${again}')) { server.close(); server = null; rmSync('${again}'); setTimeout(up, 3000); } }, 50)"`);
+  const session = await open("留个命令"), served = await service.nth(1);
+  await over(session.id);
+  const earlier = command("exec sleep 600"); await say(session, "留个命令"); const quiet = await earlier.nth(1);
+  await over(session.id);
+  const own = command("exec sleep 600"); await say(session, "跑脚本"); const first = await own.nth(1);
+  writeFileSync(again, ""); await until("it lets go of its port", async () => existsSync(again), there => !there);
+  await press(session); await say(session, "读几个文件");
+  await until("the command of the Turn is gone", async () => alive(first), there => !there);
+  assert.ok(alive(quiet), "one from before is watched for a while first"); assert.equal(await turns(session, "读几个文件"), 0, "and the words wait for it");
+  await until("that one is gone as well", async () => alive(quiet), there => !there);
+  await until("they go", () => turns(session, "读几个文件"), found => found === 1);
+  assert.ok(alive(served), "the service goes on");
 });
 
 test("one that cannot be stopped: the next words are not sent and say which program; once it is gone they go by themselves, once", async () => {
@@ -127,8 +151,10 @@ test("the service is started again between the stop and the end of the command: 
   await over(session.id); assert.equal(await turns(session, "读几个文件"), 1);
 });
 
-test("killed right after the stop, with nothing said: the command is stopped after the start", async () => {
-  const own = command("exec sleep 600"), session = await open("跑脚本"), first = await own.nth(1);
+for (const mode of ["branch_new", "talk"] as const) test(`killed right after the stop, with nothing said: the command is stopped after the start (${mode})`, async () => {
+  const session = await open("你好", mode); await over(session.id);
+  if (mode === "talk") execFileSync("git", ["init", "-q", (await rows<{ cwd: string }>("SELECT cwd FROM own_session WHERE own_session_id=$1", [session.id]))[0]!.cwd]);
+  const own = command("exec sleep 600"); await say(session, "跑脚本"); const first = await own.nth(1);
   outOfReach(first.pid);
   await press(session);
   await crash(); outOfReach(null);
