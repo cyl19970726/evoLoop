@@ -47,17 +47,20 @@ const once = async (file, { cwd, execArgv, timeout, fileTimeout }) => {
     const { cause, exitCode, signal } = details.error ?? {};
     reds.set(name, itself(name) ? `test file failed${signal ? `, ended by ${signal}` : exitCode ? `, exit code ${exitCode}` : ""}` : String(cause?.stack ?? cause ?? details.error));
   });
-  const hear = message => { said = (said + message).slice(-3000); };
+  const hear = message => { said = (said + message).slice(-20_000); };
   tests.on("test:stderr", ({ message }) => hear(message));
   tests.on("test:diagnostic", ({ message }) => { if (/^(Error|Warning):/.test(message)) hear(`${message}\n`); }); // An error thrown after the last test is told here only.
   for await (const _ of tests); // Reads to the end: the run is over when its events are.
   clearTimeout(clock);
   // What went wrong with the file itself, rather than in one of its tests, stands beside the tests.
   const own = [...reds.keys()].filter(itself), why = own.map(name => reds.get(name)).join("\n"); for (const name of own) reds.delete(name);
-  if (late) reds.set("(the file did not exit)", `not over after ${fileTimeout / 1000} s\n${said.trim()}`);
-  else if (!ran) reds.set("(no test ran)", `${why}\n${said.trim() || "nothing on stderr"}`.trim());
-  else if (own.length && !reds.size) reds.set("(the file itself)", `${why}\n${said.trim() || "nothing on stderr"}`);
-  return { reds, ran, skipped, took: Date.now() - started };
+  const last = said.trim().slice(-3000);
+  let told = true; // Where the file itself is what is wrong, stderr is its reason. Beside a red test nobody has heard it yet.
+  if (late) reds.set("(the file did not exit)", `not over after ${fileTimeout / 1000} s\n${last}`);
+  else if (!ran) reds.set("(no test ran)", `${why}\n${last || "nothing on stderr"}`.trim());
+  else if (own.length && !reds.size) reds.set("(the file itself)", `${why}\n${last || "nothing on stderr"}`);
+  else told = false;
+  return { reds, ran, skipped, said: told ? "" : said.trim(), took: Date.now() - started };
 };
 
 /**
@@ -72,13 +75,16 @@ export async function runManyTimes(files, { cwd = repoRoot, times = 12, seconds 
   await Promise.all(Array.from({ length: atOnce }, async () => {
     for (let file = next(); file; file = next()) {
       const all = runs.get(file), number = all.begun += 1, load = loadavg()[0];
-      const { reds, ran, skipped, took } = await once(file, { cwd, execArgv, timeout, fileTimeout });
+      const { reds, ran, skipped, said, took } = await once(file, { cwd, execArgv, timeout, fileTimeout });
       all.over += 1; all.slowest = Math.max(all.slowest, took); if (reds.size) all.red += 1;
       each({ file: path(file), number, reds: [...reds.keys()], ran, skipped, took, load });
+      const news = [...reds.keys()].some(name => !all.names.has(name));
       for (const [name, why] of reds) {
         if (!all.names.has(name)) say(`red: ${path(file)}: ${name}\n${why.split("\n").slice(0, 24).map(line => `      ${line}`).join("\n")}`);
         all.names.set(name, (all.names.get(name) ?? 0) + 1);
       }
+      // As the suite shows it: a service that ended by itself is only refused connections to the test, and says why here.
+      if (news && said) say(`    on stderr, ${path(file)}:\n${said.split("\n").map(line => `      ${line}`).join("\n")}`);
     }
   }));
   for (const [file, { over, red, slowest, names }] of runs) {
