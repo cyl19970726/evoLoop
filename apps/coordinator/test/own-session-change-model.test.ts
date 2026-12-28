@@ -115,8 +115,9 @@ test("no quota left: another account answers at once, with the words that waited
   const other = await working(), there = (await ok(`/own-sessions/${other.id}`)).seatId; tell("完"); await over(other.id); const before = await asked(other.id);
   await change(SOL, "low"); await say("接着做"); await settled(); await words("没额度"); await until("it is stopped", view, value => value.activity === "blocked");
   await words("还在吗"); await ok(`/seats/${there}/messages`, { operationId: randomUUID(), messageId: randomUUID(), content: "你呢" });
-  const both = [(await view()).sessionId, other.sessionId];
-  await until("both wait", () => rows("SELECT 1 FROM session_message WHERE session_id=ANY($1::uuid[]) AND state='queued' AND blocked_reason IS NOT NULL", [both]), waiting => waiting.length === 2);
+  // Behind its closed gate the first keeps them at the seat; the other was handed them, and says why they wait.
+  await until("both wait", () => rows(`SELECT w.content, w.state, m.state AS there, m.blocked_reason FROM agent_seat_message w LEFT JOIN session_message m ON m.project_id=w.project_id AND m.message_id=w.session_message_id
+    WHERE w.content IN ('还在吗','你呢')`), both => both.length === 2 && both.every(one => one.state === "held" || one.there === "queued" && /^PROVIDER_HELD/.test(one.blocked_reason ?? "")));
   await change(KIMI, "low"); await over(id); assert.deepEqual((await asked()).at(-1), [KIMI, "low"]); assert.deepEqual(await asked(other.id), before);
   await release(); await over(other.id); assert.deepEqual((await asked(other.id)).slice(before.length), [[SOL, null]]); await settled();
 });
