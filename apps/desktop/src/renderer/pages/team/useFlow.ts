@@ -54,7 +54,8 @@ function useStanding(clock: number, /** The Turns of the day are wanted though n
 export function useStoppedTasks(clock: number): ReadonlyMap<string, TeamMember | null> {
   const { drawn, stops, members } = useStanding(clock, false), held = new Map<string, TeamMember | null>();
   if (!stops.length) return held;
-  const flow = drawn({});
+  // A card about a Task does not take it out of the hands of who stands still: 今天 says 停住了 of it before 等你.
+  const flow = drawn({ carded: new Map() });
   for (const item of [...flow.long, ...flow.fine, ...flow.rest]) {
     // The line of a Task itself, not the line of somebody stopped beside it.
     if (item.key !== item.taskId || !item.stop && !item.halted) continue;

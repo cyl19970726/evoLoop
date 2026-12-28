@@ -1328,11 +1328,11 @@ test("today: 停住了 is said of what stands with somebody, whoever's Task it i
   const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
     stageId: null, place: "doing", since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) });
   const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
-  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
+  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(false), resources: { "resource:goalMap": goalMap, "resource:openWork": openWork(tasks),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:team": read({ members: [seat("m1", "开发甲", dev, "blocked", sessionId), seat("m2", "开发乙", dev, "working", other), seat("m3", "整理", tidy, "idle", uuid(203))] }) } });
   await toToday(page);
-  await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
+  await page.getByText("1 个停住了").waitFor({ timeout: 5_000 });
   const doing = page.getByRole("region", { name: "正在做" });
   const rowOf = async (title: string) => (await doing.getByRole("listitem").filter({ hasText: title }).innerText()).replace(/\s+/g, " ");
   await doing.getByRole("listitem").filter({ hasText: given[2][0] }).getByText("停住了").waitFor({ timeout: 5_000 });
