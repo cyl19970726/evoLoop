@@ -33,6 +33,12 @@ test("a group counts what was done, how long it took and what did not work", () 
   assert.equal(duration(3_600_000), "1 小时");
 });
 
+test("a record knows how its turn stands; of one that is not among those read nothing is said", () => {
+  const drawing = { ...common("i", 1), kind: "notice", label: "Image generation", body: "", state: "running" } as unknown as WorkspaceEntry;
+  const stands = (...turns: WorkspaceTurn[]) => rowBuilder()([segment([drawing], turns)], closed, [], false).map(row => row.kind === "record" && row.turn);
+  assert.deepEqual([stands(turn("t1", { state: "running" })), stands(turn("t1", { state: "unknown" })), stands()], [["running"], ["unknown"], [null]]);
+});
+
 test("a row that did not change is the same object, so the list does not draw it again", () => {
   const first = said("q", 0, "input", "一"), second = said("r", 1, "assistant", "二");
   const build = rowBuilder();
@@ -364,6 +370,15 @@ test("the step it stopped at may be half done: left open, or a command ended fro
   assert.equal(work([command({ state: "failed", exitCode: -1 }), said("a", 2, "assistant", "没跑成，换个办法")])?.halfDone, false);
   assert.equal(work([said("q", 0, "input", "看一下导出"), command({})])?.words, "看一下导出");
   for (const words of ["接着刚才停下的地方做完。", "换一种办法做，先用一句话说打算怎么做。"]) assert.equal(work([said("q", 0, "input", words), command({})])?.words, null);
+});
+
+test("stopped at a picture: the card is at that, not at the words before it; and the command before it was not cut off", () => {
+  const drawing = { ...common("i", 3), kind: "notice", label: "Image generation", body: "", state: "running" } as unknown as WorkspaceEntry;
+  const cut = ran("s", 1, "Command", { nativeKind: "commandExecution", state: "failed", exitCode: -1 });
+  const rows = rowBuilder()([segment([cut, said("a", 2, "assistant", "我来画一张"), drawing], [turn("t1", { state: "interrupted" })])], closed, [], false);
+  const card = rows.findLast(row => row.kind === "failure"); assert.ok(card?.kind === "failure");
+  assert.equal(card.at?.id, "i");
+  assert.deepEqual(rows.flatMap(row => row.kind === "group" ? [row.cut] : []), [null]);
 });
 
 test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {
