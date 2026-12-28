@@ -1,0 +1,131 @@
+// The one line at the bottom of a conversation that says what is being done, while anything is.
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { ChatSegment } from "../src/shared/bridge";
+import { doingNow, groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
+
+const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
+const said = (id: string, second: number, role: "input" | "assistant", body: string, state = "completed", turnId = "t1") =>
+  ({ ...common(id, second, turnId), kind: "message", role, state, body }) as unknown as WorkspaceEntry;
+const tool = (id: string, second: number, more: Record<string, unknown> = {}, turnId = "t1") =>
+  ({ ...common(id, second, turnId), kind: "tool", name: "Command", summary: "Command", preview: "npm test", state: "running", exitCode: null, durationMs: null, ...more }) as unknown as Step;
+const thought = (id: string, second: number, more: Record<string, unknown> = {}, turnId = "t1") =>
+  ({ ...common(id, second, turnId), kind: "reasoning", readable: false, body: "", state: "running", ...more }) as unknown as Step;
+const turn = (id: string, state = "running") => ({ id, state, failure: null, completedAt: null }) as unknown as WorkspaceTurn;
+const segment = (entries: WorkspaceEntry[], turns: WorkspaceTurn[] = [turn("t1")]) => ({ sessionKey: "owned:s1", handover: null, entries, turns }) as unknown as ChatSegment;
+const closed = { open: new Set<string>(), details: new Map() };
+const asked = said("q", 0, "input", "看一下");
+
+const line = (entries: WorkspaceEntry[], turns?: WorkspaceTurn[], working = true) => {
+  const rows = rowBuilder()([segment(entries, turns)], closed, [], working).filter(row => row.kind === "working");
+  assert.ok(rows.length <= 1, "never two");
+  const row = rows[0];
+  return row?.kind === "working" ? `${row.doing}${row.target ? ` ${row.target}` : ""}` : null;
+};
+
+test("a thought nobody may read is running: the line is there all the same", () => {
+  assert.equal(line([asked, thought("r", 1)]), "正在处理");
+});
+
+test("a command, a thought and an answer in turn: exactly one line at every step", () => {
+  const done = tool("c", 1, { state: "completed", exitCode: 0, durationMs: 1000 });
+  const steps: Array<[WorkspaceEntry[], string]> = [
+    [[asked], "正在处理"],
+    [[asked, thought("r", 1)], "正在处理"],
+    [[asked, tool("c", 1)], "正在运行 npm test"],
+    // A thought nobody may read, later than the command, does not hide it.
+    [[asked, tool("c", 1), thought("r", 2)], "正在运行 npm test"],
+    [[asked, done], "正在处理"],
+    [[asked, done, thought("r", 2, { readable: true, body: "**先看日志**\n再说" })], "正在想 先看日志"],
+    [[asked, done, tool("f", 2, { name: "Read file", preview: "a.ts" })], "正在读 a.ts"],
+    [[asked, done, said("a", 3, "assistant", "好", "running")], "正在回答"],
+    [[asked, done, said("a", 3, "assistant", "好了")], "正在处理"],
+  ];
+  for (const [entries, words] of steps) assert.equal(line(entries), words);
+});
+
+test("a running command says since when, and nothing else does", () => {
+  const since = (entries: WorkspaceEntry[]) => {
+    const row = rowBuilder()([segment(entries)], closed, [], true).at(-1)!;
+    return row.kind === "working" ? row.since : undefined;
+  };
+  assert.equal(since([asked, tool("c", 1)]), at(1));
+  assert.equal(since([asked, tool("c", 1, { occurredAt: null })]), null);
+  assert.equal(since([asked, said("a", 1, "assistant", "好", "running")]), null);
+});
+
+test("the line is one row under one name while its words change, and the same row while they do not", () => {
+  const build = rowBuilder();
+  const first = build([segment([asked, thought("r", 1)])], closed, [], true).at(-1)!;
+  const second = build([segment([asked, thought("r", 1), thought("r2", 2)])], closed, [], true).at(-1)!;
+  const third = build([segment([asked, tool("c", 3)])], closed, [], true).at(-1)!;
+  assert.equal(second, first);
+  assert.equal(third.id, first.id);
+  assert.notEqual(third, first);
+});
+
+test("no line once the turn has ended or nothing is at work; what an ended turn left running is not told", () => {
+  assert.equal(line([asked, tool("c", 1)], [turn("t1", "completed")]), null);
+  assert.equal(line([asked, tool("c", 1)], undefined, false), null);
+  // A Turn that is running and has said nothing yet, after one that has ended: still busy.
+  assert.equal(line([said("p", 0, "input", "做"), said("a", 1, "assistant", "好了")], [turn("t1", "completed"), turn("t2")]), "正在处理");
+  const left = tool("c", 1, {}, "t0");
+  assert.equal(line([said("p", 0, "input", "做", "completed", "t0"), left, said("q", 2, "input", "停一下", "completed", "t1")],
+    [turn("t0", "interrupted"), turn("t1")]), "正在处理");
+});
+
+// ---- apply_patch written as a command ----------------------------------------------------------------------------------------------------------
+
+/** The service gives one line of at most 110 characters, its end cut off with "…". */
+const patch = (preview: string, more: Record<string, unknown> = {}) => tool("p", 1, { nativeKind: "commandExecution", preview, ...more });
+const whole = (body: string) => `apply_patch <<'EOF' *** Begin Patch ${body} *** End Patch EOF`;
+
+test("apply_patch and nothing else says which file it changes, not that it runs a command", () => {
+  const one = patch(whole("*** Update File: web/css/cat.css @@ -a +b"));
+  assert.equal(stepKind(one), "edit");
+  assert.equal(stepTarget(one), "cat.css");
+  assert.equal(line([asked, one]), "正在改 cat.css");
+  const three = patch(whole("*** Add File: cat.css +a *** Delete File: dog.css *** Update File: eel.css @@"));
+  assert.equal(line([asked, three]), "正在改 cat.css 等 3 个");
+  assert.equal(line([asked, patch("apply_patch '*** Begin Patch *** Add File: cat.css +a *** End Patch'")]), "正在改 cat.css");
+  assert.equal(line([asked, patch(whole("*** Update File: 设计 - 草稿.md @@ -a +b"))]), "正在改 设计 - 草稿.md");
+  // A header written inside an added line is not one.
+  assert.equal(line([asked, patch(whole("*** Add File: a.md +*** Update File: x.css"))]), "正在改 a.md");
+  assert.equal(line([asked, patch(whole("*** Delete File: dog.css"))]), "正在改 dog.css");
+  assert.equal(line([asked, patch(whole("@@ nothing to read here"))]), "正在改文件");
+});
+
+test("anything that may be more than a patch is a command that runs", () => {
+  const done = whole("*** Update File: cat.css @@ -a +b");
+  for (const preview of [
+    `${done} && npm test`,
+    `cd web && ${done}`,
+    "apply_patch <<'EOF' && npm test *** Begin Patch *** Update File: cat.css @@ -a +b *** End Patch EOF",
+    "apply_patch < fix.patch && npm test",
+    'apply_patch "$P" && npm test',
+    `${done} npm test`,
+    `${done} && ${done}`,
+    // Cut off: what follows the patch, if anything, is not to be seen.
+    "apply_patch <<'PATCH' *** Begin Patch *** Update File: web/cat.css @@ -.cat { color: red; width: 10px; } +.cat…",
+  ]) {
+    assert.equal(stepKind(patch(preview)), "command", preview);
+    assert.match(line([asked, patch(preview)])!, /^正在运行 /, preview);
+  }
+});
+
+test("a fold of steps that have ended says it changed files", () => {
+  const done = { state: "completed", exitCode: 0, durationMs: 1000 };
+  assert.equal(groupSummary([patch(whole("*** Update File: cat.css @@"), done)], true).words, "改了 1 个文件");
+  assert.equal(groupSummary([patch(whole("*** Add File: a +a *** Add File: b +b"), done)], true).words, "改了 2 个文件");
+});
+
+test("the line is told which kind of thing is going on", () => {
+  const of = (...entries: WorkspaceEntry[]) => doingNow([asked, ...entries]).state;
+  assert.equal(of(), "thinking");
+  assert.equal(of(thought("r", 1)), "thinking");
+  assert.equal(of(tool("c", 1)), "command");
+  assert.equal(of(tool("p", 1, { nativeKind: "commandExecution", preview: "apply_patch '*** Begin Patch *** Add File: a +x *** End Patch'" })), "edit");
+  assert.equal(of(said("a", 1, "assistant", "好了", "running")), "writing");
+});
