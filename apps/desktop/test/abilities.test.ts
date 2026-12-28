@@ -53,6 +53,25 @@ test("a skill is a column of its own: with one that has it nobody has tried it, 
   assert.equal(of.rows[0]!.cells[2]?.why, "找不到它的文件");
 });
 
+test("of a skill that one has not, what its settings say: not to be used, not known to be there, or nothing", () => {
+  const of = table({
+    a: facts({ skills: { skills: [skill("reply"), skill("refund")], missing: ["gone"], mentioned: [{ name: "refund", state: "off" }, { name: "reply", state: "there" }, { name: "refund", state: "there" }, { name: "gone", state: "missing" }, { name: "docx", state: "off" }, { name: "docx", state: "unsure" }, { name: "pdf", state: "unsure" }] } }),
+    b: facts({ skills: { skills: [], missing: [], mentioned: [{ name: "refund", state: "off" }, { name: "reply", state: "unsure" }, { name: "xlsx", state: "off" }] } }),
+    c: facts({ skills: { skills: [], missing: [], mentioned: [] } }),
+  });
+  assert.deepEqual(marks(of, "a"), { refund: "untried", reply: "untried", docx: "unsure", gone: "missing", pdf: "unsure" }, "given from one place and not from another, it is given");
+  assert.deepEqual(marks(of, "b"), { refund: "off", reply: "unsure", docx: null, gone: null, pdf: null }, "one that nobody was given is no column");
+  assert.deepEqual(Object.values(marks(of, "c")), [null, null, null, null, null]);
+  assert.deepEqual(of.rows.map(row => row.lacks), [["gone"], null, null]);
+  // From an older service: nothing but what it has and has not.
+  assert.deepEqual(marks(table({ a: facts({ skills: { skills: [skill("reply")], missing: [] } }), b: facts() }), "b"), { reply: null });
+});
+
+test("that nothing is lacking is not said of one that was given a skill which may not be there", () => {
+  const lacks = (state: "unsure" | "off") => table({ a: facts({ trials: [trial(came("see-images", "has", "02"))], needs: ["see-images"], skills: { skills: [], missing: [], mentioned: [{ name: "pdf", state }] } }) }).rows[0]!.lacks;
+  assert.deepEqual([lacks("unsure"), lacks("off")], [null, []]);
+});
+
 test("what could not be read is not said to be missing, and nothing is counted as if it were known", () => {
   const of = table({
     a: facts({ trials: null, needs: ["see-images"] }), b: facts({ trials: [trial(came("see-images", "has", "02"))], skills: null }),

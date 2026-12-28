@@ -13,6 +13,7 @@ import type { TeamMember } from "../../../shared/team";
 import { ask, useSpace } from "../../data/hooks";
 import { Markdown } from "../agent/Markdown";
 import { Face } from "./Face";
+import { dotted, markWords } from "./Sign";
 
 /** One that is there to be read: which version of it, and by whom it may be asked for. */
 export interface SkillRef { roleId: string; name: string; commit: string; hash: string }
@@ -25,8 +26,8 @@ export function skillRef(view: TeamSkillsView | null, name: string): SkillRef | 
 
 /** Of somebody in the column: `cell` null is one whose reading did not come, or has yet to. */
 export interface Has { member: TeamMember; cell: Cell | null; reading: boolean }
-const order: Mark[] = ["can", "missing", "cannot", "untried"];
-const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" } };
+const order: Mark[] = ["can", "missing", "cannot", "untried", "unsure", "off"];
+const results: Record<Mark, { word: string; ink: string }> = { can: { word: "会", ink: "text-(--role-green)" }, missing: { word: "要用，没有", ink: "text-destructive" }, cannot: { word: "试过，不会", ink: "text-text-secondary" }, untried: { word: "还没试", ink: "text-(--running)" }, unsure: { word: markWords.unsure, ink: "text-text-secondary" }, off: { word: markWords.off, ink: "text-text-secondary" } };
 
 function Card({ icon: Icon, name, ink = "text-(--running)", children }: { icon: LucideIcon; name: string; ink?: string; children: ReactNode }) {
   return (
@@ -60,7 +61,7 @@ export function Ability({ column, all, skill, tells, opened, zone, now, onBack, 
   const general = generalOf(column.key);
   const rows = [...all].sort((a, b) => (a.cell ? order.indexOf(a.cell.mark) : order.length) - (b.cell ? order.indexOf(b.cell.mark) : order.length));
   const many = (mark: Mark) => all.filter(({ cell }) => cell?.mark === mark).length, coming = all.filter(({ cell, reading }) => !cell && reading).length, unread = all.filter(({ cell, reading }) => !cell && !reading).length;
-  const counts = [many("can") && `${many("can")} 个会`, many("missing") && `${many("missing")} 个要用，没有`, many("cannot") && `${many("cannot")} 个试过，不会`, many("untried") && `${many("untried")} 个还没试`,
+  const counts = [many("can") && `${many("can")} 个会`, many("missing") && `${many("missing")} 个要用，没有`, many("cannot") && `${many("cannot")} 个试过，不会`, many("untried") && `${many("untried")} 个还没试`, ...dotted.map(([mark, words]) => many(mark) && `${many(mark)} 个${words}`),
     // Without them the others would be taken for all there are.
     coming && `${coming} 个正在读`, unread && `${unread} 个没读到`].filter(Boolean).join("；");
   const how = general ? <Card icon={Check} name="怎么试"><ol className="flex flex-col gap-1.5">{capabilityTried[general].map(step => <li key={step}>{step}</li>)}</ol></Card>
@@ -86,7 +87,7 @@ export function Ability({ column, all, skill, tells, opened, zone, now, onBack, 
                   <Face id={member.id} name={member.name} />
                   <span className="min-w-0 flex-1"><span className="block truncate font-medium">{member.name}</span>{why && <span className="block text-label text-text-secondary [overflow-wrap:anywhere]">{why}</span>}</span>
                   {day && !lapsed && <span className="flex-none text-label tabular-nums text-text-secondary">{day} 试的</span>}
-                  <span className={`w-[76px] flex-none text-right ${cell ? results[cell.mark].ink : "text-text-secondary"}`}>{cell ? results[cell.mark].word : reading ? "正在读" : "没读到"}</span>
+                  <span className={`w-[88px] flex-none text-right ${cell ? results[cell.mark].ink : "text-text-secondary"}`}>{cell ? results[cell.mark].word : reading ? "正在读" : "没读到"}</span>
                 </button>
               </li>;
             })}

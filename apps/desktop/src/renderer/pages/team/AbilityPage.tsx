@@ -1,6 +1,6 @@
 /**
  * 团队 · 能力 (canvas board 64): who can do what, by what each was really tried at, which skills it has, and what it needs and has not (shared/abilities.ts).
- * A column nobody has anything in is not drawn, nor are the groups of agents and the versions of a skill, for nothing says them yet. It is there to
+ * A column nobody has or was given anything in is not drawn, nor are the groups of agents and the versions of a skill, for nothing says them yet. It is there to
  * be looked at: a name opens that agent beside the table.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import { Face } from "./Face";
 import { Parts, type Part } from "./Parts";
 import { Person } from "./Person";
 import { answered, roleFacts, useAnswered, without } from "./role-facts";
-import { marks, markWords, Sign, unsaid } from "./Sign";
+import { dotted, marks, markWords, Sign, unsaid } from "./Sign";
 import { Tabs, type Side } from "./Tabs";
 import { Tell } from "./Tell";
 import { useColumn } from "./useColumn";
@@ -77,10 +77,11 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
   if (!team || !opened) return <>{head}<NothingYet read={team ? { ...teamRead, error: null, freshness: "checking" } : teamRead} thing="团队" /></>;
 
   const { columns, rows } = abilitiesOf(team.members, id => roleFacts(id, { trials: pending(id) ? null : trials.get(id)!, standing: standings.get(id)?.data ?? null, settings: settingsRead, skills: skillsRead }), now);
-  const seen = marks.filter(([mark]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)));
+  const drawn = ([mark]: (typeof marks)[number]) => rows.some(row => row.cells.some(cell => cell?.mark === mark)), seen = marks.filter(drawn);
   // That nobody said so is known by the settings, and of a skill by the skills: only those that are to be there are told.
   const dotOf: Record<Kind, string> = { skill: unsaid, general: settings || without(settingsRead) ? unsaid : answered(settingsRead) ? "要不要用没读到" : "要不要用，正在读" };
-  const dots = new Set(rows.flatMap(row => row.cells.flatMap((cell, n) => cell || row.unread.includes(columns[n]!.kind) ? [] : [columns[n]!.kind]))), dot = dots.has("general") ? dotOf.general : dots.size ? dotOf.skill : null;
+  /** All that a dot says somewhere in the table. */
+  const dots = [...new Set([...rows.flatMap(row => row.cells.flatMap((cell, n) => cell || row.unread.includes(columns[n]!.kind) ? [] : [dotOf[columns[n]!.kind]])), ...dotted.filter(drawn).map(([, words]) => words)])];
   const groups = (["general", "skill"] as const).map(kind => ({ kind, columns: columns.filter(column => column.kind === kind) })).filter(group => group.columns.length > 0);
   const lacking = rows.some(row => row.lacks?.length), counted = columns.some(column => column.can !== null), unread = rows.some(row => row.unread.length > 0);
   const reading: Record<Kind, boolean> = { general: roles.some(pending), skill: !answered(skillsRead) };
@@ -169,7 +170,7 @@ export function AbilityPage({ person, ability, onSide, onPart, onPerson, onAbili
                 <Parts at="abilities" onGo={onPart} />
                 <ul aria-label="记号" className="ml-auto flex flex-wrap items-center gap-x-3.5 gap-y-1 text-label text-text-secondary">
                   {seen.map(([mark, name]) => <li key={mark} className="flex items-center gap-1.5"><Sign mark={mark} />{name}</li>)}
-                  {dot && <li className="flex items-center gap-1.5"><Sign mark={null} />{dot}</li>}
+                  {dots.length > 0 && <li className="flex items-center gap-1.5"><Sign mark={null} />{dots.join("；")}</li>}
                 </ul>
               </div>
               {(["general", "skill"] as const).filter(nowhere).map(kind => <p key={kind} role="status">{kind === "general" ? reading.general ? "谁试过什么，正在读" : "谁试过什么没读到" : reading.skill ? "谁带着哪些 Skill，正在读" : "谁带着哪些 Skill 没读到"}</p>)}

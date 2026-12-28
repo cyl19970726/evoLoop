@@ -242,6 +242,28 @@ test("the desktop pages: who of the team can do what", { skip, timeout: 180_000 
     assert.match(await one.getByRole("region", { name: "找不到它的文件" }).innerText(), /C 群助手配了这个 Skill，可它读得到的地方没有这份文件。/, "whose it is, though somebody else has it");
   });
 
+  await t.test("a dot says which of three it is: not to be used, not known to be there, or not spoken of; so does the skill opened, and one opened beside the table", async t => {
+    const scene = itsAbilities(), key = "resource:roleSkills", { data } = scene.resources[key] as { data: { items: object[] } }, says: Record<number, object[]> = { 5: [{ name: "shop-lookup", source: null, state: "off" }, { name: "pdf", source: null, state: "unsure" }], 6: [{ name: "pdf", source: "builtin", state: "off" }, { name: "xlsx", source: null, state: "off" }] };
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, [key]: read({ ...data, items: data.items.map((item, n) => ({ ...item, mentioned: says[n] ?? [] })) }) } }); await page.setViewportSize({ width: 1440, height: 900 });
+    await toAbilities(page); await table(page).waitFor({ timeout: 5_000 });
+    assert.deepEqual((await table(page).getByRole("columnheader").allInnerTexts()).slice(7), ["evoloop-workflow", "shop-lookup", "seat-browser", "shop-refund", "pdf", "干活缺什么"], "nobody was given xlsx");
+    const skills = async (name: string) => (await said(page, name)).slice(5), legend = page.getByRole("list", { name: "记号" }).getByRole("listitem").last();
+    assert.deepEqual(await skills("开发甲"), ["还没试", "写明不用", "没说要不要用", "没说要不要用", "说不准有没有"]); assert.deepEqual(await skills("开发乙"), ["还没试", "没说要不要用", "没说要不要用", "没说要不要用", "写明不用"]);
+    assert.equal(await legend.innerText(), "没说要不要用；说不准有没有；写明不用");
+    // Beside it, what was given to it; not what it is to do without.
+    await row(page, "开发甲").getByRole("button", { name: /开发甲/ }).click(); const beside = page.getByRole("region", { name: "会什么", exact: true }); await beside.getByText("pdf").waitFor({ timeout: 5_000 });
+    assert.match(await beside.getByRole("listitem").filter({ hasText: "pdf" }).innerText(), /说不准有没有$/); assert.equal(await beside.getByText("shop-lookup").count(), 0); await page.keyboard.press("Escape");
+    await table(page).getByRole("button", { name: "pdf", exact: true }).click(); const who = page.getByRole("region", { name: "谁带着", exact: true }); await who.waitFor({ timeout: 3_000 });
+    assert.equal((await who.getByRole("heading").innerText()).replace(/\s+/g, " "), "谁带着 1 个说不准有没有；1 个写明不用");
+    assert.deepEqual((await who.getByRole("listitem").allInnerTexts()).map((text: string) => text.split("\n").filter(Boolean).slice(1).join("｜")), ["开发甲｜说不准有没有", "开发乙｜写明不用"]);
+    const tall = await who.getByRole("listitem").getByText(/说不准有没有|写明不用/).evaluateAll((all: Element[]) => all.map(one => { const range = document.createRange(); range.selectNodeContents(one.firstChild!); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; })); assert.deepEqual(tall, [1, 1], "in one line");
+    // Whether it needs what is tried could not be read, and of the skills it is known: the dot is both.
+    await page.getByRole("button", { name: "能力", exact: true }).first().click(); await push(page, "resource:roleSettings", failed); await page.getByText("谁要用什么没读到").waitFor({ timeout: 3_000 });
+    assert.equal(await legend.innerText(), "要不要用没读到；没说要不要用；说不准有没有；写明不用");
+    // An older service tells none of them apart.
+    await push(page, key, read(data)); await table(page).getByRole("button", { name: "pdf", exact: true }).waitFor({ state: "detached", timeout: 3_000 }); assert.deepEqual(await skills("开发甲"), ["还没试", "没说要不要用", "没说要不要用", "没说要不要用"]);
+  });
+
   await t.test("a skill that is not there: who is to use it, that its file is not to be found, and whom to tell; not what it would be for", async t => {
     const scene = itsAbilities(), skills = scene.resources["resource:roleSkills"] as { data: { items: Array<{ skills: Array<{ name: string }>; missing: string[] }> } }, gone = { ...skills, data: { ...skills.data, items: skills.data.items.map((item, n) => ({ ...item, skills: item.skills.filter(({ name }) => name !== "shop-refund"), missing: n === 4 || n === 6 ? ["shop-refund"] : [] })) } };
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:roleSkills": gone } });

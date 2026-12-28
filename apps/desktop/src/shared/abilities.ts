@@ -19,7 +19,9 @@ export interface RoleStanding extends NonNullable<TeamMember["runtime"]> { lacks
 /** Null: could not be read. */
 export interface RoleFacts {
   trials: ReadonlyArray<Pick<CapabilityTrial, "provider" | "model" | "results">> | null;
-  skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }> } | null | /** This service has no word on them. */ undefined;
+  skills: Pick<TeamSkillsView["items"][number], "missing"> & { skills: ReadonlyArray<{ name: string; description: string | null }>;
+    /** Every skill its settings name. Absent: an older service, which does not tell those it is not to use, nor those that may not be there. */
+    mentioned?: ReadonlyArray<{ name: string; state: "there" | "missing" | "unsure" | "off" }> } | null | /** This service has no word on them. */ undefined;
   /** What it needs, as its settings say; none where none is written. */
   needs: readonly Capability[] | null;
   /** Read only where `asksStanding`. */
@@ -43,8 +45,9 @@ export function judgedOf(member: Pick<TeamMember, "runtime">, trials: Trials, st
 /**
  * `missing`: needed and not there. `cannot`: tried, and it did not come out; nobody said it is needed, or it is not known whether that still holds.
  * `untried`: it has the skill, or needs to be able to, and nobody has seen it do it. With a day (`at`): it did not come out then, which counts no more.
+ * Of a skill only: `unsure`, given to it, and it cannot be told whether it is there; `off`, written down as not to be used.
  */
-export type Mark = "can" | "missing" | "cannot" | "untried";
+export type Mark = "can" | "missing" | "cannot" | "untried" | "unsure" | "off";
 export interface Cell { mark: Mark; at?: string; /** Why not, in the service's words. */ why?: string }
 /** Of an `untried` one with a day. */
 export const lapsedWords = (day: string) => `${day} 试过，不会，现在不算数了`;
@@ -77,13 +80,16 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
     if (skills) {
       for (const { name } of skills.skills) cells.set(`skill:${name}`, { mark: "untried" });
       for (const name of skills.missing) if (!cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark: "missing", why: lostWords });
+      // The same name may be given from one place and not from another: then it is given.
+      for (const mark of ["unsure", "off"] as const) for (const { name, state } of skills.mentioned ?? []) if (state === mark && !cells.has(`skill:${name}`)) cells.set(`skill:${name}`, { mark });
     }
     return { id: member.id, facts, cells };
   });
 
   const about = new Map(each.flatMap(({ facts }) => (facts.skills?.skills ?? []).map(skill => [skill.name, skill.description] as const)).reverse().sort((a, b) => Number(!!a[1]) - Number(!!b[1])));
   const had = (key: string) => each.filter(({ cells }) => cells.get(key)?.mark === "untried").length;
-  const names = [...new Set(each.flatMap(({ cells }) => [...cells.keys()]).filter(key => key.startsWith("skill:")))].map(key => key.slice("skill:".length))
+  // One that is only not to be used was given to nobody: it is no column.
+  const names = [...new Set(each.flatMap(({ cells }) => [...cells].flatMap(([key, { mark }]) => key.startsWith("skill:") && mark !== "off" ? [key] : [])))].map(key => key.slice("skill:".length))
     .sort((a, b) => had(`skill:${b}`) - had(`skill:${a}`) || a.localeCompare(b));
   const whole = each.every(({ facts }) => facts.trials);
   const columns: Column[] = [
@@ -94,7 +100,7 @@ export function abilitiesOf(members: ReadonlyArray<Pick<TeamMember, "id" | "role
   return { columns, rows: each.map(({ id, facts, cells }) => {
     const missing = columns.filter(({ key }) => cells.get(key)?.mark === "missing").map(({ name }) => name), { needs } = facts;
     return { id, cells: columns.map(({ key }) => cells.get(key) ?? null), unread: [...facts.trials ? [] : ["general" as const], ...facts.skills === null ? ["skill" as const] : []],
-      // That it lacks nothing is said only of one that says what it needs, and was seen to do all of it.
-      lacks: missing.length ? missing : needs?.length && facts.trials && facts.skills && needs.every(capability => cells.get(`general:${capability}`)?.mark === "can") ? [] : null };
+      // That it lacks nothing is said only of one that says what it needs, and was seen to do all of it, with no skill given to it that may not be there.
+      lacks: missing.length ? missing : needs?.length && facts.trials && facts.skills && ![...cells.values()].some(({ mark }) => mark === "unsure") && needs.every(capability => cells.get(`general:${capability}`)?.mark === "can") ? [] : null };
   }) };
 }

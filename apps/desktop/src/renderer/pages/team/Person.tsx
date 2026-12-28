@@ -24,7 +24,7 @@ const Part = ({ name, children }: { name: string; children: ReactNode }) => (
 );
 const Missed = ({ words }: { words: string }) => <p role="status">{words}</p>;
 
-/** The same as its line in the table of all of them (能力), by the same marks. What is still being read is said only once it takes long. */
+/** The same as its line in the table of all of them (能力), by the same marks, but for what it is not to use. What is still being read is said only once it takes long. */
 function Can({ member, reads, zone, now }: { member: TeamMember; reads: RoleReads | undefined; zone: Zone; now: number }) {
   const role = [member.roleId], ownTrials = useResources("roleTrials", role).get(member.roleId), ownSettings = useAnswered(useResource("roleSettings")), ownSkills = useAnswered(useResource("roleSkills"));
   const { trials = ownTrials, settings = ownSettings, skills = ownSkills } = reads ?? {}, asks = asksStanding(member, trials?.data?.items ?? null), ownStanding = useResources("roleStanding", asks ? role : []).get(member.roleId), standing = reads?.standing ?? ownStanding, pending = !trials || asks && !standing;
