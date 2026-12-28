@@ -488,6 +488,20 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await page.getByRole("region", { name: "等你" }).getByText("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。", { exact: true }).waitFor({ timeout: 3_000 });
   });
 
+  await t.test("a step that did not come off is said in the folded line in the colour of the words beside it: the Turn went on and was done", async t => {
+    const looked = { ...step(1), preview: "cat notes/plan.md", state: "failed", exitCode: 1 };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), looked, step(2)], [turn()]) });
+    const folded = page.getByRole("button", { name: /1 步没成/ });
+    await folded.waitFor({ timeout: 5_000 });
+    const [quiet, ...colors] = await folded.locator("span").evaluateAll((spans: Element[]) => {
+      const probe = document.body.appendChild(document.createElement("i")); probe.style.color = "var(--text-muted)";
+      const wanted = getComputedStyle(probe).color; probe.remove();
+      return [wanted, ...spans.map(span => getComputedStyle(span).color)];
+    });
+    assert.deepEqual(colors, [quiet, quiet]);
+    if (process.env.EVOLOOP_WORDS_SHOTS) { await stood(page); await page.screenshot({ path: `${process.env.EVOLOOP_WORDS_SHOTS}/steps.png` }); }
+  });
+
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
     const messageId = uuid(70);
     const held = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId: messageId, messageId, content: "停住后要撤回的", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_HELD", message: "会话停住了，要放行。" } }] });
