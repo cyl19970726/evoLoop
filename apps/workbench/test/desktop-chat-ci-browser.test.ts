@@ -543,6 +543,29 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await stop.waitFor({ timeout: 3_000 });
   });
 
+  await t.test("turned back for want of a connection: said until there is one, and nothing goes by itself; turned back for another reason: it stays", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" }), cut = "现在连不上服务，没有发送，草稿还在。", other = "这个会话现在接不了。";
+    const refused = (error: object) => page.evaluate((why: object) => { (window as any).fails = { "chat.send": why }; }, error);
+    // Making contact, the keychain perhaps: the box takes words as ever.
+    await push(page, "link", { state: "connecting", keychain: true });
+    await refused({ code: "OFFLINE", message: cut });
+    await box.fill("接上以后我自己发");
+    await box.press("Enter");
+    await page.getByText(cut).waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "online", chat: true });
+    await page.getByText(cut).waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await box.inputValue(), "接上以后我自己发");
+    assert.equal((await sent("chat.send")).length, 1, "not sent for them");
+    await push(page, "link", { state: "connecting" });
+    await refused({ code: "SESSION_BUSY", message: other });
+    await box.press("Enter");
+    await page.getByText(other).waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "online", chat: true });
+    await page.waitForTimeout(150);
+    assert.equal(await page.getByText(other).count(), 1);
+  });
+
   await t.test("offline, nothing is said to be going on, and Enter says why nothing was sent", async t => {
     const running = chatOf([words("q", "看一下"), { ...step(1), state: "running", durationMs: null }], [turn({ state: "running", completedAt: null })], { session: "working" });
     const { page, sent } = await open(t, dist, { chat: running });

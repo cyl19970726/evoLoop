@@ -388,6 +388,19 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     assert.deepEqual((await sent("chat.send")).map((said: any) => said.attachments.map((one: any) => one.name)), [["新图.png"]]);
   });
 
+  await t.test("words that waited for an upload, turned back for want of a connection: said until there is one", async t => {
+    const { page, sent } = await waitingForOne(t);
+    await push(page, "link", { state: "connecting" });
+    await page.evaluate(() => { (window as any).fails = { "chat.uploadsTo": { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } }; });
+    await through(page, 1);
+    const said = page.getByText("现在连不上服务，没有发送，草稿还在。");
+    await said.waitFor({ timeout: 5_000 });
+    await push(page, "link", { state: "online", chat: true });
+    await said.waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await composer(page).inputValue(), "对着看");
+  });
+
   await t.test("where the words would go cannot be read: nothing is sent, that is said, and pressed again they go", async t => {
     const { page, sent } = await waitingForOne(t);
     await page.evaluate(() => { (window as any).fails = { "chat.uploadsTo": { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } }; });
