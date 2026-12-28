@@ -394,6 +394,19 @@ test("the desktop pages: how the team hands its work on", { skip, timeout: 180_0
     await line.getByText("等你定", { exact: true }).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("who works under the role of the lead stands still, and the lead has no seat: what the lead has is not said to stand still", async t => {
+    const day = itsWork(), list_ = day.resources["resource:openWork"] as { data: { tasks: Array<{ id: string; at: object }> } }, team = day.resources["resource:team"] as { data: { members: Array<{ id: string }> } }, file = day.resources["resource:teamFile"] as { data: { members: Array<{ roleId: string }> } }, title = "导出文件名乱码";
+    const has = (sessionId: string) => ({ ...list_, data: { ...list_.data, tasks: list_.data.tasks.map(one => one.id === uuid(411) ? { ...one, at: { ...one.at, by: sessionId } } : one) } });
+    // Theirs did something last, so it is the one the lead is talked to in.
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day, resources: { ...day.resources, "resource:openWork": has(uuid(200)), [`resource:recovery:${uuid(299)}`]: day.resources[`resource:recovery:${uuid(206)}`],
+      "resource:team": { ...team, data: { ...team.data, members: team.data.members.map(one => one.id === uuid(100) ? { ...one, state: "blocked", sessionId: uuid(299), sessionIds: [uuid(299), uuid(200)] } : one) } },
+      "resource:teamFile": { ...file, data: { ...file.data, members: [...file.data.members.map(one => one.roleId === uuid(100) ? { ...one, primary: true } : one), { name: "check-a", roleId: uuid(100), sessionId: uuid(299), actorId: "走查" }] } } } });
+    await toWork(page); const line = page.getByRole("main").getByRole("listitem").filter({ has: page.locator("[data-opens]"), hasText: title });
+    await line.getByText("返工", { exact: true }).waitFor({ timeout: 5_000 }); assert.match(await words(line), /统筹/); assert.doesNotMatch(await words(line), /停住了/);
+    // It is said of whoever does stand still.
+    await push(page, "resource:openWork", has(uuid(206))); await line.getByText("停住了", { exact: true }).waitFor({ timeout: 5_000 });
+  });
+
   for (const width of [900, 1200, 1440]) await t.test(`one opened in a window of ${width}: beside the list or in its place, and nothing runs over`, async t => {
     const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...itsTask() }), title = "团队交接报错修复";
     await page.setViewportSize({ width, height: 860 }); await toWork(page); await list(page, "等太久了").getByRole("button", { name: title }).click(); await column(page, title).getByText("PR 的检查还在跑").waitFor({ timeout: 5_000 });

@@ -55,7 +55,7 @@ export function useFlow(clock: number) {
     return { id, memberId: member.id, since, cause, ...taskId !== undefined && { taskId }, ...reading && { reading: true as const } };
   });
   // Of a role with several seats, all of them. The goal map calls one of the team by their name, or by the title of their role.
-  const still = new Set(stops.map(stop => stop.member.id)), roles = useResources("role", [...new Set(stops.map(stop => stop.member.roleId))]);
+  const still = new Set(stops.filter(stop => !alone.has(stop.sessionId)).map(stop => stop.member.id)), roles = useResources("role", [...new Set(stops.map(stop => stop.member.roleId))]);
   const standsStill = (id: string, called?: string): boolean => {
     const sat = members.filter(each => each.sessionIds.includes(id)), of = sat.length ? sat : members.filter(each => each.roleId === id);
     return of.length > 0 && of.every(each => still.has(each.id)) && (called === undefined || of.some(each => called === each.name || called === roles.get(each.roleId)?.data?.proposal.title));

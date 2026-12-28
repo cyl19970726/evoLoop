@@ -95,6 +95,13 @@ test("who only works under the role of another is not that other: what is said t
   assert.deepEqual([today.all.map(({ from, to }) => [from, to]), today.outside, today.shared], [[["a1", "lead"]], 4, 0]);
 });
 
+test("one of two seats of a role had another Session this morning, which the file still names: what was said to it there was said to it", () => {
+  const seat = (id: string, sessionId: string) => member(id, { roleId: "r", chat: { seatId: id }, sessionId, sessionIds: [sessionId] }), list = [member("lead", { lead: true }), seat("x", "s-new"), seat("y", "s-y")];
+  const filed: TeamFile = { ...file(), members: [signed("lead"), signed("x", { roleId: "r", sessionId: "s-old" }), signed("y", { roleId: "r", sessionId: "s-y" })] };
+  const today = heard([], { members: list, file: filed, day: { owners: { "s-old": "x" }, said: [{ ...said("lead", "x"), sessionId: "s-old" }, { ...said("y", "x"), sessionId: "s-old" }] } });
+  assert.deepEqual([today.all.map(({ from, to }) => [from, to]).sort(), today.outside], [[["lead", "x"], ["y", "x"]], 0]);
+});
+
 test("a question is of the day it was asked on, also when it was answered since; with no time of asking it is left out", () => {
   const closed = (id: string, askedAt?: string) => ({ id, title: id, question: "", state: "answered", proposedBy: "as-a1", sessionId: "s-b1", at: "2026-01-15T05:00:00.000Z", ...askedAt && { askedAt } });
   const today = heard([], { decisions: { items: [], recentlyAnswered: [closed("今天问的", "2026-01-15T04:00:00.000Z"), closed("昨天问的", "2026-01-14T04:00:00.000Z"), closed("旧服务")] } as unknown as Parameters<typeof heardToday>[0]["decisions"] });

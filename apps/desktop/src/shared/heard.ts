@@ -64,9 +64,12 @@ const seatIn = (members: readonly TeamMember[], file: Pick<TeamFile, "members">,
   const main = (seat.chat && "seatId" in seat.chat ? written.find(each => each.sessionId && each.sessionId === seat.sessionId) : undefined) ?? written.find(each => each.primary) ?? written.find(each => each.actorId === seat.name);
   return !main || main.actorId === one.actorId ? seat : undefined;
 };
-/** The Sessions of those that are written down and have no line in the list, with what they sign with. */
+/**
+ * The Sessions of those that are written down and have no line in the list, with what they sign with. Of a role with several seats it is not told: one that
+ * no seat has may be the one a seat had before.
+ */
 export const apart = (members: readonly TeamMember[], file: TeamFile): Map<string, string> =>
-  new Map(file.members.flatMap(one => one.sessionId && members.some(member => member.roleId === one.roleId) && !seatIn(members, file, one) ? [[one.sessionId, one.actorId] as const] : []));
+  new Map(file.members.flatMap(one => one.sessionId && members.filter(member => member.roleId === one.roleId).length === 1 && !seatIn(members, file, one) ? [[one.sessionId, one.actorId] as const] : []));
 /** By name of the file, who that is of the list. Not by what they sign with: several may sign alike, and belong together all the same. */
 export const seatsOf = (members: readonly TeamMember[], file: TeamFile): Map<string, TeamMember> =>
   new Map(file.members.flatMap(one => { const seat = seatIn(members, file, one); return seat ? [[one.name, seat] as const] : []; }));
