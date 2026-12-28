@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ownSessionPullRequestText } from "@evoloop/contracts/own-sessions";
+import { SERVICE_INSTRUCTIONS } from "../src/own-sessions/snapshot.js";
 import { at, ok, over, restart, rows, until } from "./own-session-harness.js";
 
 const RULE = "这个会话只看代码：不要改任何文件，也不要提交。";
@@ -69,12 +70,12 @@ test("a look-only Session: the words stay the owner's, and the rule is the Sessi
   assert.ok(resumed.length >= 1, JSON.stringify(told(look.cwd)));
   for (const value of told(look.cwd)) assert.equal(value.developerInstructions, RULE, JSON.stringify(value));
 
-  // A Session that may change things is told nothing of the kind.
+  // A Session that may change things is told how to run and stop a service, by the same road, and nothing of looking only.
   const free = await opened("branch_new", "改 money.js");
   await until("received", async () => received(free.cwd), value => value.length === 1);
   assert.deepEqual(received(free.cwd), ["改 money.js"]);
   assert.ok(told(free.cwd).length >= 1);
-  for (const value of told(free.cwd)) assert.equal(value.developerInstructions, null, JSON.stringify(value));
+  for (const value of told(free.cwd)) assert.equal(value.developerInstructions, SERVICE_INSTRUCTIONS, JSON.stringify(value));
 
   // The words that ask for a pull request are a message, as before, word for word: the client shows them as one line.
   assert.equal(ownSessionPullRequestText,
