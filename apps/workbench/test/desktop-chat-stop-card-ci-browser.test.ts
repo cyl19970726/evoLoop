@@ -137,6 +137,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     // In the folded line a step that did not come off is of the colour of the words beside it.
     const folded = page.getByRole("button", { name: /1 步没成/ });
     assert.deepEqual(await folded.locator("span").evaluateAll((spans: Element[]) => [...new Set(spans.map(span => getComputedStyle(span).color))]).then((colors: string[]) => colors.length), 1);
+    await card(page).getByRole("button", { name: "换一种办法", exact: true }).waitFor({ timeout: 3_000 });
     await shot(page, "own-stop");
     await card(page).getByRole("button", { name: "改了 2 个文件" }).click();
     await page.getByRole("tab", { name: /改动/ }).and(page.locator("[aria-selected=true]")).waitFor({ timeout: 3_000 });
@@ -186,6 +187,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await shot(page, "no-quota");
     await push(page, recoveryKey, read(held({})));
     await inCard(page);
+    assert.equal(await card(page).getByRole("button", { name: "换一种办法" }).count(), 0, "it takes a release, not words");
     assert.equal(await card(page).getByText(/等额度恢复/).count(), 0);
   });
 

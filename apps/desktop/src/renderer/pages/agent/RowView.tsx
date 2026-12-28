@@ -197,7 +197,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
         className="group/steps flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
         <span className="min-w-0 truncate">{words}</span>
         {/* Not red: mostly it only looked for something that is not there. Red is for a Turn that did not get done. */}
-        {failures > 0 && <span className="flex-none">· {failures} 步没成</span>}
+        {failures > 0 && <span className="-ml-1.5 flex-none">，{failures} 步没成</span>}
         <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
     </div>
@@ -359,7 +359,8 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
   if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} watch={false} now={false} /></section>;
   const { card, hold } = latest, failure = turn.failure, coming = hold?.state === "resuming";
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
-  const another = !hold && card.button === "say";
+  // Where saying something sets it going, something else can be said.
+  const another = card.button === "say";
   return (
     <section ref={settles} aria-label="这一轮停了" className={box}>
       <CardHead card={card} go={latest.go} watch={latest.boxed} now still={still} told={hold?.state === "released"} />

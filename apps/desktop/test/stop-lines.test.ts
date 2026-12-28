@@ -34,6 +34,7 @@ test("a step that had ended is not said to be half done", () => {
   assert.equal(says(tool(over)), "停在跑完一条命令以后");
   assert.equal(says(tool({ ...over, name: "Read file", summary: "Read file a.ts" })), "停在读完 a.ts 以后");
   assert.equal(says(tool({ ...over, name: "Read file", summary: "Read file" })), "停在读完文件以后");
+  assert.equal(says(tool({ state: "unknown", exitCode: 0 })), "停在跑完一条命令以后", "its exit says that it ended");
   assert.equal(says(tool({ state: "completed", exitCode: 1 })), "停在跑一条命令，没成");
   assert.equal(says(edit(["orders.html"], { state: "failed" })), "停在改 orders.html，没成");
   assert.equal(says(edit(["orders.html"], { state: "declined" })), "停在改 orders.html，没成");
