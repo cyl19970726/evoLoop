@@ -68,10 +68,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); else if (to === "preview") go(); change({ ...more, tab: to }); }, [tab, touched, go, change]);
   const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
-  // A link of a reply to a file: a web page is for the preview, another is read among the files.
+  // A link of a reply to a file: it is read among the files.
   const { root, need } = useRoot(session);
   const openLinked = useCallback((path: string) => {
-    if (/\.html?$/i.test(path)) return turn("preview", { open: true });
     setFile({ path, whole: true }); turn("files", { open: true });
   }, [turn]);
   const linked = useMemo(() => ({ root, need, open: openLinked }), [root, need, openLinked]);

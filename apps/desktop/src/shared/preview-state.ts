@@ -6,7 +6,7 @@ export interface PreviewState {
   message: string | null;
   /** An address outside that the page asked to go to: it is opened in the person's own browser only when they say so. */
   external: string | null;
-  /** When the page was last loaded, by this computer's clock. Null: none has been. */
+  /** When the last load of the page began, by this computer's clock. Null: none has been. */
   loadedAt: number | null;
   /** When the person last clicked or typed in a page of this view, by the same clock. Null: never. */
   usedAt: number | null;
