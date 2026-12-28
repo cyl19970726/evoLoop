@@ -19,7 +19,7 @@ import type { OwnSessionsConfiguration, OwnSessionsProject } from "./config.js";
 import type { ContinueSession, PullRequestWork } from "./work.js";
 import { ownSessionOwner, ownerFault } from "./owner.js";
 import * as repo from "./git.js";
-import { awaitsAnswer, leftUncommitted, ofNewOne, ofPullRequest, problemNow, pullRequestProblem } from "./pull-request-words.js";
+import { awaitsAnswer, leftBeside, leftUncommitted, notAllIn, ofNewOne, ofPullRequest, problemNow, pullRequestProblem, saysLeft } from "./pull-request-words.js";
 import { SAME_START_MS, stopCommands, type LeftRunning } from "../scene/processes.js";
 
 /**
@@ -132,6 +132,8 @@ export function pullRequestEvery(record: Pick<OwnSessionRecord, "state" | "lastA
   return since < HOUR ? MINUTE : since < 24 * HOUR ? 10 * MINUTE : HOUR;
 }
 
+const STOPPED_WORDS = "服务已经把你之前在这个工作目录里开的命令停掉了，它们不在跑了。占着端口的服务、跑到别的目录去干活的、自己脱离出去的（比如放在 tmux 里的）不算在内，要用先看一眼还在不在。要用那些命令的结果，先核一下，没有就重新跑。";
+
 /** The commands of one stopped Turn. `without`: those no port was seen in, by the first process of each, with its start and since when. */
 interface Quieting { turn: string; began: number; quiet: boolean; why: string; tried: number; work: Promise<void> | null; without: Map<number, { start: number; at: number }> }
 
@@ -148,6 +150,8 @@ export class OwnSessionService {
    * after a restart the record of the Turn says that it was stopped, and its commands are looked at once more.
    */
   private readonly quieted = new Map<string, Quieting>();
+  /** By Session, once commands were stopped since its last Turn: whether none was left at the last look. In memory only: after a restart nothing is told. */
+  private readonly gone = new Map<string, boolean>();
   private readonly startedAt: string;
   /** The trees the owner was shown before ending, by Session and mark: what changed since can be named. */
   private readonly shown = new Map<string, string>();
@@ -259,12 +263,13 @@ export class OwnSessionService {
       return { activity, waiting: await records.waiting(record.sessionId), first, lastSaid: await records.lastSaid(record.seatId),
         toBegin: record.state === "open" && activity === "idle" && await this.toBegin(reader, first) };
     });
-    let changes: OwnSession["changes"] = null;
+    let working: repo.WorkingState | null = null;
     if (record.repository && record.prepared && !record.removing && record.state !== "ended" && await repo.directoryExists(record.cwd))
-      changes = await repo.workingState(record.cwd).then(value => value.changes, () => null);
+      working = await repo.workingState(record.cwd).catch(() => null);
+    const changes: OwnSession["changes"] = working?.changes ?? null;
     // Not written on the record: it is over by itself once the engine will do.
     const waits = record.state === "preparing" ? this.deps.notCreatedYet?.(record.projectId, record.sessionId) : null;
-    const problem = waits ?? (changes ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: changes.files }) : record.problem);
+    const problem = waits ?? (working ? await problemNow(record.problem, { cwd: record.cwd, branch: record.branch, files: working.changes.files, names: working.names }) : record.problem);
     const starting = facts.toBegin || record.state === "preparing" && facts.activity !== "working";
     const troubles = this.deps.troubles?.(record.projectId, record.sessionId);
     const work = await this.work(record);
@@ -637,10 +642,12 @@ export class OwnSessionService {
     if (!look) return { stopped, left: [] };
     for (const since = Date.now(); ;) {
       const seen = await look(projectId, sessionId).catch(() => null), left = seen && seen.filter(one => everything || one.port === null && !one.owners), may = seen && ready?.(seen);
+      if (left && !left.length && this.gone.has(sessionId)) this.gone.set(sessionId, true);
       if (left && !left.length || Date.now() - since > within || this.halt.signal.aborted) return { stopped, left };
       const now = left && (may ? left.filter(may) : left);
       if (now?.length) {
         stopped = true;
+        this.gone.set(sessionId, false);
         // What could not be told halfway is looked at again.
         await stopCommands(now).catch(() => {});
       }
@@ -655,12 +662,20 @@ export class OwnSessionService {
    */
   async heldByCommands(projectId: string, sessionId: string): Promise<string | null> {
     const turn = await this.read(projectId, records => records.stoppedTurn(sessionId, this.startedAt));
-    // What is known of the Turn before stays: an answer that comes late, and still names that one, must not stop what the next one began.
+    // What is known stays, unless this names a Turn that began later: an answer that comes late must not stop what the next one began.
     if (!turn) return null;
     let now = this.quieted.get(sessionId);
-    if (now?.turn !== turn.id) this.quieted.set(sessionId, now = { turn: turn.id, began: Date.parse(turn.startedAt), quiet: false, why: "正在停上一轮开的命令，停好就送", tried: 0, work: null, without: new Map() });
+    if (!now || Date.parse(turn.startedAt) > now.began) this.quieted.set(sessionId, now = { turn: turn.id, began: Date.parse(turn.startedAt), quiet: false, why: "正在停上一轮开的命令，停好就送", tried: 0, work: null, without: new Map() });
     if (!now.quiet && !now.work && !this.stopped && Date.now() - now.tried > COMMAND_AGAIN_MS) now.work = this.quieten(projectId, sessionId, now).catch(error => { console.warn(`The commands of a stopped Turn could not be stopped: ${said(error)}`); });
     return now.quiet ? null : `COMMANDS_STILL_RUNNING: ${now.why}`;
+  }
+  /**
+   * What the model is told ahead of the Turn that begins now: commands of its own were stopped, which the engine still shows it as running. Only once, and
+   * only when a look afterwards found none left. No names: what is stopped is seldom called as the model called it, and a program may name itself anything.
+   */
+  toldOfStopped(sessionId: string): string | null {
+    const gone = this.gone.get(sessionId); this.gone.delete(sessionId);
+    return gone ? STOPPED_WORDS : null;
   }
   private async quieten(projectId: string, sessionId: string, now: Quieting): Promise<void> {
     const ready = (seen: Left[]) => {
@@ -882,11 +897,12 @@ export class OwnSessionService {
     }
     if (turn === "waiting") return;
     const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { recorded: record.pullRequest?.number ?? null });
-    // Ending after it: what was found committed is what may be taken away.
-    if (facts.pullRequest) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: null,
+    const beside = facts.left && leftBeside(facts.left);
+    // Ending after it: what was found committed is what may be taken away. With something beside it the Session stays.
+    if (facts.pullRequest && !(beside && record.state === "ending")) await this.move(record, { pullRequest: facts.pullRequest, pullRequestMessageId: null, problem: beside,
       // What was committed is the content to end with; the ignored files stay the ones the owner was shown.
       ...(record.state === "ending" ? { endTree: repo.markOf(facts.mark, record.endTree) } : {}) });
-    else await this.move(record, { pullRequestMessageId: null, problem: pullRequestProblem(facts, record.pullRequest?.state === "open"),
+    else await this.move(record, { ...facts.pullRequest ? { pullRequest: facts.pullRequest } : {}, pullRequestMessageId: null, problem: beside ?? pullRequestProblem(facts, record.pullRequest?.state === "open"),
       ...(record.state === "ending" ? { state: "open" as const, endHow: null } : {}) });
   }
 
@@ -1000,13 +1016,15 @@ export class OwnSessionService {
         const open = await repo.openPullRequest(record.cwd, record.branch!, recorded, this.halt.signal);
         found = open && open.number !== recorded ? open : null;
         // That it is there does not say that everything is in it: what was said of it is looked into again, and not simply taken back.
-        if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
+        const working = open && saysLeft(problem) ? await repo.workingState(record.cwd) : null, beside = working && leftBeside({ files: working.changes.files, names: working.names });
+        if (working && !beside) problem = null;
+        else if (ofPullRequest(problem) && (open || ofNewOne(problem))) {
           const facts = await repo.pullRequestFacts(record.cwd, record.branch!, { again: true, changedSince: !leftUncommitted(problem), recorded: open?.number ?? null, signal: this.halt.signal });
           if (!facts.known) {
             if (!found) throw new Error(facts.missing!);
             askLater();
           }
-          problem = facts.pullRequest ? null : pullRequestProblem(facts, !!open);
+          problem = facts.pullRequest ? beside ?? (facts.left && leftBeside(facts.left)) : beside && facts.known ? notAllIn : pullRequestProblem(facts, !!open);
         } else if (ofPullRequest(problem)) {
           // It was about one that is not open any more. What became of that one is written first, by whoever follows it.
           if (record.pullRequest?.state === "open") { askLater(); return; }

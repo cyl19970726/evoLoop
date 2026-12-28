@@ -200,7 +200,8 @@ export class DirectInputService {
         throw new DomainError("NATIVE_ADMISSION_MISSING",qualification.reason);
       fingerprint=qualification.fingerprint;
     }
-    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin,caller.claim);
+    const reserved=await this.deps.store.reserve(projectId,sessionId,principal.actorId,command,grant,fingerprint,principal.origin,caller.claim,
+      binding.resumeProfile?.executionProfileRevisionId);
     const record=reserved.record;
     this.requireSameIntent(principal,sessionId,command,record);
     if(!reserved.created)await this.requireSameAttachments(projectId,command);

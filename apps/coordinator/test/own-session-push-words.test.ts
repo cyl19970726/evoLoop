@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pullRequestFacts, workingState } from "../src/own-sessions/git.js";
-import { problemNow, pullRequestProblem } from "../src/own-sessions/pull-request-words.js";
+import { leftBeside, problemNow, pullRequestProblem } from "../src/own-sessions/pull-request-words.js";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "evoloop-push-words-")));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -49,7 +49,7 @@ test("what was written then, said of the working directory as it is now", async 
   git(cwd, "config", "user.name", "试验"); git(cwd, "config", "user.email", "test@example.test"); git(cwd, "checkout", "-q", "-b", "work");
   const save = () => { git(cwd, "add", "-A"); git(cwd, "commit", "-q", "-m", "改"); };
   write("第一版"); save(); git(cwd, "push", "-q", "origin", "work");
-  const now = async (problem: string | null) => problemNow(problem, { cwd, branch: "work", files: (await workingState(cwd)).changes.files });
+  const now = async (problem: string | null) => { const { changes, names } = await workingState(cwd); return problemNow(problem, { cwd, branch: "work", files: changes.files, names }); };
   const closed = "推上去了，但 PR 可能已经关了或者合了。", unread = "推上去了，但查不到 PR，服务那台电脑没登录 GitHub，或者现在连不上。", older = "PR 没更新成：推送没成功，GitHub 上还是旧的一版。";
   // Whatever else is written stays as it is, changed since or not.
   const others = [null, "PR 没更新成：还有没提交的改动。", "PR 没更新成：推送没成功，GitHub 上有本地没有的改动。再试一次，它会先合进来。", "没建成 PR：推送没成功，GitHub 上还是旧的一版。", "结束前工作目录又变了，什么都没删。看过新的改动再结束。"];
@@ -75,9 +75,25 @@ test("what was written then, said of the working directory as it is now", async 
   git(single, "config", "user.name", "试验"); git(single, "config", "user.email", "test@example.test"); git(single, "checkout", "-q", "-b", "other");
   writeFileSync(join(single, "money.js"), "另一条分支\n"); git(single, "commit", "-q", "-a", "-m", "改"); git(single, "push", "-q", "origin", "other");
   const refs = git(single, "for-each-ref"), there = { cwd: single, branch: "other" };
-  for (const problem of [closed, unread, older]) assert.equal(await problemNow(problem, { ...there, files: 0 }), problem);
-  assert.equal(await problemNow(older, { ...there, files: 1 }), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。");
+  for (const problem of [closed, unread, older]) assert.equal(await problemNow(problem, { ...there, files: 0, names: [] }), problem);
+  assert.equal(await problemNow(older, { ...there, files: 1, names: ["money.js"] }), "PR 没更新成：GitHub 上还是旧的一版，后来又改了 1 个文件。");
   assert.equal(git(single, "for-each-ref"), refs);
+});
+
+test("what was left beside a pull request is said as it is now, by a few names that cannot break the line", async () => {
+  const cwd = join(home, "beside"); execFileSync("git", ["init", "-q", "-b", "work", cwd]);
+  git(cwd, "-c", "user.name=试验", "-c", "user.email=test@example.test", "commit", "-q", "--allow-empty", "-m", "起");
+  const was = "PR 开好了，还有 1 个文件没提交：done.log。", now = async () => { const { changes, names } = await workingState(cwd); return problemNow(was, { cwd, branch: "work", files: changes.files, names }); };
+  assert.equal(await now(), null, "committed or taken away since");
+  for (const name of ["d.txt", "c.txt", "b.txt", "a.txt"]) writeFileSync(join(cwd, name), "x\n");
+  assert.equal(await now(), "PR 开好了，还有 4 个文件没提交：a.txt、b.txt、c.txt 等。");
+  // All of it is in there only while nothing was committed since that is not.
+  const pushed = () => git(cwd, "update-ref", "refs/remotes/origin/work", "refs/heads/work"); pushed(); assert.equal((await now())!.startsWith("PR 开好了"), true);
+  git(cwd, "-c", "user.name=试验", "-c", "user.email=test@example.test", "commit", "-q", "--allow-empty", "-m", "又一件");
+  assert.equal(await now(), "PR 没更新成：还有没提交的改动。"); pushed(); assert.equal((await now())!.startsWith("PR 开好了"), true);
+  assert.equal(leftBeside({ files: 1, names: ["记录\n第二行.log"] }), "PR 开好了，还有 1 个文件没提交：记录 第二行.log。");
+  assert.equal(leftBeside({ files: 1, names: [`${"很深/".repeat(60)}done.log`] })!.length < 100, true); assert.match(leftBeside({ files: 1, names: [`${"很深/".repeat(60)}done.log`] })!, /…[^…]*done\.log。$/);
+  assert.equal(leftBeside({ files: 0, names: [] }), null);
 });
 
 test("how it is written: none was made, one that is open is out of date, or it was pushed and the pull request was not found", () => {

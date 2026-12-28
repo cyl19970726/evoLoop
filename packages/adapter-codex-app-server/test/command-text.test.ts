@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { RuntimeBinding } from "@evoloop/contracts/runtime";
+import { mapWorkspaceItem } from "../src/workspace-map.js";
+
+const binding = { nativeThreadId: "thread", sessionId: "session", projectId: "project", cwd: "/project" } as unknown as RuntimeBinding;
+/** As the engine writes it down: the line in single quotes behind the shell. */
+const engine = (line: string) => `/bin/zsh -lc '${line.replaceAll("'", "'\\''")}'`;
+function preview(command: string): string | undefined {
+  const item = { id: "command", type: "commandExecution", command, aggregatedOutput: "out", status: "inProgress" }, entry = mapWorkspaceItem(item, "turn", binding, "now", undefined, true);
+  if (entry?.kind !== "tool") assert.fail("expected a tool");
+  assert.deepEqual([entry.detail?.input, entry.detail?.output], [command, "out"], "opened, it is all there");
+  return entry.preview;
+}
+const starts = (command: string) => { const entry = mapWorkspaceItem({ id: "command", type: "commandExecution", command }, "turn", binding, "now"); return entry?.kind === "tool" ? entry.commandStart : assert.fail("expected a tool"); };
+const says = (cases: Array<[line: string, wanted: string]>) => { for (const [line, wanted] of cases) for (const command of [line, engine(line)]) assert.equal(preview(command), wanted, command); };
+const update = (name: string, body = "@@\n-a\n+b") => `*** Update File: ${name}\n${body}\n`;
+const patch = (files: string, end = "PATCH") => `apply_patch <<'${end}'\n*** Begin Patch\n${files}*** End Patch\n${end}\n`;
+
+test("a patch alone is told by the files it changes", () => says([
+  [patch(update("web/cat.css")), "apply_patch cat.css"],
+  [`cd /example/private/web && ${patch(update("cat.css"))}`, "apply_patch cat.css"],
+  [`set -e\ncd web\n${patch(update("cat.css"))}`, "apply_patch cat.css"],
+  [patch(`${update("web/cat.css")}*** Add File: web/new.ts\n+x\n*** Delete File: old.ts\n`), "apply_patch cat.css 等 3 个"],
+  [patch(`*** Update File: a.ts\n*** Move to: b.ts\n@@\n-a\n+b\n`), "apply_patch a.ts"],
+  [patch(update("a.ts")) + patch(update("b.ts")), "apply_patch a.ts 等 2 个"],
+  [patch(update("a.ts")) + patch(update("a.ts")), "apply_patch a.ts"],
+  [patch(update("a.ts")).replace("<<'PATCH'", "<<-\"PATCH\" >/dev/null 2>&1"), "apply_patch a.ts"],
+  [`cd web || exit 1\n${patch(update("cat.css"))}`, "apply_patch cat.css"],
+  [`pushd web\n${patch(update("cat.css"))}popd`, "apply_patch cat.css"],
+  [patch(update("cat.css", `@@\n${"+a long line of the page\n".repeat(400)}`)), "apply_patch cat.css"],
+]));
+
+test("with a patch in front of it, the other command is the one that is running", () => says([
+  [`${patch(update("cat.css"))}npm test`, "npm test"],
+  [`cd web && ${patch(update("cat.css"))}\nnpm test 2>&1 | tail -20\n`, "npm test 2>&1 | tail -20"],
+  [patch(update("cat.css")).replace("'PATCH'", "'PATCH' && npm test"), "npm test"],
+  [`${patch(update("a.ts"))}${patch(update("b.ts"))}npm run lint && npm test`, "npm run lint && npm test"],
+  [`git status\n${patch(update("a.ts"))}# now see\nnpm test\ngit diff`, "git status; npm test; git diff"],
+  [`${patch(update("a.ts"))}cd web && npm test`, "cd web && npm test"],
+  [`${patch(update("a.ts"))}node server.js &`, "node server.js &"],
+  [`git status && ${patch(update("a.ts"))}npm test`, "git status; npm test"],
+  [`cd web || exit 1\n${patch(update("a.ts"))}npm test`, "npm test"],
+  [`node server.js &\n${patch(update("a.ts"))}npm test`, "node server.js & npm test"],
+  [`(cd web; ls)\n${patch(update("a.ts"))}npm test`, "(cd web; ls); npm test"],
+]));
+
+test("a text given with << is not in the preview, whatever command it is for", () => says([
+  ["cat > web/cat.css <<'EOF'\nbody { color: red }\nEOF\n", "cat > web/cat.css"],
+  ["cat <<EOF > a.sh\nnpm test\nEOF\nnpm run lint", "cat > a.sh; npm run lint"],
+  ["python3 - <<'PY' | head\nprint(1)\nPY", "python3 - | head"],
+  ["cat >| a.sh <<'EOF'\nx\nEOF\nexec 3<&0", "cat >| a.sh; exec 3<&0"],
+  ["python3 /dev/fd/3 3<<'PY'\nprint(1)\nPY", "python3 3"],
+  ["cat > a <<EOF\none \\\nEOF\nEOF\nls", "cat > a; ls"],
+  ["cat <<A <<'B' > both\none\nA\ntwo\nB\nls", "cat > both; ls"],
+  ["git commit -m \"$(cat <<'EOF'\nit's \"fixed\nEOF\n)\" && git push", "git commit -m \"…\" && git push"],
+  ["if true; then\ncat > a <<EOF\nx\nEOF\nfi", "if true; then cat > a fi"],
+  ["(cd web && cat > a <<EOF\nx\nEOF\n)", "(cd web && cat > a)"],
+  [patch(update("a.ts")).replace("'PATCH'", "'PATCH' || exit 1") + "npm test", "apply_patch || exit 1; npm test"],
+  ["apply_patch <<'P' | tail -1\n*** Begin Patch\n*** Update File: a\n*** End Patch\nP", "apply_patch | tail -1"],
+]));
+
+test("what stands in a text neither ends it nor counts as a command or a file", () => says([
+  [patch(update("a.md", "@@\n+cat <<EOF > b\n+PATCH\n PATCH\n+*** Update File: other.md\n+it's `npm test` \"$(\n+EOF")), "apply_patch a.md"],
+  [`${patch(update("a.md", "@@\n+apply_patch <<'PATCH'\n+*** Begin Patch\n+PATCH"))}npm test`, "npm test"],
+  ["cat > notes.md <<'EOF'\napply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: a.md\nPATCH\nEOF", "cat > notes.md"],
+]));
+
+test("long commands are still cut, after the text is gone", () => {
+  const long = `node ${"argument ".repeat(40)}`.trim();
+  assert.equal(preview(engine(`${patch(update("a.ts"))}${long}`)), preview(engine(long)));
+  assert.equal(Array.from(preview(engine(`${patch(update("a.ts"))}${long}`)) ?? "").length, 111);
+});
+
+test("the engine may write the line in double quotes, or in several pieces", () => {
+  const line = `${patch(update("a.ts", "@@\n+it's \"$x\" `y`"))}npm test`;
+  assert.equal(preview(`/bin/bash -lc "${line.replace(/["\\$`]/g, "\\$&")}"`), "npm test");
+  assert.equal(preview(`bash -lc ${line.split("'").map(part => `'${part}'`).join(`"'"`)}`), "npm test");
+});
+
+test("what is not surely read stays as it was", () => says([
+  ["apply_patch <<'PATCH'\n*** Begin Patch\n*** Update File: a.ts", "apply_patch <<'PATCH' *** Begin Patch *** Update File: a.ts"],
+  ["cat <<EOF 'open\nx\nEOF", "cat <<EOF 'open x EOF"],
+  ["case $x in a) cat <<EOF\nx\nEOF\n;; esac", "case $x in a) cat <<EOF x EOF ;; esac"],
+  ["echo $((1<<4)) && npm test", "echo $((1<<4)) && npm test"],
+  ["git status\nnpm test # both", "git status npm test # both"],
+  ["cat <<< x\nnpm test", "cat <<< x npm test"],
+  ["cat > a <<EOF\nx\nEOF\necho `cat <<E\ny\nE\n`", "cat > a <<EOF x EOF echo `cat <<E y E `"],
+  ["cat > a <<EOF\nx\nEOF\necho \"`cat <<E\ny\nE\n`\"", "cat > a <<EOF x EOF echo \"`cat <<E y E `\""],
+]));
+
+test("a preview that leaves something out comes with how the command starts, lines and all, so that two that differ can be told apart and none is run from its preview", () => {
+  const line = "cat > web/cat.css <<'EOF'\nbody { color: red }\n\n  TOKEN=abc\nEOF";
+  for (const command of [line, engine(line)]) assert.equal(starts(command), "cat > web/cat.css <<'EOF'\nbody { color: red }\n[redacted]\nEOF");
+  assert.notEqual(starts(patch(update("a.ts", "+one"))), starts(patch(update("a.ts", "+two"))));
+  const long = starts(`cat > ${"a".repeat(200)} <<EOF\nx\nEOF`)!;
+  assert.deepEqual([Array.from(long).length, long.slice(-2)], [112, "\n…"], "cut before its first line ends, it still is no line to run");
+  assert.equal(starts(`GH_TOKEN="$(cat <<'E'\nx\nE\n)" ./deploy.sh`), "[redacted] ./deploy.sh\n…", "never one line, which could be run again");
+  for (const command of ["npm test", "git status\nnpm test", "cat <<EOF 'open\nx\nEOF"]) assert.equal(starts(command), undefined, command);
+});
+
+test("a line nobody would write is read in no time", () => {
+  const from = performance.now();
+  for (const where of [" >>a", " 2>>a", " >a", " >>>a", " &>a"]) preview(`apply_patch <<E${where.repeat(10_000)} x\n*** Begin Patch\nE`);
+  assert.ok(performance.now() - from < 5_000);
+});
