@@ -1,6 +1,7 @@
 /**
- * When a session's preview opens by itself: for a server it started in this Turn, and for an address of one that its reply gives. Pure: what the
- * service lists and what was said go in, what might be opened comes out. Whether an address answers with a page is asked elsewhere.
+ * When a session's preview opens by itself: for a server it started in this Turn, for an address of one that its reply gives, and, where no server
+ * answers, for a web file the Turn wrote. Pure: what the service lists and what was said go in, what might be opened comes out. Whether an address
+ * answers with a page is asked elsewhere.
  */
 export interface Address { port: number; path: string }
 export interface Listed { pid: number; port: number; since: string; by: "session" | "terminal" }
@@ -25,6 +26,7 @@ export interface Watched {
   opened: Set<string>;
   byService: boolean;
   byReply: boolean;
+  byFile: boolean;
   /** In this Turn the person turned to another tab or put the right half away, or left the page. */
   touched: boolean;
   left: boolean;
@@ -33,7 +35,7 @@ export interface Watched {
 /** The service's time for when a process began is never after the truth and may be a few seconds before it. */
 const slack = 5_000;
 const fresh = (turn: string | null): Omit<Watched, "services" | "replies"> =>
-  ({ turn, waiting: [], opened: new Set(), byService: false, byReply: false, touched: false, left: false });
+  ({ turn, waiting: [], opened: new Set(), byService: false, byReply: false, byFile: false, touched: false, left: false });
 
 /** The first look at a session: what is there already is not news. */
 export const firstLook = ({ turn, services, replies }: Look): Watched =>
@@ -64,14 +66,28 @@ export function look(watched: Watched, { turn, services, replies }: Look): Found
   return found;
 }
 
+/** A page that can be shown as it lies in the working directory. */
+export const isWebFile = (path: string): boolean => /\.html?$/i.test(path);
+/**
+ * Which web file is shown after a Turn that wrote some: the one its reply links to, the last one said first; with no link the one written last, but
+ * where several were written at once an index.html before the others, the outermost one. `written` is in the order written.
+ */
+export function webFile(written: readonly string[], linked: readonly string[]): string | null {
+  const pages = written.filter(isWebFile);
+  if (!pages.length) return null;
+  const index = pages.filter(path => /(^|\/)index\.html?$/i.test(path)).sort((a, b) => a.split("/").length - b.split("/").length)[0];
+  return linked.filter(isWebFile).at(-1) ?? index ?? pages.at(-1)!;
+}
+
 /**
  * An address found to answer with a page: what is done with it. `busy`: the person is at something that turning to it would get in the way of.
- * Null: nothing, it has been opened already, or a reply has had the last word over a server appearing.
+ * Null: nothing, it has been opened already, or a reply has had the last word over a server appearing. A file is asked for only once nothing
+ * that runs answers, so a server gone to earlier is not in its way; and a file shown is in the way of neither: a server that appears takes over.
  */
-export function take(watched: Watched, from: Found["from"], address: Address, busy: boolean): "open" | "mark" | null {
+export function take(watched: Watched, from: Found["from"] | "file", address: Address, busy: boolean): "open" | "mark" | null {
   const name = `${address.port}${address.path}`;
-  if (watched.opened.has(name) || from === "service" && (watched.byService || watched.byReply)) return null;
+  if (watched.opened.has(name) || from === "service" && (watched.byService || watched.byReply) || from === "file" && watched.byFile) return null;
   watched.opened.add(name);
-  if (from === "service") watched.byService = true; else watched.byReply = true;
+  if (from === "service") watched.byService = true; else if (from === "reply") watched.byReply = true; else watched.byFile = true;
   return busy || watched.touched || watched.left ? "mark" : "open";
 }

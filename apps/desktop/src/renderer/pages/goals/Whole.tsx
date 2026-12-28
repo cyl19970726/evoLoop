@@ -1,9 +1,9 @@
 /** The whole (canvas board Goals): the goals, their Tasks a square each, and where they stand. */
 import { memo, useState, type KeyboardEvent } from "react";
-import { goalTitle, placeNames, watched, watchedLine, type GoalMap, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
+import { goalTitle, pileNames, placeNames, watched, watchedLine, type GoalMap, type GoalMapTask, type Pile } from "../../../shared/goal-map";
 import { since } from "../today/order";
 import { curve, square, type Box, type Numbers, type Overview } from "./layout";
-import { colourOf, counted, mark, noGoal, placeOf, stroke } from "./look";
+import { counted, mark, noGoal, pileColourOf, placeOf, stroke } from "./look";
 
 export const at = ({ x, y, w, h }: Box) => ({ left: x, top: y, width: w, height: h });
 export const card = "absolute rounded-lg border border-line-strong bg-card";
@@ -29,6 +29,8 @@ export function said({ used, handedOver, all }: Numbers, truncated: boolean, ofG
 export const beside = (task: GoalMapTask, now: number): string => {
   const long = task.since ? since(task.since, now) : "", words = placeOf(task);
   if (task.place === "waiting_other" && task.waitingOn) return `等${task.waitingOn}${long ? ` ${long}` : ""}`;
+  // Under 放着没动 the name it is listed under says nothing of where it stands.
+  if (task.stale) return `${words}${long ? ` ${long}` : ""}`;
   // The line's own word only where it says more than the name it is listed under.
   return words !== placeNames[task.place] && !task.closed ? words : long;
 };
@@ -55,13 +57,13 @@ function Squares({ squares, on, onTask, onHover }: { squares: Placed; on: Readon
   return <>{squares.map(({ task, x, y }, n) => (
     <button key={task.id} type="button" data-task={task.id} data-on={on?.has(task.id) ? "" : undefined} aria-label={`${task.title}，${placeOf(task)}`} tabIndex={task.id === stop ? 0 : -1}
       onFocus={() => setLast(task.id)} onKeyDown={event => keyDown(event, n)} onClick={() => onTask(task)} onPointerEnter={event => onHover(task, event.currentTarget)} onPointerLeave={() => onHover(null, null)}
-      className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[colourOf(task)]}`} style={{ left: x, top: y, width: square, height: square }} />
+      className={`goal-square absolute rounded-[3px] border-[1.5px] ${mark[pileColourOf(task)]}`} style={{ left: x, top: y, width: square, height: square }} />
   ))}</>;
 }
 
 export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, onGoal, onTask, onList, onHover }: {
   map: GoalMap; drawn: Overview; /** Without a number when not all were read. */ all: number; truncated: boolean; now: number; /** Lit up. */ on: ReadonlySet<string> | null;
-  onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void; /** All of a place, as a list. */ onList: (place: TaskPlace) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void;
+  onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void; /** All of a pile, as a list. */ onList: (place: Pile) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void;
 }) {
   const head = "absolute text-label text-muted-foreground";
   return <>
@@ -90,9 +92,10 @@ export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, 
       );
     })}
     {drawn.places.map(({ place, box, count, rows, left }) => (
-      <section key={place} aria-label={`${placeNames[place]} ${counted(count, truncated)}`} className={`${card} flex flex-col px-3.5 py-2 ${place === "waiting_you" && count ? "border-warning" : ""}`} style={at(box)}>
+      <section key={place} aria-label={`${pileNames[place]} ${counted(count, truncated)}`} className={`${card} flex flex-col px-3.5 py-2 ${place === "waiting_you" && count ? "border-warning" : ""}`} style={at(box)}>
         <h2 className="flex h-6 flex-none items-center gap-2 text-[14.5px] font-semibold">
-          <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} /><span className="flex-1">{placeNames[place]}</span><span className="text-label font-normal tabular-nums text-text-secondary">{counted(count, truncated)}</span>
+          <span aria-hidden="true" className={`size-[9px] flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} /><span className="flex-1">{pileNames[place]}</span>
+          {place === "stale" && rows[0]?.since && <span className="text-label font-normal tabular-nums text-text-secondary">最久 {since(rows[0].since, now)}</span>}<span className="text-label font-normal tabular-nums text-text-secondary">{counted(count, truncated)}</span>
         </h2>
         {place === "used" && !truncated && <span aria-hidden="true" className="mt-1.5 flex h-1.5 overflow-hidden rounded-[3px] bg-line-strong"><span className="bg-(--role-green)" style={{ width: `${all ? 100 * count / all : 0}%` }} /></span>}
         {rows.map(task => (
@@ -100,7 +103,7 @@ export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, 
             <span className="min-w-0 flex-1 truncate">{task.title}</span><span className="max-w-[45%] flex-none truncate text-caption tabular-nums text-muted-foreground">{beside(task, now)}</span>
           </button>
         ))}
-        {left > 0 && <button type="button" aria-label={`在列表里看全部${placeNames[place]}`} onClick={() => onList(place)} className="-mx-1.5 flex h-6 flex-none items-center rounded-sm px-1.5 text-left text-label text-primary hover:bg-selected">还有{truncated ? "" : " "}{counted(left, truncated)}</button>}
+        {left > 0 && <button type="button" aria-label={`在列表里看全部${pileNames[place]}`} onClick={() => onList(place)} className="-mx-1.5 flex h-6 flex-none items-center rounded-sm px-1.5 text-left text-label text-primary hover:bg-selected">还有{truncated ? "" : " "}{counted(left, truncated)}</button>}
       </section>
     ))}
   </>;

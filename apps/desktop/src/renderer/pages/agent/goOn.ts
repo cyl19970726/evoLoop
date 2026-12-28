@@ -18,6 +18,8 @@ interface Owed {
   words: string;
   /** The stopped Turn, and when the release was last asked for. */
   turnId: string; at: number;
+  /** Releases asked for and not answered yet: more than one where it was pressed on two pages. */
+  asking: number;
   /** The last release asked for that nobody has confirmed. */
   operationId: string | null;
   stop: (() => void) | null;
@@ -55,39 +57,49 @@ export function saidGoOn(spaceId: string, sessionId: string): void { drop(keyOf(
 export function oweGoOn(spaceId: string, sessionId: string, target: ChatTarget, cause: string, turnId: string, words: string): void {
   const key = keyOf(spaceId, sessionId), before = owed.get(key), at = Date.now();
   before?.stop?.();
-  owed.set(key, before?.cause === cause ? { ...before, turnId, at, words, stop: null } : { spaceId, sessionId, target, cause, turnId, at, words, operationId: null, stop: null });
+  owed.set(key, before?.cause === cause ? { ...before, turnId, at, words, asking: before.asking + 1, stop: null } : { spaceId, sessionId, target, cause, turnId, at, words, asking: 1, operationId: null, stop: null });
 }
 
-/** This release did nothing. An earlier one that nobody has confirmed is still followed. */
+/** This release did nothing. Another one still on its way may; an earlier one that nobody has confirmed is still followed. */
 export function notReleased(spaceId: string, sessionId: string): void {
   const item = owed.get(keyOf(spaceId, sessionId));
+  if (item) item.asking--;
   if (item?.operationId) follow(item);
-  else drop(keyOf(spaceId, sessionId));
+  else if (!item?.asking) drop(keyOf(spaceId, sessionId));
 }
 
 /** Nobody knows whether it was released: watch the stop, and the release itself, until one of them says. */
 export function releaseUnconfirmed(spaceId: string, sessionId: string, operationId: string): void {
   const item = owed.get(keyOf(spaceId, sessionId));
   if (!item) return;
+  item.asking--;
   item.operationId = operationId;
   follow(item);
 }
 
+/** The release that was followed did nothing. */
+function endFollowing(item: Owed): void {
+  item.stop?.();
+  item.stop = item.operationId = null;
+  if (!item.asking) owed.delete(keyOf(item.spaceId, item.sessionId));
+}
+
 function follow(item: Owed): void {
+  item.stop?.();
   const { spaceId, sessionId, cause, operationId } = item, key = keyOf(spaceId, sessionId);
   const stopTopic: Topic = { kind: "resource", spaceId, ref: { name: "recovery", id: sessionId } }, operationsTopic: Topic = { kind: "operations", spaceId };
   const latest = () => topicValue(stopTopic) as Snapshot<ResourceTypes["recovery"]> | undefined;
   /** Once the release is no longer asked about: the reading that was there then. A later one that still says stopped ends the waiting. */
   let settled: { readAt: string | null } | null = null, timer: ReturnType<typeof setTimeout> | null = null;
   const look = () => {
-    if (owed.get(key) !== item) return;
+    if (owed.get(key) !== item || item.operationId !== operationId) return;
     const snapshot = latest(), gate = snapshot?.data?.gate;
     if (snapshot?.data && gate?.phase !== "blocked") { goOn(spaceId, sessionId); return; }
     // Stopped again for something else: that stop has its own card.
     if (gate && gate.causeId !== cause) { drop(key); return; }
     const operations = topicValue(operationsTopic) as PendingOperation[] | undefined, row = operations?.find(each => each.operationId === operationId);
-    if (row?.state === "refused") { drop(key); return; }
-    if (settled) { if (snapshot && snapshot.readAt !== settled.readAt) drop(key); return; }
+    if (row?.state === "refused") { endFollowing(item); return; }
+    if (settled) { if (snapshot && snapshot.readAt !== settled.readAt) endFollowing(item); return; }
     if (!operations || row || timer) return;
     // Applied, or let go because the service never heard of it. A reading under way may be older than that: the one after a moment counts.
     timer = setTimeout(() => {

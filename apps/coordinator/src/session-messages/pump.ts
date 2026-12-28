@@ -209,8 +209,10 @@ export class SessionMessagePump {
   // Time with no observer (including downtime) cannot prove the Thread stayed quiet.
   private readonly quietTurns=new Map<string,{threadId:string;turnId:string;status:string;since:number;lastRead:number}>();
   constructor(private readonly deps:SessionMessagePumpDeps){}
-  start(){if(this.timer)return;this.timer=setInterval(()=>{void this.tick();},this.deps.pollIntervalMs);this.timer.unref();void this.tick();}
-  stop(){if(this.timer)clearInterval(this.timer);this.timer=null;this.quietTurns.clear();}
+  /** The service goes down: words that wait are not taken up any more. Reserved now, they would be cut off with the engine; in the queue they go when it is back. */
+  private ending=false;
+  start(){this.ending=false;if(this.timer)return;this.timer=setInterval(()=>{void this.tick();},this.deps.pollIntervalMs);this.timer.unref();void this.tick();}
+  stop(){this.ending=true;if(this.timer)clearInterval(this.timer);this.timer=null;this.quietTurns.clear();}
   tick():Promise<void>{
     if(this.busy)return this.busy;
     this.busy=this.cycle().catch(this.deps.onError).finally(()=>{this.busy=null;if(this.again){this.again=false;void this.tick();}});
@@ -290,7 +292,7 @@ export class SessionMessagePump {
       (retryReason.startsWith('SESSION_INPUT_BUSY')||refused);
     if(localBusyRetry&&refused&&(this.deps.now?.()??Date.now())<retryAt)return;
     if(message.state==='queued'||continuation||localBusyRetry){
-      if(message.state==='queued'&&record)return;
+      if(message.state==='queued'&&(record||this.ending))return;
       // Drain mode: a new Turn is not begun, and nothing is noted or dropped; the message waits and goes in order afterwards.
       if(!continuation&&this.deps.holdNewStarts&&await this.deps.holdNewStarts()){
         await this.note(message,'DRAINING: 实例正在收尾，暂不开始新的消息轮次；收尾结束后按顺序送达。');
@@ -375,6 +377,8 @@ export class SessionMessagePump {
           if(!releaseDispatch||!this.deps.canWrite())return;
         }
         if(!continuation&&!localBusyRetry&&waitCodeOf(message.blockedReason)==='SESSION_INPUT_BUSY'){await this.note(message,null);message={...message,blockedReason:null};}
+        // The last moment they can stay as they were: what is read next counts as given (takeContextReminders), and what is reserved does not go back to the queue.
+        if(this.ending&&!continuation&&!localBusyRetry)return;
         const roleContext=continuation||localBusyRetry ? record!.roleContext??null : await this.deps.roleContext?.(message)??null;
         const answers=await this.deps.answers?.(message,!continuation&&!localBusyRetry)??'';
         try{

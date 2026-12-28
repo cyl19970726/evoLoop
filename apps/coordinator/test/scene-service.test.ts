@@ -74,6 +74,13 @@ test("a start that did not happen leaves the Turn before it the latest; one whos
   const late = (await w.get<SceneChanges>("changes")).body;
   assert.deepEqual([late.files.map(f => f.path), late.undo.available && late.undo.turnId], [["b.txt"], "turn-9"]);
 });
+test("what is said of the latest Turn names that Turn, also one the engine has not begun to run for anyone to see", async t => {
+  const w = await world(t), first = await w.turn(() => w.put("a.txt", "one\n"));
+  assert.equal((await w.get<SceneChanges>("changes?range=turn")).body.turnId, first);
+  const second = await w.turn(() => {});
+  const said = (await w.get<SceneChanges>("changes?range=turn")).body; assert.deepEqual([said.turnId, said.files], [second, []]);
+  assert.equal((await w.get<SceneChanges>("changes?range=uncommitted")).body.turnId, undefined, "of no other span");
+});
 test("a start refused because a Turn runs leaves that Turn's record as it is, also when it ends in between", async t => {
   for (const between of [false, true]) {
     const w = await world(t); w.state.engine.work = () => w.put("a.txt", "agent\n"); const { id } = await w.engine().startConversationTurn(w.binding(), "words", randomUUID());
@@ -220,6 +227,12 @@ test("one level of the tree; nothing outside the working directory, by .. or by 
   assert.deepEqual((await w.get<SceneTree>("tree?path=src")).body.items.map(i => [i.name, i.kind, i.change]), [["deep", "directory", null], ["a.ts", "file", null], ["new.ts", "file", "added"]]);
   assert.deepEqual((await w.get<SceneTree>("tree?path=gone")).body.items.map(i => [i.name, i.change]), [["c.ts", "deleted"]]);
   for (const path of ["..", "../secret", "src/../..", "/etc", "out", "in", "in/deep", ".git", "src/%00"]) assert.ok([403, 404].includes((await w.get(`tree?path=${path}`)).status), path);
+});
+test("where a Session of one's own works is told with the top of its tree, to tell a reply's full paths by; a team Session's is not", async t => {
+  const w = await world(t, { "src/a.ts": "a\n" });
+  assert.equal((await w.get<SceneTree>("tree")).body.root, w.wt);
+  assert.equal("root" in (await w.get<SceneTree>("tree?path=src")).body, false, "with the top only");
+  assert.equal("root" in (await w.get<SceneTree>("tree", team)).body, false);
 });
 test("who may look: the Session's own permission, and only the Sessions it names", async t => {
   const w = await world(t);
