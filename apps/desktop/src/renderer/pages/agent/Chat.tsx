@@ -278,7 +278,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}
                 {outgoing.map(message => <Outgoing key={message.messageId} message={message} target={target} releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} />)}
-                {yours && <WorkingLine mood="wait" doing="等你定" />}
+                {yours && <WorkingLine state="waiting" doing="等你定" />}
               </div> : null} />}
         {!following && <button type="button" onClick={() => list.current?.toEnd()}
           className="appear absolute bottom-2 left-1/2 flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-raised px-3 text-label hover:bg-selected">

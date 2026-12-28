@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
+import { doingNow, groupSummary, rowBuilder, stepKind, stepTarget, type Step } from "../src/renderer/pages/agent/rows";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -69,21 +69,13 @@ test("the line is one row under one name while its words change, and the same ro
 const mood = (entries: WorkspaceEntry[], turns: WorkspaceTurn[] = [turn("t1")], working = true, rests = false) => {
   const row = rowBuilder()([segment(entries, turns)], closed, [], working, false, null, rests).filter(each => each.kind === "working");
   assert.ok(row.length <= 1, "never two");
-  return row[0]?.kind === "working" ? `${row[0].mood} ${row[0].doing}` : null;
+  return row[0]?.kind === "working" ? `${row[0].state} ${row[0].doing}` : null;
 };
-
-test("thinking and writing are one mood; reading, looking up, running and changing are work", () => {
-  const seen = (entry: WorkspaceEntry) => mood([asked, entry])!.split(" ")[0];
-  assert.equal(mood([asked]), "think 正在处理");
-  for (const entry of [thought("r", 1), thought("r", 1, { readable: true, body: "先看日志" }), said("a", 1, "assistant", "好", "running")]) assert.equal(seen(entry), "think", entry.kind);
-  for (const more of [{}, { name: "Read file", preview: "a.ts" }, { name: "Grep", preview: "x" }, { name: "Edit", preview: "a.ts" }, { name: "WebSearch", preview: "x" }, { name: "某个工具", preview: "x" }])
-    assert.equal(seen(tool("c", 1, more)), "work", JSON.stringify(more));
-});
 
 test("a turn that got done leaves the line, resting; one that broke, was stopped, or has words after it does not", () => {
   const over = [asked, said("a", 1, "assistant", "好了")], ended = (state: string, failure: unknown = null) => [{ ...turn("t1", state), failure } as WorkspaceTurn];
-  assert.equal(mood(over, ended("completed"), false, true), "rest 做完了");
-  assert.equal(mood(over, ended("completed"), true, true), "rest 做完了", "the Session is said to be idle a moment later: the line does not go and come back");
+  assert.equal(mood(over, ended("completed"), false, true), "done 做完了");
+  assert.equal(mood(over, ended("completed"), true, true), "done 做完了", "the Session is said to be idle a moment later: the line does not go and come back");
   assert.equal(mood(over, ended("completed"), false, false), null, "something waits");
   for (const [state, failure] of [["failed", null], ["interrupted", null], ["unknown", null], ["completed", { category: "x", summary: "x" }]] as const)
     assert.equal(mood(over, ended(state, failure), false, true), null, state);
@@ -147,4 +139,14 @@ test("a fold of steps that have ended says it changed files", () => {
   const done = { state: "completed", exitCode: 0, durationMs: 1000 };
   assert.equal(groupSummary([patch(whole("*** Update File: cat.css @@"), done)], true).words, "改了 1 个文件");
   assert.equal(groupSummary([patch(whole("*** Add File: a +a *** Add File: b +b"), done)], true).words, "改了 2 个文件");
+});
+
+test("the line is told which kind of thing is going on", () => {
+  const of = (...entries: WorkspaceEntry[]) => doingNow([asked, ...entries]).state;
+  assert.equal(of(), "thinking");
+  assert.equal(of(thought("r", 1)), "thinking");
+  assert.equal(of(tool("c", 1)), "command");
+  assert.equal(of(tool("p", 1, { nativeKind: "commandExecution", preview: "apply_patch '*** Begin Patch *** Add File: a +x *** End Patch'" })), "edit");
+  assert.equal(of(said("a", 1, "assistant", "好了", "running")), "writing");
+  for (const [name, state] of [["Read file", "read"], ["Grep", "read"], ["WebSearch", "read"], ["Edit", "edit"], ["某个工具", "command"]] as const) assert.equal(of(tool("t", 1, { name, preview: "x" })), state, name);
 });

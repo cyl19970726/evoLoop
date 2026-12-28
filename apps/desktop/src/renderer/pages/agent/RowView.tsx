@@ -444,6 +444,6 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
 function Working({ row }: { row: Extract<Row, { kind: "working" }> }) {
   const ran = useElapsed(row.since), worked = useRef(false);
   // Done while this line was looked at: it settles down. Done before: it is found at rest.
-  if (row.mood !== "rest") worked.current = true;
-  return <WorkingLine mood={row.mood} doing={row.doing} target={row.target} ran={row.since ? ran : null} still={!worked.current} />;
+  if (row.state !== "done") worked.current = true;
+  return <WorkingLine state={row.state} doing={row.doing} target={row.target} ran={row.since ? ran : null} still={!worked.current} />;
 }
