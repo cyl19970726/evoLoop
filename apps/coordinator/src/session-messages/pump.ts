@@ -377,10 +377,10 @@ export class SessionMessagePump {
           if(!releaseDispatch||!this.deps.canWrite())return;
         }
         if(!continuation&&!localBusyRetry&&waitCodeOf(message.blockedReason)==='SESSION_INPUT_BUSY'){await this.note(message,null);message={...message,blockedReason:null};}
+        // The last moment they can stay as they were: what is read next counts as given (takeContextReminders), and what is reserved does not go back to the queue.
+        if(this.ending&&!continuation&&!localBusyRetry)return;
         const roleContext=continuation||localBusyRetry ? record!.roleContext??null : await this.deps.roleContext?.(message)??null;
         const answers=await this.deps.answers?.(message,!continuation&&!localBusyRetry)??'';
-        // The last moment they can stay: what is reserved does not go back to the queue.
-        if(this.ending&&!continuation&&!localBusyRetry)return;
         try{
           record=continuation||localBusyRetry?record:
             await this.deps.service.beginDispatch(message.projectId,message.id,randomUUID(),randomUUID(),qualification.fingerprint,roleContext,

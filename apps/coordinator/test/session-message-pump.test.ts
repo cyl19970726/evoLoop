@@ -106,7 +106,7 @@ test('a message is taken up under the profile its Turn will be sent with: change
 
 test('once it is stopped no more words are taken up: they stay in the queue as they were, and go when the service is back',async()=>{
   const target=randomUUID(),m=message(randomUUID(),target,'queued'),running=message(randomUUID(),randomUUID(),'processing');
-  let looked=0,begun=0,sent=0,failed=0,settled=0,meanwhile=()=>{};const notes:unknown[]=[];
+  let looked=0,given=0,begun=0,sent=0,failed=0,settled=0,meanwhile=()=>{};const notes:unknown[]=[];
   const service={pending:async()=>[m,...settled?[]:[running]],session:async(_p:string,id:string)=>session(id),
     processing:async(_p:string,id:string)=>id===running.id?{operationId:randomUUID(),nativeTurnId:'turn-exact',state:'running'}:null,
     preflightDispatch:async()=>{},noteBlocked:async(_p:string,_id:string,reason:string|null)=>{notes.push(reason);},
@@ -117,16 +117,17 @@ test('once it is stopped no more words are taken up: they stay in the queue as t
     startConversationTurn:async()=>{sent++;return{id:'turn-1',status:'inProgress',completedAtUtc:null};},
     listTurns:async()=>({data:[{id:'turn-exact',status:'completed',completedAtUtc:new Date().toISOString()}],nextCursor:null}),
     listItems:async()=>({data:[{id:'answer',type:'agentMessage',phase:'final_answer',text:'Done'}],nextCursor:null})};
-  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,
+  // Asking for this uses it up: a group assistant's reminders count as given from then on.
+  const pump=new SessionMessagePump({service,runtime:()=>runtime,projects:async()=>[projectId],canStart:async()=>true,roleContext:async()=>{given++;return null;},
     canWrite:()=>true,pollIntervalMs:60_000,onError:e=>{throw e;}});
   // Stopped while it looks whether the engine is free, which is before the words are reserved for a Turn.
   meanwhile=()=>pump.stop();await pump.tick();
-  assert.deepEqual([looked,begun,sent,failed,notes],[1,0,0,0,[]]);assert.equal(m.state,'queued');
+  assert.deepEqual([looked,given,begun,sent,failed,notes],[1,0,0,0,0,[]]);assert.equal(m.state,'queued');
   assert.equal(settled,1,'a Turn that has ended is still written down');
   // Words said while the service goes down.
   await pump.nudge();assert.deepEqual([looked,begun,sent],[1,0,0]);
   meanwhile=()=>{};pump.start();await pump.tick();pump.stop();
-  assert.deepEqual([begun,sent,failed],[1,1,0]);
+  assert.deepEqual([given,begun,sent,failed],[1,1,1,0]);
 });
 
 test('an ordinary message yields to the shared Session steer lock without closing recovery',async()=>{
