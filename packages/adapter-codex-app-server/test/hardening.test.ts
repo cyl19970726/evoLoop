@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import type { RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { CodexAppServerAdapter, RuntimeNotSentError, RuntimeProtocolError, RuntimeUnknownError, type CodexAppServerOptions } from "../src/index.js";
 
@@ -174,4 +174,34 @@ test("the Codex adapter declares a shared process and its outcome classes", () =
   assert.equal(new CodexAppServerAdapter().capabilities().compaction.mode, "unavailable");
   assert.equal(new CodexAppServerAdapter({ expectedVersion: "codex-cli 0.166.0-alpha.6" })
     .capabilities().delivery.midTurnInput, true);
+});
+
+type Start = (this: ChildProcess, options: unknown) => unknown;
+const starts = ChildProcess.prototype as unknown as { spawn: Start };
+/** The service has no room for another open file: node then gives a child without pipes, and says why only afterwards. */
+const noRoom = (t: TestContext) => t.mock.method(starts, "spawn", function (this: ChildProcess) {
+  process.nextTick(() => this.emit("error", Object.assign(new Error("spawn codex EMFILE"), { code: "EMFILE" })));
+  return -24;
+});
+
+test("no room to start the App Server or to ask its version is an answer, and it starts once there is room", async t => {
+  const asked = new CodexAppServerAdapter({ executable: process.execPath }), adapter = testAdapter("normal");
+  t.after(async () => { await asked.close(); await adapter.close(); });
+  const full = noRoom(t);
+  await assert.rejects(asked.open(), { code: "EMFILE" });
+  await assert.rejects(adapter.open(), { code: "EMFILE" });
+  assert.equal(adapter.isReady(), false);
+  full.mock.restore();
+  await adapter.open(); assert.equal(adapter.isReady(), true);
+});
+
+test("an App Server whose words can no longer be read is lost; one whose complaints cannot be read goes on", async t => {
+  const adapter = testAdapter("normal"), started: ChildProcess[] = [], real = starts.spawn;
+  t.after(() => adapter.close());
+  t.mock.method(starts, "spawn", function (this: ChildProcess, options: unknown) { started.push(this); return real.call(this, options); });
+  await adapter.open();
+  started[0]!.stderr!.destroy(new Error("read EIO")); await sleep(50);
+  assert.equal(adapter.isReady(), true);
+  started[0]!.stdout!.destroy(new Error("read EIO")); await sleep(50);
+  assert.equal(adapter.isReady(), false); assert.equal(adapter.lastChildDiagnostic()?.firstLossReason, "stdout_closed");
 });

@@ -126,7 +126,7 @@
   --user-bubble: #ececea;
   --on-user-bubble: #171717;
 
-  /* Colour: counts (ink, so a count never reads as an error; brand is for buttons, the logo and the account avatar, never for a state or a count) */
+  /* Colour: counts (ink, so a count never reads as an error; brand is for the primary button, never for a state or a count) */
   --count-bg: #171717;
   --count-fg: #ffffff;
 
