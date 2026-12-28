@@ -129,9 +129,33 @@ function seated(from: FakeService) {
     const [, one] = /\/messages\/([^/]+)$/.exec(path) ?? [];
     return one && messages.has(one) ? { status: 200, body: messages.get(one) } : null;
   };
-  return { seatId, session, refuses(refuse: NonNullable<typeof state.refuse>) { state.refuse = refuse; }, takes() { state.takes = true; } };
+  return { seatId, session, refuses(refuse: NonNullable<typeof state.refuse>) { state.refuse = refuse; }, takes() { state.takes = true; },
+    /** Whether its engine takes pictures, from now on. No event says so. */ sees(takes: boolean) { summary.takesImages = takes; } };
 }
 const uploaded = (from: FakeService) => from.written.filter(item => item.path.endsWith("/attachments"));
+
+test("a seat whose engine takes pictures now, when it could not before, is known so once its conversation is opened again, and after a restart", async t => {
+  const dir = tempDir(t), from = await service(t), seat = seated(from), first = client(t, dir), target = { seatId: seat.seatId };
+  seat.sees(false);
+  const spaceId = await signedIn(first, from);
+  const blind = seeChat(first, spaceId, target);
+  await blind.until(item => item.data?.uploadsTo?.takesImages === false, "it cannot see pictures");
+  blind.leave();
+  seat.sees(true);
+  const again = seeChat(first, spaceId, target);
+  await again.until(item => item.data?.uploadsTo?.takesImages === true, "read again as the conversation is opened");
+  again.leave();
+  // And the other way round, kept on this computer across a restart.
+  seat.sees(false);
+  const still = seeChat(first, spaceId, target);
+  await still.until(item => item.data?.uploadsTo?.takesImages === false, "read again");
+  still.leave();
+  first.stop();
+  seat.sees(true);
+  const second = client(t, dir), opened = seeChat(second, spaceId, target);
+  await second.start();
+  await opened.until(item => item.data?.uploadsTo?.takesImages === true, "what this computer kept is not taken for the latest");
+});
 const said = (from: FakeService) => from.written.filter(item => item.path.endsWith("/messages"));
 
 test("a picture goes up to the seat's Session, a second one only when the first has its answer, and the words name both", async t => {
