@@ -32,7 +32,7 @@ import { PiecesHanded } from "./task/PieceList";
 import { observationOf, type Said } from "./task/judge";
 import { useStands } from "./goals/useStands";
 import { newest, asksMe, conversationSessionOf, currentDelivery, deliveryOf, mayRecordUse, othersSaw, othersWrote, phaseOf, placesOf, sentBackNow, standingOf, stepsOf, unwritten, wordsOf, type Phase } from "./task/model";
-import { resultsOf } from "./task/results";
+import { against, resultsOf } from "./task/results";
 import { keptThenSent, newSince, readKept, readList, takenKey, wordingKey, type Kept } from "./task/kept";
 import { notReceived, useSettleKept, useStanding, useTaken } from "./task/send";
 import { notThere, useCurrent, useTrust } from "./trust";
@@ -291,12 +291,14 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const stepsFor = (of: TaskDetail) => stepsOf(of, me, id => knownName(id, me, members) ?? "别人", of === live ? stillWaiting : waitingFor, named(standing), revisions, zone, row, mergedFor(of));
   const steps = stepsFor(live);
   // How far the acceptance has got, on its tab. What the bar calls tried or sent back is said in the same words here.
-  const results = resultsOf(detail, conditions), { failed, unseen } = results;
+  const results = resultsOf(detail, conditions), { failed, unseen } = results, worst = against(results);
+  // That real use did not serve is why it is sent back, where it is: said before 退回了.
+  const misused = results.misused && !failed;
   const accepts = (holding ? stepsFor(detail) : steps).find(step => step.name === "试")?.state === "done";
   const acceptanceTab = !acceptanceCount ? "验收" : proposal?.acceptancePurpose === "opinion" ? `验收 ${acceptanceCount}`
-    : accepts && !unseen && !failed ? "验收 过了" : !(accepts && !unseen) && sentBackNow(detail) ? "验收 退回了"
-      // Once it is handed over the trying counts as done whatever was found since: what did not pass goes first, then what could not be seen.
-      : accepts ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${failed ? "bg-destructive" : "bg-warning"}`} />验收 {failed || unseen} 条{failed ? "没过" : "没看成"}</span> : `验收 ${results.passed}/${acceptanceCount}`;
+    : accepts && !worst ? "验收 过了" : !misused && !(accepts && !unseen) && sentBackNow(detail) ? "验收 退回了"
+      // Once it is handed over the trying counts as done whatever was found since: the worst of what stands against it is said.
+      : worst && (accepts || misused) ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${worst.dot}`} />验收 {worst.words}</span> : `验收 ${results.passed}/${acceptanceCount}`;
   // Why it is somebody else's turn, where the steps do not say: none of them is being done, or the Task never said what the person is to do.
   const heldBy = standing?.place !== "waiting_other" ? null
     : work?.reader?.kind === "purpose-unspecified" ? { words: `等${named(standing)!.waitingOn ?? "负责的人"}写明`, whole: `等${named(standing)!.waitingOn ?? "负责的人"}写明要你验收还是给意见` }
@@ -328,7 +330,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const passed = (live.observations ?? []).filter(item => item.deliveryId === closed?.id && item.result === "used").at(-1);
   const accepted = passed ? wordsOf(passed) : "验收通过";
   // Of the Task as read last, as is everything the closing box says and presses: the tab beside it counts what is being read.
-  const unlooked = resultsOf(live, acceptanceConditions(live.revision.acceptance)).unseen;
+  const found = resultsOf(live, acceptanceConditions(live.revision.acceptance));
   const situation = useMemo(() => situationOf(live), [live]);
   const run: Run = send;
 
@@ -361,7 +363,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
       <div ref={columns} className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
         ? <Handoff key={taskId} situation={situation} detail={live} me={me} name={name} online={online} current={current} may={signedIn?.mayAccept !== false} run={run} />
-        : closing && closed && <Close key={closed.id} situation={situation} detail={live} deliveryId={closed.id} accepted={accepted} unseen={unlooked} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
+        : closing && closed && <Close key={closed.id} situation={situation} detail={live} deliveryId={closed.id} accepted={accepted} found={found} online={online} current={current} may={signedIn?.mayClose !== false} run={run} />}
       <div ref={watch} className="task-read flex min-h-0 flex-1 overflow-hidden @max-[860px]:flex-col @max-[860px]:overflow-y-auto">
         <section aria-label={lead === "review" ? "请你看" : lead === "use" ? "真用下来" : "说明和验收"} className="flex min-w-0 flex-1 flex-col border-r border-border @max-[860px]:flex-none @max-[860px]:border-r-0 @max-[860px]:border-b">
           {lead === "review" ? (

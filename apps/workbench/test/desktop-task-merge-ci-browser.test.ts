@@ -2,6 +2,8 @@
 // it has been merged with nobody using it. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { acceptanceConditions } from "@evoloop/contracts";
+import { renderAcceptance } from "@evoloop/core/live-use";
 import { modulePath, skip, uuid, taskId, at, read, open, pages, push } from "./desktop-pages-harness";
 import { taskKit, waitingMap } from "./desktop-task-kit";
 
@@ -184,6 +186,32 @@ test("the Task page: before and after the merge, of the delivery that stands", {
     const unseen = tried(607, last.id, 22, [["passed"], ["passed"], ["notChecked", "还没换上"]]);
     const yellow = await tab([...earlier, { ...unseen, result: "used" }], "验收 1 条没看成");
     assert.equal(await yellow.locator(".bg-destructive").count(), 0);
+  });
+
+  await t.test("among the records, one looked at condition by condition says which did not pass: three by name, and how many", async t => {
+    const named = ["甲页打开", "乙页打开", "丙页打开", "丁页打开", "戊页打开"], lines = acceptanceConditions(renderAcceptance(named.map(how => ({ how, expect: "能看" })), undefined));
+    const record = (n: number, reason: string, result: string, failed: string[] | null) => ({ ...tried(n, last.id, n - 600, []), reason, evidence: reason, result,
+      conditionReview: failed === null ? undefined : { taskRevisionId: "rev", results: [...failed.map((condition, index) => ({ number: index + 1, condition, result: "failed", reason: "不对" })),
+        { number: 9, condition: "别的那一条", result: "passed" }] } });
+    const { page } = await open(t, dist, waiting(task({ observations: [
+      record(611, "整个看了一眼，不行", "failed", null),
+      record(612, "条条都过", "used", []),
+      // Kept in words the Task no longer has, and in words written free: each says itself.
+      record(613, "两条不行", "failed", [lines[0]!, "怎么试：改写前的那一条；应该看到：能看", "手写的一整句"]),
+      record(614, "大半不行", "failed", lines),
+    ] })));
+    await toTask(page);
+    await page.getByRole("tab", { name: "记录", exact: true }).click();
+    const records = page.getByRole("list", { name: "记录" });
+    await records.getByText("大半不行", { exact: true }).waitFor({ timeout: 5_000 });
+    const under = async (why: string) => {
+      const line = records.getByRole("listitem").filter({ hasText: why });
+      return await line.getByRole("img", { name: "没过" }).count() ? (await line.locator("p").last().innerText()).trim() : null;
+    };
+    assert.equal(await under("大半不行"), "甲页打开、乙页打开、丙页打开 等 5 条");
+    assert.equal(await under("两条不行"), "甲页打开、改写前的那一条、手写的一整句");
+    assert.equal(await under("条条都过"), null);
+    assert.equal(await under("整个看了一眼，不行"), null);
   });
 
   await t.test("what a step says, cut off in a narrow window, is all there for the pointer resting on it", async t => {

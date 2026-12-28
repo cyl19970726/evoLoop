@@ -13,6 +13,7 @@ import { NotDone } from "../../shell/NotDone";
 import { dimmed, Why } from "../../shell/Why";
 import type { Current } from "../trust";
 import { useWhenCurrent, type Situation } from "./held";
+import { against, type Results } from "./results";
 import { checking, readingBack, usePress } from "./send";
 import { Story } from "./Spec";
 import { useOnScreen } from "./Typed";
@@ -148,12 +149,12 @@ export function Handoff({ situation, detail, me, name, online, current, may, run
   );
 }
 
-export function Close({ situation, detail, deliveryId, accepted, unseen, online, current, may, run }: {
+export function Close({ situation, detail, deliveryId, accepted, found, online, current, may, run }: {
   situation: Situation; detail: TaskDetail; deliveryId: string;
   /** What the one asked to accept wrote of it. */
   accepted: string;
-  /** Conditions nobody could look at once it was out. */
-  unseen: number; online: boolean; current: Current;
+  /** What was found of the delivery: what still stands against it is said as the tab of the acceptance says it. */
+  found: Results; online: boolean; current: Current;
   /** The service lets this identity close a Task. */
   may: boolean; run: Run;
 }) {
@@ -163,7 +164,7 @@ export function Close({ situation, detail, deliveryId, accepted, unseen, online,
     expectedVersion: task.version, deliveryId, acceptanceResult: "met", acceptanceEvidence: accepted, reason: "在客户端任务页确认收尾" })));
   return (
     <Box label="等你收尾">
-      <h2 className="text-body font-semibold">{unseen ? `${unseen} 条没看成` : "验收过了"}，等你收尾</h2>
+      <h2 className="text-body font-semibold">{found.failed ? "验收 " : ""}{against(found)?.words ?? "验收过了"}，等你收尾</h2>
       {may ? <>
         <span ref={settles}><Held why={why} className={main} disabled={press.locked || hold.holding}
           onClick={() => hold.press(accepted)}>关掉这件任务</Held></span>
