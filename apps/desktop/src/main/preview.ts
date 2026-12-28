@@ -5,7 +5,7 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { byHand, noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
@@ -285,6 +285,8 @@ export class Previews implements PreviewHost {
       if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
     });
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
+    // Said so that a page somebody is at is not turned elsewhere under their hands (renderer/pages/session/useOpens.ts).
+    contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now() }); });
     contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
   }
 

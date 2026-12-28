@@ -17,8 +17,13 @@ export interface PreviewState {
   external: string | null;
   /** When the page was last loaded, by this computer's clock. Null: none has been. */
   loadedAt: number | null;
+  /** When the person last clicked or typed in a page of this view, by the same clock. Null: never. */
+  usedAt: number | null;
 }
-export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null };
+export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null };
+
+/** Input of a view that is a click or typing: the pointer going over a page, or scrolling it, is not. */
+export const byHand = (type: string): boolean => type === "mouseDown" || type === "keyDown" || type === "rawKeyDown" || type === "touchStart" || type === "gestureTap";
 
 /** `ask`: nothing was opened; this session has to be asked first. */
 export type PreviewOutside = "ask" | "opened";
