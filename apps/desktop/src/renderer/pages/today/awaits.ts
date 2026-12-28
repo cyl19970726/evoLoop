@@ -16,5 +16,5 @@ export function awaitsOf(task: OpenWork["tasks"][number], standing: GoalMapTask,
   const asked = standing.place === "waiting_other" && !standing.waitingTaskId && !!name && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits);
   const waits = asked ? "answer" : at.waits, after = !asked && at.back ? "重做" : then[waits];
   if (name && !at.task && after) return { before: "等", name, after };
-  return { before: waitWords({ ...at, waits, key: task.id, taskId: task.id, title: task.title, yours: false, going: false, over: false }, name ? { name, it: name } : null, titleOf, false), name: null, after: "" };
+  return { before: waitWords({ ...at, waits, key: task.id, taskId: task.id, title: task.title, yours: false, going: false, over: false }, name ? { name, it: name } : null, id => titleOf(id) ?? (id === standing.waitingTaskId ? name ?? undefined : undefined), false), name: null, after: "" };
 }
