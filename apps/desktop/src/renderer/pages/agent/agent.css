@@ -7,7 +7,8 @@
 
 
 /* 环环 (Buddy.tsx), in the lengths and turns of its drawing. Every name begins with buddy-, for a drawing pasted in brings names such as "bob"
-   that anything else may have too. Resting, it breathes three times, ten seconds in all, and is still. */
+   that anything else may have too. Resting, it breathes three times, ten seconds in all, and is still: for that its two lengths are
+   a little shorter than those of the drawing, 3.3s for 3.6 and 2.7s for 2.8. */
 @keyframes buddy-look { 0%, 18%, 72%, 100% { transform: translate(-2px, -1.5px); } 30%, 60% { transform: translate(2.4px, -2.4px); } }
 @keyframes buddy-dot { 0%, 70%, 100% { opacity: .25; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-2px); } }
 @keyframes buddy-bob { 50% { transform: translateY(-3.2px); } }

@@ -104,7 +104,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const team = useResource("team").data;
   const space = useSpace(), spaceId = space.id, zone = useZone();
   const chat = useChat(target), decisionsRead = useResource("decisions"), decisions = decisionsRead.data, link = useLink();
-  const unread = useTrust(decisionsRead) === "old";
+  const trust = useTrust(decisionsRead), unread = trust === "old";
   const name = `${spaceId}:${chatDraftKey(target)}`;
   const list = useRef<LongList<Row>>(null), [following, setFollowing] = useState(true);
   const [, setVersion] = useState(0), redraw = useCallback(() => setVersion(value => value + 1), []);
@@ -158,8 +158,8 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   const blockedOnYou = pending.some(item => item.kind === "turn");
   // The conversation knows first that a Turn is over.
   const now = { state: view?.session ?? who.state, troubles: who.troubles };
-  // Done is said once nothing is known to wait, and at once: that the Session itself is idle can be heard a moment later.
-  const rests = !offline && !!decisions && !unread && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
+  // Done is said once the service has said that nothing waits, and at once: that the Session itself is idle can be heard a moment later.
+  const rests = !offline && trust === "fresh" && (busy || view?.session === "idle") && !waitsToTry && !pending.length && !view?.outgoing.length;
   const built = builder.current(segments, memo, receipts, busy && !blockedOnYou && !offline, !!view && view.older !== "end", zone, rests);
   // Words on their way and not known to be queued are put above the Turn they begin.
   const going = (view?.outgoing ?? []).filter(item => !item.other && (item.state === "sending" || item.state === "waiting" && !item.error));
@@ -181,12 +181,17 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   }, [spaceId, target, sessionId]);
   const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted);
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
-  // One 环环 on the page: while it works it is in the line of the work, stopped it is on the card of the stop.
-  const yours = !offline && !card && (blockedOnYou || !busy && pending.length > 0);
+  // Held with no stopped Turn to say it on: a card of its own says so.
+  const alone = !failure && !busy && !!hold?.holds && hold.state !== "released";
+  // One 环环 on the page: while it works it is in the line of the work, stopped it is on the card of the stop. What the card says is there to be
+  // said long before the card is drawn, and longer; one that says it is coming back has no 环环.
+  const yours = !offline && !((failure || alone) && hold?.state !== "resuming") && (blockedOnYou || !busy && pending.length > 0);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
-  // Held with no stopped Turn to say it on: a card of its own says so.
-  const shown = !failure && !busy && hold?.holds && hold.state !== "released" ? withHeld(rows) : rows;
+  // Not said to be done under the card of a stop, which a later Turn that said nothing leaves the latest; nor while it is held or coming back: the gate
+  // and how the Session is are read apart, and one can be behind the other.
+  const settled = failure || alone || hold?.state === "resuming" ? rows.filter(row => !(row.kind === "working" && row.state === "done")) : rows;
+  const shown = alone ? withHeld(settled) : settled;
   const render = (row: Row) => row.kind === "sending" ? <div className={column}><Outgoing message={row.message} target={target} begun releasable={hold?.state === "ready"} ownStop={hold?.state === "words"} halting={stopping.phase !== "ready"} onWithdrawn={withdrawn} /></div>
     : <RowView row={row} latest={row.id === latestFailure || row.kind === "held" ? latest : null} />;
 

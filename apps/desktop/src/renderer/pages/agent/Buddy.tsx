@@ -1,6 +1,6 @@
 /**
  * 环环: the mark, on legs. It says how the agent is with one look: at the bottom of a conversation, and in place of the dot on the card of a stop.
- * One at a time on a page, and the only thing there that moves. A picture only: what it stands for is said by the words beside it.
+ * One at a time on a page, and the only thing there that moves, but for the mark where an answer is being written. A picture only: what it stands for is said by the words beside it.
  * Drawn on a 64 grid; what it waves and what it leaves behind reach past the edge, so nothing around it may cut it off.
  */
 import { useId, type CSSProperties } from "react";
