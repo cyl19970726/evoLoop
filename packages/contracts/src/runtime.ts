@@ -181,7 +181,9 @@ export interface RuntimeBinding {
   observedModel?: string | null; observedProvider?: string | null;
   /** Persisted Session profile for an exact native resume; omitted only for legacy read-only inspection. */
   resumeProfile?: { actorId: string; model: string | null; reasoningEffort?: string | null; sandbox: "read-only" | "workspace-write" | "danger-full-access";
-    approvalPolicy: "on-request" | "untrusted" | "never"; executionProfileRevisionId?: string };
+    approvalPolicy: "on-request" | "untrusted" | "never"; executionProfileRevisionId?: string;
+    /** `SessionExecutionProfile.earlierModels`: until a Turn has begun with `model`, the runtime may still name one of these for the Thread. */
+    earlierModels?: readonly string[] };
 }
 
 export interface RuntimeSessionSpec {

@@ -12,7 +12,7 @@ export function Withdraw({ run, className }: { run: () => Promise<string | null>
     busy.current = false;
   };
   return <>
-    <button type="button" className={className} onClick={() => void press()}>撤回</button>
+    <button type="button" className={`flex-none whitespace-nowrap ${className}`} onClick={() => void press()}>撤回</button>
     {trouble && <span role="alert">{trouble}</span>}
   </>;
 }

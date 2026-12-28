@@ -12,7 +12,7 @@ Object.assign(globalThis, { React });
 const h = React.createElement;
 const page = (path: string) => readFileSync(new URL(`../src/renderer/${path}`, import.meta.url), "utf8");
 const css = page("pages/agent/agent.css").replace(/\/\*[\s\S]*?\*\//g, ""), source = page("pages/agent/Buddy.tsx");
-const draw = (mood: Mood, more: { mark?: "red" | "amber"; still?: boolean } = {}) => renderToStaticMarkup(h(Buddy, { mood, ...more }));
+const draw = (mood: Mood, more: { still?: boolean; size?: number } = {}) => renderToStaticMarkup(h(Buddy, { mood, ...more }));
 const moving = (markup: string) => [...new Set([...markup.matchAll(/class="(buddy-[\w-]+)"/g)].map(match => match[1]!))].sort();
 const moods: Record<Mood, string[]> = {
   think: ["buddy-dot", "buddy-look"], work: ["buddy-bob", "buddy-dash", "buddy-leg-left", "buddy-leg-right"], wait: ["buddy-blink", "buddy-wave"], rest: ["buddy-breathe", "buddy-doze"], stop: [],
@@ -28,7 +28,7 @@ test("each mood is a drawing of its own, of one size, that a reader of screens p
   });
   assert.equal(new Set(all).size, 5);
   assert.match(draw("wait"), /cx="61"[^>]*var\(--warning\)/, "what it holds up is yellow: a person is to act");
-  assert.match(draw("stop"), /cx="53"[^>]*var\(--danger\)/); assert.match(draw("stop", { mark: "amber" }), /cx="53"[^>]*var\(--warning\)/, "one's own stop is yellow");
+  assert.match(draw("stop"), /cx="53"[^>]*var\(--danger\)/); assert.match(draw("stop", { size: 52 }), /^<svg width="52" height="52" viewBox="0 0 64 64"/, "larger at the head of a card");
 });
 
 test("beside the product's marks on one page every shading keeps its own name", () => {

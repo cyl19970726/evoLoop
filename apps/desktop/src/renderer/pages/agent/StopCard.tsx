@@ -3,15 +3,16 @@
  * where "停下" stands, when it cannot, or when no card is drawn.
  */
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { LoaderCircle } from "lucide-react";
+import { Check, LoaderCircle } from "lucide-react";
 import type { Failure as Refusal } from "../../../shared/bridge";
 import { useLink } from "../../data/hooks";
 import { NotDone } from "../../shell/NotDone";
 import { Buddy } from "./Buddy";
 import { goOnWords } from "./goOn";
 import type { Hold } from "./Release";
-import { stepTarget, stoppedWords } from "./rows";
+import { stoppedWords } from "./rows";
 import { sayHint, stopCard, type Card } from "./stop";
+import type { StopLine } from "./stopLines";
 import type { Failure } from "./stoppedWork";
 import { refusalWords } from "./words";
 
@@ -47,17 +48,15 @@ export interface Latest {
   boxed: boolean;
 }
 
-/** What the card of the latest stop says. Null: there is no stop to say anything of. */
-export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false): Card | null {
+/** What the card of the latest stop says. Null: there is no stop to say anything of. `again`: when the service sends the same words again, in words. */
+export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolean, asked = false, again = ""): Card | null {
   if (!failure && !hold) return null;
   const turn = failure?.turn ?? null, own = hold?.state === "words" || !!turn && !turn.failure && byYou;
-  const words = turn ? stoppedWords(turn, own, asked) : null, last = failure?.last ?? null;
-  const status = last?.kind === "tool" ? last.state : null;
+  const words = turn ? stoppedWords(turn, own, asked) : null;
   return stopCard({
     state: hold?.state ?? null, reading: hold?.reading ?? "read", cause: words?.title ?? hold?.cause ?? null, service: hold?.service ?? null,
-    ...hold?.pausedFor && { pausedFor: hold.pausedFor }, after: last?.kind === "tool" ? stepTarget(last) : null,
-    halfDone: hold?.halfDone ?? (status === "running" || status === "interrupted" || status === "unknown" || status === "pending"),
-    own, retry: words?.retry ?? true, next: words?.next ?? "",
+    ...hold?.pausedFor && { pausedFor: hold.pausedFor },
+    own, retry: words?.retry ?? true, next: words?.next ?? "", returns: hold?.returns ?? false, tries: failure?.tries ?? null, again: failure?.again ? again : null,
   });
 }
 
@@ -111,16 +110,17 @@ export function GoButton({ go }: { go: Go }) {
   </>;
 }
 
-function Mark({ mark, title, now }: { mark: Card["mark"]; title: string; now: boolean }) {
+/** Their own stop: nothing went wrong, it rests. Any other is a stop. */
+function Mark({ mark, title, now, still }: { mark: Card["mark"]; title: string; now: boolean; still: boolean }) {
   if (mark === "spin") return <span role={title ? undefined : "img"} aria-label={title ? undefined : "正在读"} aria-hidden={title ? true : undefined} className="flex flex-none text-muted-foreground">
     <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
   </span>;
-  if (now) return <Buddy mood="stop" mark={mark} />;
+  if (now) return <Buddy mood={mark === "amber" ? "rest" : "stop"} size={52} still={still} />;
   return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full ${mark === "red" ? "bg-destructive" : "bg-warning"}`} />;
 }
 
-/** `now`: it is stopped at this card; an older one is history, and has a dot. `watch`: the card the button belongs to, with a box below. It reports where its head is, so that the button can be there while it is out of sight. */
-export function CardHead({ card, go, watch, now }: { card: Card; go: Go | null; watch: boolean; now: boolean }) {
+/** `now`: it is stopped at this card; an older one is history, and has a dot. `still`: it stopped before anybody looked. `told`: its line is read out as it comes. `watch`: the card the button belongs to, with a box below. It reports where its head is, so that the button can be there while it is out of sight. */
+export function CardHead({ card, go, watch, now, still = false, told = false }: { card: Card; go: Go | null; watch: boolean; now: boolean; still?: boolean; told?: boolean }) {
   const report = useContext(CardSight), head = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState(false);
   useLayoutEffect(() => {
@@ -135,13 +135,36 @@ export function CardHead({ card, go, watch, now }: { card: Card; go: Go | null; 
     observer.observe(head.current!);
     return () => { observer.disconnect(); setAway(false); report("none"); };
   }, [watch, report]);
-  const here = go && !(watch && away) ? go : null;
+  const here = go && !(watch && away) ? go : null, large = now && card.mark !== "spin";
   return <>
-    <div ref={head} className="flex min-h-[30px] items-center gap-2.5">
-      <Mark mark={card.mark} title={card.title} now={now} />
-      <h3 className="min-w-0 flex-1 truncate font-semibold" title={card.title || undefined}>{card.title}</h3>
+    <div ref={head} className={`flex items-center ${large ? "gap-3.5" : "min-h-[30px] gap-2.5"}`}>
+      <Mark mark={card.mark} title={card.title} now={now} still={still} />
+      <div className="min-w-0 flex-1">
+        <h3 className={`truncate font-semibold ${large ? "text-[17px] leading-[26px]" : ""}`} title={card.title || undefined}>{card.title}</h3>
+        {now && card.line && <p role={told ? "status" : undefined} className="text-small leading-[22px]">{card.line}</p>}
+      </div>
       {here && <GoButton go={here} />}
     </div>
     {here?.trouble && <NotDone className="text-label">{here.trouble}</NotDone>}
   </>;
+}
+
+const marks: Record<StopLine["state"], string> = { done: "做完了", here: "停在这里", left: "还没做" };
+
+/** What was done, where it stopped, and what is left. */
+export function StopList({ lines }: { lines: readonly StopLine[] }) {
+  if (!lines.length) return null;
+  return <ol aria-label="做到哪了" className="overflow-hidden rounded-md border border-border bg-card">
+    {lines.map(({ state, words, at }, index) => <li key={index} className={`flex gap-2.5 border-t border-border px-3 py-2 first:border-t-0 ${state === "here" ? "bg-selected" : ""}`}>
+      <span role="img" aria-label={marks[state]} className={`flex w-[18px] flex-none items-center justify-center ${words ? "h-6" : "h-[22px]"}`}>
+        {state === "done" ? <Check size={16} className="text-(--role-green)" />
+          : state === "here" ? <span className="flex size-3.5 items-center justify-center rounded-full border-2 border-warning"><span className="size-1.5 rounded-[2px] bg-warning" /></span>
+          : <span className="size-3 rounded-full border-[1.5px] border-muted-foreground" />}
+      </span>
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+        {words && <p title={words} className={`line-clamp-2 text-[15px] leading-6 ${state === "here" ? "font-semibold" : state === "done" ? "text-text-secondary" : ""}`}>{words}</p>}
+        {at && <p className="text-small leading-[22px] text-warning">{at.before}{at.file && <> <span className="font-mono text-label">{at.file}</span></>}{at.after}</p>}
+      </div>
+    </li>)}
+  </ol>;
 }

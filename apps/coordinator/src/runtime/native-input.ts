@@ -1,11 +1,11 @@
 import { hasDecisionAuthority, hasPermission, mayAccessSession, type Principal, type RuntimeSessionRecord }
   from "@evoloop/contracts";
-import type { NativeInputEvent, NativeInputRecord } from "@evoloop/contracts/native-input";
+import type { NativeInputEvent, NativeInputRecord, NobodyAnswered } from "@evoloop/contracts/native-input";
 import type { SessionQuestion } from "@evoloop/contracts/decision-requests";
 import type { NativeInputView } from "@evoloop/contracts/session-observation";
 import type { RuntimePort } from "@evoloop/contracts/runtime";
 import { DomainError } from "@evoloop/contracts/ports";
-import { nobodyAnsweredText, nobodyAnswers, type NativeInputService } from "@evoloop/core/native-input";
+import { nobodyAnsweredText, nobodyAnswers, takesText, type NativeInputService } from "@evoloop/core/native-input";
 
 /** Why a question can no longer be answered, for the person who tries. */
 const closedReason: Record<string, string> = {
@@ -21,6 +21,7 @@ const CANNOT_WRITE_NOW = "服务现在只能看，不能写。正在自己恢复
 const WITHHELD = "有一个等使用者回答的问题";
 const ROLE_MAY_NOT_ASK = "这个席位不能停下来问使用者，没有人会回答。请按你的判断继续，并在交付或回复里写明你想问什么、按什么做的。";
 const notAnsweredInTime = (ms: number) => `使用者 ${Math.round(ms / 360_000) / 10} 小时内没有回答这个问题。请按你的判断继续，并在交付或回复里写明这个问题和你的做法；使用者之后可以再找你。`;
+const STOP_AND_WAIT = "他还没回，先停在这里，等他回话再做。";
 
 /** How long a seat's question waits for this service to be able to write again, before the seat is told that nobody can be asked. */
 const SAVE_WITHIN_MS = 30_000;
@@ -46,6 +47,8 @@ export class NativeInputBridge {
     mayAsk?(session: RuntimeSessionRecord): boolean;
     /** How long a question waits for the owner before it is answered "not answered, go on" (`runtime.nativeUserInputAnswerHours`). */
     answerWithinMs?: number;
+    /** Whether this Session stops there and waits for the owner instead of going on: one the owner opened. */
+    stopsFor?(session: RuntimeSessionRecord): boolean;
   }) {}
 
   attach(runtime: RuntimePort): void {
@@ -110,7 +113,7 @@ export class NativeInputBridge {
    * saved a moment earlier wins and goes out as theirs), then sent like an owner's answer: a send that fails or whose outcome is unknown
    * stays recorded as such, never quietly closed.
    */
-  private async answerForNobody(runtime: RuntimePort, record: NativeInputRecord, text: string, by: "role_not_allowed" | "answer_timeout") {
+  private async answerForNobody(runtime: RuntimePort, record: NativeInputRecord, text: string, by: NobodyAnswered) {
     const connectionId = runtime.nativeInputConnectionId?.();
     if (!runtime.respondToInput || !connectionId || !runtime.hasPendingInput?.(record.id, record.connectionId)) return;
     const saved = await this.deps.service.answerForNobody(record.projectId, record.id, record.connectionId, by, nobodyAnswers(record.questions, text));
@@ -222,13 +225,17 @@ export class NativeInputBridge {
     const connectionId = runtime?.nativeInputConnectionId?.();
     if (!runtime?.respondToInput || !connectionId || !this.deps.canWrite()) return;
     for (const session of sessions) await this.deps.service.refreshSources(projectId, session.id);
-    // An unanswered question holds its Turn, the messages behind it and any restart; past the time allowed the seat goes on by itself.
+    // An unanswered question holds its Turn, the messages behind it and any restart; past the time allowed a seat goes on by itself and an own Session stops there.
     const within = this.deps.answerWithinMs;
     if (within && within > 0) {
       const now = Date.parse(this.deps.now());
       for (const record of await this.deps.service.pendingQuestions(projectId, 50))
-        if (record.connectionId === connectionId && now - Date.parse(record.createdAt) >= within)
-          await this.answerForNobody(runtime, record, notAnsweredInTime(within), "answer_timeout");
+        if (record.connectionId === connectionId && now - Date.parse(record.createdAt) >= within) {
+          const session = this.deps.stopsFor ? await this.deps.session(projectId, record.sessionId) : null;
+          // One that only takes an option cannot be told anything (`nobodyAnswers`), so nobody is told later that it was.
+          if (session && this.deps.stopsFor!(session) && record.questions.some(takesText)) await this.answerForNobody(runtime, record, STOP_AND_WAIT, "answer_timeout_stopped");
+          else await this.answerForNobody(runtime, record, notAnsweredInTime(within), "answer_timeout");
+        }
     }
     for (const record of await this.deps.service.pendingResponses(projectId, 20)) await this.deliver(runtime, connectionId, record);
   }

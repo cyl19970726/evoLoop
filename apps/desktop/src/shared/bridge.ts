@@ -377,9 +377,9 @@ export const requestSchemas = {
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(4_000_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
-  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional() }),
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side"]), id: z.uuid().optional() }),
   /** Room for a new session's request with its longest first words, however they have to be written in JSON. */
-  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
   /** The picture on show, which the page has drawn to PNG, onto this computer's clipboard. The page itself has no clipboard permission. */
