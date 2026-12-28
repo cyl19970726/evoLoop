@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { ownSessionMergedWords, ownSessionNoted, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
+import { ownSessionMergedWords, ownSessionNoted, type OwnSessionModelNow, type OwnSessionOperation, type OwnSessionQuestionNow, type OwnSessionQuestionRecord, type OwnSessionRecord, type OwnSessionStore, type OwnSessionTurn, type OwnSessionTurnEnd, type OwnSessionWord } from "@evoloop/contracts/own-session-store";
 import type { OwnSessionPullRequest } from "@evoloop/contracts/own-sessions";
 import { pullRequestUrl } from "@evoloop/contracts";
 import { DomainError } from "@evoloop/contracts/ports";
@@ -88,7 +88,7 @@ const record = (r: QueryResultRow): OwnSessionRecord => ({
   projectId: r.project_id, id: r.own_session_id, seatId: r.seat_id, sessionId: r.session_id, roleId: r.role_id,
   title: r.title, mode: r.mode,
   repository: r.repository_id ? { id: r.repository_id, name: r.repository_name, path: r.repository_path } : null,
-  branch: r.branch, baseRef: r.base_ref, baseCommit: r.base_commit, cwd: r.cwd, model: r.model, modelName: r.model_name,
+  branch: r.branch, baseRef: r.base_ref, baseCommit: r.base_commit, cwd: r.cwd, model: r.model, modelName: r.model_name, effort: r.effort, modelChange: r.model_change,
   runtime: r.runtime_provider, state: r.state, problem: r.problem, endHow: r.end_how, prepared: r.prepared,
   firstMessageId: r.first_message_id, owner: r.owner_actor_id, pullRequestMessageId: r.pull_request_message_id,
   pullRequest: r.pull_request_number ? { number: r.pull_request_number, url: r.pull_request_url, state: r.pull_request_state } : null,
@@ -148,6 +148,26 @@ export class PgOwnSessions implements OwnSessionStore {
     const r = await this.client.query("SELECT project_session_state($1,$2) AS state", [this.projectId, sessionId]);
     return (r.rows[0]?.state as ProjectSessionState | null) ?? "starting";
   }
+  async modelNow(sessionId: string): Promise<OwnSessionModelNow | null> {
+    // A Turn is asked with the revision that stood when it was taken up. A message or a Run no Turn was begun for says nothing.
+    const r = await this.client.query(`SELECT p.model,p.reasoning_effort,p.created_at,h.activation_state='rejected' AS rejected,
+        COALESCE(p.created_at<=GREATEST((SELECT max(t.started_at) FROM session_message_processing t WHERE t.project_id=h.project_id AND t.session_id=h.session_id AND t.native_turn_id IS NOT NULL),
+          (SELECT max(t.created_at) FROM runtime_run t WHERE t.project_id=h.project_id AND t.session_id=h.session_id AND t.native_turn_id IS NOT NULL)),false) AS begun,l.model AS last_model,l.reasoning_effort AS last_effort,l.state AS last_state
+      FROM session_execution_profile h JOIN session_execution_profile_revision p ON p.project_id=h.project_id AND p.session_id=h.session_id AND p.revision_id=h.revision_id
+      LEFT JOIN LATERAL (SELECT q.model,q.reasoning_effort,CASE t.state WHEN 'interrupted' THEN 'failed' WHEN 'requested' THEN 'dispatching' ELSE t.state END AS state
+        FROM (SELECT started_at AS at,state FROM session_message_processing WHERE project_id=h.project_id AND session_id=h.session_id AND native_turn_id IS NOT NULL AND started_at<p.created_at
+          UNION ALL SELECT created_at,state FROM runtime_run WHERE project_id=h.project_id AND session_id=h.session_id AND native_turn_id IS NOT NULL AND created_at<p.created_at
+          ORDER BY at DESC LIMIT 1) t
+        JOIN session_execution_profile_revision q ON q.project_id=h.project_id AND q.session_id=h.session_id AND q.created_at<=t.at ORDER BY q.version DESC LIMIT 1) l ON true
+      WHERE h.project_id=$1 AND h.session_id=$2`, [this.projectId, sessionId]), row = r.rows[0];
+    return row?.model ? { model: row.model, effort: row.reasoning_effort, since: iso(row.created_at)!, begun: row.begun, rejected: row.rejected,
+      last: row.last_model ? { model: row.last_model, effort: row.last_effort, state: row.last_state } : null } : null;
+  }
+  async turnsSince(sessionId: string, at: string): Promise<OwnSessionTurnEnd[]> {
+    const r = await this.client.query(`SELECT message_id::text AS message_id,native_turn_id,state,failure,failure_category,interrupt_operation_id IS NOT NULL AS stopped
+      FROM session_message_processing WHERE project_id=$1 AND session_id=$2 AND started_at>=$3 ORDER BY started_at DESC,processing_id LIMIT 10`, [this.projectId, sessionId, at]);
+    return r.rows.map(row => ({ messageId: row.message_id, nativeTurnId: row.native_turn_id, state: row.state, failure: row.failure, failureCategory: row.failure_category, stopped: row.stopped }));
+  }
   async lastSaid(seatId: string) {
     const r = await this.client.query(`SELECT greatest((SELECT max(created_at) FROM agent_seat_message WHERE project_id=$1 AND seat_id=$2),
       (SELECT max(q.asked_at) FROM own_session_question q JOIN own_session o USING(project_id,own_session_id) WHERE q.project_id=$1 AND o.seat_id=$2)) AS at`, [this.projectId, seatId]);
@@ -202,7 +222,7 @@ export class PgOwnSessions implements OwnSessionStore {
     return [v.projectId, v.id, v.seatId, v.sessionId, v.roleId, v.title, v.mode, v.repository?.id ?? null, v.repository?.name ?? null,
       v.repository?.path ?? null, v.branch, v.baseRef, v.baseCommit, v.cwd, v.model, v.modelName, v.runtime, v.state, v.problem, v.endHow,
       v.prepared, v.firstMessageId, v.owner, v.pullRequestMessageId, v.pullRequest?.number ?? null, v.pullRequest?.url ?? null,
-      v.pullRequest?.state ?? null, v.attempts, v.version, v.createdAt, v.lastAt, v.endTree, v.removing];
+      v.pullRequest?.state ?? null, v.attempts, v.version, v.createdAt, v.lastAt, v.endTree, v.removing, v.effort, v.modelChange && JSON.stringify(v.modelChange)];
   }
   async insert(v: OwnSessionRecord) {
     this.scope(v.projectId);
@@ -210,17 +230,18 @@ export class PgOwnSessions implements OwnSessionStore {
       VALUES($1,$2,$3,$4,0,NULL,$5,$6,$7,$8,'own')`, [v.projectId, v.seatId, v.roleId, `own ${v.id}`, v.seatId, "使用者自己开的会话", v.owner, v.createdAt]);
     await this.client.query(`INSERT INTO own_session(project_id,own_session_id,seat_id,session_id,role_id,title,mode,repository_id,repository_name,
       repository_path,branch,base_ref,base_commit,cwd,model,model_name,runtime_provider,state,problem,end_how,prepared,first_message_id,
-      owner_actor_id,pull_request_message_id,pull_request_number,pull_request_url,pull_request_state,attempts,version,created_at,last_at,end_tree,removing)
-      VALUES(${Array.from({ length: 33 }, (_, n) => `$${n + 1}`).join(",")})`, this.values(v));
+      owner_actor_id,pull_request_message_id,pull_request_number,pull_request_url,pull_request_state,attempts,version,created_at,last_at,end_tree,removing,effort,model_change)
+      VALUES(${Array.from({ length: 35 }, (_, n) => `$${n + 1}`).join(",")})`, this.values(v));
   }
   async update(v: OwnSessionRecord) {
     this.scope(v.projectId);
     const r = await this.client.query(`UPDATE own_session SET session_id=$3,title=$4,branch=$5,base_ref=$6,base_commit=$7,state=$8,problem=$9,
       end_how=$10,prepared=$11,pull_request_message_id=$12,pull_request_number=$13,pull_request_url=$14,pull_request_state=$15,attempts=$16,
-      version=$17,last_at=$18,end_tree=$19,removing=$20 WHERE project_id=$1 AND own_session_id=$2 AND version=$17-1`,
+      version=$17,last_at=$18,end_tree=$19,removing=$20,
+      model=$21,model_name=$22,effort=$23,model_change=$24 WHERE project_id=$1 AND own_session_id=$2 AND version=$17-1`,
       [v.projectId, v.id, v.sessionId, v.title, v.branch, v.baseRef, v.baseCommit, v.state, v.problem, v.endHow, v.prepared,
         v.pullRequestMessageId, v.pullRequest?.number ?? null, v.pullRequest?.url ?? null, v.pullRequest?.state ?? null, v.attempts,
-        v.version, v.lastAt, v.endTree, v.removing]);
+        v.version, v.lastAt, v.endTree, v.removing, v.model, v.modelName, v.effort, v.modelChange && JSON.stringify(v.modelChange)]);
     return r.rowCount === 1;
   }
   async announce(id: string) {

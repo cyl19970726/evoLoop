@@ -1,6 +1,6 @@
 import type { Principal } from "@evoloop/contracts";
 import { ownSessionAskRequest } from "@evoloop/contracts/own-session-questions";
-import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
+import { ownSessionActionRequest, ownSessionCreateRequest, ownSessionEndRequest, ownSessionModelRequest, ownSessionRenameRequest } from "@evoloop/contracts/own-sessions";
 import { DomainError } from "@evoloop/contracts/ports";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -57,6 +57,10 @@ export function registerOwnSessionRoutes(app: FastifyInstance, service: OwnSessi
   app.post(`${base}/:id/rename`, async request => {
     const t = target(request);
     return service.rename(t.principal, t.projectId, t.id, parse(ownSessionRenameRequest, request.body));
+  });
+  app.post(`${base}/:id/model`, async request => {
+    const t = target(request);
+    return service.model(t.principal, t.projectId, t.id, parse(ownSessionModelRequest, request.body));
   });
   app.post(`${base}/:id/end`, async request => {
     const t = target(request);
