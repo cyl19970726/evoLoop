@@ -1,12 +1,14 @@
 import { RuntimeProtocolError, type RuntimeBinding, type RuntimeHistoryItem } from "@evoloop/contracts/runtime";
 import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, WorkspaceMessage, WorkspaceState,
   WorkspaceTurn } from "@evoloop/contracts/session-timeline";
+import type { LedgerCommand } from "./command.js";
 import type { LedgerTurn } from "./ledger.js";
 
 /**
  * Session timeline history read from the adapter's own Turn ledger. The ledger is what the adapter observed from the
  * SDK stream for each Turn it started: the prompt, assistant text, tool-call identities, thinking blocks, the final
- * answer and the settled usage. Tool inputs and outputs are not stored, so no original tool detail exists.
+ * answer and the settled usage. Of what tools were given and said, only the commands of an own Session and their output are stored, without
+ * credentials and cut; of any other tool no original detail exists.
  */
 const PREVIEW_BYTES = 4096;
 const SELECTED_BYTES = 1_000_000;
@@ -28,7 +30,7 @@ function turnState(turn: LedgerTurn, live: boolean): WorkspaceState {
 function entriesOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean, observedAt: string, detailItemId?: string): WorkspaceEntry[] {
   const state = turnState(turn, live);
   const items: RuntimeHistoryItem[] = [{ id: turn.turnId, type: "userMessage", content: [{ type: "text", text: turn.input }] }, ...turn.items];
-  return items.map((item, position) => entryOfItem(binding, turn, item, position, state, observedAt, detailItemId));
+  return items.map((item, position) => entryOfItem(binding, turn, item, position, state, observedAt, detailItemId, turn.commands.get(item.id)));
 }
 
 /**
@@ -36,7 +38,7 @@ function entriesOf(binding: RuntimeBinding, turn: LedgerTurn, live: boolean, obs
  * step the next page read returns. `state` is the Turn's: a tool call of a running Turn is shown running until its result arrives.
  */
 export function entryOfItem(binding: RuntimeBinding, turn: Pick<LedgerTurn, "turnId" | "input" | "operationId" | "startedAt">, item: RuntimeHistoryItem,
-  position: number, state: WorkspaceState, observedAt: string, detailItemId?: string): WorkspaceEntry {
+  position: number, state: WorkspaceState, observedAt: string, detailItemId?: string, command?: LedgerCommand): WorkspaceEntry {
   {
     const thread = binding.nativeThreadId;
     const id = `native:${thread}:${turn.turnId}:${item.id}`;
@@ -70,6 +72,14 @@ export function entryOfItem(binding: RuntimeBinding, turn: Pick<LedgerTurn, "tur
     }
     if (item.type === "toolCall") {
       const name = safeName(item.name) ?? "Tool";
+      if (command) {
+        // The same as a Codex command, so that everything that reads those reads these: the page, the terminal's list, the checks.
+        const { end } = command, over = end && end.state !== "background" ? end : null, chosen = detailItemId === item.id;
+        return { ...base, kind: "tool", nativeKind: "commandExecution", name, summary: name, preview: command.preview, ...(command.commandStart ? { commandStart: command.commandStart } : {}),
+          occurredAt: command.startedAt, state: over ? over.state as WorkspaceState : state === "running" ? "running" : "unknown", exitCode: over?.exitCode ?? null,
+          durationMs: over ? Math.max(0, Date.parse(over.at) - Date.parse(command.startedAt)) : null, detailAvailable: true, detailReason: null,
+          ...(chosen ? { truncated: !!command.cut || !!end?.cut, detail: { input: command.text, output: end?.output ?? null, error: null, resources: [] } } : {}) };
+      }
       return { ...base, kind: "tool", name, summary: name, state: state === "running" ? "running" : state === "completed" ? "completed" : "unknown",
         durationMs: null, exitCode: null, detailAvailable: false,
         detailReason: "Claude 工具的原始输入与输出不保存在运行记录中。" };

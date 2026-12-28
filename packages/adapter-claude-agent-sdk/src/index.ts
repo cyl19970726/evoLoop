@@ -8,8 +8,10 @@ import type { NativeWorkspacePage, NativeWorkspaceReadOptions, WorkspaceEntry, W
 import type { CapabilityTrialTurn, CapabilityTrialTurnResult, ProviderProbeResult, RuntimeApprovalRequest, RuntimeBinding, RuntimeCapabilities, RuntimeEvent, RuntimeHistoryItem,
   RuntimeModelList, RuntimePage, RuntimePort, RuntimeSessionSpec, RuntimeSkillPlan, RuntimeTurn } from "@evoloop/contracts/runtime";
 import { ownerOf, RuntimeLocalBusyError, RuntimeNotSentError, RuntimeProtocolError, RuntimeUnknownError } from "@evoloop/contracts/runtime";
+import { isOwnSessionScope } from "@evoloop/contracts/own-session-store";
 import type { ExecutionProfileSnapshot } from "@evoloop/contracts/session-recovery";
 import { classifyResult, failure, thinkingTokensOf, turnCost, turnThinking, usageOf, usd, type ObservedResult } from "./classify.js";
+import { backgroundEnd, endOf, keptCommand, liveTail, type CommandEnd, type CommandText, type LedgerCommand } from "./command.js";
 import { StreamedBlocks, type StreamedChange } from "./stream.js";
 import { entryOfItem, readLedgerWorkspace } from "./workspace.js";
 import { observeInit, planSkillsOf, readInstructions, skillSettingsOf, systemPromptOf, verifySkillPlan, type ContextMode, type TurnContext } from "./context.js";
@@ -110,8 +112,13 @@ export interface ClaudeAgentSdkAdapterOptions {
    * before it is sent.
    */
   sessionInstructions?: (binding: RuntimeBinding) => string | null | Promise<string | null>;
+  /** How commands are told, and credentials taken out of them. Without it no command is kept, not even in an own Session. */
+  commandText?: CommandText;
   now?: () => Date;
 }
+
+/** A tool call with no result yet, or a command left running. `ran`: the command of an own Session; its `line`, as it was run, is never written down. */
+interface OpenTool { item: RuntimeHistoryItem; ran?: { line: string; command: LedgerCommand; words: CommandText } }
 
 interface LiveTurn {
   projectId: string; nativeSessionId: string; turnId: string;
@@ -138,7 +145,7 @@ interface LiveTurn {
   previousThinking: number | null;
   settled: boolean;
   /** Tool calls seen in this Turn and not yet answered, by call ID, so the result can complete the step the live stream showed running. */
-  openTools: Map<string, RuntimeHistoryItem>;
+  openTools: Map<string, OpenTool>;
   /** The text and thinking blocks the model is writing, and the names of the finished ones. */
   blocks: StreamedBlocks;
   /** The last Item written to the ledger; the final answer usually repeats it. */
@@ -247,7 +254,12 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
   }
   isReady(): boolean { return this.ready && !this.closed; }
   onDisconnect(listener: (reason: string) => void): () => void { this.disconnects.add(listener); return () => this.disconnects.delete(listener); }
-  onEvent(_listener: (event: RuntimeEvent) => void): () => void { return () => undefined; }
+  private readonly events = new Set<(event: RuntimeEvent) => void>();
+  /**
+   * The end of each command of an own Session, whole as it was run: the checks are told by it. No thread is named: these are no events of the Codex
+   * connection, and what is recorded about that one goes by the thread.
+   */
+  onEvent(listener: (event: RuntimeEvent) => void): () => void { this.events.add(listener); return () => this.events.delete(listener); }
   private readonly workspaceUpdates = new Set<(event: WorkspaceRuntimeUpdate) => void>();
   /**
    * Live steps of a running Turn: text and thinking as the model writes them, tool calls as they are observed, a tool call completed by its result,
@@ -264,8 +276,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     for (const listener of this.workspaceUpdates) try { listener(event); } catch { /* an observer cannot break the Turn */ }
   }
   /** One observed item as a live entry; the Turn's own input text is not needed for anything but the user message, which is not emitted. */
-  private liveEntry(binding: RuntimeBinding, live: LiveTurn, item: RuntimeHistoryItem, state: WorkspaceState): WorkspaceEntry {
-    const entry = entryOfItem(binding, { turnId: live.turnId, input: "", operationId: live.turnId, startedAt: this.now() }, item, 0, state, this.now());
+  private liveEntry(binding: RuntimeBinding, live: LiveTurn, item: RuntimeHistoryItem, state: WorkspaceState, command?: LedgerCommand): WorkspaceEntry {
+    const entry = entryOfItem(binding, { turnId: live.turnId, input: "", operationId: live.turnId, startedAt: this.now() }, item, 0, state, this.now(), undefined, command);
     entry.freshness = "live";
     entry.order = { kind: "live-item", key: entry.id, position: null, generation: null };
     return entry;
@@ -588,7 +600,7 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const released = new Promise<void>(resolveRelease => { release = resolveRelease; });
     const live: LiveTurn = { binding, projectId: binding.projectId, nativeSessionId: binding.nativeSessionId, turnId: randomUUID(),
       controller: new AbortController(), query: null, child: null, sent: false, blocked: false, onSent: null,
-      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, RuntimeHistoryItem>(), blocks: new StreamedBlocks(), lastItem: null,
+      interruptRequested: false, closing: false, assistantError: null, observedModel: null, subagentModels: new Set<string>(), previousCumulative: null, previousThinking: null, settled: false, openTools: new Map<string, OpenTool>(), blocks: new StreamedBlocks(), lastItem: null,
       context: { mode: this.options.contextMode ?? "project", plan: null, allowedSkills: null, instructions: null, sessionInstructions: null }, observed: false,
       release, done: Promise.resolve() };
     // Registered before any await so a concurrent read never mistakes this start for an orphan.
@@ -748,7 +760,8 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
         if (message.type === "system" && message.subtype === "init") await this.observeCapabilities(live, message);
         else if (message.type === "assistant" && message.parent_tool_use_id === null) await this.observeAssistant(live, message, binding);
         else if (message.type === "stream_event") { if (message.parent_tool_use_id === null) this.emitStreamed(binding, live, live.blocks.accept(message.event, message.uuid)); }
-        else if (message.type === "user" && message.parent_tool_use_id === null) this.observeToolResults(binding, live, message);
+        else if (message.type === "user" && message.parent_tool_use_id === null) await this.observeToolResults(binding, live, message);
+        else if (message.type === "system" && message.subtype === "task_notification") await this.observeBackground(binding, live, message);
         // A subagent's own messages carry the model it answered with; only its model is kept, never its content.
         else if (message.type === "assistant") { const child = safeModel((message as { message?: { model?: unknown } }).message?.model); if (child) live.subagentModels.add(child); }
         else if (message.type === "result" && !live.settled && live.sent && this.answers(live, message)) {
@@ -820,19 +833,51 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     } catch { /* a missing observation reads as not observed; it never changes the Turn outcome */ }
   }
 
-  /** A tool result completes the step the live stream showed running (failed when the result is an error). Nothing of its content is kept. */
-  private observeToolResults(binding: RuntimeBinding, live: LiveTurn, message: { message?: { content?: unknown } }): void {
+  /**
+   * A tool result completes the step the live stream showed running (failed when the result is an error). Nothing of its content is kept but what a
+   * command of an own Session said.
+   */
+  private async observeToolResults(binding: RuntimeBinding, live: LiveTurn, message: { message?: { content?: unknown }; tool_use_result?: unknown }): Promise<void> {
     const content: unknown[] = Array.isArray(message.message?.content) ? message.message.content as unknown[] : [];
     for (const block of content) {
-      const value = block as { type?: unknown; tool_use_id?: unknown; is_error?: unknown };
+      const value = block as { type?: unknown; tool_use_id?: unknown; is_error?: unknown; content?: unknown };
       if (value.type !== "tool_result" || !nonempty(value.tool_use_id)) continue;
-      const item = live.openTools.get(value.tool_use_id);
-      if (!item) continue;
-      live.openTools.delete(value.tool_use_id);
+      const open = live.openTools.get(value.tool_use_id);
+      if (!open) continue;
+      const { item } = open;
+      if (open.ran) {
+        // What the program reports beside the message is about its only result.
+        const end = endOf(value, content.length === 1 ? message.tool_use_result : undefined, open.ran.words);
+        if (end.state !== "background") live.openTools.delete(item.id);
+        await this.commandEnded(binding, live, item, open.ran, end);
+        continue;
+      }
+      live.openTools.delete(item.id);
       const entry = this.liveEntry(binding, live, item, "completed");
       if (value.is_error === true && entry.kind === "tool") entry.state = "failed";
       this.emitWorkspace(binding, live, { kind: "entry", entry });
     }
+  }
+
+  /** The end of a command that was left running. One that was only slow is told of in the same way, before its result: that says more. */
+  private async observeBackground(binding: RuntimeBinding, live: LiveTurn, message: { tool_use_id?: string; status?: unknown; summary?: unknown; output_file?: unknown }): Promise<void> {
+    const open = message.tool_use_id ? live.openTools.get(message.tool_use_id) : undefined, before = open?.ran?.command.end;
+    if (!open?.ran || !before) return;
+    live.openTools.delete(open.item.id);
+    await this.commandEnded(binding, live, open.item, open.ran, await backgroundEnd(message, before, open.ran.words));
+  }
+  private async commandEnded(binding: RuntimeBinding, live: LiveTurn, item: RuntimeHistoryItem, { line, command }: NonNullable<OpenTool["ran"]>, end: CommandEnd): Promise<void> {
+    const at = this.now();
+    command.end = { ...end, at };
+    try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "command.ended", at, turnId: live.turnId, itemId: item.id, end }); }
+    catch { /* a missing end does not change the Turn outcome: the command reads as one of which it is not known */ }
+    const entry = this.liveEntry(binding, live, item, "running", command);
+    if (entry.kind === "tool" && end.output) { const tail = liveTail(end.output); entry.outputTail = tail.value; entry.outputTruncated = tail.truncated || !!end.cut; }
+    this.emitWorkspace(binding, live, { kind: "entry", entry });
+    if (end.state === "background") return;
+    const event: RuntimeEvent = { method: "item/completed", projectId: binding.projectId, sessionId: binding.sessionId, turnId: live.turnId, params: { turnId: live.turnId,
+      item: { type: "commandExecution", id: item.id, command: line, cwd: binding.cwd, exitCode: end.exitCode, status: end.state } } };
+    for (const listener of this.events) try { listener(event); } catch { /* an observer cannot break the Turn */ }
   }
 
   private async observeAssistant(live: LiveTurn, message: SDKAssistantMessage, binding?: RuntimeBinding): Promise<void> {
@@ -841,25 +886,30 @@ export class ClaudeAgentSdkAdapter implements RuntimePort {
     const answered = safeModel(message.message?.model);
     if (answered) live.observedModel = answered;
     const content: unknown[] = Array.isArray(message.message?.content) ? message.message.content : [];
-    const items: RuntimeHistoryItem[] = [];
+    const items: RuntimeHistoryItem[] = [], lines = new Map<string, string>(), words = isOwnSessionScope(live.binding.authorizationScope) ? this.options.commandText : undefined;
     content.forEach(block => {
-      const value = block as { type?: unknown; text?: unknown; id?: unknown; name?: unknown; thinking?: unknown };
+      const value = block as { type?: unknown; text?: unknown; id?: unknown; name?: unknown; thinking?: unknown; input?: { command?: unknown } | null };
       // Thinking text exactly as Claude returned it. Omitted (empty) or redacted thinking is recorded as unreadable,
       // never filled in; the signature and redacted data are not stored.
       if (value.type === "thinking" || value.type === "redacted_thinking") items.push({ id: live.blocks.finish(message.message.id, message.uuid, value.type, typeof value.thinking === "string" ? value.thinking : ""), type: "reasoning",
         source: "thinking", text: value.type === "thinking" && typeof value.thinking === "string" && value.thinking.trim() ? value.thinking : null,
         redacted: value.type === "redacted_thinking" });
       else if (value.type === "text" && nonempty(value.text)) items.push({ id: live.blocks.finish(message.message.id, message.uuid, "text", value.text), type: "agentMessage", text: value.text, phase: "commentary" });
-      // Tool input can carry file contents or secrets; only the call identity is kept.
-      else if (value.type === "tool_use" && nonempty(value.id)) items.push({ id: value.id, type: "toolCall", name: nonempty(value.name) ? value.name : null });
+      // Tool input can carry file contents or secrets; only the call identity is kept, and in an own Session, which nobody but the owner reads, the command.
+      else if (value.type === "tool_use" && nonempty(value.id)) {
+        items.push({ id: value.id, type: "toolCall", name: nonempty(value.name) ? value.name : null });
+        if (value.name === "Bash" && nonempty(value.input?.command)) lines.set(value.id, value.input.command);
+      }
     });
     for (const item of items) {
-      try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at: this.now(), turnId: live.turnId, item }); }
+      const at = this.now(), line = words && lines.get(item.id), kept = words && line ? keptCommand(line, words) : undefined;
+      const ran = words && line && kept ? { line, words, command: { ...kept, startedAt: at, end: null } } : undefined;
+      try { await this.ledger.append(live.projectId, live.nativeSessionId, { kind: "item", at, turnId: live.turnId, item, ...(kept ? { command: kept } : {}) }); }
       catch { /* a missing progress item does not change the Turn outcome */ }
       live.lastItem = item;
       if (binding) {
-        if (item.type === "toolCall") live.openTools.set(item.id, item);
-        this.emitWorkspace(binding, live, { kind: "entry", entry: this.liveEntry(binding, live, item, item.type === "toolCall" ? "running" : "completed") });
+        if (item.type === "toolCall") live.openTools.set(item.id, { item, ...(ran ? { ran } : {}) });
+        this.emitWorkspace(binding, live, { kind: "entry", entry: this.liveEntry(binding, live, item, item.type === "toolCall" ? "running" : "completed", ran?.command) });
       }
     }
   }

@@ -1,0 +1,119 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { RuntimeBinding, RuntimeEvent } from "@evoloop/contracts/runtime";
+import type { WorkspaceTool } from "@evoloop/contracts/session-timeline";
+import { ClaudeAgentSdkAdapter } from "../src/index.js";
+
+const fake = fileURLToPath(new URL("./fake-claude.mjs", import.meta.url));
+
+/** Stand-ins: the coordinator hands in what tells the other engine's commands. */
+const redact = (text: string) => text.replace(/\w+(?:TOKEN|WORD|KEY)=\S+/g, "[redacted]");
+const words = { redact, preview: (command: string) => command.includes("\n") ? { preview: "the short line", commandStart: `${command.split("\n")[0]}\n…` } : { preview: redact(command) } };
+
+/** One Turn of a Session in which Claude ran commands, with all that was said about it. */
+async function commandsTurn(authorizationScope: string, commandText: typeof words | null = words) {
+  const root = await mkdtemp(join(tmpdir(), "evoloop-claude-")), configDir = join(root, "config"), cwd = join(root, "work");
+  await mkdir(cwd);
+  let clock = Date.parse("2026-12-29T00:00:00.000Z");
+  const adapter = new ClaudeAgentSdkAdapter({ configDir, executable: fake, environment: { PATH: process.env.PATH, HOME: process.env.HOME, FAKE_CLAUDE_MODE: "commands" },
+    envPassthrough: ["FAKE_CLAUDE_MODE"], ...(commandText ? { commandText } : {}), verifyBinding: async () => true, startTimeoutMs: 15_000, now: () => new Date(clock += 1000) });
+  await adapter.open();
+  const live: WorkspaceTool[] = [], events: RuntimeEvent[] = [], operation = randomUUID();
+  const binding: RuntimeBinding = await adapter.create({ actorId: "maintainer", sessionId: randomUUID(), roleId: "builder", projectId: randomUUID(), cwd,
+    authorizationScope, sandbox: "danger-full-access", approvalPolicy: "never" });
+  adapter.onWorkspaceUpdate(update => { if (update.kind === "entry" && update.entry.kind === "tool") live.push(update.entry); });
+  adapter.onEvent(event => events.push(event));
+  const turn = await adapter.startTurn(binding, `[evoloop-run-operation:${operation}]\nDo the task`, operation);
+  for (const until = Date.now() + 15_000; !(await adapter.listTurns(binding)).data[0]?.completedAtUtc;) {
+    if (Date.now() > until) throw new Error("the Turn did not end");
+    await new Promise(done => setTimeout(done, 25));
+  }
+  const history = await adapter.readWorkspaceHistory(binding), steps = history.entries.filter((entry): entry is WorkspaceTool => entry.kind === "tool");
+  const opened = async (itemId: string) => (await adapter.readWorkspaceHistory(binding, { turnId: turn.id, itemId, detail: true, limit: 1 })).entries[0] as WorkspaceTool;
+  const items = (await adapter.listItems(binding, turn.id)).data;
+  const written = (await Promise.all((await readdir(configDir, { recursive: true })).filter(name => name.endsWith(".jsonl")).map(name => readFile(join(configDir, name), "utf8")))).join("");
+  return { binding, turn, live, events, history, steps, opened, items, written, step: (id: string) => steps.find(step => step.nativeItemId === id)!,
+    close: async () => { await adapter.close(); await rm(root, { recursive: true, force: true }); } };
+}
+const own = `own-session:${randomUUID()}`;
+
+test("an own Session shows the commands Claude ran, how each came out, how long it took, and what it said", async () => {
+  const t = await commandsTurn(own);
+  try {
+    assert.deepEqual(t.steps.filter(step => step.nativeKind === "commandExecution").map(step => [step.nativeItemId, step.state, step.exitCode]), [
+      ["passed", "completed", 0], ["broke", "failed", 2], ["silent", "failed", 7],
+      // It ended with 1, which nobody says: a 0 would be made up.
+      ["nothing", "completed", null], ["refused", "declined", null], ["stopped", "failed", null], ["picture", "completed", 0], ["long", "completed", 0], ["slow", "completed", 0],
+      // Left running as the Turn ended: whether it still does is not known.
+      ["served", "unknown", null], ["tested", "failed", 4]]);
+    const passed = t.step("passed");
+    assert.deepEqual([passed.name, passed.preview, passed.detailAvailable, passed.detailReason], ["Bash", "[redacted] npm test", true, null]);
+    assert.ok(Date.parse(passed.occurredAt!) > 0 && passed.durationMs! > 0 && passed.durationMs! < 10_000, "when it began and how long it took");
+    assert.equal(t.step("served").durationMs, null);
+    assert.equal(t.steps.every(step => step.detail === undefined), true, "the list has no output");
+    assert.deepEqual((await t.opened("passed")).detail, { input: "[redacted] npm test", output: "ok\n[redacted] done", error: null, resources: [] });
+    assert.equal((await t.opened("broke")).detail!.output, "src/a.ts: Exit code 9");
+    assert.equal((await t.opened("silent")).detail!.output, null);
+    assert.equal((await t.opened("nothing")).detail!.output, null, "`no output` is the program's word, not the command's");
+    assert.equal((await t.opened("refused")).detail!.output, "Blocked: sleep 600");
+    assert.equal((await t.opened("picture")).detail!.output, null);
+    assert.equal((await t.opened("tested")).detail!.output, "one\n[redacted] two", "what it said after it went to the background");
+  } finally { await t.close(); }
+});
+
+test("a long command and a long output are cut, and it is said that they are", async () => {
+  const t = await commandsTurn(own);
+  try {
+    const long = await t.opened("long"), { input, output } = long.detail!;
+    assert.deepEqual([t.step("long").preview, t.step("long").commandStart], ["the short line", "cat > a.txt <<'END'\n…"]);
+    assert.ok(Buffer.byteLength(input!) < 9_000 && Buffer.byteLength(output!) < 9_000);
+    assert.match(input!, /^cat > a\.txt[\s\S]*没有留下/);
+    assert.match(output!, /^first line\n[\s\S]*没有留下[\s\S]*\nlast line$/);
+    assert.doesNotMatch(output!, /\ufffd/, "no character is cut in two");
+    assert.deepEqual([long.truncated, (await t.opened("passed")).truncated, t.history.partial], [true, false, false]);
+  } finally { await t.close(); }
+});
+
+test("a command shows as it runs, under the identity the history keeps", async () => {
+  const t = await commandsTurn(own);
+  try {
+    const seen = (id: string) => t.live.filter(entry => entry.nativeItemId === id).map(entry => [entry.nativeKind, entry.state, entry.exitCode, entry.outputTail]);
+    assert.deepEqual(seen("passed"), [["commandExecution", "running", null, undefined], ["commandExecution", "completed", 0, "ok\n[redacted] done"]]);
+    assert.deepEqual(seen("slow"), [["commandExecution", "running", null, undefined], ["commandExecution", "completed", 0, "slept"]]);
+    assert.deepEqual(seen("served"), [["commandExecution", "running", null, undefined], ["commandExecution", "running", null, undefined]]);
+    assert.deepEqual(seen("tested").map(([, state, code]) => [state, code]), [["running", null], ["running", null], ["failed", 4]]);
+    for (const entry of t.live) { const kept = t.step(entry.nativeItemId!); assert.equal(entry.id, kept.id); assert.equal(entry.occurredAt, kept.occurredAt); }
+    // For the checks, which are told by the whole line: in this process only, and not under a thread, which would put them down to the Codex connection.
+    assert.deepEqual(t.events.map(({ method, projectId, sessionId, threadId, turnId, params }) => ({ method, projectId, sessionId, threadId, turnId, item: (params as { item: Record<string, unknown> }).item }))[0], {
+      method: "item/completed", projectId: t.binding.projectId, sessionId: t.binding.sessionId, threadId: undefined, turnId: t.turn.id,
+      item: { type: "commandExecution", id: "passed", command: "API_TOKEN=abc123 npm test", cwd: t.binding.cwd, exitCode: 0, status: "completed" } });
+    assert.deepEqual(t.events.map(event => { const { item } = event.params as { item: { id: string; exitCode: number | null } }; return `${item.id} ${item.exitCode}`; }), ["passed 0", "broke 2", "silent 7",
+      "nothing null", "refused null", "stopped null", "picture 0", "long 0", "slow 0", "tested 4"], "one that goes on in the background is not over");
+  } finally { await t.close(); }
+});
+
+test("no secret of a command is written down, and what was written before is still what the Turn's items are", async () => {
+  const t = await commandsTurn(own);
+  try {
+    assert.doesNotMatch(t.written, /abc123|hunter2|API_KEY=abc/);
+    assert.deepEqual(t.items.filter(item => (item as { type: string }).type === "toolCall").slice(0, 2), [{ id: "passed", type: "toolCall", name: "Bash" }, { id: "broke", type: "toolCall", name: "Bash" }]);
+    // A call without a command ran nothing.
+    assert.deepEqual([t.step("wrong").nativeKind, t.live.filter(entry => entry.nativeItemId === "wrong").map(entry => entry.state)], ["toolCall", ["running", "failed"]]);
+  } finally { await t.close(); }
+});
+
+for (const [name, scope, commandText] of [["of a seat's commands nothing is kept but that there was one", "project", words],
+  ["nor of an own Session's where nothing takes out what is secret", own, null]] as const) test(name, async () => {
+  const t = await commandsTurn(scope, commandText);
+  try {
+    assert.ok(t.steps.length > 10 && t.steps.every(step => step.nativeKind === "toolCall" && step.preview === undefined && step.exitCode === null && step.durationMs === null && !step.detailAvailable));
+    assert.deepEqual(t.live.filter(entry => entry.nativeItemId === "broke").map(entry => [entry.nativeKind, entry.state, entry.outputTail]), [["toolCall", "running", undefined], ["toolCall", "failed", undefined]]);
+    assert.doesNotMatch(JSON.stringify([t.live, t.steps, t.items, t.written]), /npm|grep|a\.ts|Exit code|last line|slept/);
+    assert.deepEqual(t.events, []);
+  } finally { await t.close(); }
+});

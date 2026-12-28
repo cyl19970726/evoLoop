@@ -412,7 +412,7 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 **经使用者同意的放宽（2026-12-15，原话“同意，只给能看详情的人”）：** 搜索词和命令输出末尾以前不进入实时流和条目。现在先脱敏（密钥、令牌格式；拼接后再脱敏，跨两段的密钥也遮得住），且只给能打开这一步原始详情的读者——有 Session 类别并在 `sessionIds` 范围内。只有项目成员身份或范围之外的读者，条目里的摘要只剩“Web search”，看不到 `search`、`outputTail` 和预览。文件改动的 diff 原文仍然只走详情读取。
 
-Claude 适配器现在也推送实时步骤（Turn 开始、正文和思考的逐字增量、工具调用及其结果完成或失败、Turn 结束与失败原因），身份与历史读取一致；它没有命令的流式输出，所以 Claude 一侧的 `outputTail` 为空。
+Claude 适配器现在也推送实时步骤（Turn 开始、正文和思考的逐字增量、工具调用及其结果完成或失败、Turn 结束与失败原因），身份与历史读取一致；它没有命令的流式输出：自己开的会话里，命令跑完才有 `outputTail`；团队席位一直为空。
 
 ### 一个输入 ID 只表示一个意图
 
@@ -549,7 +549,15 @@ Codex 一列有几项取决于运行配置 `runtime.protocolVersion` 选的协�
 
 ### Claude 适配器账本
 
-**账本里存什么。** 适配器账本在专用 Claude 配置目录下的 `evoloop-ledger/<project>/<native-session>.jsonl`，是本机私有运行材料，不进 Git。它保存输入、回复、工具调用名，以及每个 thinking 块的可读文字，即 Claude 以 `--thinking-display summarized` 返回的摘要原文。thinking 块的签名、`redacted_thinking` 的密文都不保存，空块和加密块只记“不可读”；工具的输入与输出不保存。账本只追加、适配器不删除，所以思考文字的保留期与账本相同：随该 Session 的专用配置目录一直保留，直到运维按本机运行材料的方式清理。
+**账本里存什么。** 适配器账本在专用 Claude 配置目录下的 `evoloop-ledger/<project>/<native-session>.jsonl`，是本机私有运行材料，不进 Git。它保存输入、回复、工具调用名，以及每个 thinking 块的可读文字，即 Claude 以 `--thinking-display summarized` 返回的摘要原文。thinking 块的签名、`redacted_thinking` 的密文都不保存，空块和加密块只记“不可读”；工具的输入与输出不保存，只有自己开的会话记它跑的命令（见下一段）。账本只追加、适配器不删除，所以思考文字的保留期与账本相同：随该 Session 的专用配置目录一直保留，直到运维按本机运行材料的方式清理。
+
+**自己开的会话记 Claude 跑的命令。** 和 Codex 的命令一样看得到：命令、过没过、退出码、输出、什么时候开始、用了多久（`nativeKind: "commandExecution"`，全文用 `timeline/items/:itemId` 读）。只有开的人看得到。团队席位照旧只记工具名。写法在 `packages/adapter-claude-agent-sdk/src/command.ts`。
+
+- 先去掉密钥再截短，再写进账本。命令最多留 8 KB；输出留开头 2 KB 和末尾 6 KB，中间写明没有留下。
+- 退出码是从 Claude Code 的话里认出来的，它没有单独一格。没过的，结果开头写着 `Exit code N`。`grep` 没找到、`diff` 有差别、`test` 不成立时，它不说退了几，这里就留空，不写 0。
+- 到点了或放到后台的命令，在这一轮里算还在跑，等它报跑完了再写结果。一轮说完它还没完，就写不知道：Claude Code 一轮一个进程，一轮完了它也跟着停。
+- 只看主线。子代理跑的命令、别的工具（读、改、搜）的输入和输出都不记。
+- 退回旧版本读得了：旧版本不认识的格子和记录会跳过，只剩工具名。升级前跑过的命令也只有工具名。
 
 **谁能读。** 只有一条路：协调服务的会话时间线（`work timeline`、工作台智能体页），每次请求都核对读者有该项目的 Session 类别，并受 `sessionIds` 范围限制；项目普通成员只看到存在、状态和一般对话。思考内容不进入 Run 结果、Run 轨迹、普通消息回复、Leader 通知或通知包。原生 Claude 转录（`projects/*.jsonl`）由 Claude Code 自己保存，不在此范围内。
 

@@ -167,6 +167,31 @@ function turn(message) {
     result({ subtype: "success", is_error: false, result: `done: ${text.slice(0, 60)}`, terminal_reason: "completed" });
     return;
   }
+  if (mode === "commands") {
+    // As the real program says it (0.3.319, tried 2026-12-29): no exit code of its own; a failure begins its text with one, `grep` that found nothing is no failure and does not say 1.
+    const said = (id, content, isError, reported) => out({ type: "user", parent_tool_use_id: null, uuid: randomUUID(), session_id: sessionId,
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] }, tool_use_result: reported });
+    const ran = (id, command, content, isError, reported) => { assistant([{ type: "tool_use", id, name: "Bash", input: { command, description: "x" } }]); said(id, content, isError, reported); };
+    const plain = (stdout, more = {}) => ({ stdout, stderr: "", interrupted: false, isImage: false, noOutputExpected: false, ...more });
+    const notice = (id, status, summary, file = "") => out({ type: "system", subtype: "task_notification", task_id: `task-${id}`, tool_use_id: id, status, summary, output_file: file, uuid: randomUUID(), session_id: sessionId });
+    ran("passed", "API_TOKEN=abc123 npm test", "ok\nPASSWORD=hunter2 done", false, plain("ok\nPASSWORD=hunter2 done"));
+    ran("broke", "npm run lint", "Exit code 2\nsrc/a.ts: Exit code 9", true, "Error: Exit code 2\nsrc/a.ts: Exit code 9");
+    ran("silent", "exit 7", "Exit code 7", true, "Error: Exit code 7");
+    ran("nothing", "echo a | grep b", "(Bash completed with no output)", false, plain("", { returnCodeInterpretation: "No matches found" }));
+    ran("refused", "sleep 600", "<tool_use_error>Blocked: sleep 600</tool_use_error>", true, "Error: Blocked: sleep 600");
+    ran("stopped", "npm run build", "[Request interrupted by user for tool use]", true, "Error: [Request interrupted by user for tool use]");
+    ran("picture", "cat a.png", [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }], false, plain("data:image/png;base64,AAAA", { isImage: true }));
+    ran("long", `cat > a.txt <<'END'\n${"x".repeat(20_000)}\nEND\nwc -c a.txt`, "cut by the program", false, plain(`first line\n${"长".repeat(9_000)}\nlast line`));
+    // A notice may also come before the result of one that was only slow: that is not the end of it.
+    assistant([{ type: "tool_use", id: "slow", name: "Bash", input: { command: "sleep 3" } }]); notice("slow", "completed", "x"); said("slow", "slept", false, plain("slept"));
+    assistant([{ type: "tool_use", id: "wrong", name: "Bash", input: { cmd: "echo x" } }]); said("wrong", "<tool_use_error>InputValidationError</tool_use_error>", true, "InputValidationError");
+    ran("served", "npm run dev", "Command running in background with ID: 1", false, plain("", { backgroundTaskId: "1" }));
+    ran("tested", "npm run all", "one\nCommand did not complete within its 120s timeout and was moved to the background", false, plain("one", { backgroundTaskId: "2", timedOutAfterMs: 120000 }));
+    writeFileSync(`${process.cwd()}/tested.output`, "one\nAPI_KEY=abc two\n");
+    notice("tested", "failed", 'Background command "exit code 3" failed with exit code 4', `${process.cwd()}/tested.output`);
+    result({ subtype: "success", result: "Done.", terminal_reason: "completed" });
+    return;
+  }
   if (mode === "thinking") {
     // Like a real Turn with summarized thinking: readable thinking, an omitted (empty) block and a redacted one.
     // The cumulative thinking total grows by 40 per Turn and is reported per model, like the CLI's modelUsage.
