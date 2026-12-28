@@ -470,7 +470,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
   await t.test("what stopped was at a Task by the service's own note: only the Task's name is said, not the note with its number", async t => {
     const note = `任务「订单导出加备注列」（${uuid(300)}）派给你了，派的人：owner。`, origin = { kind: "message", id: uuid(91), taskId: uuid(300), taskRevisionId: null, initiatingActorId: "owner" };
     const chat = chatOf([{ ...words("q", note), origin }, step(1)], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
-    const { page } = await open(t, dist, { chat, recovery: { ...stopped(true), causeTaskId: uuid(300) } });
+    const { page } = await open(t, dist, { ...stoppedDay({ ...stopped(true), causeTaskId: uuid(300) }), chat });
     const button = page.getByRole("button", { name: "接着做", exact: true });
     await button.and(page.getByTitle("点了以后让它接着做刚才停下的那件。")).waitFor({ timeout: 3_000 });
     await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "订单导出加备注列：按门店分开导出时也带上" } }));
