@@ -7,6 +7,7 @@ import { LoaderCircle } from "lucide-react";
 import type { Failure as Refusal } from "../../../shared/bridge";
 import { useLink } from "../../data/hooks";
 import { NotDone } from "../../shell/NotDone";
+import { Buddy } from "./Buddy";
 import { goOnWords } from "./goOn";
 import type { Hold } from "./Release";
 import { stepTarget, stoppedWords } from "./rows";
@@ -110,15 +111,16 @@ export function GoButton({ go }: { go: Go }) {
   </>;
 }
 
-function Mark({ mark, title }: { mark: Card["mark"]; title: string }) {
+function Mark({ mark, title, now }: { mark: Card["mark"]; title: string; now: boolean }) {
   if (mark === "spin") return <span role={title ? undefined : "img"} aria-label={title ? undefined : "正在读"} aria-hidden={title ? true : undefined} className="flex flex-none text-muted-foreground">
     <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
   </span>;
+  if (now) return <Buddy mood="stop" mark={mark} />;
   return <span aria-hidden="true" className={`size-[9px] flex-none rounded-full ${mark === "red" ? "bg-destructive" : "bg-warning"}`} />;
 }
 
-/** `watch`: the card the button belongs to, with a box below. It reports where its head is, so that the button can be there while it is out of sight. */
-export function CardHead({ card, go, watch }: { card: Card; go: Go | null; watch: boolean }) {
+/** `now`: it is stopped at this card; an older one is history, and has a dot. `watch`: the card the button belongs to, with a box below. It reports where its head is, so that the button can be there while it is out of sight. */
+export function CardHead({ card, go, watch, now }: { card: Card; go: Go | null; watch: boolean; now: boolean }) {
   const report = useContext(CardSight), head = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState(false);
   useLayoutEffect(() => {
@@ -136,7 +138,7 @@ export function CardHead({ card, go, watch }: { card: Card; go: Go | null; watch
   const here = go && !(watch && away) ? go : null;
   return <>
     <div ref={head} className="flex min-h-[30px] items-center gap-2.5">
-      <Mark mark={card.mark} title={card.title} />
+      <Mark mark={card.mark} title={card.title} now={now} />
       <h3 className="min-w-0 flex-1 truncate font-semibold" title={card.title || undefined}>{card.title}</h3>
       {here && <GoButton go={here} />}
     </div>

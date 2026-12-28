@@ -51,9 +51,11 @@ export interface ComposerExtras {
   /** A place pointed at goes with the next words, and is shown above them until then; not while the small box by it can be seen, which takes what
    * is said about it. `leave`: the person pressed into this box. */
   attach?: { pointed: Pointed | null; point(next: Pointed | null): void; small: boolean; leave(): void };
+  /** Over the box: what happened to this conversation's work outside it. */
+  notice?: ReactNode;
 }
 
-export function Composer({ target, name, busy, hold, go = null, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, carry }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
+export function Composer({ target, name, busy, hold, go = null, onSent, stop, stopping = false, sessionId, placeholder, engine, model, who, attach, notice, carry }: { target: ChatTarget; name: string; busy: boolean; hold: Hold | null; onSent: () => void; /** While it is busy and this person may stop it. */ stop?: Stop;
   /** The button of the latest stop, when it stands in the box. */ go?: Go | null;
   /** A stop was pressed, here or elsewhere, and the Turn has not ended. */ stopping?: boolean; /** The Session the chat reaches now. */ sessionId: string | null; carry?: Carry | undefined } & ComposerExtras) {
   const { id: spaceId } = useSpace(), link = useLink(), [text, setText] = useDraft(chatDraftKey(target));
@@ -175,6 +177,7 @@ export function Composer({ target, name, busy, hold, go = null, onSent, stop, st
 
   return (
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void send(false); }} className="mx-auto w-full max-w-[1192px] flex-none px-7 pb-5 pt-1">
+      {notice}
       {unsent && <p role="alert" className="pb-1.5 text-label text-warning">离线，这句还没发，留在框里。接上以后再按回车。</p>}
       {wrong && <NotDone className="pb-1.5 text-label">{wrong}</NotDone>}
       {stop?.trouble && <p role="alert" className="pb-1.5 text-label text-warning">{stop.trouble}</p>}

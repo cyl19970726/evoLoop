@@ -30,6 +30,36 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     }
   });
 
+  await t.test("what was taken back is said at the foot of the conversation, until it is put back", async t => {
+    const taken = (files: number | null) => ({ range: "uncommitted", base: null, branch: "fix/x", files: [], truncated: false, asOf: at(2), tree: "tree-2", unavailable: null,
+      undo: { available: false, reason: files === null ? "这一轮没有改文件" : "这一轮已经撤销了。", restore: files === null ? null : { undoId: uuid(900), at: at(2), files } } });
+    const { page } = await open(t, dist, { chat: chat(), resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions }, sceneReads: { changes: taken(2) } });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
+    const foot = page.locator("form").getByRole("status").filter({ hasText: "已撤销 2 个文件" });
+    await foot.waitFor({ timeout: 5_000 });
+    // Put back, by whichever way: the service says the changes moved, and the line goes.
+    await page.evaluate((next: unknown) => { (window as any).sceneReads.changes = next; }, taken(null));
+    await push(page, "scene", { what: ["changes"] });
+    await foot.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("it is said as well over one put aside, and a reading of it that fails is asked again", async t => {
+    const taken = { range: "uncommitted", base: null, branch: "fix/x", files: [], truncated: false, asOf: at(2), tree: "tree-2", unavailable: null,
+      undo: { available: false, reason: "这一轮已经撤销了。", restore: { undoId: uuid(900), at: at(2), files: 3 } } };
+    const { page } = await open(t, dist, { chat: chat(), clock: at(10), resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions }, sceneReads: { changes: taken } });
+    await page.evaluate(() => { (window as any).fails = { "scene.read": { code: "UNREACHABLE", message: "没读到。" } }; });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /核对口径/ }).click();
+    const line = page.getByRole("status").filter({ hasText: "已撤销 3 个文件" });
+    await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "scene.read"), undefined, { timeout: 5_000 });
+    await page.evaluate(() => { (window as any).fails = null; });
+    await page.clock.runFor(11_000);
+    await line.first().waitFor({ timeout: 5_000 });
+    // Put aside: there is no box, and the conversation still ends on what was taken back.
+    await push(page, "resource:ownSessions", { ...sessions, data: (sessions.data as any[]).map(item => item.title === "核对口径" ? { ...item, state: "kept", version: 2 } : item) });
+    await page.getByRole("button", { name: "接着做", exact: true }).waitFor({ timeout: 5_000 });
+    await page.getByRole("status").filter({ hasText: "先留着" }).locator("..").getByRole("status").filter({ hasText: "已撤销 3 个文件" }).waitFor({ timeout: 5_000 });
+  });
+
   await t.test("a new one and each that is going are gone into from the side and left again", async t => {
     const { page } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: { "resource:ownOptions": options(true), "resource:ownSessions": sessions } });
     const mine = page.getByRole("navigation", { name: "我的会话" });
