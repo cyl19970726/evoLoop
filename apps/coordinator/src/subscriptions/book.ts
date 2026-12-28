@@ -30,10 +30,11 @@ export function answerOf(line: string): Answer | null {
   const began = typeof t === "string" && /(Z|[+-]\d\d:?\d\d)$/.test(t) ? Date.parse(t) : NaN;
   if (!Number.isFinite(began) || !name || typeof status !== "number") return null;
   const asked = plain(req), first = asked?.split("/", 1)[0] ?? "", thread = plain(value.native_session);
-  return { end: began + Math.min(count(ms), 24 * HOUR), by: known(name) ?? name, wanted: asked === null ? null : known(first) ?? (asked.includes("/") ? first : null), thread, model: plain(value.served) ?? plain(value.model) ?? "",
+  return { end: began + Math.min(count(ms), 24 * HOUR), by: known(name) ?? name, wanted: asked === null ? null : known(first) ?? (asked.includes("/") ? first : null), thread, model: (plain(value.served) ?? plain(value.model) ?? "").split("/").at(-1)!,
     // As the service counts: what came out of the cache was read too. Without it the number would be a hundred times too small.
     inputTokens: count(value.in) + count(value.cache_read) + count(value.cache_write), outputTokens: count(value.out),
-    outcome: status === 200 ? "answered" : status === 499 ? "canceled" : SPENT.has(String(value.err_type)) ? "spent" : "failed" };
+    // An answer that broke off keeps its 200, and says what went wrong beside it.
+    outcome: status === 499 ? "canceled" : SPENT.has(String(value.err_type)) ? "spent" : status === 200 && !value.err && !value.err_type ? "answered" : "failed" };
 }
 
 export interface BookRead { answers: readonly Answer[]; /** When it begins, where that is within what is remembered. */ from: number | null; skipped: number }
@@ -68,8 +69,9 @@ export class GatewayBook {
       }
       offset = await this.forward(handle, offset, size, now);
       if (this.partly && this.from === null && this.answers.length) this.from = this.answers.reduce((first, { end }) => Math.min(first, end), Infinity);
-      const length = Math.min(MARK, offset);
-      this.at = { device, file, offset, mark: await piece(handle, offset - length, length) };
+      const length = Math.min(MARK, offset), mark = await piece(handle, offset - length, length);
+      // Shorter: it was cut while it was read. The next time begins again.
+      this.at = mark.length === length ? { device, file, offset, mark } : null;
       const oldest = now - KEPT_MS;
       this.answers = this.answers.filter(({ end }) => end >= oldest); this.skipped = this.skipped.filter(end => end >= oldest);
       if (this.from !== null && this.from < oldest) { this.from = null; this.partly = false; }

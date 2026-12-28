@@ -1,5 +1,6 @@
 // How much of each subscription was used today, from the book of the gateway (docs/architecture/subscriptions-today.md): made-up books, a made-up clock, made-up Sessions.
 import assert from "node:assert/strict";
+import { truncateSync } from "node:fs";
 import { appendFile, mkdtemp, mkdir, rename, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,7 @@ import type { WorkflowService } from "@evoloop/core";
 import { authConfigSchema } from "../src/auth.js";
 import { buildServer } from "../src/server.js";
 import { answerOf, GatewayBook, type Answer } from "../src/subscriptions/book.js";
-import { besideConfiguration, seesRest, Subscriptions } from "../src/subscriptions/service.js";
+import { besideConfiguration, seesRest, Subscriptions, type SubscriptionsDeps } from "../src/subscriptions/service.js";
 import { dayFinder, sameDay, subscriptionsToday, type OwnUse, type QuotaPause, type Read } from "../src/subscriptions/today.js";
 
 const project = "11111111-1111-4111-8111-111111111111", zone = "Asia/Shanghai";
@@ -40,6 +41,9 @@ test("of a line only what is counted is read; what came out of the cache counts 
   for (const wrong of ["", "{", "[]", "null", "7", "{}", line("2026-12-27T10:00:00").replace('+08:00"', '"'), line("2026-12-27T10:00:00", { by: "" }), line("2026-12-27T10:00:00").replace('"status":200', '"status":"200"')]) assert.equal(answerOf(wrong), null, wrong);
   const outcomes = ([[200], [499], [429, "rate_limit_error"], [429], [429, "usage_limit_reached"], [429, "exceeded_current_quota_error"], [402, "insufficient_balance_error"], [502]] as [number, string?][]).map(([status, err]) => answers(line("2026-12-27T10:00:00", { status, ...(err ? { err } : {}) }))[0]!.outcome);
   assert.deepEqual(outcomes, ["answered", "canceled", "failed", "failed", "spent", "spent", "spent", "failed"]);
+  const broken = JSON.parse(line("2026-12-27T10:00:00")) as object, outcome = (more: object) => answerOf(JSON.stringify({ ...broken, ...more }))?.outcome;
+  assert.deepEqual([outcome({}), outcome({ err: "broke off" }), outcome({ err_type: "invalid_request" }), outcome({ err_type: "usage_limit_reached" })], ["answered", "failed", "failed", "spent"], "a 200 that broke off");
+  assert.equal(answers(line("2026-12-27T10:00:00", { model: "/home/somebody/models/one.gguf" }))[0]!.model, "one.gguf");
   assert.deepEqual(["gpt-9", "codex/gpt-9", "claude-9", "k9", "elsewhere/x", "something"].map(req => answers(line("2026-12-27T10:00:00", { req }))[0]!.wanted), ["codex", "codex", "claude", "kimi", "elsewhere", null]);
   assert.deepEqual(answers(line("2026-12-27T10:00:00", { tokens: [-5, 1.5, 7] })).map(({ inputTokens, outputTokens }) => [inputTokens, outputTokens]), [[7, 0]]);
 });
@@ -61,7 +65,8 @@ test("each Session of this project has its own line; what none of them used is c
 
 test("the four are always there in the same order; another one only when it was used, by the name the gateway has for it", () => {
   assert.deepEqual(today([]).providers.map(({ id, name, state }) => [id, name, state]), [["codex", "ChatGPT", "quiet"], ["claude", "Claude", "quiet"], ["kimi", "Kimi", "quiet"], ["deepseek", "DeepSeek", "quiet"]]);
-  assert.deepEqual(today([line("2026-12-27T09:00:00", { by: "elsewhere" }), line("2026-12-26T14:00:00", { by: "yesterday" })]).providers.map(one => one.id), ["codex", "claude", "kimi", "deepseek", "elsewhere"]);
+  assert.deepEqual(today([line("2026-12-27T09:00:00", { by: "elsewhere" }), line("2026-12-26T14:00:00", { by: "yesterday", thread: "nobody-knows" })]).providers.map(one => one.id), ["codex", "claude", "kimi", "deepseek", "elsewhere"]);
+  for (const named of [{ req: "codex/gpt-9", thread: "nobody-knows" }, { thread: "thread-b" }]) assert.deepEqual(today([line("2026-12-26T14:00:00", { by: "yesterday", ...named })]).providers.map(one => one.id).slice(4), ["yesterday"], "it is named somewhere");
 });
 
 test("spent: it said so and has not answered since; who answers instead is another matter; when it is back only where the provider said when", () => {
@@ -80,6 +85,15 @@ test("spent: it said so and has not answered since; who answers instead is anoth
   // Not through the gateway at all.
   assert.deepEqual(state(today([], { pauses: [pause({ engine: "claude", thread: "direct" })] }), "claude"), ["spent", utc("2026-12-27T10:01:00"), null, utc("2026-12-27T15:00:00")]);
   assert.equal(of(today([], { pauses: [pause({ engine: "claude", thread: null })] }), "claude").state, "quiet", "it is not known who was refused");
+  // A pause can last longer than the book is remembered: then nothing says any more who refused, and it is not put on whoever the engine is named after.
+  const old = [pause({ openedAt: at("2026-12-26T10:00:00"), resetAt: null })];
+  assert.deepEqual([state(today([], { pauses: old }), "codex")[0], state(today([line("2026-12-27T11:00:00", { thread: "thread-b" })], { from: at("2026-12-27T11:00:00"), pauses: [pause()] }), "codex")[0]], ["quiet", "in_use"]);
+  assert.equal(of(today([line("2026-12-27T11:00:00", { by: "deepseek" })], { from: at("2026-12-27T10:30:00"), pauses: [pause({ thread: "thread-b" })] }), "codex").state, "quiet", "the book begins later than that");
+});
+
+test("asked for, handed to another one, and refused there: neither answers, and it is not said that nobody asked", () => {
+  const read = today([spent("2026-12-27T09:00:00", "kimi-code-cn", { req: "codex/gpt-9" }), spent("2026-12-27T10:00:00", "kimi-code-cn", { req: "codex/gpt-9" })]);
+  assert.deepEqual([state(read, "codex")[0], state(read, "kimi")[0], state(read, "deepseek")[0]], ["no_answer", "spent", "quiet"]);
 });
 
 test("for twelve hours another one answers whoever asks for it: it is not in use, and not called spent either", () => {
@@ -152,7 +166,7 @@ async function place(t: TestContext, limits?: { chunk?: number; most?: number })
 const numbered = (when: string, number: number) => `${line(when, { tokens: [0, number, 0] })}\n`;
 
 test("it reads on from where it stopped; half a line waits for its end; a broken one is left out and counted", async t => {
-  const { file, outputs } = await place(t);
+  const { file, book, outputs } = await place(t);
   assert.equal(await outputs(), null, "there is none");
   await writeFile(file, numbered("2026-12-27T09:00:00", 1));
   assert.deepEqual(await outputs(), [[1], 0]);
@@ -165,6 +179,10 @@ test("it reads on from where it stopped; half a line waits for its end; a broken
   await appendFile(file, `${"x".repeat(300_000)}`); await outputs();
   await appendFile(file, `${"x".repeat(300_000)}\n${numbered("2026-12-27T09:02:00", 3)}`);
   assert.deepEqual(await outputs(), [[1, 2, 3], 2], "one line without an end is one");
+  // Whoever still counts what it was given before is not given more meanwhile.
+  const before = (await book.read(noon))!.answers;
+  await appendFile(file, numbered("2026-12-27T09:03:00", 4));
+  assert.deepEqual([(await outputs())![0], before.length], [[1, 2, 3, 4], 3]);
 });
 
 test("another file in its place, or one that was cut, is read from the beginning", async t => {
@@ -201,14 +219,26 @@ test("of a long book only the end is read, whatever the pieces are cut into; wha
   assert.equal(read.from, (read.answers as Answer[])[0]!.end, "no more than so much is read, and it says from when");
 });
 
+test("cut to nothing while it is read, and long again by the next time: what is new is read from its beginning", async t => {
+  const lines = (from: number) => Array.from({ length: 60 }, (_, index) => numbered("2026-12-27T09:00:00", from + index)), old = lines(1).join(""), size = Math.ceil(old.length / 4), wanted = lines(1000);
+  let asked = 0, cut = () => {};
+  // How long a piece is, is asked twice for each of the four going back, and once for each going forward: two are read, and then it is cut.
+  const { file, book } = await place(t, { chunk: { valueOf: () => { if ((asked += 1) === 11) cut(); return size; } } as unknown as number });
+  await writeFile(file, old); cut = () => truncateSync(file, 0);
+  assert.ok((await book.read(noon))!.answers.length < 60);
+  await writeFile(file, wanted.join(""));
+  assert.deepEqual((await book.read(noon))!.answers.map(one => one.outputTokens), wanted.map((_, index) => 1000 + index));
+});
+
 const reader = { actorId: "somebody", projectIds: [project] } as unknown as Principal;
 async function service(t: TestContext) {
   const { dir, file } = await place(t), pointer = join(dir, "gateway-usage.json"), logged: string[] = [];
   const asked: string[] = [], rows = { sessions: [{ native_thread_id: "thread-a", session_id: "session-a", role_id: "role-a" }], used: [] as unknown[], pauses: [] as unknown[] };
   const pool = { query: async (sql: string) => { const which = /runtime_provider_hold/.test(sql) ? "pauses" : /session_usage_daily/.test(sql) ? "used" : "sessions"; asked.push(which); return { rows: rows[which] }; } };
   let hidden: string[] = [], now = noon;
-  const made = (keepMs = 0, at: string | null = pointer) => new Subscriptions({ pointer: at, pool: pool as never, timeZone: async () => zone, ownTimeZone: async () => zone, hidden: async () => hidden, seesRest: async (_, { actorId }) => { if (actorId === "unreadable") throw new Error("made up"); return actorId === "somebody"; }, now: () => now, log: text => { logged.push(text); }, keepMs });
-  return { dir, file, pointer, logged, asked, rows, made, hide: (...ids: string[]) => { hidden = ids; }, clock: (time: number) => { now = time; } };
+  const deps: SubscriptionsDeps = { pointer, pool: pool as never, timeZone: async () => zone, ownTimeZone: async () => zone, hidden: async () => hidden, seesRest: async (_, { actorId }) => { if (actorId === "unreadable") throw new Error("made up"); return actorId === "somebody"; }, now: () => now, log: text => { logged.push(text); } };
+  const made = (keepMs = 0, at: string | null = pointer) => new Subscriptions({ ...deps, pointer: at, keepMs });
+  return { deps, dir, file, pointer, logged, asked, rows, made, hide: (...ids: string[]) => { hidden = ids; }, clock: (time: number) => { now = time; } };
 }
 
 test("where nothing is written down there is nothing; what makes no sense is said to make none, once, and without a path", async t => {
@@ -242,6 +272,22 @@ test("only a member of the project is answered, and nothing of where a request c
   at.hide("session-a");
   assert.deepEqual([of(await one.read(reader, project), "codex").sessions, of(await one.read(reader, project), "codex").rest?.inputTokens], [[], 110]);
   for (const actorId of ["another-member", "unreadable"]) assert.deepEqual([of(await one.read({ ...reader, actorId }, project), "codex").rest, of(await one.read({ ...reader, actorId }, project), "codex").inputTokens], [null, 0], actorId);
+});
+
+test("the service is asked for its own day in its own time zone, and it is said when that is another one", async t => {
+  const at = await service(t), days: unknown[] = [], one = new Subscriptions({ ...at.deps, ownTimeZone: async () => "UTC", keepMs: 0,
+    pool: { query: async (sql: string, values: unknown[]) => { if (/session_usage_daily/.test(sql)) days.push(values[1]); return { rows: /session_usage_daily/.test(sql) ? [{ session_id: "session-c", role_id: "role-c", native_thread_id: "direct", runtime_provider: "claude", input_tokens: "1000", output_tokens: "10" }] : [] }; } } as never });
+  await writeFile(at.pointer, JSON.stringify({ file: at.file })); await writeFile(at.file, numbered("2026-12-27T01:00:00", 1));
+  // Three in the morning in Shanghai is still the evening before in UTC.
+  at.clock(Date.parse("2026-12-27T03:00:00+08:00"));
+  const read = await one.read(reader, project);
+  assert.deepEqual([read.day, days, read.apart], ["2026-12-27", ["2026-12-26"], { day: "2026-12-26", timeZone: "UTC", providers: [{ id: "claude", name: "Claude", inputTokens: 1000, outputTokens: 10 }] }]);
+});
+
+test("those who ask at once do not read the same lines twice", async t => {
+  const at = await service(t), one = at.made();
+  await writeFile(at.pointer, JSON.stringify({ file: at.file })); await writeFile(at.file, Array.from({ length: 3000 }, () => numbered("2026-12-27T09:00:00", 1)).join(""));
+  assert.deepEqual(await Promise.all(Array.from({ length: 5 }, async () => of(await one.read(reader, project), "codex").outputTokens)), [3000, 3000, 3000, 3000, 3000]);
 });
 
 test("one reading serves those who ask at the same time, and is made again after a while", async t => {

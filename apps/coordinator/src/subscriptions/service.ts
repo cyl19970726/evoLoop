@@ -51,7 +51,7 @@ export class Subscriptions {
   /** One reading at a time: the book remembers where it stopped. */
   private look(now: number): Promise<"none" | "unreadable" | BookRead> {
     const before = this.kept;
-    if (!before || now - before.at >= (this.deps.keepMs ?? 15_000) || now < before.at) this.kept = { at: now, look: Promise.resolve(before?.look).then(() => this.lookNow(now)).catch(() => this.unreadable("reading it failed")) };
+    if (!before || now - before.at >= (this.deps.keepMs ?? 1000) || now < before.at) this.kept = { at: now, look: Promise.resolve(before?.look).then(() => this.lookNow(now)).catch(() => this.unreadable("reading it failed")) };
     return this.kept!.look;
   }
   private async lookNow(now: number): Promise<"none" | "unreadable" | BookRead> {
