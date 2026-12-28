@@ -11,6 +11,7 @@ import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
 import { Depth, depthOf, Models } from "../agent/ModelMenu";
 import { effortSaid } from "../agent/who";
+import { useAskForDepths } from "./depths";
 
 /** What the last asking came to, and how things stood when it was said: it is said while they still stand so. */
 interface Came { role: "alert" | "status"; words: string; of: string }
@@ -30,7 +31,9 @@ export function WhoAnswers({ session: listed, instead, plain }: { session: OwnSe
   // What the next Turn gets; with nothing waiting, what answers now.
   const wanted = session.next ? { model: session.next.model, effort: session.next.effort } : { model: session.model, effort: session.effort ?? null };
   const same = models?.filter(item => item.runtime === session.model.runtime) ?? [];
-  const depth = depthOf(same.find(item => item.model === wanted.model.model) ?? null, wanted.effort);
+  const used = same.find(item => item.model === wanted.model.model) ?? null, depth = depthOf(used, wanted.effort);
+  // Only where a step could be changed here at all: an older service says none of a session.
+  useAskForDepths(session.effort !== undefined && session.state === "open" && !!used && used.efforts === undefined);
   // Never set reads as the model's own step, where that is known.
   const shown = wanted.effort ?? depth.effort;
   // A refusal is of things as they were: a session moves for other reasons too, and that takes nothing back.

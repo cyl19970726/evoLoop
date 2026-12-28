@@ -19,6 +19,7 @@ import { engineNames } from "../agent/who";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
 import { justMade, notSent } from "./made";
+import { useAskForDepths } from "./depths";
 
 const draftKey = "new-session";
 /** The words were taken: they leave the box, unless something else is in it by now. Asked of the draft itself, which the page may not have read yet. */
@@ -53,6 +54,7 @@ function Start({ options, onOpenSession }: { options: OwnSessionOptions; onOpenS
   const repository = options.repositories.find(item => item.id === choices?.repositoryId) ?? options.repositories[0] ?? null;
   const model = options.models.find(item => item.model === choices?.model) ?? options.models.find(item => item.default) ?? options.models[0] ?? null;
   const { efforts, effort } = depthOf(model, choices?.effort ?? null);
+  useAskForDepths(!!model && model.efforts === undefined);
   const mode: OwnSessionMode = !repository ? "talk" : choices?.mode ?? "branch_new";
   const branch = mode === "branch_existing" ? choices?.branch ?? null : null;
   const offline = link.state === "offline" || link.state === "stopped";
