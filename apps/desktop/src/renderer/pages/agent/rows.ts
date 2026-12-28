@@ -362,9 +362,10 @@ export function rowBuilder() {
       flush();
     }
     // Words back in the queue stand at the end where the record does not name their tries: the card of the last one goes under them.
+    // Not past another stop: that one is the latest.
     for (const [words, turn] of cards) {
       const from = rows.findIndex(row => row.id === `failure:${turn.id}`), to = from < 0 ? -1 : rows.findIndex(row => row.id === `message:${words}`);
-      if (to > from) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
+      if (to > from && !rows.slice(from + 1, to).some(row => row.kind === "failure")) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
     }
     // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
     for (const receipt of receipts) {

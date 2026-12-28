@@ -5,7 +5,7 @@ import { useContext, useEffect, type ReactNode, useId, useMemo, useRef, useState
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
+import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, LoaderCircle, X } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -359,8 +359,7 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
   if (!latest) return <section ref={settles} aria-label="这一轮停了" className={box}><CardHead card={cardOf(null, row, byYou.has(turn.id))!} go={null} watch={false} now={false} /></section>;
   const { card, hold } = latest, failure = turn.failure, coming = hold?.state === "resuming";
   const said = failure ? [failure.summary, failure.message, failure.httpStatus ? `HTTP ${failure.httpStatus}` : null, failure.providerCode].filter(Boolean).join("\n") : "";
-  // Where saying something sets it going, something else can be said.
-  const another = card.button === "say";
+  const { another } = latest, dim = !!another && (another.busy || another.pressed);
   return (
     <section ref={settles} aria-label="这一轮停了" className={box}>
       <CardHead card={card} go={latest.go} watch={latest.boxed} now still={still} told={hold?.state === "released"} />
@@ -368,8 +367,10 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
       {/* The Turn is over; what it started need not be. */}
       {turn.state === "interrupted" && sessionId && <StillRunning sessionId={sessionId} last={last} />}
       {(another || row.changed > 0 || said) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        {another && <button type="button" disabled={latest.said} onClick={() => latest.answer("换一种办法做，先用一句话说打算怎么做。")}
-          className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected disabled:opacity-50">换一种办法</button>}
+        {another && <button type="button" aria-disabled={dim || undefined} onClick={() => { if (!dim) another.press(); }}
+          className="flex h-[30px] items-center gap-1.5 rounded-md border border-line-strong px-3 text-label font-semibold transition-colors duration-150 hover:bg-selected aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
+          {another.turns && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}换一种办法
+        </button>}
         {row.changed > 0 && <Changed count={row.changed} open={openFile ? () => openFile(null) : null} />}
         {said && <button type="button" aria-expanded={opened} aria-controls={opened ? details : undefined} onClick={() => setOpened(!opened)} className="flex h-7 items-center gap-1.5 rounded-sm text-label text-text-secondary hover:text-foreground">
           看详情<ChevronRight size={12} aria-hidden="true" className={`transition-transform duration-150 ${opened ? "rotate-90" : ""}`} />
