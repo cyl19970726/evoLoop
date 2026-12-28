@@ -984,7 +984,7 @@ test("today: what nobody has been at for three days is one folded line; a line o
   ];
   const tasks = rows.map(([title], n) => ({ id: uuid(700 + n), title, owner: dev, state: "in_progress" }));
   const seat = (id: string, name: string, roleId: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state: "idle", sessionIds: [session] });
-  const written = (n: number) => read({ task: { ...tasks[n]!, content: "", currentRevisionId: "rev", version: 1 }, revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "", createdAt: at(0) },
+  const written = (n: number) => read({ task: { ...tasks[n]!, content: "", currentRevisionId: "rev", version: 1 }, revision: { id: "rev", actorId: "owner", reason: "写下任务", content: "", acceptance: "", createdAt: at(0), basisSetId: null },
     basis: null, proposal: null, deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null });
   const { page } = await open(t, dist, { chat: chatOf([], []), clock: at(20), resources: {
     [`resource:task:${tasks[1]!.id}`]: written(1), [`resource:task:${tasks[2]!.id}`]: written(2),
