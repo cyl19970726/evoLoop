@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
+import { brokeOn, duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
 
@@ -235,5 +235,15 @@ test("a message the service tries again is drawn once, the later tries under it;
   const rows = rowBuilder()([segment([message("t1", 1), message("t2", 10), put],
     [turn("t1", { state: "failed", failure }), turn("t2", { state: "failed", failure })])], closed, [], false);
   assert.deepEqual(ids(rows), ["message:m1", "failure:t1", "native:put", "failure:t2"]);
+});
+
+test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {
+  const failure = { category: "authentication_failed", message: "", summary: "x", httpStatus: 401, providerCode: null };
+  // A notice that waits, of no Turn yet, does not hide the Turn that broke.
+  const waiting = { ...said("notice", 9, "input", "新任务"), turnId: null, state: "pending" } as unknown as WorkspaceEntry;
+  assert.equal(brokeOn([segment([said("q", 0, "input", "做"), waiting], [turn("t1", { state: "failed", failure })])]), "模型账号的登录失效了");
+  // It did not break, or nothing is read: nothing is guessed, from an earlier one neither.
+  assert.equal(brokeOn([segment([said("q", 0, "input", "做"), said("next", 3, "input", "再做", "t2")], [turn("t1", { state: "failed", failure }), turn("t2")])]), null);
+  assert.equal(brokeOn([]), null);
 });
 
