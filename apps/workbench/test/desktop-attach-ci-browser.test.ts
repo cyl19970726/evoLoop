@@ -147,6 +147,22 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat({ outgoing: [message] })) });
   };
 
+  // After a restart the bytes are the service's: where they cannot be had, an empty square would say nothing of what hangs there.
+  await t.test("a picture that cannot be drawn says its file name, on the square and under the pointer", async t => {
+    const kept = JSON.stringify([hanging(1, "发票.png"), hanging(2, "对账单截图.png")].map(item => ({ ...item, uploadedAt: new Date().toISOString() })));
+    const { page } = await open(t, dist, scene({ drafts: { [`media:${box}`]: kept }, media: { [uuid(701)]: png } }));
+    await tray(page).getByRole("img", { name: "发票.png" }).waitFor({ timeout: 5_000 });
+    const nameless = tray(page).locator("li").nth(1);
+    await nameless.getByText("对账单截图.png").waitFor({ timeout: 5_000 });
+    assert.equal(await nameless.getAttribute("title"), "对账单截图.png");
+    assert.equal(await tray(page).locator("li").nth(0).getByText("发票.png").count(), 0, "one that is drawn needs no name on it");
+    // As it is offline: the bytes are asked for again and not given.
+    await page.evaluate("window.fails = { 'chat.media': { code: 'OFFLINE', message: '现在连不上服务。' } }");
+    await toToday(page);
+    await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
+    await tray(page).locator("li").nth(0).getByText("发票.png").waitFor({ timeout: 5_000 });
+  });
+
   await t.test("a service from before pictures: the paperclip goes, and is back once the connection has been away", async t => {
     const { page } = await open(t, dist, scene());
     await turnedBackWith(page, { code: "INVALID_INPUT", message: "请求里带了这个接口不认识的内容。" });

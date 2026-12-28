@@ -245,6 +245,9 @@ export class Space {
       }
       case "chat.delta": case "chat.item": case "chat.turn": case "chat.reset":
         if (!this.inFront) return;
+        // What was told of this Session is void (the engine was lost or changed, or the service is stopping): the end of the Turn may never be told,
+        // so it is no longer taken to be running on the word of the frames. Where it does go on, the stored state says so.
+        if (frame.kind === "chat.reset" && this.running.delete(frame.sessionId)) { const team = this.open.get("team:"); if (team) this.emit(team); }
         if (frame.kind === "chat.turn" && (frame.turn.state === "running" ? this.running.get(frame.sessionId) !== frame.turn.id : this.running.get(frame.sessionId) === frame.turn.id)) {
           if (frame.turn.state === "running") this.running.set(frame.sessionId, frame.turn.id); else this.running.delete(frame.sessionId);
           const team = this.open.get("team:"); if (team) this.emit(team);

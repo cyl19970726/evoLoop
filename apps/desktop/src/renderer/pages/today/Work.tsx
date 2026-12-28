@@ -45,8 +45,8 @@ function outOfHands(standing: GoalMap["tasks"][number], maker: string | undefine
   return !!standing.waitingTaskId || !!standing.waitingOn && !!role && standing.waitingOn !== role && standing.waitingOn !== maker;
 }
 
-export function Doing({ tasks, details, map, others, stuck: circling, offline, now, memberOfRole, stoppedRole, onOpenAgent, onSeen }: {
-  onSeen: (taskId: string) => void; offline: boolean;
+export function Doing({ tasks, details, map, others, stuck: circling, offline, now, memberOfRole, stoppedRole, onOpenAgent, onOpenTask, onSeen }: {
+  onSeen: (taskId: string) => void; offline: boolean; onOpenTask: (taskId: string, keyboard: boolean) => void;
   tasks: OpenWork["tasks"]; details: ReadonlyMap<string, TaskDetail>; map: GoalMap | null; /** Agents at work on no Task listed here. */ others: TeamMember[]; /** Those said to go in circles, by the page: once, for here and for 停住了. */ stuck: ReadonlySet<string>;
   now: number; memberOfRole: (roleId: string) => TeamMember | undefined; stoppedRole: (roleId: string | null) => boolean; onOpenAgent: (memberId: string) => void;
 }) {
@@ -63,22 +63,23 @@ export function Doing({ tasks, details, map, others, stuck: circling, offline, n
         const reached = facts?.steps.filter(step => step.state === "done").length ?? 0;
         // Where it stands is the goal map's word; nobody is doing it while its agent is stopped.
         // One that goes in circles gets nowhere only with what is still its own to do.
-        const stuck = !!member && !standing?.back && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
-        // Sent back, or left with nobody making it: it is said of the Task as 目标与任务 and its own page say it. That who does it stands, or goes in circles, is said of them.
-        const left = standing && (standing.place === "rework" || standing.again || standing.back) ? standing : null;
+        const stuck = !!member && !standing?.back && !standing?.stopped && !stoppedRole(task.owner) && (facts?.status.place === "doing" || facts?.status.place === "rework") && circling.has(member.id);
         // Out of its maker's hands for certain, it is not held up by them: that they stand still is not said of it, and who it waits for is, as 目标与任务 has it.
         const still = stoppedRole(task.owner);
-        const elsewhere = still && standing && !left && outOfHands(standing, member?.name, roles.get(task.owner!)?.data?.proposal.title) ? standing : null;
+        const elsewhere = still && standing && outOfHands(standing, member?.name, roles.get(task.owner!)?.data?.proposal.title) ? standing : null;
+        // In their hands and they stand still: that is said before 返工. What nobody makes keeps its own words, which say why where somebody stands in it.
+        const unmade = standing?.again && !standing.back ? standing : null;
         const awaited = elsewhere?.place === "waiting_other" ? named(elsewhere)!.waitingOn : null;
         // Nobody makes what stands still: its dot is not the blue of what is under way.
-        const status = still && !elsewhere ? left ? { words: placeOf(left), dot: left.place === "doing" && !left.again ? "bg-destructive" : placeDot(colourOf(left)) } : { words: "停住了", dot: "bg-destructive" }
+        const status = still && !elsewhere ? unmade ? { words: placeOf(unmade), dot: placeDot(colourOf(unmade)) } : { words: standing?.stopped ?? "停住了", dot: "bg-destructive" }
           : stuck ? { words: maybeStuck.word, dot: maybeStuck.dot }
           : awaited ? { words: `等${awaited}`, dot: placeDot("waiting_other") }
           : facts ? { words: facts.status.words, dot: placeDot(facts.status.place) }
           : elsewhere ? { words: placeOf(elsewhere), dot: placeDot(colourOf(elsewhere)) } : null;
         return (
           <li key={task.id} ref={detail ? undefined : whenSeen(() => onSeen(task.id))} className="border-t border-border first:border-t-0">
-            <button type="button" disabled={!member} onClick={() => member && onOpenAgent(member.id)} className={line}>
+            {/* Nobody to go to: the Task itself is opened. */}
+            <button type="button" data-doing={task.id} onClick={event => member ? onOpenAgent(member.id) : onOpenTask(task.id, event.detail === 0)} className={line}>
               <span className="min-w-0 flex-[2] truncate font-semibold">{task.title}</span>
               <span className={`flex min-w-[120px] flex-1 items-center gap-2 text-label ${stuck ? "text-warning" : "text-text-secondary"}`}>
                 {status && <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${status.dot}`} />}

@@ -38,8 +38,9 @@ test("what came to nothing, and what was sent back: the card, the Task's page an
     const step = stepsOf(facts, "我", id => id, null, standing, null, "Asia/Shanghai", row).find(step => step.state === "now")!;
     return [card.status.words, placeOf(list.tasks[0]!), step.note, card.status.place, colourOf(list.tasks[0]!), step.tone];
   };
-  // Nobody is at it: grey, and never red for how long, which only 协作 can tell.
-  const grey = ["not_started", "not_started", "still"], same = (words: string, whose = "开发甲，") => [words, words, whose + words, ...grey];
+  // Nobody is at it: grey, and never red for how long, which only 协作 can tell. Red where somebody stands still in it, as the list of the team has them.
+  const grey = ["not_started", "not_started", "still"], red = ["rework", "rework", "still"];
+  const same = (words: string, whose = "开发甲，") => [words, words, whose + words, ...words.startsWith("停住了") ? red : grey];
   const stopped = "停住了：连不上模型", nobody = { unasked: true, back: false };
   assert.deepEqual(says(none, "doing", "broke", { stop: true }), same(stopped), "stopped, and that one still stands");
   for (const waited of [5, 31, 3000]) assert.deepEqual(says(none, "doing", "broke", { waited }), same("没做成，等重做"));

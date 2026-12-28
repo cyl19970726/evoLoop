@@ -158,13 +158,15 @@ test("the fake gh merges for real, and only deploy moves what is online", t => {
 
   assert.equal(gh("pr", "merge", "1", "--match-head-commit", before).status, 1, "a head that is not the one asked for");
   assert.equal(main(), before);
-  const merged = gh("pr", "merge", "1", "--squash");
+  const merged = gh("pr", "merge", "1", "--squash", "--delete-branch");
   assert.equal(merged.status, 0, merged.stderr);
   assert.notEqual(main(), before);
   assert.equal(git(made.remote, "rev-parse", "main^"), before);
   assert.equal(git(made.remote, "show", "main:docs/新的.md"), "改好了");
   const view = JSON.parse(gh("pr", "view", "1", "--json", "state,headRefOid,commits,mergeCommit,mergedAt").stdout);
   assert.deepEqual([view.state, view.headRefOid, view.commits, view.mergeCommit], ["MERGED", head, [{ oid: head }], { oid: main() }]);
+  // What was on it is still said once it is merged and its branch is gone.
+  assert.deepEqual(JSON.parse(gh("pr", "view", "1", "--json", "changedFiles,additions,deletions").stdout), { changedFiles: 1, additions: 1, deletions: 0 });
   assert.equal(gh("pr", "merge", "1").status, 1, "merged once");
 
   assert.equal(existsSync(join(made.online, "docs/新的.md")), false, "not online before deploy");

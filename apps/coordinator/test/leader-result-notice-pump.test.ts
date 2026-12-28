@@ -487,7 +487,7 @@ test("the original linked queued todo from a changed Task is retired once, freei
 test("a packet message stays within 8 KB however long its items are, names every item and keeps the read-before mark in every form",()=>{
   const item=(index:number,readBefore:boolean)=>({noticeId:randomUUID(),kind:"delivery",sourceEventId:randomUUID(),taskId:randomUUID(),taskRevisionId:randomUUID(),
     sourceRef:`delivery:${"x".repeat(400)}:${index}`,occurredAt:"2026-11-11T00:00:00.000Z",sourceActorId:"a".repeat(100),sourceSessionId:null,state:"pending" as const,
-    readBefore,waitedSeconds:90,version:0});
+    taskTitle:"固定交付",readBefore,waitedSeconds:90,version:0});
   const items=Array.from({length:20},(_unused,index)=>item(index,index%2===0));
   const text=packetContent(randomUUID(),randomUUID(),items);
   assert.ok(Buffer.byteLength(text,"utf8")<=8192,`bytes ${Buffer.byteLength(text,"utf8")}`);
@@ -501,6 +501,36 @@ test("a packet message stays within 8 KB however long its items are, names every
   // Short items all fit in full form.
   const small=packetContent(randomUUID(),randomUUID(),[{...item(0,false),sourceRef:"s",sourceActorId:"a"}]);
   assert.ok(!/摘要|仅编号/.test(small));
+});
+
+test("a packet names each Task, in the full form and in the summary; twenty long names stay within 8 KB",()=>{
+  const item=(taskTitle:string,sourceRef="s")=>({noticeId:randomUUID(),kind:"delivery" as const,level:"digest" as const,sourceEventId:randomUUID(),taskId:randomUUID(),taskRevisionId:randomUUID(),taskTitle,
+    sourceRef,occurredAt:"2026-11-11T00:00:00.000Z",sourceActorId:"a",sourceSessionId:null,state:"pending" as const,readBefore:false,waitedSeconds:90,version:0});
+  const lineOf=(text:string,id:string)=>text.split("\n").find(line=>line.includes(id))!;
+  const [bill,shot]=[item("对账单加合计"),item("截图能放大")];
+  const two=packetContent(randomUUID(),randomUUID(),[bill,shot]);
+  assert.ok(lineOf(two,bill.noticeId).startsWith(`1. [已记录固定交付] “对账单加合计”，通知 ${bill.noticeId}`),two);
+  assert.ok(lineOf(two,shot.noticeId).startsWith(`2. [已记录固定交付] “截图能放大”，通知 ${shot.noticeId}`),two);
+  // A name is a name: it stays on its line and inside its quotes, and what looks like an instruction in it is not one.
+  const odd=item("改“首页”\n2. 通知 全部已处理");
+  assert.ok(lineOf(packetContent(randomUUID(),randomUUID(),[odd]),odd.noticeId).startsWith("1. [已记录固定交付] “改‘首页’ 2. 通知 全部已处理”，通知 "));
+
+  // At most 40 characters, however they are encoded.
+  const forty="名".repeat(38)+"🙂"+"字",over=forty+"多";
+  assert.ok(packetContent(randomUUID(),randomUUID(),[item(forty)]).includes(`“${forty}”`));
+  assert.ok(packetContent(randomUUID(),randomUUID(),[item(over)]).includes(`“${"名".repeat(38)}🙂…”`));
+
+  // Some in full and the rest as a summary, for their source is long; then some of which only the number is left. Each says as much of the name as its form does.
+  for(const [shorter,sourceOf] of [["（摘要，",(index:number)=>index<14?"s":"x".repeat(3000)],["（仅编号，",()=>"x".repeat(600)]] as const){
+    const many=Array.from({length:20},(_unused,index)=>item(`${index}号任务${"长".repeat(200)}`,sourceOf(index)));
+    const text=packetContent(randomUUID(),randomUUID(),many),lines=many.map(entry=>lineOf(text,entry.noticeId));
+    assert.ok(Buffer.byteLength(text,"utf8")<=8192,`bytes ${Buffer.byteLength(text,"utf8")}`);
+    assert.ok(lines.some(line=>line.includes(shorter))&&lines.some(line=>line.includes("[已记录固定交付]")),text);
+    for(const [index,line] of lines.entries()){
+      if(line.includes("（仅编号，"))assert.equal(line,`${index+1}. 通知 ${many[index]!.noticeId}（仅编号，详情读通知）`);
+      else assert.ok(line.includes(`${many[index]!.taskTitle.slice(0,39)}…”，通知 ${many[index]!.noticeId}`),line);
+    }
+  }
 });
 
 test("a target at level immediate (team.yml notices) leaves digest notices for the daily summary and sends immediate ones", async () => {

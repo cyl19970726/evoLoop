@@ -15,9 +15,9 @@ export interface Dot { at: string; words: string; before: { words: string; by: s
 /**
  * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition, and none where the delivery that
  * stands now passed it and said nothing; `dot`: null unless the delivery
- * that stands draws the yellow dot there, which the Task's page and 今天 both go by. `passed` and `unseen` count that delivery.
+ * that stands draws the yellow dot there, which the Task's page and 今天 both go by. `passed`, `failed` and `unseen` count that delivery.
  */
-export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; dot: Dot | null }>; passed: number; unseen: number }
+export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; dot: Dot | null }>; passed: number; failed: number; unseen: number }
 
 export function resultsOf(detail: Facts, conditions: readonly string[]): Results {
   // A record goes to the condition whose words it kept: the one at its number, else the only other with the same words, else none.
@@ -64,5 +64,5 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
 
   const standing = columns.findIndex(column => column.current);
   const count = (mark: Mark) => standing < 0 ? 0 : rows.filter(row => row.cells[standing] === mark).length;
-  return { columns, rows, passed: count("passed"), unseen: count("unseen") };
+  return { columns, rows, passed: count("passed"), failed: count("failed"), unseen: count("unseen") };
 }

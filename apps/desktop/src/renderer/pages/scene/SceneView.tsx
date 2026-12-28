@@ -9,6 +9,7 @@ import type { SceneProps, SceneTab } from "../session/slot";
 import { shownRange, tabsOf } from "./entry";
 import { Files, type Folds } from "./Files";
 import { Pr } from "./Pr";
+import { Tabstrip } from "./Tabstrip";
 import { workShown } from "../../../shared/work";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
@@ -89,7 +90,7 @@ function Side(props: Props) {
   return (
     <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="window-drag flex h-12 flex-none items-stretch border-b border-border pl-2 pr-2.5">
-        <div role="tablist" aria-label="现场页签" className="window-still flex min-w-0 overflow-x-auto">
+        <Tabstrip label="现场页签" chosen={tab}>
           {tabs.map(key => {
             const [name, Icon] = key === "pr" && work ? ["任务", WorkIcon] as const : names[key];
             return (
@@ -99,7 +100,7 @@ function Side(props: Props) {
               </button>
             );
           })}
-        </div>
+        </Tabstrip>
         <div className="window-still ml-auto flex items-center">
           <IconButton compact label={props.wide ? "缩回右半边" : "放大右半边"} icon={props.wide ? <ArrowDownLeft aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />} onClick={() => props.onWide(!props.wide)} />
           <IconButton compact label="收起右半边" icon={<X aria-hidden="true" />} onClick={props.close} />

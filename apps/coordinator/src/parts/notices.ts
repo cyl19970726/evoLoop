@@ -39,9 +39,41 @@ import type { ServerOptions, Shared } from "./shared.js";
  * what is due again, and the alerts that leave the workbench. The last also hold whether the instance can work (`work`, said by /health),
  * and what runs on a timer outside the service (`outsideSchedules`, read by the page of the schedules; `outsideWatch`, by what waits for the person).
  */
-export function noticePumps({ pool, uow, lease, clock, service, messageService, runner, integrations, currentIdentity, currentProjectWriter, currentSessionExecutionAuthority, sessionCommunicationGrant, engineTroubles, scheduling, reconciliationLog, unreadableSettings }:
-  Pick<Shared, "pool" | "uow" | "lease" | "clock" | "service" | "messageService" | "runner" | "integrations" | "currentIdentity" | "currentProjectWriter" | "currentSessionExecutionAuthority" | "sessionCommunicationGrant"
-    | "engineTroubles" | "scheduling" | "reconciliationLog" | "unreadableSettings">) {
+export function noticePumps({
+  pool,
+  uow,
+  lease,
+  clock,
+  service,
+  messageService,
+  runner,
+  integrations,
+  currentIdentity,
+  currentProjectWriter,
+  currentSessionExecutionAuthority,
+  sessionCommunicationGrant,
+  engineTroubles,
+  scheduling,
+  reconciliationLog,
+  unreadableSettings,
+}: Pick<Shared,
+  | "pool"
+  | "uow"
+  | "lease"
+  | "clock"
+  | "service"
+  | "messageService"
+  | "runner"
+  | "integrations"
+  | "currentIdentity"
+  | "currentProjectWriter"
+  | "currentSessionExecutionAuthority"
+  | "sessionCommunicationGrant"
+  | "engineTroubles"
+  | "scheduling"
+  | "reconciliationLog"
+  | "unreadableSettings"
+>) {
   const leaderPacketPorts = pgLeaderPacketPorts(pool, uow);
   const leaderResultNoticePump = new LeaderResultNoticePump({
     packets: leaderPacketPorts,
@@ -186,7 +218,22 @@ export function noticePumps({ pool, uow, lease, clock, service, messageService, 
     projects: async () => (await currentIdentity()).filter(p => p.projectIds.some(projectId =>
       hasPermission(p, projectId, "management") && hasDecisionAuthority(p, projectId, "management"))).flatMap(p => p.projectIds),
     onError: () => console.error("Alert evaluation or delivery needs reconciliation; inspect ops_alert."), onGiveUp: line => console.error(line) });
-  return { leaderResultNoticePump, closeReadyPump, postReminder, leaderNoticeSession, handoverPump, improvementPump, roleNoticeTimer, taskAttentionPump, attentionPostCheckedBy, requirementsMessagePorts, work, outsideSchedules, outsideWatch, opsAlertPump };
+  return {
+    leaderResultNoticePump,
+    closeReadyPump,
+    postReminder,
+    leaderNoticeSession,
+    handoverPump,
+    improvementPump,
+    roleNoticeTimer,
+    taskAttentionPump,
+    attentionPostCheckedBy,
+    requirementsMessagePorts,
+    work,
+    outsideSchedules,
+    outsideWatch,
+    opsAlertPump,
+  };
 }
 
 /** What waits for somebody: a Session that does not start, an answered decision request, a message a stopped Run left behind. */

@@ -40,7 +40,8 @@ export function Track({ steps, now, day, down = false }: { steps: Step[]; now: n
             <span className="flex items-center gap-2 whitespace-nowrap">
               <b className={step.state === "now" ? "font-semibold" : step.state === "done" ? "font-medium" : "font-medium text-muted-foreground"}>{step.name}</b>
               <span className="sr-only">{stands(step)}</span>
-              <span className={`min-w-0 truncate text-label ${word(step)}`}>{said(step)}</span>
+              {/* Cut off where it does not fit: the whole of it for the pointer resting on it. */}
+              <span title={said(step) || undefined} className={`min-w-0 truncate text-label ${word(step)}`}>{said(step)}</span>
             </span>
           </li>
       ))}

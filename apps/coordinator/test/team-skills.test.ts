@@ -23,13 +23,13 @@ async function layout() {
   await mkdir(join(repo, ".git"), { recursive: true }); await skill(join(repo, ".agents/skills"), "repo-own"); await skill(join(home, ".agents/skills"), "mine");
   return { root, business, repo, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
-interface Given { provider?: string; state?: string; paths?: string[]; add?: string[]; cwd?: string }
+interface Given { provider?: string; state?: string; paths?: string[]; add?: string[]; remove?: string[]; cwd?: string }
 function deps(l: Awaited<ReturnType<typeof layout>>, roles: Record<string, Given>, asked: string[] = []): TeamSkillsDeps {
   const ids = Object.keys(roles).sort();
   return { home: l.home, fresh: async () => {}, skillRoots: async (_project, id) => ({ businessRoot: l.business, businessPaths: roles[id]!.paths ?? [path("evoloop-workflow")] }), service: {
     // Two at a time: a project has more of them than one page holds.
     listRoles: async (_p: Principal, _project: string, _limit: number, after?: string) => { const from = after ? ids.indexOf(after) + 1 : 0, items = ids.slice(from, from + 2); return { items: items.map(id => ({ id, state: roles[id]!.state ?? "active" })), nextCursor: from + 2 < ids.length ? items.at(-1)! : null }; },
-    listRoleRuntimeRevisions: async (_p: Principal, _project: string, id: string) => { asked.push(id); return roles[id]!.add ? [{ provider: roles[id]!.provider ?? "claude", skills: { ...defaultRoleSkillSelection(), add: roles[id]!.add! } }] : []; },
+    listRoleRuntimeRevisions: async (_p: Principal, _project: string, id: string) => { asked.push(id); const { provider = "claude", add, remove } = roles[id]!; return add || remove ? [{ provider, skills: { ...defaultRoleSkillSelection(), add: add ?? [], remove: remove ?? [] } }] : []; },
     listRuntimeSessions: async () => ids.filter(id => roles[id]!.cwd).flatMap(id => [{ id: `old-${id}`, roleId: id, cwd: l.home, state: "closed", updatedAt: "2026-01-02T00:00:00.000Z", authorizationScope: "project" }, { id: `s-${id}`, roleId: id, cwd: roles[id]!.cwd, state: "ready", updatedAt: "2026-01-01T00:00:00.000Z", authorizationScope: "project" }]),
   } as unknown as WorkflowService };
 }
@@ -52,6 +52,26 @@ test("of every usable Role, the skills given to it by name and those that are no
     assert.deepEqual(view.items[0]!.skills[0], { name: "evoloop-workflow", source: "evoloop", description: "evoloop-workflow skill", contentHash: createHash("sha256").update(text("evoloop-workflow")).digest("hex") });
     assert.equal(view.commit, null, "not a repository: which version it is cannot be told");
     assert.equal(JSON.stringify(view).includes(l.root), false, "no directory of this computer is in it");
+  } finally { await l.cleanup(); }
+});
+
+test("every skill the settings name, and which of three it is: not to be used, there or not, or not known to be there", async () => {
+  const l = await layout();
+  try {
+    const mentioned = async (given: Given) => (await teamSkills(deps(l, { [role(1)]: given }), principal, projectId)).items[0]!.mentioned!.map(one => `${one.source ?? "?"}:${one.name} ${one.state}`);
+    // Nothing chosen: only the one every Role has. What comes with its work directory by itself was not named by anybody.
+    assert.deepEqual(await mentioned({ cwd: l.repo }), ["evoloop:evoloop-workflow there"]);
+    assert.deepEqual(await mentioned({ paths: [path("evoloop-workflow"), path("shop-refund")], cwd: l.repo,
+      add: ["mine", "personal:gone", "project:not-there", "pdf", "builtin:docx", "tools:lint"], remove: ["repo-own", "personal:old", "xlsx"] }),
+      ["evoloop:evoloop-workflow there", "personal:mine there", "evoloop:shop-refund missing", "personal:gone missing", "project:not-there missing",
+        // These may come with the engine; `tools:` is no source, but part of the name.
+        "?:pdf unsure", "builtin:docx unsure", "?:tools:lint unsure", "?:repo-own off", "personal:old off", "?:xlsx off"]);
+    // Without a Session it is not known where its project skills would be.
+    assert.deepEqual(await mentioned({ paths: [], add: ["project:repo-own"] }), ["project:repo-own unsure"]);
+    // A name that only begins like a source says nothing of where it is from; one named twice is told once.
+    assert.deepEqual(await mentioned({ paths: [path("shop-refund")], add: ["builtins", "evoloop:shop-refund"], remove: ["projects"] }), ["evoloop:shop-refund missing", "?:builtins unsure", "?:projects off"]);
+    // One that evoLoop gives it stays, whatever is written: it is not said to be unused.
+    assert.deepEqual(await mentioned({ remove: ["evoloop-workflow", "evoloop:evoloop-workflow", "personal:evoloop-workflow"] }), ["evoloop:evoloop-workflow there", "personal:evoloop-workflow off"]);
   } finally { await l.cleanup(); }
 });
 

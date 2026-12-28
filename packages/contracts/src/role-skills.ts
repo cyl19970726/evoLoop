@@ -142,13 +142,20 @@ export interface RoleStanding {
     deliveries: { count: number; tasks: number; reworkedTasks: number; used: number };
   };
 }
+/**
+ * One skill that a Role's settings name. `there` and `missing`: given to it, and there or not. `unsure`: given to it, and it cannot be told whether it is
+ * there (it may come with the engine, or be in a work directory that is not known yet). `off`: written down as not to be used.
+ */
+export interface MentionedSkill { name: string; /** Null: the settings name it without saying where from. */ source: SkillSource | null; state: "there" | "missing" | "unsure" | "off" }
 /** What was given by name to each usable Role of a project and is there now: `GET /role-skills`. From the files alone, for all of them at once: no engine is asked. */
 export interface TeamSkillsView {
   /** The version of the evoLoop skills, with which the whole of one is read (`GET /roles/:id/skills/:name`). Null: cannot be told. */
   commit: string | null;
   items: Array<{ roleId: string; skills: Array<Pick<RoleRuntimeSkill, "name" | "source" | "description" | "contentHash">>;
     /** Names given to it that are not there. One that may come with the engine is not among them. */
-    missing: string[] }>;
+    missing: string[];
+    /** Every skill its settings name; one that is not among them was not spoken of. Absent: an older service, which does not tell them apart. */
+    mentioned?: MentionedSkill[] }>;
 }
 export interface RoleRuntimeView {
   roleDescriptions?: RoleDescriptionDelivery[];

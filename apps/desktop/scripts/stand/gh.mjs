@@ -18,12 +18,22 @@ const value = name => { const found = args.indexOf(name); if (found >= 0) return
 const book = at("gh", "prs.json"), all = () => existsSync(book) ? JSON.parse(readFileSync(book, "utf8")) : [], save = list => writeFileSync(book, JSON.stringify(list, null, 2));
 const current = () => git("rev-parse", "--abbrev-ref", "HEAD");
 
+/** What a diff with `--numstat` says is on a pull request. */
+const changes = numstat => {
+  const files = numstat.split("\n").filter(Boolean).map(line => { const [added, removed, path] = line.split("\t"); return { path, additions: Number(added) || 0, deletions: Number(removed) || 0 }; });
+  const sum = key => files.reduce((total, file) => total + file[key], 0);
+  return { files, changedFiles: files.length, additions: sum("additions"), deletions: sum("deletions") };
+};
+const numstat = ["-c", "core.quotepath=false", "diff", "--numstat", "--no-renames"];
+
 /** The fields `--json` asked for, with what git knows now. */
 const shown = pr => {
   const head = git("ls-remote", "origin", `refs/heads/${pr.headRefName}`).split("\t")[0] || pr.headRefOid;
   const commits = head ? git("rev-list", `origin/${pr.baseRefName}..${head}`).split("\n").filter(Boolean).map(oid => ({ oid })) : [];
-  // Once merged it keeps the commits it brought, which are no longer ahead of the base.
-  const whole = { ...pr, headRefOid: head, commits, statusCheckRollup: [], isDraft: false, ...(pr.merged ?? {}) };
+  // What is on the pull request: the branch against where it left the base.
+  const size = changes(head ? git(...numstat, `origin/${pr.baseRefName}...${head}`) : "");
+  // Once merged it keeps the commits and the changes it brought, which are no longer ahead of the base.
+  const whole = { ...pr, headRefOid: head, commits, ...size, statusCheckRollup: [], isDraft: false, ...(pr.merged ?? {}) };
   const fields = value("--json");
   return fields ? Object.fromEntries(fields.split(",").map(name => [name, whole[name] ?? null])) : whole;
 };
@@ -58,6 +68,7 @@ function merge() {
   if (expected && expected !== head) fail("Head branch was modified. Review and try the merge again.");
   const commits = remote("rev-list", `${base}..${head}`).split("\n").filter(Boolean).map(oid => ({ oid }));
   if (!commits.length) fail(`No commits between ${pr.baseRefName} and ${pr.headRefName}`);
+  const size = changes(remote(...numstat, `${base}...${head}`));
   let tree;
   try { tree = remote("merge-tree", "--write-tree", base, head).split("\n")[0]; }
   catch { fail(`Pull request #${pr.number} is not mergeable: the merge commit cannot be cleanly created.`); }
@@ -65,7 +76,7 @@ function merge() {
   const commit = remote("commit-tree", tree, "-p", base, ...(squash ? [] : ["-p", head]), "-m", subject, "-m", value("--body") ?? value("-b") ?? pr.title);
   remote("update-ref", `refs/heads/${pr.baseRefName}`, commit, base);
   if (any("--delete-branch", "-d")) remote("update-ref", "-d", `refs/heads/${pr.headRefName}`, head);
-  save(all().map(row => row.number === pr.number ? { ...row, state: "MERGED", mergedAt: new Date().toISOString(), merged: { headRefOid: head, commits, mergeCommit: { oid: commit } } } : row));
+  save(all().map(row => row.number === pr.number ? { ...row, state: "MERGED", mergedAt: new Date().toISOString(), merged: { headRefOid: head, commits, mergeCommit: { oid: commit }, ...size } } : row));
   console.log(`✓ Merged pull request #${pr.number} (${pr.title})`);
 }
 

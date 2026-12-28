@@ -85,6 +85,9 @@ test("its conversation says whether it works or is held, though it is nobody of 
   // A Turn begins: said at once, before the list is read again.
   from.send({ kind: "chat.turn", at: "", sessionId, sessionKey, seatId, turn: { id: "t", state: "running", startedAt: null, completedAt: null, origin: null } });
   await chat.until(() => now() === "working");
+  // The engine is lost: what was told so far is void and no end of that Turn will come. It is not running for all that.
+  from.send({ kind: "chat.reset", at: "", sessionId, sessionKey, seatId });
+  await chat.until(() => now() === "idle", "nothing of it runs any more");
 });
 
 test("an answer not put together as agreed is taken as not read: what was read stays, and it is logged once", async t => {
