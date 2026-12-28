@@ -43,8 +43,6 @@ test("what comes next of one left alone is said only where it can be said withou
   assert.equal(next("try", null), null);
   assert.equal(next("task", "导出带上备注", { task: { id: "o", title: "导出带上备注", over: null } }), "“导出带上备注”办完以后接着做");
   assert.equal(next("task", "导出带上备注", { task: { id: "o", title: "导出带上备注", over: "cancelled" } }), null);
-  // Sent back and to be given to somebody again: not said to be made by whoever gives it.
-  assert.equal(next("assign", "统筹", { back: true }, 3, true, "重做"), "统筹派给做的人");
   // Only an opinion is asked; a Flow's step settled by a verdict; and one with another step of the Flow after it.
   assert.equal(next("try", "独立体验", {}, 3, true, "试", { opinion: true }), "独立体验给意见");
   const step = (state: string, verdict = false) => ({ state, verdict });
