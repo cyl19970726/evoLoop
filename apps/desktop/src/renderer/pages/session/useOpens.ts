@@ -7,7 +7,7 @@ import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneChanges, SceneTree } from "@evoloop/contracts/scene";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatView, Snapshot } from "../../../shared/bridge";
-import type { PreviewState } from "../../../shared/preview";
+import { alreadyThere, type PreviewState } from "../../../shared/preview";
 import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
 import { fromRoot, linkedFile } from "../agent/files";
@@ -51,11 +51,11 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   const returning = useRef(memory.has(key));
   const now = useRef({ showing, held, open, gone: false, services: processes?.services ?? [] });
   Object.assign(now.current, { showing, held, open, services: processes?.services ?? [] });
-  /** When they last clicked or typed in the page the preview shows. */
-  const usedAt = useRef<number | null>(null);
-  useEffect(() => { usedAt.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { usedAt.current = state.usedAt; }); }, [spaceId, session.sessionId]);
-  /** They have clicked or typed in it since the latest Turn began: turning it elsewhere would lose that. */
-  const used = () => (usedAt.current ?? 0) >= (memory.get(key)?.since ?? Infinity);
+  /** What the application says of the page the preview shows. */
+  const shown = useRef<PreviewState | null>(null);
+  useEffect(() => { shown.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { shown.current = state; }); }, [spaceId, session.sessionId]);
+  /** They have typed in it, or clicked in it since the latest Turn began: turning it elsewhere would lose that. */
+  const used = () => !!shown.current?.typedAt || (shown.current?.usedAt ?? 0) >= (memory.get(key)?.since ?? Infinity);
   useEffect(() => {
     now.current.gone = false;
     return () => { now.current.gone = true; const kept = memory.get(key); if (kept) kept.watched.left = true; };
@@ -116,7 +116,8 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
           const { showing, held, gone } = now.current;
           const what = take(kept.watched, from, page, gone || held || (showing ? used() : typingOnTheRight()));
           if (what === "open") { keep(kept, null); now.current.open(page); }
-          else if (what === "mark") keep(kept, page);
+          // The page they are on is nothing new to them.
+          else if (what === "mark") keep(kept, shown.current && alreadyThere(shown.current, page.port, page.path) ? null : page);
           break;
         }
         if (tried === again.length) break;
@@ -152,7 +153,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
     const { showing, held, gone } = now.current;
     const what = take(kept.watched, "file", page, gone || held || (showing ? used() : typingOnTheRight()));
     if (what === "open") { keep(kept, null); now.current.open(page); }
-    else if (what === "mark") keep(kept, page);
+    else if (what === "mark") keep(kept, shown.current && alreadyThere(shown.current, page.port, page.path) ? null : page);
   };
   const firstPage = async (addresses: readonly Address[]): Promise<Address | null> => {
     for (const address of addresses) {
@@ -166,5 +167,12 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   const chose = useCallback(() => { const kept = memory.get(key); if (!kept) return; kept.chosen += 1; keep(kept, null); }, [key]);
   /** The person turned to another tab, or put the right half away. */
   const touched = useCallback(() => { const kept = memory.get(key); if (kept) kept.watched.touched = true; }, [key]);
-  return { mark: pending !== null, touched, chose };
+  /** They pressed the tab they stand on: what was found and kept from them is gone to. */
+  const go = useCallback(() => {
+    const kept = memory.get(key), next = kept?.pending;
+    if (!kept || !next || now.current.held) return;
+    keep(kept, null);
+    now.current.open(next);
+  }, [key]);
+  return { mark: pending !== null, touched, chose, go };
 }
