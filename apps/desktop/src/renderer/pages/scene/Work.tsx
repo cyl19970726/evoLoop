@@ -50,8 +50,8 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
 }) {
   const space = useSpace(), zone = useZone(), online = useLink().state === "online";
   const read = useResourceIf("task", work.taskId), detail: (Facts & { completion?: { liveUse?: { records: Array<{ actorId: string; usedAt: string }> } } | null }) | null = read.data ?? null;
-  const members = useResource("team").data?.members ?? [];
-  const name = (id: string) => knownName(id, space.actorId, members);
+  const members = useResource("team").data?.members ?? [], teamFile = useResource("teamFile").data;
+  const name = (id: string) => knownName(id, space.actorId, members, teamFile);
   const tester = detail?.proposal?.consumer ?? null, who = tester ? name(tester) : null;
   const asks = useTaskAsks(work.taskId ?? "");
   // Once tried it waits for somebody. Who is asked for as the Task's own page asks, so that the two cannot name different people.
