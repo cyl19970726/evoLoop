@@ -35,7 +35,7 @@ const source = taskMethodSource(join(import.meta.dirname, "../../.."), { of: () 
   version: (project, documentId, revisionId) => uow.read(project, own => readRuleVersion(own, documentId, revisionId, hash)) });
 const deps: WorkflowDependencies = { uow, clock: { now: () => new Date().toISOString() }, ids: { next: randomUUID }, hasher: { hash },
   taskMethods: { describe: async (name, project, reader) => name === IMPROVE ? { name, title: "改进任务", maturity: "trial", parts: ["document"] } : source.describe(name, project, reader), unreadable: source.unreadable, resultReviewer: () => null },
-  memberRegistered: async () => true, canReceiveHandoff: async () => true,
+  memberRegistered: async () => true, canReceiveHandoff: async () => true, sessionLineBusinessActor: async (_project, id) => id === sessionId ? "night-actor" : null,
   workRules: { facts: async () => ({ rules: await rules(), owner: "person", improvement: settings }), problem: pageProblem } };
 const workflow = new WorkflowService(deps), runtime = new RuntimeWorkflowService(deps);
 const who = (actorId: string, more: Partial<Principal> = {}): Principal => ({ actorId, projectIds: [projectId], permissions: ["task", "document", "session", "management"], decisions: true, ...more });
@@ -240,6 +240,8 @@ test("work that was given out goes on by the version it was given, sent again wo
     await apply({ type: "task.start", taskId, expectedVersion: 1, reason: "开工" }); return taskId; };
   const version = async (taskId: string) => (await uow.read(projectId, reader => reader.getTask(taskId)))!.version;
   const taskId = await started("改一个按钮"), runId = randomUUID();
+  // It is that member's: only they record what the Run made.
+  await apply({ type: "task.assignment.set", taskId, expectedTaskVersion: await version(taskId), target: { kind: "owned", sessionId }, recipientActorId: "night-actor", expectedVersion: 0, reason: "派给夜班" });
   await apply({ type: "runtime.run.reserve", runId, taskId, sessionId, expectedVersion: await version(taskId), input: "照任务做" });
   const runner = new RuntimeRunner({ runtimeFactory: () => ({}) as never, workflow, trusted: runtime, principals: [lead], canWrite: () => true, allowedCwd: async () => true, hasGrant: () => true,
     taskMethodForHandoff: (name, project, was) => source.forHandoff(name, project, was),
