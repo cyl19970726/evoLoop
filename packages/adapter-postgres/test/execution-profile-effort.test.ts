@@ -113,7 +113,7 @@ test("a mismatch between requested and reported effort is flagged in the Run's e
 
 const seen = async (sessionId: string) => {
   const s = await profileOf(sessionId), head = s.executionProfile!;
-  return { model: s.model, head: head.revision.model, effort: head.revision.reasoningEffort, state: head.activationState, active: head.activeRevisionId === head.revision.revisionId, earlier: head.earlierModels ?? [] };
+  return { model: s.model, head: head.revision.model, effort: head.revision.reasoningEffort ?? null, state: head.activationState, active: head.activeRevisionId === head.revision.revisionId, earlier: head.earlierModels ?? [] };
 };
 /** One Turn of a Run: begun, and over unless `leave`. */
 const turnOf = async (sessionId: string, leave = false) => {
