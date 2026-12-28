@@ -129,6 +129,6 @@ test("a file that is here is not named for the way git would store it now; one t
 case "$*" in *"read-tree --reset"*) '${real}' "$@" || exit; printf 'one\\r\\n' > cut.txt; touch -t 200101010101 crlf.txt run.txt; exit;; esac
 exec '${real}' "$@"
 `, { mode: 0o755 });
-  const commit = await carry(cwd, "new12", from.branch); process.env.PATH = `${bin}:${path}`;
-  try { const here = await begin(from.repository, "new12", commit); assert.deepEqual([had(here, "crlf.txt"), await notCarried(here)], ["one\r\ntwo\r\n", "没带过来：cut.txt，还在原来那个会话的目录里。"]); } finally { process.env.PATH = path; }
+  const commit = await carry(cwd, "stored12", from.branch); process.env.PATH = `${bin}:${path}`;
+  try { const here = await begin(from.repository, "stored12", commit); assert.deepEqual([had(here, "crlf.txt"), await notCarried(here)], ["one\r\ntwo\r\n", "没带过来：cut.txt，还在原来那个会话的目录里。"]); } finally { process.env.PATH = path; }
 });
