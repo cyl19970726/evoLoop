@@ -818,6 +818,37 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await page.getByRole("textbox", { name: "第一句话" }).inputValue(), "");
   });
 
+  await t.test("levels not read yet are asked for on coming here and three times more, and no more once they are there", async t => {
+    const unread = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }]);
+    const { page, sent } = await open(t, dist, { chat: chat(), clock: "2026-01-01T09:00:00Z", resources: holding(changeable(), unread) });
+    const asked = async () => (await sent("resource.refresh")).filter(item => item.ref.name === "ownOptions").length;
+    const askedTimes = (times: number) => page.waitForFunction((wanted: number) =>
+      (window as any).sent.filter((item: any) => item[0] === "resource.refresh" && item[1].ref.name === "ownOptions").length === wanted, times, { timeout: 5_000 });
+    await enter(page, "核对口径");
+    await askedTimes(1);
+    for (const times of [2, 3, 4]) { await page.clock.runFor(5_000); await askedTimes(times); }
+    await page.clock.runFor(30_000);
+    assert.equal(await asked(), 4);
+    // Come here again, and they are read this time: the step can be picked, and nothing more is asked.
+    await toToday(page);
+    await enter(page, "核对口径");
+    await askedTimes(5);
+    await push(page, "resource:ownOptions", both);
+    await opener(page).waitFor({ timeout: 5_000 });
+    await page.clock.runFor(30_000);
+    assert.equal(await asked(), 5);
+    // The new session page asks as well, for the model it has in hand.
+    await push(page, "resource:ownOptions", unread);
+    await page.keyboard.press("Meta+n");
+    await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
+    await askedTimes(6);
+    await push(page, "resource:ownOptions", both);
+    await page.getByRole("button", { name: /^模型：/ }).click();
+    await page.getByText("想多深").waitFor({ timeout: 5_000 });
+    await page.clock.runFor(30_000);
+    assert.equal(await asked(), 6);
+  });
+
   await t.test("how hard to think is picked under the models where the service lists the steps, is remembered, and goes with the request", async t => {
     const stepped = read({ ...offered([{ id: "r", name: "示例仓库", defaultBranch: "main" }]).data, models: [
       { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
