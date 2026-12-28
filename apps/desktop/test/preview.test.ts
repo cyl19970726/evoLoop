@@ -103,9 +103,12 @@ test("the development server is reached over the session's own tunnel, which car
 });
 
 test("the files of the working directory are asked for over a way of the service's own", async t => {
-  const { proxy, tunnels } = await scene(t);
+  const { port, proxy, tunnels } = await scene(t);
   await through(proxy, "http://page.localhost/index.html");
   assert.ok(tunnels[0]!.path.endsWith(`/sessions/${session}/scene/page/tunnel`), tunnels[0]!.path);
+  // With a port it is a name of this computer like any other: a server that names its sites by it is reached as before.
+  assert.equal((await through(proxy, `http://page.localhost:${port}/`)).status, 200);
+  assert.ok(tunnels[1]!.path.endsWith(`/scene/ports/${port}/tunnel`), tunnels[1]!.path);
 });
 
 test("without the password nothing is done, and another port, another machine or plain http outside are refused", async t => {

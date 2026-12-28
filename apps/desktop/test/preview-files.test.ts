@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { startProxy } from "../src/main/preview-proxy";
 import { fileShown, filePath, readAddress } from "../src/renderer/pages/scene/address";
 import { firstLook, look, take, webFile } from "../src/renderer/pages/session/opening";
-import { FILES, filesHost } from "../src/shared/preview";
+import { alreadyThere, FILES, filesHost, noPreview } from "../src/shared/preview";
 
 test("the file the reply links to is shown; with no link the one written last, an index.html first where several were written", () => {
   assert.equal(webFile(["index.html", "about.html"], ["about.html"]), "about.html");
@@ -18,7 +18,7 @@ test("the file the reply links to is shown; with no link the one written last, a
   assert.equal(webFile(["index.html"], ["notes.md"]), "index.html", "a link to another kind of file says nothing");
 });
 
-test("a page shown from the files is not in the way of a server that appears, and a server or a reply already gone to is not left for a file", () => {
+test("a page shown from the files is not in the way of a server that appears, nor is a server gone to earlier in the way of a file", () => {
   const begun = () => firstLook({ turn: { id: "t1", startedAt: "2026-01-01T00:00:00Z" }, services: [], replies: [] });
   const page = { port: FILES, path: "/index.html" }, server = { port: 3000, path: "/" };
   const watched = begun();
@@ -28,12 +28,21 @@ test("a page shown from the files is not in the way of a server that appears, an
   for (const from of ["service", "reply"] as const) {
     const after = begun();
     take(after, from, server, false);
-    assert.equal(take(after, "file", page, false), null, from);
+    // Asked for only once nothing listed answers: the server of earlier is gone.
+    assert.equal(take(after, "file", page, false), "open", from);
   }
   assert.equal(take(begun(), "file", page, true), "mark", "somebody is at something else");
   const turned = begun();
   look(turned, { turn: { id: "t2", startedAt: "2026-01-01T00:01:00Z" }, services: [], replies: [] });
   assert.equal(take(turned, "file", page, false), "open", "a new Turn begins afresh");
+});
+
+test("a file that is shown is already there whatever place in it was gone to; a server's path is another one", () => {
+  const at = (port: number, path: string) => ({ ...noPreview, port, path });
+  assert.equal(alreadyThere(at(FILES, "/index.html#cart"), FILES, "/index.html"), true);
+  assert.equal(alreadyThere(at(FILES, "/index.html?tab=2"), FILES, "/index.html"), true);
+  assert.equal(alreadyThere(at(FILES, "/a.html"), FILES, "/index.html"), false);
+  assert.equal(alreadyThere(at(3000, "/shop#cart"), 3000, "/shop"), false);
 });
 
 test("a file's address is its path, written and read back as the engine writes it", () => {

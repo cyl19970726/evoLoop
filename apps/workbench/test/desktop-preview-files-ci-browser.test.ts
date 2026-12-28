@@ -50,6 +50,15 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat(running, ...more)) });
     await settle(page);
   }
+  /** What runs has changed: the service says so, and the page reads it again. */
+  async function serve(page: any, processes: unknown) {
+    const count = () => page.evaluate(() => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "processes").length);
+    const before = await count();
+    await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, processes);
+    await push(page, "scene", { what: ["processes"] });
+    await page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "scene.read" && item[1].read.name === "processes").length > n, before, { timeout: 5_000 });
+    await settle(page);
+  }
   const tab = (page: any, name: string | RegExp, selected?: boolean) => page.getByRole("tab", { name, ...selected === undefined ? {} : { selected } });
   const wentTo = (page: any, count: number) => page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "preview.go").length >= n, count, { timeout: 5_000 });
   const gone = async (sent: (name: string) => Promise<any[]>) => (await sent("preview.go")).map(input => [input.port, input.path, input.keep]);
@@ -102,6 +111,45 @@ test("the desktop pages: a web file is shown where no server is", { skip, timeou
     await push(page, "scene", { what: ["processes"] });
     await wentTo(page, 2);
     assert.deepEqual((await gone(sent))[1], [3000, "/", true]);
+  });
+
+  await t.test("a server the Turn started and stopped again does not keep the file from being shown", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
+    await says(page, true, edit("index.html"));
+    await serve(page, listening([3000, 1]));
+    await wentTo(page, 1);
+    await serve(page, listening());
+    await says(page, false, edit("index.html"), reply("做好了。"));
+    await wentTo(page, 2);
+    assert.deepEqual((await gone(sent)).map(go => go[0]), [3000, 0]);
+  });
+
+  await t.test("come back to, the preview still shows the file, though something that is no page listens", async t => {
+    const { page, sent } = await entered(t, { processes: listening([5432, -30]), "changes:turn": changes("index.html") });
+    await page.evaluate(() => { (window as any).notPages = [5432]; });
+    await says(page, true, edit("index.html"));
+    await says(page, false, edit("index.html"), reply("做好了。"));
+    await wentTo(page, 1);
+    await push(page, "preview", { ...nothing, port: 0, path: "/index.html", loadedAt: 1 });
+    await settle(page);
+    await page.getByRole("navigation", { name: "项目导航" }).getByRole("button", { name: "今天" }).click();
+    await settle(page);
+    const before = (await sent("preview.show")).length;
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
+    await page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "preview.show").length > n, before, { timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual([...new Set((await sent("preview.show")).slice(before).map(input => input.port))], [0]);
+  });
+
+  await t.test("a page they have typed in since the Turn began is not turned to the file", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
+    await tab(page, /预览/).click();
+    await says(page, true, edit("index.html"));
+    await push(page, "preview", { ...nothing, port: 0, path: "/about.html", loadedAt: 1, usedAt: Date.now() + 1_000 });
+    await says(page, false, edit("index.html"), reply("做好了。"));
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe" && item[1].port === 0), undefined, { timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual(await gone(sent), []);
   });
 
   await t.test("somebody who turned to another tab in the Turn gets the mark alone", async t => {
