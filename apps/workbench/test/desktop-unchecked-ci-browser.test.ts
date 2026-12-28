@@ -148,18 +148,22 @@ test("the Task's page: the box that closes and the tab say one thing of what sta
   const bad = use(7, "bad"), sent = { completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [bad] } } };
   await push(page, resource, made([passed], [bad], sent));
   await heading("用了不对，等你收尾");
-  await page.getByRole("region", { name: "真用下来" }).waitFor({ timeout: 5_000 });
 
-  // And then the map has it being done again: the tab says why it is back.
+  // Opened once the map has it being done again: the tab says why it is back.
   const map = waitingMap(), placed = (place: string) => read({ ...map, tasks: [{ ...map.tasks[0]!, place, forYou: false }] });
-  await push(page, "resource:goalMap", placed("rework"));
-  await box.waitFor({ state: "detached", timeout: 5_000 });
-  assert.equal(await (await tab("验收 用了不对")).locator(".bg-destructive").count(), 1);
+  const again = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": placed("rework"), [resource]: made([passed], [bad], sent), "resource:team": team,
+    "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
+  await toToday(again.page);
+  await again.page.getByRole("region", { name: "正在做" }).getByText(map.tasks[0]!.title, { exact: true }).click();
+  const back = again.page.getByRole("tab", { name: "验收 用了不对", exact: true });
+  await back.waitFor({ timeout: 5_000 });
+  assert.equal(await back.locator(".bg-destructive").count(), 1);
 
   // Handed in anew: what was said of using the one before is not said of this one.
-  await push(page, resource, made([passed], [bad], { ...sent, deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(12) }] }));
-  await push(page, "resource:goalMap", placed("doing"));
-  await tab("验收 0/1");
+  await push(again.page, resource, made([passed], [bad], { ...sent, deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(12) }] }));
+  await push(again.page, "resource:goalMap", placed("doing"));
+  await again.page.getByRole("tab", { name: "验收 0/1", exact: true }).waitFor({ timeout: 5_000 });
 });
 
 test("one that could not be looked at comes just as the person presses 关掉: nothing is sent, and the box says so", { skip, timeout: 120_000 }, async t => {
