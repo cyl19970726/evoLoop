@@ -1,7 +1,7 @@
 /** A new session of one's own (canvas board DevNew): the first words, where it works, and the ones to go on with. */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, GitBranch, LoaderCircle } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@evoloop/ui";
 import type { OwnSession, OwnSessionBranch, OwnSessionMode, OwnSessionOptions } from "@evoloop/contracts/own-sessions";
 import { shortDay } from "../../../shared/day";
 import { draftText, writeDraft } from "../../data/draft";
@@ -14,7 +14,8 @@ import { PageHead } from "../../shell/PageHead";
 import { Reading, Spoken } from "../../shell/Reading";
 import { EngineMark, HowHard } from "../agent/Answering";
 import { useBackToBox } from "../agent/backToBox";
-import { engineNames, type Engine } from "../agent/who";
+import { Choice, Models } from "../agent/ModelMenu";
+import { engineNames } from "../agent/who";
 import { ownState } from "../../shell/state";
 import { useChoices, type Body } from "./choices";
 import { justMade, notSent } from "./made";
@@ -166,28 +167,6 @@ function Pick({ label, shown, children, align = "start", onClose }: { label: str
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align} className="max-h-[320px] w-[240px] overflow-y-auto" onCloseAutoFocus={onClose}>{children}</DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** The models under whose engine they run: what is picked is who does the work. */
-function Models({ models, chosen, onSelect }: { models: OwnSessionOptions["models"]; chosen: string; onSelect: (model: string) => void }) {
-  const groups = (Object.keys(engineNames) as Engine[]).map(engine => ({ engine, models: models.filter(item => item.runtime === engine) })).filter(group => group.models.length);
-  return groups.map((group, index) => (
-    <DropdownMenuGroup key={group.engine} aria-label={engineNames[group.engine]}>
-      {index > 0 && <DropdownMenuSeparator />}
-      <DropdownMenuLabel className="flex items-center py-1"><EngineMark engine={group.engine} /></DropdownMenuLabel>
-      {group.models.map(item => <Choice key={item.model} name={item.name} chosen={item.model === chosen} onSelect={() => onSelect(item.model)} />)}
-    </DropdownMenuGroup>
-  ));
-}
-
-function Choice({ name, chosen, onSelect, side }: { name: string; chosen: boolean; onSelect: () => void; side?: string }) {
-  return (
-    <DropdownMenuItem onSelect={onSelect}>
-      <span className="flex w-4 flex-none justify-center">{chosen && <Check size={13} aria-label="已选" />}</span>
-      <span className="min-w-0 flex-1 truncate">{name}</span>
-      {side && <span className="flex-none text-caption text-muted-foreground">{side}</span>}
-    </DropdownMenuItem>
   );
 }
 
