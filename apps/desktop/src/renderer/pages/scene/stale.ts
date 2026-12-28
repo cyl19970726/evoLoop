@@ -1,5 +1,5 @@
 /** Whether the page in the preview is older than what a Turn changed (session/edited.ts), and what to do about it. */
-import { stuckPage } from "../../../shared/preview";
+import { stuckPage } from "../../../shared/preview-state";
 import type { Edited } from "../session/edited";
 
 /** What was done for the latest change seen: the page read again, or only the button marked. */

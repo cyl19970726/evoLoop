@@ -7,7 +7,7 @@ import type { OwnSession } from "@evoloop/contracts/own-sessions";
 import type { SceneChanges, SceneProcesses, SceneTree } from "@evoloop/contracts/scene";
 import type { WorkspaceEntry } from "@evoloop/contracts/session-timeline";
 import type { ChatView, Snapshot } from "../../../shared/bridge";
-import { alreadyThere, FILES, type PreviewState } from "../../../shared/preview";
+import { alreadyThere, FILES, type PreviewState } from "../../../shared/preview-state";
 import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
 import { ask } from "../../data/store";
 import { fromRoot, linkedFile } from "../agent/files";
