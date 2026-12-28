@@ -243,3 +243,9 @@ test("reasoning stays where the records put it: between steps of one Turn it bel
   assert.equal(turnReasoningTokensText({ outputTokens: null, reasoningOutputTokens: null, source: "codex-token-usage", complete: false }),
     "推理 token 未知（没有观察到这一轮的起点，读数不完整）");
 });
+
+test("a picture that came off is not being drawn again by an older reading that comes late", () => {
+  const picture = (state: WorkspaceRecord["state"]): WorkspaceRecord => ({ ...tool("p", "turn-a"), kind: "notice", label: "Image generation", body: "", state, nativeKind: "imageGeneration" }) as unknown as WorkspaceRecord;
+  assert.equal(mergeWorkspaceEntries([picture("completed")], [picture("running")])[0]?.state, "completed");
+  assert.equal(mergeWorkspaceEntries([picture("running")], [picture("completed")])[0]?.state, "completed");
+});

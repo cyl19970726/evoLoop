@@ -1,5 +1,5 @@
 /**
- * After a release the client says for the person that the stopped work is to be taken up again. The words are owed from the moment the release is
+ * After a release the client says for the person that the stopped work is to be taken up again, or done another way. The words are owed from the moment the release is
  * asked for, and said once. An answer that did not come is followed here, outside any page: they go out the moment the stop is seen to be gone, not
  * whenever somebody happens to look at this agent again. Long after the press they do not go out at all: by then the person says them, or not.
  */
@@ -8,10 +8,14 @@ import type { ResourceTypes } from "../../../shared/resources";
 import { ask } from "../../data/hooks";
 import { topicValue, watchTopic } from "../../data/store";
 
-export const goOnWords = "接着刚才停下的地方做完。";
+export const goOnWords = "接着刚才停下的地方做完。", anotherWayWords = "换一种办法做，先用一句话说打算怎么做。";
+/** Said by a button for the person: no name for the work. */
+export const byButton = (words: string): boolean => [goOnWords, anotherWayWords].includes(words.trim());
 
 interface Owed {
   spaceId: string; sessionId: string; target: ChatTarget; cause: string;
+  /** What is said once it is let go: of the button pressed last. */
+  words: string;
   /** The stopped Turn, and when the release was last asked for. */
   turnId: string; at: number;
   /** The last release asked for that nobody has confirmed. */
@@ -41,17 +45,17 @@ export function goOn(spaceId: string, sessionId: string): void {
   if (!item || Date.now() - item.at > owedFor) return;
   said.set(key, { turnId: item.turnId, cause: item.cause });
   for (const watcher of watchers) watcher();
-  void ask("chat.send", { spaceId, target: item.target, content: goOnWords, whenBusy: "queue" });
+  void ask("chat.send", { spaceId, target: item.target, content: item.words, whenBusy: "queue" });
 }
 
 /** The person said what comes next themselves, by a button of the stopped Turn's card: go on, or another way. */
 export function saidGoOn(spaceId: string, sessionId: string): void { drop(keyOf(spaceId, sessionId)); }
 
 /** A release is being asked for; its answer decides what becomes of the words. */
-export function oweGoOn(spaceId: string, sessionId: string, target: ChatTarget, cause: string, turnId: string): void {
+export function oweGoOn(spaceId: string, sessionId: string, target: ChatTarget, cause: string, turnId: string, words: string): void {
   const key = keyOf(spaceId, sessionId), before = owed.get(key), at = Date.now();
   before?.stop?.();
-  owed.set(key, before?.cause === cause ? { ...before, turnId, at, stop: null } : { spaceId, sessionId, target, cause, turnId, at, operationId: null, stop: null });
+  owed.set(key, before?.cause === cause ? { ...before, turnId, at, words, stop: null } : { spaceId, sessionId, target, cause, turnId, at, words, operationId: null, stop: null });
 }
 
 /** This release did nothing. An earlier one that nobody has confirmed is still followed. */
