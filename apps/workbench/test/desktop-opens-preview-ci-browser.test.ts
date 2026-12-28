@@ -106,20 +106,50 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.equal(await box.inputValue(), "开");
   });
 
-  await t.test("a page they have clicked or typed in since the Turn began is not taken from under them; coming back to the preview shows the new one", async t => {
+  /** As the application says of the page of the preview: when they last clicked or typed in it, and when they last typed. */
+  const inUse = (usedAt: number | null, typedAt: number | null, path = "/") =>
+    ({ port: 3000, path, title: "示例小店", state: "ready", message: null, external: null, loadedAt: Date.now() - 60_000, usedAt, typedAt });
+
+  await t.test("a page they have typed in is not taken from under them, whenever they typed: its tab says there is a new one, and pressing it goes there", async t => {
     const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
     await tab(page, "预览", true).waitFor({ timeout: 5_000 });
-    // As the application says of the page of the preview once they have typed in it.
-    await push(page, "preview", { port: 3000, path: "/", title: "示例小店", state: "ready", message: null, external: null, loadedAt: Date.now(), usedAt: Date.now() + 1_000 });
+    // Typed before the Turn that runs was looked at.
+    await push(page, "preview", inUse(Date.now() - 30_000, Date.now() - 30_000));
     await settle(page);
     await serve(page, listening([3000, -30], [3001, 1]));
-    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe" && item[1].port === 3001), undefined, { timeout: 5_000 });
+    await marked(page);
     await settle(page);
     assert.deepEqual(await sent("preview.go"), []);
-    await tab(page, "改动").click();
-    await marked(page);
     await tab(page, /预览/).click();
     await goneTo(page, 3001);
+    await settle(page);
+    assert.equal(await tab(page, /有新的/).count(), 0);
+  });
+
+  await t.test("a click alone holds the page for the Turn it was in, not for later ones", async t => {
+    const held = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await push(held.page, "preview", inUse(Date.now() + 1_000, null));
+    await settle(held.page);
+    await serve(held.page, listening([3000, -30], [3001, 1]));
+    await marked(held.page);
+    assert.deepEqual(await held.sent("preview.go"), []);
+
+    const { page } = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await push(page, "preview", inUse(Date.now() - 30_000, null));
+    await settle(page);
+    await serve(page, listening([3000, -30], [3001, 1]));
+    await goneTo(page, 3001);
+  });
+
+  await t.test("an address of the page they are on is nothing new to them", async t => {
+    const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30], [3001, -30]));
+    await push(page, "preview", inUse(Date.now() - 30_000, Date.now() - 30_000, "/shop"));
+    await settle(page);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(reply("还在 http://localhost:3000/shop"))) });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe"), undefined, { timeout: 5_000 });
+    await settle(page);
+    assert.equal(await tab(page, /有新的/).count(), 0);
+    assert.deepEqual(await sent("preview.go"), []);
   });
 
   await t.test("someone typing in the terminal gets a mark, and looking at the preview then shows the new page", async t => {
