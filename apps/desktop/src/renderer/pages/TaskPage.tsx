@@ -340,6 +340,8 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const next = alone && awaited && !alone.standing.stopped ? nextStep(awaited, alone.at, acceptanceCount, steps.some(step => step.name === "上线" && step.state !== "done"),
     { flow: work?.flowSteps?.filter(each => each.required && each.state !== "passed"), opinion: proposal?.acceptancePurpose === "opinion" }) : null;
   const namesakes = awaited?.name ? members.filter(member => member.name === awaited.name) : [];
+  // Spread, the line under the head is not on screen: the step it is at says how long by itself.
+  const spreadSteps = !alone ? steps : steps.map(step => step.state === "now" && !step.since ? { ...step, since: stoodSince } : step);
   // The next step speaks of the lines below: they are what is shown, where it is said as the page opens. Later, or once the person has done
   // anything on that side, what is being read is never switched under them.
   const [leftTab, setLeftTab] = useState<string | null>(null), story = leftTab ?? "story";
@@ -350,13 +352,14 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const [typing, setTyping] = useState(0);
   useEffect(() => {
     if (!typing) return;
-    // The talk is drawn a moment after its tab is turned to: looked for over the next few frames.
+    // Brought into view whether or not there is a box to type in. The talk is drawn a moment after its tab is turned to: the box is looked for
+    // over the next few frames.
+    tabs.current?.scrollIntoView({ block: "nearest" });
     let frame = 0, left = 30;
     const look = () => {
       const box = tabs.current?.querySelector<HTMLTextAreaElement>("textarea[data-composer]");
-      if (!box) { if (--left) frame = requestAnimationFrame(look); return; }
-      tabs.current!.scrollIntoView({ block: "nearest" });
-      box.focus();
+      if (box) return box.focus();
+      if (--left) frame = requestAnimationFrame(look);
     };
     frame = requestAnimationFrame(look);
     return () => cancelAnimationFrame(frame);
@@ -404,8 +407,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}>
-        <Track steps={!alone || !awaited ? steps : steps.map(step => step.state !== "now" ? step : full ? { ...step, since: step.since ?? stoodSince }
-          : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } })} now={now} day={day} /></div>
+        <Track steps={full ? spreadSteps : !alone || !awaited ? steps : steps.map(step => step.state !== "now" ? step : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } })} now={now} day={day} /></div>
       {awaited && !full && <div className="flex-none px-5 pt-3">
         <LeftAlone awaited={awaited} long={stoodSince && since(stoodSince, now)} next={next} dot={placeDot(colourOf(alone!.standing))}
           whom={namesakes.length === 1 ? namesakes[0] : undefined} onOpenAgent={memberId => memberId === worker?.id ? toChat() : onOpenAgent(memberId)} /></div>}
@@ -468,7 +470,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         </Tabs>
       </div>
       </div>
-      {full && <Full key={turned} detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
+      {full && <Full key={turned} detail={detail} standing={standing} steps={spreadSteps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(live, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
           asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null, steps.find(step => step.state === "now")?.name === "试" ? tried : undefined)}
         people={peopleOf(detail, readRevisions, id => knownName(id, me, members, teamFile))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(stands, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
