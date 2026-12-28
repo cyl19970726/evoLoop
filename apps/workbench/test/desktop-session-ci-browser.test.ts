@@ -837,7 +837,8 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     await opener(page).waitFor({ timeout: 5_000 });
     await page.clock.runFor(30_000);
     assert.equal(await asked(), 5);
-    // The new session page asks as well, for the model it has in hand.
+    // The new session page asks as well, for the model it has in hand. Left the session first: it would ask at once itself.
+    await toToday(page);
     await push(page, "resource:ownOptions", unread);
     await page.keyboard.press("Meta+n");
     await page.getByRole("heading", { name: "新会话" }).waitFor({ timeout: 5_000 });
