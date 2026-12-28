@@ -56,13 +56,13 @@ test("the service starts again between the change and the next Turn", async () =
 });
 
 test("the engine ends between the change and the next Turn, and another takes its place", async () => {
-  await changed(KIMI, "medium");
+  await changed(KIMI, "high");
   // Not the last one that was started: the service also starts one now and then only to ask what it can do.
   const { pid } = service(), old = turns().at(-1)!.pid; process.kill(old, "SIGKILL");
   await until("the service knows", async () => serviceLog(), log => log.includes(` pid=${old} `));
   await until("another is there", () => ok("/runtime"), view => view.available === true);
   await say("接着做"); await say("再接着做");
-  assert.deepEqual(asked().slice(-2), [[KIMI, "medium"], [KIMI, "medium"]]); assert.notEqual(turns().at(-1)!.pid, old); assert.equal(service().pid, pid);
+  assert.deepEqual(asked().slice(-2), [[KIMI, "high"], [KIMI, "high"]]); assert.notEqual(turns().at(-1)!.pid, old); assert.equal(service().pid, pid);
 });
 
 test("a Turn failed: the Session can be given another model, and goes on with it once it is released", async () => {

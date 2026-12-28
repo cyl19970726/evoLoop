@@ -69,8 +69,8 @@ test("the new one worked and then failed: it is in use, also when another is cho
 });
 
 test("changed while a Turn runs that only then fails for its model's sake: the words after it go to the new one, with nobody pressing anything", async () => {
-  await words("听开关的"); await until("at work", view, value => value.activity === "working"); await change(SOL, "low"); tell("满");
-  await until("it has failed", () => rows("SELECT 1 FROM session_message_processing p JOIN own_session o ON o.session_id=p.session_id WHERE o.own_session_id=$1 AND p.failure_category='context_window_exceeded'", [id]), found => found.length === 1);
+  const failed = async () => (await rows("SELECT 1 FROM session_message_processing p JOIN own_session o ON o.session_id=p.session_id WHERE o.own_session_id=$1 AND p.failure_category='context_window_exceeded'", [id])).length, before = await failed();
+  await words("听开关的"); await until("at work", view, value => value.activity === "working"); await change(SOL, "low"); tell("满"); await until("it has failed", failed, n => n === before + 1);
   await say("接着做"); assert.deepEqual((await asked()).at(-1), [SOL, "low"]); await settled(); await change(KIMI, "low"); await say("接着做"); await settled();
 });
 

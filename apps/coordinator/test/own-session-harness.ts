@@ -179,7 +179,7 @@ export const used = async (sessionId: string) => Number((await rows<{ n: string 
 /** What the engine itself says the newest Session used: more at each word it hears. */
 export const says = (): number => readFileSync(at("codex/threads.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).findLast(line => line.kind === "used")?.used ?? 0;
 let words = 0;
-/** What the engine does next, once it listens: `用` it says it used more, `完` and its Turn ends, `满` and it fails because the conversation no longer fits the model, `断` and the engine itself ends. */
+/** What the engine does next, once it listens: `用` it says it used more, `完` and its Turn ends, `满` and it fails half way because the conversation no longer fits the model, `断` and the engine itself ends. */
 export const tell = (word: "用" | "完" | "满" | "断") => writeFileSync(at("switch/turn"), `${word} ${words += 1}`);
 /**
  * An own Session with a Turn that goes on until it is told otherwise. It is shown at work a moment before the engine listens, and a word written in between is an old one
