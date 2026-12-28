@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { awaitsOf } from "../src/renderer/pages/today/awaits";
+import { awaitsOf, nextStep } from "../src/renderer/pages/today/awaits";
 import type { GoalMapTask } from "../src/shared/goal-map";
 import type { StandsAt } from "../src/shared/steps";
 
@@ -22,4 +22,24 @@ test("what was sent back is to be made again, unless something else has to happe
 
 test("another Task that is waited for is named as the goal map has it where the map does not hold that Task", () => {
   assert.equal(said({ waits: "task", task: { id: "o", title: null, over: null } }, { waitingTaskId: "o", waitingOn: "导出带上备注" }), "等“导出带上备注”");
+});
+
+test("what comes next of one left alone is said only where it can be said without guessing", () => {
+  const at = (more: Partial<StandsAt> = {}): StandsAt => ({ step: "做", waits: "work", since: null, by: "s", from: null, back: false, ...more });
+  const next = (waits: StandsAt["waits"], who: string | null, more: Partial<StandsAt> = {}, checks = 3, releases = true, after = "") =>
+    nextStep({ before: "", name: who, after, waits }, at({ waits, ...more }), who, checks, releases);
+  assert.equal(next("try", "独立体验"), "独立体验照下面 3 条试一遍，都过了就上线");
+  assert.equal(next("try", "独立体验", {}, 0, false), "独立体验试一遍");
+  assert.equal(next("release", "统筹"), "统筹上线");
+  assert.equal(next("close", "统筹"), "统筹关掉");
+  assert.equal(next("assign", "统筹"), "统筹派给做的人");
+  assert.equal(next("turn", "开发甲"), "开发甲接着做");
+  // Sent back: made again, whatever its row says it waits for.
+  assert.equal(next("work", "开发甲", { back: true }, 3, true, "重做"), "开发甲重做");
+  // What could not be told to be done, or be read at all, is not guessed at.
+  assert.equal(next("again", "开发甲", { why: "unsound" }), null);
+  assert.equal(next("unsure", "开发甲"), null);
+  assert.equal(next("try", null), null);
+  assert.equal(next("task", "导出带上备注", { task: { id: "o", title: "导出带上备注", over: null } }), "“导出带上备注”办完以后接着做");
+  assert.equal(next("task", "导出带上备注", { task: { id: "o", title: "导出带上备注", over: "cancelled" } }), null);
 });

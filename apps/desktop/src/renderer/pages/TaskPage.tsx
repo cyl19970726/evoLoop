@@ -44,6 +44,10 @@ import { Review } from "./task/Review";
 import { OtherPictures, TaskImages } from "./task/Pictures";
 import { Acceptance, Story } from "./task/Spec";
 import { Track } from "./task/Track";
+import { LeftAlone } from "./task/LeftAlone";
+import { awaitsOf, nextStep, type Awaits } from "./today/awaits";
+import { colourOf } from "./goals/look";
+import { placeDot } from "./agent/TaskCard";
 import { Use, UseRecord } from "./task/Use";
 import { Yours } from "./task/Yours";
 import { situationOf } from "./task/held";
@@ -318,7 +322,17 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const showPiece = (key: string) => { setChosen("handed"); setTo(was => ({ key, times: (was?.times ?? 0) + 1 })); };
   const handedList = pieces && <PiecesHanded pieces={pieces} onShow={showPiece} />;
   const right = rights.some(([id]) => id === chosen) ? chosen! : shown === "doing" && worker ? "chat" : rights[0]![0];
-  const [leftTab, setLeftTab] = useState("story");
+  // Left alone (放着没动): whom it waits for and for how long stands under the steps, with what comes next.
+  const listed = useResource("openWork").data?.tasks.find(item => item.id === taskId);
+  const alone = standing?.stale && listed?.at ? { task: listed, at: listed.at, standing } : null;
+  const awaited: Awaits | null = !alone ? null : alone.standing.stopped ? { before: alone.standing.stopped, name: null, after: "", waits: null }
+    : awaitsOf(alone.task, alone.standing, id => map.data?.tasks.find(each => each.id === id)?.title);
+  const stoodSince = alone?.standing.since ?? alone?.at.since ?? null;
+  const next = alone && awaited && !alone.standing.stopped
+    ? nextStep(awaited, alone.at, named(alone.standing)!.waitingOn, acceptanceCount, steps.some(step => step.name === "上线" && step.state !== "done")) : null;
+  const namesakes = awaited?.name ? members.filter(member => member.name === awaited.name) : [];
+  // The next step speaks of the lines below: they are what is shown, until the person turns elsewhere.
+  const [leftTab, setLeftTab] = useState<string | null>(null), story = leftTab ?? (next?.includes("照下面") ? "acceptance" : "story");
 
   const liveUse = (result: "good" | "bad", seen: string, operationId: string) => send({ type: "task.liveUse.record" as const, operationId, taskId,
     deliveryId: delivery?.id ?? "", usedAt: new Date().toISOString(), where: detail.completion?.liveUse?.plan?.where ?? "", seen, result });
@@ -357,10 +371,14 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         {changed && <span role="status" className="flex items-center gap-1.5"><span aria-hidden="true" className={`size-1.5 flex-none rounded-full ${changed.dot}`} />{changed.words}</span>}
         {goal && !changed && !full && <span className="truncate">{goalTitle(goal)}</span>}
         {(full && !holding ? phase : shown) === "cancelled" && <span>已经取消</span>}
-        {heldBy && !changed && !full && <span className="flex-none" title={heldBy.whole}>{heldBy.words}</span>}
+        {heldBy && !alone && !changed && !full && <span className="flex-none" title={heldBy.whole}>{heldBy.words}</span>}
         {age}
       </PageHead>
-      <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}><Track steps={steps} now={now} day={day} /></div>
+      <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}>
+        <Track steps={alone ? steps.map(step => step.state === "now" ? { ...step, note: "", since: null } : step) : steps} now={now} day={day} /></div>
+      {awaited && !full && <div className="flex-none px-5 pt-3">
+        <LeftAlone awaited={awaited} long={stoodSince && since(stoodSince, now)} next={next} dot={placeDot(colourOf(alone!.standing))}
+          whom={namesakes.length === 1 ? namesakes[0] : undefined} onOpenAgent={memberId => memberId === worker?.id ? setChosen("chat") : onOpenAgent(memberId)} /></div>}
       {/* Only put out of sight while the Task is spread: what is half typed or half pressed in them stays, and nothing there takes the keyboard. */}
       <div ref={columns} className={full ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={full}>
       {given && personal && (personal.recipientActorId === me || personal.assignedBy === me && (personal.state === "submitted" || personal.state === "returned"))
@@ -384,7 +402,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
             </div>
           ) : (
             <>
-              <Tabs value={leftTab} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
+              <Tabs value={story} onValueChange={setLeftTab} className="flex min-h-0 flex-1 flex-col">
                 {/* What was said of it stands in the row of tabs: no height of its own, so both sides' tabs stay level. */}
                 <Bar tabs={[["story", "说明"], ["acceptance", acceptanceTab]]} end={<>
                   {served && (
