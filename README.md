@@ -35,7 +35,6 @@
 | 运行机制怎样打开、核对和回退 | [运行接线手册](docs/development/runtime-operations.md) |
 | 哪些方向已确定、哪些仍需验证 | [决定记录](docs/decisions.md) · [阶段路线](docs/roadmap.md) |
 | 与觉察的关系 | [来源与演进](docs/references/lineage.md) |
-| 选型探索、实验方法、完整结果与改造建议 | [研究与探索](docs/research/README.md) |
 
 完整导航见 [docs](docs/README.md)。开始贡献请读 [CONTRIBUTING](CONTRIBUTING.md)；Agent 的项目入口为 [AGENTS](AGENTS.md)。
 
