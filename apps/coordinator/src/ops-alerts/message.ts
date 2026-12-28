@@ -1,6 +1,6 @@
 import type { AlertMessage } from "./outlet.js";
 import { redact } from "../session-messages/error-line.js";
-import { childLossWhyText } from "@evoloop/contracts/provider-hold";
+import { childLossWhyText, heldAccountText } from "@evoloop/contracts/provider-hold";
 import { outsideText, type OutsideAlertDetails } from "../outside-schedules/words.js";
 
 export interface PendingWork { ready: number; queued: number; awaitingAcceptance: number }
@@ -8,6 +8,8 @@ export interface AffectedSession { sessionId: string; role: string | null }
 export interface AlertDetails extends OutsideAlertDetails {
   sessionIds?: string[]; since?: string;
   provider?: string; category?: string; reason?: string; heldAt?: string;
+  /** Whose quota it is (contracts/provider-hold.ts); null: the whole engine is paused. The model is `model`, below. */
+  account?: string | null;
   /** A provider pause that was told as a spent quota, and turned out to need a login. */
   loginFoundLate?: true;
   releasedBy?: string; releaseReason?: string;
@@ -37,6 +39,8 @@ export interface AlertDetails extends OutsideAlertDetails {
 }
 
 export const providerName = (provider: string | undefined) => provider === "claude" ? "Claude" : provider === "codex" ? "Codex" : provider ?? "未知提供方";
+/** What is paused, for people, up to the next word: the engine, or one account of it by a model they know. */
+export const heldName = (hold: { provider?: string; account?: string | null; model?: string | null }) => `${providerName(hold.provider)}${heldAccountText(hold) || " "}`;
 const categoryText = (category: string | undefined) => category === "quota_exhausted" ? "额度用完" : category === "authentication_failed" ? "认证失败" : category ?? "原因未记录";
 const total = (pending: PendingWork | undefined) => pending ? pending.ready + pending.queued + pending.awaitingAcceptance : 0;
 const pendingText = (pending: PendingWork | undefined) => pending
@@ -61,17 +65,19 @@ const lossText = (reason: string | null | undefined) => reason === "line_limit" 
 export function buildAlert(input: { projectId: string; key: string; kind: AlertMessage["kind"]; event: "opened" | "resolved"; openedAt: string; resolvedAt: string | null; details: AlertDetails }): AlertMessage {
   const { projectId, key, kind, event, openedAt, resolvedAt, details } = input;
   const reason = details.reason ? redact(details.reason).replace(/\s+/g, " ").slice(0, 200) : "";
+  // The whole engine, or one account of it.
+  const stopped = heldName(details) + (details.account == null ? "提供方" : "");
   let text: string;
   if (kind === "leader_session_ambiguous") {
     text = event === "opened"
       ? `【evoLoop 告警】结果通知停发。从 ${details.since} 起有多个统筹会话同时就绪，已满五分钟。请确认保留哪个接收会话：${details.sessionIds?.join("、")}。`
       : `【evoLoop 恢复】项目 ${projectId} 的双统筹阻塞告警已于 ${resolvedAt} 解除。`;
   } else if (kind === "provider_hold" && event === "opened" && details.loginFoundLate) {
-    text = `【evoLoop 告警】${providerName(details.provider)} 提供方还停着：打开时是额度用完，后来试出登录也失效了，要先重新登录，光等额度恢复没有用。${sessionsText(details)}；现在${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}`;
+    text = `【evoLoop 告警】${stopped}还停着：打开时是额度用完，后来试出登录也失效了，要先重新登录，光等额度恢复没有用。${sessionsText(details)}；现在${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}`;
   } else if (kind === "provider_hold" && event === "opened") {
-    text = `【evoLoop 告警】${providerName(details.provider)} 提供方已暂停（${categoryText(details.category)}）。从 ${openedAt} 起不再开始新的 Turn；${sessionsText(details)}；当时${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
+    text = `【evoLoop 告警】${stopped}已暂停（${categoryText(details.category)}）。从 ${openedAt} 起不再开始新的 Turn；${sessionsText(details)}；当时${pendingText(details.pending)}。${reason ? `原因：${reason}。` : ""}放行后会再发一条恢复消息。`;
   } else if (kind === "provider_hold") {
-    text = `【evoLoop 恢复】${providerName(details.provider)} 提供方已放行，共暂停 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。${details.releasedBy ? `放行人 ${details.releasedBy}。` : ""}${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
+    text = `【evoLoop 恢复】${stopped}已放行，共暂停 ${duration(openedAt, resolvedAt ?? openedAt)}（${openedAt} 至 ${resolvedAt}）。${details.releasedBy ? `放行人 ${details.releasedBy}。` : ""}${details.releaseReason ? `理由：${redact(details.releaseReason).replace(/\s+/g, " ").slice(0, 200)}。` : ""}`;
   } else if (kind === "session_quota_block" && event === "opened") {
     const who = `${details.role ?? "未命名职责"}（${details.sessionId?.slice(0, 8) ?? "?"}）`;
     const release = details.releasedAt ? `${providerName(details.provider)} 已在 ${details.releasedAt} 放行，但这个会话没有跟着接回${details.resumeRefused ? `（${details.resumeRefused}）` : ""}。` : "";

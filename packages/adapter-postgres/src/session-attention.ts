@@ -1,6 +1,7 @@
 // Writes of the Session attention pump: one delivery row per item and requirements Session (`session_attention_delivery`), and the note that an item
 // had nobody to tell (`session_attention_skip`). Each statement runs on its own.
 import { quotaClosedGateSql, quotaOnCallSql } from "./ops-alerts.js";
+import { sessionHeldSql } from "./held-sessions.js";
 import { teamSessionSql } from "./own-sessions.js";
 type Queryable = { query(sql: string, params?: unknown[]): Promise<unknown> };
 
@@ -103,7 +104,7 @@ export type StallExplanation = "PROVIDER_HELD" | "PROVIDER_JUST_RELEASED" | "QUO
 export async function explainSessionStall(db: { query(sql: string, params: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }> },
   projectId: string, attentionId: string, now: Date, stallMinutes: number): Promise<StallExplanation | null> {
   const { rows: [row] } = await db.query(`SELECT
-      EXISTS(SELECT 1 FROM runtime_provider_hold h WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='held') AS held,
+      ${sessionHeldSql("s")} AS held,
       released.at > $3::timestamptz - $4::int * interval '1 minute' AS just_released,
       -- A try is due at retry_at and starts within a round or two; while it runs, the message is processing and keeps its retry_at.
       EXISTS(SELECT 1 FROM session_message m WHERE m.project_id=s.project_id AND m.session_id=s.session_id AND m.retry_at IS NOT NULL
@@ -118,8 +119,8 @@ export async function explainSessionStall(db: { query(sql: string, params: unkno
       EXISTS(SELECT 1 FROM session_native_input_request q WHERE q.project_id=s.project_id AND q.session_id=s.session_id AND q.state='pending'
         AND q.supported AND q.method='item/tool/requestUserInput') AS asking
     FROM session_stall_incident i JOIN runtime_session s USING(project_id,session_id)
-    LEFT JOIN LATERAL (SELECT max(h.released_at) AS at FROM runtime_provider_hold h
-      WHERE h.project_id=s.project_id AND h.provider=s.runtime_provider AND h.state='released' AND h.released_at<=$3) released ON true
+    LEFT JOIN LATERAL (SELECT max(h.released_at) AS at FROM session_provider_hold h
+      WHERE h.project_id=s.project_id AND h.session_id=s.session_id AND h.state='released' AND h.released_at<=$3) released ON true
     WHERE i.project_id=$1 AND i.attention_id=$2`,
     [projectId, attentionId, now, stallMinutes]);
   return row?.held ? "PROVIDER_HELD" : row?.just_released ? "PROVIDER_JUST_RELEASED" : row?.quota_on_call ? "QUOTA_ON_CALL" : row?.rate_limited ? "RATE_LIMITED" : row?.asking ? "SESSION_ASKING" : row?.working ? "SESSION_WORKING" : null;

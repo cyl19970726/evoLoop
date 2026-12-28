@@ -10,6 +10,12 @@ export function holdCauseLabel(hold: { provider: "codex" | "claude"; category: s
   return `${providerName[hold.provider]} ${causeText(hold.category)}`;
 }
 
+/** The pause that stops this Session: one of the whole engine, a rejected login first, or one of the account it uses, which names the Sessions it stops. */
+export function holdOf(listing: ProviderHoldListing | undefined, session: { id: string; provider: string }) {
+  const stops = (listing?.items ?? []).filter(hold => hold.state === "held" && hold.provider === session.provider && (hold.account == null || hold.impact.some(item => item.sessionId === session.id)));
+  return stops.find(hold => hold.category === "authentication_failed") ?? stops[0];
+}
+
 /** One held provider, as the banner and 待我处理 both tell it. */
 export interface HeldProvider {
   id: string; provider: "codex" | "claude"; version: number; category: string; quotaResetAt: string | null; queuedMessages: number;

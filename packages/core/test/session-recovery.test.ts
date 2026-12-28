@@ -174,7 +174,7 @@ test("a provider hold refusal is thrown and never journalled, so the same operat
     insertOperation: async (operation: { id: string }) => { journal.set(operation.id, operation); },
     savepoint: async <T>(work: () => Promise<T>) => work(),
     appendOutbox: async () => {}, insertOutbox: async () => {},
-    recovery: { getActiveProviderHold: async () => { throw refusal; } },
+    recovery: { listActiveProviderHolds: async () => { throw refusal; } },
   } as never, { get: (target: Record<string, unknown>, key: string) => key in target ? target[key] : async () => { throw new Error(`unexpected ${key}`); } });
   const uow = { transaction: async (_project: string, work: (tx: never) => Promise<unknown>) => work(tx), read: async () => { throw new Error("unused"); } };
   const { WorkflowService } = await import("../src/index.ts");
@@ -203,9 +203,10 @@ test("a release names its hold, and one Session's failure (domain or not) never 
     insertOperation: async (operation: { id: string }) => { journal.set(operation.id, operation); }, appendOutbox: async () => {},
     savepoint: async <T>(work: () => Promise<T>) => work(),
     recovery: {
-      getActiveProviderHold: async () => hold,
+      // Another account of the same engine is paused too, and longer: the release is of the one it names.
+      listActiveProviderHolds: async () => [{ ...hold, id: "00000000-0000-4000-8000-0000000000c9" }, hold],
       // s1 and s2 are blocked when first read; s3's gate closes while the release is being prepared.
-      providerHoldImpact: async () => { reads++; return (reads === 1 ? sessions.slice(0, 2) : sessions).map(sessionId => ({ sessionId, gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 })); },
+      providerHoldImpact: async (holdId: string) => { assert.equal(holdId, hold.id); reads++; return (reads === 1 ? sessions.slice(0, 2) : sessions).map(sessionId => ({ sessionId, gatePhase: "blocked", blockedByQuotaFailure: true, queuedMessages: 0 })); },
       getRecoveryGate: async (sessionId: string) => ({ sessionId, phase: "blocked", version: 1, causeId: `cause-${sessionId}`, resumeMessageId: null }),
       releaseProviderHold: async (holdId: string, _version: number, _actor: string, _reason: string, summary: never) => { released = { holdId, summary }; },
     },

@@ -4,7 +4,7 @@ import type { ProviderHoldCommand } from '@evoloop/contracts/provider-hold';
 import { applySessionRecovery } from './session-recovery.js';
 
 /**
- * One decision frees a held provider: the hold is released and every Session whose gate was closed by the hold's quota or
+ * One decision frees what a hold stops: it is released and every Session of it whose gate was closed by a quota or
  * authentication failure is resumed through the same audited recovery path an individual resume uses, so each Session
  * keeps its own decision record. A Session that cannot resume (busy, changed, not ready) is reported with the refusal
  * code and stays blocked for its own explicit resume; it does not block the others.
@@ -16,10 +16,11 @@ export async function applyProviderHoldRelease(tx: Transaction, principal: Princ
     throw new DomainError('FORBIDDEN', 'Releasing a provider hold requires the project reviewer, not a runtime worker');
   const recovery = tx.recovery;
   if (!recovery) throw new DomainError('NOT_FOUND', 'Session recovery persistence unavailable');
-  const hold = await recovery.getActiveProviderHold(command.provider);
-  if (!hold) throw new DomainError('PROVIDER_NOT_HELD', `${command.provider} has no active hold`);
+  const holds = await recovery.listActiveProviderHolds(command.provider);
+  if (!holds.length) throw new DomainError('PROVIDER_NOT_HELD', `${command.provider} has no active hold`);
   // The decision names the hold the person looked at: a hold that was released and opened again in between is a new one nobody has seen.
-  if (hold.id !== command.holdId) throw new DomainError('PROVIDER_HOLD_CHANGED', 'The active hold is not the one this release names; read it again', hold.version);
+  const hold = holds.find(item => item.id === command.holdId);
+  if (!hold) throw new DomainError('PROVIDER_HOLD_CHANGED', 'The active hold is not the one this release names; read it again', holds[0]!.version);
   if (hold.version !== command.expectedVersion) throw new DomainError('VERSION_CONFLICT', 'Provider hold changed', hold.version);
   const resumed: string[] = [];
   const skipped: { sessionId: string; code: string }[] = [];
@@ -28,7 +29,7 @@ export async function applyProviderHoldRelease(tx: Transaction, principal: Princ
   // read are picked up by reading again, a bounded number of times, before the hold is released.
   const seen = new Set<string>();
   for (let pass = 0; pass < 3; pass++) {
-    const pending = (await recovery.providerHoldImpact(command.provider)).filter(item => item.blockedByQuotaFailure && !seen.has(item.sessionId));
+    const pending = (await recovery.providerHoldImpact(hold.id)).filter(item => item.blockedByQuotaFailure && !seen.has(item.sessionId));
     if (!pending.length) break;
     for (const impact of pending) {
       seen.add(impact.sessionId);

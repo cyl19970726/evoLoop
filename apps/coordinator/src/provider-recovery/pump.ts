@@ -7,10 +7,10 @@
 import { CHILD_LOSS_GATE_WAIT_MS, CHILD_LOSS_RECOVERY_ACTOR, PROVIDER_PROBE_MAX_ATTEMPTS, PROVIDER_RECOVERY_ACTOR } from "@evoloop/contracts/provider-hold";
 import type { CommandInput, CommandResult, Principal } from "@evoloop/contracts";
 import type { ProviderProbeResult, RuntimeProvider } from "@evoloop/contracts/runtime";
-import { LOGIN_ENDED, claimDueProbes, listChildLossGates, listLoginsFoundLate, listLongStops, listLongStopsOver, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe,
+import { LOGIN_ENDED, claimDueProbes, holdStops, listChildLossGates, listLoginsFoundLate, listLongStops, listLongStopsOver, listNeverBeganSenderNotices, listSelfOpeningGates, settleProbe,
   type ChildLossGate, type LoginFoundLate, type LongStop, type LongStopOver, type SelfOpeningKind } from "@evoloop/adapter-postgres/provider-recovery";
 import { listChildLossSenderNotices } from "@evoloop/adapter-postgres/child-loss";
-import { lengthText, providerName } from "../ops-alerts/message.js";
+import { heldName, lengthText } from "../ops-alerts/message.js";
 
 export interface ProviderRecoveryDeps {
   pool: Parameters<typeof claimDueProbes>[0];
@@ -40,6 +40,7 @@ const OPENS: Record<SelfOpeningKind, { evidence: string; reason: string; after: 
   no_room: { evidence: "rate-limited outcome", after: "a rate limit", reason: "上一轮因模型服务没有容量而失败，结果明确，等待后自动恢复接活。" },
   completed: { evidence: "completed outcome of message", after: "a message read back as done", reason: "上一轮先前结果不明，后来读到已经做完了，自动恢复接活。那条消息没有重发。" },
   never_began: { evidence: "message that never began", after: "a message that never began", reason: "上一轮没有跑起来，结果明确，等待后自动恢复接活。那条消息没有做，也没有重发，需要的话请重发。" },
+  other_account: { evidence: "spent quota of message or Run", after: "a change to another account", reason: "上一轮因额度用完而失败，之后换成了别的账号的模型，那个账号没停，自动恢复接活。" },
 };
 /** Only this pump holds it: it exists in no identity file, and no token resolves to it. */
 const recoveryPrincipal = (projectId: string, actorId = PROVIDER_RECOVERY_ACTOR): Principal =>
@@ -70,18 +71,18 @@ export function neverBeganSenderText(notice: { messageId: string; sessionId: str
 }
 
 /** What the Leader is told of a provider that has stopped for an hour. Never the provider's own words. */
-export function longStopText(stop: Pick<LongStop, "provider" | "category" | "openedAt" | "nextProbeAt" | "tasks" | "messages">): string {
-  return `【模型服务停着】${providerName(stop.provider)} 的${stop.category === "authentication_failed" ? LOGIN_ENDED : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
+export function longStopText(stop: Pick<LongStop, "provider" | "account" | "model" | "category" | "openedAt" | "nextProbeAt" | "tasks" | "messages">): string {
+  return `【模型服务停着】${heldName(stop)}的${stop.category === "authentication_failed" ? LOGIN_ENDED : "额度用完了"}，从 ${stop.openedAt} 停到现在。`
     + (stop.tasks || stop.messages ? `在等它的有 ${stop.tasks} 件活、${stop.messages} 句话，都还排着，不用重派。` : "现在没有活在等它。")
     + (stop.nextProbeAt ? `${stop.category === "authentication_failed" ? "要先有人重新登录。" : ""}系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : `系统不会再自己试，要有人${stop.category === "authentication_failed" ? "重新登录，再" : ""}放行。`);
 }
 /** Told as a spent quota, and a later try found the login gone too. */
-export function loginFoundLateText(stop: Pick<LoginFoundLate, "provider" | "openedAt" | "nextProbeAt">): string {
-  return `【模型服务停着】${providerName(stop.provider)} 从 ${stop.openedAt} 停到现在，先前说的是额度用完，后来试出登录也失效了，要先有人重新登录。`
+export function loginFoundLateText(stop: Pick<LoginFoundLate, "provider" | "account" | "model" | "openedAt" | "nextProbeAt">): string {
+  return `【模型服务停着】${heldName(stop)}从 ${stop.openedAt} 停到现在，先前说的是额度用完，后来试出登录也失效了，要先有人重新登录。`
     + (stop.nextProbeAt ? `登录好了，系统会在 ${stop.nextProbeAt} 自己再试，通了就接着走；试满 ${PROVIDER_PROBE_MAX_ATTEMPTS} 次还不通，要有人放行。` : "系统不会再自己试，登录好了要有人放行。");
 }
-export function longStopOverText(over: Pick<LongStopOver, "provider" | "since" | "stoppedMs" | "releasedAt" | "leftBehind">): string {
-  return `【模型服务恢复了】${providerName(over.provider)} 从 ${over.since} 起一共停了 ${lengthText(over.stoppedMs)}，${over.releasedAt} 放行。`
+export function longStopOverText(over: Pick<LongStopOver, "provider" | "account" | "model" | "since" | "stoppedMs" | "releasedAt" | "leftBehind">): string {
+  return `【模型服务恢复了】${heldName(over)}从 ${over.since} 起一共停了 ${lengthText(over.stoppedMs)}，${over.releasedAt} 放行。`
     + "排着的接着走。停下那一刻正在做的不会自己重做，还要的话重新发。" + (over.leftBehind ? `有 ${over.leftBehind} 个会话没有跟着接回，要有人放行。` : "");
 }
 
@@ -190,7 +191,7 @@ export class ProviderRecoveryPump {
   }
 
   /**
-   * A stop of an hour: the Leader hears of it once, once more where it turns out to need a login, and once that it is over. A Leader on that very provider could not read it, so it hears
+   * A stop of an hour: the Leader hears of it once, once more where it turns out to need a login, and once that it is over. A Leader whose own Session it stops could not read it, so it hears
    * only at the end, how long that was. The alert of the on-call makes no difference (listLongStops).
    */
   private async tellLeader(projectId: string): Promise<void> {
@@ -205,7 +206,7 @@ export class ProviderRecoveryPump {
     for (const notice of notices) {
       const name = `Provider hold ${notice.holdId} (${notice.provider})`;
       if (!leader) this.noteOnce(notice.holdId, `${name}: no Leader Session to tell that it has stopped for long.`);
-      else if (notice.due(leader.provider !== notice.provider)) await this.tell(projectId, leader.sessionId, notice.text, notice, notice.messageId, `${name}: the Leader cannot be told`);
+      else if (notice.due(!await holdStops(this.deps.pool, projectId, notice.holdId, leader.sessionId))) await this.tell(projectId, leader.sessionId, notice.text, notice, notice.messageId, `${name}: the Leader cannot be told`);
     }
   }
 }
