@@ -467,6 +467,19 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await button.and(page.getByTitle("点了以后让它接着做「登录页移动端修复」。")).waitFor({ timeout: 3_000 });
   });
 
+  await t.test("what stopped was at a Task by the service's own note: only the Task's name is said, not the note with its number", async t => {
+    const note = `任务「订单导出加备注列」（${uuid(300)}）派给你了，派的人：owner。`, origin = { kind: "message", id: uuid(91), taskId: uuid(300), taskRevisionId: null, initiatingActorId: "owner" };
+    const chat = chatOf([{ ...words("q", note), origin }, step(1)], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+    const { page } = await open(t, dist, { chat, recovery: { ...stopped(true), causeTaskId: uuid(300) } });
+    const button = page.getByRole("button", { name: "接着做", exact: true });
+    await button.and(page.getByTitle("点了以后让它接着做刚才停下的那件。")).waitFor({ timeout: 3_000 });
+    await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "订单导出加备注列：按门店分开导出时也带上" } }));
+    // Whole: a name is not cut where the note was.
+    await button.and(page.getByTitle("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。")).waitFor({ timeout: 3_000 });
+    await toToday(page);
+    await page.getByRole("region", { name: "等你" }).getByText("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。", { exact: true }).waitFor({ timeout: 3_000 });
+  });
+
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
     const messageId = uuid(70);
     const held = chatOf([words("q", "看一下")], [turn()], { outgoing: [{ operationId: messageId, messageId, content: "停住后要撤回的", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_HELD", message: "会话停住了，要放行。" } }] });
