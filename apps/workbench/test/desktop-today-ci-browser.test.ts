@@ -1500,3 +1500,26 @@ test("today: back from a Task opened in 正在做, its row is in sight, the list
   await row.waitFor({ timeout: 5_000 });
   await page.waitForFunction((id: string) => document.activeElement?.getAttribute("data-doing") === id, last, { timeout: 5_000 });
 });
+
+test("today: while the system keychain keeps the client waiting, that is what is said, and there is nothing to try again", { skip, timeout: 60_000 }, async t => {
+  const dist = await pages();
+  const unread = { data: null, readAt: null, freshness: "checking", error: null };
+  const { page } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]), resources: { "resource:decisions": unread } });
+  await toToday(page);
+  const says = page.getByRole("main").getByText("在等系统的钥匙串。弹出了框，点“始终允许”"), corner = page.getByText("等钥匙串", { exact: true }), again = page.getByRole("button", { name: "再试" });
+  await push(page, "link", { state: "connecting" });
+  await page.waitForTimeout(150);
+  assert.equal(await says.count(), 0, "making contact is not waiting for the keychain");
+  await push(page, "link", { state: "connecting", keychain: true });
+  await says.waitFor({ timeout: 3_000 });
+  await corner.waitFor({ timeout: 3_000 });
+  assert.equal(await again.count(), 0);
+  // What it showed before stands, with the sentence under it.
+  await push(page, "resource:decisions", read({ items: [], observedAt: at(1), sessionQuestions: [], recentlyAnswered: [], recentlyExpired: [] }));
+  await says.waitFor({ timeout: 3_000 });
+  await push(page, "link", { state: "stopped", error: { code: "KEYCHAIN_UNAVAILABLE", message: "系统钥匙串没有允许读取登录信息。" } });
+  await says.waitFor({ state: "detached", timeout: 3_000 });
+  await page.getByText("系统钥匙串没有允许读取登录信息。").waitFor({ timeout: 3_000 });
+  assert.equal(await corner.count(), 0);
+  assert.equal(await again.count(), 1);
+});

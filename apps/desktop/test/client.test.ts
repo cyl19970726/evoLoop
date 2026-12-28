@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { TeamView } from "../src/shared/team";
-import { chatDraftKey } from "../src/shared/bridge";
+import { chatDraftKey, type LinkView } from "../src/shared/bridge";
 import type { GoalMap } from "../src/shared/goal-map";
 import { Store } from "../src/main/store";
 import { goalMap } from "./fixture/goal-map";
@@ -231,6 +231,40 @@ test("the keychain waits for the person: the copy is on screen, the service is a
   answer(); await new Promise(done => setTimeout(done, 50));
   assert.deepEqual(from.requests, [], "a token that comes after signing out is not used");
   assert.equal(again.hasCopy(spaceId), false);
+});
+
+const waitsForKeychain = (link: LinkView) => link.state === "connecting" && !!link.keychain;
+
+test("the keychain has not answered for two seconds: the link says so, and not before; an answer or a refusal ends that", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<TeamView>(first, spaceId, { name: "team" }).until(item => item.freshness === "current");
+  first.stop(); await quiet(from);
+  let answer: (allowed: boolean) => void = () => undefined;
+  const again = client(t, dir, { ...testCipher, decrypt: async data => { if (!await new Promise<boolean>(done => { answer = done; })) throw new Error("refused"); return testCipher.decrypt(data); } });
+  await again.start();
+  const link = seeLink(again, spaceId);
+  await new Promise(done => setTimeout(done, 1_500));
+  assert.ok(!link.all.some(waitsForKeychain), "not said so soon");
+  await link.until(waitsForKeychain);
+  answer(false);
+  await link.until(item => item.state === "stopped");
+  // Asked again, by the person.
+  await again.retry(spaceId);
+  await link.until(waitsForKeychain);
+  answer(true);
+  await link.until(item => item.state === "online");
+});
+
+test("the keychain answers within two seconds: the link never says it was waited for", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<TeamView>(first, spaceId, { name: "team" }).until(item => item.freshness === "current");
+  first.stop(); await quiet(from);
+  const again = client(t, dir, { ...testCipher, decrypt: async data => { await new Promise(done => setTimeout(done, 300)); return testCipher.decrypt(data); } });
+  await again.start();
+  const link = seeLink(again, spaceId);
+  await link.until(item => item.state === "online");
+  await new Promise(done => setTimeout(done, 2_200));
+  assert.ok(!link.all.some(waitsForKeychain));
 });
 
 test("an identity that may see less loses what is stored; its drafts stay", async t => {

@@ -206,6 +206,8 @@ export class Space {
   now(): void { this.chats.now(); this.readUntold(); }
   private readUntold(): void { for (const { ref } of this.open.values()) if (untold.has(ref.name)) this.refresh(ref); }
   start(token: string): void { if (this.authorized) return; this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
+  /** The keychain has not answered yet: said only while there is no token. */
+  waitsForKeychain(): void { if (!this.authorized) this.link.waitsForKeychain(); }
   /** No token could be had. */
   halt(error: Failure): void { this.link.halt(error); }
   /** `deleting`: nothing more is written to the copy. */
