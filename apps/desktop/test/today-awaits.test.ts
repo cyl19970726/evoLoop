@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { awaitsOf, nextStep } from "../src/renderer/pages/today/awaits";
 import type { GoalMapTask } from "../src/shared/goal-map";
+import { LEAD } from "../src/shared/steps";
 import type { StandsAt } from "../src/shared/steps";
 
 const standing = (more: Partial<GoalMapTask> = {}): GoalMapTask => ({ id: "t", title: "t", goalId: null, stageId: null, place: "waiting_other", since: null,
@@ -50,6 +51,15 @@ test("what comes next of one left alone is said only where it can be said withou
   assert.equal(next("try", "架构", {}, 3, true, "试", { flow: [step("waiting", true), step("waiting")] }), "架构给结论");
   assert.equal(next("try", "独立体验", {}, 3, true, "试", { flow: [step("waiting"), step("waiting", true)] }), "独立体验照下面 3 条试一遍");
   assert.equal(next("try", "独立体验", {}, 3, true, "试", { flow: [step("waiting")] }), "独立体验照下面 3 条试一遍，都过了就上线");
+});
+
+test("what nobody has is waited for from who gives it out, sent back or not", () => {
+  for (const back of [true, false]) {
+    const at = { step: "做" as const, waits: "assign" as const, since: null, by: LEAD, from: null, back };
+    const awaited = awaitsOf({ id: "t", title: "t", owner: null, state: "in_progress", at }, standing({ waitingOn: "开发甲", place: back ? "rework" : "waiting_other" }), () => undefined);
+    assert.equal(awaited.before + (awaited.name ?? "") + awaited.after, "等统筹派人");
+    assert.equal(nextStep(awaited, at, 3, true), "统筹派给做的人");
+  }
 });
 
 test("one who was not asked to try is not named for it, and a failed check is said as such", () => {

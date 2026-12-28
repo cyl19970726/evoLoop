@@ -1,7 +1,7 @@
 /** What a Task waits for and from whom, as a line of 今天 says it (canvas board 124): 协作's words, with the name in them, to be pressed. */
 import type { OpenWork } from "../../../shared/resources";
 import type { GoalMapTask } from "../../../shared/goal-map";
-import type { Item, Waits } from "../../../shared/steps";
+import { LEAD, type Item, type Waits } from "../../../shared/steps";
 import { named } from "../task/side";
 import { besides, waitWords } from "../team/handed";
 
@@ -19,6 +19,9 @@ export function awaitsOf(task: OpenWork["tasks"][number], standing: GoalMapTask,
   const asked = standing.place === "waiting_other" && !standing.waitingTaskId && !!name && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits);
   const waits = asked ? "answer" : at.waits, item: Item = { ...at, waits, key: task.id, taskId: task.id, title: task.title, yours: false, going: false, over: false };
   // What was sent back is to be made again, unless something else has to happen first: as 协作 has it.
+  // Nobody has it: whoever gives it out is waited for, which is not who it is to be made by, sent back or not.
+  const giver = at.by === LEAD ? "统筹" : name;
+  if (at.waits === "assign" && !at.task && giver) return { before: "等", name: giver, after: "派人", waits: "assign" };
   // Its check failed, which is not to be made again for a fault somebody found: said so, as the bar of the Task says it.
   if (name && !at.task && !asked && at.why === "unsound") return { before: "检查没过，等", name, after: "重交", waits };
   const after = !asked && at.back && !besides(item) ? "重做" : then[waits];
@@ -37,8 +40,7 @@ export function nextStep(awaited: Awaits, at: NonNullable<OpenWork["tasks"][numb
   if (at.task) return at.task.over || !at.task.title ? null : `“${at.task.title}”办完以后接着做`;
   const who = awaited.name, flow = more.flow ?? [];
   if (!who) return null;
-  // Sent back with nobody to make it, it is to be given to somebody first.
-  const waits = awaited.after === "重做" && awaited.waits !== "assign" ? "again" : awaited.waits;
+  const waits = awaited.after === "重做" ? "again" : awaited.waits;
   if (waits === "try") {
     if (more.opinion) return `${who}给意见`;
     if ((flow.find(each => each.state === "waiting") ?? flow[0])?.verdict) return `${who}给结论`;

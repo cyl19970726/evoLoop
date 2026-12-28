@@ -340,18 +340,26 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const next = alone && awaited && !alone.standing.stopped ? nextStep(awaited, alone.at, acceptanceCount, steps.some(step => step.name === "上线" && step.state !== "done"),
     { flow: work?.flowSteps?.filter(each => each.required && each.state !== "passed"), opinion: proposal?.acceptancePurpose === "opinion" }) : null;
   const namesakes = awaited?.name ? members.filter(member => member.name === awaited.name) : [];
-  // The next step speaks of the lines below: they are what is shown. Set once, and by whatever the person does on that side first: what is
-  // being read never changes under them.
-  const suggested = next?.includes("照下面") ? "acceptance" : "story";
-  const [leftTab, setLeftTab] = useState<string | null>(null), story = leftTab ?? suggested;
-  useEffect(() => { if (next !== null) setLeftTab(was => was ?? suggested); }, [next === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The next step speaks of the lines below: they are what is shown, where it is said as the page opens. Later, or once the person has done
+  // anything on that side, what is being read is never switched under them.
+  const [leftTab, setLeftTab] = useState<string | null>(null), story = leftTab ?? "story";
+  const opened = useRef(Date.now()), below = !!next?.includes("照下面");
+  useLayoutEffect(() => { if (below && Date.now() - opened.current < 5_000) setLeftTab(was => was ?? "acceptance"); }, [below]);
   const hold = () => { if (leftTab === null) setLeftTab(story); };
   // The one named is who makes it: the talk with them is brought into view, with the box ready to be typed in.
   const [typing, setTyping] = useState(0);
   useEffect(() => {
     if (!typing) return;
-    tabs.current?.scrollIntoView({ block: "nearest" });
-    tabs.current?.querySelector<HTMLTextAreaElement>("textarea[data-composer]")?.focus();
+    // The talk is drawn a moment after its tab is turned to: looked for over the next few frames.
+    let frame = 0, left = 30;
+    const look = () => {
+      const box = tabs.current?.querySelector<HTMLTextAreaElement>("textarea[data-composer]");
+      if (!box) { if (--left) frame = requestAnimationFrame(look); return; }
+      tabs.current!.scrollIntoView({ block: "nearest" });
+      box.focus();
+    };
+    frame = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(frame);
   }, [typing]);
   const toChat = () => { setChosen("chat"); setTyping(count => count + 1); };
 
@@ -396,7 +404,8 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
         {age}
       </PageHead>
       <div className={`flex-none border-b border-border px-5 py-3 ${full ? "hidden @max-[860px]:block" : ""}`}>
-        <Track steps={alone && awaited && !full ? steps.map(step => step.state !== "now" ? step : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } }) : steps} now={now} day={day} /></div>
+        <Track steps={!alone || !awaited ? steps : steps.map(step => step.state !== "now" ? step : full ? { ...step, since: step.since ?? stoodSince }
+          : { ...step, since: null, ...(awaited.name || step.note === awaited.before) && { note: "" } })} now={now} day={day} /></div>
       {awaited && !full && <div className="flex-none px-5 pt-3">
         <LeftAlone awaited={awaited} long={stoodSince && since(stoodSince, now)} next={next} dot={placeDot(colourOf(alone!.standing))}
           whom={namesakes.length === 1 ? namesakes[0] : undefined} onOpenAgent={memberId => memberId === worker?.id ? toChat() : onOpenAgent(memberId)} /></div>}

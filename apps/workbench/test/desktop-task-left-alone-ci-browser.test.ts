@@ -47,7 +47,8 @@ test("the desktop pages: the page of a Task left alone says whom it waits for, h
   await push(page, "resource:openWork", listed(ago(5), { step: "做", waits: "again", back: true, waitingOn: "开发甲" }));
   await page.waitForFunction(() => document.querySelector('[aria-label="放着没动"]')?.textContent?.includes("开发甲重做"), undefined, { timeout: 5_000 });
   assert.equal(await says(), "等开发甲重做，5 天了 下一步：开发甲重做");
-  // The one named is who makes it: the talk with them is up already, and the box is ready to be typed in.
+  // The one named is who makes it: the talk with them is turned to, and the box is ready to be typed in.
+  await page.getByRole("tab", { name: "记录" }).click();
   await alone.getByRole("button", { name: "开发甲" }).click();
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "给开发甲发消息", undefined, { timeout: 5_000 });
 
