@@ -153,9 +153,10 @@ test("the Task's page: the box that closes and the tab say one thing of what sta
   const map = waitingMap(), placed = (place: string) => read({ ...map, tasks: [{ ...map.tasks[0]!, place, forYou: false }] });
   const again = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
     "resource:goalMap": placed("rework"), [resource]: made([passed], [bad], sent), "resource:team": team,
+    "resource:openWork": read({ tasks: [{ id: taskId, title: "结算页金额换行", owner: uuid(100), state: "in_progress" }], more: false }),
     "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
   await toToday(again.page);
-  await again.page.getByRole("region", { name: "正在做" }).getByText(map.tasks[0]!.title, { exact: true }).click();
+  await again.page.getByRole("region", { name: "正在做" }).getByText("结算页金额换行", { exact: true }).click();
   const back = again.page.getByRole("tab", { name: "验收 用了不对", exact: true });
   await back.waitFor({ timeout: 5_000 });
   assert.equal(await back.locator(".bg-destructive").count(), 1);
