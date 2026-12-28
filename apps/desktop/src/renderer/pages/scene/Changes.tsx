@@ -256,18 +256,21 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // Pressed while it cannot be undone: why is written over the button, and the box opens by itself once it can. Nothing is undone by that, which
   // takes the press in the box. `busyThen`: a Turn was going on already at the press, so that only one begun since puts the wish away.
   const [wanted, setWanted] = useState(false), busyThen = useRef(false);
-  // Why the box, or a press that waited, was put away: true of the Turn it was said of, and gone with it (`mark`).
-  const [closed, setClosed] = useState<{ words: string; unknown: boolean; mark: string } | null>(null);
+  // Why the box, or a press that waited, was put away: true of the Turn it was said of, and gone with it (`of`).
+  const [closed, setClosed] = useState<{ words: string; unknown: boolean; of: string } | null>(null);
+  // What the undo's own press was told, and whether it got no answer: the other buttons at the foot have theirs, which stay.
+  const refusal = useRef<string | null>(null), noAnswer = useRef(false);
   // Opened by itself it leaves what another press at the foot was told: only a press of one's own takes that away.
-  const openBox = (of: Offered, tree: string) => { waited.current = false; looked.current = of.paths ?? []; setWanted(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...of, tree }); };
+  const openBox = (of: Offered, tree: string) => { noAnswer.current = false; waited.current = false; looked.current = of.paths ?? []; setWanted(false); setStale(false); setInclude(new Set()); setLeft(new Set()); setUnseen(null); setArrived(new Set()); setAsked({ ...of, tree }); };
   const press = () => {
     if (undo && data?.tree) { setTrouble(null); setUnheard(false); setClosed(null); openBox(undo, data.tree); }
-    else if (withheld) { busyThen.current = own?.activity === "working"; setTrouble(null); setUnheard(false); setClosed(null); setWanted(true); again(); }
+    else if (withheld) { busyThen.current = own?.activity !== "idle" && own?.activity !== "blocked"; setTrouble(null); setUnheard(false); setClosed(null); setWanted(true); again(); }
   };
   const doUndo = async () => {
     if (!asked) return;
     const result = await run(() => io.undo({ turnId: asked.turnId, expectedTree: asked.tree, include: [...include], ...out.length ? { exclude: out } : {} }));
-    if (refused(result) && result.noExclude) { setAlone(true); setLeft(new Set()); setUnseen("勾选都不算了：下面这几个会整份退回。"); return setTrouble("这个服务还不能单独留下文件，什么都没退。"); }
+    refusal.current = refused(result) ? result.message : null; noAnswer.current = refused(result) && !!result.unanswered;
+    if (refused(result) && result.noExclude) { refusal.current = "这个服务还不能单独留下文件，什么都没退。"; setAlone(true); setLeft(new Set()); setUnseen("勾选都不算了：下面这几个会整份退回。"); return setTrouble(refusal.current); }
     if (refused(result)) setStale(true); else setAsked(null);
     again();
   };
@@ -276,9 +279,10 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   // also where the range on screen cannot be read.
   const no = data && !data.undo.available ? data.undo.reason : null;
   const held = (asked || wanted) && !undo ? no || data?.unavailable || "现在读不到能退哪些" : null;
-  const mark = undo?.turnId ?? no ?? "";
-  useEffect(() => { if (data && closed && closed.mark !== mark) setClosed(null); }, [mark]); // eslint-disable-line react-hooks/exhaustive-deps
-  const putAway = (words: string | null, unknown = false) => { setTrouble(null); setUnheard(false); setClosed(words === null ? null : { words, unknown, mark }); };
+  const saidOf = undo?.turnId ?? no ?? "";
+  // That it is not known whether anything was undone stays until another Turn can be undone, whatever the service says in between.
+  useEffect(() => { if (data && closed && closed.of !== saidOf && (!closed.unknown || undo)) setClosed(null); }, [saidOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const putAway = (words: string | null, unknown = false) => { setTrouble(was => was === refusal.current ? null : was); setClosed(words === null ? null : { words, unknown, of: saidOf }); };
   // The list as the person last looked at it, and whether the box has waited since.
   const looked = useRef<readonly string[]>([]), waited = useRef(false);
   useEffect(() => {
@@ -301,7 +305,7 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
       setAsked(null); setStale(false);
       // Undone from elsewhere, the foot says so by itself where it can. After a press nobody answered, what became of it is not known.
       if (/已经撤销了/.test(gone)) return putAway(restorable ? null : gone);
-      return putAway(`${unheard ? "没收到回话，不知道撤没撤" : "没有撤销"}：${gone}`, unheard);
+      return putAway(`${noAnswer.current ? "没收到回话，不知道撤没撤" : "没有撤销"}：${gone}`, noAnswer.current);
     }
     if (!undo || !data?.tree) { waited.current = true; return; }
     const back = waited.current; waited.current = false;

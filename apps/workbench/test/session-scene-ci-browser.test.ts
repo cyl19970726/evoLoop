@@ -556,9 +556,10 @@ test("changes: where it cannot be undone the button stays, greyed, with why on i
   const undo = page.getByRole("button", { name: "撤销本轮" });
   assert.equal(await undo.getAttribute("aria-disabled"), "true");
   assert.equal(await page.getByText(why).count(), 0, "written out on the page");
-  // Grey, the keyboard still reaches it; pressing does nothing.
+  // Grey, the keyboard still reaches it; pressing writes why on the page.
   await reasonOf(page, undo, why);
   await page.keyboard.press("Enter");
+  await page.getByRole("status").filter({ hasText: why }).waitFor();
   assert.equal(await asking(page).count(), 0);
   await page.clock.install();
   await changed(page, { available: false, reason: why, restore: null }, { tree: "tree-2" });
@@ -566,7 +567,9 @@ test("changes: where it cannot be undone the button stays, greyed, with why on i
   await page.clock.fastForward(10_100);
   await until(async () => (await calls(page, "again")).length > before, "the reason was not asked about again");
   await changed(page, offered);
-  await until(async () => await undo.getAttribute("aria-disabled") === null, "stayed greyed");
+  // Pressed above and waited since: the box opens by itself.
+  await asking(page).waitFor();
+  assert.deepEqual(await calls(page, "undo"), []);
 });
 
 test("提交并创建 PR: pressed once it stays pressed over the tabs until its Turn is over; changes not read are not none", { skip, timeout: 60_000 }, async t => {
@@ -1073,6 +1076,25 @@ test("changes: a press that waits is put away by a new Turn, and by a Turn that 
   await page.getByRole("alert").filter({ hasText: "没有能退的" }).waitFor();
   assert.equal(await line.count(), 0);
   await stays();
+});
+
+test("changes: a press made while the state could not be told waits all the same, and what another button was told stays", { skip, timeout: 60_000 }, async t => {
+  const page = await open(t, scene({}, { "changes:uncommitted": changes([css], { undo: notYet }) }));
+  const button = page.getByRole("button", { name: "撤销本轮" }), line = page.getByRole("status").filter({ hasText: unsure });
+  const become = (activity: string) => page.evaluate((value: unknown) => (window as any).h.setProps({ own: value }), { ...own, activity });
+  await become("unknown");
+  await button.click({ force: true });
+  await line.waitFor();
+  await become("working");
+  await become("idle");
+  await line.waitFor();
+  await page.evaluate(() => { (window as any).h.refusePr = "远端不收这次提交"; });
+  await page.getByRole("button", { name: /提交并创建 PR/ }).click();
+  const pr = page.getByRole("alert").filter({ hasText: "远端不收" });
+  await pr.waitFor();
+  await changed(page, { available: false, reason: "这一轮已经提交过，或者换了分支，不能再撤销", restore: null });
+  await page.getByRole("alert").filter({ hasText: "已经提交过" }).waitFor();
+  await pr.waitFor();
 });
 
 test("terminal: what is pasted carries no control sequence to the shell, so it cannot end the paste early", { skip, timeout: 60_000 }, async t => {
