@@ -113,12 +113,47 @@ test("what a message begins with is told without the marks it is written with, a
   assert.equal(firstLine("长".repeat(500)).length, 201);
 });
 
-test("two that sign alike are still in their squad: what is said to them stays in it, and only what they say is nobody's", () => {
-  const list = [...members, member("a3")], alike: TeamFile = { sender: null, members: list.map(({ id }) => signed(id, id === "a2" || id === "a3" ? { actorId: "both" } : {})), lines: [], leadersHear: null, squads: [squad({ name: "a", title: "甲组", lead: null, members: ["a1", "a2", "a3"] })] };
-  assert.deepEqual([...squadOf(list, alike)], [["a1", "a"], ["a2", "a"], ["a3", "a"]]);
+/** Four seats of one role, who sign alike, and who belongs together with them. */
+const alike = (squads: Written[], more: Partial<TeamMember>[] = []) => {
+  const seats = ["g1", "g2", "g3", "g4"], list = [members[0]!, members[1]!, ...seats.map((id, n) => member(id, { roleId: "r", chat: { seatId: id }, ...more[n] }))].filter(one => one.sessionIds.length > 0);
+  return { members: list, file: { ...file(squads), members: [signed("lead"), signed("a1"), ...seats.map(id => signed(id, { roleId: "r", actorId: "both", sessionId: `s-${id}` }))] } as TeamFile };
+};
+const both = (to: string, at?: string) => ({ ...said("lead", to, at), from: "both" }), four = { name: "g", title: "代理组", lead: null, members: ["g1", "g2", "g3", "g4"] };
+const asks = (more: object) => ({ items: [{ kind: "decision_request", id: "q", title: "买不买", detail: "", proposedBy: "both", at: "2026-01-15T03:00:00.000Z", ...more }] }) as unknown as Parameters<typeof heardToday>[0]["decisions"];
+
+test("several who sign alike and all belong to one squad: what they say is that squad's, and which of them said it is not told", () => {
+  const today = heard([both("lead"), both("lead"), both("a1"), said("lead", "g1"), said("a1", "g2")], { ...alike([four, { name: "a", title: "甲组", lead: "a1", members: ["a1"] }]), decisions: asks({}) });
+  assert.deepEqual(counts(today), [["squad:g", 0, 1, 2, 1], ["squad:a", 0, 1, 0, 0]]); assert.deepEqual([today.outside, today.shared], [0, 0]); assert.equal(today.rows[0]!.waits, 1);
+  assert.deepEqual(today.all.filter(one => one.from === null).map(({ squad, to }) => [squad, to]).sort(), [["g", "a1"], ["g", "lead"], ["g", "lead"], ["g", null]].sort());
+  assert.deepEqual(today.all.filter(one => one.from !== null).map(({ from, squad }) => [from, squad]).sort(), [["a1", undefined], ["lead", undefined]]);
+});
+
+test("what they say to one another stays in their squad", () => {
+  const today = heard([both("g1"), both("g3")], alike([four]));
+  assert.deepEqual(counts(today), [["squad:g", 2, 0, 0, 0]]); assert.deepEqual([today.all.length, today.outside, today.shared], [2, 0, 0]);
+  const one = alike([four]); assert.deepEqual(counts(heard([both("g1")], { ...one, members: one.members.filter(each => !each.lead) })), [["squad:g", 1, 0, 0, 0]], "with nobody in the list who leads, they are not taken for the lead");
+});
+
+test("not all of those who sign alike are of one squad, or one is not in the list, or the lead signs so too: whose words those were is not told, as before", () => {
+  const apartFrom = (one: ReturnType<typeof alike>) => { const today = heard([both("lead"), both("g1"), both("g4")], { ...one, decisions: asks({}) }); return [today.all.length, today.rows.reduce((sum, row) => sum + row.own + row.others + row.lead + row.you, 0), today.outside, today.shared]; };
+  const three = { ...four, members: ["g1", "g2", "g3"] }, none = [0, 0, 0, 4];
+  assert.deepEqual(apartFrom(alike([three])), none, "the fourth is in no squad"); assert.deepEqual(apartFrom(alike([three, { name: "b", title: "乙组", lead: null, members: ["g4"] }])), none, "the fourth is in another"); assert.deepEqual(apartFrom(alike([])), none);
+  const gone = alike([four], [{}, {}, {}, { sessionIds: [] }]), today = heard([both("lead"), both("g1")], gone);
+  assert.equal(gone.members.length, 5); assert.deepEqual([today.all.length, today.outside, today.shared], [0, 0, 2], "written down, and not in the list");
+  const led = alike([{ ...four, members: ["lead", ...four.members] }]); led.file.members = led.file.members.map(one => one.name === "lead" ? { ...one, actorId: "both" } : one); assert.deepEqual(apartFrom(led), none);
+});
+
+test("asked in a Session that is known and is none of theirs, it is not told to be their squad's: another may sign so who is not of the team", () => {
+  const one = alike([four]), today = heard([], { ...one, decisions: asks({ sessionId: "s-gone" }) }); assert.deepEqual([today.all.length, today.outside, today.shared], [0, 0, 1]);
+  const theirs = heard([], { ...one, decisions: asks({ sessionId: "s-g2" }) }); assert.deepEqual(theirs.all.map(({ from }) => from), ["g2"], "the Session tells which of them it was");
+});
+
+test("two that sign alike are still in their squad: what is said to them stays in it, and what they say is their squad's", () => {
+  const list = [...members, member("a3")], written: TeamFile = { sender: null, members: list.map(({ id }) => signed(id, id === "a2" || id === "a3" ? { actorId: "both" } : {})), lines: [], leadersHear: null, squads: [squad({ name: "a", title: "甲组", lead: null, members: ["a1", "a2", "a3"] })] };
+  assert.deepEqual([...squadOf(list, written)], [["a1", "a"], ["a2", "a"], ["a3", "a"]]);
   const decisions = { items: [{ kind: "decision_request", id: "q", title: "买不买", detail: "", proposedBy: "both", at: "2026-01-15T03:00:00.000Z", sessionId: "s-a2" }] } as unknown as Parameters<typeof heardToday>[0]["decisions"];
-  const today = heard([said("a1", "a2"), said("a1", "a3"), { ...said("a2", "a1"), from: "both" }], { members: list, file: alike, decisions });
-  assert.deepEqual(counts(today), [["squad:a", 2, 0, 0, 1]], "the Session that asked tells whose the question was"); assert.deepEqual([today.outside, today.shared], [0, 1]);
+  const today = heard([said("a1", "a2"), said("a1", "a3"), { ...said("a2", "a1"), from: "both" }], { members: list, file: written, decisions });
+  assert.deepEqual(counts(today), [["squad:a", 3, 0, 0, 1]], "the Session that asked tells whose the question was"); assert.deepEqual([today.outside, today.shared], [0, 0]);
   // Two written down for one line of the list: what one says to the other cannot be told from words to oneself.
   const twice = heard([{ ...said("b1", "b1"), from: "as-b1" }], { file: { ...file(), members: [...file().members, signed("b1", { name: "b2", actorId: "as-b2" })] } });
   assert.deepEqual([twice.all.length, twice.shared], [0, 1]);
