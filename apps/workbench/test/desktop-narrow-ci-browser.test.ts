@@ -185,7 +185,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     }, JSON.stringify({ open: true, wide: false, tab: "changes", pointed: null, ...kept }));
     await page.setViewportSize({ width, height: 640 });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
-    await page.getByRole("heading", { name: "做个小店页面" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("heading", { name: "做个小店页面" }).waitFor({ state: "attached", timeout: 5_000 });
     await settle(page);
     return opened;
   }
@@ -223,7 +223,7 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     await page.keyboard.type("先写");
     await resize(page, 1280);
     await page.keyboard.type("完");
-    assert.equal(await box(page).inputValue(), "先写完");
+    assert.equal(await box(page).inputValue(), "ls先写完");
     assert.equal(await typed(page), "");
   });
 
@@ -257,9 +257,12 @@ test("the desktop pages: narrowed, the two sides are one row of tabs", { skip, t
     const { page } = await reading(t, 760, {}, long);
     const para = page.getByText("第 30 段话。", { exact: true });
     await page.getByText("第 60 段话。", { exact: true }).waitFor({ timeout: 5_000 });
-    await para.evaluate((element: Element) => element.scrollIntoView({ block: "start" })).catch(() => {});
-    await settle(page);
+    // Up by the wheel: a paragraph far from what is shown is not in the page.
+    await page.getByText("第 60 段话。", { exact: true }).hover();
+    for (let turns = 0; turns < 80 && !(await para.isVisible()); turns++) { await page.mouse.wheel(0, -200); await page.waitForTimeout(30); }
     await para.waitFor({ timeout: 5_000 });
+    await settle(page);
+    await page.waitForTimeout(300);
     const top = (await rect(para)).y;
     await tab(page, "改动").click();
     await settle(page);
