@@ -157,7 +157,7 @@ test("the Task's page: the box that closes and the tab say one thing of what sta
     "resource:openWork": openWork([{ id: taskId, title: "结算页金额换行", owner: uuid(999), state: "in_progress" }]),
     "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
   await toToday(again.page);
-  await again.page.getByRole("region", { name: "正在做" }).getByText("结算页金额换行", { exact: true }).click();
+  await again.page.getByRole("main").getByText("结算页金额换行", { exact: true }).click();
   const back = again.page.getByRole("tab", { name: "验收 用了不对", exact: true });
   await back.waitFor({ timeout: 5_000 });
   assert.equal(await back.locator(".bg-destructive").count(), 1);

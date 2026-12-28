@@ -1,5 +1,14 @@
 /** How a preview's page stands, and what is told from it. Apart from preview.ts, which brings the schema library: the pages take their values from here. */
 
+/**
+ * Not a port: the files of the session's working directory, which the service hands out as they lie (`scene/page/tunnel`), shown where no server
+ * of the session's is. In the view they have a name of their own, which leads nowhere else.
+ */
+export const FILES = 0;
+export const filesHost = "page.localhost";
+/** Whether an address is of the files: their name with no port. With one it is a name of this computer like any other. */
+export const ofFiles = (url: URL): boolean => url.hostname.toLowerCase() === filesHost && !url.port;
+
 export interface PreviewState {
   port: number | null; path: string; title: string; state: "loading" | "ready" | "failed";
   /** Why it failed, or what the page tried that is not done here. */
@@ -24,4 +33,6 @@ export const byHand = (type: string): boolean => type === "mouseDown" || type ==
 /** Of those, typing: what it leaves in a page is lost when the page is left. */
 export const typing = (type: string): boolean => type === "keyDown" || type === "rawKeyDown";
 /** The page asked for is the one the view shows: the client asking by itself leaves it, so that its place is kept. */
-export const alreadyThere = (state: PreviewState, port: number, path: string): boolean => state.state !== "failed" && state.port === port && state.path === path;
+export const alreadyThere = (state: PreviewState, port: number, path: string): boolean => state.state !== "failed" && state.port === port
+  // A file is one page wherever in it they are; a server may show something else at every address.
+  && (port === FILES ? state.path.replace(/[?#].*$/, "") : state.path) === path;
