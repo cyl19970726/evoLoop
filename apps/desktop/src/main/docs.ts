@@ -1,7 +1,11 @@
-/** What 文档 is read from: the service's list of documents, by the kinds its tabs stand for (`shared/docs`). Metadata only; a body is read when a card or a page shows it. */
-import type { Document, Page } from "@evoloop/contracts";
-import { projectPath, ServiceError, type Api } from "./api";
-import { rowOf, type DocFound, type DocRow, type DocShelf, type DocTab } from "../shared/docs";
+/**
+ * What 文档 is read from: the service's list of documents, by the kinds its tabs stand for (`shared/docs`), and which of them are rules
+ * (手册). Metadata only; a body is read when a card or a page shows it.
+ */
+import type { Document, DocumentDetail, Page } from "@evoloop/contracts";
+import type { RuleView } from "@evoloop/contracts/work-rules";
+import { projectPath, ServiceError, UnreachableError, type Api } from "./api";
+import { notRules, rowOf, type DocFound, type DocRow, type DocShelf, type DocTab } from "../shared/docs";
 
 /** How many pages of 100 are read of one kind before its number is no total any more. */
 export const shelfPages = 5;
@@ -39,7 +43,34 @@ function together(answers: ReadonlyArray<{ items: Document[]; more: boolean }>):
   return answers.flatMap(answer => answer.items).map(rowOf).filter(row => (row.updatedAt ?? "") >= reached).sort(newestFirst);
 }
 
-export async function readShelf(api: Api, projectId: string): Promise<DocShelf> {
+/**
+ * The documents the project keeps as rules, as `task-methods` names them and in its order; one that was taken down is not there. A service from
+ * before has none. Where the names cannot be read just now, the ones heard last (`before`) are kept: a rule never goes back to being read as
+ * any other document. `unread`: the names, or one of the documents, could not be read; `unknown`: the names were never heard.
+ */
+async function readManual(api: Api, projectId: string, before?: DocShelf): Promise<{ rows: DocRow[]; unread: boolean; unknown: boolean }> {
+  let unread = false as boolean;
+  const failed = (error: unknown) => {
+    if (!(error instanceof ServiceError && error.status === 404)) unread = true;
+    return { error: error instanceof ServiceError || error instanceof UnreachableError ? error.failure.message : "没读到。", gone: error instanceof ServiceError && error.status === 404 };
+  };
+  const answer = await api.read<{ rules?: RuleView[] }>(projectPath(projectId, "/task-methods")).catch(failed);
+  const heard = !("error" in answer) || answer.gone;
+  const named: ReadonlyArray<{ id: string; name: string; why: string | undefined }> = !heard ? (before?.tabs.manual ?? []).map(row => ({ id: row.id, name: row.title, why: row.said ? row.unread : undefined }))
+    : "error" in answer ? []
+      : (answer.rules ?? []).filter(rule => rule.state !== "taken_down").map(rule => ({ id: rule.documentId, name: rule.name, why: rule.state === "unreadable" ? rule.why : undefined }));
+  const rows = await Promise.all(named.map(async ({ id, name, why }): Promise<DocRow[]> => {
+    const read = await api.read<DocumentDetail>(projectPath(projectId, `/documents/${id}`)).catch(failed), said = why === undefined ? {} : { unread: why, said: true as const };
+    if ("error" in read) return [{ id, title: name, kind: null, status: "published", revisionId: "", adoptedRevisionId: null, updatedAt: null, reportDay: null, unread: read.error, ...said }];
+    // Taken down since its name was heard.
+    if (why === undefined && read.document.status === "archived") return [];
+    return [{ ...rowOf(read.document), ...said }];
+  }));
+  return { rows: rows.flat(), unread, unknown: !heard && (!before || !!before.manualUnknown) };
+}
+
+/** `before`: the copy on this computer, of which only what it heard about the rules is built on. */
+export async function readShelf(api: Api, projectId: string, before?: DocShelf): Promise<DocShelf> {
   let unkindedUnread = false as boolean;
   /** A service from before `unkinded` refuses the word: the rest is read all the same, and the page says what it could not list. */
   const readOne = (query: string) => whole(api, projectId, query).catch(error => {
@@ -47,15 +78,18 @@ export async function readShelf(api: Api, projectId: string): Promise<DocShelf> 
     unkindedUnread = true;
     return { items: [] as Document[], more: false };
   });
-  const read = await Promise.all(sources.map(async ([tab, queries]) => {
+  const [manual, read] = await Promise.all([readManual(api, projectId, before), Promise.all(sources.map(async ([tab, queries]) => {
     const answers = await Promise.all(queries.map(readOne));
     // Of one kind they come in the service's order (the daily ones by their day); two kinds together go by when they last changed.
     return { tab, rows: together(answers), more: answers.some(answer => answer.more) };
-  }));
-  const tabs = Object.fromEntries(read.map(({ tab, rows }) => [tab, rows])) as DocShelf["tabs"];
-  const one = async (kind: string) => (await api.read<Page<Document>>(projectPath(projectId, `/documents?limit=1&kind=${kind}&status=active`))).items.length > 0;
+  }))]);
+  const tabs = { ...Object.fromEntries(read.map(({ tab, rows }) => [tab, notRules(rows, manual.rows)])), manual: manual.rows } as DocShelf["tabs"];
+  // One more than there are rules, up to what the service gives at once: among so many there is one that is not on 手册, if any is.
+  const some = Math.min(100, manual.rows.length + 1);
+  const one = async (kind: string) => notRules((await api.read<Page<Document>>(projectPath(projectId, `/documents?limit=${some}&kind=${kind}&status=active`))).items, manual.rows).length > 0;
   const anyReport = tabs.report.length > 0 || await one("other_report") || await one("delivery_report");
-  return { tabs, more: read.filter(item => item.more).map(item => item.tab), anyReport, ...unkindedUnread ? { unkindedUnread: true as const } : {} };
+  return { tabs, more: read.filter(item => item.more).map(item => item.tab), anyReport, ...unkindedUnread ? { unkindedUnread: true as const } : {},
+    ...manual.unread ? { manualUnread: true as const } : {}, ...manual.unknown ? { manualUnknown: true as const } : {} };
 }
 
 /**
