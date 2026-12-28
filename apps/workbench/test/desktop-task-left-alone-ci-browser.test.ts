@@ -8,7 +8,7 @@ import { taskKit } from "./desktop-task-kit";
 const dev = uuid(100), tester = uuid(102);
 const ago = (days: number) => new Date(Date.parse(at(0)) - days * 86_400_000).toISOString();
 const map = (since: string, more: Record<string, unknown> = {}) => read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
-  tasks: [{ id: taskId, title: "把导出改对", goalId: null, stageId: null, place: "waiting_other", since, waitingOn: null, waitingTaskId: null, owner: dev, forYou: false, closed: false, useDueAt: null, sessionId: null,
+  tasks: [{ id: taskId, title: "把导出改对", goalId: null, stageId: null, place: "waiting_other", since, working: false, waitingOn: "独立体验", waitingTaskId: null, owner: dev, forYou: false, closed: false, useDueAt: null, sessionId: null,
     pullRequest: 12, ...more }] });
 const listed = (since: string, more: Record<string, unknown> = {}) => read({ more: false, tasks: [{ id: taskId, title: "把导出改对", owner: dev, state: "in_progress",
   at: inHand(dev, { since, working: false, waitingOn: "独立体验", step: "试", waits: "try", ...more }) }] });
@@ -42,7 +42,7 @@ test("the desktop pages: the page of a Task left alone says whom it waits for, h
   assert.equal(await tab(/说明/).getAttribute("aria-selected"), "true");
 
   // Sent back: made again.
-  await push(page, "resource:goalMap", map(ago(5), { place: "rework" }));
+  await push(page, "resource:goalMap", map(ago(5), { place: "rework", waitingOn: "开发甲" }));
   await push(page, "resource:openWork", listed(ago(5), { step: "做", waits: "again", back: true, waitingOn: "开发甲" }));
   await page.waitForFunction(() => document.querySelector('[aria-label="放着没动"]')?.textContent?.includes("开发甲重做"), undefined, { timeout: 5_000 });
   assert.equal(await says(), "等开发甲重做，5 天了 下一步：开发甲重做");
