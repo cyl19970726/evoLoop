@@ -32,7 +32,7 @@ test("a check in a long command has its own name, and its own result only where 
     // What stands after `&&` only runs once the check passed: all ending well says so of the check too. One that failed may be either.
     ["npm test && git diff --check", ended("npm test")], ["cd web && npm run lint && npm test && git status && git diff", ended("npm run lint && npm test")], ["npm test && git diff | cat", ended("npm test")], ["npm test && git status 2>&1", ended("npm test")],
     ["npm test && git status || echo no", unsure("npm test")], ["npm test && git status; echo ok", unsure("npm test")], ["npm test && git status\ngit diff", unsure("npm test")], ["npm test && git status &", unsure("npm test")], ["npm test | tail && git status", unsure("npm test")],
-    ["npm test && (git status; true)", unsure("npm test")], ["(npm test && git status) | cat", unsure("npm test")], ["(cd web && npm test && git status)", ended("npm test")], ["npm test && cat out.log", ended("npm test")], ["git pull || npm test && git status", unsure("npm test")], ["! npm test && git status", unsure("npm test")], ["if npm test && git status; then ls; fi", unsure("npm test")],
+    ["npm test && (git status; true)", unsure("npm test")], ["(npm test && git status) | cat", unsure("npm test")], ["(cd web && npm test && git status)", unsure("npm test")], ["npm test && cat out.log", ended("npm test")], ["git pull || npm test && git status", unsure("npm test")], ["! npm test && git status", unsure("npm test")], ["if npm test && git status; then ls; fi", unsure("npm test")],
     // Nothing in a text is a command.
     [patch, [null, null]], [`cat > a.sh <<EOF\nnpm test\nEOF`, [null, null]], [`cat <<A <<'B'\nnpm test\nA\nnpm test\nB\ngit status`, [null, null]], [`echo 'a\nnpm test'`, [null, null]], ["git status # npm test", [null, null]],
     [`git commit -m "$(cat <<'EOF'\nit's "fixed\nnpm test\nEOF\n)"`, [null, null]], ["echo $(git pull; npm test)", [null, null]], ["echo `git pull; npm test`", [null, null]], ["node -e 'test()'", [null, null]], ["cat <<< x\nnpm test", own("npm test")],
@@ -62,10 +62,10 @@ test("a check that may never have run, or whose result something else may have t
     // A function is only told, a list only kept, and zsh has more ways to leave a command behind.
     ["t() (\nnpm test\n)", unsure], ["function t {\nnpm test\n}", unsure], ["t () { npm test; }", none], ["args=(npm test)", none], ["args+=(\nnpm test\n)", none], ["npm test &|", unsure], ["npm test &!", unsure],
     ["{ npm test; }", unsure], ["if npm test; then echo ok; fi", unsure], ["for i in 1 2; do npm test; done", unsure], ["[[ $x =~ ^(a|b)$ ]] && npm test", ended], ["echo $'it\\'s' && npm test", ended],
-    // What stands in `[[ … ]]` and `(( … ))` is a question, whatever joins its parts, and no command.
-    ["npm test\n[[ -f package.json && -f scripts/test.sh ]] && ls scripts", unsure], ["[[ -f package.json && -d build ]] && ls build", none], ["[[ -f package.json && -d build ]]", none], ["if [[ ! -d web ||\n -d build ]]; then ls; fi", none],
-    ["[[ ( -f a || -f b ) && -d build ]] && ls", none], ["case $x in a) [[ -f a && -d build ]] && ls;; b) [[ -f a && -d test ]];; esac", none], ["(( a > 1 && build )) && ls", none], ["((build)) && ls", none],
-    ["[[ -f a && -d build ]] && npm test", ended], ["npm test && [[ -f a || -d build ]]", ended], ["[[ -f a && -d build ]] || npm test", [["npm test", null], ["npm test", false]]], ["((n > 1)) && npm test", ended], ["[[ -f a && npm test", none],
+    // Any brackets, an `if` or a `[[` in the line: `&&` may join something else than commands that all ran.
+    ["npm test\n[[ -f package.json && -f scripts/test.sh ]] && ls scripts", unsure], ["(cd web && npm test && [[ -d dist ]])\n[[ -f package.json ]] && ls", unsure], ["(cd web && [[ -f package.json ]]) && npm test", ended], ["[[ ( -f a )]] && npm test", ended],
+    ["((cd web) && npm test)", own], ["[[ -f a && -d build ]] && npm test && ls", unsure], ["npm test && [[ -f a || -d build ]]", unsure], ["true || { cd web && npm test && ls }", unsure], ["cd web && if (true && npm test && ls) then (ls) else (ls) fi", unsure], ["(( a > 1 )) && npm test && ls", unsure],
+    ["[[ -f package.json && -d build ]] && ls build", none], ["[[ -f package.json && -d build ]]", none], ["if [[ ! -d web ||\n -d build ]]; then ls; fi", none],
   ] as const) assert.deepEqual(told(command), wanted, command);
 });
 test("a command of any length and depth is read soon, or not at all", () => {
