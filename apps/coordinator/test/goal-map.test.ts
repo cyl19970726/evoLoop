@@ -127,6 +127,23 @@ test("a question, an opinion or a closing that waits for me is neither", () => {
     assert.deepEqual([read(item, consumer).forYou, read(item, consumer).forYouTo], [true, null], item.task.phase);
 });
 
+test("who is waited for is told by ID too, but only where it is somebody: a name may be anybody's", () => {
+  const who = (item: GoalMapTaskFacts, as = other) => read(item, as).waitingActorId;
+  assert.equal(who(accepted("human_required")), consumer);
+  assert.equal(who(accepted("human_required"), consumer), consumer, "also when it is the one who reads");
+  assert.equal(who(accepted("human_required", { phase: "doing" } as never, { ask: { from: "asked", at: "2026-12-01T12:00:00.000Z", mine: false } })), "asked");
+  assert.equal(who(accepted("human_required", { phase: "awaiting_live_use" } as never, { useBy: consumer })), consumer);
+  const closing = (id: string | null) => who(accepted("human_required", { phase: "awaiting_close", responsible: { kind: "leader", id, label: "x" } } as never));
+  assert.deepEqual([closing(other), closing(null)], [other, null], "the lead by no name is nobody in particular");
+  // A Role, a Session and another Task are no identity, whatever their name is.
+  assert.equal(who(accepted("independent_agent")), null);
+  assert.equal(who(accepted("human_required", { phase: "ready", responsible: { kind: "role", id: "role", label: "x" } } as never)), null);
+  assert.equal(who(accepted("human_required", { phase: "ready", responsible: { kind: "session", id: "s", label: "x" } } as never)), null);
+  const behind = read(accepted("human_required", { phase: "blocked", responsible: { kind: "task", id: "first", label: "x" }, waitingTask: { taskId: "first" } } as never), other);
+  assert.deepEqual([behind.waitingTaskId, behind.waitingActorId], ["first", null]);
+  assert.equal(who(accepted("human_required", { taskState: "cancelled" } as never)), null);
+});
+
 test("a Task that waits to be closed, with nobody named for it, waits for the lead by the name the pages use", () => {
   const closing = (id: string | null) => read(accepted("human_required", { phase: "awaiting_close", responsible: { kind: "leader", id, label: "负责关闭的 Leader" } } as never), consumer);
   assert.deepEqual([closing(null).place, closing(null).waitingOn], ["waiting_other", "统筹"]);
