@@ -57,8 +57,8 @@ export function AgentPage({ member, onOpenAgent, onOpenTask, taskHere, above, pa
       </div>
       {(narrow || open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         {/* A seat that takes another main Session is looked at afresh: nothing of the one before is carried over. */}
-        <Scene key={session} sessionId={session!} own={null} tab={right.tab ?? "changes"} tabbed={tabbed(sides)}
-          onTab={tab => { if (narrow) front(true); change({ tab, ...narrow ? { open: true } : {} }); }} wide={right.wide} onWide={wide => change({ wide })}
+        <Scene key={session} sessionId={session!} own={null} tab={right.tab ?? "changes"} tabbed={tabbed(sides, () => change({ wide: false }))}
+          onTab={tab => { if (narrow) front(true); change({ tab, ...narrow ? { open: true, ...right.open ? {} : { wide: false } } : {} }); }} wide={right.wide} onWide={wide => change({ wide })}
           close={() => change({ open: false })} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}

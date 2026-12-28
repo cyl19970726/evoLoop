@@ -40,11 +40,13 @@ export function useSides(has: boolean, working: boolean | null, filled: boolean)
   return { narrow, aside, front, unseen };
 }
 
-export const tabbed = (sides: Sides): Tabbed | undefined =>
-  sides.narrow ? { chat: !sides.aside, unseen: sides.unseen, toChat: () => sides.front(false) } : undefined;
+/** `leftForChat`: the person turns to the conversation, so a right side that filled the page does not fill it again once widened. */
+export const tabbed = (sides: Sides, leftForChat: () => void): Tabbed | undefined =>
+  sides.narrow ? { chat: !sides.aside, unseen: sides.unseen, toChat: () => { sides.front(false); leftForChat(); } } : undefined;
 /** The part of the conversation the row of tabs, and what a tab shows, lie over: its height less the box under it. */
 export const chatArea = (sides: Pick<Sides, "narrow" | "aside">): string => !sides.narrow ? "" : `[anchor-name:--chat-area] pt-[42px]${sides.aside ? " invisible" : ""}`;
-/** The right side narrowed: the row of tabs alone, or with what the tab shows, over that part. */
+/** The right side narrowed, over that part: the row of tabs, and what the tab shows. With the conversation up, what a tab had put up is only unseen
+ * there, as large as it was, and presses go through to what is under it. */
 export const overChat = (aside: boolean): string =>
   // Drawn also while what it is anchored to is not: left to itself, what is anchored to something unseen is not painted either.
-  `absolute bg-background [position-anchor:--chat-area] [position-visibility:always] top-[anchor(top)] right-[anchor(right)] left-[anchor(left)] ${aside ? "bottom-[anchor(bottom)]" : "h-[42px]"}`;
+  `absolute [position-anchor:--chat-area] [position-visibility:always] top-[anchor(top)] right-[anchor(right)] bottom-[anchor(bottom)] left-[anchor(left)] ${aside ? "bg-background" : "pointer-events-none"}`;

@@ -197,7 +197,8 @@ function Screen({ terminals, terminal, picked, typed, open, held }: { terminals:
       element.addEventListener("paste", pasted, true);
       const observer = new ResizeObserver(() => { if (element.clientHeight) fit.fit(); });
       observer.observe(element);
-      screen.focus();
+      // Put up by the window widening, it does not take the cursor from where words are being written.
+      if (!document.activeElement?.matches("textarea, input, [contenteditable=true]")) screen.focus();
       leave = () => {
         clearTimeout(closed);
         off(); observer.disconnect(); screen.dispose();

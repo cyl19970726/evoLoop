@@ -60,7 +60,7 @@ function useBehind(sessionId: string, edited: SceneProps["edited"], state: Previ
 /** What each session's preview showed last, while the window lives: come back to, it shows that again. */
 const lastShown = new Map<string, number>();
 
-export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
+export function PreviewTab({ props, port, setPort, unseen = false }: { props: SceneProps; port: number | null; setPort(port: number): void; unseen?: boolean }) {
   const io = useIO(), { preview } = io;
   const processes = useSteadyRead("scene.processes", {});
   // The agent's first, then what the person started in the terminal. The one shown does not give way to another that appears.
@@ -94,12 +94,12 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   /** Read inside callbacks that outlive a drawing. */
   /** The application has said how the page stands: nothing is asked of it before, or a page typed into could be put aside unseen. */
   const known = state !== null;
-  const now = useRef({ port: shownPort, width, picking: false, preview, known });
-  Object.assign(now.current, { port: shownPort, width, preview, known });
+  const now = useRef({ port: shownPort, width, picking: false, preview, known, unseen });
+  Object.assign(now.current, { port: shownPort, width, preview, known, unseen });
 
   const show = useCallback(() => {
-    const element = frame.current, { port: to, width: wide, picking: held, preview: view, known: said } = now.current;
-    if (!element || !view || !said || to === null || held || isCovered()) return;
+    const element = frame.current, { port: to, width: wide, picking: held, preview: view, known: said, unseen: under } = now.current;
+    if (!element || !view || !said || under || to === null || held || isCovered()) return;
     // Inside the frame's edge, where the still is drawn too: nothing moves when one takes the other's place.
     const box = element.getBoundingClientRect(), rect = { x: box.x + element.clientLeft, y: box.y + element.clientTop, width: element.clientWidth, height: element.clientHeight };
     if (rect.width < 1 || rect.height < 1) return;
@@ -140,6 +140,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   // Leaving the tab or the Session takes the view with it.
   useEffect(() => () => { void now.current.preview?.hide(); }, []);
   useUnderDialogs(props.covered);
+  // Unseen under the conversation, its page is put away; seen again, it comes back.
+  useEffect(() => { if (unseen) void now.current.preview?.hide(); else back(); }, [unseen, back]);
   // Where the frame is: whatever moves it changes its size or the size of what holds it.
   useEffect(() => {
     show();
@@ -172,7 +174,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   // The page loaded again by itself: the picture is of what is no longer there.
   useEffect(() => { if (state?.state === "loading" && now.current.picking) leave(); }, [state?.state, leave]);
   useEffect(() => {
-    if (!picking) return;
+    if (!picking || unseen) return;
     // With the box open this is its 取消; with nothing picked yet it only ends the picking, and what was written stays.
     const escape = (event: KeyboardEvent) => {
       // 229 and `isComposing`: the Esc is the input method's, dropping its candidates.
@@ -182,7 +184,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
-  }, [picking, leave, props]);
+  }, [picking, unseen, leave, props]);
 
   const scale = still && picture.current?.clientWidth ? picture.current.clientWidth / still.width : 1;
   const point = (event: PointerEvent) => {

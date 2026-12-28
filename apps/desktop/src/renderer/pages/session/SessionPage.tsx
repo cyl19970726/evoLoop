@@ -75,8 +75,8 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
     if (to !== tab) touched(); else if (to === "preview") go();
     // Widened again, the right side stands on what was picked.
     if (narrow) front(true);
-    change({ ...narrow ? { open: true } : {}, ...more, tab: to });
-  }, [tab, touched, go, change, narrow, front]);
+    change({ ...narrow ? { open: true, ...right.open ? {} : { wide: false } } : {}, ...more, tab: to });
+  }, [tab, touched, go, change, narrow, front, right.open]);
   const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
   // A link of a reply to a file: a web page is shown in the preview, another is read among the files.
@@ -161,7 +161,7 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
       </div>
       {(narrow || right.open) && <div className={`flex min-h-0 min-w-0 flex-col ${narrow ? overChat(sides.aside) : "flex-1 border-l border-border"}`}>
         <Scene onOpenTask={onOpenTask} onOpenAgent={onOpenAgent} sessionId={session.sessionId} own={session} tab={chosen} onTab={to => turn(to)} wide={right.wide} onWide={wide => change({ wide })}
-          close={() => { touched(); change({ open: false }); }} news={opens.mark} tabbed={tabbed(sides)} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
+          close={() => { touched(); change({ open: false }); }} news={opens.mark} tabbed={tabbed(sides, () => change({ wide: false }))} picking={setPicking} chose={chose} edited={edited} pointed={right.pointed} point={point} away={away} boxed={boxed} wrote={wrote} say={say} sayBlocked={blocked} covered={false}
           address={address} went={() => setAddress(null)} file={file} sought={() => setFile(null)} />
       </div>}
     </div>

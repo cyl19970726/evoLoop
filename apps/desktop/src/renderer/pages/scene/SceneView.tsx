@@ -1,5 +1,5 @@
 /** The right half of a Session's page: the tabs, and what each shows. It speaks with the left half only through `SceneProps`, and with everything else through `SceneIO`. */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconButton } from "@evoloop/ui";
 import type { ReactNode } from "react";
 import { ArrowUpRight, ArrowDownLeft, CircleCheck, CircleDashed, CircleDot, CircleX, File, FileDiff, GitBranch, Globe, SquareTerminal, X } from "lucide-react";
@@ -89,14 +89,21 @@ function Side(props: Props) {
   const known = range === "uncommitted" ? props.own?.changes?.files : undefined;
   const changed = listed.data && !listed.data.unavailable ? listed.data.truncated ? known ?? listed.data.files.length : listed.data.files.length : known;
   // Narrowed, the conversation is one of the tabs: the row is text alone, the right side is not put away or widened, and with the conversation up
-  // no tab of its own is drawn (the preview puts its page away).
+  // what a tab has put up stays, unseen (the preview puts its page away): what was picked or half written, and its terminal, are there on coming back.
   const { tabbed } = props, chatting = !!tabbed?.chat;
+  const [put, setPut] = useState(!chatting);
+  if (!chatting && !put) setPut(true);
+  // Unseen, it takes no keys, and nothing stands on it: the chat's box shows what is picked.
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { const at = document.activeElement; if (chatting && at instanceof HTMLElement && panel.current?.contains(at)) at.blur(); }, [chatting]);
+  const noBox = useCallback(() => {}, []);
+  const shown = chatting ? { ...props, boxed: noBox } : props;
   const tabClass = (on: boolean) => `flex flex-none items-center gap-1.5 border-b-2 ${tabbed ? `px-[11px] text-small ${on ? "border-foreground font-semibold" : "border-transparent text-text-secondary hover:text-foreground"}`
     : `px-3 text-small ${on ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}`;
   const dot = <><span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${tabbed ? "bg-foreground" : "bg-running"}`} /><span className="sr-only">有新的</span></>;
   return (
     <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col">
-      <div className={`flex flex-none items-stretch border-b border-border ${tabbed ? "h-[42px] px-1.5" : "window-drag h-12 pl-2 pr-2.5"}`}>
+      <div className={`flex flex-none items-stretch border-b border-border ${tabbed ? "pointer-events-auto h-[42px] bg-background px-1.5" : "window-drag h-12 pl-2 pr-2.5"}`}>
         <Tabstrip label="现场页签" chosen={chatting ? "chat" : tab}>
           {tabbed && <button type="button" role="tab" aria-selected={chatting} onClick={tabbed.toChat} className={tabClass(chatting)}>对话{tabbed.unseen && dot}</button>}
           {tabs.map(key => {
@@ -114,12 +121,12 @@ function Side(props: Props) {
           <IconButton compact label="收起右半边" icon={<X aria-hidden="true" />} onClick={props.close} />
         </div>}
       </div>
-      {!chatting && <div role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className="flex min-h-0 flex-1 flex-col">
+      {put && <div ref={panel} role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className={`flex min-h-0 flex-1 flex-col${chatting ? " invisible" : ""}`}>
         {none ? <p className="px-4 py-3 text-small">{none}</p> : <>
-          {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
-          {tab === "changes" && <Changes props={props} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
-          {tab === "terminal" && <TerminalTab props={props} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
-          {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
+          {tab === "preview" && <PreviewTab props={shown} port={port} setPort={setPort} unseen={chatting} />}
+          {tab === "changes" && <Changes props={shown} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
+          {tab === "terminal" && <TerminalTab props={shown} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
+          {tab === "files" && <Files props={shown} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
           {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { props.chose?.(); setPort(next); to("preview"); }, toChanges: () => { to("changes"); setFromWork(true); }, open: url => io.openExternal(url) })
             : <Pr sessionId={props.sessionId} own={props.own} />)}
