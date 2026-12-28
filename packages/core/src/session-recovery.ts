@@ -1,19 +1,25 @@
 import { hasDecisionAuthority, mayAccessSession, type Principal, type RuntimeSessionRecord } from '@evoloop/contracts';
 import { isAssignmentNotice } from "./session-assignments/notice.js";
 import { DomainError, type Transaction } from '@evoloop/contracts/ports';
-import type { ExecutionProfileRevision, SessionRecoveryCommand, SessionRecoveryGate } from '@evoloop/contracts/session-recovery';
+import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryCommand, SessionRecoveryGate } from '@evoloop/contracts/session-recovery';
 
 export interface RecoveryAuthority {
   canRevise(principal:Principal,session:RuntimeSessionRecord,target:{model:string;sandbox:'danger-full-access';approvalPolicy:'never'}):Promise<boolean>;
-  /** The runtime has no native way to change effort on a live Thread (no thread/settings/update): effort then travels with each turn/start. */
+  /** The runtime has no native way to change model or effort on a live Thread (no thread/settings/update): both then travel with each turn/start. */
   effortAppliesNextTurn?(session:RuntimeSessionRecord):boolean;
   /** The effort levels this Session's runtime accepts (Claude has no none/minimal); absent or null: only the shared list is checked. */
   allowedEfforts?(session:RuntimeSessionRecord):readonly string[]|null;
 }
-/** A runtime without an in-place settings switch cannot change the model of a Session that has an effort; a new Session is the way. */
-export const MODEL_CHANGE_UNSUPPORTED_MESSAGE='此运行时不能在已有的 Thread 上原生切换模型（没有 thread/settings/update），所以带思考强度的 Session 不能改模型，未保存新配置。要换模型，请按目标模型新建 Session（session prepare）；只改思考强度是可以的。';
 /** Every effort value the supported runtimes know and the profile table can hold (migration 051: no `none`, which a gateway may list but nothing can store). Anything else is a typo. */
 export const KNOWN_REASONING_EFFORTS: ReadonlySet<string> = new Set(['minimal','low','medium','high','xhigh','max']);
+/** What a runtime without a native way to change it takes with its next Turn: another model, another effort, or both. Another policy than the one the Thread
+ * works under is told to the Thread itself. That is the revision in force: the Session's own policy is already the one that was asked for last, though it may
+ * still wait to be told, or have been refused. */
+export const onlyModelOrEffort=async(profile:SessionExecutionProfile,target:{sandbox:string;approvalPolicy:string},
+  read:(revisionId:string)=>Promise<ExecutionProfileRevision|null>):Promise<boolean>=>{
+  const {activeRevisionId,revision}=profile,now=!activeRevisionId?null:activeRevisionId===revision.revisionId?revision:await read(activeRevisionId);
+  return now?.sandbox===target.sandbox&&now.approvalPolicy===target.approvalPolicy;
+};
 const need=<T>(value:T|null|undefined,label:string):T=>{if(value==null)throw new DomainError('NOT_FOUND',label+' unavailable');return value;};
 const active=new Set(['requested','dispatching','running','unknown']);
 export async function applySessionRecovery(tx:Transaction,principal:Principal,command:SessionRecoveryCommand,
@@ -67,7 +73,9 @@ export async function applySessionRecovery(tx:Transaction,principal:Principal,co
       throw new DomainError('PROFILE_ACTIVATION_UNRESOLVED','Reconcile the original activation before changing its target');
     if(command.sandbox!=='danger-full-access'||command.approvalPolicy!=='never')
       throw new DomainError('EXECUTION_PROFILE_INVALID','The target must use the approved full-access execution policy');
-    if(command.reasoningEffort&&(session.sandbox!=='danger-full-access'||session.approvalPolicy!=='never'))
+    // The target is full access (above), so this asks for it to be in force: an engine takes an effort only then, and the saved revision could never be confirmed.
+    const samePolicy=await onlyModelOrEffort(profile,command,id=>recovery.getExecutionProfileRevision(session.id,id));
+    if(command.reasoningEffort&&!samePolicy)
       throw new DomainError('EXECUTION_PROFILE_INVALID','Model and effort changes require an already confirmed full-access Session');
     if(profile.revision.model===command.model&&
       (profile.revision.reasoningEffort??null)===(command.reasoningEffort??null)&&
@@ -81,18 +89,10 @@ export async function applySessionRecovery(tx:Transaction,principal:Principal,co
       model:command.model,reasoningEffort:command.reasoningEffort??null,sandbox:command.sandbox,approvalPolicy:command.approvalPolicy,
       provenance:'revised',operationId:command.operationId,actorId:principal.actorId,
       reason:command.reason,evidenceRef:command.evidenceRef,createdAt:now};
-    // Only the effort changes and the runtime cannot activate it natively: no activation, the next turn/start carries it.
-    const effortOnly=!!command.reasoningEffort&&profile.revision.model===command.model&&
-      profile.revision.sandbox===command.sandbox&&profile.revision.approvalPolicy===command.approvalPolicy;
-    const nextTurnRuntime=authority.effortAppliesNextTurn?.(session)===true;
-    // Without a native in-place switch a model change that carries an effort could never be activated: refuse it, save nothing.
-    if(nextTurnRuntime&&command.reasoningEffort&&profile.revision.model!==command.model)
-      throw new DomainError('EXECUTION_PROFILE_MODEL_CHANGE_UNSUPPORTED',MODEL_CHANGE_UNSUPPORTED_MESSAGE);
-    // The shortcut is only for a change against the confirmed profile: while the head is still pending or was rejected (a model change not
-    // yet confirmed), an effort-only request would make that unconfirmed model count as in force.
-    if(effortOnly&&nextTurnRuntime&&profile.activationState!=='active'&&profile.activeRevisionId!==profile.revision.revisionId)
+    const appliesNextTurn=samePolicy&&authority.effortAppliesNextTurn?.(session)===true;
+    // Who asks for another effort only did not ask for the model: while that one is still pending or was rejected, it must not come into force with it.
+    if(appliesNextTurn&&profile.revision.model===command.model&&profile.activationState!=='active'&&profile.activeRevisionId!==profile.revision.revisionId)
       throw new DomainError('PROFILE_NOT_ACTIVE','Reconcile and confirm the registered execution profile before changing only the effort');
-    const appliesNextTurn=effortOnly&&nextTurnRuntime;
     await recovery.adoptExecutionProfile(revision,session.version,appliesNextTurn?{appliesNextTurn:true}:undefined);
     return {result:{status:'applied' as const,operationId:command.operationId,entityId:session.id,version:session.version+1,revisionId:revision.revisionId},
       effects:[{kind:command.type,entityId:session.id,version:session.version+1}]};

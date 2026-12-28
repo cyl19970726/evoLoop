@@ -557,6 +557,8 @@ const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWri
   mayAsk: session => (runtimeConfig?.nativeUserInputRoles ?? []).some(item => item.projectId === session.projectId && item.roleId === session.roleId) ||
     ownSessionSnapshot.hasRole(session.projectId, session.roleId),
   answerWithinMs: (runtimeConfig?.nativeUserInputAnswerHours ?? 6) * 3600_000,
+  // Who opened it is known also while the records cannot be read, when no Role is.
+  stopsFor: session => ownSessionSnapshot.hasRole(session.projectId, session.roleId) || ownSessionSnapshot.openerOf(session.projectId, session.id) !== null,
 });
 const verifyRuntimeBinding = async (binding: RuntimeBinding) => {
   try { await trustedRuntime.verifyBinding(binding.projectId, binding); return true; } catch { return false; }

@@ -30,7 +30,7 @@
 | ListRow | 左栏和列表里的一行 | 用细线分隔，不做成一张张卡片 |
 | CollapsibleRow | 一行摘要，点开看详情 | 收起时一行灰字，展开后缩进显示 |
 | AgentAvatar、AvatarPlaceholder、AgentMark、PersonAvatar | 智能体头像、没人的位置、智能体自选的标识、人的账号 | 职责色实底加线条图形，规则见[设计基础](foundations.md#智能体头像)；用法见[图形组件](#图形组件)；人是正文色的圆加一个字，使用者自己写“你”（`self`） |
-| Logo | 产品标志 | 工作台里用 `Logo` 组件；别处只用 `packages/ui/src/` 里的三个 SVG，规则见[设计基础](foundations.md#logo) |
+| Logo | 产品标志 | 页面里用 `Logo` 组件；别处只用 `packages/ui/src/` 里的三个 SVG，规则见[设计基础](foundations.md#logo) |
 
 ## 图形组件
 

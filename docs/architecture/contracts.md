@@ -586,7 +586,7 @@
 | 文档不在、正文对不上指纹、不是手册页的写法 | 读不到，照实说；**不换成代码里那份** |
 | `workRules` 这一段写错 | 不知道哪几页存成了文档：带方法的任务登记不了、派不出去，过程文档也都点不了头、归不了档，回 503 `CONFIGURATION_SECTION_CLOSED`；要带这一页的验收消息先不发，原因记在验收安排上。改好自己接着走。整份私有配置不收时一样，代码是 `CONFIGURATION_REFUSED` |
 
-任务正文、讨论、网页格式的文档不能当规矩。`GET /api/projects/:projectId/task-methods` 里，这样的一页带 `document`（文档、版本、谁点的头、哪天），不带 `path`、`commit`；项目配了规矩时另有一列 `rules`，写每一份现在是 `in_force`、`not_agreed`、`taken_down` 还是 `unreadable`（带 `why`）。
+任务正文、讨论、网页格式的文档不能当规矩。`GET /api/projects/:projectId/task-methods` 里，这样的一页带 `document`（文档、版本、谁点的头、哪天），不带 `path`、`commit`；项目配了规矩时另有一列 `rules`，写每一份现在是 `in_force`、`not_agreed`、`taken_down` 还是 `unreadable`（带 `why`）。源码里的方法一时读不到（服务自己的目录不是源码检出时也是），`items` 是空的，另带 `itemsUnread: true`，`rules` 照给；规矩自己读不到仍返回 `FIXED_SOURCE_UNAVAILABLE`。
 
 **谁能点头、谁能拿掉。** `document.adopt`、`document.publish`、`document.archive`、`document.restore`、`document.returnTo` 都走同一个 `assertRuleChange`。不是规矩的文档不受影响。错误码是 `RULE_NOT_AGREED`，说明写清差哪一样。
 
@@ -1091,7 +1091,7 @@ Flow 是第三种项目清单，和职责 `role.yml`、团队 `team.yml` 并列�
 
 - `runtime.session.executionProfile.revise` 只登记新的不可变执行配置修订，本次可改已授权的 model；它不是运行时观测到的实际模型，也不直接调用原生宿主或解除恢复门槛。已确认完整权限的 Session 可在新修订固定原生目录所列的模型和思考强度。
 - 新配置需要在同一原生 Thread 以显式配置恢复并取得肯定回读后才可启动。即使只读对账确认配置已 active，有权者仍须显式作 `runtime.session.recovery.resume`，不会因回读成功自动启动后续工作。
-- 模型与思考强度修订依赖运行时声明的 `executionProfileActivation`：Codex 只有 `0.166.0-alpha.6` 声明支持，`0.167.0-alpha.3.2`、`0.170.0` 等其他版本关闭该能力；Claude 适配器不支持，Claude Session 沿用创建时的模型。
+- 换模型、改思考强度的修订（沙箱、审批不变）有两种生效办法，看运行时声明的 `executionProfileActivation`：声明了的（Codex `0.166.0-alpha.6`）先在原 Thread 上激活并读回；没有声明的（其他 Codex 版本、Claude）保存就生效，从下一轮起每一轮都带上，正在跑的一轮不变。
 
 **不变量与失败保证。**
 

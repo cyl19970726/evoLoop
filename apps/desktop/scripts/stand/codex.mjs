@@ -2,7 +2,7 @@
 /**
  * A program that answers as `codex app-server` does and never asks a model anything: for trying the client against a real coordinator.
  * How long a thread's history is comes from the name of its directory: `talk-20000` has 20,000 items, ten to a Turn; `steps-800` is Turns of 400 steps.
- * What is said while it runs is kept in <state>/threads.jsonl, so a restart of the coordinator loses nothing.
+ * What is said while it runs is kept in <state>/threads.jsonl, so a restart of the coordinator loses nothing. Each Turn has a line `asked` there: the model and the effort it was to run with, and the process that was asked.
  *
  * Words in a message that make a Turn do something else than the usual three steps:
  *   慢慢说  a long Turn, to try saying more while it works.
@@ -40,13 +40,14 @@ const state = process.env.EVOLOOP_STAND_STATE;
 writeDown(dirname(state), process.pid, "假引擎");
 const book = join(state, "threads.jsonl"), send = message => process.stdout.write(`${JSON.stringify(message)}\n`);
 const words = "把这一段写长一点，读的人才看得出换行和间距。先说结论，再说依据，最后说接下来做什么。".repeat(8), firstTurnAt = Date.UTC(2026, 10, 1) / 1000;
-/** @type {Map<string, { id: string; cwd: string; model: string; name?: string; made: number; perTurn: number; turns: any[]; items: any[]; active: null | { id: string; stop: boolean } }>} */
+/** @type {Map<string, { id: string; cwd: string; model: string; effort?: string | null; name?: string; made: number; perTurn: number; turns: any[]; items: any[]; active: null | { id: string; stop: boolean } }>} */
 const threads = new Map();
 const note = record => appendFileSync(book, `${JSON.stringify(record)}\n`);
 const apply = record => {
   if (record.kind === "thread") { const [, kind, count] = /^(talk|steps)-(\d+)/.exec(basename(record.cwd)) ?? []; threads.set(record.id, { ...record, made: Number(count ?? 0), perTurn: kind === "steps" ? 400 : 10, turns: [], items: [], active: null }); return; }
   const thread = threads.get(record.threadId);
   if (record.kind === "name") thread.name = record.name;
+  if (record.kind === "asked") Object.assign(thread, { model: record.model, effort: record.effort });
   if (record.kind === "used") thread.used = record.used;
   if (record.kind === "turn") { const at = thread.turns.findIndex(turn => turn.id === record.turn.id); if (at < 0) thread.turns.push(record.turn); else thread.turns[at] = record.turn; }
   if (record.kind === "item") { const at = thread.items.findIndex(row => row.item.id === record.row.item.id); if (at < 0) thread.items.push(record.row); else thread.items[at] = record.row; }
@@ -57,6 +58,8 @@ for (const thread of [...threads.values()]) if (!thread.turns.length && !thread.
 // Whatever was running when the program ended was cut off.
 for (const thread of threads.values()) for (const turn of thread.turns) if (turn.status === "inProgress") Object.assign(turn, { status: "interrupted", completedAt: turn.startedAt + 1 });
 const keep = record => { note(record); apply(record); };
+/** The threads this program has begun or been given back since it started. As Codex 0.170 does: one it has not is `notLoaded`, and takes the model it is given back with; one it has keeps its own. */
+const loaded = new Set();
 
 /** Item `n` of the history nobody had to say. */
 const madeItem = (thread, n) => {
@@ -79,7 +82,8 @@ const page = (count, at, { limit = 25, cursor }) => {
 };
 const itemAt = (thread, n) => n < thread.made ? madeItem(thread, n) : thread.items[n - thread.made];
 const turnAt = (thread, n) => n < madeTurns(thread) ? madeTurn(thread, n) : thread.turns[n - madeTurns(thread)];
-const shown = thread => ({ id: thread.id, sessionId: thread.id, cwd: thread.cwd, model: thread.model, source: "appServer", historyMode: "paginated", name: thread.name ?? null, status: thread.active ? { type: "active", activeFlags: [] } : { type: "idle" } });
+const shown = thread => ({ id: thread.id, sessionId: thread.id, cwd: thread.cwd, model: thread.model, ...(thread.effort ? { reasoningEffort: thread.effort } : {}), source: "appServer", historyMode: "paginated", name: thread.name ?? null,
+  status: thread.active ? { type: "active", activeFlags: [] } : { type: loaded.has(thread.id) ? "idle" : "notLoaded" } });
 const settings = thread => ({ thread: shown(thread), model: thread.model, modelProvider: "openai", cwd: thread.cwd, approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } });
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -211,8 +215,8 @@ const known = (threadId, missing) => { const thread = threads.get(threadId); if 
 
 const methods = {
   "initialize": () => ({ userAgent: "evoloop-stand", platformFamily: "unix" }),
-  "thread/start": ({ cwd, model, config }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); told("thread/start", id, config); return settings(threads.get(id)); },
-  "thread/resume": ({ threadId, config }) => { const thread = known(threadId, `no rollout found for thread id ${threadId}`); told("thread/resume", threadId, config); return settings(thread); },
+  "thread/start": ({ cwd, model, config }) => { const id = randomUUID(); keep({ kind: "thread", id, cwd, model: model ?? "gpt-6-sol" }); loaded.add(id); told("thread/start", id, config); return settings(threads.get(id)); },
+  "thread/resume": ({ threadId, model, config }) => { const thread = known(threadId, `no rollout found for thread id ${threadId}`); if (!loaded.has(threadId)) { loaded.add(threadId); thread.model = model ?? thread.model; } told("thread/resume", threadId, config); return settings(thread); },
   "thread/read": ({ threadId }) => ({ thread: shown(known(threadId, `thread not loaded: ${threadId}`)) }),
   "thread/turns/list": ({ threadId, ...where }) => { const thread = threads.get(threadId); return page(madeTurns(thread) + thread.turns.length, n => turnAt(thread, n), where); },
   "thread/items/list": ({ threadId, turnId, ...where }) => {
@@ -225,10 +229,11 @@ const methods = {
   "thread/name/set": ({ threadId, name }) => { known(threadId, `thread not loaded: ${threadId}`); keep({ kind: "name", threadId, name }); return {}; },
   "thread/archive": () => ({}),
   "thread/list": () => ({ data: [...threads.values()].map(shown), nextCursor: null }),
-  "turn/start": ({ threadId, input, clientUserMessageId }) => {
+  "turn/start": ({ threadId, input, clientUserMessageId, model, effort }) => {
     const thread = threads.get(threadId), id = randomUUID();
     if (thread.active) throw { code: -32600, message: "a turn is active" };
     thread.active = { id, stop: false };
+    keep({ kind: "asked", threadId, turnId: id, pid: process.pid, model: model ?? thread.model, effort: effort ?? thread.effort ?? null });
     // Codex says it before it answers, and long before the Turn begins.
     if (input.some(part => part.text?.includes("认不出型号"))) send({ method: "warning", params: { threadId, message: `Model metadata for \`${thread.model}\` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.` } });
     setImmediate(() => void run(thread, id, input, clientUserMessageId ?? null));

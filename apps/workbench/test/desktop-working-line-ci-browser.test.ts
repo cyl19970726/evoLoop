@@ -16,9 +16,9 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
 
-  await t.test("a thought nobody may read, a command, an answer, a change: always one line, and its dot is never made again", async t => {
+  await t.test("a thought nobody may read, a command, an answer, a change: always one line, and it is never made again", async t => {
     const { page } = await open(t, dist, { chat: busy(thought("r1")) });
-    const talk = page.getByRole("region", { name: "对话" }), dot = talk.locator(".running-mark"), line = talk.getByRole("status");
+    const talk = page.getByRole("region", { name: "对话" }), dot = talk.locator(".buddy"), line = talk.getByRole("status");
     const says = async (pattern: RegExp) => {
       await line.filter({ hasText: pattern }).waitFor({ timeout: 3_000 });
       assert.equal(await dot.count(), 1, `${pattern}: one line that moves`);
@@ -28,7 +28,7 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     const next = async (pattern: RegExp, chat: unknown) => {
       await push(page, "chat", { kind: "snapshot", snapshot: read(chat) });
       await says(pattern);
-      assert.equal(await dot.evaluate((element: any) => element.kept), true, `${pattern}: the same dot, so it goes on where it was`);
+      assert.equal(await dot.evaluate((element: any) => element.kept), true, `${pattern}: the same one, so nothing jumps`);
     };
     await next(/正在运行\s*npm test/, busy(thought("r1", { state: "completed" }), tool("c", "npm test")));
     // A thought that begins while the command runs does not hide it.
@@ -40,12 +40,13 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     await talk.getByRole("button", { name: /改了 1 个文件/ }).waitFor({ timeout: 3_000 });
     await next(/正在处理/, busy(tool("c", "npm test", done)));
     await push(page, "chat", { kind: "snapshot", snapshot: read(chatOf([asked, tool("c", "npm test", done), answer("好了", "completed")], [turn()])) });
-    await dot.waitFor({ state: "detached", timeout: 3_000 });
+    await says(/做完了/);
+    assert.equal(await dot.evaluate((element: any) => element.kept), true);
   });
 
-  await t.test("asked and not answered, or with no connection: no line", async t => {
+  await t.test("with no connection: no line", async t => {
     const { page } = await open(t, dist, { chat: busy(tool("c", "npm test")) });
-    const dot = page.getByRole("region", { name: "对话" }).locator(".running-mark");
+    const dot = page.getByRole("region", { name: "对话" }).locator(".buddy");
     await dot.waitFor({ timeout: 3_000 });
     await push(page, "link", { state: "offline", since: at(1) });
     await dot.waitFor({ state: "detached", timeout: 3_000 });
@@ -58,8 +59,8 @@ test("the desktop pages: busy, one line at the bottom keeps saying so", { skip, 
     const { page } = await open(t, dist, { chat: chatOf([asked], [turn()]), resources: {
       "resource:ownOptions": read({ allowed: true, reason: null, repositories: [], models: [], terminal: false }), "resource:ownSessions": read([made]) } });
     await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /还在建的/ }).click();
-    const line = page.getByRole("status").filter({ hasText: "正在准备" }).last();
+    const line = page.locator("[data-doing]").filter({ hasText: "正在准备" });
     await line.waitFor({ timeout: 5_000 });
-    assert.equal(await line.locator(".running-mark").count(), 1);
+    assert.equal(await line.locator(".buddy").count(), 1);
   });
 });

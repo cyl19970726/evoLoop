@@ -62,6 +62,17 @@ test('zero or unusable Item timings do not create an elapsed value, and previews
   assert.equal(live?.kind==='entry'&&live.entry.kind==='tool'&&live.entry.durationMs,400);
 });
 
+test('a step told only by its end and how long it took began that much earlier, live and read again',async()=>{
+  const item={id:'slow',type:'commandExecution',command:'sleep 40',status:'completed',exitCode:0,durationMs:40_000},ended=1_700_000_040_000,began='2023-11-14T22:13:20.000Z';
+  const live=(more:object,of:object=item)=>{const update=mapWorkspaceEvent('item/completed',{threadId:'thread',turnId:'turn',item:of,...more},binding,'now');return update?.kind==='entry'&&update.entry.kind==='tool'?[update.entry.occurredAt,update.entry.durationMs]:null;};
+  assert.deepEqual(live({completedAtMs:ended}),[began,40_000]);
+  assert.deepEqual(live({},{...item,completedAtMs:ended}),[began,40_000],'told on the item itself');
+  assert.deepEqual(live({startedAtMs:ended-41_000,completedAtMs:ended}),['2023-11-14T22:13:19.000Z',40_000],'its start is told');
+  assert.deepEqual(live({completedAtMs:ended},{...item,durationMs:null}),['2023-11-14T22:14:00.000Z',null],'how long is not known');
+  const reader=fake(method=>method==='thread/read'?meta():method==='thread/items/list'?{data:[{turnId:'turn',completedAtMs:ended,item}],nextCursor:null}:{data:[{id:'turn',status:'completed'}],nextCursor:null});
+  assert.equal((await reader.read(binding)).entries[0]?.occurredAt,began);
+});
+
 test('standard pages span 21 turns and over 100 items without skipping source IDs',async()=>{
   const rows=Array.from({length:21},(_,t)=>Array.from({length:t===20?121:1},(_,i)=>wrap(`turn-${t}`,msg(`${t}-${i}`),1700000000000+t*1000+i))).flat();
   let reads=0;
@@ -511,6 +522,12 @@ test('reasoning Items show their summary, else readable native text, else an exp
   }
   const long=mapWorkspaceItem({id:'r5',type:'reasoning',summary:['x'.repeat(20000)]},'turn',binding,'now');
   assert.ok(long?.kind==='reasoning'&&long.truncated&&long.body.length===16000);
+  // While it runs the pieces come one after the other, and what joins them once it is over stands between them here too.
+  const live=[['item/reasoning/summaryPartAdded',{summaryIndex:0}],['item/reasoning/summaryTextDelta',{summaryIndex:0,delta:'**Plan** read files'}],
+    ['item/reasoning/summaryPartAdded',{summaryIndex:1}],['item/reasoning/summaryTextDelta',{summaryIndex:1,delta:'then '}],['item/reasoning/summaryTextDelta',{summaryIndex:1,delta:'edit'}]] as const;
+  const pieces=live.map(([method,more])=>mapWorkspaceEvent(method,{threadId:binding.nativeThreadId,turnId:'turn',itemId:'r1',...more},binding,'now'));
+  assert.equal(pieces.map(piece=>piece?.kind==='reasoning-delta'&&piece.source==='summary'?piece.delta:'').join(''),summary.body);
+  assert.equal(pieces[0],null,'nothing stands before the first');
   const started=mapWorkspaceEvent('item/started',{threadId:binding.nativeThreadId,turnId:'turn',item:{id:'r6',type:'reasoning',summary:[],content:[]}},binding,'now');
   assert.ok(started?.kind==='entry'&&started.entry.kind==='reasoning');
   assert.equal(started.entry.state,'running');assert.equal(started.entry.unavailableReason,null,'a running Item is not yet unreadable');
