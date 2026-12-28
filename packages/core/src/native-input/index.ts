@@ -6,9 +6,10 @@ export type NativeInputReplyCommand = Extract<Command,{type:'session.input.reply
 /** What a person who tries to answer is told once evoLoop has released the Turn because nobody answered, and the seat received it. */
 export const NOBODY_ANSWERED_TEXT:Record<NobodyAnswered,string>={
   answer_timeout:'这个问题等了太久没人答，席位已经按自己的判断接着做了。要补充，请直接给这个会话发消息。',
+  answer_timeout_stopped:'这个问题等了太久没人答，已经让它先停在这里等你。要接着做，请直接给这个会话发消息。',
   role_not_allowed:'这个席位不能停下来问使用者，已经让它按自己的判断接着做了。要补充，请直接给这个会话发消息。',
 };
-const nobodyAnsweredWhy:Record<NobodyAnswered,string>={answer_timeout:'这个问题等了太久没人答',role_not_allowed:'这个席位不能停下来问使用者'};
+const nobodyAnsweredWhy:Record<NobodyAnswered,string>={answer_timeout:'这个问题等了太久没人答',answer_timeout_stopped:'这个问题等了太久没人答',role_not_allowed:'这个席位不能停下来问使用者'};
 /**
  * What a late answer is told, from what is known about the release reaching the seat. Sent and acknowledged (`submitted`): the seat went on.
  * Codex reported the request resolved, the acknowledgement aside: it no longer waits for an answer, which is all that says. Neither: the
@@ -20,12 +21,14 @@ export function nobodyAnsweredText(record:Pick<NativeInputRecord,'state'|'respon
   if(record.state==='resolved')return `${nobodyAnsweredWhy[by]}，已按无人回答处理；席位那边已确认这个问题结束，不再等回答。要补充，请直接给这个会话发消息。`;
   return `${nobodyAnsweredWhy[by]}，已按无人回答处理，但答复有没有送到席位还没确认，回合可能还停着。不要再答一次；要补充，请直接给这个会话发消息。`;
 }
+/** Whether a question can be answered in words. */
+export const takesText=(question:NativeInputQuestion):boolean=>!question.options?.length||question.isOther;
 /**
  * The reply that releases a Turn nobody answered: the words for a question that takes free text, an empty list for an option-only one.
  * Codex passes an empty list through to the model as that question's (absent) answer and goes on; picking an option would answer for the person.
  */
 export const nobodyAnswers=(questions:readonly NativeInputQuestion[],text:string):Record<string,string[]>=>
-  Object.fromEntries(questions.map(q=>[q.id,q.options?.length&&!q.isOther?[]:[text]]));
+  Object.fromEntries(questions.map(q=>[q.id,takesText(q)?[text]:[]]));
 const required = <T>(value:T|null,label:string):T => {if(value===null)throw new DomainError('NOT_FOUND',`${label} not found`);return value;};
 const validText = (value:string,max:number) => value.length>0 && value.trim().length>0 && value.length<=max;
 const latestUtc=(...values:string[]):string=>new Date(Math.max(...values.map(value=>Date.parse(value)))).toISOString();

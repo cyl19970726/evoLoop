@@ -302,6 +302,9 @@ export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBi
     const delta=clipped(p.delta,8192);
     return {...envelope,kind:'output-delta',itemId:p.itemId,delta:delta.value,truncated:delta.truncated};
   }
+  // The next piece of a summary: what `mapReasoning` puts between two of them once it is over.
+  if(method==='item/reasoning/summaryPartAdded'&&turnId&&typeof p.itemId==='string'&&typeof p.summaryIndex==='number'&&p.summaryIndex>0)
+    return {...envelope,kind:'reasoning-delta',itemId:p.itemId,delta:'\n\n',source:'summary',truncated:false};
   if((method==='item/reasoning/summaryTextDelta'||method==='item/reasoning/textDelta')&&turnId&&typeof p.itemId==='string'&&typeof p.delta==='string'){
     const delta=clipped(p.delta,8192);
     return {...envelope,kind:'reasoning-delta',itemId:p.itemId,delta:delta.value,
