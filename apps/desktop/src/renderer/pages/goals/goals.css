@@ -16,3 +16,6 @@
 @keyframes goal-in { from { opacity: 0; } }
 .goal-in { animation: goal-in 160ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .goal-in { animation: none; } .goal-square, .goal-line, .goal-card { transition: none; } }
+/* 走到哪: the part of a goal's line not walked yet, and the dot of a station done in part. */
+.goal-road { background: repeating-linear-gradient(90deg, var(--border-strong) 0 14px, transparent 14px 22px); }
+.goal-half { background: linear-gradient(90deg, var(--running) 50%, var(--background) 50%); }
