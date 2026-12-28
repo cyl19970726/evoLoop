@@ -1314,6 +1314,29 @@ test("today: that whoever made it stands still is not said of a Task that is out
   for (const one of cases) assert.match(rows.find(text => text.startsWith(one.title))!, one.said, one.why);
 });
 
+test("today: 停住了 is said of what stands with somebody, whoever's Task it is, and of one seat's work alone", { skip, timeout: 60_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), dev = uuid(100), tidy = uuid(101), other = uuid(202);
+  // 开发 has two seats, of which 开发甲 stands still. The first Task is in their hands, the second in the other's, the third is 整理's and was given to 开发甲.
+  const given = [["把导出改对", dev, sessionId], ["订单金额靠右对齐", dev, other], ["对账单加合计", tidy, sessionId], ["按钮按下去有反应", dev, dev]] as const;
+  const tasks = given.map(([title, owner, by], n) => ({ id: uuid(500 + n), title, owner, state: "in_progress", at: { step: "做", waits: "work", since: at(2), by, from: null, back: false } }));
+  const goalMap = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: tasks.map((task, n) => ({ id: task.id, title: task.title, goalId: null,
+    stageId: null, place: "doing", since: at(n), waitingOn: null, waitingTaskId: null, owner: task.owner, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) });
+  const seat = (id: string, name: string, roleId: string, state: string, session: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
+  const { page } = await open(t, dist, { chat: failedChat(), recovery: stopped(true), resources: { "resource:goalMap": goalMap, "resource:openWork": read({ tasks, more: false }),
+    "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:team": read({ members: [seat("m1", "开发甲", dev, "blocked", sessionId), seat("m2", "开发乙", dev, "working", other), seat("m3", "整理", tidy, "idle", uuid(203))] }) } });
+  await toToday(page);
+  await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
+  const doing = page.getByRole("region", { name: "正在做" });
+  const rowOf = async (title: string) => (await doing.getByRole("listitem").filter({ hasText: title }).innerText()).replace(/\s+/g, " ");
+  await doing.getByRole("listitem").filter({ hasText: given[2][0] }).getByText("停住了").waitFor({ timeout: 5_000 });
+  // Who is named beside it is who stands still, not whose Task it is.
+  for (const title of [given[0][0], given[2][0]]) assert.match(await rowOf(title), /开发甲 · 停住了/, title);
+  for (const title of [given[1][0], given[3][0]]) assert.doesNotMatch(await rowOf(title), /停住了/, title);
+  assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2\b/);
+});
+
 test("today: that who does it stands still is said before 返工, always with a red dot, and a row nobody does opens its Task", { skip, timeout: 60_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
