@@ -473,7 +473,8 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const { page } = await open(t, dist, { ...stoppedDay({ ...stopped(true), causeTaskId: uuid(300) }), chat });
     const button = page.getByRole("button", { name: "接着做", exact: true });
     await button.and(page.getByTitle("点了以后让它接着做刚才停下的那件。")).waitFor({ timeout: 3_000 });
-    await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "订单导出加备注列：按门店分开导出时也带上" } }));
+    await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "订单导出加备注列：按门店分开导出时也带上", owner: uuid(100), state: "in_progress" },
+      revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null, deliveries: [], observations: [], closures: [], personalHandoff: null }));
     // Whole: a name is not cut where the note was.
     await button.and(page.getByTitle("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。")).waitFor({ timeout: 3_000 });
     await toToday(page);
