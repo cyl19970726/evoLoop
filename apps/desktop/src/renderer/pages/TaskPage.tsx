@@ -422,7 +422,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
       </div>
       {full && <Full key={turned} detail={detail} standing={standing} steps={steps} now={now} day={day} name={name} complaint={complaint}
         turn={whoseTurn(live, me, standing, id => map.data?.tasks.find(item => item.id === id)?.title,
-          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null, tried)}
+          asks.state === "asked" ? "card" : worker && askedInChat(waitingForMe, worker.sessionIds, taskId, new Date(now)) ? "chat" : null, steps.find(step => step.state === "now")?.name === "试" ? tried : undefined)}
         people={peopleOf(detail, readRevisions, id => knownName(id, me, members))} handed={handed} pull={handedPull} pieces={pieces} linked={handedPull ? [] : linked} pulls={pulls} onTwo={two} around={neighboursOf(stands, taskId)} mapAge={<Age read={map} />} onOpenTask={id => onOpenTask(id, true)} />}
     </TaskImages>
   );

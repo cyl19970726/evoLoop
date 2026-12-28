@@ -159,7 +159,9 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const stuck = members.flatMap((member): Stuck[] => { const trouble = member.sessionId && asking.has(member.sessionId) ? null : circling(member, offline); return trouble ? [{ member, since: trouble.since, words: trouble.words, percent: trouble.percent }] : []; });
   // What stands with somebody who is stopped is not being done, whatever the Task says.
   const held = useStoppedTasks(now);
-  /** Who has it: of what is being made, whose turn it is, and else who had it before. */
+  // A role all of whose agents are stopped: what is not with one of them says whom it waits for.
+  const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
+  /** Who has it: of what is being made, whose turn it is; of what waits to be tried, who had it before. From there on the row does not say. */
   const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined): TeamMember | undefined => {
     const id = at?.has ?? (at?.step === "做" ? at.by : at?.from), of = members.filter(member => !!id && (member.sessionIds.includes(id) || member.roleId === id));
     return of.length === 1 ? of[0] : undefined;
@@ -321,7 +323,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && <Section name="正在做" count={doingWhole && doing && doing === underWay.length + others.length ? doing : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} held={held} holderOf={holderOf} stopped={new Set(stops.map(stop => stop.member.id))} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} held={held} holderOf={holderOf} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>
