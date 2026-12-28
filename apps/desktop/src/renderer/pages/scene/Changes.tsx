@@ -1,7 +1,7 @@
 /** 改动: one of three spans, every file of it in one long list, lines to point at, and what can be done with them at the foot. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@evoloop/ui";
-import { Check, ChevronDown, ChevronRight, CircleHelp, Redo2, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, Minus, Redo2, Undo2, X } from "lucide-react";
 import { TURN_DIFF_LIMITS, type TurnDiffFile } from "@evoloop/contracts/turn-diffs";
 import type { SceneChanges, SceneRange, SceneUndo } from "@evoloop/contracts/scene";
 import type { SceneProps } from "../session/slot";
@@ -218,7 +218,9 @@ function goingBack({ paths = [], moved = [] }: Offered): { label: string; names:
 /** The check, 撤销本轮 or 恢复, and 提交并创建 PR. */
 function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | null; again(): void }) {
   const io = useIO();
-  const check = useSteadyRead("scene.processes", {}).data?.check ?? null;
+  const processes = useSteadyRead("scene.processes", {}).data, check = processes?.check ?? null;
+  // The command that was run, once asked for.
+  const [shown, setShown] = useState<string | null>(null);
   const [asked, setAsked] = useState<Offered & { tree: string } | null>(null);
   const [include, setInclude] = useState<ReadonlySet<string>>(new Set());
   // The files unticked, by name, and whether the service turned out not to know how to leave one out.
@@ -273,7 +275,14 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
   const out = lines.filter(unticked).flatMap(line => line.names);
   const back = asked ? (asked.paths?.length ?? asked.files) - out.length + include.size : 0;
 
-  if (!check && !undo && !canCommit && !restorable && !reason && !trouble) return null;
+  // In few words. What ran before the files last changed did run, and is said as that. With none kept nothing is said: the service does not hear
+  // of every command, so that none was run is not known.
+  const ran = check && !check.staleSinceChange ? check : null;
+  const verdict = !check ? null : !ran ? "改过以后还没重跑检查" : ran.passed === true ? "检查通过" : ran.passed === false ? "检查没过" : "看不出过没过";
+  const said = restorable && !ran ? null : verdict;
+  const Sign = ran?.passed === true ? Check : ran?.passed === false ? X : Minus;
+  const sign = <Sign size={15} aria-hidden="true" className={`flex-none ${ran?.passed === true ? "text-[var(--role-green)]" : ran?.passed === false ? "text-destructive" : "text-text-secondary"}`} />;
+  if (!said && !undo && !canCommit && !restorable && !reason && !trouble) return null;
   return (
     <div className="flex-none border-t border-border">
       {trouble && <NotDone unknown={unheard} className="px-4 pt-2 text-small">{trouble}</NotDone>}
@@ -312,14 +321,14 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
           </div>
         </div>
       )}
+      {said && check && shown === check.command && <p className="max-h-24 overflow-y-auto px-4 pt-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{check.command}</p>}
       <div className="flex min-h-[52px] flex-wrap items-center gap-2 px-4 py-2">
         {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
-        {/* Beside what was undone, only one that ran after it. */}
-        {check && !(restorable && check.staleSinceChange) && <span className="flex min-w-0 flex-[1_1_90px] items-center gap-2 text-small" title={check.command}>
-              {check.passed === true && !check.staleSinceChange ? <Check size={15} className="flex-none text-[var(--role-green)]" aria-hidden="true" /> : check.passed === false && <X size={15} className="flex-none text-destructive" aria-hidden="true" />}
-              <span className="min-w-0 truncate">{check.staleSinceChange ? "改过以后还没重跑检查" : check.passed === true ? "检查通过" : check.passed === false ? "检查没过" : "检查跑过，看不出结果"}</span>
-              <span className="min-w-0 truncate font-mono text-label text-text-secondary">{check.command}</span>
-            </span>}
+        {said && (check
+          ? <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
+              {sign}{said}{shown === check.command ? <ChevronDown size={13} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={13} aria-hidden="true" className="text-text-secondary" />}
+            </button>
+          : <span className="flex flex-none items-center gap-2 whitespace-nowrap text-small">{sign}{said}</span>)}
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
