@@ -73,7 +73,7 @@ const stuckWords = (why: string) => `上一次撤销还没收完（${why}）。�
 const words = (error: unknown) => error instanceof Error ? error.message.slice(0, 200) : "unknown";
 
 /** `tree`: the Session has a working tree of its own, also while `own` cannot tell which. */
-type Holder = Pick<TurnStarts, "mine" | "held"> & { tree(projectId: string, sessionId: string): boolean };
+type Holder = Pick<TurnStarts, "mine" | "held"> & { tree(projectId: string, sessionId: string): boolean; /** What the model has to know ahead of the Turn that begins now, said once. */ told(sessionId: string): string | null };
 export class SceneService implements TurnStarts {
   private readonly places = new Map<string, Place>();
   private readonly looks = new Map<string, Look>();
@@ -90,11 +90,12 @@ export class SceneService implements TurnStarts {
   // --- what the runtimes and the other parts of the service call ---
 
   own(projectId: string, sessionId: string): boolean { return this.deps.own(projectId, sessionId) !== null; }
-  private holder: Holder = { mine: () => false, tree: () => false, held: async () => null };
+  private holder: Holder = { mine: () => false, tree: () => false, held: async () => null, told: () => null };
   /** Who knows whether the commands of a stopped Turn are gone, and which Sessions are the owner's own, with a repository or without: made after the runtimes are (own-sessions/service.ts). */
   holdStarts(holder: Holder): void { this.holder = holder; }
   mine(projectId: string, sessionId: string): boolean { return this.holder.mine(projectId, sessionId); }
   held(projectId: string, sessionId: string): Promise<string | null> { return this.holder.held(projectId, sessionId); }
+  told(sessionId: string): string | null { return this.holder.told(sessionId); }
   /** Commands of the agent's were stopped: whoever has the page open reads again what still runs. */
   commandsStopped(projectId: string, sessionId: string): void { this.emit(projectId, sessionId, ["changes", "processes"]); }
   async before(projectId: string, sessionId: string, operationId: string): Promise<void> {

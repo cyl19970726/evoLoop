@@ -557,6 +557,8 @@ const nativeInputs = new NativeInputBridge({ service: nativeInputService, canWri
   mayAsk: session => (runtimeConfig?.nativeUserInputRoles ?? []).some(item => item.projectId === session.projectId && item.roleId === session.roleId) ||
     ownSessionSnapshot.hasRole(session.projectId, session.roleId),
   answerWithinMs: (runtimeConfig?.nativeUserInputAnswerHours ?? 6) * 3600_000,
+  // Who opened it is known also while the records cannot be read, when no Role is.
+  stopsFor: session => ownSessionSnapshot.hasRole(session.projectId, session.roleId) || ownSessionSnapshot.openerOf(session.projectId, session.id) !== null,
 });
 const verifyRuntimeBinding = async (binding: RuntimeBinding) => {
   try { await trustedRuntime.verifyBinding(binding.projectId, binding); return true; } catch { return false; }
@@ -606,7 +608,7 @@ const createClaudeRuntime = (runtimeConfig: NonNullable<typeof integrations.runt
       contextMode: claude.contextMode,
       ...(claude.skillBundle ? { skillPlan: (binding: RuntimeBinding) => roleSkillPlan(binding, pluginRoot, claude.contextMode) } : {}),
       // An own Session's rule (look only) goes with every Turn's request as system prompt, never into what the owner said.
-      sessionInstructions: (binding: RuntimeBinding) => ownSessionSnapshot.instructionsOf(binding.projectId, binding.sessionId),
+      sessionInstructions: (binding: RuntimeBinding) => [ownSessionSnapshot.instructionsOf(binding.projectId, binding.sessionId), scene.told(binding.sessionId)].filter(Boolean).join("\n\n") || null,
       verifyBinding: verifyRuntimeBinding,
     });
 };
@@ -623,6 +625,7 @@ const createCodexRuntime = (runtimeConfig: NonNullable<typeof integrations.runti
   onChildDetail: createChildDetailSink(),
   workspaceExperimental: runtimeConfig.protocolVersion === "0.166.0-alpha.6",
   verifyBinding: verifyRuntimeBinding,
+  beforeTurn: binding => scene.told(binding.sessionId),
   authorizeExecutionProfileActivation: async (current,target,revisionId,operationId) => {
     const configured=await loadIntegrations(process.env.EVOLOOP_INTEGRATIONS_FILE);
     return !!configured.runtime?.enabled&&!await isBoundDynamicSession(pool,current.projectId,current.sessionId)&&

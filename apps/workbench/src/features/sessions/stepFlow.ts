@@ -120,7 +120,7 @@ export interface StepCluster {
 const sameWork = (a: WorkspaceTool, b: WorkspaceTool): boolean => {
   const left = toolStepParts(a), right = toolStepParts(b);
   return a.name === b.name && a.nativeKind === b.nativeKind && left.verb === right.verb && left.target === right.target
-    && (a.preview ?? "") === (b.preview ?? "") && (searchWords(a) ?? "") === (searchWords(b) ?? "");
+    && (a.preview ?? "") === (b.preview ?? "") && a.commandStart === b.commandStart && (searchWords(a) ?? "") === (searchWords(b) ?? "");
 };
 /** A step that is over and went well: only those merge (a failure, a step still running and one not confirmed each keep their own row). */
 const mergeable = (entry: WorkspaceTool) => toolStepKind(entry) === "completed" && !isFailedEntry(entry) && (entry.exitCode === null || entry.exitCode === 0);

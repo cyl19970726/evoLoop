@@ -41,7 +41,8 @@ export interface NativeInputResponse {
    * reply says so in words where the question takes free text, and leaves an option-only question's list empty: it never picks an option. */
   by?: NobodyAnswered;
 }
-export type NobodyAnswered = "role_not_allowed" | "answer_timeout";
+/** `answer_timeout_stopped`: told to stop and wait for the owner, not to go on. */
+export type NobodyAnswered = "role_not_allowed" | "answer_timeout" | "answer_timeout_stopped";
 
 export interface NativeInputRecord extends NativeInputCapture {
   version: number;
@@ -74,7 +75,7 @@ export interface NativeInputReader {
   pendingQuestions?(projectId: string, limit: number): Promise<NativeInputRecord[]>;
   unlinked(projectId: string, sessionId: string, limit: number): Promise<NativeInputRecord[]>;
   findSource(projectId: string, sessionId: string, turnId: string): Promise<NativeInputSource | null>;
-  /** Same ambiguity rejection as findSource, in one bounded read for a native page. */
+  /** Same ambiguity rejection as findSource, in one bounded read for a native page. It also knows the tries of a message that went back to the queue, which are over. */
   findSources?(projectId: string, sessionId: string, turnIds: string[]): Promise<Map<string, NativeInputSource>>;
   /** Timeline reads keep ambiguous Turns separate so they do not hide unrelated inputs on the page. */
   findTimelineSources?(projectId: string, sessionId: string, turnIds: string[]):

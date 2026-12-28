@@ -1,5 +1,5 @@
 import type { AcceptanceItem } from "@evoloop/contracts/live-use";
-import { aheadOfRemote, OLDER, STILL_OLD, UNCOMMITTED, UNREAD, type pullRequestFacts } from "./git.js";
+import { aheadOfRemote, OLDER, STILL_OLD, UNCOMMITTED, UNREAD, type NotCommitted, type pullRequestFacts } from "./git.js";
 
 /**
  * What a pull request of an own Session says of itself, in lines of its description. The format is told to the agent as part of the
@@ -69,13 +69,22 @@ export function taskContent(url: string, body: string, where: string | null): st
 const PUSHED = "推上去了，但", NOT_UPDATED = "PR 没更新成：", NOT_MADE = "没建成 PR：";
 /** GitHub did not answer, so neither is known. It is asked again without anybody asking for it (OwnSessionService.followPullRequests). */
 const NOT_KNOWN = "还不知道 PR ", WHETHER_MADE = "建没建", WHETHER_UPDATED = "更新没有";
+/** It is there with the last commit in it, and files stand beside it: said, and nothing to try again. Null when none do. */
+const MADE = "PR 开好了，还有 ", NAMED = 3, NAME = 60;
+export const leftBeside = ({ files, names }: NotCommitted): string | null => {
+  const named = [...names].sort().slice(0, NAMED).map(name => name.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim()).map(name => name.length > NAME ? `…${name.slice(1 - NAME)}` : name);
+  return files ? `${MADE}${files} 个文件没提交：${named.join("、")}${files > NAMED ? " 等" : ""}。` : null;
+};
+export const saysLeft = (problem: string | null): boolean => !!problem?.startsWith(MADE);
 /** Whether these words wait for GitHub's answer; and whether they are about the pull request at all. */
 export const awaitsAnswer = (problem: string | null): boolean => !!problem?.startsWith(NOT_KNOWN) || problem === PUSHED + UNREAD;
-export const ofPullRequest = (problem: string | null): boolean => [NOT_KNOWN, NOT_MADE, NOT_UPDATED, PUSHED].some(words => problem?.startsWith(words));
+export const ofPullRequest = (problem: string | null): boolean => [NOT_KNOWN, NOT_MADE, NOT_UPDATED, PUSHED, MADE].some(words => problem?.startsWith(words));
 /** Whether a new one was asked for. The other words are about one that was there: once it is merged or closed there is nothing left of them. */
 export const ofNewOne = (problem: string | null): boolean => !!problem && (problem.startsWith(NOT_MADE) || problem.startsWith(NOT_KNOWN + WHETHER_MADE));
-/** Whether something was not committed when it was asked for. All other words were written with everything committed. */
-export const leftUncommitted = (problem: string | null): boolean => problem === NOT_UPDATED + UNCOMMITTED || problem === NOT_MADE + UNCOMMITTED;
+/** With something not committed it is there, and not all that was committed is in it. */
+export const notAllIn = NOT_UPDATED + UNCOMMITTED;
+/** Whether something was not committed when it was asked for. Of the words that say something is missing, all others were written with everything committed. */
+export const leftUncommitted = (problem: string | null): boolean => problem === notAllIn || problem === NOT_MADE + UNCOMMITTED;
 
 /**
  * What is written down when a pull request was asked for and is not there. Where one is open it was to be brought up to date: it is there, so it is
@@ -87,10 +96,12 @@ export const pullRequestProblem = ({ pushed, missing, known }: Pick<Awaited<Retu
   : !open ? `${NOT_MADE}${missing}` : pushed ? `${PUSHED}${pushed === "none" ? " PR 可能已经关了或者合了。" : missing}` : `${NOT_UPDATED}${missing}`;
 
 /**
- * What was written down, said of the working directory as it is now: both of these were written when everything in it was committed
- * (`pullRequestFacts` looks at that first), so what is not committed now was changed since. Any other words are given as they are. Nothing is stored.
+ * What was written down, said of the working directory as it is now. What was left beside a pull request is what is there now, and with a commit
+ * since that was not pushed it is no longer all in there. The two others were written when everything was committed, so what is not committed now was
+ * changed since. Any other words are given as they are. Nothing is stored.
  */
-export async function problemNow(problem: string | null, { cwd, branch, files }: { cwd: string; branch: string | null; files: number }): Promise<string | null> {
+export async function problemNow(problem: string | null, { cwd, branch, files, names }: { cwd: string; branch: string | null } & NotCommitted): Promise<string | null> {
+  if (saysLeft(problem)) return files && branch && await aheadOfRemote(cwd, branch) ? notAllIn : leftBeside({ files, names });
   const pushed = problem?.startsWith(PUSHED), older = problem === NOT_UPDATED + OLDER || problem === NOT_UPDATED + STILL_OLD;
   if (!pushed && !older) return problem;
   const ahead = branch ? await aheadOfRemote(cwd, branch) : null;

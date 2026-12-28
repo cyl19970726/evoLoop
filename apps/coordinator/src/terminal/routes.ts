@@ -5,18 +5,21 @@
 //   WS     /api/projects/:projectId/sessions/:sessionId/terminals/:id/io   binary frames are the bytes; text frames are control (contract.ts)
 //   WS     /api/projects/:projectId/sessions/:sessionId/scene/ports/:port/tunnel   a TCP stream of that port, both ways; also for a team
 //          seat's current main Session (its terminals are not)
+//   WS     /api/projects/:projectId/sessions/:sessionId/scene/page/tunnel   HTTP inside: the files of the working directory (scene/page-files.ts)
 // Every refusal of a WebSocket is made before it is upgraded: an HTTP status and one sentence (gate.ts).
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream";
+import { realpath } from "node:fs/promises";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { WebSocketServer, createWebSocketStream, type WebSocket } from "ws";
 import { z } from "zod";
 import { DomainError } from "@evoloop/contracts/ports";
 import { terminalClientFrame, terminalOpenRequest, type TerminalList, type TerminalRunning } from "@evoloop/contracts/terminal";
-import { checkAccess, checkUpgrade, sameAccess, stillSigned, type GateDeps } from "./gate.js";
+import { checkAccess, checkUpgrade, sameAccess, stillSigned, type GateDeps, type TerminalUse } from "./gate.js";
 import { SWEEP_MS, TerminalRefused, type TerminalManager } from "./manager.js";
 import { checkPort, openPort, type PortDeps } from "./tunnel.js";
+import { servePageFiles } from "../scene/page-files.js";
 
 const uuid = z.uuid();
 /** A connection that has this much output waiting to go is let go (4408): the terminal keeps its last 256 KB for the next one. */
@@ -116,6 +119,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: TerminalRoute
 
 const IO = /^\/api\/projects\/([0-9a-f-]{36})\/sessions\/([0-9a-f-]{36})\/terminals\/([0-9a-f-]{36})\/io$/i;
 const TUNNEL = /^\/api\/projects\/([0-9a-f-]{36})\/sessions\/([0-9a-f-]{36})\/scene\/ports\/(\d{1,5})\/tunnel$/i;
+const PAGE = /^\/api\/projects\/([0-9a-f-]{36})\/sessions\/([0-9a-f-]{36})\/scene\/page\/tunnel$/i;
 
 function refuseUpgrade(socket: Duplex, status: number, reason: string): void {
   if (socket.destroyed) return;
@@ -126,7 +130,7 @@ function refuseUpgrade(socket: Duplex, status: number, reason: string): void {
 }
 
 /**
- * The WebSocket side, on the server's `upgrade` event: only the two paths above are taken; any other upgrade is refused (nothing else here
+ * The WebSocket side, on the server's `upgrade` event: only the three paths above are taken; any other upgrade is refused (nothing else here
  * speaks WebSocket).
  */
 export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps): () => void {
@@ -137,11 +141,11 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
     // end the service.
     socket.on("error", () => socket.destroy());
     const path = (request.url ?? "").split("?")[0]!;
-    const io = IO.exec(path), tunnel = TUNNEL.exec(path);
-    if (!io && !tunnel) { refuseUpgrade(socket, 404, "没有这个接口"); return; }
-    const [projectId, sessionId] = [(io ?? tunnel)![1]!.toLowerCase(), (io ?? tunnel)![2]!.toLowerCase()];
+    const io = IO.exec(path), tunnel = TUNNEL.exec(path), of = io ?? tunnel ?? PAGE.exec(path);
+    if (!of) { refuseUpgrade(socket, 404, "没有这个接口"); return; }
+    const [projectId, sessionId] = [of[1]!.toLowerCase(), of[2]!.toLowerCase()], use: TerminalUse = io ? "terminal" : tunnel ? "tunnel" : "page";
     void (async () => {
-      const allowed = await checkUpgrade(deps.gate, request.headers, io ? "terminal" : "tunnel", projectId, sessionId);
+      const allowed = await checkUpgrade(deps.gate, request.headers, use, projectId, sessionId);
       if (socket.destroyed) return;   // the client left while it was being checked
       if ("status" in allowed) { refuseUpgrade(socket, allowed.status, allowed.reason); return; }
       if (io) {
@@ -151,7 +155,8 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
         wss.handleUpgrade(request, socket, head, ws => terminalConnection(ws, deps, projectId, sessionId, terminalId, request.headers.authorization, allowed.principal.actorId));
         return;
       }
-      const port = Number(tunnel![3]);
+      // `port` null: no port, the files themselves.
+      const port = tunnel ? Number(tunnel[3]) : null;
       const key = `${projectId}:${sessionId}:${allowed.principal.actorId}`;
       // Already gone (reset while it was being checked): its close has fired, and a slot taken now would never be given back.
       if (socket.destroyed) return;
@@ -161,22 +166,29 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
       tunnels.set(key, (tunnels.get(key) ?? 0) + 1);
       let target: import("node:net").Socket | null = null;
       socket.once("close", () => { tunnels.set(key, Math.max(0, (tunnels.get(key) ?? 1) - 1)); target?.destroy(); });
-      const owned = await checkPort(deps.ports, allowed.cwd, port, Date.now() - 1000);
-      if ("status" in owned) { refuseUpgrade(socket, owned.status, owned.reason); return; }
-      const opened = await openPort(deps.ports, allowed.cwd, port, owned.pids);
-      if ("status" in opened) { refuseUpgrade(socket, opened.status, opened.reason); return; }
-      target = opened;
-      if (socket.destroyed) { target.destroy(); return; }
-      deps.log({ event: "tunnel.open", projectId, sessionId, port, actorId: allowed.principal.actorId });
+      if (port === null) {
+        if (!await realpath(allowed.cwd).catch(() => null)) { refuseUpgrade(socket, 404, "这个会话的工作目录不在了"); return; }
+      } else {
+        const owned = await checkPort(deps.ports, allowed.cwd, port, Date.now() - 1000);
+        if ("status" in owned) { refuseUpgrade(socket, owned.status, owned.reason); return; }
+        const opened = await openPort(deps.ports, allowed.cwd, port, owned.pids);
+        if ("status" in opened) { refuseUpgrade(socket, opened.status, opened.reason); return; }
+        target = opened;
+      }
+      if (socket.destroyed) { target?.destroy(); return; }
+      const what = port === null ? "page" : "tunnel", about = { projectId, sessionId, ...port === null ? {} : { port }, actorId: allowed.principal.actorId };
+      deps.log({ event: `${what}.open`, ...about });
       const upstream = target;
       wss.handleUpgrade(request, socket, head, ws => {
         const target = upstream;
-        ws.on("error", () => { target.destroy(); });
-        target.on("error", () => ws.close(1011, "端口那边断了"));
+        ws.on("error", () => { target?.destroy(); });
         const stream = createWebSocketStream(ws);
         stream.on("error", () => {});
-        // Back pressure both ways: a slow side holds the other back instead of filling memory.
-        pipeline(stream, target, () => {}); pipeline(target, stream, () => {});
+        if (target) {
+          target.on("error", () => ws.close(1011, "端口那边断了"));
+          // Back pressure both ways: a slow side holds the other back instead of filling memory.
+          pipeline(stream, target, () => {}); pipeline(target, stream, () => {});
+        } else servePageFiles(stream, allowed.cwd, error => deps.log({ event: "page.failed", ...about, error: kindOf(error) }));
         let failed = 0, looking = false;
         const recheck = setInterval(() => {
           // The one before is not back yet: two under way at once would be counted as two in a row.
@@ -185,27 +197,26 @@ export function attachTerminalUpgrades(server: Server, deps: TerminalRouteDeps):
           void (async () => {
             // Still allowed, and as the same: a seat's Session another took over as main, or that moved to another seat, is let go.
             const still = await stillSigned(deps.gate, request.headers.authorization, allowed.principal.actorId)
-              && sameAccess(allowed, await checkUpgradeAccess(deps, projectId, sessionId, allowed.principal.actorId));
+              && sameAccess(allowed, await checkAccess(deps.gate, use, projectId, sessionId, allowed.principal.actorId));
             failed = 0;
-            if (!still) { ws.close(4403, "不能再用这个预览了"); target.destroy(); }
+            if (!still) { ws.close(4403, "不能再用这个预览了"); target?.destroy(); }
           })().catch(error => {
             // One look that could not be made is made up for by the next; after two in a row nobody knows whether it is still allowed.
             failed += 1;
             if (failed !== 2 || ws.readyState !== ws.OPEN) return;
-            deps.log({ event: "tunnel.recheck.failed", projectId, sessionId, port, actorId: allowed.principal.actorId, error: kindOf(error) });
-            ws.close(1011, "两次没查成还能不能用，先断开"); target.destroy();
+            deps.log({ event: `${what}.recheck.failed`, ...about, error: kindOf(error) });
+            ws.close(1011, "两次没查成还能不能用，先断开"); target?.destroy();
           }).finally(() => { looking = false; });
         }, deps.recheckMs ?? SWEEP_MS);
         recheck.unref();
-        const stopBeat = keepAlive(ws, deps, () => deps.log({ event: "tunnel.silent", projectId, sessionId, port, actorId: allowed.principal.actorId }));
-        ws.once("close", () => { clearInterval(recheck); stopBeat(); target.destroy(); });
+        const stopBeat = keepAlive(ws, deps, () => deps.log({ event: `${what}.silent`, ...about }));
+        ws.once("close", () => { clearInterval(recheck); stopBeat(); target?.destroy(); });
       });
     })().catch(error => { deps.log({ event: "terminal.upgrade.error", error: kindOf(error) }); refuseUpgrade(socket, 503, "出错了，没连上"); });
   };
   server.on("upgrade", onUpgrade);
   return () => { server.off("upgrade", onUpgrade); wss.close(); };
 }
-const checkUpgradeAccess = (deps: TerminalRouteDeps, projectId: string, sessionId: string, actorId: string) => checkAccess(deps.gate, "tunnel", projectId, sessionId, actorId);
 
 /** One terminal connection: bytes both ways, resize, and every 30 seconds its token looked at again (gone: this terminal is ended). */
 function terminalConnection(ws: WebSocket, deps: TerminalRouteDeps, projectId: string, sessionId: string, terminalId: string, authorization: string | undefined, actorId: string): void {
