@@ -7,7 +7,7 @@ const EARLY_MS = 250, LATE_MS = 50;
 /** Steps the model asked for in one breath begin this close together. */
 const TOGETHER_MS = 1_000;
 /** A command that was only just begun when its Turn was stopped may come up a little later, and is still that step's. */
-const SHOWS_MS = 2_000;
+export const SHOWS_MS = 2_000;
 interface Span { id: string; from: number; to: number | null }
 /** One thing the agent does, as either engine reports it. */
 export interface Step { id: string; turnId: string; kind: "tool" | "words"; running: boolean; durationMs: number | null; at: number }

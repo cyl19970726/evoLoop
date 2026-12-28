@@ -7,7 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
-import type { Step } from "./doings.js";
+import { SHOWS_MS, type Step } from "./doings.js";
 import { checkOf, innerCommand } from "./checks.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
@@ -40,6 +40,8 @@ export interface SceneDeps {
   /** The latest Turn of a team Session as its runtime reported it. */
   turnDiff(principal: Principal, projectId: string, sessionId: string): Promise<{ files: TurnDiffFile[]; truncated: boolean } | { reason: string }>;
   commands(principal: Principal, projectId: string, sessionId: string): Promise<SceneCommand[]>;
+  /** When the Turns of this Session were, in milliseconds; `to` null while one goes on. */
+  turnTimes?(projectId: string, sessionId: string): Promise<Array<{ from: number; to: number | null }>>;
   /** The shells of this Session's open terminals. */
   terminalPids?(sessionId: string): number[];
   redact(text: string): string;
@@ -84,6 +86,12 @@ export class SceneService implements TurnStarts {
   // --- what the runtimes and the other parts of the service call ---
 
   own(projectId: string, sessionId: string): boolean { return this.deps.own(projectId, sessionId) !== null; }
+  private askHeld: TurnStarts["held"] | null = null;
+  /** Who knows whether the commands of a stopped Turn are gone: made after the runtimes are (own-sessions/service.ts). */
+  holdStarts(ask: TurnStarts["held"]): void { this.askHeld = ask; }
+  held(projectId: string, sessionId: string): Promise<string | null> | null { return this.askHeld?.(projectId, sessionId) ?? null; }
+  /** Commands of the agent's were stopped: whoever has the page open reads again what still runs. */
+  commandsStopped(projectId: string, sessionId: string): void { this.emit(projectId, sessionId, ["changes", "processes"]); }
   async before(projectId: string, sessionId: string, operationId: string): Promise<void> {
     const own = this.deps.own(projectId, sessionId);
     if (!own || !this.deps.canWrite()) return;
@@ -314,13 +322,21 @@ export class SceneService implements TurnStarts {
     if (now.tree !== expected) throw new DomainError("SCENE_CHANGED", "看过之后文件又变了，请重新看一遍");
     return now;
   }
-  /** The same list for whoever is about to take the worktree away or to end on its content; throws when it cannot be told yet. */
+  /** The same list for whoever stops them: after a stop, or before the worktree goes or the Session ends on its content; throws when it cannot be told yet. */
   async leftRunning(projectId: string, sessionId: string): Promise<LeftRunning[]> {
-    const place = this.ownPlace(projectId, sessionId);
+    const place = this.ownPlace(projectId, sessionId), terminalPids = this.deps.terminalPids?.(sessionId) ?? [];
+    if (!place) {
+      // Without a repository nothing records the steps: whatever began while a Turn went on counts, in a directory that is this Session's alone.
+      const cwd = (await this.deps.session(projectId, sessionId))?.cwd, turns = await this.deps.turnTimes?.(projectId, sessionId) ?? [], now = Date.now();
+      if (!cwd || !existsSync(cwd)) return [];
+      const all = await leftRunning(cwd, { terminalPids, startedIn: (from, to) => turns.some(turn => to >= turn.from && from <= (turn.to ?? now) + SHOWS_MS) });
+      if (turns.some(turn => now - (turn.to ?? now) < SHOWS_MS) && !all.some(one => one.port === null)) throw new Unclear("a Turn ended just now");
+      return all;
+    }
     // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
-    if (!place || !existsSync(place.worktree)) return [];
+    if (!existsSync(place.worktree)) return [];
     const settling = place.marks.doings.settling(Date.now());
-    const all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
+    const all = await leftRunning(place.worktree, { terminalPids, startedIn: await place.marks.stepAt() });
     if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
     return all;
   }
