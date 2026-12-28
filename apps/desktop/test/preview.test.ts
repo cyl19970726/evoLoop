@@ -103,6 +103,15 @@ test("the development server is reached over the session's own tunnel, which car
   assert.match(await joined(proxy, `localhost:${port}`), /答 \/socket/);
 });
 
+test("the files of the working directory are asked for over a way of the service's own", async t => {
+  const { port, proxy, tunnels } = await scene(t);
+  await through(proxy, "http://page.localhost/index.html");
+  assert.ok(tunnels[0]!.path.endsWith(`/sessions/${session}/scene/page/tunnel`), tunnels[0]!.path);
+  // With a port it is a name of this computer like any other: a server that names its sites by it is reached as before.
+  assert.equal((await through(proxy, `http://page.localhost:${port}/`)).status, 200);
+  assert.ok(tunnels[1]!.path.endsWith(`/scene/ports/${port}/tunnel`), tunnels[1]!.path);
+});
+
 test("without the password nothing is done, and another port, another machine or plain http outside are refused", async t => {
   const { port, proxy, tunnels, asked, refused } = await scene(t);
   for (const headers of [{} as Record<string, string>, { "proxy-authorization": "Basic cHJldmlldzpubw==" }]) assert.equal((await through(proxy, `http://localhost:${port}/`, headers)).status, 407);
@@ -205,7 +214,7 @@ test("what a page asks of the preview reaches the view, as checked, and leaving 
   assert.deepEqual(await ask("preview.show", { ...of, port: 5173, rect, width: 390 }), { ok: true, value: null });
   assert.deepEqual(await ask("preview.go", { ...of, port: 5173, path: "/登录?x=1" }), { ok: true, value: null });
   assert.deepEqual(await ask("preview.at", { ...of, x: 5, y: 6 }), { ok: true, value: null });
-  for (const bad of [["preview.go", { ...of, port: 5173, path: "http://example.com/" }], ["preview.go", { ...of, port: 5173, path: "/a\\b" }], ["preview.show", { ...of, port: 0, rect, width: null }]] as const)
+  for (const bad of [["preview.go", { ...of, port: 5173, path: "http://example.com/" }], ["preview.go", { ...of, port: 5173, path: "/a\\b" }], ["preview.show", { ...of, port: 65_536, rect, width: null }]] as const)
     assert.equal((await ask(bad[0], bad[1]) as { ok: boolean }).ok, false);
   assert.deepEqual(calls, [["show", spaceId, session, { port: 5173, rect, width: 390 }], ["go", spaceId, session, { port: 5173, path: "/登录?x=1" }], ["at", spaceId, session, { x: 5, y: 6 }]]);
   await app.logout(spaceId, true);

@@ -5,7 +5,7 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { alreadyThere, byHand, noPreview, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { alreadyThere, byHand, FILES, filesHost, noPreview, ofFiles, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
 import { toLoad, watchLoading, watchTyping } from "./preview-page";
 import { answersPage } from "./preview-probe";
@@ -159,7 +159,7 @@ export class Previews implements PreviewHost {
 
   page(spaceId: string, sessionId: string): PreviewPage | null {
     const entry = this.found(spaceId, sessionId);
-    return entry?.view && entry.state.state === "ready" && entry.state.port !== null ? { secure: entry.secure, port: entry.state.port, path: entry.state.path } : null;
+    return entry?.view && entry.state.state === "ready" && entry.state.port !== null && entry.state.port !== FILES ? { secure: entry.secure, port: entry.state.port, path: entry.state.path } : null;
   }
 
   async still(spaceId: string, sessionId: string): Promise<PreviewStill | null> {
@@ -274,7 +274,7 @@ export class Previews implements PreviewHost {
       const history = contents.navigationHistory;
       if (history.getActiveIndex() > 0 && history.getEntryAtIndex(0)?.url === "about:blank") history.clear();
     };
-    const where = (value: string) => { const url = local(value); return url ? { port: Number(url.port || (url.protocol === "https:" ? 443 : 80)), path: url.pathname + url.search + url.hash } : {}; };
+    const where = (value: string) => { const url = local(value); return url ? { port: ofFiles(url) ? FILES : Number(url.port || (url.protocol === "https:" ? 443 : 80)), path: url.pathname + url.search + url.hash } : {}; };
     contents.on("did-start-navigation", details => {
       if (!details.isMainFrame || details.isSameDocument || !local(details.url)) return;
       entry.refusal = null;
@@ -306,7 +306,8 @@ export class Previews implements PreviewHost {
     // Asked for anew: nothing has been done in it.
     this.tell(entry, { port, path, state: "loading", message: null, external: null, usedAt: null, typedAt: null, wandered: false });
     // Joined as words: a path that starts with two slashes stays a path of this server.
-    void entry.view?.webContents.loadURL(`http://localhost:${port}${path}`).catch(() => undefined);
+    const host = port === FILES ? filesHost : `localhost:${port}`;
+    void entry.view?.webContents.loadURL(`http://${host}${path}`).catch(() => undefined);
   }
 
   /** The page's pixels to the window's; a frame narrower than the width asked for shows the page smaller, not narrower. */

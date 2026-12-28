@@ -123,7 +123,7 @@ const bridge = `function (given) {
     "preview.hide": nothingBack,
     "preview.go": nothingBack,
     // Every port answers with a page but those a test says do not.
-    "preview.probe": input => window.holdProbes ? new Promise(done => { (window.probing ||= []).push(done); }) : !(window.notPages || []).includes(input.port),
+    "preview.probe": input => window.holdProbes ? new Promise(done => { (window.probing ||= []).push(done); }) : !(window.notPages || []).some(no => no === input.port || no === "" + input.port + input.path),
     "preview.back": nothingBack,
     "preview.reload": nothingBack,
     "preview.live": nothingBack,
