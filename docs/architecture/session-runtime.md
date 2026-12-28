@@ -405,7 +405,7 @@ Codex 的所有 Session 共用一个 App Server 子进程。子进程断开时�
 
 会话时间线在不改变既有字段的前提下增加了可选字段（工作台可忽略）：
 
-- 消息：`blockedCode`、`outcome`（`replied`、`completed_without_reply`、`failed`、`cancelled`、`interjected`，能区分“回复了”与“执行完但没回复”）、`failureReason`。
+- 消息：`blockedCode`、`retryAt`（模型服务没有容量、排着等重发的那句话，几点再发）、`outcome`（`replied`、`completed_without_reply`、`failed`、`cancelled`、`interjected`，能区分“回复了”与“执行完但没回复”）、`failureReason`。
 - 工具步骤：文件改动 `files[]`（路径、改动类型、增删行数）、`filesTruncated`、`changeTotals`；网页搜索 `search`（动作、搜索词、去掉查询串的网址）；运行中命令输出的末尾 `outputTail`（最多 4000 字符）与 `outputTruncated`。
 - Turn：`failure`（类别、一句话摘要、原生报错、HTTP 状态、提供方代码；原生没报时类别为 `unreported`）和 `changes`（本页该 Turn 的文件数与增删行数）。
 - 一轮的文件改动：`GET /api/projects/:projectId/session-work/:key/turns/:turnId/changes`，按文件给增删行和统一 diff，合计不受 200 个文件的列表上限限制；它只读这一轮自己的文件改动（patch）步骤，命令（如 `sed`、`git` 拉取或合并）带来的改动不在其中，响应里的 `scope` 与 `limitations` 如实说明。不新增表，读原生历史。
