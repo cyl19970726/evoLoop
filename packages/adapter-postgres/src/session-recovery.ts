@@ -175,8 +175,8 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       session.rows[0].model!==(current.activationState==='rejected'?before.model:active.model)||
       session.rows[0].sandbox!==before.sandbox||session.rows[0].approval_policy!==before.approvalPolicy)
       throw new DomainError('SESSION_NOT_READY','Session execution profile changed');
-    // Which revision a Turn ran under is told by the two times (runtime.ts `earlierModels`). This one was asked for before the locks above were had: a Turn that
-    // began while it waited for them ran under the revision before, so this one is written as the later of the two.
+    // Which revision a Turn ran under is told by the two times (runtime.ts `earlierModels`), and they are not all of one clock: words said straight to a Session
+    // go by the database's, the others by the service's, and either may be set back. Every Turn there is began before this one was saved, so it is the later.
     await this.client.query(`INSERT INTO session_execution_profile_revision(project_id,session_id,revision_id,version,previous_revision_id,model,reasoning_effort,sandbox,approval_policy,cwd,
       authorization_scope,provenance,operation_id,actor_id,reason,evidence_ref,created_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,GREATEST($17::timestamptz,

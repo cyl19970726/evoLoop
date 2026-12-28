@@ -2,7 +2,7 @@ import { hasDecisionAuthority, mayAccessSession, type Principal, type RuntimeSes
 import { isAssignmentNotice } from "./session-assignments/notice.js";
 import { DomainError, type Transaction } from '@evoloop/contracts/ports';
 import { sessionProvider } from '@evoloop/contracts/runtime';
-import type { ExecutionProfileRevision, SessionRecoveryCommand, SessionRecoveryGate } from '@evoloop/contracts/session-recovery';
+import type { ExecutionProfileRevision, SessionExecutionProfile, SessionRecoveryCommand, SessionRecoveryGate } from '@evoloop/contracts/session-recovery';
 
 export interface RecoveryAuthority {
   canRevise(principal:Principal,session:RuntimeSessionRecord,target:{model:string;sandbox:'danger-full-access';approvalPolicy:'never'}):Promise<boolean>;
@@ -13,10 +13,14 @@ export interface RecoveryAuthority {
 }
 /** Every effort value the supported runtimes know and the profile table can hold (migration 051: no `none`, which a gateway may list but nothing can store). Anything else is a typo. */
 export const KNOWN_REASONING_EFFORTS: ReadonlySet<string> = new Set(['minimal','low','medium','high','xhigh','max']);
-/** What a runtime without a native way to change it takes with its next Turn: another model, another effort, or both. Another policy than the one the Session
- * works under, or than the one already asked for, is told to the Thread itself. */
-export const onlyModelOrEffort=(session:Pick<RuntimeSessionRecord,'sandbox'|'approvalPolicy'|'executionProfile'>,target:{sandbox:string;approvalPolicy:string}):boolean=>
-  [session,session.executionProfile?.revision].every(now=>now?.sandbox===target.sandbox&&now.approvalPolicy===target.approvalPolicy);
+/** What a runtime without a native way to change it takes with its next Turn: another model, another effort, or both. Another policy than the one the Thread
+ * works under is told to the Thread itself. That is the revision in force: the Session's own policy is already the one that was asked for last, though it may
+ * still wait to be told, or have been refused. */
+export const onlyModelOrEffort=async(profile:SessionExecutionProfile,target:{sandbox:string;approvalPolicy:string},
+  read:(revisionId:string)=>Promise<ExecutionProfileRevision|null>):Promise<boolean>=>{
+  const {activeRevisionId,revision}=profile,now=!activeRevisionId?null:activeRevisionId===revision.revisionId?revision:await read(activeRevisionId);
+  return now?.sandbox===target.sandbox&&now.approvalPolicy===target.approvalPolicy;
+};
 const need=<T>(value:T|null|undefined,label:string):T=>{if(value==null)throw new DomainError('NOT_FOUND',label+' unavailable');return value;};
 const active=new Set(['requested','dispatching','running','unknown']);
 export async function applySessionRecovery(tx:Transaction,principal:Principal,command:SessionRecoveryCommand,
@@ -85,7 +89,8 @@ export async function applySessionRecovery(tx:Transaction,principal:Principal,co
       model:command.model,reasoningEffort:command.reasoningEffort??null,sandbox:command.sandbox,approvalPolicy:command.approvalPolicy,
       provenance:'revised',operationId:command.operationId,actorId:principal.actorId,
       reason:command.reason,evidenceRef:command.evidenceRef,createdAt:now};
-    const appliesNextTurn=authority.effortAppliesNextTurn?.(session)===true&&onlyModelOrEffort(session,command);
+    const appliesNextTurn=authority.effortAppliesNextTurn?.(session)===true&&
+      await onlyModelOrEffort(profile,command,id=>recovery.getExecutionProfileRevision(session.id,id));
     // Who asks for another effort only did not ask for the model: while that one is still pending or was rejected, it must not come into force with it.
     if(appliesNextTurn&&profile.revision.model===command.model&&profile.activationState!=='active'&&profile.activeRevisionId!==profile.revision.revisionId)
       throw new DomainError('PROFILE_NOT_ACTIVE','Reconcile and confirm the registered execution profile before changing only the effort');

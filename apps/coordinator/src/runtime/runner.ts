@@ -378,6 +378,10 @@ export class RuntimeRunner {
     const head=session.executionProfile.revision;
     if(command.reasoningEffort===undefined&&head.model===command.model)return;
     if(!this.runtime.isReady())throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
+    // Nothing is told to the Thread before the next Turn here, and that Turn also clears the error a failed one left: a Session whose model has run out
+    // of quota is the one that needs another most.
+    const nextTurn=this.effortAppliesNextTurn(session)&&
+      await onlyModelOrEffort(session.executionProfile,command,id=>this.deps.trusted.getExecutionProfileRevision(session.projectId,session.id,id));
     try {
       const binding=bindingOf(session);
       await this.runtime.registerBinding(binding);
@@ -387,9 +391,6 @@ export class RuntimeRunner {
         thread?.cwd!==binding.cwd)
         throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生 Thread 与当前 Session 绑定不符，未保存新配置。");
       const status=object(thread.status)?.type;
-      // Nothing is told to the Thread before the next Turn here, and that Turn also clears the error a failed one left: a Session whose model has run out
-      // of quota is the one that needs another most.
-      const nextTurn=onlyModelOrEffort(session,command)&&this.effortAppliesNextTurn(session);
       if(status!=="notLoaded"&&status!=="idle"&&status!=="active"&&!(nextTurn&&status==="systemError"))
         throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生 Thread 状态不可判定，未保存新配置。");
       const unsupported=()=>new DomainError("EXECUTION_PROFILE_ZERO_TURN_UNSUPPORTED",
