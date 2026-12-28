@@ -244,6 +244,7 @@ Run 结束、Task 通过验收、成果被实际使用是三条不同的记录�
 | `instance_drain` / `instance_drain_event` | 097 | 整个实例一行：`active` 或 `draining`，开启者、原因和时间，重启后仍有效；每次开启和解除另存一条不可变事件。“已排空”不存储，由在途 Run 与消息 Turn 数量推出。见[发布新版本](deployment.md#2-发布新版本) |
 | `runtime_provider_hold` | 085、133、190、232 | 某个运行时提供方的暂停：由第一次额度或鉴权失败打开，期间它停住的 Session 都不开新的原生 Turn，一次决定解除，解除后保留谁解除和解除做了什么；`account` 是模型名斜杠前那一段，空的停整个提供方（登录失效，和 232 以前的），每个提供方的每个账号至多一条生效；`model` 是失败那一轮用的，自动试调用它；`quota_reset_at`、`quota_reset_text` 按额度回复的原文记恢复时间 |
 | `session_provider_hold`（视图） | 232 | 哪条暂停停住（或停过）哪些 Session：按 Session 下一轮要用的模型算账号（函数 `model_account`），已经解除的按解除那一刻的算。凡是要问“这个 Session 停没停”的都读它 |
+| `spent_quota_gate`（视图） | 232 | 因额度用完关着的恢复门：那一轮几点开始、算哪个账号的（函数 `turn_model`）、是不是停在让旧模型整理那一步、下一轮要用的模型、之后几点又换过。系统自己开门、暂停停住哪些 Session、告警都读它 |
 | `runtime_provider_hold_probe` | 190 | 系统对额度类暂停的每次自动试调：第几次、用的模型、结果（通过、被拒、没问到）和提供方新给的恢复时间；没有结果的一行表示服务在试调中停了，也算一次 |
 | `provider_recovery_start` | 190 | 一行：自动恢复装上的时间。因限流关上的恢复门，只有在这之后关的才自动打开 |
 | `child_loss_recoverable_gate`（视图） | 214、232 | Codex 子进程断开打断了在途的那一轮、系统会自己打开的恢复门：只认断开时正在跑的那一次处理（消息的处理开始、Run 的派发都不晚于断开），断开原因可恢复（不是 `protocol_error`），原生读回是没人叫停的中断，没有队伍认领、模型设置已确认、提供方没暂停，30 分钟内系统没为它放行过。执行中断关注 `session_attention.loss_reason`、`loss_start_id`（214 起）记断开原因和哪个子进程，更早的没有，不在这里。`ops_alert` 的 `kind` 214 起多两种：`child_loss_block`、`child_loss` |

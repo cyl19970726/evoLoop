@@ -58,6 +58,16 @@ test("changed again while the new one runs: that one is in use, and what the Ses
   await change(KIMI, "low"); await say("接着做"); await settled();
 });
 
+test("the new one worked and then failed: it is in use, also when another is chosen, and it is what the Session goes back to", async () => {
+  await change(SOL, "low"); await say("接着做"); await settled(); const before = (await asked()).length;
+  await change(KIMI, "high"); await words("听开关的"); await until("asked", asked, turns => turns.length === before + 1); tell("满"); await until("it has failed", view, value => value.activity === "blocked"); await settled();
+  assert.deepEqual([(await view()).model, (await view()).next], [kimi, null]);
+  const { session } = await change(SOL, "high"); assert.deepEqual([session.model, session.effort, session.next], [kimi, "high", { model: sol, effort: "high" }]);
+  await words("不收这个型号"); const refused = await until("back", view, value => value.modelProblem !== null && value.activity === "idle");
+  assert.deepEqual([refused.model, refused.effort, refused.next], [kimi, "high", null]); assert.match(refused.modelProblem, /^没换成，还在用 Kimi：GPT /);
+  await change(KIMI, "low"); await say("接着做"); await settled();
+});
+
 test("changed while a Turn runs that only then fails for its model's sake: the words after it go to the new one, with nobody pressing anything", async () => {
   await words("听开关的"); await until("at work", view, value => value.activity === "working"); await change(SOL, "low"); tell("满");
   await until("it has failed", () => rows("SELECT 1 FROM session_message_processing p JOIN own_session o ON o.session_id=p.session_id WHERE o.own_session_id=$1 AND p.failure_category='context_window_exceeded'", [id]), found => found.length === 1);
@@ -95,6 +105,9 @@ test("an effort chosen for a new Session is what its first Turn is asked with; o
 test("the one before has to sum up first and has no quota left: that has its own name", async () => {
   await change(KIMI, "low"); await words("先整理");
   const refused = await until("back", view, value => value.modelProblem !== null); assert.equal(refused.modelRefused.code, "OWN_SESSION_OLD_MODEL_SPENT"); assert.match(refused.modelProblem, /^没换成：引擎要先让旧型号整理前面的话，旧型号没额度了/); assert.deepEqual(refused.model, sol);
+  // Chosen again it is tried again, and it is still the quota of the one before: nothing else is paused.
+  await change(KIMI, "high"); await words("先整理"); const again = await until("back again", view, value => value.modelRefused?.effort === "high"); assert.equal(again.modelRefused.code, "OWN_SESSION_OLD_MODEL_SPENT"); assert.deepEqual(again.model, sol);
+  assert.deepEqual((await rows("SELECT account FROM runtime_provider_hold WHERE state='held'")).map(row => row.account), [""]);
   await release(); await change(KIMI, "high"); await say("接着做"); assert.deepEqual((await asked()).at(-1), [KIMI, "high"]); await settled();
 });
 
