@@ -7,7 +7,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { RuntimeLocalBusyError } from "@evoloop/contracts/runtime";
 import type { SceneChanges, SceneCheck, SceneCommand, SceneProcesses, SceneRange, SceneRestored, SceneRestoreRequest, SceneRunning, SceneService as SceneServiceEntry, SceneTree, SceneTreeEntry, SceneUndo, SceneUndone, SceneUndoRequest } from "@evoloop/contracts/scene";
 import type { TurnDiffFile } from "@evoloop/contracts/turn-diffs";
-import type { Step } from "./doings.js";
+import { Doings, type Step } from "./doings.js";
 import { checkOf, innerCommand } from "./checks.js";
 import { Unclear, leftRunning, listServices, type LeftRunning } from "./processes.js";
 import { diffFiles, listTree } from "./read.js";
@@ -40,6 +40,8 @@ export interface SceneDeps {
   /** The latest Turn of a team Session as its runtime reported it. */
   turnDiff(principal: Principal, projectId: string, sessionId: string): Promise<{ files: TurnDiffFile[]; truncated: boolean } | { reason: string }>;
   commands(principal: Principal, projectId: string, sessionId: string): Promise<SceneCommand[]>;
+  /** When the latest Turn of this Session was, in milliseconds; `to` null while nobody wrote down that it ended. */
+  latestTurn?(projectId: string, sessionId: string): Promise<{ from: number; to: number | null } | null>;
   /** The shells of this Session's open terminals. */
   terminalPids?(sessionId: string): number[];
   redact(text: string): string;
@@ -61,6 +63,8 @@ const LOOK_MS = 30 * 60_000, SETTLE_MS = 300, SPACE_MS = 1_000, SERVICES_MS = 10
 export const TERMINAL_AT_WORK_LOOKS = [1_000, 3_000, 6_000, 10_000], TERMINAL_DONE_LOOKS = [300];
 /** How long a start waits for an undo that was cut off, and how long that may keep a Session from working. */
 const FINISH_MS = 4_000, STUCK_MS = 30_000, STUCK_TIMES = 3;
+/** `since` of a process is told in whole seconds: it began at most this much later. */
+const STARTED_WITHIN_MS = 1_000;
 /** After this long somebody who was told "not known" is told to look again. */
 const AGAIN_MS = 2_500;
 const NO_REPOSITORY = "这个会话的工作目录不是一个 Git 工作树，看不了改动";
@@ -68,6 +72,8 @@ const stateOf = (now: Snapshot) => `${now.tree} ${now.head} ${now.branch} ${JSON
 const stuckWords = (why: string) => `上一次撤销还没收完（${why}）。收完之前不开新的一轮，会自动再试`;
 const words = (error: unknown) => error instanceof Error ? error.message.slice(0, 200) : "unknown";
 
+/** `tree`: the Session has a working tree of its own, also while `own` cannot tell which. */
+type Holder = Pick<TurnStarts, "mine" | "held"> & { tree(projectId: string, sessionId: string): boolean };
 export class SceneService implements TurnStarts {
   private readonly places = new Map<string, Place>();
   private readonly looks = new Map<string, Look>();
@@ -84,6 +90,13 @@ export class SceneService implements TurnStarts {
   // --- what the runtimes and the other parts of the service call ---
 
   own(projectId: string, sessionId: string): boolean { return this.deps.own(projectId, sessionId) !== null; }
+  private holder: Holder = { mine: () => false, tree: () => false, held: async () => null };
+  /** Who knows whether the commands of a stopped Turn are gone, and which Sessions are the owner's own, with a repository or without: made after the runtimes are (own-sessions/service.ts). */
+  holdStarts(holder: Holder): void { this.holder = holder; }
+  mine(projectId: string, sessionId: string): boolean { return this.holder.mine(projectId, sessionId); }
+  held(projectId: string, sessionId: string): Promise<string | null> { return this.holder.held(projectId, sessionId); }
+  /** Commands of the agent's were stopped: whoever has the page open reads again what still runs. */
+  commandsStopped(projectId: string, sessionId: string): void { this.emit(projectId, sessionId, ["changes", "processes"]); }
   async before(projectId: string, sessionId: string, operationId: string): Promise<void> {
     const own = this.deps.own(projectId, sessionId);
     if (!own || !this.deps.canWrite()) return;
@@ -111,11 +124,24 @@ export class SceneService implements TurnStarts {
   /** A Turn of any Session as the runtime reports it. */
   onTurn(projectId: string, sessionId: string, turnId: string, running: boolean): void {
     const place = this.ownPlace(projectId, sessionId);
+    if (!running) this.doings(projectId, sessionId)?.endOf(turnId, Date.now());
     if (!place) return;
     if (running) place.marks.seen(turnId); else void place.marks.ended(turnId).then(() => this.emit(projectId, sessionId, ["changes", "files"]));
   }
   /** One thing the agent does, and the files its engine says it changed: what tells its changes from the owner's. */
-  onStep(projectId: string, sessionId: string, step: Omit<Step, "at">): void { this.ownPlace(projectId, sessionId)?.marks.doings.step({ ...step, at: Date.now() }); }
+  onStep(projectId: string, sessionId: string, step: Omit<Step, "at">): void { this.doings(projectId, sessionId)?.step({ ...step, at: Date.now() }); }
+  /** What an own Session's agent does and when. One without a repository has no copies either: its steps are known for as long as this service runs. */
+  private doings(projectId: string, sessionId: string): Doings | null {
+    const place = this.ownPlace(projectId, sessionId); if (place) return place.marks.doings;
+    if (!this.mine(projectId, sessionId) || this.holder.tree(projectId, sessionId)) return null;
+    let doings = this.talks.get(sessionId); if (!doings) this.talks.set(sessionId, doings = new Doings(""));
+    return doings;
+  }
+  private readonly talks = new Map<string, Doings>();
+  /** When each terminal of an own Session was at work. */
+  private readonly terminals = new Map<string, Array<{ id: string; from: number; to: number | null }>>();
+  /** When this process began. */
+  private readonly since = Date.now() - process.uptime() * 1_000;
   onFiles(projectId: string, sessionId: string, turnId: string, paths: string[]): void { this.ownPlace(projectId, sessionId)?.marks.doings.files(turnId, paths, Date.now()); }
   /** A Turn of any Session began; the files it changed and the directories of its commands tell which working tree a Session is at work in (`where.ts`). */
   onTurnBegun(projectId: string, sessionId: string, turnId: string): void { if (this.follows(projectId, sessionId)) this.where.begun(projectId, sessionId, turnId); }
@@ -150,6 +176,10 @@ export class SceneService implements TurnStarts {
   async terminalActive(projectId: string, sessionId: string, terminalId: string, active: boolean): Promise<void> {
     // A server started in a terminal (or stopped with Ctrl-C) shows within seconds, not at the next round.
     this.servicesSoon(projectId, sessionId, active ? TERMINAL_AT_WORK_LOOKS : TERMINAL_DONE_LOOKS);
+    if (this.deps.own(projectId, sessionId) || this.mine(projectId, sessionId)) {
+      const spans = this.terminals.get(sessionId) ?? [], open = spans.find(span => span.id === terminalId && span.to === null);
+      if (active && !open) this.terminals.set(sessionId, [...spans, { id: terminalId, from: Date.now(), to: null }].slice(-500)); else if (!active && open) open.to = Date.now();
+    }
     await this.ownPlace(projectId, sessionId)?.marks.terminal(terminalId, active);
   }
   /** Reads a new working tree once, so that its first Turn does not have to. Never throws. */
@@ -314,15 +344,37 @@ export class SceneService implements TurnStarts {
     if (now.tree !== expected) throw new DomainError("SCENE_CHANGED", "看过之后文件又变了，请重新看一遍");
     return now;
   }
-  /** The same list for whoever is about to take the worktree away or to end on its content; throws when it cannot be told yet. */
-  async leftRunning(projectId: string, sessionId: string): Promise<LeftRunning[]> {
-    const place = this.ownPlace(projectId, sessionId);
+  /**
+   * The same list for whoever stops them: after a stop, or before the worktree goes or the Session ends on its content; throws when it cannot be told yet.
+   * `owners`: it may as well be the owner's. It hangs on nothing any more and holds terminals (tmux), or began while a terminal of this Session was at work.
+   */
+  async leftRunning(projectId: string, sessionId: string): Promise<Array<LeftRunning & { owners: boolean }>> {
+    const { all, settling } = await this.left(projectId, sessionId), spans = this.terminals.get(sessionId) ?? [], now = Date.now();
+    const told = all.map(one => {
+      const from = Date.parse(one.group[0]!.since), to = from + STARTED_WITHIN_MS;
+      return { ...one, owners: one.loose && (one.holds || spans.some(span => to >= span.from && from <= (span.to ?? now))) };
+    });
+    if (settling && !told.some(one => one.port === null && !one.owners)) throw new Unclear("a step was cut off just now");
+    return told;
+  }
+  /** `settling`: a step was cut off so shortly ago that what it began may not show yet. */
+  private async left(projectId: string, sessionId: string): Promise<{ all: LeftRunning[]; settling: boolean }> {
+    const place = this.ownPlace(projectId, sessionId), terminalPids = this.deps.terminalPids?.(sessionId) ?? [];
+    if (!place) {
+      // Nothing seen is not nothing left: its steps are on record, and the record is out of reach.
+      if (this.holder.tree(projectId, sessionId)) throw new Unclear("the Session's record cannot be read now");
+      const cwd = (await this.deps.session(projectId, sessionId))?.cwd, turn = await this.deps.latestTurn?.(projectId, sessionId) ?? null, doings = this.doings(projectId, sessionId);
+      if (!cwd || !existsSync(cwd)) return { all: [], settling: false };
+      // Of the time before this service began no step is known: of the Turn it cut off, or that was the latest, all of it counts, and nothing after the start.
+      const before = turn && turn.from < this.since ? { from: turn.from, to: Math.min(turn.to ?? this.since, this.since) } : null, settling = !!doings?.settling(Date.now());
+      const all = await leftRunning(cwd, { terminalPids, nested: true, startedIn: (from, to) => !!doings?.within(from, to) || !!before && to >= before.from && from <= before.to });
+      return { all, settling };
+    }
     // With the working tree removed its record of the steps is gone too, and a command cannot be told from the owner's own any more.
-    if (!place || !existsSync(place.worktree)) return [];
+    if (!existsSync(place.worktree)) return { all: [], settling: false };
     const settling = place.marks.doings.settling(Date.now());
-    const all = await leftRunning(place.worktree, { terminalPids: this.deps.terminalPids?.(sessionId) ?? [], startedIn: await place.marks.stepAt() });
-    if (settling && !all.some(one => one.port === null)) throw new Unclear("a step was cut off just now");
-    return all;
+    const all = await leftRunning(place.worktree, { terminalPids, nested: true, startedIn: await place.marks.stepAt() });
+    return { all, settling };
   }
   /** What the agent's commands left running here, except that a port is open: such a service is said and does not stop an undo. */
   private async atWork(projectId: string, sessionId: string, place: Place): Promise<{ services: SceneRunning[]; reason: string | null }> {
@@ -338,7 +390,7 @@ export class SceneService implements TurnStarts {
       return { services: [], reason: "没看清它开的命令停没停，先不给撤销，过一会儿再看" };
     }
     const others = all.filter(one => one.port === null), names = others.slice(0, 3).map(one => `${one.name}（进程 ${one.pid}）`).join("、");
-    return { services: all.filter(one => one.port !== null).map(({ group: _, ...said }) => said), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
+    return { services: all.filter(one => one.port !== null).map(({ pid, name, since, port }) => ({ pid, name, since, port })), reason: others.length ? `它开的命令还在跑：${names}${others.length > 3 ? `等 ${others.length} 个` : ""}。停掉以后才能撤销或恢复，不然会一边退一边被改` : null };
   }
   private readonly again = new Map<string, NodeJS.Timeout>();
   /** Tells whoever has the page open to read it once more. */

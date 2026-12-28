@@ -68,7 +68,7 @@ export interface SeatBlock {
 }
 /** Why words already in the Session's queue are not being read yet. */
 export type SeatWaitCode = "SESSION_BUSY" | "STEER_UNSUPPORTED" | "STEER_NOT_GRANTED" | "PROVIDER_HELD" | "RECOVERY_BLOCKED" | "RECOVERY_IN_PROGRESS" |
-  "TURN_UNSETTLED" | "RATE_LIMITED" | SeatAttachmentCode;
+  "TURN_UNSETTLED" | "RATE_LIMITED" | "COMMANDS_STILL_RUNNING" | SeatAttachmentCode;
 
 export interface Seat {
   projectId: string; seatId: string; roleId: string; name: string;

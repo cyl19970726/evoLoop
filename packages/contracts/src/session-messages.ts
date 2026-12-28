@@ -343,9 +343,9 @@ export function waitCodeOf(reason: string | null | undefined): string | null {
 }
 /**
  * The waits that are about the instance, the provider or what else the Session does, never about the message: the instance winds down, its
- * engine is not ready, the provider is paused, the Session is busy. Afterwards the message goes out by itself, in the place it has.
+ * engine is not ready, the provider is paused, the Session is busy, a command of the Turn that was stopped still runs. Afterwards the message goes out by itself, in the place it has.
  */
-export const PASSING_WAITS = ["DRAINING", "RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY", "SESSION_INPUT_BUSY"] as const;
+export const PASSING_WAITS = ["DRAINING", "RUNTIME_NOT_READY", "NATIVE_STARTS_UNAVAILABLE", "PROVIDER_HELD", "SESSION_BUSY", "SESSION_INPUT_BUSY", "COMMANDS_STILL_RUNNING"] as const;
 export const isPassingWait = (reason: string | null | undefined): boolean => (PASSING_WAITS as readonly (string | null)[]).includes(waitCodeOf(reason));
 /**
  * Nobody has to act on the message: it has no saved reason, one that passes, a time at which it is sent again (RATE_LIMITED), or only the closed
