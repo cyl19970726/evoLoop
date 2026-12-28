@@ -19,13 +19,17 @@ export interface PreviewState {
   loadedAt: number | null;
   /** When the person last clicked or typed in a page of this view, by the same clock. Null: never. */
   usedAt: number | null;
+  /** When they last typed in the page that is loaded. Null: not in this one. */
+  typedAt: number | null;
 }
-export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null };
+export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null, typedAt: null };
 
 /** What is said of a page that no longer answers: it is read again only when the person asks, for that ends its process. */
 export const stuckPage = "页面没有响应。点刷新会停掉它重开。";
 /** Input of a view that is a click or typing: the pointer going over a page, or scrolling it, is not. */
 export const byHand = (type: string): boolean => type === "mouseDown" || type === "keyDown" || type === "rawKeyDown" || type === "touchStart" || type === "gestureTap";
+/** Of those, typing: what it leaves in a page is lost when the page is left. */
+export const typing = (type: string): boolean => type === "keyDown" || type === "rawKeyDown";
 /** The page asked for is the one the view shows: the client asking by itself leaves it, so that its place is kept. */
 export const alreadyThere = (state: PreviewState, port: number, path: string): boolean => state.state !== "failed" && state.port === port && state.path === path;
 

@@ -5,7 +5,7 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { alreadyThere, byHand, noPreview, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { alreadyThere, byHand, noPreview, stuckPage, typing, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
@@ -272,7 +272,8 @@ export class Previews implements PreviewHost {
     contents.on("did-start-navigation", details => {
       if (!details.isMainFrame || details.isSameDocument || !local(details.url)) return;
       entry.refusal = null;
-      say({ state: "loading", message: null, external: null });
+      // Another page is on its way: what was typed into the one before goes with it.
+      say({ state: "loading", message: null, external: null, typedAt: null });
     });
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
@@ -289,13 +290,14 @@ export class Previews implements PreviewHost {
     });
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
     // Said so that a page somebody is at is not read again or turned elsewhere under their hands (scene/stale.ts, session/useOpens.ts).
-    contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now() }); });
+    contents.on("input-event", (_event, input) => { if (byHand(input.type)) say({ usedAt: Date.now(), ...typing(input.type) ? { typedAt: Date.now() } : {} }); });
     contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
   }
 
   private load(entry: Entry, port: number, path: string): void {
     entry.asked = port;
-    this.tell(entry, { port, path, state: "loading", message: null, external: null });
+    // Asked for anew: nothing has been done in it.
+    this.tell(entry, { port, path, state: "loading", message: null, external: null, usedAt: null, typedAt: null });
     // Joined as words: a path that starts with two slashes stays a path of this server.
     void entry.view?.webContents.loadURL(`http://localhost:${port}${path}`).catch(() => undefined);
   }

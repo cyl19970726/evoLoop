@@ -62,9 +62,9 @@ function Open({ session, back, onOpenAgent, onOpenTask, onNew }: Props & { sessi
   const opens = useOpensPreview({ session, chat, ready: read, showing: right.open && tab === "preview", held: picking || right.pointed?.kind === "preview",
     // Opened from being put away, it leaves the chat and its box in sight whatever width it was last left at.
     open: next => { setAddress({ ...next, keep: true }); change({ open: true, tab: "preview", ...right.open ? {} : { wide: false } }); } });
-  const { touched, chose } = opens;
+  const { touched, chose, go } = opens;
   /** The person turns to a tab, by its own button or by what they pressed in the chat. */
-  const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); change({ ...more, tab: to }); }, [tab, touched, change]);
+  const turn = useCallback((to: typeof tab, more: Partial<typeof right> = {}) => { if (to !== tab) touched(); else if (to === "preview") go(); change({ ...more, tab: to }); }, [tab, touched, go, change]);
   const show = useCallback((next: { port: number; path: string }) => { chose(); setAddress(next); turn("preview", { open: true }); }, [chose, turn]);
   const openFile = useCallback((path: string | null) => { setFile({ path }); turn("changes", { open: true }); }, [turn]);
   // A link of a reply to a file: a web page is for the preview, another is read among the files.
