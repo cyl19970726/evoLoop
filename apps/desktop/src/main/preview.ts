@@ -7,6 +7,7 @@ import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
+import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
 
@@ -108,6 +109,9 @@ export class Previews implements PreviewHost {
   go(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): void {
     const entry = this.entry(spaceId, sessionId);
     void this.make(entry).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
+  }
+  probe(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): Promise<boolean> {
+    return answersPage(() => this.deps.tunnel(spaceId, sessionId, port), port, path);
   }
   back(spaceId: string, sessionId: string): void {
     const history = this.found(spaceId, sessionId)?.view?.webContents.navigationHistory;
@@ -222,7 +226,8 @@ export class Previews implements PreviewHost {
       // Connections kept from the view before go to a proxy that is gone.
       await partition.closeAllConnections();
       await partition.setProxy({ proxyRules: `http=127.0.0.1:${proxy.port};https=127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
-      const view = new WebContentsView({ webPreferences: shutPreferences(partition) });
+      // A page that comes does not take the cursor from what is being typed beside it: it opens by itself at times.
+      const view = new WebContentsView({ webPreferences: { ...shutPreferences(partition), focusOnNavigation: false } });
       view.setVisible(false);
       view.setBackgroundColor("#ffffff");
       this.wire(entry, view, proxy);

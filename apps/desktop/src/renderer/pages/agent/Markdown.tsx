@@ -24,6 +24,10 @@ const fileName = (src: string): string => { const last = src.split("/").at(-1) ?
 const onlyPictures = (inline: Token | undefined, shown: ReadonlySet<string>): boolean => !!inline?.children?.some(child => child.type === "image") &&
   inline.children.every(child => child.type === "softbreak" || child.type === "text" && !child.content.trim() || child.type === "image" && shown.has(fileName(String(child.attrGet("src") ?? ""))));
 
+/** Where each link of the words leads, in order: what can be pressed in them. */
+export const linksIn = (source: string): string[] => markdown.parse(source, {}).flatMap(token => token.children ?? [])
+  .flatMap(child => child.type === "link_open" ? [String(child.attrGet("href") ?? "")] : []);
+
 /** What the author wrote for each picture the words place. */
 export const captionsOf = (source: string): ReadonlyMap<string, string> => new Map(markdown.parse(source, {}).flatMap(token => token.children ?? [])
   .flatMap(child => child.type === "image" && child.content.trim() ? [[fileName(String(child.attrGet("src") ?? "")), child.content.trim()] as const] : []));

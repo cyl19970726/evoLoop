@@ -105,6 +105,8 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
     void drawn().then(() => { if (!now.current.picking && !isCovered()) setStill(null); });
   }, [show]);
 
+  const onPicking = props.picking;
+  useEffect(() => { if (!picking) return; onPicking?.(true); return () => onPicking?.(false); }, [picking, onPicking]);
   useEffect(() => registerView({ away, back }), [away, back]);
   useEffect(() => preview?.watch(setState), [preview]);
   useOpenAgain(state, processes.data, () => preview?.reload());

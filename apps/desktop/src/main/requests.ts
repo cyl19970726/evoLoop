@@ -131,6 +131,7 @@ export function requestHandler(client: Client, openExternal: (url: string) => Pr
     "preview.show": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.show(spaceId, sessionId, input); return null; }),
     "preview.hide": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.hide(spaceId, sessionId); return null; }),
     "preview.go": ({ spaceId, sessionId, ...input }) => inSpace(spaceId, () => { client.preview?.go(spaceId, sessionId, input); return null; }),
+    "preview.probe": async ({ spaceId, sessionId, ...input }) => client.opened(spaceId) ? { ok: true, value: await client.preview?.probe(spaceId, sessionId, input) ?? false } : { ok: false, error: gone },
     "preview.back": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.back(spaceId, sessionId); return null; }),
     "preview.reload": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.reload(spaceId, sessionId); return null; }),
     "preview.live": ({ spaceId, sessionId }) => inSpace(spaceId, () => { client.preview?.live(spaceId, sessionId); return null; }),
