@@ -272,6 +272,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
   const seen = served.get(props.sessionId) ?? new Set<number>();
   served.set(props.sessionId, seen);
   for (const service of services) seen.add(service.port);
+  if (state?.state === "ready") startTrouble.delete(props.sessionId);
   const failed = state?.state === "failed" && state.port !== FILES ? state.port : null;
   const stopped = failed !== null && shownPort !== null && !!processes.data && !processes.data.unavailable && !processes.error
     && !services.some(service => service.port === failed) && (!services.length || seen.has(failed));
@@ -426,14 +427,18 @@ function useAskedToStart(sessionId: string, working: boolean): [boolean, () => v
   return [!!now, () => { startAsked.set(sessionId, { at: Date.now(), seen: working }); redraw(); }, () => { startAsked.delete(sessionId); redraw(); }];
 }
 
-/** Why the last asking was not sent: the page reads itself again while it fails, and the button is taken down and put up with it. */
-const startTrouble = new Map<string, string>();
+/** Why the last asking was not sent, only to outlast the page reading itself again while it fails, which takes the button down and puts it up:
+ * forgotten once the page is read, and not believed for other words or a minute later. */
+const startTrouble = new Map<string, { why: string; words: string; at: number }>();
 
 /** Asks for the server, in the words the person would have typed. */
 function StartButton({ props, words = startWords }: { props: SceneProps; words?: string }) {
   const io = useIO(), working = io.useWorking(), tell = io.useTell();
   const [waiting, asked, takeBack] = useAskedToStart(props.sessionId, working);
-  const [trouble, setTrouble] = useState(() => startTrouble.get(props.sessionId) ?? null);
+  const [trouble, setTrouble] = useState(() => {
+    const kept = startTrouble.get(props.sessionId);
+    return kept && kept.words === words && Date.now() - kept.at < 60_000 ? kept.why : null;
+  });
   const start = async () => {
     if (waiting) return;
     setTrouble(null);
@@ -442,7 +447,7 @@ function StartButton({ props, words = startWords }: { props: SceneProps; words?:
     const failure = await tell(words);
     if (failure === null) return;
     takeBack();
-    startTrouble.set(props.sessionId, failure);
+    startTrouble.set(props.sessionId, { why: failure, words, at: Date.now() });
     setTrouble(failure);
   };
   return <>

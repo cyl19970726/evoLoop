@@ -324,6 +324,11 @@ test("the desktop pages: the preview beside a session stays fresh", { skip, time
     await shows(page, { state: "loading" });
     await shows(page, { state: "failed", message: "打不开这个地址。" });
     await page.getByText("现在送不出去。").waitFor({ timeout: 5_000 });
+    // Once the page has been read, what went wrong before is over.
+    await shows(page);
+    await shows(page, { state: "failed", message: "打不开这个地址。" });
+    await start(page).waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByText("现在送不出去。").count(), 0);
   });
 
   await t.test("with the address said by the person, the button stands beside reading again", async t => {
