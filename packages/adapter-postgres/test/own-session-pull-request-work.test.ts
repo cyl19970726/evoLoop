@@ -239,7 +239,7 @@ test("registered, handed in when its checks passed, tried, merged: one step afte
   assert.deepEqual([proposal!.consumer, proposal!.acceptanceMode, proposal!.acceptanceTarget, proposal!.completionBoundary, revisions[0]!.visualEvidence?.affectsInterface, revisions[0]!.method],
     ["tester", "independent_agent", "named_agent", "used", false, "method-change-software"]);
   assert.deepEqual(proposal!.acceptanceItems, [{ how: "打开导出页，点导出", expect: "下来一份带日期的文件" }, { how: "照 PR 说的走一遍", expect: "说到的都有，没说的没动" }]);
-  assert.match(made!.content, /^做的人是使用者自己开的会话，不用派人/); assert.ok(made!.content.includes(one.address)); assert.match(made!.content, /\n> 导出的文件名带上日期。/);
+  assert.ok(made!.content.startsWith(`${ownSessionIsDoingIt}\n\n`), made!.content); assert.ok(made!.content.includes(one.address)); assert.match(made!.content, /\n> 导出的文件名带上日期。/);
   assert.deepEqual([at.step, at.taskId, at.failures], ["checks_running", one.taskId, 0]);
   // Nobody is asked to find somebody for it, and nobody is reminded of it.
   const listed = (await readLeaderWorkTask(pool, projectId, one.taskId, now()))!;
@@ -914,6 +914,13 @@ test("merged and not handed in: once the Leader was told, nobody is said to be a
     waitingOn: { kind: "leader", id: null }, decision: "waiting", actionTaken: "会话接着做不下去，原因由服务发给组长，等组长定。", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
   assert.deepEqual([(await said(from)).next, (await said(from)).working], ["会话接着做不下去，原因由服务发给统筹：等统筹定换什么做法，或者取消", false]);
   await look(from, merged()); assert.deepEqual([(await said(from)).words, await recordedState(from)], [ownSessionWasMerged, "merged"]);
+
+  // That the Session is at it was once said of every Task: it still counts, and it is not written over.
+  const once = await opened({ checks: [check("unit", "pending")] }); await look(once); const { task: at } = await task(once.taskId);
+  await apply("lead", { type: "task.attention.followUp.set", taskId: once.taskId, expectedTaskVersion: at!.version, expectedTaskRevisionId: at!.currentRevisionId, expectedVersion: (await written(once)).version,
+    waitingOn: { kind: "session", id: null }, decision: "waiting", actionTaken: "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。", evidenceRef: null, nextCheckAt: new Date(clock() + 86_400_000).toISOString(), releaseHandoff: null, reason: "记一笔" });
+  const stood = await said(once); assert.deepEqual([stood.next, stood.working], ["一个会话在做，等它交付；不用再派人", true]);
+  await look(once, {}, 2); assert.deepEqual(await said(once), stood);
 
   // What the Leader wrote there himself is his.
   const his = await opened({ checks: [check("unit", "pending")] }); await look(his); const { task: it } = await task(his.taskId);

@@ -1700,3 +1700,43 @@ test("a project in the identity file that the database does not have is reported
   assert.deepEqual(read, ["listSessionLines missing", "listSessionLines present", "listResidentQueues missing", "listResidentQueues present"]);
   assert.deepEqual(errors, [["NOT_FOUND", missing], ["NOT_FOUND", missing]]);
 });
+
+test("a Task of another Role is refused by every way of giving it out, with the steps that then work", async () => {
+  await cleanLine();
+  const refusal = async (command: Parameters<WorkflowService["execute"]>[1]) => {
+    const result = await workflow.execute(lead, command).catch(error => ({ status: "rejected" as const, code: (error as { code: string }).code, message: (error as Error).message }));
+    assert.equal(result.status, "rejected", JSON.stringify(result)); return result as { code: string; message: string };
+  };
+  const team = (await workflow.getTeam(lead, p))?.version ?? 0;
+  await apply({ type: "team.configure", projectId: p, operationId: randomUUID(), expectedVersion: team, reason: "one to give it to",
+    spec: { members: [{ name: "lead", actorId: lead.actorId, roleId: role }, { name: "review", actorId: "human", roleId: role }], routes: [{ from: "lead", to: "review", via: "task" }] } });
+  // Its owner is no Role's ID, as when it was registered by a name; in the database nothing may be looked up by it.
+  const taskId = randomUUID();
+  await apply({ type: "task.create", projectId: p, operationId: randomUUID(), taskId, title: "归错了人", content: "# 归错了人", acceptance: "Result", owner: "写文档的" });
+  const give = async () => {
+    const { version } = await task(taskId), common = { projectId: p, taskId };
+    return [
+      { ...common, type: "task.assignment.set" as const, operationId: randomUUID(), expectedTaskVersion: version, expectedVersion: 0, target: { kind: "owned" as const, sessionId: session }, recipientActorId: "worker", reason: "派活" },
+      { ...common, type: "line.append" as const, operationId: randomUUID(), expectedTaskVersion: version, sessionId: session, reason: "派活" },
+      { ...common, type: "team.dispatch" as const, operationId: randomUUID(), expectedTaskVersion: version, expectedTeamVersion: team + 1, to: "review", reason: "派活" },
+      { ...common, type: "runtime.run.reserve" as const, operationId: randomUUID(), expectedVersion: version, runId: randomUUID(), sessionId: session, input: "派活" },
+    ];
+  };
+  // Not begun: a Run is refused for that, before anybody asks whose it is.
+  for (const command of (await give()).slice(0, 3)) {
+    const { code, message } = await refusal(command); assert.equal(code, "ROLE_MISMATCH", command.type);
+    assert.match(message, /“写文档的”/, command.type); assert.doesNotMatch(message, /task\.reopen/, command.type);
+  }
+  await apply({ type: "task.start", projectId: p, operationId: randomUUID(), taskId, expectedVersion: 1, reason: "start" });
+  for (const command of await give()) {
+    const { code, message } = await refusal(command); assert.equal(code, "ROLE_MISMATCH", command.type);
+    assert.match(message, new RegExp(`task\\.reopen.*task\\.update.*${role}.*task\\.start.*再派`), command.type);
+  }
+  // What it says is what works.
+  await apply({ type: "task.reopen", projectId: p, operationId: randomUUID(), taskId, expectedVersion: 2, reason: "改归属" });
+  const back = await task(taskId);
+  await apply({ type: "task.update", projectId: p, operationId: randomUUID(), taskId, expectedVersion: back.version, title: back.title, content: back.content, acceptance: back.acceptance, owner: role, reason: "改归属" });
+  await apply({ type: "task.start", projectId: p, operationId: randomUUID(), taskId, expectedVersion: (await task(taskId)).version, reason: "start" });
+  await apply((await give())[1]!); await cleanLine();
+  await apply({ type: "team.configure", projectId: p, operationId: randomUUID(), expectedVersion: team + 1, reason: "as before", spec: null });
+});
