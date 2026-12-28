@@ -214,7 +214,7 @@ test("what a page asks of the preview reaches the view, as checked, and leaving 
   assert.deepEqual(await ask("preview.show", { ...of, port: 5173, rect, width: 390 }), { ok: true, value: null });
   assert.deepEqual(await ask("preview.go", { ...of, port: 5173, path: "/登录?x=1" }), { ok: true, value: null });
   assert.deepEqual(await ask("preview.at", { ...of, x: 5, y: 6 }), { ok: true, value: null });
-  for (const bad of [["preview.go", { ...of, port: 5173, path: "http://example.com/" }], ["preview.go", { ...of, port: 5173, path: "/a\\b" }], ["preview.show", { ...of, port: 0, rect, width: null }]] as const)
+  for (const bad of [["preview.go", { ...of, port: 5173, path: "http://example.com/" }], ["preview.go", { ...of, port: 5173, path: "/a\\b" }], ["preview.show", { ...of, port: 65_536, rect, width: null }]] as const)
     assert.equal((await ask(bad[0], bad[1]) as { ok: boolean }).ok, false);
   assert.deepEqual(calls, [["show", spaceId, session, { port: 5173, rect, width: 390 }], ["go", spaceId, session, { port: 5173, path: "/登录?x=1" }], ["at", spaceId, session, { x: 5, y: 6 }]]);
   await app.logout(spaceId, true);
