@@ -402,6 +402,11 @@ test('preview uses the original tool detail permission for each Session',async t
   const live=await h.service.updates(reader,project,key);
   assert.equal(live.entries.find(e=>e.kind==='tool')?.preview,'evoloop work list');
   assert.equal(live.entries.find(e=>e.kind==='notice')?.imageName,'fixture.png');
+  const cut:WorkspaceEntry={...tool,preview:'apply_patch a.ts',commandStart:'apply_patch <<P\n…'};
+  for(const [who,seen] of [[reader,'apply_patch <<P\n…'],[member,undefined]] as const){
+    const projected=publicEntry(cut,who,project,sessionId);
+    assert.equal(projected.kind==='tool'&&projected.commandStart,seen,'how the command starts goes where its preview goes');
+  }
   assert.ok(!JSON.stringify(live).includes('private output'));
   assert.ok(!JSON.stringify(await h.service.updates(member,project,key)).includes('fixture.png'));
 });

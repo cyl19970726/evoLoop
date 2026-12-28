@@ -33,6 +33,11 @@ test("too long a label or selection is cut, says so, and still reads back", () =
   assert.deepEqual(readPointed(writePointed(long, "这段")), { pointed: long, words: "这段" });
 });
 
+test("a command in the list keeps its tabs, so what is picked of its output is still known as that command's", () => {
+  const picked: Pointed = { kind: "terminal", label: "cat > a.css <<E\tx\tE的输出，1 行", where: ["cat > a.css <<E\tx\tE"], quote: "x" };
+  assert.deepEqual(fitted(picked), picked);
+});
+
 test("a sentence pointed at in the conversation is written with who said it and when, and reads back to the letter", () => {
   const said: Pointed = { kind: "said", label: "开发甲：登录页的容器高度用了", where: ["06:55"], quote: "登录页的容器高度用了 100vh。" };
   const written = writePointed(said, "改成别的");

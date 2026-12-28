@@ -31,14 +31,19 @@ export function stepKind(step: Step): StepKind {
 const isCommand = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" || /^(Command|Bash)$/.test(step.name);
 
 /**
- * A change written as a command: `apply_patch` and nothing else, the patch whole on the line the service gives of it. A line cut off with "…"
- * cannot be told from a patch followed by another command (the engine itself records a patch on its own as a change of files, so those are what
- * come this way), and is a command like any other; so is one with anything before, between or after. Returns the files named.
+ * A change written as a command. The service tells a patch that is all there is to a command by the files it changes, `apply_patch cat.css` or
+ * `apply_patch cat.css 等 3 个`, with none of its text. One that does not gives the line as it was written: then only `apply_patch` and nothing
+ * else counts, the patch whole on the line. A line cut off with "…" cannot be told from a patch followed by another command, and is a command like
+ * any other; so is one with anything before, between or after.
  */
 function patched(step: Step): string[] | null {
   if (step.kind !== "tool" || !isCommand(step)) return null;
-  const whole = /^apply_patch\s+(?:<<-?\s*(['"]?)(\w+)\1\s+\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s+\2|(['"])\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s*\3)$/
-    .exec(step.preview ?? "");
+  const line = step.preview ?? "";
+  // A line the service has cut down to names gives the first and how many: the others stand blank, as ones it keeps back.
+  // A name begins with none of what an option, a redirection or a text handed over begins with, and holds none of what joins commands.
+  const told = /^apply_patch ([^\s<>|&;'"$`*…-][^<>|&;'"$`…]*?)(?: 等 (\d+) 个)?$/.exec(line);
+  if (told) return [told[1]!, ...Array<string>(Math.min(9999, Math.max(0, Number(told[2] ?? 1) - 1))).fill("")];
+  const whole = /^apply_patch\s+(?:<<-?\s*(['"]?)(\w+)\1\s+\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s+\2|(['"])\*\*\* Begin Patch (?:(?!\*\*\* End Patch).)*\*\*\* End Patch\s*\3)$/.exec(line);
   if (!whole) return null;
   // A header begins a line, which here is after a space: one written inside an added line follows its "+".
   const headers = whole[0].matchAll(/ \*\*\* (?:Update File: (.+?)(?= @@| \*\*\*)|Add File: (.+?)(?= \+| \*\*\*)|Delete File: (.+?)(?= \*\*\*))/g);
@@ -65,11 +70,18 @@ export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === nu
 export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" && step.state === "failed" && (step.exitCode === null || step.exitCode < 0 || [130, 137, 143].includes(step.exitCode));
 /** The files a change names; "" for one the service keeps back. */
 export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
-/** The files a Turn changed: as many as the service counted, else those its steps name and that went in. Of those kept back it is only known how many one step had. */
+/**
+ * The files a Turn changed: as many as the service counted, else those its steps name and that went in. A change gives paths, but for those kept
+ * back, of which it is only known how many one step had. A patch written as a command names files bare, and not always all of them: such a name
+ * may be one already given by its path or one kept back, and is then not counted again; the command says how many there are at least.
+ */
 const changedBy = (turn: WorkspaceTurn, steps: readonly WorkspaceTool[]): number => {
   if (turn.diffSummary) return turn.diffSummary.filesChanged;
-  const files = steps.filter(step => !failed(step)).map(filesOf);
-  return new Set(files.flat().filter(Boolean)).size + Math.max(0, ...files.map(names => names.filter(name => !name).length));
+  const done = steps.filter(step => !failed(step)), base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+  const changes = done.filter(step => step.files).map(filesOf), commands = done.filter(step => !step.files).map(filesOf);
+  const paths = new Set(changes.flat().filter(Boolean)), seen = new Set([...paths].map(base));
+  const bare = new Set(commands.flat().filter(name => name && !seen.has(base(name))).map(base));
+  return Math.max(paths.size + Math.max(0, bare.size, ...changes.map(names => names.filter(name => !name).length)), ...commands.map(names => names.includes("") ? names.length : new Set(names).size));
 };
 
 export function duration(ms: number): string {

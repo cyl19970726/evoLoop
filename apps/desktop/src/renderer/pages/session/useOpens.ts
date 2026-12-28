@@ -1,0 +1,131 @@
+/**
+ * Opens a session's preview by itself (opening.ts says when), or marks its tab where the person is at something else and keeps the address for when
+ * they look. What has been seen is kept while the window lives, so that coming back to a page does not take a server or a reply for new.
+ */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { OwnSession } from "@evoloop/contracts/own-sessions";
+import type { SceneProcesses } from "@evoloop/contracts/scene";
+import type { ChatView, Snapshot } from "../../../shared/bridge";
+import type { PreviewState } from "../../../shared/preview";
+import { useOffline, useSceneRead, useSpace } from "../../data/hooks";
+import { ask } from "../../data/store";
+import { linksIn } from "../agent/Markdown";
+import { localAddress } from "../scene/address";
+import { firstLook, look, take, type Address, type Found, type Look, type Watched } from "./opening";
+
+/** `pending`: an address found and not gone to yet. `chosen`: how many times the person has said themselves which page to look at. */
+interface Kept { watched: Watched; pending: Address | null; chosen: number }
+const memory = new Map<string, Kept>();
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+/** Said to whichever page of the session is up: the one that asked may be gone by the time the answer comes. */
+function keep(kept: Kept, pending: Address | null): void {
+  kept.pending = pending;
+  for (const listener of listeners) listener();
+}
+/** A server that has only just begun may not answer yet: asked again after these. */
+const again = [2_000, 6_000];
+
+/** The cursor is on the right half, in its terminal or in a box of one of its tabs: turning away would take that from under their fingers. */
+export const typingOnTheRight = (): boolean => !!document.activeElement?.closest('.xterm, [role="tabpanel"] :is(input, textarea, [contenteditable])');
+
+export function useOpensPreview({ session, chat, ready, showing, held, open }: { session: OwnSession; chat: Snapshot<ChatView>;
+  /** How the right half was left has been read: nothing is put over it before. */
+  ready: boolean;
+  /** The preview is on screen. */
+  showing: boolean;
+  /** An element is being picked in it, or one is picked and not yet sent: its page is not taken from under it. */
+  held: boolean;
+  open(address: Address): void }) {
+  const { id: spaceId } = useSpace(), key = `${spaceId}:${session.id}`, offline = useOffline(chat);
+  const processes = useSceneRead(session.sessionId, session.state === "open" ? { name: "processes" } : null).data;
+  const pending = useSyncExternalStore(subscribe, () => memory.get(key)?.pending ?? null);
+  /** Been to this page before in this window, and not looked at it since coming back. */
+  const returning = useRef(memory.has(key));
+  const listed: SceneProcesses["services"] = processes?.services ?? [];
+  const now = useRef({ showing, held, open, gone: false, listed });
+  Object.assign(now.current, { showing, held, open, listed });
+  /** What the application says of the page the preview shows, once it has said: nothing waiting is put over it before. */
+  const shown = useRef<PreviewState | null>(null), [known, setKnown] = useState(false);
+  useEffect(() => { shown.current = null; return window.evoloop.subscribe({ kind: "preview", spaceId, sessionId: session.sessionId }, (state: PreviewState) => { shown.current = state; setKnown(true); }); }, [spaceId, session.sessionId]);
+  useEffect(() => {
+    now.current.gone = false;
+    return () => { now.current.gone = true; const kept = memory.get(key); if (kept) kept.watched.left = true; };
+  }, [key]);
+  // On the preview already, or come to it by its mark: only the address changes, and the mark goes with it.
+  useEffect(() => {
+    const kept = memory.get(key);
+    if (!ready || !known || !showing || held || !pending || !kept) return;
+    const go = () => { keep(kept, null); now.current.open(pending); };
+    if (!shown.current?.typedAt) return go();
+    // Typed in since the address was found: it is put over that only where what they typed into can no longer be reached.
+    void staysPut().then(stays => {
+      if (now.current.gone || !now.current.showing || now.current.held || kept.pending !== pending) return;
+      if (stays) keep(kept, null); else go();
+    });
+  }, [ready, known, showing, held, pending, key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!ready || offline || chat.freshness !== "current" || !chat.data || !processes || processes.unavailable) return;
+    const segments = chat.data.segments, turns = segments.flatMap(segment => segment.turns);
+    // Not the last of the list: older ones read in above are added at its end.
+    const latest = turns.reduce<typeof turns[number] | null>((best, turn) => !best || (turn.startedAt ?? "") > (best.startedAt ?? "") ? turn : best, null);
+    const replies = segments.flatMap(segment => segment.entries).flatMap(entry => entry.kind === "message" && entry.role === "assistant" && entry.state === "completed" ? [entry] : []);
+    const kept = memory.get(key);
+    const said = (all: boolean): Look["replies"] => replies
+      // A long reply comes cut at first, its end not there to be read: it is looked at once it is whole. What was there at the first look is seen.
+      .filter(entry => all || !entry.truncated)
+      .map(entry => ({ id: entry.id, turnId: entry.turnId, addresses: !all && entry.turnId === latest?.id && !kept!.watched.replies.has(entry.id)
+        ? linksIn(entry.body).flatMap(href => localAddress(href) ?? []) : [] }));
+    const seen = { turn: latest && { id: latest.id, startedAt: latest.startedAt }, services: processes.services };
+    if (!kept) { memory.set(key, { watched: firstLook({ ...seen, replies: said(true) }), pending: null, chosen: 0 }); returning.current = false; return; }
+    const found = look(kept.watched, { ...seen, replies: said(false) });
+    // Come back in the middle of a Turn, or to one that ran while they were away: nothing of it turns the page by itself.
+    if (returning.current) kept.watched.left = true;
+    returning.current = false;
+    if (found.length) void act(kept, found, kept.watched.turn);
+  }, [ready, offline, chat.freshness, chat.data, processes, key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const act = async (kept: Kept, found: Found[], turn: string | null) => {
+    const chosen = kept.chosen;
+    for (const { from, addresses } of found) {
+      for (let tried = 0; ; tried += 1) {
+        const page = await firstPage(addresses), stays = !!page && await staysPut();
+        // They have said which page since this was asked: theirs stands.
+        if (kept.chosen !== chosen) return;
+        // The next Turn has begun meanwhile, as when a sentence was waiting: said, and not turned to; what that Turn has opened stands.
+        if (kept.watched.turn !== turn) { if (page && !stays && !kept.watched.opened.size) keep(kept, page); return; }
+        if (page) {
+          const { showing, held, gone } = now.current;
+          const what = take(kept.watched, from, page, gone || held || !showing && typingOnTheRight());
+          // Neither turned nor marked where they have typed: the address is there to be chosen in the preview itself.
+          if (stays) keep(kept, null);
+          else if (what === "open") { keep(kept, null); now.current.open(page); }
+          else if (what === "mark") keep(kept, page);
+          break;
+        }
+        if (tried === again.length) break;
+        await new Promise(done => setTimeout(done, again[tried]));
+      }
+    }
+  };
+  /** They have pressed a key in the page the preview shows, and it can still be reached: turning it elsewhere would lose what they typed. */
+  const staysPut = async (): Promise<boolean> => {
+    const page = shown.current;
+    if (!page?.typedAt || page.port === null) return false;
+    return now.current.listed.some(service => service.port === page.port) || !!await firstPage([{ port: page.port, path: page.path }]);
+  };
+  const firstPage = async (addresses: readonly Address[]): Promise<Address | null> => {
+    for (const address of addresses) {
+      const reply = await ask("preview.probe", { spaceId, sessionId: session.sessionId, ...address });
+      if (reply.ok && reply.value) return address;
+    }
+    return null;
+  };
+
+  /** The person said which page: what was found and not gone to, or is still being asked about, is not put over it. */
+  const chose = useCallback(() => { const kept = memory.get(key); if (!kept) return; kept.chosen += 1; keep(kept, null); }, [key]);
+  /** The person turned to another tab, or put the right half away. */
+  const touched = useCallback(() => { const kept = memory.get(key); if (kept) kept.watched.touched = true; }, [key]);
+  return { mark: pending !== null, touched, chose };
+}

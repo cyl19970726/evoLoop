@@ -2,6 +2,7 @@ import { relative, resolve, isAbsolute, sep } from 'node:path';
 import type { WorkspaceEntry, WorkspaceState, WorkspaceTurn, WorkspaceRuntimeUpdate, WorkspaceMessage, WorkspaceFileChange, WorkspaceFileChangeTotals,
   WorkspaceWebSearch, WorkspaceTurnFailure } from '@evoloop/contracts/session-timeline';
 import { turnFailure } from './turn-failure.js';
+import { withoutTexts } from './command-text.js';
 import type { RuntimeBinding } from '@evoloop/contracts/runtime';
 
 const obj=(v:unknown):Record<string,unknown>|null=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;
@@ -34,9 +35,9 @@ function inputReference(value:unknown):WorkspaceMessage['inputReference']|undefi
 }
 const itemKey=(threadId:string,turnId:string,itemId:string)=>`native:${threadId}:${turnId}:${itemId}`;
 const boundaryKey=(threadId:string,turnId:string,phase:'start'|'complete')=>`boundary:${threadId}:${turnId}:${phase}`;
-const base=(item:Record<string,unknown>,turnId:string,binding:RuntimeBinding,observedAt:string,at:unknown):Pick<WorkspaceEntry,'id'|'turnId'|'nativeItemId'|'nativeKind'|'author'|'origin'|'occurredAt'|'observedAt'|'freshness'|'truncated'|'order'>=>({
+const base=(item:Record<string,unknown>,turnId:string,binding:RuntimeBinding,observedAt:string,occurredAt:string|null):Pick<WorkspaceEntry,'id'|'turnId'|'nativeItemId'|'nativeKind'|'author'|'origin'|'occurredAt'|'observedAt'|'freshness'|'truncated'|'order'>=>({
   id:itemKey(binding.nativeThreadId,turnId,item.id as string),turnId,nativeItemId:item.id as string,nativeKind:item.type as string,
-  author:author(item.type==='userMessage'?'native':'session',binding),origin:null,occurredAt:iso(at,1)??iso(item.startedAtMs,1)??iso(item.completedAtMs,1),observedAt,freshness:'persisted',truncated:false,
+  author:author(item.type==='userMessage'?'native':'session',binding),origin:null,occurredAt,observedAt,freshness:'persisted',truncated:false,
   order:{kind:'native-item',key:itemKey(binding.nativeThreadId,turnId,item.id as string),position:null,generation:null},
 });
 const detailText=(v:unknown):string|null=>{if(typeof v==='string')return v;const o=obj(v);if(!o)return null;if(Array.isArray(o.content))return o.content.map(x=>str(obj(x)?.text)).filter((x):x is string=>x!==null).join('\n');return null;};
@@ -44,25 +45,34 @@ const displayFileName=(value:unknown):string|null=>{
   const name=str(value)?.split(/[\\/]/).at(-1);
   return name&&name!=='.'&&name!=='..'&&!/[\p{Cc}\p{Cf}]/u.test(name)?name:null;
 };
+const oneLineOf=(text:string):string=>text.replace(/[\s\p{Cc}\p{Cf}]+/gu,' ').trim();
 const previewText=(text:string):string=>{
-  const oneLine=text.replace(/[\s\p{Cc}\p{Cf}]+/gu,' ').trim();
+  const oneLine=oneLineOf(text);
   const prefix=Array.from(oneLine.slice(0,224)).slice(0,110).join('');
   return prefix.length<oneLine.length?prefix+'…':prefix;
 };
 /** Credentials that must not reach a page: provider keys, bearer tokens and NAME=value pairs for token/secret/password/API-key names. */
 export const redactSecrets=(text:string):string=>text
   .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]');
-function commandPreview(value:unknown):string{
+/** The lines of a command as they were written, as short as a preview. It always has a line break, so nobody takes it for a line to run. */
+const startText=(text:string):string=>{
+  const lines=text.split('\n').map(oneLineOf).filter(Boolean).join('\n');
+  const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
+  return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
+};
+function commandPreview(value:unknown):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
   // Display only. No shell expansion or re-tokenization for execution.
-  return previewText(inner
+  const clean=(text:string):string=>text
     .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[^\s'"\x60]+)|\b(?:[\w-]*(?:TOKEN|SECRET|PASSWORD|API_KEY))=(?:"[^"]*"|'[^']*'|[^\s;&|]+)/gi,'[redacted]')
     .replace(/(["'])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))[^"'\r\n]+)\1/g,
       (_,quote:string,filename:string)=>quote+(displayFileName(filename)??'.')+quote)
     .replace(/(^|[\s"'\x60=(:,<>])((?:file:\/\/)?(?:[A-Za-z]:[\\/]|\/(?!\/))(?:\\ |[^\s"'\x60;&|()<>])+)/g,
-      (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.')));
+      (_,boundary:string,filename:string)=>boundary+(displayFileName(filename)??'.'));
+  const short=withoutTexts(command,displayFileName);
+  return short===null?{preview:previewText(clean(inner))}:{preview:previewText(clean(short)),commandStart:startText(clean(inner))};
 }
 function fileChangePreview(changes:unknown,totals?:WorkspaceFileChangeTotals):string{
   if(!Array.isArray(changes)||!changes.length)return '';
@@ -145,6 +155,12 @@ function workspaceDuration(item:Record<string,unknown>,timings?:{startedAtMs?:un
   const completed=positiveDuration(timings?.completedAtMs??item.completedAtMs);
   return positiveDuration(item.durationMs)??(started!==null&&completed!==null?positiveDuration(completed-started):null);
 }
+/** When it began. Told only by its end, it began as long before as it took: whoever shows it adds that time to this. */
+function beganAt(item:Record<string,unknown>,at:unknown,timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):string|null{
+  const ended=positiveDuration(timings?.completedAtMs??item.completedAtMs),took=positiveDuration(item.durationMs);
+  if(ended!==null&&took!==null&&took<ended&&(timings?.startedAtMs??item.startedAtMs)==null)return iso(ended-took,1);
+  return iso(at,1)??iso(item.startedAtMs,1)??iso(item.completedAtMs,1);
+}
 const toolDetail=(item:Record<string,unknown>):{input:string|null;output:string|null;error:string|null;resources:string[]}=>{
   switch(item.type){
     case 'commandExecution':return {input:str(item.command),output:str(item.aggregatedOutput),error:null,resources:[]};
@@ -169,7 +185,7 @@ function mapReasoning(item:Record<string,unknown>,b:ReturnType<typeof base>,deta
 export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBinding,observedAt:string,at?:unknown,detail=false,
   timings?:{startedAtMs?:unknown;completedAtMs?:unknown}):WorkspaceEntry|null{
   const item=obj(value);if(!item||typeof item.id!=='string'||!item.id||typeof item.type!=='string'||!turnId)return null;
-  const b=base(item,turnId,binding,observedAt,at);
+  const b=base(item,turnId,binding,observedAt,beganAt(item,at,timings));
   if(item.type==='hookPrompt')return null;
   if(item.type==='reasoning')return mapReasoning(item,b,detail);
   if(item.type==='userMessage'){
@@ -208,7 +224,8 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     else if(item.type==='collabAgentToolCall'){name='Agent collaboration';summary=safe(item.tool)??name;}
     else if(item.type==='functionCallOutput'){name='Tool result';summary=safe(item.name)??name;}
     const fileChanges=item.type==='fileChange'?mapFileChanges(item.changes,binding.cwd,detail):null;
-    const preview=item.type==='commandExecution'?commandPreview(item.command):item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
+    const command=item.type==='commandExecution'?commandPreview(item.command):null;
+    const preview=command?command.preview:item.type==='fileChange'?fileChangePreview(item.changes,fileChanges?.totals):
       item.type==='webSearch'?previewText(search?.query??search?.url??''):
       item.type==='mcpToolCall'||item.type==='dynamicToolCall'||item.type==='collabAgentToolCall'||item.type==='functionCallOutput'
         ? previewText(summary==='Tool'? '':summary) : '';
@@ -220,7 +237,7 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const detailAvailable=original!==null&&([original.input,original.output,original.error].some(value=>value!==null&&value.length>0)||original.resources.length>0);
     const detailReason=detailAvailable?null:supportedDetail?'Native source did not provide original tool evidence.':'Original detail is unsupported for this native tool kind.';
     return {...b,kind:'tool',name,summary,state:outcome,durationMs:duration,exitCode:exit,detailAvailable,detailReason,
-      ...(preview?{preview}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
+      ...(preview?{preview}:{}),...(command?.commandStart?{commandStart:command.commandStart}:{}),...(detailAvailable&&detail?{detail:original!}:{}),
       ...(fileChanges?{files:fileChanges.files,filesTruncated:fileChanges.truncated,changeTotals:fileChanges.totals}:{}),
       ...(search?{search}:{})};
   }
@@ -300,6 +317,9 @@ export function mapWorkspaceEvent(method:string,params:unknown,binding:RuntimeBi
     const delta=clipped(p.delta,8192);
     return {...envelope,kind:'output-delta',itemId:p.itemId,delta:delta.value,truncated:delta.truncated};
   }
+  // The next piece of a summary: what `mapReasoning` puts between two of them once it is over.
+  if(method==='item/reasoning/summaryPartAdded'&&turnId&&typeof p.itemId==='string'&&typeof p.summaryIndex==='number'&&p.summaryIndex>0)
+    return {...envelope,kind:'reasoning-delta',itemId:p.itemId,delta:'\n\n',source:'summary',truncated:false};
   if((method==='item/reasoning/summaryTextDelta'||method==='item/reasoning/textDelta')&&turnId&&typeof p.itemId==='string'&&typeof p.delta==='string'){
     const delta=clipped(p.delta,8192);
     return {...envelope,kind:'reasoning-delta',itemId:p.itemId,delta:delta.value,

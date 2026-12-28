@@ -175,21 +175,22 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       session.rows[0].model!==(current.activationState==='rejected'?before.model:active.model)||
       session.rows[0].sandbox!==before.sandbox||session.rows[0].approval_policy!==before.approvalPolicy)
       throw new DomainError('SESSION_NOT_READY','Session execution profile changed');
+    // Which revision a Turn ran under is told by the two times (runtime.ts `earlierModels`), and they are not all of one clock: words said straight to a Session
+    // go by the database's, the others by the service's, and either may be set back. Every Turn there is began before this one was saved, so it is the later.
     await this.client.query(`INSERT INTO session_execution_profile_revision(project_id,session_id,revision_id,version,previous_revision_id,model,reasoning_effort,sandbox,approval_policy,cwd,
       authorization_scope,provenance,operation_id,actor_id,reason,evidence_ref,created_at)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,GREATEST($17::timestamptz,
+        (SELECT max(started_at)+interval '1 millisecond' FROM session_message_processing WHERE project_id=$1 AND session_id=$2),
+        (SELECT max(created_at)+interval '1 millisecond' FROM runtime_run WHERE project_id=$1 AND session_id=$2)))`,
       [this.projectId,revision.sessionId,revision.revisionId,revision.version,revision.previousRevisionId,revision.model,
         revision.reasoningEffort??null,revision.sandbox,revision.approvalPolicy,revision.cwd,revision.authorizationScope,revision.provenance,
         revision.operationId,revision.actorId,revision.reason,revision.evidenceRef,revision.createdAt]);
-    // An effort-only change the runtime cannot activate natively is active at once; every later turn/start carries it.
-    const head=await this.client.query(`UPDATE session_execution_profile SET revision_id=$3,
-      activation_state=CASE WHEN $5::boolean THEN 'active' ELSE 'pending' END,
-      active_revision_id=CASE WHEN $5::boolean THEN $3::uuid ELSE active_revision_id END,activation_operation_id=NULL,
-      attempted_at=NULL,activation_evidence=CASE WHEN $5::boolean THEN 'Applied with the next turn/start; the runtime has no thread/settings/update' END
-      WHERE project_id=$1 AND session_id=$2 AND revision_id=$4`,
-      [this.projectId,revision.sessionId,revision.revisionId,before.revisionId,options?.appliesNextTurn===true]);
+    const head=await this.client.query(`UPDATE session_execution_profile SET revision_id=$3,activation_state='pending',activation_operation_id=NULL,
+      attempted_at=NULL,activation_evidence=NULL WHERE project_id=$1 AND session_id=$2 AND revision_id=$4`,
+      [this.projectId,revision.sessionId,revision.revisionId,before.revisionId]);
     if(!head.rowCount)throw conflict('Execution profile changed');
-    const policyChanged=before.sandbox!==revision.sandbox||before.approvalPolicy!==revision.approvalPolicy;
+    const appliesNextTurn=options?.appliesNextTurn===true;
+    const policyChanged=appliesNextTurn||before.sandbox!==revision.sandbox||before.approvalPolicy!==revision.approvalPolicy;
     const updated=await this.client.query(`UPDATE runtime_session SET
       model=CASE WHEN $3::boolean THEN $4 ELSE model END,
       sandbox=CASE WHEN $3::boolean THEN $5 ELSE sandbox END,
@@ -198,6 +199,11 @@ export class PgSessionRecovery implements SessionRecoveryTransaction {
       [this.projectId,revision.sessionId,policyChanged,revision.model,revision.sandbox,
         revision.approvalPolicy,revision.createdAt,expectedSessionVersion]);
     if(!updated.rowCount)throw conflict('Session version changed');
+    // One the runtime cannot activate natively is active at once; every later turn/start carries it. Only after the Session has its model: the database
+    // takes that from a pending revision and from no other.
+    if(appliesNextTurn)await this.client.query(`UPDATE session_execution_profile SET activation_state='active',active_revision_id=revision_id,
+      activation_evidence='Applied with the next turn/start; the runtime has no thread/settings/update' WHERE project_id=$1 AND session_id=$2`,
+      [this.projectId,revision.sessionId]);
     // The pending profile itself bars native startup. Preserve a failed claim's cause,
     // original message, and retry permit until the requested Run is persisted.
   }

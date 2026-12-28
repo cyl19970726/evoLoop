@@ -332,6 +332,8 @@ export const requestSchemas = {
   "preview.show": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, rect: previewRect, width: z.number().int().min(200).max(2000).nullable() }),
   "preview.hide": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.go": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
+  /** Whether it answers with a web page: asked before the preview opens by itself. */
+  "preview.probe": z.strictObject({ spaceId, sessionId: z.uuid(), port: previewPort, path: previewPath }),
   "preview.back": z.strictObject({ spaceId, sessionId: z.uuid() }),
   "preview.reload": z.strictObject({ spaceId, sessionId: z.uuid() }),
   /** A picture of it. The page shows the picture and then hides the view; `preview.show` brings it back. */
@@ -375,9 +377,9 @@ export const requestSchemas = {
   "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(4_000_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
-  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional() }),
+  "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side"]), id: z.uuid().optional() }),
   /** Room for a new session's request with its longest first words, however they have to be written in JSON. */
-  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
+  "place.write": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer", "side"]), id: z.uuid().optional(), text: z.string().max(120_000) }),
   /** Opens an https (or mailto) address in the person's own browser. */
   "external.open": z.strictObject({ url: z.string().max(4096) }),
   /** The picture on show, which the page has drawn to PNG, onto this computer's clipboard. The page itself has no clipboard permission. */
@@ -426,6 +428,7 @@ export interface RequestValues {
   "preview.show": null;
   "preview.hide": null;
   "preview.go": null;
+  "preview.probe": boolean;
   "preview.back": null;
   "preview.reload": null;
   "preview.still": PreviewStill | null;

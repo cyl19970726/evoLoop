@@ -7,6 +7,8 @@ import type { Duplex } from "node:stream";
 import { z } from "zod";
 import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
+import { toLoad, watchTyping } from "./preview-page";
+import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
 import { shutContents, shutPartition, shutPreferences, soon } from "./shut-view";
 
@@ -93,8 +95,8 @@ export class Previews implements PreviewHost {
       if (entry.gone || entry.turn !== turn) return;
       this.put(entry);
       view.setVisible(true);
-      // One whose view was given up is opened where it was.
-      if (entry.asked !== port) this.load(entry, port, entry.asked === null && entry.state.port === port ? entry.state.path : "/");
+      const path = toLoad(entry.asked, entry.state, port);
+      if (path === null) entry.asked = port; else this.load(entry, port, path);
       this.trim();
     }).catch(() => this.tell(entry, { state: "failed", message: "预览没有开起来。" }));
   }
@@ -108,6 +110,9 @@ export class Previews implements PreviewHost {
   go(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): void {
     const entry = this.entry(spaceId, sessionId);
     void this.make(entry).then(() => { if (!entry.gone) this.load(entry, port, path); }).catch(() => undefined);
+  }
+  probe(spaceId: string, sessionId: string, { port, path }: { port: number; path: string }): Promise<boolean> {
+    return answersPage(() => this.deps.tunnel(spaceId, sessionId, port), port, path);
   }
   back(spaceId: string, sessionId: string): void {
     const history = this.found(spaceId, sessionId)?.view?.webContents.navigationHistory;
@@ -208,6 +213,8 @@ export class Previews implements PreviewHost {
     }
     entry.proxy?.close();
     entry.proxy = null; entry.made = null; entry.asked = null;
+    // What was typed went with the page. The view's own word that it went is no longer taken.
+    if (entry.state.typedAt !== null) this.tell(entry, { typedAt: null });
   }
   private trim(): void {
     const idle = [...this.entries].filter(([, entry]) => entry.view && !entry.shown).sort(([, a], [, b]) => a.used - b.used);
@@ -222,7 +229,8 @@ export class Previews implements PreviewHost {
       // Connections kept from the view before go to a proxy that is gone.
       await partition.closeAllConnections();
       await partition.setProxy({ proxyRules: `http=127.0.0.1:${proxy.port};https=127.0.0.1:${proxy.port}`, proxyBypassRules: "<-loopback>" });
-      const view = new WebContentsView({ webPreferences: shutPreferences(partition) });
+      // A page that comes does not take the cursor from what is being typed beside it: it opens by itself at times.
+      const view = new WebContentsView({ webPreferences: { ...shutPreferences(partition), focusOnNavigation: false } });
       view.setVisible(false);
       view.setBackgroundColor("#ffffff");
       this.wire(entry, view, proxy);
@@ -241,6 +249,8 @@ export class Previews implements PreviewHost {
     const contents = view.webContents;
     const say = (more: Partial<PreviewState>) => { if (entry.view === view) this.tell(entry, more); };
     shutContents(contents);
+    // Ahead of what says where the page is: the new address is not told with what was typed into the old one.
+    watchTyping(contents, say);
     contents.on("login", (event, _details, auth, callback) => {
       if (!auth.isProxy || auth.host !== "127.0.0.1" || auth.port !== proxy.port) return;
       event.preventDefault();
@@ -285,7 +295,7 @@ export class Previews implements PreviewHost {
 
   private load(entry: Entry, port: number, path: string): void {
     entry.asked = port;
-    this.tell(entry, { port, path, state: "loading", message: null, external: null });
+    this.tell(entry, { port, path, state: "loading", message: null, external: null, typedAt: null });
     // Joined as words: a path that starts with two slashes stays a path of this server.
     void entry.view?.webContents.loadURL(`http://localhost:${port}${path}`).catch(() => undefined);
   }
