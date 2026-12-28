@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { Document, Page } from "@evoloop/contracts";
+import type { RuleView } from "@evoloop/contracts/work-rules";
 import { ServiceError, type Api } from "../src/main/api";
 import { findDocuments, readShelf, shelfPages } from "../src/main/docs";
 import { affectedBy, sources } from "../src/main/resources";
 import { resourceFits } from "../src/main/shapes";
-import { ago, coverOf, firstWords, markOf, tabsShown, withoutTitle, type DocShelf } from "../src/shared/docs";
+import { ago, coverOf, firstWords, markOf, notRules, sameKind, tabNameOf, tabsShown, versionRead, withoutTitle, type DocShelf } from "../src/shared/docs";
 
 const projectId = randomUUID(), zone = "Asia/Shanghai";
 let count = 0;
@@ -41,7 +42,7 @@ test("the shelf: each kind under its tab, a Task's own text on none, what was pu
     doc({ kind: "discussion", title: "讨论" }), doc({ kind: "issue", title: "问题" }), doc({ kind: "brief", title: "简报" }), doc({ kind: "task", title: "任务正文" }), doc({ kind: "spec", title: "收起的", status: "archived" })];
   const shelf = await readShelf(listing(all).api, projectId);
   const titles = Object.fromEntries(Object.entries(shelf.tabs).map(([tab, rows]) => [tab, rows.map(row => row.title)]));
-  assert.deepEqual(titles, { daily: ["日报"], spec: ["方案"], review: ["复盘"], report: ["正式的报告"], talk: ["问题", "讨论"], other: ["简报"] });
+  assert.deepEqual(titles, { daily: ["日报"], spec: ["方案"], review: ["复盘"], report: ["正式的报告"], talk: ["问题", "讨论"], manual: [], other: ["简报"] });
   assert.equal(shelf.anyReport, true);
   assert.deepEqual(shelf.more, []);
   assert.equal(shelf.tabs.daily[0]!.reportDay, "2026-12-22");
@@ -124,7 +125,7 @@ test("the shelf is a resource: read from the list, stale when a document changes
   assert.ok(sources.docShelf);
   assert.ok(affectedBy({ kind: "object.changed", seq: 1, at: "", objectType: "document", objectId: randomUUID(), revision: 1, sessionId: null, seatId: null })
     .some(item => item.ref.name === "docShelf"));
-  const shelf: DocShelf = { tabs: { daily: [], spec: [], review: [], report: [], talk: [], other: [] }, more: [], anyReport: false };
+  const shelf: DocShelf = { tabs: { daily: [], spec: [], review: [], report: [], talk: [], manual: [], other: [] }, more: [], anyReport: false };
   assert.equal(resourceFits("docShelf", shelf), true);
   assert.equal(resourceFits("docShelf", { tabs: { daily: {} } }), false);
 });
@@ -182,4 +183,88 @@ test("on a service that cannot list them, with nothing under any tab, the whole 
   const none = listing([doc({ kind: null, title: "没写种类" }), doc({ kind: "task", title: "任务正文" })], 100, true).api;
   assert.deepEqual(tabsShown(await readShelf(none, projectId)), []);
   assert.deepEqual((await findDocuments(none, projectId, {})).items.map(row => row.title), ["没写种类"]);
+});
+
+/** The same service, with the rules it names (`task-methods`) and each document read by its id. */
+function keeping(documents: Document[], rules: RuleView[] | undefined, fails: { methods?: Error; documents?: Error } = {}) {
+  const { api } = listing(documents);
+  return { async read(path: string) {
+    const rest = path.replace(`/api/projects/${projectId}`, "");
+    if (rest === "/task-methods") { if (fails.methods) throw fails.methods; return { items: [], ...rules && { rules } }; }
+    const one = /^\/documents\/([^/?]+)$/.exec(rest)?.[1];
+    if (one === undefined) return api.read(path);
+    if (fails.documents) throw fails.documents;
+    const document = documents.find(item => item.id === one);
+    if (!document) throw new ServiceError(404, "NOT_FOUND", "Document");
+    return { document };
+  } } as unknown as Api;
+}
+const ruleOn = (document: Pick<Document, "id">, more: Partial<RuleView> = {}): RuleView => ({ name: "method-sample", documentId: document.id, members: "all", asks: "user",
+  ...{ state: "in_force", revisionId: randomUUID(), contentHash: "h", agreedBy: "user", agreedAt: "2026-12-20T00:00:00.000Z" }, ...more }) as RuleView;
+const rowsOf = (shelf: DocShelf) => shelf.tabs.manual.map(row => [row.title, markOf(row), row.unread ?? null]);
+
+test("手册: without rules, and on a service that names none, there is no such tab and every document stays where it was", async () => {
+  const all = [doc({ title: "方案" })];
+  for (const api of [keeping(all, undefined), keeping(all, undefined, { methods: new ServiceError(404, "HTTP_404", "old") })]) {
+    const shelf = await readShelf(api, projectId);
+    assert.deepEqual(shelf.tabs.manual, []);
+    assert.deepEqual(tabsShown(shelf), ["spec"]);
+    assert.equal(shelf.manualUnread, undefined);
+  }
+});
+
+test("手册: a rule that counts is listed there and nowhere else, after 讨论 and before 其他", async () => {
+  const counted = randomUUID(), rule = doc({ title: "改软件怎么做", adoptedRevisionId: counted, currentRevisionId: counted });
+  const shelf = await readShelf(keeping([rule, doc({ title: "方案" }), doc({ kind: "discussion" }), doc({ kind: "brief" })], [ruleOn(rule, { revisionId: counted })]), projectId);
+  assert.deepEqual(rowsOf(shelf), [["改软件怎么做", null, null]]);
+  assert.deepEqual(shelf.tabs.spec.map(row => row.title), ["方案"]);
+  assert.deepEqual(tabsShown(shelf), ["spec", "talk", "manual", "other"]);
+  assert.equal(sameKind(shelf, rule.id)!.name, "手册");
+  assert.equal(tabNameOf(shelf.tabs.manual[0]!, shelf.tabs.manual), "手册");
+  assert.equal(tabNameOf({ id: rule.id, kind: "spec", reportDay: null }, shelf.tabs.manual), "手册", "also as a search finds it");
+  assert.deepEqual(notRules([{ id: rule.id }, { id: "other" }], shelf.tabs.manual), [{ id: "other" }], "看全部 of the reports leaves it out too");
+});
+
+test("手册: what is read is the version that counts, and what was written after it is said to be not put out", async () => {
+  const counted = randomUUID(), rule = doc({ title: "改过还没点头", adoptedRevisionId: counted });
+  const shelf = await readShelf(keeping([rule], [ruleOn(rule, { revisionId: counted })]), projectId);
+  assert.deepEqual(rowsOf(shelf), [["改过还没点头", "改稿未发", null]]);
+  assert.equal(versionRead({ current: "最后写的", adopted: "算数的" }, true), "算数的");
+  assert.equal(versionRead({ current: "最后写的", adopted: "发出的" }, false), "最后写的", "any other document is read as it was last written");
+});
+
+test("手册: one nobody agreed to yet is a draft, read as written", async () => {
+  const rule = doc({ title: "没点过头", status: "draft" });
+  const shelf = await readShelf(keeping([rule], [ruleOn(rule, { state: "not_agreed" })]), projectId);
+  assert.deepEqual(rowsOf(shelf), [["没点过头", "草稿", null]]);
+  assert.equal(versionRead({ current: "写的", adopted: null }, true), "写的");
+});
+
+test("手册: one that was taken down is not listed, and with nothing else there is no tab", async () => {
+  const rule = doc({ title: "撤下的", status: "archived" });
+  const shelf = await readShelf(keeping([rule, doc({ title: "方案" })], [ruleOn(rule, { state: "taken_down" })]), projectId);
+  assert.deepEqual(shelf.tabs.manual, []);
+  assert.deepEqual(tabsShown(shelf), ["spec"]);
+});
+
+test("手册: one that cannot be read is listed and says so; nothing stands in its place", async () => {
+  const here = doc({ title: "原文对不上", adoptedRevisionId: randomUUID() }), gone = { id: randomUUID() };
+  const shelf = await readShelf(keeping([here], [ruleOn(here, { state: "unreadable", why: "原文和指纹对不上" }), ruleOn(gone, { name: "method-gone", state: "unreadable", why: "没有这份文档" })]), projectId);
+  assert.deepEqual(rowsOf(shelf), [["原文对不上", null, "原文和指纹对不上"], ["method-gone", null, "没有这份文档"]]);
+  assert.deepEqual(shelf.tabs.spec, []);
+  assert.equal(shelf.manualUnread, undefined, "read again only when something changes: the service has said what it is");
+});
+
+test("手册: where the rules or a rule's document cannot be read just now, the rest stands and it is read again", async () => {
+  const counted = randomUUID(), rule = doc({ title: "规矩", adoptedRevisionId: counted, currentRevisionId: counted });
+  const closed = new ServiceError(503, "CONFIGURATION_SECTION_CLOSED", "关着");
+  const without = await readShelf(keeping([rule, doc({ title: "方案" })], [], { methods: closed }), projectId);
+  assert.deepEqual(without.tabs.manual, []);
+  assert.deepEqual(without.tabs.spec.map(row => row.title).sort(), ["方案", "规矩"].sort());
+  assert.equal(without.manualUnread, true);
+  const half = await readShelf(keeping([rule], [ruleOn(rule, { revisionId: counted })], { documents: closed }), projectId);
+  assert.deepEqual(rowsOf(half), [["method-sample", null, "关着"]]);
+  assert.equal(half.manualUnread, true);
+  assert.equal(sources.docShelf.partial?.(half as never), true);
+  assert.equal(sources.docShelf.partial?.(without as never), true);
 });
