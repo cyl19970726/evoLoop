@@ -10,6 +10,7 @@ import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRec
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
 import { lastWords } from "../../../shared/docs";
+import { isDrawing } from "./drawn";
 import { planOf } from "./plan";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
@@ -198,7 +199,7 @@ export type Row =
   /** `live`: its Turn is running, so what is at work in it can be timed. */
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean; cut: string | null }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
-  | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
+  | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord; /** How its Turn stands; null: not among those read. */ turn: WorkspaceTurn["state"] | null }
   /** `last`: its last step. `at`: what it was at when it stopped. `plan`: what it had listed to do; null for none. `said`: the last line of what it said; "" for none.
    * `changed`: how many files the Turn changed. `tries`: how many times these words were sent to the model so far; null: not known. `again`: the saved
    * message the service sends again by itself, null for none; `retryAt`: when, null: not said. */
@@ -211,8 +212,8 @@ export type Row =
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
-/** What an agent does: a step, a thought, words of its own. */
-const did = (entry: WorkspaceEntry): boolean => entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "message" && entry.role === "assistant";
+/** What an agent does: a step, a thought, words of its own, a picture. */
+const did = (entry: WorkspaceEntry): boolean => entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "message" && entry.role === "assistant" || isDrawing(entry);
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
  * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on
@@ -333,7 +334,7 @@ export function rowBuilder() {
             else rows[drawn] = { ...row, at: (rows[drawn] as typeof row).at };
           }
           else if (entry.kind === "message") push({ kind: "answer", id: entry.id, sessionKey, entry, at: spoke }, entry.occurredAt);
-          else push({ kind: "record", id: entry.id, sessionKey, entry }, entry.occurredAt);
+          else push({ kind: "record", id: entry.id, sessionKey, entry, turn: turns.get(entry.turnId ?? "")?.state ?? null }, entry.occurredAt);
           // The words that handed the Task over come first, the card under them.
           if (brings && input) card(taskId!, entry.occurredAt);
         }
@@ -362,9 +363,10 @@ export function rowBuilder() {
       flush();
     }
     // Words back in the queue stand at the end where the record does not name their tries: the card of the last one goes under them.
+    // Not past another stop: that one is the latest.
     for (const [words, turn] of cards) {
       const from = rows.findIndex(row => row.id === `failure:${turn.id}`), to = from < 0 ? -1 : rows.findIndex(row => row.id === `message:${words}`);
-      if (to > from) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
+      if (to > from && !rows.slice(from + 1, to).some(row => row.kind === "failure")) { rows.splice(to, 0, ...rows.splice(from, 1)); times.splice(to, 0, ...times.splice(from, 1)); }
     }
     // Each receipt where it happened: before the first row that is later. One from before what has been read waits until that is read.
     for (const receipt of receipts) {
