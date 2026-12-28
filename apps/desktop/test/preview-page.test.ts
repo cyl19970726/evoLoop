@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { toLoad, watchTyping } from "../src/main/preview-page";
+import { toLoad, watchLoading, watchTyping } from "../src/main/preview-page";
 
 test("showing a port loads nothing over the page asked for, nor over one that moved itself to that port", () => {
   assert.equal(toLoad(3000, { port: 3000, path: "/a" }, 3000), null);
@@ -27,4 +27,18 @@ test("typing is told of keys alone, and goes with the page it was typed into", (
   assert.deepEqual(told("did-navigate", "http://localhost:3000/next", 200), ["gone"]);
   assert.deepEqual(told("did-fail-load", -105, "no name", "http://localhost:3000/", true), ["gone"]);
   assert.deepEqual(told("render-process-gone", { reason: "crashed" }), ["gone"]);
+});
+
+test("a load counts from when it began, so that what changed while it ran is not taken as seen", () => {
+  const contents = new EventEmitter();
+  let now = 100;
+  const began = watchLoading(contents, () => now);
+  const start = (more: object) => contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, ...more });
+  start({}); now = 200;
+  assert.equal(began(), 100);
+  // A move within the page and a load of a frame inside leave the page as it was loaded.
+  start({ isSameDocument: true }); start({ isMainFrame: false });
+  assert.equal(began(), 100);
+  start({});
+  assert.equal(began(), 200);
 });

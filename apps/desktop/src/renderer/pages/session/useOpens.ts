@@ -142,7 +142,9 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
       // Still on that first page, with nothing done in it, and nothing said about where to look meanwhile.
       const here = now.current, at = shown.current;
       if (!page || page.path === "/" || kept.watched.turn !== turn || kept.chosenIn === turn) return;
-      if (here.gone || !here.showing || here.held || at?.port !== root || at.path !== "/" || theirs()) { kept.asked.delete(name); return; }
+      // Not now: asked again when it can be. One that has left that first page meanwhile is not turned from where it went, and not asked again.
+      if (here.gone || !here.showing || here.held) { kept.asked.delete(name); return; }
+      if (at?.port !== root || at.path !== "/" || theirs()) return;
       here.open(page);
     });
   }, [ready, showing, held, root, paths, processes, key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -168,7 +170,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
       }
     }
   };
-  /** The web files a Turn wrote, in the order written as far as its steps tell; a command's are for the service to say. */
+  /** The web files a Turn wrote, in the order written as far as its steps tell; a command's and another tool's are for the service to say. */
   const writtenBy = async (turnId: string, steps: Array<Extract<WorkspaceEntry, { kind: "tool" }>>): Promise<string[]> => {
     const byStep = steps.flatMap(step => (step.files ?? []).flatMap(file => file.kind === "delete" ? [] : file.movedTo ?? file.path ?? []));
     const reply = await ask("scene.read", { spaceId, sessionId: session.sessionId, read: { name: "changes", range: "turn" } });
@@ -179,7 +181,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   };
   const showFile = async (kept: Kept, turnId: string, entries: readonly WorkspaceEntry[], changed: boolean) => {
     const chosen = kept.chosen, had = kept.watched.opened.size, steps = entries.flatMap(entry => entry.kind === "tool" ? [entry] : []);
-    if (!changed && !steps.some(step => step.files?.length || ["edit", "command"].includes(stepKind(step)))) return;
+    if (!changed && !steps.some(step => step.files?.length || ["edit", "command", "tool"].includes(stepKind(step)))) return;
     const written = await writtenBy(turnId, steps);
     if (!written.some(isWebFile)) return;
     // A server that answers with a page is what is looked at; the file is not put beside it. Where it answers is not always its first page: asked
@@ -219,7 +221,7 @@ export function useOpensPreview({ session, chat, ready, showing, held, open }: {
   };
 
   /** The person said which page: what was found and not gone to, or is still being asked about, is not put over it. */
-  const chose = useCallback(() => { const kept = memory.get(key); if (!kept) return; kept.chosen += 1; kept.chosenIn = kept.watched.turn; keep(kept, null); }, [key]);
+  const chose = useCallback((stay?: boolean) => { const kept = memory.get(key); if (!kept) return; kept.chosen += 1; kept.chosenIn = kept.watched.turn; if (!stay) keep(kept, null); }, [key]);
   /** The person turned to another tab, or put the right half away. */
   const touched = useCallback(() => { const kept = memory.get(key); if (kept) kept.watched.touched = true; }, [key]);
   /** They pressed the tab they stand on: what was found and kept from them is gone to. */

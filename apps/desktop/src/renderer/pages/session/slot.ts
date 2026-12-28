@@ -28,7 +28,7 @@ export interface SceneProps {
   /** The preview has something new that was not turned to: its tab is marked. */
   news?: boolean;
   /** The person said which page of the preview to look at: by a port in the terminal or on the task's page, or in the preview itself. */
-  chose?(): void;
+  chose?(stay?: boolean): void;
   /** The preview says while an element is being picked in it. */
   picking?(on: boolean): void;
   /** A tab says when a small box comes to stand on it, and when it goes. */
