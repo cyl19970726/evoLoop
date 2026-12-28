@@ -10,7 +10,7 @@ import { preconditionText } from "@evoloop/contracts/acceptance-convention";
 import { ArrowUpRight, Check, ExternalLink } from "lucide-react";
 import type { Failure } from "../../shared/bridge";
 import { sentPlace } from "../../shared/task-check";
-import type { TeamMember } from "../../shared/team";
+import { nameOf, type TeamMember } from "../../shared/team";
 import { clockTime, dayOf } from "../../shared/day";
 import { goalTitle } from "../../shared/goal-map";
 import { rowOf } from "../../shared/steps";
@@ -113,7 +113,7 @@ function Loaded({ detail: live, back, age, onOpenAgent, onOpenTask, full, onFull
   const asRead = taskRead.freshness === "current" && heard(map) && heard(meRead);
 
   /** Who an identity or a role is, as the sidebar calls it. */
-  const name = (id: string): string => id === me ? "你" : members.find(member => member.roleId === id || member.sessionIds.includes(id))?.name ?? id.replace(/^(?:role|agent)-/, "");
+  const name = (id: string): string => id === me ? "你" : nameOf(id, members) ?? id.replace(/^(?:role|agent)-/, "");
   const day = (at: string) => !zone ? "" : dayOf(at, zone) === dayOf(now, zone) ? clockTime(at, zone)
     : new Date(at).toLocaleDateString("zh-CN", { timeZone: zone, month: "numeric", day: "numeric" });
 

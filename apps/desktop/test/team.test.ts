@@ -4,6 +4,7 @@ import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SeatSummary } from "@evoloop/contracts/seats";
 import type { ObservedSession } from "@evoloop/contracts/session-observation";
 import { teamOf } from "../src/main/team";
+import { nameOf, rowFor } from "../src/shared/team";
 
 const role = (id: string, title: string, second: number, templateKey?: string) =>
   ({ id, state: "active", createdAtUtc: new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString(), proposal: { title, ...(templateKey ? { templateKey } : {}) } }) as unknown as RoleRecord;
@@ -70,4 +71,18 @@ test("a revision put aside leaves the Role in the team", () => {
 test("a Role never agreed to is not in the team, nor one that is leaving, left or refused", () => {
   assert.deepEqual(names([pending("a", "新提的", 1, "candidate", null), pending("b", "先放着的新职责", 2, "deferred", null),
     pending("c", "要退的", 3, "retirement-pending", agreed), pending("d", "退了的", 4, "retired", agreed), pending("e", "被拒的", 5, "rejected", null)]), []);
+});
+
+test("a Role that several seats share is called by the Role, never by the first of them", () => {
+  const roles = [role("a", "群助手", 1), role("b", "复盘", 2)], sessions = [session("s1", "a", 10), session("s2", "a", 5), session("other", "a", 1), session("s3", "b", 1)];
+  const seat = (number: number, name: string) => ({ seatId: `seat-${number}`, roleId: "a", name, createdAt: `2026-01-0${number}T00:00:00Z`, current: { sessionId: `s${number}` } });
+  const { members } = teamOf(roles, sessions, [], [seat(1, "甲 群助手"), seat(2, "乙 群助手")] as unknown as SeatSummary[]);
+  // A Session is one row's; a Role with one row is that row's.
+  assert.deepEqual(["s2", "b"].map(id => [rowFor(id, members)?.name, nameOf(id, members)]), [["乙 群助手", "乙 群助手"], ["复盘", "复盘"]]);
+  // Of the two, neither is named: the Role is, and nobody is there to open.
+  assert.deepEqual([rowFor("a", members), nameOf("a", members)], [undefined, "群助手"]);
+  // A list kept from before has no Role names: still not a number.
+  assert.equal(nameOf("a", members.map(({ roleName: _, ...member }) => member)), "智能体");
+  // A Session that no seat holds is nobody's here.
+  assert.deepEqual([rowFor("other", members), nameOf("other", members)], [undefined, undefined]);
 });
