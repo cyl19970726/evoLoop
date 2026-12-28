@@ -64,6 +64,8 @@ export interface OwnSession {
   next?: OwnSessionNextModel | null;
   /** Why the change asked for last did not come about, in plain words, and what answers instead. Gone with the next change that is asked for. */
   modelProblem?: string | null;
+  /** With `modelProblem`: what was asked for then, and `code` where more can be offered than those words (`ownSessionOldModelSpent`). */
+  modelRefused?: OwnSessionNextModel & { code: string | null } | null;
   state: OwnSessionState;
   /** One sentence in plain words, as seats write theirs. */
   problem: string | null;
@@ -134,6 +136,9 @@ export const ownSessionModelRefusals = {
   /** Its first Turn is not over. */
   firstTurn: "OWN_SESSION_FIRST_TURN",
 } as const;
+/** `OwnSession.modelRefused.code`: before it changes over the engine has the model before sum up what was said, and that one's quota is spent. The same change
+ * is refused again until there is quota; a new Session that goes on from this one (`continues`) needs nothing of it. */
+export const ownSessionOldModelSpent = "OWN_SESSION_OLD_MODEL_SPENT";
 /** The Session to go on from (`continues`) has a Turn running: wait for it, or stop it first. */
 export const ownSessionContinuedBusy = "OWN_SESSION_CONTINUED_BUSY";
 /** `plain` is taken only with nothing uncommitted. `expectedTree` is the one `ending` showed (null without a worktree):

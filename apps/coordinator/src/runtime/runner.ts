@@ -286,6 +286,11 @@ export class RuntimeRunner {
     const page=await this.runtime.listTurns(binding);
     return page.data.find(turn=>turn.observedCapabilities)?.observedCapabilities??null;
   }
+  /** Whether the engine kept anything of a Turn but the words it was asked with: a thought, a command, an answer. */
+  async answeredIn(session:RuntimeSessionRecord,nativeTurnId:string):Promise<boolean>{
+    const page=await this.runtime.listItems(await this.readBinding(session),nativeTurnId);
+    return page.data.some(item=>!["userMessage","contextCompaction"].includes(String(object(item)?.type)));
+  }
   async compactionBinding(principal:Principal, projectId:string, sessionId:string,
     expectedVersion:number, threadId:string):Promise<RuntimeBinding>{
     if(!hasDecisionAuthority(principal,projectId,'session')||!mayAccessSession(principal,projectId,sessionId)||
@@ -371,7 +376,7 @@ export class RuntimeRunner {
       !await this.deps.allowedCwd(session.projectId,session.cwd))
       throw new DomainError("FORBIDDEN","原 Session 的目标配置或目录没有当前精确授权。");
     const head=session.executionProfile.revision;
-    if(!command.reasoningEffort&&head.model===command.model)return;
+    if(command.reasoningEffort===undefined&&head.model===command.model)return;
     if(!this.runtime.isReady())throw new DomainError("RUNTIME_READ_UNAVAILABLE","原生执行服务不可读，未保存新配置；请恢复连接后重试。");
     try {
       const binding=bindingOf(session);

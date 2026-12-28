@@ -5,7 +5,9 @@ const id=z.uuid(), text=z.string().trim().min(1).max(4000), version=z.number().i
 const base={projectId:id,operationId:id};
 export const sessionRecoveryCommands=[
   z.strictObject({...base,type:z.literal('runtime.session.executionProfile.revise'),sessionId:id,
-    expectedVersion:version,expectedExecutionProfileRevisionId:id,model:text,reasoningEffort:text.optional(),
+    expectedVersion:version,expectedExecutionProfileRevisionId:id,model:text,
+    /** Null: none, the engine goes by its own default. Only for a Claude Session; left out, a Session that has one is refused. */
+    reasoningEffort:text.nullable().optional(),
     sandbox:z.literal('danger-full-access').default('danger-full-access'),
     approvalPolicy:z.literal('never').default('never'),evidenceRef:text,reason:text}),
   z.strictObject({...base,type:z.literal('runtime.session.recovery.resume'),sessionId:id,

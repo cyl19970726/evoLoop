@@ -29,12 +29,24 @@ export const isOwnSessionScope = (scope: string | undefined) => !!scope?.startsW
 
 /** What the service keeps about an own Session. `own-sessions.ts` is what clients see of it. */
 export type OwnSessionEndHow = "pull_request" | "discard" | "plain";
+/** A model with how deep it thinks; `effort` null is the engine's own default. */
+export interface OwnSessionChoice { model: string; name: string; effort: string | null }
+/**
+ * The change of model asked for last, until a Turn was answered with it: then there is nothing more to keep. When the engine does not take it the Session goes
+ * back to `from`, and this stays, with why, until the next change.
+ */
+export interface OwnSessionModelChange { from: OwnSessionChoice; to: OwnSessionChoice;
+  /** When it was written on the Session: a Turn that began later is one with `to`. */
+  at: string; refused: { why: string; code: string | null } | null }
 export interface OwnSessionRecord {
   projectId: string; id: string; seatId: string; sessionId: string; roleId: string;
   title: string; mode: OwnSessionMode;
   repository: { id: string; name: string; path: string } | null;
   branch: string | null; baseRef: string | null; baseCommit: string | null;
-  cwd: string; model: string; modelName: string; runtime: RuntimeProvider;
+  cwd: string; runtime: RuntimeProvider;
+  /** What its next Turn is asked with. The runtime Session's own profile is what counts; this is what one that has yet to be made gets. */
+  model: string; modelName: string; effort: string | null;
+  modelChange: OwnSessionModelChange | null;
   state: OwnSessionState; problem: string | null; endHow: OwnSessionEndHow | null;
   prepared: boolean; firstMessageId: string; owner: string;
   /** While ending: what the owner saw when they chose it, so that anything written after stops the ending. Null without a worktree. */
@@ -46,12 +58,16 @@ export interface OwnSessionRecord {
   attempts: number;
   version: number; createdAt: string; lastAt: string;
 }
-export type OwnSessionAction = "create" | "retry" | "rename" | "resume" | "end" | "pull_request" | "ask";
+export type OwnSessionAction = "create" | "retry" | "rename" | "resume" | "end" | "pull_request" | "ask" | "model";
 export interface OwnSessionOperation { operationId: string; ownSessionId: string; action: OwnSessionAction; requestHash: string; createdAt: string }
 
 /** Put aside or ending, an own Session takes up no words that wait; before its pull request they still go to the agent. */
 export const ownSessionSetAside = (value: Pick<OwnSessionRecord, "state" | "pullRequestMessageId">) =>
   value.state === "kept" || value.state === "ending" && !value.pullRequestMessageId;
+/** What the Session's next Turn is asked with, since when, and whether one has begun with it. `rejected`: the engine was told of it at once, and did not take it. */
+export interface OwnSessionModelNow { model: string; effort: string | null; since: string; begun: boolean; rejected: boolean }
+/** How a Turn went. */
+export interface OwnSessionTurnEnd { messageId: string; nativeTurnId: string | null; state: "dispatching" | "running" | "unknown" | "completed" | "failed"; failure: string | null; failureCategory: string | null; stopped: boolean }
 /** A Turn of the Session that is not known to be over. */
 export interface OwnSessionTurn {
   /** The Session message it is the Turn of; null for a Run. */
@@ -111,6 +127,10 @@ export interface OwnSessionReader {
   roleIds(): Promise<string[]>;
   /** What the Session is doing, by the same rule the event stream uses; `starting` while it has not been reserved. */
   activity(sessionId: string): Promise<ProjectSessionState>;
+  /** Null while the Session has no runtime Session. */
+  modelNow(sessionId: string): Promise<OwnSessionModelNow | null>;
+  /** Those begun since then, newest first and at most ten. */
+  turnsSince(sessionId: string, at: string): Promise<OwnSessionTurnEnd[]>;
   /** When something was last said to the seat. */
   lastSaid(seatId: string): Promise<string | null>;
   /** A question of this Session waits for the owner. */
