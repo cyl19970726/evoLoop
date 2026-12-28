@@ -60,8 +60,8 @@ export const failed = (step: Step): boolean => step.kind === "tool" && (step.sta
 
 /** Nothing says that it ended: it may have been left in the middle. */
 export const unfinished = (step: WorkspaceTool): boolean => step.exitCode === null && step.state !== "completed" && !failed(step);
-/** A command that was ended from outside, as the one at work is when the person stops: the engines write it down as one that failed, with no code of its own. */
-export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" && step.state === "failed" && (step.exitCode === null || step.exitCode < 0 || step.exitCode > 128);
+/** A command that was ended from outside, as the one at work is when the person stops: the engines write it down as one that failed, with no code of its own, or that of the signal. */
+export const killed = (step: WorkspaceTool): boolean => step.nativeKind === "commandExecution" && step.state === "failed" && (step.exitCode === null || step.exitCode < 0 || [130, 137, 143].includes(step.exitCode));
 /** The files a change names; "" for one the service keeps back. */
 export const filesOf = (step: WorkspaceTool): string[] => step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [];
 /** The files a Turn changed: as many as the service counted, else those its steps name and that went in. Of those kept back it is only known how many one step had. */
@@ -210,6 +210,8 @@ export type Row =
   /** The card of a Session that is held with no stopped Turn to say it on. */
   | { kind: "held"; id: string };
 
+/** What an agent does: a step, a thought, words of its own. */
+const did = (entry: WorkspaceEntry): boolean => entry.kind === "tool" || entry.kind === "reasoning" || entry.kind === "message" && entry.role === "assistant";
 const isStep = (entry: WorkspaceEntry): entry is Step => entry.kind === "tool" || entry.kind === "reasoning" && entry.readable && entry.body.trim() !== "";
 /**
  * The service's own bookkeeping, which means nothing to the person: an input it could not tie to a sender (the saved message is listed on
@@ -290,7 +292,8 @@ export function rowBuilder() {
         taken.add(id);
         const turn = first.turnId ? turns.get(first.turnId) : undefined;
         const running = group.some(step => step.state === "running") && turn?.state !== "interrupted", live = turn?.state === "running";
-        const cut = turn && badly(turn) ? group.find(step => step.kind === "tool" && killed(step) && step === segment.entries.findLast(item => item.kind === "tool" && item.turnId === turn.id))?.id ?? null : null;
+        const ends = turn && badly(turn) ? segment.entries.findLast(item => item.turnId === turn.id && did(item)) : undefined;
+        const cut = ends?.kind === "tool" && killed(ends) && group.includes(ends) ? ends.id : null;
         push({ kind: "group", id, steps: group, open, running, live, cut }, first.occurredAt);
         if (open) group.forEach((step, index) => {
           const stepId = `step:${step.id}`;
@@ -332,7 +335,7 @@ export function rowBuilder() {
             const words = its.filter((item): item is WorkspaceMessage => item.kind === "message" && item.role === "assistant");
             // A command left open is what was cut off, also where it went on talking meanwhile. Of any other step "not known how it ended" says nothing: a
             // search of the web never says, nor does any step of a Claude Turn that did not get done.
-            const at = last?.nativeKind === "commandExecution" && unfinished(last) ? last : its.findLast(item => item.kind === "tool" || item.kind === "reasoning" || item.kind === "message" && item.role === "assistant") ?? null;
+            const at = last?.nativeKind === "commandExecution" && unfinished(last) ? last : its.findLast(did) ?? null;
             push({ kind: "failure", id: `failure:${turn.id}`, turn, last, at, plan: its.findLast((item): item is WorkspaceRecord => item.kind === "plan" && planOf(item.body).steps.length > 0) ?? null,
               said: lastWords(words.findLast(item => !!item.body.trim())?.body ?? ""), changed: changedBy(turn, done) }, turn.completedAt ?? entry.occurredAt);
           }

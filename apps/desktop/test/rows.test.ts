@@ -76,6 +76,7 @@ test("a turn that was stopped keeps what it was at: the step left open, else the
   const misses = (entries: WorkspaceEntry[], turns = [off]) => rowBuilder()([segment(entries, turns)], closed, [], false).flatMap(row => row.kind === "group" ? [groupSummary(row.steps, row.running, row.cut).failures] : []);
   assert.deepEqual(misses([killed("a", 1), killed("b", 2)]), [1]);
   assert.deepEqual(misses([killed("a", 1), said("r", 2, "assistant", "再来"), ran("b", 3)]), [1, 0]);
+  assert.deepEqual(misses([killed("a", 1), said("r", 2, "assistant", "换个写法，")]), [1], "it had gone on to something else");
   assert.deepEqual(misses([killed("a", 1)], [turn("t1", { state: "completed" })]), [1]);
   // One that was killed long before is over.
   assert.deepEqual(stop([said("q", 0, "input", "做"), ran("k", 2, "Command", { nativeKind: "commandExecution", state: "failed", exitCode: 137 }), said("r", 3, "assistant", "换个写法")]), ["r", null]);

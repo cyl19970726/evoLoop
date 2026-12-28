@@ -243,6 +243,7 @@ test("a stop of one's own waits for words and not for a release", () => {
     assert.equal(stopCard(facts({ state, own: true })).mark, "amber", state);
     assert.deepEqual(stopCard(facts({ state, own: true })).button, stopCard(facts({ state })).button, state);
   }
+  assert.equal(stopCard(facts({ state: "released", own: true })).mark, "amber", "nor does it turn red by going on");
   // What has to be checked, and a pause of the model, are said as that whoever stopped it.
   for (const state of ["stuck", "provider"] as const) assert.equal(stopCard(facts({ state, own: true })).mark, "red", state);
 });

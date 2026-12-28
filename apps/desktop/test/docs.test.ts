@@ -156,6 +156,12 @@ test("the first words of a document are never a table's markup", () => {
   assert.equal(lastWords("Read v1.2 of a.ts. Now the tests"), "Now the tests");
   assert.equal(lastWords("按花种算：\n\n| 花 | 几单 |\n| --- | --- |\n| 玫瑰 | 12"), "按花种算：");
   assert.equal(lastWords("| 花 | 几单 |"), "");
+  // What stands in code or in an address ends no sentence, and what is no word is none.
+  for (const whole of ["给按钮的颜色加上 !important", "正在把 if (a !== b) 换成 if (a === b)", "正在看 https://shop.example/orders?id=3 这一页", "用 order?.total ?? 0 代替原来的写法", "按钮上的字改成\"接着做。\""])
+    assert.equal(lastWords(whole), whole);
+  assert.equal(lastWords("三处都改好了。🎉"), "三处都改好了。");
+  assert.equal(lastWords("Does it work? Trying it now"), "Trying it now");
+  assert.equal(lastWords("改好了!接着看下一处"), "接着看下一处");
 });
 
 test("a first heading that says the title again is not said twice", () => {
