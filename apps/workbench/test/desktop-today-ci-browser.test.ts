@@ -801,8 +801,8 @@ test("the goals page: what there is more of, and a narrow window", { skip, timeo
     for (const item of lit) { const box = (await item.boundingBox())!; assert.ok(box.x + box.width <= edge && box.y + box.height <= 700, JSON.stringify(box)); }
 
     // By keyboard to the goal a review is of: the keyboard is on the drawing it leads to.
-    await list.getByRole("button", { name: /回看/ }).first().press("Enter");
-    await page.getByText("等你回看").first().waitFor({ timeout: 3_000 });
+    await list.getByRole("button", { name: /统筹在数/ }).first().press("Enter");
+    await page.getByText("统筹在数").first().waitFor({ timeout: 3_000 });
     assert.equal((await focused(page)).canvas, true);
     await page.keyboard.press("Escape");
 

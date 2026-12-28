@@ -131,7 +131,8 @@ test("what is stuck: only what there is, with the Tasks it is about", () => {
   // Stages to be reviewed are there with or without Tasks, one line for a goal, and it leads there.
   const due = real.goals.filter(goal => real.stages.some(stage => stage.goalId === goal.id && stage.reviewForYou)), reviews = list.filter(item => item.goalId);
   assert.ok(due.length > 0); assert.deepEqual(reviews.map(item => [item.goalId, item.taskIds.length]), due.map(goal => [goal.id, 0]));
-  for (const item of reviews) assert.match(item.title, /要去网页工作台回看$/);
+  // Being looked back on is not the person's to do: it is said as it stands, in no colour of theirs.
+  for (const item of reviews) { assert.match(item.title, /统筹在数$/); assert.equal(item.place, null); }
   assert.deepEqual(stuck({ ...goalMap(0, now), stages: [] }, now), []);
   assert.equal(stuck({ ...real, truncated: true }, now)[0]!.title, `至少 ${at("waiting_you").length} 件等你`);
 });
