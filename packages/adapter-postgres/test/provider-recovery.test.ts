@@ -311,6 +311,11 @@ test('a gate opens with the first of two pauses that ends when the other one sto
     assert.equal((await release(await heldOf(''))).status,'applied');assert.equal((await gate(s))?.phase,'open');assert.match((await stopped(s))!,/kimi-for-coding 那个账号/);
     time+=1000;await changeTo(s,'gpt-6-sol');assert.equal(await stopped(s),null);assert.equal((await gate(s))?.phase==='blocked',false);
   }
+  { // Its own account is spent, with nothing to sum up, and the login of the engine ended for another one. The login is back first.
+    const [s,kimi]=[await session(),await session('codex',KIMI)],end=await begin(await send(kimi));await failTurn(await send(s),SPENT);
+    await end({status:'failed',error:turnFailure({message:'401 Unauthorized'},new Date(time)) as typeof SPENT});assert.equal((await gate(s))?.phase,'blocked');
+    assert.equal((await release(await heldOf(null))).status,'applied');assert.equal((await gate(s))?.phase,'open');assert.match((await stopped(s))!,/gpt-6-sol 那个账号/);
+  }
 });
 
 test('a gate that nobody gave another model since does not say that it opens by itself, also when its pause is over and it was not resumed',async()=>{
