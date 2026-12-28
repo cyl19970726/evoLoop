@@ -968,6 +968,9 @@ test("today: the Tasks stand in the piles 目标与任务 has them in, 在做 is
   assert.equal(await page.getByRole("region", { name: "目标" }).getByRole("listitem").innerText(), "订单页让对账的人一次办完");
 });
 
+const dayOfTurns = (turns: unknown[]) => read({ day: "2026-01-01", zone: "Asia/Shanghai", turns, said: [], owners: {}, after: { task: null, message: null }, whole: true });
+const nothingWritten = (tasks: ReadonlyArray<{ id: string }>) => Object.fromEntries(tasks.map(task => [`resource:taskFollowUp:${task.id}`, read({ followUp: null })]));
+
 test("today: what nobody has been at for three days is one folded line; a line opens its Task and a name the one who goes by it", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages(), dev = uuid(100), tester = uuid(101), ago = (days: number) => new Date(Date.parse(at(0)) - days * 86_400_000).toISOString();
@@ -985,6 +988,7 @@ test("today: what nobody has been at for three days is one folded line; a line o
     basis: null, proposal: null, deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null });
   const { page } = await open(t, dist, { chat: chatOf([], []), clock: at(20), resources: {
     [`resource:task:${tasks[1]!.id}`]: written(1), [`resource:task:${tasks[2]!.id}`]: written(2),
+    "resource:teamDay": dayOfTurns([]), ...nothingWritten(tasks),
     "resource:openWork": read({ more: false, tasks: rows.map(([, , since, , where], n) => ({ ...tasks[n]!, at: inHand(dev, { since, ...where }) })) }),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
     "resource:team": read({ members: [seat("m1", "开发甲", dev, sessionId), seat("m2", "独立体验", tester, uuid(202))] }),
@@ -1021,6 +1025,45 @@ test("today: what nobody has been at for three days is one folded line; a line o
   await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
   for (const name of ["放着没动 3 件", "在做 2 件", "等别人 1 件", "返工 0 件"]) await page.getByRole("region", { name, exact: true }).waitFor({ timeout: 5_000 });
   assert.match(await page.getByRole("region", { name: "放着没动 3 件" }).innerText(), /最久 13 天[\s\S]*订单导出成表格/);
+});
+
+test("today: what somebody is at, or a card asks the person about, is not left alone; what stands under a pile's name is what 目标与任务 has there", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), dev = uuid(100), tester = uuid(101), trying = uuid(202), ago = (days: number) => new Date(Date.parse(at(0)) - days * 86_400_000).toISOString();
+  const rows: Array<[string, string, string, object, object, string]> = [
+    ["订单导出成表格", "waiting_other", ago(13), { waitingOn: "独立体验" }, { step: "试", waits: "try", by: tester, from: dev }, "in_progress"],
+    ["花束图片能放大", "waiting_other", ago(8), { waitingOn: "独立体验" }, { step: "试", waits: "try", by: tester, from: dev }, "in_progress"],
+    ["退款要写原因", "rework", ago(5), {}, { waits: "again", back: true }, "in_progress"],
+    // Nobody has begun it: it waits for the first one, and 目标与任务 counts it with those that wait.
+    ["会员卡到期提醒", "waiting_other", ago(1), { waitingOn: "订单导出成表格", waitingTaskId: uuid(700) }, { step: "写清", waits: "task", task: { id: uuid(700), title: "订单导出成表格", over: null } }, "blocked"],
+    ["旧版下单页下线", "handed_over", ago(4), {}, { step: "真用过", waits: "use" }, "in_progress"],
+  ];
+  const tasks = rows.map(([title, , , , , state], n) => ({ id: uuid(700 + n), title, owner: dev, state }));
+  const seat = (id: string, name: string, roleId: string, session: string, state: string) => ({ id, name, roleId, chat: { sessionKey: `owned:${session}` }, sessionId: session, state, sessionIds: [session] });
+  const listOf = (more: boolean) => read({ more, tasks: rows.map(([, , since, , where], n) => ({ ...tasks[n]!, at: inHand(dev, { since, ...where }) })) });
+  const { page } = await open(t, dist, { chat: chatOf([], []), clock: at(20), resources: { ...nothingWritten(tasks),
+    "resource:openWork": listOf(false), "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
+    "resource:team": read({ members: [seat("m1", "开发甲", dev, sessionId, "idle"), seat("m2", "独立体验", tester, trying, "working")] }),
+    "resource:teamDay": dayOfTurns([{ id: "turn-1", sessionId: trying, from: at(10), to: null, last: at(15), taskId: tasks[0]!.id, title: tasks[0]!.title }]),
+    "resource:decisions": decided([{ ...request(["照现在的做", "先放着"]), title: "原因写几个字", detail: "原因写几个字", taskId: tasks[2]!.id }]),
+    "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
+      tasks: rows.map(([title, place, since, more], n) => ({ id: tasks[n]!.id, title, goalId: null, stageId: null, place, since, waitingOn: null, waitingTaskId: null, owner: dev, forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null, working: false, ...more })) }),
+  } });
+  await toToday(page);
+  const region = (name: string) => page.getByRole("region", { name, exact: true }), fold = region("放着没动").getByRole("button");
+  await fold.waitFor({ timeout: 5_000 });
+  assert.match(await fold.innerText(), /放着没动\s*1 件，最久 8 天/);
+  const titlesUnder = async (name: string) => (await region(name).locator("[data-doing]").allInnerTexts()).sort();
+  assert.deepEqual(await titlesUnder("等别人"), ["会员卡到期提醒", "订单导出成表格"].sort());
+  assert.deepEqual(await titlesUnder("返工"), ["退款要写原因"]);
+  // 目标与任务 counts under this name those closed with no use of them too, so 今天 gives no number with it.
+  assert.doesNotMatch(await region("交了，还没真用").getByRole("heading").innerText(), /件/);
+  await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+  for (const name of ["放着没动 1 件", "等别人 2 件", "返工 1 件"]) await page.getByRole("region", { name, exact: true }).waitFor({ timeout: 5_000 });
+  // Not all of the open work was read: no number of what is left alone is a total.
+  await push(page, "resource:openWork", listOf(true));
+  await toToday(page);
+  await page.waitForFunction(() => document.querySelector('section[aria-label="放着没动"] button')?.textContent?.trim() === "放着没动", undefined, { timeout: 5_000 });
 });
 
 test("today: back from a Task that no longer waits, its row says so in grey and is not in the number", { skip, timeout: 120_000 }, async t => {
