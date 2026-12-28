@@ -9,6 +9,8 @@ export interface PreviewHost {
   show(spaceId: string, sessionId: string, input: { port: number; rect: PreviewRect; width: number | null }): void;
   hide(spaceId: string, sessionId: string): void;
   go(spaceId: string, sessionId: string, input: { port: number; path: string }): void;
+  /** Whether that address of the session's answers with a web page; nothing is shown (main/preview-probe.ts). */
+  probe(spaceId: string, sessionId: string, input: { port: number; path: string }): Promise<boolean>;
   back(spaceId: string, sessionId: string): void;
   reload(spaceId: string, sessionId: string): void;
   /** A picture of the view, which stays until it is hidden. Null: there is nothing to take one of. */

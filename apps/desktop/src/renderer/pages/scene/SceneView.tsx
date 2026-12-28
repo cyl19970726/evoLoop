@@ -97,6 +97,7 @@ function Side(props: Props) {
               <button key={key} type="button" role="tab" aria-selected={key === tab} onClick={() => to(key)}
                 className={`flex flex-none items-center gap-1.5 border-b-2 px-3 text-small ${key === tab ? "border-foreground" : "border-transparent text-text-secondary hover:text-foreground"}`}>
                 <Icon size={14} aria-hidden="true" className={key === "pr" && work ? workClass : undefined} />{name}{key === "changes" && !!changed && <span className="tabular-nums">{changed}</span>}
+                {key === "preview" && props.news && tab !== "preview" && <><span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-running" /><span className="sr-only">有新的</span></>}
               </button>
             );
           })}
@@ -110,10 +111,10 @@ function Side(props: Props) {
         {none ? <p className="px-4 py-3 text-small">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
           {tab === "changes" && <Changes props={props} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
-          {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}
+          {tab === "terminal" && <TerminalTab props={props} port={next => { props.chose?.(); setPort(next); to("preview"); }} />}
           {tab === "files" && <Files props={props} read={current} chosen={file} choose={setFile} folds={folds} fold={setFolds}
             showChanges={path => { setFocus({ path }); if (!listed.data?.files.some(item => item.path === path)) setPicked(null); props.onTab("changes"); }} />}
-          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { setPort(next); to("preview"); }, toChanges: () => { to("changes"); setFromWork(true); }, open: url => io.openExternal(url) })
+          {tab === "pr" && props.own && (work ? props.workPanel!({ port: running, openPreview: next => { props.chose?.(); setPort(next); to("preview"); }, toChanges: () => { to("changes"); setFromWork(true); }, open: url => io.openExternal(url) })
             : <Pr sessionId={props.sessionId} own={props.own} />)}
         </>}
       </div>

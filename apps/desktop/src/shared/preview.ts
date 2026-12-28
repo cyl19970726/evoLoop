@@ -17,8 +17,12 @@ export interface PreviewState {
   external: string | null;
   /** When the page was last loaded, by this computer's clock. Null: none has been. */
   loadedAt: number | null;
+  /** When a key was last pressed in the page that stands here. Null: none has been, and nothing typed would be lost by leaving it. */
+  typedAt: number | null;
 }
-export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null };
+export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, typedAt: null };
+/** Of what a view is told of its own input, typing: what it leaves in a page is lost when the page is left. */
+export const typing = (type: string): boolean => type === "keyDown" || type === "rawKeyDown";
 
 /** `ask`: nothing was opened; this session has to be asked first. */
 export type PreviewOutside = "ask" | "opened";

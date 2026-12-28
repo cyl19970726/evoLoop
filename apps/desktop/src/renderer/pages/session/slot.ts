@@ -23,6 +23,12 @@ export interface SceneProps {
   point(next: Pointed | null): void;
   /** The person went to write in the chat's box with the small one empty: there is none for this pick. */
   away: boolean;
+  /** The preview has something new that was not turned to: its tab is marked. */
+  news?: boolean;
+  /** The person said which page of the preview to look at: by a port in the terminal or on the task's page, or in the preview itself. */
+  chose?(): void;
+  /** The preview says while an element is being picked in it. */
+  picking?(on: boolean): void;
   /** A tab says when a small box comes to stand on it, and when it goes. */
   boxed(stands: boolean): void;
   /** The small box says whether words are in it; what it said last stands while a long list has it out of the page. */
