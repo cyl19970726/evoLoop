@@ -14,10 +14,12 @@ const many = table(["一月", "二月", "三月", "四月", "五月", "六月", 
 /** How the table stands in the chat: what can be seen of it, and on how many lines the words of each cell are. */
 const look = (page: any) => page.locator("table").evaluate((found: HTMLTableElement) => {
   const box = found.parentElement!, room = box.getBoundingClientRect(), words = box.parentElement!.getBoundingClientRect();
-  const lines = (cell: Element) => { const range = document.createRange(); range.selectNodeContents(cell); return new Set([...range.getClientRects()].map(rect => Math.round(rect.bottom / 6))).size; };
   return { over: box.scrollWidth - box.clientWidth, wider: room.right - words.right, bar: box.offsetHeight - box.clientHeight - 2, page: document.documentElement.scrollWidth - innerWidth,
     hidden: [...found.querySelectorAll("td, th")].filter(cell => cell.getBoundingClientRect().right > room.right + 1).length,
-    lines: [...found.querySelectorAll("tbody tr")].map(line => [...line.children].map(lines)),
+    lines: [...found.querySelectorAll("tbody tr")].map(line => [...line.children].map(cell => {
+      const range = document.createRange(); range.selectNodeContents(cell);
+      return new Set([...range.getClientRects()].map(rect => Math.round(rect.bottom / 6))).size;
+    })),
     least: Math.min(...[...found.querySelectorAll("th")].map(cell => cell.getBoundingClientRect().width)) };
 });
 const shoot = async (page: any, name: string) => { if (process.env.EVOLOOP_TABLE_SHOTS) await page.screenshot({ path: `${process.env.EVOLOOP_TABLE_SHOTS}/${name}.png` }); };
