@@ -70,9 +70,19 @@ test("the desktop pages: who of the team was told what", { skip, timeout: 180_00
     assert.deepEqual(await lines(page), ["|跟别人说的|报给统筹的|到你的", "复盘|0|2|0", "A 群助手|22|12|0", "B 群助手|1|0|1", "C 群助手|8|0|0", "开发甲|17|4|1", "开发乙|1|0|0", "独立体验|1|0|0", "没算进来的|2 条，发的或收的不在团队里"]);
   });
 
-  await t.test("nothing written of the team: how many were said and why they are in no line, and no table with nobody in it", async t => {
-    const scene = itsTalk(), { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, decisions: [], resources: { ...scene.resources, "resource:teamFile": read({ sender: null, members: [], squads: [] }), "resource:decisions": read({ observedAt: at("14:41"), items: [], recentlyAnswered: [], recentlyExpired: [] }) } });
-    await toHeard(page); await page.getByText(/^今天没算进来的：\d+ 条，发的或收的不在团队里$/).waitFor({ timeout: 5_000 }); assert.equal(await levels(page).count() + await recent(page).count(), 0);
+  await t.test("no team file: that is why nobody can be told, and all there is to say; they are not said to be of no team. With the file it is counted, and one that was not read is not taken for none", async t => {
+    const scene = itsTalk(), file = scene.resources["resource:teamFile"], none = (page: any) => page.getByText("这个项目还没有队伍文件，认不出话是谁说的。装了就能看。", { exact: true });
+    // Questions came in as well, and by their Sessions some could be told of: a table of them alone would say that nobody told the lead anything.
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:teamFile": read({ sender: null, members: [], squads: [], lines: null, leadersHear: null }) } });
+    await toHeard(page); await none(page).waitFor({ timeout: 5_000 }); assert.equal(await levels(page).count() + await recent(page).count() + await page.getByText("不在团队里").count() + await page.getByText(/\d 条/).count() + await page.getByText("还没有谁").count(), 0);
+    await push(page, "resource:teamFile", file); await levels(page).waitFor({ timeout: 3_000 }); assert.equal(await none(page).count(), 0);
+    await push(page, "resource:teamFile", failed); await page.getByText("没读到", { exact: true }).waitFor({ timeout: 3_000 }); assert.equal(await none(page).count(), 0);
+  });
+
+  await t.test("a file, and all of today from identities it does not name: how many and why, and not that nobody said anything", async t => {
+    const scene = itsTalk({ squads: false }), day = scene.resources["resource:teamDay"] as { data: { said: object[] } }, strangers = day.data.said.slice(0, 3).map(one => ({ ...one, from: "as-nobody-here" }));
+    const { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, decisions: [], resources: { ...scene.resources, "resource:teamDay": { ...day, data: { ...day.data, said: strangers } }, "resource:decisions": read({ observedAt: at("14:41"), items: [], recentlyAnswered: [], recentlyExpired: [] }) } });
+    await toHeard(page); await page.getByText("今天没算进来的：3 条，发的或收的不在团队里", { exact: true }).waitFor({ timeout: 5_000 }); assert.equal(await levels(page).count() + await recent(page).count() + await page.getByText("还没有谁").count() + await page.getByText("队伍文件").count(), 0);
   });
 
   await t.test("what was not read is said to be so, and is no zero", async t => {
