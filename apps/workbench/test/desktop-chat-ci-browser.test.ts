@@ -408,7 +408,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
     const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map } });
     await toToday(page);
-    const row = page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "把导出改对" });
+    const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "把导出改对" });
     await row.getByText("停住了").waitFor({ timeout: 3_000 });
     assert.match(await row.innerText(), /开发甲 · 停住了/);
     assert.doesNotMatch(await row.innerText(), /返工/);
@@ -447,7 +447,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       deliveries: [{ id: uuid(700), createdAt: at(30), summary: "改好了", technicalResult: "passed" }], observations: [], closures: [], personalHandoff: null });
     const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail } });
     await toToday(page);
-    const row = page.getByRole("region", { name: "正在做" }).getByRole("listitem").filter({ hasText: "把导出改对" });
+    const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "把导出改对" });
     await row.getByText("停住了").waitFor({ timeout: 3_000 });
     await page.waitForFunction((key: string) => (window as any).subscribed.includes(key), `resource:task:${taskId}`, { timeout: 3_000 });
     await page.waitForTimeout(200);

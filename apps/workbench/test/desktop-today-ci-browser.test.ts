@@ -918,13 +918,13 @@ test("today: what waits for the person is listed once, under 等你, and is not 
     await still.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
     assert.doesNotMatch(await still.getByRole("heading").innerText(), /件/);
   }
-  // A decision taken off by this computer's clock and not yet confirmed: 等你 lists no Task, so none may leave 正在做.
+  // A decision taken off by this computer's clock and not yet confirmed: 等你 lists no Task, so none may leave the piles below it.
   const unsure = await open(t, dist, { chat: chatOf([], []), resources: { ...resources, "resource:decisions": { ...decided([]), data: { ...decided([]).data, unconfirmed: true } } } });
   await toToday(unsure.page);
   const listed = unsure.page.getByRole("region", { name: "正在做" });
   await listed.getByText(tasks[2]!.title).waitFor({ timeout: 5_000 });
   assert.equal(await unsure.page.getByRole("region", { name: "等你" }).getByText(tasks[0]!.title, { exact: true }).count(), 0);
-  assert.equal(await listed.getByRole("listitem").count(), 3);
+  assert.equal(await unsure.page.getByRole("main").locator("[data-doing]").count(), 3);
 });
 
 test("today: the Tasks stand in the piles 目标与任务 has them in, 在做 is the number of that pile, and an agent on none has no line", { skip, timeout: 120_000 }, async t => {
@@ -1007,8 +1007,7 @@ test("today: what nobody has been at for three days is one folded line; a line o
   await page.locator("main header h1", { hasText: "独立体验" }).waitFor({ timeout: 5_000 });
   await toToday(page);
   const line = region("等别人").getByRole("listitem");
-  const box = (await line.boundingBox())!;
-  await page.mouse.click(box.x + box.width - 90, box.y + box.height / 2);
+  await line.getByText("1 天").click();
   await page.locator("main header h1", { hasText: "首页换成冬天的花" }).waitFor({ timeout: 5_000 });
   await toToday(page);
   // Come back to from a Task opened out of the folded pile, the pile is open again.
@@ -1016,6 +1015,11 @@ test("today: what nobody has been at for three days is one folded line; a line o
   await page.locator("main header h1", { hasText: "订单导出成表格" }).waitFor({ timeout: 5_000 });
   await toToday(page);
   await rest.getByRole("listitem").first().waitFor({ timeout: 5_000 });
+  // The same piles with the same numbers on 目标与任务.
+  assert.match(await region("正在做").getByRole("heading").innerText(), /2 件/);
+  await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+  for (const name of ["放着没动 3 件", "在做 2 件", "等别人 1 件", "返工 0 件"]) await page.getByRole("region", { name, exact: true }).waitFor({ timeout: 5_000 });
+  assert.match(await page.getByRole("region", { name: "放着没动 3 件" }).innerText(), /最久 13 天[\s\S]*订单导出成表格/);
 });
 
 test("today: back from a Task that no longer waits, its row says so in grey and is not in the number", { skip, timeout: 120_000 }, async t => {
@@ -1376,7 +1380,7 @@ test("today: that whoever made it stands still is not said of a Task that is out
       { id: "m2", name: "验收甲", roleId: uuid(106), chat: { sessionKey: "owned:tried" }, sessionId: uuid(206), state: "idle", sessionIds: [uuid(206)] }] }) } });
   await toToday(page);
   await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
-  const doing = page.getByRole("region", { name: "正在做" });
+  const doing = page.getByRole("main").locator("ul:has([data-doing])");
   await doing.getByText("等开发乙").waitFor({ timeout: 5_000 });
   const rows = (await doing.getByRole("listitem").allInnerTexts()).map(text => text.replace(/\s+/g, " "));
   for (const one of cases) assert.match(rows.find(text => text.startsWith(one.title))!, one.said, one.why);
@@ -1396,13 +1400,14 @@ test("today: 停住了 is said of what stands with somebody, whoever's Task it i
     "resource:team": read({ members: [seat("m1", "开发甲", dev, "blocked", sessionId), seat("m2", "开发乙", dev, "working", other), seat("m3", "整理", tidy, "idle", uuid(203))] }) } });
   await toToday(page);
   await page.getByText("1 个停住了").waitFor({ timeout: 5_000 });
-  const doing = page.getByRole("region", { name: "正在做" });
+  const doing = page.getByRole("main");
   const rowOf = async (title: string) => (await doing.getByRole("listitem").filter({ hasText: title }).innerText()).replace(/\s+/g, " ");
   await doing.getByRole("listitem").filter({ hasText: given[2][0] }).getByText("停住了").waitFor({ timeout: 5_000 });
   // Who is named beside it is who stands still, not whose Task it is.
   for (const title of [given[0][0], given[2][0]]) assert.match(await rowOf(title), /开发甲 · 停住了/, title);
   for (const title of [given[1][0], given[3][0]]) assert.doesNotMatch(await rowOf(title), /停住了/, title);
-  assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2\b/);
+  // 在做 is the number of that pile, those that stand stopped among them, as on 目标与任务.
+  assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*4\b/);
 });
 
 test("today: what a Session of one's own does, while its role stands still, is said to be with that Session", { skip, timeout: 60_000 }, async t => {
@@ -1425,7 +1430,7 @@ test("today: what a Session of one's own does, while its role stands still, is s
   const { page } = await open(t, dist, scene(true));
   await toToday(page);
   await page.getByText("1 个停住了").waitFor({ timeout: 5_000 });
-  const doing = page.getByRole("region", { name: "正在做" });
+  const doing = page.getByRole("main").locator("ul:has([data-doing])");
   const rowOf = async (title: string) => (await doing.getByRole("listitem").filter({ hasText: title }).innerText()).replace(/\s+/g, " ");
   await doing.getByRole("listitem").filter({ hasText: tasks[0]!.title }).getByText("你的会话").waitFor({ timeout: 5_000 });
   for (const [n, task] of tasks.entries()) {
@@ -1477,7 +1482,7 @@ test("today: that who does it stands still is said before 返工, always with a 
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }) } });
   await toToday(page);
   await page.getByRole("region", { name: "开发甲停住了" }).waitFor({ timeout: 5_000 });
-  const doing = page.getByRole("region", { name: "正在做" });
+  const doing = page.getByRole("main").locator("ul:has([data-doing])");
   const rowOf = (title: string) => doing.getByRole("listitem").filter({ hasText: title });
   await rowOf(titles[1]!).getByText("停住了").waitFor({ timeout: 5_000 });
   for (const title of titles.slice(0, 2)) {
