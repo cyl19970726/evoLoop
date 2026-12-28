@@ -102,6 +102,12 @@ test("the development server is reached over the session's own tunnel, which car
   assert.match(await joined(proxy, `localhost:${port}`), /答 \/socket/);
 });
 
+test("the files of the working directory are asked for over a way of the service's own", async t => {
+  const { proxy, tunnels } = await scene(t);
+  await through(proxy, "http://page.localhost/index.html");
+  assert.ok(tunnels[0]!.path.endsWith(`/sessions/${session}/scene/page/tunnel`), tunnels[0]!.path);
+});
+
 test("without the password nothing is done, and another port, another machine or plain http outside are refused", async t => {
   const { port, proxy, tunnels, asked, refused } = await scene(t);
   for (const headers of [{} as Record<string, string>, { "proxy-authorization": "Basic cHJldmlldzpubw==" }]) assert.equal((await through(proxy, `http://localhost:${port}/`, headers)).status, 407);

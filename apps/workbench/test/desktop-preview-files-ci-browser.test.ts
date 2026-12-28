@@ -1,0 +1,140 @@
+// Web files with no server: after a Turn that wrote one the preview shows it, and a reply's link to one shows that one. See
+// desktop-pages-harness.ts; the native view and the service that hands the files out are not here, only what the page asks of them.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, stood } from "./desktop-pages-harness";
+
+const session = (n: number, title: string) => ({ projectId: uuid(1), id: uuid(600 + n), seatId: uuid(700 + n), sessionId: uuid(800 + n), sessionKey: `owned:${uuid(800 + n)}`,
+  title, mode: "branch_new", repository: { id: "r", name: "示例仓库" }, branch: "fix/x", model: { model: "m", name: "示例模型", runtime: "claude" }, state: "open", problem: null,
+  firstMessage: null, activity: "working", waitingYou: false, changes: null, pullRequest: null, createdAt: at(0), lastAt: at(1), version: 1 });
+const nothing = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null };
+const own = { "resource:ownOptions": read({ allowed: true, reason: null, repositories: [], models: [], terminal: false }),
+  "resource:ownSessions": read([session(1, "做个小店页面")]), preview: nothing };
+
+const asked = words("q", "做个页面");
+const edit = (...paths: string[]) => ({ id: "e1", turnId: "t1", nativeItemId: "e1", kind: "tool", name: "File change", summary: "Changed", preview: paths.join(", "), state: "completed",
+  exitCode: null, durationMs: 1, occurredAt: at(1), origin: null, files: paths.map(path => ({ path, kind: "add", added: 1, removed: 0 })) });
+const command = { id: "c1", turnId: "t1", nativeItemId: "c1", kind: "tool", name: "Command", summary: "Command", preview: "python3 build.py", state: "completed",
+  exitCode: 0, durationMs: 1, occurredAt: at(1), origin: null };
+const reply = (body: string) => ({ ...words("a", body), role: "assistant" });
+const chat = (running: boolean, ...more: unknown[]) => chatOf([asked, ...more], [turn(running ? { state: "running", completedAt: null } : {})], { session: running ? "working" : "idle" });
+const listening = (...ports: Array<[port: number, minute: number]>) => ({ commands: [], unavailable: null, check: null, asOf: at(10),
+  services: ports.map(([port, minute]) => ({ pid: port, name: "node", port, since: at(minute), by: "session" })) });
+const changes = (...paths: string[]) => ({ range: "turn", turnId: "t1", base: null, branch: null, files: paths.map(path => ({ path, change: "add", added: 1, removed: 0, patch: null, patchTruncated: false })),
+  truncated: false, asOf: at(2), tree: null, unavailable: null, undo: { available: false, reason: "", restore: null } });
+const tree = { items: [], truncated: false, root: "/work/shop" };
+
+test("the desktop pages: a web file is shown where no server is", { skip, timeout: 180_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+
+  async function entered(t: Parameters<typeof open>[0], reads: Record<string, unknown> = {}, said: ReturnType<typeof chat> = chat(true)) {
+    const opened = await open(t, dist, { chat: said, resources: own, sceneReads: { processes: listening(), tree, ...reads } }), { page } = opened;
+    await page.evaluate((text: string) => {
+      const bridge = (window as any).evoloop, request = bridge.request;
+      bridge.request = async (name: string, input: unknown) => { const answer = await request(name, input); return name === "place.read" ? { ok: true, value: { text } } : answer; };
+    }, JSON.stringify({ open: true, wide: false, tab: "changes", pointed: null }));
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /做个小店页面/ }).click();
+    await page.getByRole("heading", { name: "做个小店页面" }).waitFor({ timeout: 5_000 });
+    await page.getByText("做个页面").waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "processes"), undefined, { timeout: 5_000 });
+    await settle(page);
+    return opened;
+  }
+  async function settle(page: any) {
+    await stood(page);
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.waitForTimeout(100);
+  }
+  async function says(page: any, running: boolean, ...more: unknown[]) {
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(running, ...more)) });
+    await settle(page);
+  }
+  const tab = (page: any, name: string | RegExp, selected?: boolean) => page.getByRole("tab", { name, ...selected === undefined ? {} : { selected } });
+  const wentTo = (page: any, count: number) => page.waitForFunction((n: number) => (window as any).sent.filter((item: any) => item[0] === "preview.go").length >= n, count, { timeout: 5_000 });
+  const gone = async (sent: (name: string) => Promise<any[]>) => (await sent("preview.go")).map(input => [input.port, input.path, input.keep]);
+
+  await t.test("a Turn that wrote a web page, with no server, shows it, under its file name", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html", "cart.css") });
+    await says(page, true, edit("index.html", "cart.css"));
+    assert.deepEqual(await gone(sent), [], "not while it runs");
+    await says(page, false, edit("index.html", "cart.css"), reply("做好了。"));
+    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
+    await wentTo(page, 1);
+    assert.deepEqual(await gone(sent), [[0, "/index.html", true]]);
+    await push(page, "preview", { ...nothing, port: 0, path: "/index.html", loadedAt: 1 });
+    await settle(page);
+    assert.equal(await page.getByRole("textbox", { name: "地址" }).inputValue(), "index.html");
+    assert.equal(await page.getByRole("button", { name: "在浏览器里打开" }).isDisabled(), true);
+    await says(page, false, edit("index.html", "cart.css"), reply("做好了。"));
+    assert.equal((await gone(sent)).length, 1, "once");
+  });
+
+  await t.test("the one the reply links to is shown, by a full path too", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html", "web/关于.html") });
+    await says(page, true, edit("index.html", "web/关于.html"));
+    await says(page, false, edit("index.html", "web/关于.html"), reply("打开 [关于页](/work/shop/web/%E5%85%B3%E4%BA%8E.html) 看看"));
+    await wentTo(page, 1);
+    assert.deepEqual(await gone(sent), [[0, "/web/%E5%85%B3%E4%BA%8E.html", true]]);
+  });
+
+  await t.test("what a command wrote is asked of the service, and of several the index comes first", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("a.html", "site/index.html", "site/x.html") });
+    await says(page, true, command);
+    await says(page, false, command, reply("生成好了。"));
+    await wentTo(page, 1);
+    assert.deepEqual(await gone(sent), [[0, "/site/index.html", true]]);
+  });
+
+  await t.test("a server that answers is looked at, not the file; one that comes later takes the preview from the file", async t => {
+    const first = await entered(t, { processes: listening([3000, -30]), "changes:turn": changes("index.html") });
+    await says(first.page, true, edit("index.html"));
+    await says(first.page, false, edit("index.html"), reply("改好了。"));
+    await first.page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe" && item[1].port === 3000), undefined, { timeout: 5_000 });
+    await settle(first.page);
+    assert.deepEqual(await gone(first.sent), []);
+
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
+    await says(page, true, edit("index.html"));
+    await says(page, false, edit("index.html"), reply("做好了。"));
+    await wentTo(page, 1);
+    await page.evaluate((value: unknown) => { (window as any).sceneReads.processes = value; }, listening([3000, 1]));
+    await push(page, "scene", { what: ["processes"] });
+    await wentTo(page, 2);
+    assert.deepEqual((await gone(sent))[1], [3000, "/", true]);
+  });
+
+  await t.test("somebody who turned to another tab in the Turn gets the mark alone", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html") });
+    await says(page, true, edit("index.html"));
+    await tab(page, "文件").click();
+    await says(page, false, edit("index.html"), reply("做好了。"));
+    await tab(page, /预览.*有新的/).waitFor({ timeout: 5_000 });
+    assert.deepEqual(await gone(sent), []);
+    await tab(page, /预览/).click();
+    await wentTo(page, 1);
+    assert.deepEqual(await gone(sent), [[0, "/index.html", true]]);
+  });
+
+  await t.test("a Turn over before the page was looked at opens nothing", async t => {
+    const { page, sent } = await entered(t, { "changes:turn": changes("index.html") }, chat(false, edit("index.html"), reply("做好了。")));
+    await page.waitForTimeout(500);
+    assert.deepEqual(await gone(sent), []);
+    assert.deepEqual(await sent("preview.probe"), []);
+  });
+
+  await t.test("a link to a web page shows that page; where the service cannot hand files out it is read among them", async t => {
+    const said = chat(false, edit("about.html"), reply("[看页面](/work/shop/about.html)"));
+    const { page, sent } = await entered(t, {}, said);
+    await page.getByRole("button", { name: "看页面", exact: true }).click();
+    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
+    await wentTo(page, 1);
+    assert.deepEqual(await gone(sent), [[0, "/about.html", undefined]]);
+    await page.evaluate(() => { (window as any).notPages = [0]; });
+    await tab(page, "改动").click();
+    await page.getByRole("button", { name: "看页面", exact: true }).click();
+    await tab(page, "文件", true).waitFor({ timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "scene.read" && item[1].read.name === "file" && item[1].read.path === "about.html"), undefined, { timeout: 5_000 });
+    assert.equal((await gone(sent)).length, 1);
+  });
+});
