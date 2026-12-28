@@ -137,6 +137,8 @@ function plainLines(body: string): string[] {
 }
 
 export const firstWords = (body: string): string => plainLines(body)[0] ?? "";
+/** Its last line of words: where somebody who was stopped in the middle had got to. */
+export const lastWords = (body: string): string => proseOf(body).map(line => asWords(line.text)).filter(Boolean).at(-1) ?? "";
 
 /** The body without a first heading that only says the title again: it stands above already. */
 export function withoutTitle(body: string, title: string): string {

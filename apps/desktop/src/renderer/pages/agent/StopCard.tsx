@@ -10,7 +10,7 @@ import { NotDone } from "../../shell/NotDone";
 import { Buddy } from "./Buddy";
 import { goOnWords } from "./goOn";
 import type { Hold } from "./Release";
-import { stepTarget, stoppedWords } from "./rows";
+import { stoppedWords } from "./rows";
 import { sayHint, stopCard, type Card } from "./stop";
 import type { Failure } from "./stoppedWork";
 import { refusalWords } from "./words";
@@ -55,7 +55,7 @@ export function cardOf(hold: Hold | null, failure: Failure | null, byYou: boolea
   const status = last?.kind === "tool" ? last.state : null;
   return stopCard({
     state: hold?.state ?? null, reading: hold?.reading ?? "read", cause: words?.title ?? hold?.cause ?? null, service: hold?.service ?? null,
-    ...hold?.pausedFor && { pausedFor: hold.pausedFor }, after: last?.kind === "tool" ? stepTarget(last) : null,
+    ...hold?.pausedFor && { pausedFor: hold.pausedFor },
     halfDone: hold?.halfDone ?? (status === "running" || status === "interrupted" || status === "unknown" || status === "pending"),
     own, retry: words?.retry ?? true, next: words?.next ?? "",
   });

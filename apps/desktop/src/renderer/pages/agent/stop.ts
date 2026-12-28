@@ -35,8 +35,6 @@ export interface Facts {
   service: string | null;
   /** Which pause of the model it is, where the service says. */
   pausedFor?: "quota" | "login";
-  /** The step it got to: the command, the file. */
-  after: string | null;
   /** The last step may or may not have happened. */
   halfDone: boolean;
   /** The person stopped it. */
@@ -49,14 +47,14 @@ export interface Facts {
 const half = "上一步可能做了一半";
 const paused = { quota: "额度用完", login: "登录失效" } as const;
 
-export function stopCard({ state, reading, cause, service, pausedFor, after, halfDone, own, retry, next }: Facts): Card {
+export function stopCard({ state, reading, cause, service, pausedFor, halfDone, own, retry, next }: Facts): Card {
   const title = cause ?? "停住了", halfLine = halfDone ? half : null;
   if (state === "released") return { mark: "red", title, button: null, line: "可以接着做了，正在按顺序送出。" };
   if (state === "resuming") return { mark: "spin", title: "正在接上", button: null, line: null };
   // Their own stop: the card stays as it was while why it is held is read.
   const theirs = state === "words" || own && (state === null || state === "unread");
   if (state !== null && !theirs && reading === "reading") return { mark: "spin", title: "", button: null, line: null };
-  if (theirs) return { mark: "amber", title: after ? `停在 ${after} 之后` : "停下了", button: "say", line: halfLine };
+  if (theirs) return { mark: "amber", title: "停下了", button: "say", line: halfLine };
   // Nothing is known of what holds it: only why it stopped.
   if (reading === "late") return { mark: "red", title, button: null, line: null };
   if (state === null) return { mark: "red", title, button: retry ? "say" : null, line: halfLine ?? (retry ? null : next) };

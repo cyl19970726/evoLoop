@@ -32,7 +32,7 @@ function diskCard({ freeBytes, minimumBytes }: NonNullable<HostHealth["disk"]>) 
 }
 /** Whether it is old, and by how much, goes by when that was read: from an old copy it is not known that none was made since. */
 function backupCard({ state, lastGoodAt }: NonNullable<HostHealth["backup"]>, readAt: number, now: number, zone: string | null) {
-  if (state === "none") return { look: "none" as const, icon: null, words: "服务不知道备份在哪" };
+  if (state === "none") return { look: "none" as const, icon: null, words: "还没设备份" };
   if (state === "never") return { look: "wrong" as const, icon: TriangleAlert, words: "还没有一次好的备份" };
   if (state === "unknown" || !lastGoodAt) return { look: "unsure" as const, icon: TriangleAlert, words: "备份好没好读不出来" };
   const beside = zone && dayOf(lastGoodAt, zone) === dayOf(now, zone) ? `今天 ${clockTime(lastGoodAt, zone)}` : readTime(lastGoodAt, zone, now);

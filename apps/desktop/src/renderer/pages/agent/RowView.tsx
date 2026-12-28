@@ -5,7 +5,7 @@ import { useContext, useEffect, type ReactNode, useMemo, useRef } from "react";
 import { ownSessionPullRequestTexts } from "@evoloop/contracts/own-sessions";
 import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceMessage, WorkspaceRecord } from "@evoloop/contracts/session-timeline";
-import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, X } from "lucide-react";
+import { Check, ChevronRight, CircleHelp, CornerDownRight, FileText, GitCompare, Quote, X } from "lucide-react";
 import { WayIcon } from "./HowToSend";
 import { useRise, type Rise } from "./rise";
 import { Standing } from "./Standing";
@@ -194,7 +194,7 @@ function Group({ row }: { row: Extract<Row, { kind: "group" }> }) {
       <button type="button" aria-expanded={row.open} onClick={() => toggle(row.id)}
         className="group/steps flex min-h-7 max-w-full items-center gap-1.5 rounded-sm text-left text-label text-muted-foreground hover:text-foreground">
         <span className="min-w-0 truncate">{words}</span>
-        {failures > 0 && <span className="flex-none text-destructive">{failures} 步失败</span>}
+        {failures > 0 && <span className="flex-none">· {failures} 步没成</span>}
         <ChevronRight size={12} aria-hidden="true" className={`flex-none transition-transform duration-150 ${row.open ? "rotate-90" : ""}`} />
       </button>
     </div>
@@ -357,7 +357,7 @@ const times = (tried: Step[]): Map<string, number> => tried.reduce((seen, step) 
 
 /** A Turn that did not get done. `latest`: given to the one nothing has followed, which says what happens now and has the button. */
 function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; latest: Latest | null }) {
-  const { turn, tried, last } = row, { byYou, sessionId } = useChatActions(), settles = useSettles();
+  const { turn, tried, last } = row, { byYou, sessionId } = useChatActions(), settles = useSettles(), openFile = useContext(OpenFile);
   // An older one is history: what it was about, and nothing to do or to wait for.
   const card = latest?.card ?? cardOf(null, row, byYou.has(turn.id))!;
   const own = card.mark === "amber" && !turn.failure, failure = turn.failure, hold = latest?.hold ?? null;
@@ -365,9 +365,12 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
   return (
     <section ref={settles} aria-label="这一轮停了" className="my-2.5 flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <CardHead card={card} go={latest?.go ?? null} watch={!!latest?.boxed} now={!!latest} />
-      {/* Where it stopped. A last step that did not pass is in the list below already; the title of one's own stop says it. */}
+      {/* One's own stop: how far it had got, by its own last words and by what it changed. Its steps are above, and a command says neither. */}
+      {own && row.said && <p className="flex min-w-0 items-start gap-2"><Quote size={13} role="img" aria-label="停下前说的" className="mt-[5px] flex-none text-muted-foreground" /><span className="line-clamp-2 min-w-0" title={row.said}>{row.said}</span></p>}
+      {own && row.changed > 0 && <Changed count={row.changed} open={latest && openFile ? () => openFile(null) : null} />}
+      {/* Where it stopped. A last step that did not pass is in the list below already. */}
       {last && !failed(last) && !own && <p className="flex min-w-0 items-center gap-2 text-label"><span className="flex-none text-muted-foreground">停在{stepVerbs[stepKind(last)]}</span><span className="min-w-0 truncate font-mono">{stepTarget(last)}</span></p>}
-      {tried.length > 0 && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
+      {!own && tried.length > 0 && <ul aria-label="没过的步骤" className="overflow-hidden rounded-md border border-border">
         {[...times(tried)].slice(-3).map(([target, count]) => <li key={target} className="flex items-center gap-2.5 border-t border-border px-3 py-1.5 text-label first:border-t-0">
           <X size={13} aria-hidden="true" className="flex-none text-destructive" />
           <span className="min-w-0 flex-1 truncate font-mono">{target}</span>
@@ -389,6 +392,13 @@ function Failure({ row, latest }: { row: Extract<Row, { kind: "failure" }>; late
       </details>}
     </section>
   );
+}
+
+/** How many files the stopped Turn changed. `open`: the changes beside the chat, which are those of the latest Turn; null: they are not to be had, or are of a later one. */
+function Changed({ count, open }: { count: number; open: (() => void) | null }) {
+  const words = <><GitCompare size={13} aria-hidden="true" className="flex-none text-muted-foreground" />改了 {count} 个文件</>;
+  return open ? <button type="button" onClick={open} className="flex w-fit items-center gap-2 rounded-sm text-label hover:text-foreground hover:underline">{words}<ChevronRight size={12} aria-hidden="true" className="text-muted-foreground" /></button>
+    : <p className="flex items-center gap-2 text-label">{words}</p>;
 }
 
 /** Held with no stopped Turn to say it on. */

@@ -119,10 +119,22 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     }
   });
 
-  await t.test("one's own stop: where it stopped, and the button says go on", async t => {
-    const chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" });
+  await t.test("one's own stop: how far it had got, by its last words and what it changed; no command; and the button says go on", async t => {
+    const said = { ...words("a", "看过三处写法。\n\n接着把 **导出** 那一处改成一次写完。"), role: "assistant", author: { kind: "session", id: "s", label: "开发甲" } };
+    const edit = { ...step(2), nativeKind: "fileChange", name: "File change", preview: "2 个文件", exitCode: null, files: ["src/export.ts", "src/save.ts"].map(path => ({ path, kind: "update", added: 3, removed: 1 })), changeTotals: { files: 2, added: 6, removed: 2 } };
+    const missed = { ...step(1), preview: "cat notes/plan.md", state: "failed", exitCode: 1 };
+    const chat = chatOf([words("q", "把导出跑过"), said, missed, edit], [turn({ state: "interrupted" })], { session: "blocked" });
     const { page, sent } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
-    await card(page).getByRole("heading", { name: "停在 step 1 之后" }).waitFor({ timeout: 5_000 });
+    await card(page).getByRole("heading", { name: "停下了", exact: true }).waitFor({ timeout: 5_000 });
+    await card(page).getByText("接着把 导出 那一处改成一次写完。", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await card(page).getByText(/cat notes/).count(), 0, "no command on the card");
+    assert.equal(await card(page).getByRole("list").count(), 0);
+    // In the folded line a step that did not come off is of the colour of the words beside it.
+    const folded = page.getByRole("button", { name: /1 步没成/ });
+    assert.deepEqual(await folded.locator("span").evaluateAll((spans: Element[]) => [...new Set(spans.map(span => getComputedStyle(span).color))]).then((colors: string[]) => colors.length), 1);
+    if (process.env.EVOLOOP_STOP_SHOTS) { await stood(page); await page.screenshot({ path: `${process.env.EVOLOOP_STOP_SHOTS}/own-stop.png` }); }
+    await card(page).getByRole("button", { name: "改了 2 个文件" }).click();
+    await page.getByRole("tab", { name: /改动/ }).and(page.locator("[aria-selected=true]")).waitFor({ timeout: 3_000 });
     await inCard(page);
     await stood(page);
     await card(page).getByRole("button", { name: "接着做", exact: true }).click();

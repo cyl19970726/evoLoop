@@ -211,7 +211,7 @@ test("the desktop pages: what the team did today", { skip, timeout: 180_000 }, a
     assert.deepEqual([await text(0), await text(1)], ["磁盘还剩 47 GB", "2 天没有好的备份了 12月30日 05:30"]);
     assert.deepEqual([await line(0), await line(1)], [await token(page, "--border-strong"), await token(page, "--danger")]);
     // What is not known is never said to be good, nor bad.
-    for (const [state, words, red] of [["never", "还没有一次好的备份", true], ["none", "服务不知道备份在哪", false], ["unknown", "备份好没好读不出来", false]] as const) {
+    for (const [state, words, red] of [["never", "还没有一次好的备份", true], ["none", "还没设备份", false], ["unknown", "备份好没好读不出来", false]] as const) {
       await tell({ freeBytes: null, minimumBytes: null }, { state, lastGoodAt: null }); await part.getByText(words).waitFor({ timeout: 3_000 });
       assert.equal(await line(1) === await token(page, "--danger"), red, words); assert.equal(await text(0), "磁盘还剩多少读不出来"); assert.equal(await line(0), await token(page, "--border-strong"));
       if (state === "unknown") for (const n of [0, 1]) assert.deepEqual([await ink(card(n).locator("b")), await ink(card(n).locator("svg"))], [await token(page, "--text"), await token(page, "--warning")], "only the sign is coloured");

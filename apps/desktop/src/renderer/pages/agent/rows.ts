@@ -9,6 +9,7 @@ import type { SessionKey } from "@evoloop/contracts/session-work";
 import type { WorkspaceEntry, WorkspaceMessage, WorkspaceReasoning, WorkspaceRecord, WorkspaceTool, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment, OutgoingMessage } from "../../../shared/bridge";
 import { dayOf, midnightOf, type Zone } from "../../../shared/day";
+import { lastWords } from "../../../shared/docs";
 
 export type Step = WorkspaceTool | WorkspaceReasoning;
 export type StepKind = "read" | "search" | "command" | "edit" | "web" | "tool" | "thought";
@@ -55,6 +56,10 @@ export function stepTarget(step: Step): string {
 }
 
 export const failed = (step: Step): boolean => step.kind === "tool" && (step.state === "failed" || step.state === "declined" || (step.exitCode !== null && step.exitCode !== 0));
+
+/** The files a Turn changed: as many as the service counted, else those its steps name and that went in. */
+const changedBy = (turn: WorkspaceTurn, steps: readonly Step[]): number => turn.diffSummary?.filesChanged
+  ?? new Set(steps.filter(step => !failed(step)).flatMap(step => step.kind === "tool" && step.files ? step.files.map(file => file.movedTo ?? file.path ?? "") : patched(step) ?? [])).size;
 
 export function duration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -184,7 +189,8 @@ export type Row =
   | { kind: "group"; id: string; steps: Step[]; open: boolean; running: boolean; live: boolean }
   | { kind: "step"; id: string; sessionKey: SessionKey; step: Step; open: boolean; detail: Detail | null; last: boolean; live: boolean }
   | { kind: "record"; id: string; sessionKey: SessionKey; entry: WorkspaceRecord }
-  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null }
+  /** `said`: the last line of what it said before it stopped; "" for none. `changed`: how many files the Turn changed. */
+  | { kind: "failure"; id: string; turn: WorkspaceTurn; tried: Step[]; last: Step | null; said: string; changed: number }
   /** A Task this stretch of the chat is about. The changes are what its Turns here report; null when they report none. */
   | { kind: "task"; id: string; taskId: string; files: number | null; added: number | null; removed: number | null }
   | { kind: "receipt"; id: string; receipt: Receipt }
@@ -311,7 +317,9 @@ export function rowBuilder() {
           if (turn && badly(turn)) {
             flush();
             const done = segment.entries.filter((item): item is Step => item.turnId === turn.id && item.kind === "tool");
-            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried: done.filter(failed), last: done.at(-1) ?? null }, turn.completedAt ?? entry.occurredAt);
+            push({ kind: "failure", id: `failure:${turn.id}`, turn, tried: done.filter(failed), last: done.at(-1) ?? null,
+              said: lastWords(segment.entries.findLast((item): item is WorkspaceMessage => item.turnId === turn.id && item.kind === "message" && item.role === "assistant" && !!item.body.trim())?.body ?? ""),
+              changed: changedBy(turn, done) }, turn.completedAt ?? entry.occurredAt);
           }
         }
       });

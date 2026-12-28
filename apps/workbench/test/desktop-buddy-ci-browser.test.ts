@@ -114,7 +114,7 @@ test("the desktop pages: 环环 is one, and says how the agent is", { skip, time
     }, token);
     assert.equal(await isOf(page, "danger"), true, "a failure is red");
     const mine = await open(t, dist, { chat: chatOf([asked, step(1)], [turn({ state: "interrupted" })], { session: "blocked" }), recovery: { gate: gate("blocked"), hold: null, onWords: true } });
-    await mine.page.getByRole("heading", { name: "停在 step 1 之后" }).waitFor({ timeout: 5_000 });
+    await mine.page.getByRole("heading", { name: "停下了" }).waitFor({ timeout: 5_000 });
     await is(mine.page, "stop", "stop-own");
     assert.equal(await isOf(mine.page, "warning"), true, "one's own stop is yellow");
     // Work goes on after it: that card is history.

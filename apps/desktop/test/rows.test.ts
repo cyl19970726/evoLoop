@@ -42,6 +42,20 @@ test("a row that did not change is the same object, so the list does not draw it
   assert.notEqual(after[1], before[1]);
 });
 
+test("a turn that was stopped keeps the last words it said and how many files it changed", () => {
+  const off = turn("t1", { state: "interrupted" });
+  const edit = (id: string, second: number, files: string[], more: Record<string, unknown> = {}) => ran(id, second, "File change", { nativeKind: "fileChange", exitCode: null, files: files.map(path => ({ path, kind: "update", added: 1, removed: 0 })), ...more });
+  const stop = (entries: WorkspaceEntry[], over: WorkspaceTurn = off) => { const row = rowBuilder()([segment(entries, [over])], closed, [], false).at(-1)!; return row.kind === "failure" && [row.said, row.changed]; };
+  const words = said("a", 2, "assistant", "先看了三处写法。\n\n接着改 **导出** 那一处，见 [说明](a.md)。");
+  assert.deepEqual(stop([said("q", 0, "input", "做"), said("z", 1, "assistant", "好"), words, edit("e", 3, ["a.ts", "b.ts"]), edit("f", 4, ["b.ts"]), ran("c", 5, "Command", { exitCode: 1 })]),
+    ["接着改 导出 那一处，见 说明。", 2]);
+  // What did not go in changed nothing, and what the service counted at the end stands over what the steps name.
+  assert.deepEqual(stop([said("q", 0, "input", "做"), edit("e", 3, ["a.ts"], { state: "failed" })]), ["", 0]);
+  assert.deepEqual(stop([edit("e", 3, ["a.ts"])], { ...off, diffSummary: { filesChanged: 3, added: 1, removed: 0, truncated: false } }), ["", 3]);
+  // Words of another turn are not its last words.
+  assert.deepEqual(stop([said("old", 0, "assistant", "上一轮说的", "t0"), ran("c", 5)]), ["", 0]);
+});
+
 test("a turn that failed says so after its last entry, with the steps that did not work", () => {
   const failure = { category: "connection_lost", summary: "lost", message: "stream disconnected" } as unknown as WorkspaceTurn["failure"];
   const rows = rowBuilder()([segment([said("q", 0, "input", "做"), ran("a", 1), ran("b", 2, "Command", { exitCode: 1 })], [turn("t1", { state: "failed", failure })])], closed, [], true);
