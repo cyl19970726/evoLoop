@@ -15,7 +15,7 @@ import { refused, useIO, type Preview, type PreviewState } from "./io";
 import { shownName } from "../../../shared/pointed";
 import { pointedFromElement, samePointed, type PickedElement } from "./pointed";
 import { SayBox, useBoxed } from "./SayBox";
-import { stale, type Done } from "./stale";
+import { latestOf, stale, type Done } from "./stale";
 import { useEvery, useSteadyRead } from "./steady";
 import { Reading } from "../../shell/Reading";
 
@@ -44,17 +44,16 @@ function useOpenAgain(state: PreviewState | null, processes: SceneProcesses | nu
 /** What was done for a session's latest change, kept while the window lives: turning away and back does not read its page again under the person. */
 const done = new Map<string, Done>();
 
-/** Reads the page again after a Turn changed files, or says on the button that it is behind (stale.ts). */
-function useBehind(sessionId: string, edited: SceneProps["edited"], state: PreviewState | null, held: boolean, again: () => void): boolean {
+/** Reads the page again after a Turn changed files, or says on the button that it is, or may be, behind (stale.ts). */
+function useBehind(sessionId: string, edited: SceneProps["edited"], state: PreviewState | null, held: boolean, again: () => void): "mark" | "maybe" | null {
   let kept = done.get(sessionId);
   if (!kept) done.set(sessionId, kept = { reloaded: null, marked: null });
-  const what = stale(edited ?? null, state, held, kept);
+  const what = stale(edited ?? [], state, held, kept), at = latestOf(edited ?? []);
   useEffect(() => {
-    if (!edited || !what) return;
-    if (what === "mark") kept.marked = edited.at;
-    else { kept.reloaded = edited.at; again(); }
-  }, [what, edited?.at]); // eslint-disable-line react-hooks/exhaustive-deps
-  return what === "mark";
+    if (!what) return;
+    if (what === "reload") { kept.reloaded = at; again(); } else kept.marked = at;
+  }, [what, at]); // eslint-disable-line react-hooks/exhaustive-deps
+  return what === "reload" ? null : what;
 }
 
 export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: number | null; setPort(port: number): void }) {
@@ -263,7 +262,7 @@ export function PreviewTab({ props, port, setPort }: { props: SceneProps; port: 
       <div className="relative flex min-h-11 flex-none flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2.5 py-1">
         <IconButton compact label="后退" icon={<ArrowLeft aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.back()} />
         <span className="relative flex-none">
-          <IconButton compact label={behind ? "重新读取，改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
+          <IconButton compact label={behind === "mark" ? "重新读取，改过了" : behind ? "重新读取，可能改过了" : "重新读取"} icon={<RotateCw aria-hidden="true" />} disabled={picking || shownPort === null} onClick={() => preview.reload()} />
           {behind && <i aria-hidden="true" className="pointer-events-none absolute right-0.5 top-0.5 size-[7px] rounded-full bg-running" />}
         </span>
         <Why words={elsewhere ? notOurs : null} open={told && elsewhere} onOpenChange={setTold}>

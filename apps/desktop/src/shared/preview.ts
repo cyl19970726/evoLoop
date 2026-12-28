@@ -22,6 +22,8 @@ export interface PreviewState {
 }
 export const noPreview: PreviewState = { port: null, path: "/", title: "", state: "ready", message: null, external: null, loadedAt: null, usedAt: null };
 
+/** What is said of a page that no longer answers: it is read again only when the person asks, for that ends its process. */
+export const stuckPage = "页面没有响应。点刷新会停掉它重开。";
 /** Input of a view that is a click or typing: the pointer going over a page, or scrolling it, is not. */
 export const byHand = (type: string): boolean => type === "mouseDown" || type === "keyDown" || type === "rawKeyDown" || type === "touchStart" || type === "gestureTap";
 /** The page asked for is the one the view shows: the client asking by itself leaves it, so that its place is kept. */

@@ -23,8 +23,8 @@ export interface SceneProps {
   point(next: Pointed | null): void;
   /** The person went to write in the chat's box with the small one empty: there is none for this pick. */
   away: boolean;
-  /** When a Turn last changed files (session/edited.ts): a page of the preview's older than that is read again. */
-  edited?: { at: number; since: number } | null;
+  /** The changes Turns made (session/edited.ts): a page of the preview's older than one is read again. */
+  edited?: readonly { at: number; since: number; unsure?: true }[];
   /** The preview has something new that was not turned to: its tab is marked. */
   news?: boolean;
   /** The person said which page of the preview to look at: by a port in the terminal or on the task's page, or in the preview itself. */

@@ -5,7 +5,7 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { alreadyThere, byHand, noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { alreadyThere, byHand, noPreview, stuckPage, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
@@ -124,7 +124,7 @@ export class Previews implements PreviewHost {
     const entry = this.found(spaceId, sessionId);
     if (!entry || entry.state.port === null) return;
     // By itself only a page that is there and answers is read: one that hangs is ended for being read only when the person asks (below).
-    if (itself) { if (entry.state.state === "ready" && entry.state.message === null) entry.view?.webContents.reload(); return; }
+    if (itself) { if (entry.state.state === "ready" && entry.state.message !== stuckPage) entry.view?.webContents.reload(); return; }
     void this.revive(entry).then(async revived => {
       if (revived) return;
       const had = !!entry.view, { view } = await this.make(entry), { port, path, state } = entry.state;
@@ -261,9 +261,8 @@ export class Previews implements PreviewHost {
     contents.on("will-redirect", event => { if (event.isMainFrame && !local(event.url)) { event.preventDefault(); stay(event.url); } });
     contents.setWindowOpenHandler(({ url }) => { if (local(url)) void contents.loadURL(url).catch(() => undefined); else stay(url); return { action: "deny" }; });
     // Seen only when somebody clicks or types into it. It is said, and left alone: it may be busy and come back.
-    const stuck = "页面没有响应。点刷新会停掉它重开。";
-    contents.on("unresponsive", () => say({ message: stuck }));
-    contents.on("responsive", () => { if (entry.state.message === stuck) say({ message: null }); });
+    contents.on("unresponsive", () => say({ message: stuckPage }));
+    contents.on("responsive", () => { if (entry.state.message === stuckPage) say({ message: null }); });
     // The empty page the view started with is taken out of its history: the page's own "back" would land on it, and nothing would bring it back.
     const forget = () => {
       const history = contents.navigationHistory;

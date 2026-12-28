@@ -3,8 +3,9 @@
  * this computer's clock, by when the change was first seen: the preview's own times are, and the service's are not compared with them.
  */
 
-/** `at`: when the last change of the Turn was seen. `since`: when the Turn was first seen: what the person did in the page from then on is theirs. */
-export interface Edited { at: number; since: number }
+/** A change of a Turn. `at`: when it was last seen. `since`: when the Turn was first seen: what the person did in the page from then on is theirs.
+ * `unsure`: files may have changed, and nobody can tell. */
+export interface Edited { at: number; since: number; unsure?: true }
 /** `changed`: the Turn's own record counts files. */
 export interface TurnSeen { id: string; startedAt: string | null; running: boolean; changed: boolean }
 /** `edits`: a step that changes files. `command`: a command, which may. `ended`: it is over. */
@@ -21,7 +22,8 @@ export interface Watch {
   newest: string;
   /** Turns the service is being asked about: what to take if it says files changed. */
   asked: Map<string, Edited>;
-  edited: Edited | null;
+  /** Every change, not the last alone: the page may have seen none of them. A new list each time one is added. */
+  edits: readonly Edited[];
 }
 
 const latest = (turns: readonly TurnSeen[], than: string): string => turns.reduce((best, turn) => (turn.startedAt ?? "") > best ? turn.startedAt! : best, than);
@@ -29,7 +31,7 @@ const latest = (turns: readonly TurnSeen[], than: string): string => turns.reduc
 /** What had ended when the session was first looked at is no change: a page loaded from now on shows it. */
 export function firstWatch(turns: readonly TurnSeen[], steps: readonly StepSeen[], now: number): Watch {
   const kept: Watch = { open: new Map(), over: new Set(turns.filter(turn => !turn.running).map(turn => turn.id)), counted: new Set(),
-    newest: latest(turns, ""), asked: new Map(), edited: null };
+    newest: latest(turns, ""), asked: new Map(), edits: [] };
   watch(kept, turns, steps, now);
   return kept;
 }
@@ -54,7 +56,7 @@ export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly S
     kept.open.delete(turn.id);
     kept.over.add(turn.id);
     const { at, commandAt, since } = open;
-    if (at !== null || turn.changed) kept.edited = { at: at ?? now, since };
+    if (at !== null || turn.changed) kept.edits = [...kept.edits, { at: at ?? now, since }];
     // Commands alone, or one after the last change seen: the service knows what they changed.
     if (commandAt !== null && (at === null ? !turn.changed : commandAt >= at)) { kept.asked.set(turn.id, { at: commandAt, since }); ask.push(turn.id); }
   }
@@ -62,8 +64,8 @@ export function watch(kept: Watch, turns: readonly TurnSeen[], steps: readonly S
   return ask;
 }
 
-/** The service says a Turn asked about changed files. */
-export function changedBy(kept: Watch, turnId: string): void {
+/** A Turn asked about changed files, or (`unsure`) nobody can say that it did not. */
+export function changedBy(kept: Watch, turnId: string, unsure: boolean): void {
   const said = kept.asked.get(turnId);
-  if (said && (!kept.edited || said.at > kept.edited.at)) kept.edited = said;
+  if (said) kept.edits = [...kept.edits, unsure ? { ...said, unsure } : said];
 }
