@@ -163,7 +163,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
   /** Who has it: of what is being made, whose turn it is; of what waits to be tried, who had it before. From there on the row does not say. */
   const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined): TeamMember | undefined => {
-    const id = at?.has ?? (at?.step === "做" ? at.by : at?.from), of = members.filter(member => !!id && (member.sessionIds.includes(id) || member.roleId === id));
+    const id = at?.has ?? (at?.step === "做" ? at.by : at?.step === "试" ? at.from : null), of = members.filter(member => !!id && (member.sessionIds.includes(id) || member.roleId === id));
     return of.length === 1 ? of[0] : undefined;
   };
   // An agent whose Task waits for the person is not also listed as being at something.
