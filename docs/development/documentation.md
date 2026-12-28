@@ -6,7 +6,9 @@
 
 ## 文档在做什么
 
-文档是把上下文交给下一个读者：使用者、新开的会话或接手的 Agent。每次动文档按顺序回答四问。写好的标准是，一个没有任何历史的新会话只读这一页，就能答对这一页要回答的问题并接着做。四问各自的规则和三类文档的依据，以项目内 `.agents/skills/evoloop-docs/SKILL.md` 为准。
+文档只做三件事（DEC-086）：让写代码和运行系统的会话查到合同与做法；记住规定和决定；给检查读页面说明。跟使用者交换上下文、定标准走画布，不靠往仓库里加叙述。新增一段前先问：删掉它，哪个会话会做错事？答不上来就不写。
+
+文档是把上下文交给下一个读者：新开的会话或接手的 Agent。每次动文档按顺序回答四问。写好的标准是，一个没有任何历史的新会话只读这一页，就能答对这一页要回答的问题并接着做。四问各自的规则和三类文档的依据，以项目内 `.agents/skills/evoloop-docs/SKILL.md` 为准。
 
 [![读者带着问题来，写的人依次回答四问，读者只读这页就能答对并接着做](../assets/docs-mental-model.png)](../assets/docs-mental-model.html)
 
@@ -22,7 +24,7 @@
 | 一次变更怎样开始、怎样验证 | [贡献指南](../../CONTRIBUTING.md)、[开发规范](standards.md) | 入口列最短流程；具体规则只在所属章节维护。 |
 | Task/Schedule 与过程文档的运行数据 | evoLoop/PostgreSQL；DocumentStore 仅含任务关联的需求、详述、讨论等过程文档 | 过程文档直接关联 Task，保留不可变修订，可保存 Markdown/HTML 与资源包。新实例已按此运行，见[阶段路线](../roadmap.md#当前基线)。 |
 | 正式产品、架构、规范与配置正文 | 各 repository 的 `docs/` | 不登记为 Document Table 的另一类行；用独立 Git 来源的 repo/path/commit 连接任务。 |
-| 调查、实验方法、观察、限制与建议 | [研究与探索](../research/README.md) | 新报告登记研究入口与站点清单；正式采纳后链接决定和目标正文，保留原结果。 |
+| 调查、实验方法、观察、限制与建议 | 任务关联的过程 Document；仓库的 `docs/research/` 只留还在被引用的记录页。 | 正式采纳后在决定和目标正文写结论，原文留在过程 Document。 |
 
 Document Table 与 Git 正式文档的连接按[项目数据](../architecture/project-data.md#5-工作文档怎样沉淀为仓库正式文档)执行：从一份或多份过程文档中择要整理采纳结论，形成仓库变更，保留来源修订与原件历史。纳入候选写清目标路径/章节、目标基线、成立/未决结论和差异；完成审阅、合入后登记实际 commit。**预览构建在交付审阅前运行**，合入后发布则核对实际合入源；不把“合入后才能预览”变成阻塞。
 
@@ -44,7 +46,7 @@ Document Table 与 Git 正式文档的连接按[项目数据](../architecture/pr
 
 确认一项过程结论值得长期使用后，先看它回答读者哪一个问题，再改该页的唯一正文：目标和判据归产品定义，完整跨 Session 接力归核心场景及其所指的各页，Role/Task/Run 与数据权威归项目数据和合同，实际命令归 Agent CLI，工程检查归开发规范，当前做到哪里归阶段路线。原过程 Document、Task、PR 与使用观察保留固定修订和失败历史；在正文只写已成立的规则、适用版本和未验边界，不复制逐次 Run 流水账。领域责任者维护自己的页，Leader 安排跨域顺序，实际验收由 Task 声明的验收方完成；小修无需让所有领域重复审批。
 
-**图随所属事实改。** 四张[产品卫星图](../product/definition.md#四张产品卫星图)的可维护源分别是[经营图源](../assets/company-delivery-loop.workflow.json)、[改进图源](../assets/company-evocation-loop.workflow.json)、[分工图源](../assets/company-staffing-loop.workflow.json)与[任务改进图源](../assets/company-task-improvement-loop.workflow.json)；同名 HTML 是完整交互图，PNG 是其静态预览。2026-12-08 起经营图由图源经 Archify 3.2.0 重新生成（加了每天的需求一段），分工和任务改进两张是新画的；2026-12-23 四张图都按 DEC-071—076 改过，改进图也从这天起由图源重新生成。2026-10-29 首次纳入时保留原版 HTML 字节，仅将图源 `meta.output` 改为仓库内相对路径；经营预览从同一原版 HTML 的 Archify visual-check 生成，改进预览沿用同 hash 的原预览。后续改图先核[产品定义](../product/definition.md)和[核心场景](../product/core-scenarios.md)的演员与交接，再修改图源、重生成 HTML 和预览，检查内容与图源一致，浏览器核宽窄屏可读；不要只手改 PNG 或 HTML。细字以完整交互图放大阅读。[任务与过程文档](../product/tasks-and-documents.md)的六张图同样由 Archify 3.2.0 生成：图源是 `assets/task-objects.architecture.json`、`assets/task-flow.workflow.json`、`assets/task-states.lifecycle.json`、`assets/task-acceptance.workflow.json`、`assets/task-learning-loop.workflow.json` 和 `assets/task-type-maturity.lifecycle.json`，同名 HTML 是交互图，PNG 是从 visual-check 的浅色截图裁出的预览，改法相同。产品局部时序图仍以 `product/functional-scenarios.md` 的 Mermaid 为权威，日常和工作台图只画各自局部问题；架构各页的图以 `assets/` 下各自的 Archify 图源为权威。改图时同改图前的问题、图后的证据边界和跨页下钻链接；生成的交互图和预览图不独立手改。见[架构图与正文的位置](#架构图与正文的位置)。
+**图随所属事实改。** 页里还在用的图，事实变了就改图源、重生成交互图和预览图，不只手改生成物；改后在浏览器核宽窄屏可读。四张[产品卫星图](../product/definition.md#四张产品卫星图)的源是 `assets/company-*-loop.workflow.json`，全图的源是 `assets/core-model-map.architecture.json`，任务状态图的源是 `assets/task-states.lifecycle.json`，架构各页的图以 `assets/` 下各自的图源为权威。见[架构图与正文的位置](#架构图与正文的位置)。
 
 ## 吸收检查
 
@@ -67,7 +69,7 @@ Document Table 与 Git 正式文档的连接按[项目数据](../architecture/pr
 
 ## 站点源与生成物
 
-`docs/` 和清单列出的根入口是源，`docs/site.json` 是**页面严格白名单**；新增可发布页面需登记，研究页还需加入[研究索引](../research/README.md)。Markdown 链接目标必须已发布，资源须在 `docs/assets/` 并由发布页引用，无须逐项列 manifest。公开正文不用本机绝对路径、私有文件或依赖登录的图片 URL。
+`docs/` 和清单列出的根入口是源，`docs/site.json` 是**页面严格白名单**；新增可发布页面需登记。Markdown 链接目标必须已发布，资源须在 `docs/assets/` 并由发布页引用，无须逐项列 manifest。公开正文不用本机绝对路径、私有文件或依赖登录的图片 URL。
 
 HTML 构建到 gitignored `site/`，不手改生成页或提交巨大构建产物；修改源再重建。此规则来自[既有报告实践](../references/lineage.md)。若更换发布平台或要版本化产物，先说明源/产物一致性与审阅代价再修订。
 
@@ -100,7 +102,7 @@ git diff --check
 
 公开前逐张检查可见内容，排除令牌、个人资料、原始私密对话、本机路径和无关资料；不要为截图改业务事实或注入模拟数据。当前用户已明确授权将产品旅程截图存入仓库，这不扩大到原始session与私有运行材料。纯文案变化若不影响图中表达，可以保留仍准确的旧图并写明其版本；布局和关键操作已经变化时更新对应步骤，不能标记过期图片为当前界面。
 
-可参照[当前工作到固定成果的实景旅程](../frontend/journeys/current-work.md)。完整的每次尝试、失败、恢复与检查留在交付Document，仓库只吸收可继承的路径、必要反例和已经采纳的规则。HTML构建后须实际打开图片与链接；Markdown引用存在不等于最终页面正确显示。
+步骤和验证范围的写法可参照[当前工作到固定成果的实景旅程](../frontend/journeys/current-work.md)。完整的每次尝试、失败、恢复与检查留在交付Document，仓库只吸收可继承的路径、必要反例和已经采纳的规则。HTML构建后须实际打开图片与链接；Markdown引用存在不等于最终页面正确显示。
 
 ## Mermaid 流程图
 
