@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
-import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, taskId, sessionId, sessionKey } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, stood, open, pages, push, taskId, sessionId, sessionKey } from "./desktop-pages-harness";
 import { waitingMap } from "./desktop-task-kit";
 
 const tester = uuid(101), delivery = (n: number) => ({ id: uuid(400 + n), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(10 * n), technicalResult: "passed", technicalEvidence: "自己跑过一遍", artifactRef: "https://example.test/pull/128", artifactRevision: `${n}`.repeat(40) });
@@ -285,6 +285,72 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await page.setViewportSize({ width: 1440, height: 900 });
     await right.waitFor({ state: "detached", timeout: 5_000 });
     await left.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("a tab that grows after one was turned to leaves that one in sight, unless the person has since moved the row by hand", async t => {
+    const own = (files: number) => session({ work: work("to_merge"), changes: { files } });
+    const made = scene(own(2), task({ deliveries: [delivery(1)] }));
+    // A list of what is not committed that was cut short: the number on 改动 is then the service's own count.
+    const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
+    reads["changes:uncommitted"] = { ...branch, range: "uncommitted", truncated: true };
+    const { page } = await open(t, dist, made);
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    const list = page.getByRole("tablist", { name: "现场页签" }), left = page.getByRole("button", { name: "左边还有" });
+    const changes = list.getByRole("tab", { name: /^改动/ }), mine = list.getByRole("tab", { name: "任务" });
+    const scrolled = () => list.evaluate((row: Element) => row.parentElement!.scrollLeft);
+    // Wholly inside what is seen of the row, and not under the button that says there is more.
+    const clear = (tab: typeof mine) => tab.evaluate((each: Element) => { const box = each.getBoundingClientRect(); return [box.left + 3, box.right - 3].every(x => each.contains(document.elementFromPoint(x, box.top + box.height / 2))); });
+    /** What the row does about a change of size is done by the time two frames have been drawn. */
+    const drawn = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    /** More files to be committed: the number on 改动 grows, and every tab after it moves along. */
+    const grow = async (files: number) => {
+      await push(page, "resource:ownSessions", read([{ ...own(files), version: files }]));
+      await changes.filter({ hasText: String(files) }).waitFor({ timeout: 5_000 });
+      await drawn();
+    };
+    const byButton = async () => { for (let pressed = 0; pressed < 6 && await left.count(); pressed++) { await left.click({ timeout: 1_000 }).catch(() => {}); await page.waitForTimeout(150); } };
+    const turnToMine = async () => { await changes.click(); await mine.focus(); await page.keyboard.press("Enter"); await drawn(); };
+    await mine.click();
+    await drawn();
+    assert.equal(await clear(mine), true, "in sight when turned to");
+    await grow(12345);
+    assert.equal(await clear(mine), true, "still in sight after another grew");
+    // Moved by hand, by the button: it stays where it was put.
+    await byButton();
+    assert.equal(await clear(mine), false);
+    await grow(123456);
+    assert.equal(await scrolled(), 0, "not taken back from the button");
+    // Turned to again, it is looked after again.
+    await turnToMine();
+    await grow(12345678);
+    assert.equal(await clear(mine), true, "looked after again once turned to");
+    // The keyboard gone to a tab out of sight: the row goes to it, and stays with it.
+    const first = list.getByRole("tab", { name: /^预览/ });
+    await first.focus();
+    await drawn();
+    assert.equal(await clear(first), true);
+    const there = await scrolled();
+    await grow(123456789);
+    assert.equal(await scrolled(), there, "not taken back from the keyboard");
+    // By the wheel.
+    await turnToMine();
+    await list.hover();
+    await page.mouse.wheel(-2_000, 0);
+    await page.waitForFunction(() => document.querySelector('[role="tablist"][aria-label="现场页签"]')!.parentElement!.scrollLeft === 0, undefined, { timeout: 5_000 });
+    await grow(1234567890);
+    assert.equal(await scrolled(), 0, "not taken back from the wheel");
+    // Where they all fit nothing can be moved: a swipe or the keyboard over the row leaves the tab turned to looked after.
+    await turnToMine();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await drawn();
+    await list.hover();
+    await page.mouse.wheel(30, 5);
+    await changes.focus();
+    await page.setViewportSize({ width: 900, height: 700 });
+    await drawn();
+    assert.equal(await clear(mine), true, "in sight once the window is narrowed");
   });
 
   await t.test("in the smallest window the words of what is not committed have a place, and the menu keeps its own on one line", async t => {

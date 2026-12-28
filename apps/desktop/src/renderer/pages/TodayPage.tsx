@@ -161,14 +161,14 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // One whose Task went live is at something else now: it is listed as that.
   const owners = new Set(inProgress.filter(task => !inUse(task.id)).map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
-  // 件 are the Tasks somebody is on: those listed whose makers stand stopped, or that wait for others, are not, nor is an agent on no Task.
+  // 件 are the Tasks somebody is on: those listed whose makers stand stopped, or that wait for the person or others, are not, nor is an agent on no Task.
   // Sent back and being made again is 在做 to the map; what the map itself calls 返工 is what nobody is making.
   // Beside the heading the number is written only where it is that of the lines under it; the top says it either way.
   // It rests on where each stands: no number unless the goal map was read whole and not from before. A service that has none counts them all.
   const doingWhole = workWhole && (mapRead.data ? !mapRead.data.truncated && mapTrust !== "old" : notThere(mapRead));
   const doing = underWay.filter(task => {
     const at = placed.get(task.id);
-    return !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "used"));
+    return !asCard.has(task.id) && !stoppedRole(task.owner) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "used"));
   }).length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
@@ -314,7 +314,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
               {busy && <Section name="正在做" count={doingWhole && doing && doing === underWay.length + others.length ? doing : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>
