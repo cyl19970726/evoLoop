@@ -206,7 +206,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // It rests on where each stands: no number unless the goal map was read whole and not from before. A service that has none counts them all.
   const doingWhole = workWhole && (mapRead.data ? !mapRead.data.truncated && mapTrust !== "old" : notThere(mapRead));
   // 在做 is the pile 目标与任务 has under that name; what waits for the person stands under 等你.
-  const doing = beingDone.filter(task => placed.get(task.id)?.place !== "waiting_you").length;
+  const doing = beingDone.filter(task => !asCard.has(task.id) && placed.get(task.id)?.place !== "waiting_you").length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
   // One still standing as a line among the cards is not said again down here.

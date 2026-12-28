@@ -73,7 +73,8 @@ function sorted(map: GoalMap, show: Shown) {
     rows: byGoal(map).map(({ goal, tasks }) => { const seen = inOrder(tasks.filter(task => isShown(task, show))); return { goal, seen, numbers: numbersOf(tasks), counts: numbersOf(seen).at,
       // A line more where the number the goal is watched by is said.
       lines: (longTitle(goal) ? 2 : 1) + (map.measures && goal ? 1 : 0) }; }),
-    places: pilesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used")).map(place => {
+    // 放着没动 has a card only while something is in it: it is no step on the way, and the window has no room to spare.
+    places: pilesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used") && !(place === "stale" && !shown.some(task => task.stale))).map(place => {
       const here = shown.filter(task => pileOf(task) === place);
       return { place, count: here.length, named: place === "not_started" || place === "used" ? [] : longestFirst(place === "handed_over" ? here.filter(task => task.forYou) : here) };
     }),
