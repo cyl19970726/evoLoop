@@ -8,9 +8,9 @@ const fixture=resolve(import.meta.dirname,'direct-input-fixture.mjs');
 const spec:RuntimeSessionSpec={actorId:'actor',sessionId:'session-1',roleId:'role-1',projectId:'project-1',
   cwd:'/tmp/evoloop-fixture',authorizationScope:'task:109',model:'gpt-6-sol',
   sandbox:'danger-full-access',approvalPolicy:'never'};
-async function open(mode:string,timeout=250,expectedVersion='codex-cli 0.166.0-alpha.6'){
+async function open(mode:string,timeout=250,expectedVersion='codex-cli 0.166.0-alpha.6',beforeTurn?:(binding:RuntimeBinding)=>string|null){
   const adapter=new CodexAppServerAdapter({executable:process.execPath,spawnArgs:[fixture,mode],
-    expectedVersion,requestTimeoutMs:timeout,initializationTimeoutMs:5000});
+    expectedVersion,requestTimeoutMs:timeout,initializationTimeoutMs:5000,...(beforeTurn?{beforeTurn}:{})});
   await adapter.open();
   const binding=await adapter.create(spec);
   return {adapter,binding};
@@ -27,6 +27,20 @@ test('idle direct input starts once on the owned full-profile Thread and maps na
   assert.deepEqual({id:turn.id,status:turn.status},{id:'turn-1',status:'inProgress'});
   await assert.rejects(()=>adapter.startOwnedIdleTurn(binding,'new input','start-id'),RuntimeProtocolError);
   assert.deepEqual(events,[{method:'turn/started',sessionId:'session-1',turnId:'turn-1'}]);
+});
+
+test('what the model has to know ahead of a Turn goes into the Thread before it, as nobody\'s words; the Turn starts also when it cannot be put there',async t=>{
+  const text='你之前开的命令已经停了。',status=async(adapter:CodexAppServerAdapter)=>(await (adapter as unknown as {request(method:string,params:object):Promise<{startCount:number;told:unknown[]}>}).request('fixture/status',{}));
+  const asked:string[]=[];
+  const {adapter,binding}=await open('start',500,'codex-cli 0.166.0-alpha.6',of=>{asked.push(of.sessionId);return text;});t.after(()=>adapter.close());
+  assert.equal((await adapter.startOwnedIdleTurn(binding,'new input','start-id')).id,'turn-1');
+  const seen=await status(adapter);assert.deepEqual(asked,['session-1']);assert.equal(seen.startCount,1);
+  assert.deepEqual(seen.told,[{threadId:binding.nativeThreadId,starts:0,items:[{type:'message',role:'developer',content:[{type:'input_text',text}]}]}]);
+  for(const [mode,say] of [['start-untold',()=>text],['start-slow-to-tell',()=>text],['start',()=>null],['start',()=>{throw new Error('unreadable');}]] as const){
+    const one=await open(mode,250,'codex-cli 0.166.0-alpha.6',say);t.after(()=>one.adapter.close());
+    assert.equal((await one.adapter.startOwnedIdleTurn(one.binding,'new input','start-id')).id,'turn-1',mode);
+    assert.equal((await status(one.adapter)).startCount,1);
+  }
 });
 
 test('steer sends the exact alpha.6 shape and accepts only the expected Turn acknowledgement',async t=>{

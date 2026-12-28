@@ -47,6 +47,7 @@ Agent 的常规业务入口是项目内 `evoloop-workflow` 技能和 CLI；CLI �
 | 预留 Run | `runtime.run.reserve` | `runtime_run` 记 `requested` 和唯一 `operation_id`；同一 Task、同一 Session 各至多一个未结束 Run。可在同一 ready Session 上另开 Turn，但仍要核在途或未知 Run、Task 责任、固定输入和当前授权 | Run 还没有开始；向不可用 Session 预留以 `SESSION_UNUSABLE` 拒绝 |
 | 派发意图 | runner 预检后 `beginDispatch` | Run → `dispatching`，在调用原生之前落库 | 预检失败直接以 `failed` 结束（`run.preflightRejected`），没有原生 Turn |
 | 恢复原 Thread | 适配器 `thread/resume` | 用当前完整执行配置（`excludeTurns: true`）恢复，回执须确认同一 Thread、cwd、`approvalPolicy: never` 和完全访问沙箱 | `thread/read` 能读历史不代表权限已生效；新建且未用过的 Thread 用本连接上的 `thread/start` 回执代替一次 resume |
+| 先告诉模型一句（有才放） | 适配器 `thread/inject_items` | 自己开的会话上一轮停掉过命令时，在 `turn/start` 以前放一条 `developer` 消息，见[自己开会话](own-sessions.md) | 不进时间线和历史列表；最多等 5 秒，放不进去照样启动 |
 | 启动 Turn | 适配器 `turn/start` | 首包输入以 `[evoloop-run-operation:<operationId>]` 标记开头；`clientUserMessageId` 也是 operationId；同时显式带模型、思考强度、`sandboxPolicy` 完全访问和 `approvalPolicy: never` | `clientUserMessageId` 不是跨重试的去重保证；启动回包不证明 provider 的实际执行参数 |
 | 绑定 Turn | `bindTurn` | 保存原生 Turn ID，Run → `running`；另读回该 Turn 是 Thread 最新一轮时的实际模型和思考强度，读不到记“未记录”，不拿配置值填 | 读回只在这一轮仍是最新一轮时算数 |
 | 运行中 | App Server 通知 | 只转发已登记 Thread 的事件；写有界观察投影（[见下](#有界原生观察)） | 通知没有可重放的全局游标，不是完整事件流 |

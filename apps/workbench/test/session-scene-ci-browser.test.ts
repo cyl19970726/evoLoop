@@ -8,7 +8,7 @@ import { extname, join, resolve } from "node:path";
 import { after, test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
-import { at, chatOf, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
+import { at, chatOf, held, open as openApp, pages, read as answered, turn, uuid, words } from "./desktop-pages-harness";
 
 const modulePath = process.env.EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE;
 const executablePath = process.env.EVOLOOP_BROWSER_TEST_EXECUTABLE_PATH || process.env.EVOLOOP_BROWSER_TEST_CHROMIUM_EXECUTABLE || undefined;
@@ -81,11 +81,14 @@ async function open(t: TestContext, given: Record<string, unknown>) {
     } catch { response.writeHead(404); response.end(); }
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  const page = await (await browser()).newPage({ viewport: { width: 1440, height: 900 } });
-  const problems: string[] = [];
+  // One hook for all that a test opens: with one for each page, the first to find an error left the other pages' servers listening.
+  const { closing, problems } = held(t);
+  // The page first: a server cut off under a page still fetching would be one more error it reports.
+  let page: any;
+  closing.push(async () => { try { await page?.close(); } finally { server.closeAllConnections(); server.close(); } });
+  page = await (await browser()).newPage({ viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (error: Error) => problems.push(error.message));
   page.on("console", (message: any) => { if (message.type() === "error") problems.push(message.text()); });
-  t.after(async () => { await page.close(); server.closeAllConnections(); server.close(); assert.deepEqual(problems, [], "the page reported errors"); });
   await page.addInitScript(`window.given = ${JSON.stringify(given)}; window.h = {};
     document.addEventListener("securitypolicyviolation", event => console.error("policy: " + event.violatedDirective + " " + event.blockedURI));`);
   await page.goto(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
@@ -508,12 +511,16 @@ test("changes: only a reason that can change by itself is asked about again, ten
 
 test("changes: a check that did not pass is not ticked, nor one that is out of date", { skip, timeout: 60_000 }, async t => {
   const page = await open(t, scene({}, { processes: { ...processes, check: { command: "npm test -- login", passed: false, staleSinceChange: false } } }));
-  const line = page.getByTitle("npm test -- login");
-  await line.getByText("检查没过").waitFor();
+  const line = page.getByRole("button", { name: "检查没过" });
+  await line.waitFor();
   assert.deepEqual([await line.locator("svg.lucide-check").count(), await line.locator("svg.lucide-x").count()], [0, 1]);
+  // What was run is there once the line is pressed.
+  await line.click();
+  await page.getByText("npm test -- login", { exact: true }).waitFor();
   await page.evaluate((next: unknown) => (window as any).h.set("processes", next), { ...processes, check: { command: "npm test -- login", passed: true, staleSinceChange: true } });
-  await line.getByText("改过以后还没重跑检查").waitFor();
-  assert.equal(await line.locator("svg.lucide-check").count(), 0);
+  const stale = page.getByRole("button", { name: "改过以后还没重跑检查" });
+  await stale.waitFor();
+  assert.equal(await stale.locator("svg.lucide-check").count(), 0);
 });
 
 test("changes: what stays is listed with why and what cannot be told apart can be taken too; a refusal brings the list as it is now", { skip, timeout: 60_000 }, async t => {
@@ -634,6 +641,21 @@ test("files: the changed ones and the whole tree, a file in colour with its chan
   await page.getByRole("button", { name: "改过的 4" }).click().catch(() => undefined);
   await page.getByRole("treeitem", { name: /gone\.ts/ }).click();
   await page.getByText("这个文件删掉了。").waitFor();
+});
+
+test("terminal: a command nobody knows the end of is not said to have failed or to be done, also where an earlier run of it was", { skip, timeout: 60_000 }, async t => {
+  const one = (entryId: string, command: string, more: Record<string, unknown>) => ({ entryId, command, state: "completed", exitCode: 0, startedAt: null, endedAt: null, turnId: "turn-1", nativeItemId: "n1", ...more });
+  const page = await open(t, scene({ tab: "terminal" }, { processes: { ...processes, services: [], check: { command: "npm test", passed: null, staleSinceChange: false }, commands: [
+    one("a", "npm test", {}), one("b", "npm run lint", {}), one("c", "npm run build", { state: "failed", exitCode: 2 }), one("d", "npm run dev", { state: "running", exitCode: null }),
+    one("e", "npm test", { state: "failed", exitCode: null, unsure: true })] } }));
+  const left = page.getByRole("navigation", { name: "终端" }), said = async (name: RegExp) => (await left.getByRole("button", { name }).innerText()).split("\n").at(-1);
+  await left.getByRole("button", { name: /npm test/ }).waitFor();
+  assert.deepEqual([await said(/npm test/), await said(/npm run lint/), await said(/npm run build/), await said(/npm run dev/)], ["结果未确认", "跑完了", "没过", "在跑"]);
+  const dot = (name: RegExp) => left.getByRole("button", { name }).evaluate((button: Element) => getComputedStyle([...button.querySelectorAll("span")].find(span => getComputedStyle(span).borderRadius !== "0px")!).backgroundColor);
+  assert.equal(new Set([await dot(/npm test/), await dot(/npm run lint/), await dot(/npm run build/), await dot(/npm run dev/)]).size, 4, "each has its own dot");
+  // Opened, its output says nothing of how it came out either.
+  await left.getByRole("button", { name: /npm test/ }).click();
+  assert.doesNotMatch(await page.getByRole("region", { name: "命令的输出" }).innerText(), /没过|跑完了/);
 });
 
 test("terminal: what the agent ran, its output to point at, 重跑, and one of the person's own that keeps its keys", { skip, timeout: 60_000 }, async t => {

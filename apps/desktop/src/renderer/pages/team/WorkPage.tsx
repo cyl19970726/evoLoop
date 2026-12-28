@@ -13,6 +13,7 @@ import { agentIs, triedBy, whoIs, youAre, yourSession, type Who } from "../../..
 import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
+import { atLeast, listCount } from "./heldUp";
 import { Age, NothingYet } from "../ReadState";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
@@ -115,15 +116,18 @@ function Line({ item, title, from, to, still, words, long, worst, now, seen, ope
   );
 }
 
-function List({ title, items, partial, action, whole, onWhole, children }: { title: string; items: readonly Item[]; /** Who took them up was not all read. */ partial: boolean; action?: ReactNode; /** All of them were asked for. */ whole: ReadonlySet<string>; onWhole: (title: string) => void; children: (item: Item) => ReactNode }) {
-  const shown = whole.has(title) ? items : items.slice(0, shownAtFirst), count = tasksIn(items);
+/** What the button for the rest of them says: not "all" where there are more than were read. */
+const seeAll = (items: readonly Item[], more: boolean): string => `看${more ? "读到的" : "全部"} ${tasksIn(items)} 件`;
+
+function List({ title, items, more, partial, action, whole, onWhole, children }: { title: string; items: readonly Item[]; /** There are more of them than were read. */ more: boolean; /** Who took them up was not all read. */ partial: boolean; action?: ReactNode; /** All of them were asked for. */ whole: ReadonlySet<string>; onWhole: (title: string) => void; children: (item: Item) => ReactNode }) {
+  const shown = whole.has(title) ? items : items.slice(0, shownAtFirst), count = listCount(items, more);
   if (!items.length) return null;
   return (
     <section aria-label={title}>
-      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2>{count > 0 && <span className="text-label tabular-nums text-text-secondary">{count} 件</span>}{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
+      <div className="flex h-8 items-center gap-2.5"><h2 className="text-[15px] font-semibold">{title}</h2>{count && <span className="text-label tabular-nums text-text-secondary">{count}</span>}{partial && <span role="status" className="text-label text-text-secondary">没读全</span>}{action && <span className="ml-auto">{action}</span>}</div>
       <div className="@container overflow-hidden rounded-lg border border-line-strong bg-card">
         <ul>{shown.map(children)}</ul>
-        {shown.length < items.length && <button type="button" onClick={() => onWhole(title)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">看全部 {count} 件</button>}
+        {shown.length < items.length && <button type="button" onClick={() => onWhole(title)} className="h-11 w-full border-t border-border px-4 text-left text-text-secondary transition-colors duration-150 hover:bg-selected hover:text-foreground">{seeAll(items, more || partial)}</button>}
       </div>
     </section>
   );
@@ -134,7 +138,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   const ownAllowed = useResource("ownOptions").data?.allowed === true;
   const [clock, setClock] = useState(Date.now), [step, setStep] = useState<StepName | null>(null);
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
-  const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
+  const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => everyMinute(setClock), []);
   const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, among, heardOf, awaitedOf, nameOf } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
@@ -145,6 +149,7 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
   const tabs = <Tabs at="work" onGo={onSide} />;
   if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
 
+  const lists = { partial: missing, whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   const you = youAre(actorId), titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
   const who = (id: string | null, heard?: string | null, awaited?: string | null): Who | null => whoIs(among, id, heard, awaited);
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);
@@ -204,8 +209,8 @@ export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask
                 <Steps flow={flow} came={closings && (offline || !closingsOld) ? counted(closings.came, closings.more) : null} used={usedToday === null ? null : counted(usedToday, map!.truncated)} more={work.more} now={now} at={at} red={settled} onStep={setStep} />
               </div>
               {settled && (chosen
-                ? <List {...lists} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} partial={missing} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看全部 {tasksIn(listed)} 件</button>}>{line}</List>
-                : <><List {...lists} title="等太久了" items={flow.long} partial={missing}>{line}</List><List {...lists} title="正常等着" items={flow.fine} partial={missing && !flow.long.length}>{line}</List></>)}
+                ? <List {...lists} title={at === "真用过" ? "交了，等人用的" : `停在“${at}”的`} items={chosen} more={work.more} action={<button type="button" onClick={() => setStep(null)} className="flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">{seeAll(listed, work.more)}</button>}>{line}</List>
+                : <><List {...lists} title="耽搁了" items={flow.long} more={atLeast(work.more, missing)}>{line}</List><List {...lists} title="没耽搁" items={flow.fine} more={atLeast(work.more, missing)}>{line}</List></>)}
             </div>
           </div>
         )}

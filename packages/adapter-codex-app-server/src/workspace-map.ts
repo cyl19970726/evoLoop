@@ -60,7 +60,7 @@ const startText=(text:string):string=>{
   const prefix=Array.from(lines.slice(0,224)).slice(0,110).join('');
   return prefix.length<lines.length||!prefix.includes('\n')?prefix+'\n…':prefix;
 };
-function commandPreview(value:unknown):{preview:string;commandStart?:string}{
+export function commandPreview(value:unknown):{preview:string;commandStart?:string}{
   const command=str(value)?.trim()??'';
   const shell=/^(?:\/[\w./-]+\/)?(?:bash|zsh|sh|dash|ksh|fish)\s+-[a-z]*c[a-z]*\s+(['"])([\s\S]*)\1$/.exec(command);
   const inner=shell?.[2]?.replaceAll("'\\''","'")??command;
@@ -245,7 +245,16 @@ export function mapWorkspaceItem(value:unknown,turnId:string,binding:RuntimeBind
     const imageName=displayFileName(item.path);
     return {...b,kind:'notice',label:'Image',body:'',state:'unknown',...(imageName?{imageName:previewText(imageName)}:{})};
   }
-  const labels:Record<string,string>={imageGeneration:'Image generation',subAgentActivity:'Subagent activity',sleep:'Wait',contextCompaction:'Context compacted',enteredReviewMode:'Review started',exitedReviewMode:'Review ended'};
+  if(item.type==='imageGeneration'){
+    // The words for it are the engine's own: it says `in_progress` here where every other Item says `inProgress`.
+    // A picture that is there was drawn, whatever an old record was left saying.
+    const kept=[item.savedPath,item.result].some(value=>typeof value==='string'&&value.length>0);
+    const drawing=item.status!=='failed'&&kept?'completed':item.status==='in_progress'||item.status==='generating'?'running':state(item.status),failure=obj(item.failure);
+    const limited=failure?.type==='usageLimitExceeded';
+    return {...b,kind:'notice',label:'Image generation',body:'',state:drawing,
+      ...(drawing==='failed'?{drawFailure:{reason:limited?'usage_limit' as const:'unreported' as const,resetsAt:limited?iso(failure.resetsAt,1000):null}}:{})};
+  }
+  const labels:Record<string,string>={subAgentActivity:'Subagent activity',sleep:'Wait',contextCompaction:'Context compacted',enteredReviewMode:'Review started',exitedReviewMode:'Review ended'};
   return {...b,kind:'notice',label:labels[item.type]??'Unsupported native item',body:'',state:'unknown'};
 }
 /** Why a Turn failed, from the native `error` of the Turn: classified (quota, authentication, rate limit, connection …), with the native message bounded and stripped of credentials. */

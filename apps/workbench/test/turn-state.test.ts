@@ -61,3 +61,9 @@ test("activity trace items still \"in progress\" on a page whose Turn has ended 
   assert.deepEqual(settleTraceItems(items, "inProgress").map(i => i.status), ["inProgress", "completed", null]);
   assert.deepEqual(settleTraceItems(items, null).map(i => i.status), ["inProgress", "completed", null]);
 });
+
+test("a picture still being drawn when its turn ended is not being drawn any more", () => {
+  const drawing = (turnId: string) => ({ ...running(turnId), kind: "notice", nativeKind: "imageGeneration", label: "Image generation", body: "" }) as unknown as ReturnType<typeof running>;
+  const states = settleEndedTools([drawing("int"), drawing("run"), { ...drawing("int"), nativeKind: "contextCompaction" }], [turn("int", "interrupted"), turn("run", "running")]).map(entry => "state" in entry && entry.state);
+  assert.deepEqual(states, ["unknown", "running", "running"]);
+});

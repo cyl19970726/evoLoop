@@ -9,6 +9,7 @@ let startCount=0;
 let lastSteerId=null;
 let lastSteerText=null;
 let lastInput=null;
+const told=[];
 for await(const line of createInterface({input:process.stdin})){
   const {id,method,params}=JSON.parse(line);
   if(method==='initialized')continue;
@@ -50,6 +51,9 @@ for await(const line of createInterface({input:process.stdin})){
   if(mode==='image'&&(method==='turn/start'||method==='turn/steer')){
     lastInput=params.input;started=true;
     send({id,result:method==='turn/start'?{turn:{id:'turn-1',status:'inProgress'}}:{turnId:'turn-1'}});continue;
+  }
+  if(method==='thread/inject_items'&&mode!=='start-untold'){
+    told.push({...params,starts:startCount});if(mode!=='start-slow-to-tell')send({id,result:{}});continue;
   }
   if(method==='turn/start'){
     startCount++;
@@ -103,7 +107,7 @@ for await(const line of createInterface({input:process.stdin})){
     continue;
   }
   if(method==='fixture/status'){
-    send({id,result:{startCount,steerCount,lastInput}});continue;
+    send({id,result:{startCount,steerCount,lastInput,told}});continue;
   }
   send({id,error:{code:-32601,message:'unknown fixture method'}});
 }
