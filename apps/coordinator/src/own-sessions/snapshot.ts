@@ -8,8 +8,9 @@ export const LOOK_ONLY_INSTRUCTIONS = "这个会话只看代码：不要改任�
 const serviceInstructions = (start: string) => `要给人看的服务，${start}开好以后自己打开一次地址，看到页面了再说开好了。开好以后把本机地址写在回话里就行，客户端会自己打开预览，不用说你切换不了。
 做了网页或改了网页，先把它开起来，再说做好了，把本机地址写在回话里。不要给本机文件的链接，点不开。
 要他回答才能往下做的，有 \`request_user_input\` 就用它问，给两到四个选项；他在看，会答。这一条比默认说明里“用一段字问”优先。没等到回答就停在这里，不要自己猜。
-停服务只停这个目录里自己起的：按端口找到进程号，看清了再停。不用 pkill、killall 按名字停，这台电脑上还跑着别的服务。`;
-/** What an own Session that writes in a repository is told about the services it runs (docs/architecture/own-sessions.md §4). A request, not a lock. */
+停服务只停这个目录里自己起的：按端口找到进程号，看清了再停。不用 pkill、killall 按名字停，这台电脑上还跑着别的服务。
+测试、类型检查、打包这类检查，每样单独跑一条命令，前后都不要接别的（先 \`cd\` 到目录里可以）：接在一起，过没过页面上看不出来。`;
+/** What an own Session that writes in a repository is told about the services and the checks it runs (docs/architecture/own-sessions.md §4). A request, not a lock. */
 export const SERVICE_INSTRUCTIONS = serviceInstructions("让那条命令一直开着跑，不要放到后台：命令一结束，后台的就没了。");
 /** One on Claude: each Turn is a process of its own there, and what its shell tool holds, in the background too, ends with it a few seconds after the Turn. */
 export const CLAUDE_SERVICE_INSTRUCTIONS = serviceInstructions("用 `nohup 命令 >日志文件 2>&1 &` 开，日志放到系统临时目录，文件名带上端口号，不要写进仓库。不要让命令占着工具，也不要用工具自己的后台（`run_in_background`）：那两种你这一轮说完几秒，服务就跟着停了。");
