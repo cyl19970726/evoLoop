@@ -324,11 +324,9 @@ function Foot({ props, data, again }: { props: SceneProps; data: SceneChanges | 
       {said && check && shown === check.command && <p className="max-h-24 overflow-y-auto px-4 pt-2 font-mono text-label text-text-secondary [overflow-wrap:anywhere]">{check.command}</p>}
       <div className="flex min-h-[52px] flex-wrap items-center gap-2 px-4 py-2">
         {restorable && <span role="status" className="flex-none text-small">已撤销 {restorable.files} 个文件</span>}
-        {said && (check
-          ? <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
-              {sign}{said}{shown === check.command ? <ChevronDown size={13} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={13} aria-hidden="true" className="text-text-secondary" />}
-            </button>
-          : <span className="flex flex-none items-center gap-2 whitespace-nowrap text-small">{sign}{said}</span>)}
+        {said && check && <button type="button" aria-expanded={shown === check.command} onClick={() => setShown(now => now === check.command ? null : check.command)} className="flex flex-none items-center gap-2 whitespace-nowrap rounded-sm text-small hover:underline">
+            {sign}{said}{shown === check.command ? <ChevronDown size={13} aria-hidden="true" className="text-text-secondary" /> : <ChevronRight size={13} aria-hidden="true" className="text-text-secondary" />}
+          </button>}
         {/* Where there is no room beside the check, or for both of them beside each other, they go under: none is cut off. */}
         <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {restorable ? <Button variant="secondary" size="compact" disabled={busy} onClick={() => void restore()}><Redo2 aria-hidden="true" />恢复</Button>
