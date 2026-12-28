@@ -74,7 +74,7 @@ export interface NativeInputReader {
   pendingQuestions?(projectId: string, limit: number): Promise<NativeInputRecord[]>;
   unlinked(projectId: string, sessionId: string, limit: number): Promise<NativeInputRecord[]>;
   findSource(projectId: string, sessionId: string, turnId: string): Promise<NativeInputSource | null>;
-  /** Same ambiguity rejection as findSource, in one bounded read for a native page. */
+  /** Same ambiguity rejection as findSource, in one bounded read for a native page. It also knows the tries of a message that went back to the queue, which are over. */
   findSources?(projectId: string, sessionId: string, turnIds: string[]): Promise<Map<string, NativeInputSource>>;
   /** Timeline reads keep ambiguous Turns separate so they do not hide unrelated inputs on the page. */
   findTimelineSources?(projectId: string, sessionId: string, turnIds: string[]):

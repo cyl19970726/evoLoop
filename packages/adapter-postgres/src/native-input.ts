@@ -76,6 +76,12 @@ export class PgNativeInputs implements NativeInputTransaction {
         m.sender_actor_id AS actor_id,NULL::uuid AS task_id,NULL::uuid AS task_revision_id,p.processing_id
       FROM session_message_processing p JOIN session_message m ON m.project_id=p.project_id AND m.message_id=p.message_id
       WHERE p.project_id=$1 AND p.session_id=$2 AND p.native_turn_id=ANY($3::text[])
+      UNION ALL
+      -- A try the provider had no room for: its processing was moved here when the message went back to the queue (schema 190).
+      SELECT a.native_turn_id AS turn_id,'message' AS kind,m.message_id AS id,a.operation_id,
+        m.sender_actor_id AS actor_id,NULL::uuid AS task_id,NULL::uuid AS task_revision_id,a.processing_id
+      FROM session_message_rate_limited_attempt a JOIN session_message m ON m.project_id=a.project_id AND m.message_id=a.message_id
+      WHERE a.project_id=$1 AND a.session_id=$2 AND a.native_turn_id=ANY($3::text[])
     )
     SELECT DISTINCT ON (turn_id) *,count(*) OVER (PARTITION BY turn_id)>1 AS ambiguous FROM candidates`,
     [projectId,sessionId,ids]);

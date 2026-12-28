@@ -709,6 +709,8 @@ export class CodexAppServerAdapter implements RuntimePort {
       // detached: own process group, so close() also stops shells and tools the App Server started.
       stdio: ["pipe", "pipe", "pipe"], env: this.environment, detached: process.platform !== "win32",
     });
+    // Without room for another open file node gives a child without pipes, and says why only afterwards. There is nothing to connect to then.
+    if (!child.stdout) throw await new Promise<Error>(said => child.once("error", said));
     this.child = child;
     this.connectionId=randomUUID();
     this.childStartedAtUtc=new Date().toISOString();
@@ -723,6 +725,7 @@ export class CodexAppServerAdapter implements RuntimePort {
     // stderr is not persisted in diagnostics or the database: it may contain private paths or content. A bounded tail is kept in memory for the
     // host's private sink (onChildDetail) and goes nowhere else.
     let stderrTail=Buffer.alloc(0),stderrTruncated=false;
+    child.stderr.on("error",()=>undefined);
     child.stderr.on("data",(chunk:Buffer)=>{
       stderrTail=Buffer.concat([stderrTail,chunk]);
       if(stderrTail.length>STDERR_TAIL_BYTES){stderrTail=stderrTail.subarray(stderrTail.length-STDERR_TAIL_BYTES);stderrTruncated=true;}
@@ -801,6 +804,7 @@ export class CodexAppServerAdapter implements RuntimePort {
       if (bufferedBytes + rest.length > this.maxLineBytes) { overflow(); return; }
       buffered.push(Buffer.from(rest)); bufferedBytes += rest.length;
     });
+    child.stdout.on("error", () => { if (this.child === child) this.disconnect("stdout error", "stdout_closed"); });
     child.stdout.once("end", () => {
       if (this.child === child && bufferedBytes) { const last = Buffer.concat(buffered); buffered = []; bufferedBytes = 0; emit(last); }
       if (this.child === child) this.disconnect("stdout closed", "stdout_closed");
@@ -813,9 +817,12 @@ export class CodexAppServerAdapter implements RuntimePort {
       const child = spawn(this.executable, ["--version"], { stdio: ["ignore", "pipe", "pipe"], env: this.environment });
       let output = "";
       const timer = setTimeout(() => { child.kill(); reject(new RuntimeProtocolError("version probe timed out")); }, this.timeout);
+      const failed = (error: Error) => { clearTimeout(timer); reject(error); };
+      child.on("error", failed);
+      if (!child.stdout) return; // no room for another open file: the error comes next
+      child.stdout.on("error", failed); child.stderr.on("error", () => undefined);
       child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); if (output.length > 256) child.kill(); });
       child.stderr.resume();
-      child.on("error", error => { clearTimeout(timer); reject(error); });
       child.on("close", code => { clearTimeout(timer); code === 0 ? resolveVersion(output.trim()) : reject(new RuntimeProtocolError("version probe failed")); });
     });
   }

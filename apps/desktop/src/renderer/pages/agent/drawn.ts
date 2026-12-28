@@ -1,6 +1,9 @@
 /** What became of a picture the agent had drawn, in words. */
-import type { WorkspaceRecord, WorkspaceState } from "@evoloop/contracts/session-timeline";
+import type { WorkspaceEntry, WorkspaceRecord, WorkspaceState } from "@evoloop/contracts/session-timeline";
 import { readTime, type Zone } from "../../../shared/day";
+
+/** A picture the agent draws. */
+export const isDrawing = (entry: WorkspaceEntry): entry is WorkspaceRecord & { label: "Image generation" } => entry.kind === "notice" && entry.label === "Image generation";
 
 export type Drawn = { words: string; look: "plain" | "running" | "failed" };
 

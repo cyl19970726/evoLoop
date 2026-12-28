@@ -91,6 +91,8 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
   await t.test("a second press that goes through after an unanswered one says go on once", async t => {
     const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
     await page.evaluate("window.lost = true");
+    // Still being asked about: the sentence stays, and the card does not change its height under the press.
+    await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
     await release(page);
     await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
     await page.evaluate("window.lost = false");
@@ -106,8 +108,8 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
     await page.evaluate("window.slow = true");
     await release(page);
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
-    // With the stop gone the card of the failed Turn has its own buttons.
-    await page.getByRole("button", { name: "换一种办法" }).waitFor({ timeout: 5_000 });
+    // With the stop gone the buttons of the failed Turn's card only say something: they can be pressed again.
+    await page.getByRole("button", { name: "换一种办法", disabled: false }).waitFor({ timeout: 5_000 });
     assert.equal((await sent("chat.send")).length, 0, "not before the release has been answered");
     await page.evaluate(`window.answerCommand({ status: "unconfirmed", operationId: "lost-1" })`);
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 2_000 });
@@ -121,7 +123,7 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
     await page.evaluate("window.slow = true");
     await release(page);
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
-    await page.getByRole("button", { name: "换一种办法" }).waitFor({ timeout: 5_000 });
+    await page.getByRole("button", { name: "换一种办法", disabled: false }).waitFor({ timeout: 5_000 });
     await release(page);
     await page.evaluate(`window.answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() })`);
     await page.waitForTimeout(500);
@@ -184,10 +186,24 @@ test("the desktop pages: a stopped agent is released, and go on is said once", {
     await page.evaluate("window.slow = true");
     await release(page);
     await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
-    await stood(page);
+    await page.getByRole("button", { name: "换一种办法", disabled: false }).waitFor({ timeout: 5_000 }); await stood(page);
     await page.getByRole("button", { name: "换一种办法" }).click();
     await page.evaluate(`window.answerCommand({ status: "applied", operationId: crypto.randomUUID(), entityId: crypto.randomUUID() })`);
     await page.waitForTimeout(500);
+    assert.deepEqual((await sent("chat.send")).map(said => said.content), ["换一种办法做，先用一句话说打算怎么做。"]);
+  });
+
+  await t.test("another way pressed after a go on that nobody confirmed: what was pressed last is said, once", async t => {
+    const { page, sent } = await open(t, dist, { chat: failedChat(), recovery: stopped(true) });
+    await page.evaluate("window.lost = true");
+    // Still being asked about: the sentence stays, and the card does not change its height under the press.
+    await push(page, "operations", [{ operationId: "lost-1", type: "runtime.session.recovery.resume", createdAt: at(1), state: "unconfirmed", error: null }]);
+    await release(page);
+    await page.getByText("还没确认它收到，正在核对。").first().waitFor({ timeout: 5_000 });
+    await stood(page); await page.getByRole("button", { name: "换一种办法" }).click();
+    await page.waitForFunction(() => (window as any).sent.filter(([name]: [string]) => name === "command.run").length === 2, undefined, { timeout: 3_000 });
+    await push(page, recoveryKey, read({ gate: gate("open"), hold: null }));
+    await page.getByText("可以接着做了").waitFor({ timeout: 3_000 }); await page.waitForTimeout(300);
     assert.deepEqual((await sent("chat.send")).map(said => said.content), ["换一种办法做，先用一句话说打算怎么做。"]);
   });
 
@@ -486,6 +502,20 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await button.and(page.getByTitle("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。")).waitFor({ timeout: 3_000 });
     await toToday(page);
     await page.getByRole("region", { name: "等你" }).getByText("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。", { exact: true }).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("a step that did not come off is said in the folded line in the colour of the words beside it: the Turn went on and was done", async t => {
+    const looked = { ...step(1), preview: "cat notes/plan.md", state: "failed", exitCode: 1 };
+    const { page } = await open(t, dist, { chat: chatOf([words("q", "把导出跑过"), looked, step(2)], [turn()]) });
+    const folded = page.getByRole("button", { name: /1 步没成/ });
+    await folded.waitFor({ timeout: 5_000 });
+    const [quiet, ...colors] = await folded.locator("span").evaluateAll((spans: Element[]) => {
+      const probe = document.body.appendChild(document.createElement("i")); probe.style.color = "var(--text-muted)";
+      const wanted = getComputedStyle(probe).color; probe.remove();
+      return [wanted, ...spans.map(span => getComputedStyle(span).color)];
+    });
+    assert.deepEqual(colors, [quiet, quiet]);
+    if (process.env.EVOLOOP_WORDS_SHOTS) { await stood(page); await page.screenshot({ path: `${process.env.EVOLOOP_WORDS_SHOTS}/steps.png` }); }
   });
 
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
@@ -1158,13 +1188,29 @@ test("the desktop pages: a team agent at work is stopped by who may decide, and 
     assert.deepEqual((await sent("turn.stop")).map(said => said.sessionId), [sessionId]);
   });
 
-  await t.test("words queued while it is stopping say they go once it has stopped", async t => {
-    const messageId = uuid(71), chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "running", completedAt: null })], { session: "working",
-      outgoing: [{ operationId: messageId, messageId, content: "改成这样", createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_WAITING", message: "它正在忙。" } }] });
-    const { page } = await open(t, dist, { chat });
-    assert.equal(await page.getByText("停好就送").count(), 0);
+  await t.test("while it is stopping: words queued before wait for another, and once one more is said all of them say they go when it has stopped", async t => {
+    const waiting = (n: number, content: string) => ({ operationId: uuid(n), messageId: uuid(n), content, createdAt: at(30), state: "waiting", held: true, error: { code: "SEAT_WAITING", message: "它正在忙。" } });
+    // One is in the record and one still kept by the seat.
+    const chat = (...outgoing: unknown[]) => chatOf([words("q", "把导出跑过"), step(1), { ...words(`message:${uuid(70)}`, "顺便看下日志"), state: "pending", turnId: null, occurredAt: at(20), blockedCode: "SESSION_BUSY", blockedReason: "x" }],
+      [turn({ state: "running", completedAt: null })], { session: "working", outgoing });
+    const { page } = await open(t, dist, { chat: chat(waiting(71, "改成这样")) }), before = page.getByText("先排着，你再说一句就送", { exact: true }), goes = page.getByText("停好就送", { exact: true });
+    await page.getByRole("status").filter({ hasText: "排第 2" }).waitFor({ timeout: 5_000 });
+    assert.equal(await before.count() + await goes.count(), 0);
     await page.getByRole("button", { name: "停下", exact: true }).click();
-    await page.getByText("停好就送").waitFor({ timeout: 3_000 });
+    await before.first().waitFor({ timeout: 3_000 });
+    assert.deepEqual([await before.count(), await goes.count()], [2, 0]);
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat(waiting(71, "改成这样"), waiting(72, "先别动数据"))) });
+    await goes.first().waitFor({ timeout: 3_000 });
+    assert.deepEqual([await before.count(), await goes.count()], [0, 3], "those before it go first");
+  });
+
+  await t.test("where it is a Task's run that is being stopped no words let it go on, also where that it is one is read after the press", async t => {
+    const chat = (origin: object | null) => chatOf([step(1), { ...words(`message:${uuid(70)}`, "顺便看下日志"), state: "pending", turnId: null, occurredAt: at(20), blockedCode: "SESSION_BUSY", blockedReason: "x" }], [turn({ state: "running", completedAt: null, origin })], { session: "working" });
+    const { page } = await open(t, dist, { chat: chat(null) });
+    await page.getByRole("button", { name: "停下", exact: true }).click(); await page.getByText("先排着，你再说一句就送", { exact: true }).waitFor({ timeout: 3_000 });
+    await push(page, "chat", { kind: "snapshot", snapshot: read(chat({ kind: "run", id: uuid(80), taskId: uuid(81) })) });
+    await page.getByText("先排着，等它接着做了才送", { exact: true }).waitFor({ timeout: 3_000 });
+    assert.equal(await page.getByText("你再说一句就送").count(), 0);
   });
 
   await t.test("without the right to decide on the Session there is no button", async t => {
