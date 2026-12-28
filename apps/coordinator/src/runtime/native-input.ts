@@ -225,7 +225,7 @@ export class NativeInputBridge {
     const connectionId = runtime?.nativeInputConnectionId?.();
     if (!runtime?.respondToInput || !connectionId || !this.deps.canWrite()) return;
     for (const session of sessions) await this.deps.service.refreshSources(projectId, session.id);
-    // An unanswered question holds its Turn, the messages behind it and any restart; past the time allowed the seat goes on by itself.
+    // An unanswered question holds its Turn, the messages behind it and any restart; past the time allowed a seat goes on by itself and an own Session stops there.
     const within = this.deps.answerWithinMs;
     if (within && within > 0) {
       const now = Date.parse(this.deps.now());

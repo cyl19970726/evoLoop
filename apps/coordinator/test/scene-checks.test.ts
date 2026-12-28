@@ -62,6 +62,10 @@ test("a check that may never have run, or whose result something else may have t
     // A function is only told, a list only kept, and zsh has more ways to leave a command behind.
     ["t() (\nnpm test\n)", unsure], ["function t {\nnpm test\n}", unsure], ["t () { npm test; }", none], ["args=(npm test)", none], ["args+=(\nnpm test\n)", none], ["npm test &|", unsure], ["npm test &!", unsure],
     ["{ npm test; }", unsure], ["if npm test; then echo ok; fi", unsure], ["for i in 1 2; do npm test; done", unsure], ["[[ $x =~ ^(a|b)$ ]] && npm test", ended], ["echo $'it\\'s' && npm test", ended],
+    // What stands in `[[ … ]]` and `(( … ))` is a question, whatever joins its parts, and no command.
+    ["npm test\n[[ -f package.json && -f scripts/test.sh ]] && ls scripts", unsure], ["[[ -f package.json && -d build ]] && ls build", none], ["[[ -f package.json && -d build ]]", none], ["if [[ ! -d web ||\n -d build ]]; then ls; fi", none],
+    ["[[ ( -f a || -f b ) && -d build ]] && ls", none], ["case $x in a) [[ -f a && -d build ]] && ls;; b) [[ -f a && -d test ]];; esac", none], ["(( a > 1 && build )) && ls", none], ["((build)) && ls", none],
+    ["[[ -f a && -d build ]] && npm test", ended], ["npm test && [[ -f a || -d build ]]", ended], ["[[ -f a && -d build ]] || npm test", [["npm test", null], ["npm test", false]]], ["((n > 1)) && npm test", ended], ["[[ -f a && npm test", none],
   ] as const) assert.deepEqual(told(command), wanted, command);
 });
 test("a command of any length and depth is read soon, or not at all", () => {

@@ -69,14 +69,18 @@ const plain = (written: string) => written.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\
 
 /** A shell line cut into its commands and what joins them. */
 function split(line: string): Line {
-  const read = new Reader(line), all: Simple[] = []; let written: string[] = [], word = "", grouped = false, open = 0, inner = false;
-  const push = () => { if (word) written.push(word); word = ""; };
+  const read = new Reader(line), all: Simple[] = []; let written: string[] = [], word = "", grouped = false, open = 0, inner = false, asking = false, arm = -1;
+  const push = () => {
+    // From `[[` to `]]` is one question: the `&&` in it joins no commands.
+    if (asking) asking = word !== "]]"; else if (word === "[[") asking = written.length === arm || start(written) === written.length;
+    if (word) written.push(word); word = "";
+  };
   const close = (then: Joint) => {
-    push();
+    push(); if (asking && then) { written.push(then); return; }
     // Where input and output go is no word of the command; the file may stand apart from the arrow.
     const kept = written.filter((text, n) => !/^(?:\d*|&)[<>]/.test(text) && !/^(?:\d*|&)[<>]+[|&]?$/.test(written[n - 1] ?? ""));
     if (kept.length) all.push({ written: kept, words: kept.map(plain), then, inner }); else if (all.length && then !== ";" && then !== "") all.at(-1)!.then = then;
-    written = []; inner = open !== 0;
+    written = []; inner = open !== 0; arm = -1;
   };
   for (let i = 0; i < line.length;) {
     const c = line[i]!, next = line[i + 1], from = i;
@@ -90,19 +94,22 @@ function split(line: string): Line {
     else if (c === "&" && (/[<>]$/.test(word) || next === ">")) { if (next === ">") push(); i++; }
     // A list that is only kept, or a pattern.
     else if (c === "(" && word && next !== ")" && !reserved.has(word)) i = read.inside(i + 1);
+    // Arithmetic.
+    else if (c === "(" && next === "(" && !word && !asking) i = read.inside(i + 1);
     else {
       i++;
-      if (c === "#" && !word) { while (i < line.length && line[i] !== "\n") i++; }
+      if (asking && (c === "(" || c === ")")) word += c;
+      else if (c === "#" && !word) { while (i < line.length && line[i] !== "\n") i++; }
       else if (c === "\n") { close(";"); i = read.skipTexts(i); } else if (c === ";") close(";");
       else if (c === "&") { if (next === "&" || next === "|" || next === "!") i++; close(next === "&" ? "&&" : "&"); } else if (c === "|") { if (next === "|" || next === "&") i++; close(next === "|" ? "||" : "|"); }
       else if (c === "(") { push(); grouped = true; open++; if (!written.length) inner = true; if (/^[ \t]*\)/.test(line.slice(i, i + 9))) read.broken = true; }
-      else if (c === ")") { push(); open--; } else if (/\s/.test(c)) push(); else word += c;
+      else if (c === ")") { push(); if (open-- <= 0) arm = written.length; } else if (/\s/.test(c)) push(); else word += c;
       continue;
     }
     word += line.slice(from, i);
   }
   close("");
-  return { all, grouped, broken: read.broken };
+  return { all, grouped, broken: read.broken || asking };
 }
 /** Where the program is, after what is set for it and what only starts it. */
 function start(words: string[]): number {
@@ -117,7 +124,7 @@ function isCheck(words: string[], depth = 0): boolean {
   // `command -v eslint` only asks where it is.
   if (words.slice(words.lastIndexOf("command", from - 1) + 1, from).some(word => /^-[a-z]*v/i.test(word)) && words.slice(0, from).includes("command")) return false;
   const program = rest[0]?.split("/").at(-1), args = rest.slice(1), given = args.filter(word => !word.startsWith("-"));
-  if (!program || program === "test" || program === "[") return false;
+  if (!program || program === "test" || program === "[" || rest[0]!.startsWith("((")) return false;
   if (["uv", "poetry", "bundle", "pipenv"].includes(program) && ["run", "exec"].includes(given[0] ?? "")) return isCheck(args.slice(args.indexOf(given[0]!) + 1), depth + 1);
   if (runners.has(program)) return ["exec", "dlx", "x"].includes(given[0] ?? "") ? isCheck(args.slice(args.indexOf(given[0]!) + 1), depth + 1) : named.test((["run", "run-script"].includes(given[0] ?? "") ? given[1] : given[0]) ?? "");
   if (builders.has(program)) return given.some(word => !word.includes("/") && named.test(word));
