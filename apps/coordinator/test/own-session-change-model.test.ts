@@ -118,7 +118,9 @@ test("no quota left: another account answers at once, with the words that waited
   // Behind its closed gate the first keeps them at the seat; the other was handed them, and says why they wait.
   await until("both wait", () => rows(`SELECT w.content, w.state, m.state AS there, m.blocked_reason FROM agent_seat_message w LEFT JOIN session_message m ON m.project_id=w.project_id AND m.message_id=w.session_message_id
     WHERE w.content IN ('还在吗','你呢')`), both => both.length === 2 && both.every(one => one.state === "held" || one.there === "queued" && /^PROVIDER_HELD/.test(one.blocked_reason ?? "")));
-  await change(KIMI, "low"); await over(id); assert.deepEqual((await asked()).at(-1), [KIMI, "low"]); assert.deepEqual(await asked(other.id), before);
+  // With the press itself: others would open it as well, some time later.
+  await change(KIMI, "low"); assert.notEqual((await rows("SELECT g.phase FROM session_recovery_gate g JOIN own_session o ON o.project_id=g.project_id AND o.session_id=g.session_id WHERE o.own_session_id=$1", [id]))[0]!.phase, "blocked");
+  await over(id); assert.deepEqual((await asked()).at(-1), [KIMI, "low"]); assert.deepEqual(await asked(other.id), before);
   await release(); await over(other.id); assert.deepEqual((await asked(other.id)).slice(before.length), [[SOL, null]]); await settled();
 });
 /** Somebody saw that the quota is back. */
