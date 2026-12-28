@@ -229,6 +229,9 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     await probed(page, 3000);
     await settle(page);
     assert.deepEqual(await sent("preview.go"), []);
+    // The tab they stand on wears no mark in any case: seen from another one, there is none waiting.
+    await tab(page, "改动").click();
+    await settle(page);
     assert.equal(await tab(page, /有新的/).count(), 0);
   });
 
@@ -249,13 +252,18 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
 
   await t.test("a mark made before they typed is not acted on", async t => {
     const picked = { kind: "preview", label: "button", where: ["http://localhost:3000/"], quote: "" };
-    const { page, sent } = await entered(t, { tab: "preview", pointed: picked }, listening([3000, -30]));
+    const { page, sent } = await entered(t, { pointed: picked }, listening([3000, -30]));
     await serve(page, listening([3000, -30], [3001, 1]));
     await marked(page);
+    // Looked at while something is picked: the address waits. A key is pressed in the page meanwhile.
+    await tab(page, /预览/).click();
+    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
     await push(page, "preview", shows(3000, true));
     await page.getByRole("group", { name: "带着选中的一处" }).getByRole("button", { name: "移除" }).click();
-    await page.waitForFunction(() => !document.querySelector('[role="tab"] .sr-only'), undefined, { timeout: 5_000 });
     await settle(page);
+    await tab(page, "改动").click();
+    await settle(page);
+    assert.equal(await tab(page, /有新的/).count(), 0);
     assert.deepEqual(await sent("preview.go"), []);
   });
 

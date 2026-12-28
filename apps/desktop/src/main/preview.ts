@@ -5,7 +5,7 @@
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from "electron";
 import type { Duplex } from "node:stream";
 import { z } from "zod";
-import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill } from "../shared/preview";
+import { noPreview, type PickedElement, type PreviewRect, type PreviewState, type PreviewStill, typing } from "../shared/preview";
 import type { PreviewHost, PreviewPage } from "./preview-host";
 import { answersPage } from "./preview-probe";
 import { isLocalName, startProxy, type PreviewProxy } from "./preview-proxy";
@@ -274,7 +274,8 @@ export class Previews implements PreviewHost {
     contents.on("did-navigate", (_event, url, status) => {
       const refused = status === 502 && entry.refusal;
       if (entry.view === view) entry.secure = url.startsWith("https:");
-      say({ ...where(url), ...refused ? { state: "failed", message: entry.refusal } : {} });
+      // Another page stands here now: what was typed into the one before went with it. A download, or an answer with nothing, leaves that one.
+      say({ ...where(url), typedAt: null, ...refused ? { state: "failed", message: entry.refusal } : {} });
       if (status < 400) forget();
       this.put(entry);
     });
@@ -282,15 +283,17 @@ export class Previews implements PreviewHost {
     contents.on("did-stop-loading", () => { if (entry.state.state === "loading") { forget(); say({ state: "ready", loadedAt: Date.now() }); } });
     contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
       // -3: given up for another one.
-      if (isMainFrame && code !== -3) say({ state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
+      if (isMainFrame && code !== -3) say({ typedAt: null, state: "failed", message: entry.refusal ?? `打不开这个地址（${description}）。` });
     });
     contents.on("page-title-updated", (_event, title) => say({ title: title.slice(0, 200) }));
-    contents.on("render-process-gone", () => say({ state: "failed", message: "这个页面崩了。" }));
+    // Said so that a page somebody has typed into is not turned elsewhere by itself (session/useOpens.ts).
+    contents.on("input-event", (_event, input) => { if (typing(input.type)) say({ typedAt: Date.now() }); });
+    contents.on("render-process-gone", () => say({ typedAt: null, state: "failed", message: "这个页面崩了。" }));
   }
 
   private load(entry: Entry, port: number, path: string): void {
     entry.asked = port;
-    this.tell(entry, { port, path, state: "loading", message: null, external: null });
+    this.tell(entry, { port, path, state: "loading", message: null, external: null, typedAt: null });
     // Joined as words: a path that starts with two slashes stays a path of this server.
     void entry.view?.webContents.loadURL(`http://localhost:${port}${path}`).catch(() => undefined);
   }
