@@ -327,6 +327,108 @@ test("the desktop pages: sessions of one's own", { skip, timeout: 120_000 }, asy
     assert.equal(await said(), "Claude Code 示例模型 高");
   });
 
+  // Changing who answers, in a session of one's own (canvas board 103, "干到一半换"): from the next Turn on, and only on the service's word.
+  const changeable = (more: Record<string, unknown> = {}) => session(5, "核对口径", { effort: null, next: null, ...more });
+  const offers = (models: unknown[]) => read({ allowed: true, reason: null, repositories: [], terminal: false, models });
+  const both = offers([
+    { model: "m", name: "示例模型", runtime: "claude", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { model: "s", name: "小模型", runtime: "claude", default: false, efforts: ["low", "medium"], defaultEffort: "low" },
+    { model: "n", name: "另一家的", runtime: "codex", default: false, efforts: ["low"], defaultEffort: "low" }]);
+  const held = (one: unknown, models: unknown = both) => ({ "resource:ownOptions": models, "resource:ownSessions": read([one]),
+    [`resource:recovery:${sessionId}`]: read({ gate: null, hold: null, profile: { model: "m", effort: null } }) });
+  /** The service's side: what was asked is kept, and answered with `window.answer` (nothing said back until it is set). */
+  const switching = (page: any) => page.evaluate(() => {
+    const bridge = (window as any).evoloop, request = bridge.request;
+    bridge.request = async (name: string, input: any) => {
+      const reply = await request(name, input);
+      if (name !== "own.model") return reply;
+      return new Promise(resolve => { const look = () => (window as any).answer ? resolve((window as any).answer) : setTimeout(look, 20); look(); });
+    };
+  });
+  const answerWith = (page: any, answer: unknown) => page.evaluate((value: unknown) => { (window as any).answer = value; }, answer);
+  const whoSays = async (page: any) => (await page.getByRole("group", { name: "谁在答" }).innerText()).replace(/\s+/g, " ").trim();
+  const opener = (page: any) => page.getByRole("group", { name: "谁在答" }).getByRole("button");
+  const parts = (page: any, role: "menuitem" | "menuitemradio") => page.getByRole(role).evaluateAll((items: HTMLElement[]) =>
+    items.map(item => `${item.innerText.trim()}${item.getAttribute("aria-checked") === "true" || item.querySelector('[aria-label="已选"]') ? "*" : ""}`));
+
+  await t.test("in one's own session who answers can be changed, and says the new one only once the service has answered", async t => {
+    const one = changeable();
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: held(one) });
+    await switching(page);
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 示例模型 中");
+    await opener(page).click();
+    // Those of the Session's own company, and the steps of the one in use.
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型*", "小模型"]);
+    assert.deepEqual(await parts(page, "menuitemradio"), ["低", "中*", "高"]);
+    await page.getByRole("menuitem", { name: "小模型" }).click();
+    await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "own.model"), undefined, { timeout: 5_000 });
+    const asked = (await sent("own.model"))[0];
+    assert.deepEqual({ ...asked, spaceId: 0, operationId: 0 }, { spaceId: 0, operationId: 0, id: (one as any).id, expectedVersion: 1, model: "s", effort: null });
+    // Not yet answered: the box says what it said.
+    assert.equal(await whoSays(page), "Claude Code 示例模型 中");
+    const next = { ...one as object, version: 2, next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: null } };
+    await answerWith(page, { ok: true, value: { session: next, effortInstead: null } });
+    await page.getByText("下一轮起").waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
+    await opener(page).click();
+    assert.deepEqual(await parts(page, "menuitem"), ["示例模型", "小模型*"]);
+    assert.deepEqual(await parts(page, "menuitemradio"), ["低*", "中"]);
+    await page.keyboard.press("Escape");
+    // The next Turn has begun: the service says it answers now, and no more.
+    await push(page, "resource:ownSessions", read([{ ...one as object, version: 3, model: { model: "s", name: "小模型", runtime: "claude" } }]));
+    await page.getByText("下一轮起").waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低");
+  });
+
+  await t.test("a step picked goes with the model in use; a change the service did not make is said in its words and nothing else moves", async t => {
+    const one = changeable({ effort: "high" });
+    const { page, sent } = await open(t, dist, { chat: chat(), resources: held(one) });
+    await switching(page);
+    await enter(page, "核对口径");
+    await opener(page).waitFor({ timeout: 5_000 });
+    await answerWith(page, { ok: false, error: { code: "OWN_SESSION_FIRST_TURN", message: "第一轮做完才能换。" } });
+    await opener(page).click();
+    await page.getByRole("menuitemradio", { name: "低", exact: true }).click();
+    await page.getByRole("alert").filter({ hasText: "第一轮做完才能换。" }).waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 示例模型 高");
+    const asked = (await sent("own.model"))[0];
+    assert.deepEqual([asked.model, asked.effort], ["m", "low"]);
+    // Picking what is already so asks for nothing.
+    await opener(page).click();
+    await page.getByRole("menuitem", { name: "示例模型" }).click();
+    await page.getByRole("menu").waitFor({ state: "detached", timeout: 5_000 });
+    await stood(page);
+    assert.equal((await sent("own.model")).length, 1);
+    // A model that does not take the step wanted: the service says which it uses instead.
+    await answerWith(page, { ok: true, value: { session: { ...one as object, version: 2, next: { model: { model: "s", name: "小模型", runtime: "claude" }, effort: "low" } },
+      effortInstead: { asked: "high", used: "low" } } });
+    await opener(page).click();
+    await page.getByRole("menuitem", { name: "小模型" }).click();
+    await page.getByRole("status").filter({ hasText: "小模型没有“高”这一档，用“低”" }).waitFor({ timeout: 5_000 });
+    assert.equal(await whoSays(page), "Claude Code 小模型 低 下一轮起");
+  });
+
+  await t.test("a change that did not come about is said as the service says it", async t => {
+    const { page } = await open(t, dist, { chat: chat(), resources: held(changeable({ modelProblem: "没换成，还在用 示例模型。" })) });
+    await enter(page, "核对口径");
+    await page.getByRole("alert").filter({ hasText: "没换成，还在用 示例模型。" }).waitFor({ timeout: 5_000 });
+  });
+
+  await t.test("where there is nothing to change to, or the service cannot change, who answers is only said", async t => {
+    const plain = offers([{ model: "m", name: "示例模型", runtime: "claude", default: true }, { model: "n", name: "另一家的", runtime: "codex", default: false }]);
+    // Put aside, there is no box at all.
+    for (const [one, models, there] of [[session(5, "核对口径"), both, "示例模型"], [changeable(), plain, "示例模型"], [changeable({ state: "kept" }), both, "先留着"]] as const) {
+      const { page } = await open(t, dist, { chat: chat(), resources: held(one, models) });
+      await enter(page, "核对口径");
+      await page.getByRole("main").getByText(there, { exact: true }).first().waitFor({ timeout: 5_000 });
+      await stood(page);
+      assert.equal(await opener(page).count(), 0);
+    }
+  });
+
   await t.test("the box says who answers; while it works both ways are out, Enter takes the lit one and ⌘Enter the other", async t => {
     const { page, sent } = await open(t, dist, { chat: working, resources: boxed(true) });
     await enter(page, "核对口径");
