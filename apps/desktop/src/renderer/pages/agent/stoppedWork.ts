@@ -1,7 +1,7 @@
 /** The stop a chat ends with, and what letting the agent go on would take up again. */
 import { goOnWords } from "./goOn";
 import type { Stopped } from "./Release";
-import type { Row } from "./rows";
+import { unfinished, type Row } from "./rows";
 
 export type Failure = Extract<Row, { kind: "failure" }>;
 
@@ -23,7 +23,5 @@ export function stoppedWork(rows: readonly Row[], failure: Failure | null, more:
   const run = failure.turn.origin?.kind === "run" ? failure.turn.origin : null;
   const first = rows.find(row => row.kind === "input" && row.entry.turnId === failure.turn.id && row.entry.state !== "pending");
   const began = first?.kind === "input" && !(more && rows.indexOf(first) === 0) && first.entry.body.trim() !== goOnWords && !run ? first.entry.body : null;
-  const step = failure.last?.kind === "tool" ? failure.last.state : null;
-  return { turnId: failure.turn.id, words: began, taskId: run?.taskId ?? null,
-    halfDone: step === "running" || step === "interrupted" || step === "unknown" || step === "pending" };
+  return { turnId: failure.turn.id, words: began, taskId: run?.taskId ?? null, halfDone: !!failure.last && unfinished(failure.last) };
 }

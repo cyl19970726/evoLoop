@@ -18,13 +18,13 @@ const Eyes = () => <>
 const Leg = ({ x, to = 7, move }: { x: number; to?: number; move?: string }) =>
   <path d={`M${x} 51v${to}`} stroke={to === 7 ? "var(--buddy)" : "var(--buddy-off)"} strokeWidth="5.6" className={move} />;
 
-/** `mark`: whose stop it was: one's own is yellow, a failure red. `still`: resting since before anybody looked, so it does not breathe. */
-export function Buddy({ mood, mark = "red", still = false }: { mood: Mood; mark?: "red" | "amber"; still?: boolean }) {
+/** `still`: resting since before anybody looked, so it does not breathe. `size`: 28 in a line of words; larger at the head of a card. */
+export function Buddy({ mood, still = false, size = 28 }: { mood: Mood; still?: boolean; size?: number }) {
   // A name of its own for the shading: `url(#…)` finds the first of that name on the page, and does not take every character an id may have.
   const shade = `buddy${useId().replace(/[^A-Za-z0-9]/g, "")}`, fill = `url(#${shade})`, off = mood === "stop";
   const whole = <><path d={body} fill={fill} /><path d={visor} fill="var(--on-logo)" /></>;
   return (
-    <svg width="28" height="28" viewBox="0 0 64 64" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-mood={mood} className={`buddy flex-none ${still ? "buddy-still" : ""}`}>
+    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-mood={mood} className={`buddy flex-none ${still ? "buddy-still" : ""}`}>
       <defs><linearGradient id={shade} x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stopColor={off ? "var(--buddy-off-top)" : "var(--logo-top)"} /><stop offset="1" stopColor={off ? "var(--buddy-off)" : "var(--buddy)"} />
       </linearGradient></defs>
@@ -53,7 +53,7 @@ export function Buddy({ mood, mark = "red", still = false }: { mood: Mood; mark?
       {mood === "stop" && <>
         <Leg x={24} to={4} /><Leg x={40} to={4} />
         <g transform="translate(0 3)"><path d={body} fill={fill} /><path d="M17 31h10.5M36.5 31H47" stroke="var(--on-logo)" strokeWidth="3.2" /></g>
-        <circle cx="53" cy="13" r="4.6" fill={mark === "red" ? "var(--danger)" : "var(--warning)"} />
+        <circle cx="53" cy="13" r="4.6" fill="var(--danger)" />
       </>}
     </svg>
   );

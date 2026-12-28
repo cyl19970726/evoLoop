@@ -502,7 +502,7 @@ test("what a press on the desktop pages leaves behind says which thing, and lose
     await stood(page);
     await page.mouse.move(...await spot(yesOf(page, 1)));
     const below = (await asked(page, 1).boundingBox())!.y;
-    const half = chatOf([words("q", "把导出跑过"), { ...step(1), state: "interrupted" }], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+    const half = chatOf([words("q", "把导出跑过"), { ...step(1), state: "interrupted", exitCode: null, durationMs: null }], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
     await push(page, "chat", { kind: "snapshot", snapshot: read(half) });
     await card.getByText("上一步可能已经做了一半。").waitFor({ timeout: 1_000 });
     await page.waitForTimeout(100);
