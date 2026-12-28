@@ -60,6 +60,8 @@ export class GatewayBook {
       const at = this.at, goesOn = at !== null && at.device === device && at.file === file && size >= at.offset && size - at.offset <= (this.limits.most ?? MOST_BYTES) &&
         at.mark.equals(await piece(handle, at.offset - at.mark.length, at.mark.length));
       let offset = goesOn ? at.offset : 0;
+      // Whoever asked before may still hold the list it was given.
+      this.answers = this.answers.slice();
       if (!goesOn) {
         this.at = null; this.answers = []; this.skipped = []; this.from = null;
         ({ offset, partly: this.partly } = await this.start(handle, size, now - KEPT_MS - DISORDER_MS));

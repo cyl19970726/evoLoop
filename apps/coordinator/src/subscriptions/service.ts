@@ -14,6 +14,10 @@ import { dayFinder, subscriptionsToday } from "./today.js";
 export const besideConfiguration = (configuration: string | undefined): string | null => configuration ? join(dirname(configuration), "gateway-usage.json") : null;
 const pointer = z.strictObject({ file: z.string().max(4096).refine(path => isAbsolute(path) && !path.includes("\0")) });
 
+/** Whether this reader is told what everything else on this computer used: the person the project belongs to is, and its coordinator, who gets the notices of results. */
+export const seesRest = ({ projectOwners, leaderResultNotices }: { projectOwners: readonly { projectId: string; actorId: string }[]; leaderResultNotices?: { targets: readonly { projectId: string; receiverActorId: string }[] } | null | undefined }, projectId: string, { actorId, identityKind }: Principal): boolean =>
+  identityKind === "human" && projectOwners.some(owner => owner.projectId === projectId && owner.actorId === actorId) || !!leaderResultNotices?.targets.some(target => target.projectId === projectId && target.receiverActorId === actorId);
+
 export interface SubscriptionsDeps {
   /** The file that names the book; null: there is no private configuration. */
   pointer: string | null;
@@ -22,6 +26,7 @@ export interface SubscriptionsDeps {
   timeZone(projectId: string): Promise<string | null>; ownTimeZone(): Promise<string>;
   /** Of these Sessions, those that are somebody's own and not this reader's. */
   hidden(projectId: string, sessionIds: readonly string[], actorId: string): Promise<readonly string[]>;
+  seesRest(projectId: string, principal: Principal): Promise<boolean>;
   now?: () => number; log?: (line: string) => void; /** One reading serves everybody who asks for so long. */ keepMs?: number;
 }
 
@@ -38,7 +43,7 @@ export class Subscriptions {
     const ownTimeZone = await this.deps.ownTimeZone(), threads = [...new Set(book.answers.flatMap(({ thread }) => thread ?? []))];
     const [found, used, pauses] = await Promise.all([sessionsOfThreads(this.deps.pool, projectId, threads), usedOnDay(this.deps.pool, projectId, dayFinder(ownTimeZone)(now)), quotaPauses(this.deps.pool, projectId)]);
     const hidden = new Set(await this.deps.hidden(projectId, [...new Set([...found, ...used].map(({ sessionId }) => sessionId))], principal.actorId));
-    return subscriptionsToday({ book, now, timeZone, pauses, own: { timeZone: ownTimeZone, used: used.map(use => ({ ...use, hidden: hidden.has(use.sessionId) })) },
+    return subscriptionsToday({ book, now, timeZone, pauses, withRest: await this.deps.seesRest(projectId, principal).catch(() => false), own: { timeZone: ownTimeZone, used: used.map(use => ({ ...use, hidden: hidden.has(use.sessionId) })) },
       sessions: new Map(found.map(({ thread, sessionId, roleId }) => [thread, { sessionId, roleId, hidden: hidden.has(sessionId) }])) });
   }
 

@@ -67,6 +67,9 @@ async function walk(real: Real, state: string): Promise<void> {
   }
   const subscriptions = await ok("/subscriptions/today");
   assert.ok(subscriptions.answeredBy.some((value: any) => value.sessionId === real.session), `the owner is told who answered it: ${JSON.stringify(subscriptions)}`);
+  // This configuration names nobody whom the project belongs to, so nobody is told what the rest of the computer used.
+  const { status, body } = await as(tokens.other)("/subscriptions/today");
+  assert.deepEqual([status, body.providers.map((one: any) => [one.rest, one.inputTokens])], [200, Array.from({ length: 4 }, () => [null, 0])], JSON.stringify(body));
   const roles = (await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1", [projectId])).map(r => r.role_id);
   const fill = (url: string, value: (name: string) => string) => url.replace(":projectId", projectId).replace(/:(\w+)/g, (_, name) => encodeURIComponent(value(name)));
   const compare = async (who: (typeof OTHERS)[number], method: string, realPath: string, fakePath: string, sent: string, fake: string, body?: (id: string) => unknown) => {

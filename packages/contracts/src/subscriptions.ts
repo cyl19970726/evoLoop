@@ -3,27 +3,33 @@
 export interface SubscriptionTokens { /** With what was read from and written to the cache. */ inputTokens: number; outputTokens: number }
 /**
  * What the last day says about one of them. `in_use`: it answers. `spent`: it refused because its quota or its money was used up, and has not answered since.
- * `others_answer`: whoever asked it last was answered by another one; the book does not say why, so nobody else does. `no_answer`: it was asked,
+ * `others_answer`: nothing says that it is spent, and whoever asks it is answered by another one: there is only `instead` to show. `no_answer`: it was asked,
  * and never got to an answer. `quiet`: nobody asked it for a day.
  */
 export type SubscriptionState = "in_use" | "spent" | "others_answer" | "no_answer" | "quiet";
 export interface SubscriptionToday extends SubscriptionTokens {
   /** `codex`, `claude`, `kimi`, `deepseek`; another one goes by the name the gateway has for it. */
   id: string; name: string;
-  /** How often it answered today. */
+  /** How often it answered today. This and the tokens are of all who used it; where `rest` is null only of `sessions`. */
   answers: number;
   state: SubscriptionState;
-  /** Since when it is `spent`, or others answer for it; null in every other state. */
-  since: string | null;
-  /** Who answers in its place, by `id`; null: nobody does, or it answers itself. */
-  by: string | null;
+  /** Since when it is `spent`; null in every other state, and where the book does not go back to its last answer. */
+  spentSince: string | null;
+  /**
+   * Who answers in its place, by `id`, whether or not it is spent; null: nobody does, or it answers itself. `since`: the first such answer after the last one of its own.
+   * Null where the book has none of its own; `overADay`: and the book goes back a whole day.
+   */
+  instead: { by: string; since: string | null; overADay: boolean } | null;
   /** When its quota is there again. Only when the service was told so by the provider itself; null: not known. */
   resumesAt: string | null;
   lastAnswerAt: string | null;
   /** The Sessions of this project that used it today, the most first. */
   sessions: ({ sessionId: string; roleId: string } & SubscriptionTokens)[];
-  /** What none of those used: other programs of this computer, other projects, the agents a Session started, and Sessions the reader does not see. */
-  rest: SubscriptionTokens;
+  /**
+   * What none of those used: other programs of this computer, other projects, the agents a Session started, and Sessions the reader does not see.
+   * Only for the owner of the project and its coordinator; null for everybody else.
+   */
+  rest: SubscriptionTokens | null;
 }
 export interface SubscriptionsToday {
   /** `none`: nobody wrote down where the book is. `unreadable`: it is written down and makes no sense, or the book cannot be read. In both there is nothing else here. */

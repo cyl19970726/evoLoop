@@ -5,6 +5,8 @@ import type { Answer, BookRead } from "./book.js";
 const NAMES: Record<string, string> = { codex: "ChatGPT", claude: "Claude", kimi: "Kimi", deepseek: "DeepSeek" };
 /** An engine that refused, and the line of the book that says who it was: the same Session, so close to each other. */
 const SAME_REFUSAL_MS = 10 * 60_000;
+/** Several Sessions at once can be answered by it and by another one in turn: it is still in use, unless it has been silent for so long. */
+const IN_TURN_MS = 5 * 60_000;
 const QUARTER = 15 * 60_000;
 
 /** The day an instant falls on; every offset is a multiple of a quarter of an hour, so one answer holds for all of it. */
@@ -26,6 +28,8 @@ export interface QuotaPause { engine: "codex" | "claude"; openedAt: number; rese
 export interface Read {
   book: BookRead; now: number; timeZone: string; sessions: ReadonlyMap<string, SessionOfThread>;
   own: { timeZone: string; used: OwnUse[] }; pauses: QuotaPause[];
+  /** The reader is also told what everything else on this computer used. */
+  withRest: boolean;
 }
 
 const none = (): SubscriptionTokens => ({ inputTokens: 0, outputTokens: 0 });
@@ -33,51 +37,53 @@ const add = (to: SubscriptionTokens, one: SubscriptionTokens) => { to.inputToken
 const iso = (time: number | null | undefined) => time == null ? null : new Date(time).toISOString();
 const all = (one: SubscriptionTokens) => one.inputTokens + one.outputTokens;
 
-export function subscriptionsToday({ book, now, timeZone, sessions, own, pauses }: Read): SubscriptionsToday {
+export function subscriptionsToday({ book, now, timeZone, sessions, own, pauses, withRest }: Read): SubscriptionsToday {
   const dayOf = dayFinder(timeZone), ownDayOf = dayFinder(own.timeZone), day = dayOf(now), together = sameDay(dayOf, ownDayOf, now);
   const answers = [...book.answers].sort((one, other) => one.end - other.end), today = answers.filter(answer => dayOf(answer.end) === day);
   // One Session is counted on one side: in the book, wherever that knows it.
   const inBook = new Set(answers.map(answer => answer.thread)), direct = own.used.filter(use => (use.thread === null || !inBook.has(use.thread)) && all(use) > 0);
   const rows = new Map<string, SubscriptionTokens & { answers: number; of: Map<string, { sessionId: string; roleId: string } & SubscriptionTokens>; rest: SubscriptionTokens }>();
   const row = (id: string) => { let found = rows.get(id); if (!found) rows.set(id, found = { ...none(), answers: 0, of: new Map(), rest: none() }); return found; };
-  const count = (id: string, tokens: SubscriptionTokens, session: SessionOfThread | undefined) => {
-    const at = row(id); add(at, tokens);
-    if (!session || session.hidden) { add(at.rest, tokens); return; }
+  const count = (id: string, tokens: SubscriptionTokens, session: SessionOfThread | undefined, times: number) => {
+    const at = row(id), listed = session && !session.hidden;
+    if (!listed && !withRest) return;
+    add(at, tokens); at.answers += times;
+    if (!listed) { add(at.rest, tokens); return; }
     let mine = at.of.get(session.sessionId);
     if (!mine) at.of.set(session.sessionId, mine = { sessionId: session.sessionId, roleId: session.roleId, ...none() });
     add(mine, tokens);
   };
   for (const id of Object.keys(NAMES)) row(id);
   for (const answer of answers) row(answer.by);
-  for (const answer of today) { count(answer.by, answer, answer.thread === null ? undefined : sessions.get(answer.thread)); if (answer.outcome === "answered") row(answer.by).answers++; }
-  if (together) for (const use of direct) count(use.engine, use, use);
+  for (const answer of today) count(answer.by, answer, answer.thread === null ? undefined : sessions.get(answer.thread), answer.outcome === "answered" ? 1 : 0);
+  if (together) for (const use of direct) count(use.engine, use, use, 0);
 
-  const states = new Map([...rows.keys()].map(id => [id, stateOf(id, answers, pauses, now, new Set(direct.map(use => use.engine as string)).has(id))]));
+  const states = new Map([...rows.keys()].map(id => [id, stateOf(id, answers, pauses, now, direct.some(use => use.engine === id), book.from === null)]));
   const known = Object.keys(NAMES), listed = [...rows].map(([id, { inputTokens, outputTokens, answers: times, of, rest }]): SubscriptionToday => ({ id, name: NAMES[id] ?? id, inputTokens, outputTokens, answers: times, ...states.get(id)!,
-    sessions: [...of.values()].filter(one => all(one) > 0).sort((one, other) => all(other) - all(one) || one.sessionId.localeCompare(other.sessionId)), rest }));
+    sessions: [...of.values()].filter(one => all(one) > 0).sort((one, other) => all(other) - all(one) || one.sessionId.localeCompare(other.sessionId)), rest: withRest ? rest : null }));
   const place = ({ id }: SubscriptionToday) => known.includes(id) ? known.indexOf(id) : known.length;
   const last = new Map<string, Answer>();
   for (const answer of answers) if (answer.outcome === "answered" && answer.thread !== null && sessions.get(answer.thread)?.hidden === false) last.set(sessions.get(answer.thread)!.sessionId, answer);
   const apart = new Map<string, SubscriptionTokens>();
-  if (!together) for (const use of direct) { const sum = apart.get(use.engine) ?? none(); add(sum, use); apart.set(use.engine, sum); }
+  if (!together) for (const use of direct) if (withRest || !use.hidden) { const sum = apart.get(use.engine) ?? none(); add(sum, use); apart.set(use.engine, sum); }
   return { book: "read", day, timeZone, from: book.from !== null && dayOf(book.from) === day && dayOf(book.from - 5 * 60_000) === day ? iso(book.from) : null, skipped: book.skipped,
     providers: listed.filter(one => known.includes(one.id) || one.answers > 0 || all(one) > 0).sort((one, other) => place(one) - place(other) || all(other) - all(one) || one.id.localeCompare(other.id)),
     answeredBy: [...last].map(([sessionId, { wanted, by, model, end }]) => ({ sessionId, wanted, by, model, at: iso(end)! })).sort((one, other) => one.sessionId.localeCompare(other.sessionId)),
     apart: apart.size ? { day: ownDayOf(now), timeZone: own.timeZone, providers: known.filter(id => apart.has(id)).map(id => ({ id, name: NAMES[id]!, ...apart.get(id)! })) } : null };
 }
 
-/** `answers`: of the last day, in order. `direct`: Sessions that do not go through the gateway used it today, so it answered them. */
-function stateOf(id: string, answers: readonly Answer[], pauses: readonly QuotaPause[], now: number, direct: boolean): Pick<SubscriptionToday, "state" | "since" | "by" | "resumesAt" | "lastAnswerAt"> {
+/** `answers`: of the last day, in order; `whole`: they go back all of it. `direct`: Sessions that do not go through the gateway used it today, so it answered them. */
+function stateOf(id: string, answers: readonly Answer[], pauses: readonly QuotaPause[], now: number, direct: boolean, whole: boolean): Pick<SubscriptionToday, "state" | "spentSince" | "instead" | "resumesAt" | "lastAnswerAt"> {
   const last = (match: (answer: Answer) => boolean) => answers.findLast(match), first = (after: number, match: (answer: Answer) => boolean) => answers.find(answer => answer.end > after && match(answer));
   const answered = last(answer => answer.by === id && answer.outcome === "answered"), after = answered?.end ?? -Infinity;
-  const instead = (answer: Answer) => answer.wanted === id && answer.by !== id && answer.outcome === "answered";
-  const other = last(instead), by = other && other.end > after ? other.by : null, spent = first(after, answer => answer.by === id && answer.outcome === "spent");
+  const inItsPlace = (answer: Answer) => answer.wanted === id && answer.by !== id && answer.outcome === "answered", other = last(inItsPlace);
+  const instead = other && other.end > after ? { by: other.by, since: answered ? iso(first(after, inItsPlace)!.end) : null, overADay: !answered && whole && !direct } : null, spent = first(after, answer => answer.by === id && answer.outcome === "spent");
   // An engine that is paused says which engine, and not whose quota: that is told by the line of the book it was refused with, or by there being no gateway in between.
   const pause = pauses.find(pause => pause.thread !== null && pause.openedAt > after && (answers.some(answer => answer.by === id && answer.outcome === "spent" && answer.thread === pause.thread &&
     Math.abs(answer.end - pause.openedAt) <= SAME_REFUSAL_MS) || pause.engine === id && !answers.some(answer => answer.thread === pause.thread)));
-  const said = { since: null, by: null, resumesAt: null, lastAnswerAt: iso(answered?.end) };
-  if (spent || pause) return { ...said, state: "spent", since: iso(spent?.end ?? pause!.openedAt), by, resumesAt: pause?.resetAt != null && pause.resetAt > now ? iso(pause.resetAt) : null };
-  if (by) return { ...said, state: "others_answer", since: iso(first(after, instead)!.end), by };
+  const said = { spentSince: null, instead: null, resumesAt: null, lastAnswerAt: iso(answered?.end) };
+  if (spent || pause) return { ...said, state: "spent", spentSince: iso(spent ? answered && spent.end : pause!.openedAt), instead, resumesAt: pause?.resetAt != null && pause.resetAt > now ? iso(pause.resetAt) : null };
+  if (instead && other!.end - after >= IN_TURN_MS) return { ...said, state: "others_answer", instead };
   if (answered || direct) return { ...said, state: "in_use" };
   return { ...said, state: answers.some(answer => answer.by === id) ? "no_answer" : "quiet" };
 }
