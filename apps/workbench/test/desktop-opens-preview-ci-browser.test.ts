@@ -106,6 +106,22 @@ test("the desktop pages: a session's preview opens by itself", { skip, timeout: 
     assert.equal(await box.inputValue(), "开");
   });
 
+  await t.test("a page they have clicked or typed in since the Turn began is not taken from under them; coming back to the preview shows the new one", async t => {
+    const { page, sent } = await entered(t, { tab: "preview" }, listening([3000, -30]));
+    await tab(page, "预览", true).waitFor({ timeout: 5_000 });
+    // As the application says of the page of the preview once they have typed in it.
+    await push(page, "preview", { port: 3000, path: "/", title: "示例小店", state: "ready", message: null, external: null, loadedAt: Date.now(), usedAt: Date.now() + 1_000 });
+    await settle(page);
+    await serve(page, listening([3000, -30], [3001, 1]));
+    await page.waitForFunction(() => (window as any).sent.some((item: any) => item[0] === "preview.probe" && item[1].port === 3001), undefined, { timeout: 5_000 });
+    await settle(page);
+    assert.deepEqual(await sent("preview.go"), []);
+    await tab(page, "改动").click();
+    await marked(page);
+    await tab(page, /预览/).click();
+    await goneTo(page, 3001);
+  });
+
   await t.test("someone typing in the terminal gets a mark, and looking at the preview then shows the new page", async t => {
     const { page, sent } = await entered(t, {});
     // As xterm makes it: the cursor is in a box inside the terminal's own element.
