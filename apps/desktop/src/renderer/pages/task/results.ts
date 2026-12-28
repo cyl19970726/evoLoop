@@ -1,5 +1,5 @@
 /** What was found of each written condition, delivery by delivery: the ticks beside what counts as done. */
-import { deliveryOf, type Facts } from "./model";
+import { deliveryOf, newest, type Facts } from "./model";
 
 /** `unseen`: tried and could not be looked at; `untried`: nothing is on record of it. */
 export type Mark = "passed" | "failed" | "unseen" | "untried";
@@ -13,10 +13,12 @@ export interface Seen { column: number; words: string; by: string; mark: Mark }
  */
 export interface Dot { at: string; words: string; before: { words: string; by: string; result: "passed" | "failed" } | null }
 /**
- * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition; `dot`: null unless the delivery
- * that stands draws the yellow dot there, which the Task's page and 今天 both go by. `passed` and `unseen` count that delivery.
+ * `said`: what each delivery's cell has written of it; `seen`: the latest of them, which stands under the condition, and none where the delivery that
+ * stands now passed it and said nothing; `dot`: null unless the delivery
+ * that stands draws the yellow dot there, which the Task's page and 今天 both go by. `passed`, `failed` and `unseen` count that delivery, and
+ * `misused`: the last real use recorded of it said it did not serve.
  */
-export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; dot: Dot | null }>; passed: number; unseen: number }
+export interface Results { columns: Column[]; rows: Array<{ cells: Array<Mark | null>; said: Array<Seen | null>; seen: Seen | null; dot: Dot | null }>; passed: number; failed: number; unseen: number; misused: boolean }
 
 export function resultsOf(detail: Facts, conditions: readonly string[]): Results {
   // A record goes to the condition whose words it kept: the one at its number, else the only other with the same words, else none.
@@ -56,10 +58,22 @@ export function resultsOf(detail: Facts, conditions: readonly string[]): Results
     });
     // Of the delivery that stands, that it could not be seen is said even with no words of why.
     const said = found.map((cell, column) => cell.words || cell.mark === "unseen" && columns[column]!.current ? { column, words: cell.words ?? "", by: cell.by, mark: cell.mark! } : null);
-    return { cells: found.map(cell => cell.mark), said, seen: said.findLast(Boolean) ?? null, dot: dot as Dot | null };
+    // Passed now with nothing said: the words of the time it failed are not set under it, as though it still did.
+    const clear = found.some((cell, column) => columns[column]!.current && cell.mark === "passed" && !said[column]);
+    return { cells: found.map(cell => cell.mark), said, seen: clear ? null : said.findLast(Boolean) ?? null, dot: dot as Dot | null };
   });
 
   const standing = columns.findIndex(column => column.current);
   const count = (mark: Mark) => standing < 0 ? 0 : rows.filter(row => row.cells[standing] === mark).length;
-  return { columns, rows, passed: count("passed"), unseen: count("unseen") };
+  const use = newest(detail.completion?.liveUse?.records.filter(record => record.deliveryId === current?.id));
+  return { columns, rows, passed: count("passed"), failed: count("failed"), unseen: count("unseen"), misused: use?.result === "bad" };
+}
+
+/**
+ * What stands against the delivery that stands, the worst of it: conditions that did not pass, real use that did not serve, conditions nobody
+ * could look at. The tab of the acceptance and the box that closes the Task both say it from here.
+ */
+export function against({ failed, misused, unseen }: Results): { words: string; dot: string } | null {
+  return failed ? { words: `${failed} 条没过`, dot: "bg-destructive" } : misused ? { words: "用了不对", dot: "bg-destructive" }
+    : unseen ? { words: `${unseen} 条没看成`, dot: "bg-warning" } : null;
 }

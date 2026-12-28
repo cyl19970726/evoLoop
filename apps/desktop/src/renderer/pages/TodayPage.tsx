@@ -3,9 +3,13 @@
  * the goals. A block with no facts behind it is not drawn.
  */
 import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react";
-import { AlertTriangle, Check } from "lucide-react";
+import { AlertTriangle, Check, CircleHelp } from "lucide-react";
+import type { OpenWork } from "../../shared/resources";
 import { askedNow, stillWaiting, type TeamMember } from "../../shared/team";
 import { circling } from "../../shared/troubles";
+import { sessionHasIt } from "../../shared/steps";
+import { whoIs, yourSession } from "../../shared/who";
+import { goalTitle } from "../../shared/goal-map";
 import { carded, forThePerson } from "../../shared/waiting";
 import { dayOf, everyMinute, headDate, turned } from "../../shared/day";
 import type { Snapshot } from "../../shared/bridge";
@@ -14,7 +18,7 @@ import { PageHead } from "../shell/PageHead";
 import "./agent/agent.css";
 import { colourOf, placeOf } from "./goals/look";
 import { useStands } from "./goals/useStands";
-import { useTrust } from "./trust";
+import { notThere, useTrust } from "./trust";
 import { useElsewhere } from "./agent/elsewhere";
 import { useHeld } from "./today/held";
 import { askedOf, countable, progressOf, since, tasksUnread, waitingId, waitingInOrder } from "./today/order";
@@ -22,12 +26,14 @@ import { useWaitingTasks } from "./today/useWaitingTasks";
 import { cameBack, leaveFor, leftAt } from "./today/returning";
 import type { TaskRow } from "./today/TaskRows";
 import { Doing, Section } from "./today/Work";
+import { Reading } from "../shell/Reading";
 import { Shipped, type ShippedItem } from "./today/Shipped";
 import { useTaskDetails } from "./today/useTaskDetails";
 import { newest } from "./task/model";
 import { agentOf, answeredHere, forget, remember, seenAnswered, taskKey, useCards, Waiting } from "./today/Waiting";
 import { unseen, useSlots, type Below } from "./today/slots";
 import { StopCard, StoppedList, type Stuck } from "./today/Stopped";
+import { useStoppedTasks } from "./team/useFlow";
 import { useStops } from "./today/useStops";
 
 /** Redraws once a minute, for how long things have waited. */
@@ -51,7 +57,7 @@ function More({ rest, more, open, onToggle }: { rest: number; more: boolean; ope
 
 /** Never read and not going to be for now: without a word, the block would look like there is nothing. */
 const missed = (read: Snapshot<unknown>): boolean => !read.data && (read.freshness === "failed" || read.freshness === "saved");
-const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-warning">{what}</p>;
+const Missed = ({ what = "没读到" }: { what?: string }) => <p role="status" className="text-label text-foreground">{what}</p>;
 /** What is shown was read before, and reading it again failed. */
 const stale = (read: Snapshot<unknown>): boolean => !!read.data && read.freshness === "failed";
 
@@ -68,7 +74,7 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const isToday = (at: string) => !!zone && dayOf(at, zone) === today;
   // What was read for another day says nothing about this one: read again when the day turns.
   // Asked again when the link comes back: a day that turned while offline has no event to say so.
-  const past = turned(closings, now, zone), link = useLink().state;
+  const past = turned(closings, now, zone), linked = useLink(), link = linked.state, keychain = linked.state === "connecting" && !!linked.keychain;
   // What was read by another zone says the zone itself may have changed since it was read: both are asked again.
   const rezoned = !!zone && [closings?.zone, mapRead.data?.timeZone].some(other => !!other && other !== zone);
   useEffect(() => { if (past) void ask("resource.refresh", { spaceId, ref: { name: "closings" } }); }, [past, today, link, spaceId]);
@@ -113,14 +119,18 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const liveIds = new Set(live.map(item => item.id));
   const shipped: ShippedItem[] = [...live, ...(closed?.tasks ?? []).filter(task => !liveIds.has(task.id))
     .map(task => ({ id: task.id, title: task.title, standing: closedStanding(task.id), used: false }))];
-  const underWay = inProgress.filter(task => !yours.has(task.id) && !liveIds.has(task.id));
-  const [allDoing, setAllDoing] = useState(false), [allDone, setAllDone] = useState(() => leftAt(spaceId)?.shipped?.all ?? false), [allSaid, setAllSaid] = useState(false);
+  // In use already, today or before, is not being done. One used today and then found not to serve is being done again.
+  const placed = new Map(map?.tasks.map(task => [task.id, task]));
+  const sentBack = new Set(usedToday.filter(task => !liveIds.has(task.id)).map(task => task.id));
+  const inUse = (taskId: string) => liveIds.has(taskId) || placed.get(taskId)?.place === "used" && !sentBack.has(taskId);
+  const underWay = inProgress.filter(task => !yours.has(task.id) && !inUse(task.id));
+  const [allDoing, setAllDoing] = useState(() => leftAt(spaceId)?.doing?.all ?? false), [allDone, setAllDone] = useState(() => leftAt(spaceId)?.shipped?.all ?? false), [allSaid, setAllSaid] = useState(false);
   const shippedShown = allDone ? shipped : shipped.slice(0, doneShown);
   const details = useTaskDetails([...new Set([...underWay.slice(0, doingShown).map(task => task.id), ...seen])]);
   const mapTrust = useTrust(mapRead), unread = tasksUnread(mapRead, mapTrust === "old");
   // Come back from a Task opened here: the page as far down as it was, and that Task's row where it was, even if it no longer waits.
   const [left, setLeft] = useState(() => leftAt(spaceId)), scroll = useRef<HTMLDivElement>(null), restored = useRef(false);
-  const departed = !!left && !left.shipped && !!asked && !!mapRead.data && !askedIds.includes(left.taskId);
+  const departed = !!left && !left.shipped && !left.doing && !!asked && !!mapRead.data && !askedIds.includes(left.taskId);
   const rowIds = departed ? [...askedIds.slice(0, left.index), left.taskId, ...askedIds.slice(left.index)] : askedIds;
   useEffect(() => cameBack(spaceId), [spaceId]);
   // A number is given only when everything it counts was read.
@@ -149,15 +159,35 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   // One whose Turn asked the person something waits for them: it stands under 等你 with its question, once.
   const asking = new Set(open ? askedNow(open).map(question => question.sessionId) : []);
   const stuck = members.flatMap((member): Stuck[] => { const trouble = member.sessionId && asking.has(member.sessionId) ? null : circling(member, offline); return trouble ? [{ member, since: trouble.since, words: trouble.words, percent: trouble.percent }] : []; });
-  // A role all of whose agents are stopped is doing nothing, whatever its Tasks say.
+  // What stands with somebody who is stopped is not being done, whatever the Task says.
+  const { held, among: meant } = useStoppedTasks(now);
+  // A role all of whose agents are stopped: what is not with one of them says whom it waits for.
   const stoppedRole = (roleId: string | null) => { const of = members.filter(member => member.roleId === roleId); return of.length > 0 && of.every(member => stops.some(stop => stop.member.id === member.id)); };
+  /**
+   * Who has it: of what is being made, whose turn it is; of what waits to be tried, who had it before. From there on the row does not say. A Session
+   * of one's own is nobody of the team (`yourSession`): one it was given to, or one that took it without being given it, which leaves it at work
+   * though nobody is given it. `working`: what the goal map says of that. Only the project's owner has Sessions of their own: to anybody else
+   * nobody is named for it (`"nobody"`), neither a Session nor the one who stands.
+   */
+  const holderOf = (at: OpenWork["tasks"][number]["at"] | undefined, working: boolean | undefined): TeamMember | typeof yourSession | "nobody" | undefined => {
+    const id = at?.has ?? (at?.step === "做" ? at.by : at?.step === "试" ? at.from : null), of = members.filter(member => !!id && (member.sessionIds.includes(id) || member.roleId === id));
+    if (at && sessionHasIt(at, working)) return ownAllowed ? yourSession : "nobody";
+    if (of.length === 1) return of[0];
+    return !!id && whoIs(meant, id)?.name === yourSession ? yourSession : undefined;
+  };
   // An agent whose Task waits for the person is not also listed as being at something.
   // One whose Task went live is at something else now: it is listed as that.
-  const owners = new Set(inProgress.filter(task => !liveIds.has(task.id)).map(task => task.owner));
+  const owners = new Set(inProgress.filter(task => !inUse(task.id)).map(task => task.owner));
   const others = members.filter(member => member.state === "working" && !owners.has(member.roleId));
-  // The number is of what is listed; how many of those stand, and for whom, is said beside it.
-  const doing = underWay.length + others.length, held = underWay.filter(task => stoppedRole(task.owner));
-  const holders = [...new Set(held.flatMap(task => members.filter(member => member.roleId === task.owner).map(member => member.name)))];
+  // 件 are the Tasks somebody is on: those listed whose makers stand stopped, or that wait for the person or others, are not, nor is an agent on no Task.
+  // Sent back and being made again is 在做 to the map; what the map itself calls 返工 is what nobody is making.
+  // Beside the heading the number is written only where it is that of the lines under it; the top says it either way.
+  // It rests on where each stands: no number unless the goal map was read whole and not from before. A service that has none counts them all.
+  const doingWhole = workWhole && (mapRead.data ? !mapRead.data.truncated && mapTrust !== "old" : notThere(mapRead));
+  const doing = underWay.filter(task => {
+    const at = placed.get(task.id);
+    return !asCard.has(task.id) && !held.has(task.id) && (!at || !at.stopped && !at.again && (at.place === "doing" || at.place === "used"));
+  }).length;
   const teamTrust = useTrust(teamRead);
   // What was decided today, once each: what the service lists, what was done here that it does not list, and what was answered too late here.
   // One still standing as a line among the cards is not said again down here.
@@ -184,6 +214,23 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   useLayoutEffect(() => {
     const page = scroll.current;
     if (restored.current || !left || !page) return;
+    if (left.doing) {
+      // What stands above these rows comes with the decisions and the map and pushes them down: waited for, as the rows themselves are.
+      if ([decisions, mapRead, workRead].some(read => !read.data && read.freshness === "checking")) return;
+      // Behind 还有 by now: the list is opened.
+      if (!allDoing && underWay.findIndex(task => task.id === left.taskId) >= doingShown) { setAllDoing(true); return; }
+      const row = page.querySelector<HTMLElement>(`[data-doing="${left.taskId}"]`);
+      if (!row) {
+        // Found not to be there once what lists it has been read again, nothing is moved.
+        if (workRead.freshness !== "checking" && mapRead.freshness !== "checking") restored.current = true;
+        return;
+      }
+      restored.current = true;
+      page.scrollTop = left.top;
+      row.scrollIntoView({ block: "nearest" });
+      if (left.keyboard) row.focus({ preventScroll: true });
+      return;
+    }
     if (!left.shipped) {
       if (!open || !mapRead.data) return;
       restored.current = true;
@@ -220,6 +267,10 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
     leaveFor(spaceId, { taskId: id, index: Math.max(0, rowIds.indexOf(id)), top: scroll.current?.scrollTop ?? 0, keyboard });
     onOpenTask(id);
   };
+  const openDoing = (id: string, keyboard: boolean) => {
+    leaveFor(spaceId, { taskId: id, index: -1, top: scroll.current?.scrollTop ?? 0, keyboard, doing: { all: allDoing } });
+    onOpenTask(id);
+  };
   const openShipped = (id: string, keyboard: boolean) => {
     leaveFor(spaceId, { taskId: id, index: -1, top: scroll.current?.scrollTop ?? 0, keyboard, shipped: { all: allDone } });
     onOpenTask(id);
@@ -229,13 +280,14 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
   const aims = goals?.items ?? [];
   // Goals stand beside the work; with no work to show they take the width instead of leaving half the page empty.
   const busy = underWay.length > 0 || others.length > 0 || work?.more === true || workMissed || workOld;
-  const numbers = [...workWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday && zone ? [["今天定过", said.size]] : []] as Array<[string, number]>;
+  const numbers = [...doingWhole ? [["在做", doing]] : [], ...doneWhole ? [["今天上线", shipped.length]] : [], ...answeredToday && zone ? [["今天定过", said.size]] : []] as Array<[string, number]>;
   // Nothing comes in above the cards while the person is among them.
   // The Tasks have to be read too, or be known not to be readable: then only the decisions and questions are said to be none.
   const nothingWaits = !!open && !!asked && !waiting.length && !rowIds.length && !ready.length && !holding && !among && trust === "fresh" && (mapRead.data ? mapTrust === "fresh" : !!unread);
   const shippedSide = shipped.length > 0 || shippedMore || shippedMissed || shippedOld;
   const busySide = busy || shippedSide || saidToday.length > 0;
   const aimsSide = aims.length > 0 || missed(goalsRead);
+  const progressUnread = missed(stagesRead) || missed(milestonesRead);
 
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
@@ -243,11 +295,13 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
       <div ref={scroll} className="flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-[1192px] flex-col gap-5 px-7 py-5">
           {/* "Nothing waits for you" only with everything known: who is stopped is part of that. */}
-          {nothingWaits && teamTrust === "old" && <Missed what="没读到有没有停住的" />}
+          {nothingWaits && teamTrust === "old" && <Missed what="停住的没读到" />}
           {nothingWaits && teamTrust === "fresh" && (
             <div role="status" className="appear flex items-center gap-4 rounded-lg border border-border bg-card px-5 py-6">
               {standing.length || stuck.length
-                ? <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-warning text-warning"><AlertTriangle size={18} /></span>
+                ? <>{standing.length
+                    ? <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-destructive text-destructive"><span className="size-2.5 rounded-full bg-destructive" /></span>
+                    : <span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-warning text-warning"><AlertTriangle size={18} /></span>}
                   <p className="text-heading">{[standing.length && `${standing.length} 个停住了`, stuck.length && `${stuck.length} 个可能卡住`].filter(Boolean).join("，")}</p></>
                 : <><span aria-hidden="true" className="flex size-10 flex-none items-center justify-center rounded-full border border-(--role-green) text-(--role-green)"><Check size={20} /></span>
                   <p className="text-heading">{unread ? "没有等你的决定和提问" : "没有等你的事"}</p></>}
@@ -264,12 +318,15 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
             now={now} memberOf={memberOf} onOpenAgent={openSpeaker}
             tasks={{ row: taskRow, waiting: askedIds.length, counted: countable(decisions.data, asked, mapRead, { decisions: trust === "old", map: mapTrust === "old" }), onOpen: openTask, onSeen: key => onSeen(key.slice("task:".length)) }} />
           {/* Below the cards, so that saying it moves none of them. */}
-          {!decisions.data && <p role="status" className="text-text-secondary">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事"
-            : decisions.freshness === "saved" ? rowIds.length ? "离线，决定和提问还没读过" : "离线，这一页还没读过" : "正在读"}</p>}
-          {open && trust === "old" && <Missed what={waiting.length || rowIds.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
-          {open && !waiting.length && trust === "unknown" && <p role="status" className="text-text-secondary">正在读</p>}
+          {/* Nothing is read while the keychain keeps the client waiting: that is said in the place of how the reading stands. */}
+          {keychain ? <p role="status">在等系统的钥匙串。弹出了框，点“始终允许”</p> : <>
+            {!decisions.data && (decisions.freshness === "failed" || decisions.freshness === "saved"
+              ? <p role="status">{decisions.freshness === "failed" ? rowIds.length ? "决定和提问没读到" : "没读到现在有没有等你的事" : "还没读过"}</p> : <Reading />)}
+            {open && trust === "old" && <Missed what={waiting.length || rowIds.length ? "没读到最新的" : "没读到现在有没有等你的事"} />}
+            {open && !waiting.length && trust === "unknown" && <Reading />}
+          </>}
           {/* Old for both is said once, above. */}
-          {unread && !(trust === "old" && mapRead.data) && <Missed what={unread} />}
+          {unread && !(trust === "old" && mapRead.data) && <Missed what={mapRead.data?.truncated && mapTrust !== "old" && !waiting.length && !rowIds.length ? "任务没列全" : unread} />}
           {standing.length + stuck.length > 0 && <Section name="停住了"><StoppedList stuck={stuck} stops={standing} onOpenAgent={onOpenAgent} /></Section>}
           <div className={`grid items-start gap-5 ${aimsSide && busySide ? "min-[1100px]:grid-cols-[minmax(0,1fr)_372px]" : ""}`}>
             {busySide && <div className="flex min-w-0 flex-col gap-5">
@@ -277,9 +334,8 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 {shipped.length > 0 && <Shipped items={shippedShown} details={details} now={now} onSeen={onSeen} onOpen={openShipped} />}
                 {shippedMissed ? <Missed /> : shippedOld ? <Missed what="没读到最新的" /> : <More rest={shipped.length - doneShown} more={shippedMore} open={allDone} onToggle={() => setAllDone(value => !value)} />}
               </Section>}
-              {busy && <Section name="正在做" count={workWhole ? doing : undefined}
-                note={workWhole && held.length ? `${holders.join("、")}停住了，其中 ${held.length} 件停着` : undefined}>
-                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} details={details} map={map} others={others} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
+              {busy && <Section name="正在做" count={doingWhole && doing && doing === underWay.length + others.length ? doing : undefined}>
+                {(underWay.length > 0 || others.length > 0) && <Doing tasks={allDoing ? underWay : underWay.slice(0, doingShown)} offline={offline} onSeen={onSeen} onOpenTask={openDoing} details={details} map={map} others={others} asked={asCard} stuck={new Set(stuck.map(one => one.member.id))} now={now} memberOfRole={memberOfRole} held={held} holderOf={holderOf} stoppedRole={stoppedRole} onOpenAgent={onOpenAgent} />}
                 {workMissed ? <Missed /> : workOld ? <Missed what="没读到最新的" /> : <More rest={underWay.length - doingShown} more={work?.more === true} open={allDoing} onToggle={() => setAllDoing(value => !value)} />}
               </Section>}
               {saidToday.length > 0 && <Section name="今天定过的" count={saidToday.length}>
@@ -302,12 +358,15 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                   const counted = progressOf(milestones?.stages.filter(item => item.goalId === goal.id));
                   return (
                     <li key={goal.id} className={`flex flex-col gap-1 px-3.5 py-3 ${busySide ? "border-t border-border first:border-t-0" : ""}`}>
-                      <p className="line-clamp-2 select-text font-semibold">{goal.outcome}</p>
+                      <p className="line-clamp-2 select-text font-semibold">{goalTitle(goal)}</p>
                       {stage && <p className="line-clamp-2 text-label text-text-secondary">{stage.deliverable}</p>}
-                      {counted && counted.total > 0 && (
+                      {(counted && counted.total > 0 || progressUnread) && (
                         <div className="mt-1 flex items-center gap-2.5">
-                          <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.count / counted.total}%` }} /></span>
-                          <span className="flex-none text-caption tabular-nums text-muted-foreground">{counted.word} {counted.count} / {counted.total}</span>
+                          {counted && counted.total > 0 && <>
+                            <span aria-hidden="true" className="h-[5px] min-w-0 flex-1 overflow-hidden rounded-full bg-line-strong"><span className="block h-full bg-(--role-green)" style={{ width: `${100 * counted.count / counted.total}%` }} /></span>
+                            <span className="flex-none text-caption tabular-nums text-muted-foreground">{counted.word} {counted.count} / {counted.total}</span>
+                          </>}
+                          {progressUnread && <span role="status" aria-label="进度没读到" title="进度没读到" className="flex flex-none text-muted-foreground"><CircleHelp size={14} aria-hidden="true" /></span>}
                         </div>
                       )}
                     </li>
@@ -315,7 +374,6 @@ export function TodayPage({ onOpenAgent, onOpenTask, onOpenSession }: { onOpenAg
                 })}
               </ul>}
               {goals?.nextCursor && <p className="text-label text-text-secondary">还有更多</p>}
-              {aims.length > 0 && (missed(stagesRead) || missed(milestonesRead)) && <Missed what="进度没读到" />}
             </Section>}
           </div>
         </div>

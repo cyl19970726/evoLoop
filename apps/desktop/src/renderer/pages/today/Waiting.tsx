@@ -15,6 +15,9 @@ import type { Stop } from "./useStops";
 import { TaskItem, type TaskRow } from "./TaskRows";
 import { since, waitingId, waitingSession, waitingSince, waitingTitle, type Waiting as Item } from "./order";
 
+/** A row of small ones: one width each, and the row filled. */
+const row = "grid grid-cols-[repeat(auto-fit,minmax(210px,1fr))] gap-3.5";
+
 export interface Answered { id: string; question: string; answer: string; at: number }
 /** What was answered here while the window lives, by project: the line that stays behind for the rest of that day. */
 const answered = new Map<string, Answered[]>();
@@ -158,7 +161,7 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
         {head}
         <h3 className="flex items-start gap-2.5 px-3 py-2.5 font-semibold"><span aria-hidden="true" className="mt-[7px] size-[7px] flex-none rounded-full bg-warning" /><span className="min-w-0 flex-1 select-text">{item.item.title}</span></h3>
         {item.item.detail && <p className="max-h-[200px] select-text overflow-y-auto whitespace-pre-wrap px-3 pb-2.5 pl-[29px] text-text-secondary">{item.item.detail}</p>}
-        <p className="mt-auto border-t border-border px-3 py-2 text-label text-warning">要到工作台里处理</p>
+        <p className="mt-auto border-t border-border px-3 py-2 text-label">要到工作台里处理</p>
       </section>
     );
     const id = waitingId(item);
@@ -194,24 +197,27 @@ export function Waiting({ cards, region, renderStop, gone, said, now, memberOf, 
       <h2 className="flex h-6 items-center gap-2 font-semibold">等你{(tasks?.counted ?? true) && total > 0 && <span className="text-label font-normal text-muted-foreground">{total} 件</span>}
         {spent && <button type="button" onClick={event => cards.relayout(event.detail === 0)} className="ml-2 h-6 rounded-md border border-line-strong px-2.5 text-label font-semibold hover:bg-selected">看下面 {next} 件</button>}
       </h2>
-      {layout.stops.length > 0 && <div className={`grid items-start gap-3.5 ${layout.stops.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.stops.map(place)}</div>}
-      {layout.large.length > 0 && <div className={`grid items-stretch gap-3.5 ${!single && layout.large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.large.map(place)}</div>}
-      {layout.small.length + layout.tasks.length > 0 && <ul aria-label="还在等的" className="flex flex-wrap gap-2.5">
-        {layout.small.map(id => {
-          const item = byId.get(id);
-          return (
-            <li key={id} className="min-w-0 max-w-[380px] flex-[1_1_210px]">
-              <button type="button" disabled={!item} onClick={event => cards.bring(id, event.detail === 0)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
-                {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Minus size={14} aria-label="不用再等了" className="flex-none text-muted-foreground" />}
-                <span className="min-w-0 flex-1 truncate text-label font-semibold">{titles.get(id)}</span>
-                {item && <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>}
-              </button>
-            </li>
-          );
-        })}
-        {layout.tasks.map(task)}
-      </ul>}
-      {after.length > 0 && <div className="flex flex-col gap-3.5">{after.map(run => isTask(run[0]!) ? <ul key={run[0]} aria-label="新到的任务" className="flex flex-wrap gap-2.5">{run.map(task)}</ul> : place(run[0]!))}</div>}
+      {/* The rows of cards are as far apart as two cards in one. */}
+      <div className="flex flex-col gap-3.5 empty:hidden">
+        {layout.stops.length > 0 && <div className={`grid items-start gap-3.5 ${layout.stops.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.stops.map(place)}</div>}
+        {layout.large.length > 0 && <div className={`grid items-stretch gap-3.5 ${!single && layout.large.length > 1 ? "min-[1100px]:grid-cols-2" : ""}`}>{layout.large.map(place)}</div>}
+        {layout.small.length + layout.tasks.length > 0 && <ul aria-label="还在等的" className={row}>
+          {layout.small.map(id => {
+            const item = byId.get(id);
+            return (
+              <li key={id} className="min-w-0">
+                <button type="button" disabled={!item} onClick={event => cards.bring(id, event.detail === 0)} className="flex h-[42px] w-full items-center gap-2.5 rounded-lg border border-border px-3 text-left transition-colors duration-150 enabled:hover:bg-selected">
+                  {item ? <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-warning" /> : <Minus size={14} aria-label="不用再等了" className="flex-none text-muted-foreground" />}
+                  <span className="min-w-0 flex-1 truncate text-label font-semibold">{titles.get(id)}</span>
+                  {item && <span className="flex-none text-caption text-muted-foreground">{since(waitingSince(item), now)}</span>}
+                </button>
+              </li>
+            );
+          })}
+          {layout.tasks.map(task)}
+        </ul>}
+        {after.length > 0 && <div className="flex flex-col gap-3.5">{after.map(run => isTask(run[0]!) ? <ul key={run[0]} aria-label="新到的任务" className={row}>{run.map(task)}</ul> : place(run[0]!))}</div>}
+      </div>
     </section>
   );
 }

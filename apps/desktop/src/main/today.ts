@@ -17,6 +17,8 @@ export const maxEventPages = 40;
 const planned = (plan: LeaderWorkTask["plan"] | undefined): Pick<OpenWork["tasks"][number], "planned"> =>
   plan?.plannedStartAt || plan?.dueAt ? { planned: { ...plan.plannedStartAt && { startAt: plan.plannedStartAt }, ...plan.dueAt && { dueAt: plan.dueAt } } } : {};
 
+/** By which rule it is worked out here where they stand: a list kept by an older one says less, and no event tells of that. */
+export const openWorkRule = 4;
 /** Open Tasks, the most urgent first, in the service's own order. */
 export async function readOpenWork(api: Api, projectId: string): Promise<OpenWork> {
   for (let attempt = 1; ; attempt += 1) {

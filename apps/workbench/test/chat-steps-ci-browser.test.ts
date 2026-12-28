@@ -250,7 +250,8 @@ test("steps: repeats merged, thoughts among them, each kind in its own words, de
     await open();
     const row = page.locator("[data-workspace-entry='run-1']");
     await row.waitFor();
-    assert.match(await row.locator("[data-step-meta]").innerText(), /^\d+(\.\d)? 秒$/);
+    // On a slow machine the test reaches this later than a minute after the step began.
+    assert.match(await row.locator("[data-step-meta]").innerText(), /^(\d+ 分( \d+ 秒)?|\d+(\.\d)? 秒)$/);
     await page.waitForTimeout(400);
     assert.equal(await inSight("[data-workspace-entry='run-1']"), "yes", "opening the page shows the step running now");
     assert.equal(await row.locator("[data-step-state=running]").count(), 1, "it turns");

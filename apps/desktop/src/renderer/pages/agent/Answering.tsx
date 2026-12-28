@@ -5,12 +5,14 @@ export function EngineMark({ engine }: { engine: Engine }) {
   return <span className="flex h-5 flex-none items-center rounded bg-line-strong px-[7px] text-label font-semibold text-foreground">{engineNames[engine]}</span>;
 }
 
-export function Answering({ engine, model, effort }: { engine: Engine | undefined; model: string | null; /** Undefined: not known, so not said. Null: never set. */ effort: string | null | undefined }) {
+export function Answering({ engine, model, effort, instead }: { engine: Engine | undefined; model: string | null; /** Undefined: not known, so not said. Null: never set. */ effort: string | null | undefined;
+  /** Another company that answers in the place of the one asked, for now: it is said where the model stands (`standIn`). */ instead?: string | null }) {
   return (
     // Takes what the buttons leave; when that is too little to keep all three, it takes a line of its own above them.
     <div role="group" aria-label="谁在答" className="flex min-w-[150px] flex-1 basis-0 items-center justify-end gap-2 text-label">
       {engine && <EngineMark engine={engine} />}
-      {model && <span title={model} className="min-w-[3em] truncate">{model}</span>}
+      {instead ? <span title={model ? `原来用 ${model}` : undefined} className="min-w-[3em] truncate">临时用 {instead}</span>
+        : model && <span title={model} className="min-w-[3em] truncate">{model}</span>}
       {effort !== undefined && <HowHard effort={effort} />}
     </div>
   );

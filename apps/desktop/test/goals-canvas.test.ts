@@ -3,6 +3,7 @@ import test from "node:test";
 import { placesInOrder, type GoalMap, type GoalMapTask } from "../src/shared/goal-map";
 import { withStands } from "../src/shared/steps";
 import { byGoal, longestFirst, overview, square, zoomed, type Box } from "../src/renderer/pages/goals/layout";
+import { stationOf } from "../src/renderer/pages/goals/stations";
 import { stuck } from "../src/renderer/pages/goals/stuck";
 import { colourOf, placeOf, waited } from "../src/renderer/pages/goals/look";
 import { beside, said } from "../src/renderer/pages/goals/Whole";
@@ -129,11 +130,21 @@ test("what is stuck: only what there is, with the Tasks it is about", () => {
   assert.equal(of("rework").title, `还有 ${late.length - 3} 件返工超过一天`);
   assert.equal(of("no_goal").taskIds.length, real.tasks.filter(task => !task.goalId && task.place !== "cancelled").length);
   // Stages to be reviewed are there with or without Tasks, one line for a goal, and it leads there.
-  const due = real.goals.filter(goal => real.stages.some(stage => stage.goalId === goal.id && stage.reviewForYou)), reviews = list.filter(item => item.goalId);
+  const due = real.goals.filter(goal => real.stages.some(stage => stage.goalId === goal.id && stationOf(real, stage).state === "counting")), reviews = list.filter(item => item.goalId);
   assert.ok(due.length > 0); assert.deepEqual(reviews.map(item => [item.goalId, item.taskIds.length]), due.map(goal => [goal.id, 0]));
-  for (const item of reviews) assert.match(item.title, /要去网页工作台回看$/);
+  // Being looked back on is not the person's to do: it is said as it stands, in no colour of theirs.
+  for (const item of reviews) { assert.match(item.title, /统筹在数$/); assert.equal(item.place, null); }
   assert.deepEqual(stuck({ ...goalMap(0, now), stages: [] }, now), []);
   assert.equal(stuck({ ...real, truncated: true }, now)[0]!.title, `至少 ${at("waiting_you").length} 件等你`);
+});
+
+test("卡住的 lists as counted the stages the road says are counted, read whole or not", () => {
+  const made = goalMap(1, now), goal = made.goals[0]!, stage = { ...made.stages[0]!, goalId: goal.id, reviewForYou: true, status: "in_progress" as const };
+  const reviews = (truncated: boolean, more: Partial<GoalMap["stages"][number]> = {}) => stuck({ ...made, goals: [goal], stages: [{ ...stage, ...more }], tasks: [], truncated }, now).filter(item => item.goalId).length;
+  // A Task still open may be among those not read: the road says it is going on, and so does this.
+  assert.deepEqual([reviews(false), reviews(true)], [1, 0]);
+  // Past its day it is counted, whatever of the Tasks was read.
+  assert.equal(reviews(true, { reviewForYou: false, status: "overdue_awaiting_review" }), 1);
 });
 
 test("what nobody has been making for more than a day is among what is stuck, and says what it is: not 返工", () => {

@@ -33,6 +33,8 @@ export interface StandsAt {
   by: string | null;
   /** Who had it before, or, of what is held or waits for another Task, who has it. Null: not told. */
   from: string | null;
+  /** While it is being made: who has it, where that is not whose turn it is (`by`): it is held, or waits for another Task. */
+  has?: string;
   /** Who tried it, or used it, sent it back, and it was not handed over again yet. */
   back: boolean;
   /** Of `写清`: work on it was begun, and nobody has it any more. */
@@ -47,8 +49,12 @@ export interface StandsAt {
    */
   why?: "unsound" | "redo" | "merged" | "stuck" | "ended" | "basis" | "reworded" | "quota" | Exclude<AcceptancePrecondition, "none"> | null;
   place?: number;
+  /** The service's list has nobody it is given to. See `sessionHasIt`. */
+  unheld?: true;
   /** It was given to a person by hand, and they have it. */
   person?: true;
+  /** Of `try`: the service names somebody else in the place of who was asked to. The name the goal map has for it is not that of `by`. */
+  misnamed?: true;
 }
 
 type Row = Pick<LeaderWorkTask, "taskState" | "phase" | "currentRevisionId" | "owner" | "responsible" | "assignment" | "personalHandoff" | "sessionLine" | "liveUse" | "waitingTask" | "consumerAnswer" | "sentBack" | "ownSessionLeft" | "latestRun" | "delivery" | "flowSteps" | "acceptanceConvention"
@@ -75,7 +81,7 @@ export function standsAt(row: Row): StandsAt {
   // Whether it was sent back, and why it came to nothing where it was not, the goal map asks in the same words.
   const returned = wasSentBack(row), nothing = cameToNothing(row), because = returned ? null : nothing === "check" ? "unsound" as const : nothing === "redo" ? "redo" as const : null;
   const at = (step: StepName, waits: Waits, by: string | null, from: string | null = null, more: Partial<StandsAt> = {}): StandsAt =>
-    ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...person && by === holder && { person }, ...more });
+    ({ step, waits, since: timing.current.startedAt, by, from, back: returned && step === "做", ...(step === "写清" || step === "做") && holder !== null && holder !== by && { has: holder }, ...person && by === holder && { person }, ...holder === null && !person && (!row.assignment || row.assignment.state === "released") && { unheld: true as const }, ...more });
 
   // Who said last what it goes by. Somebody else may have said something after who was asked: that settles nothing. Bad in real use, by whom is not told.
   const last = current?.observationActorId ?? null, asked = current?.consumer ?? null;
@@ -92,11 +98,12 @@ export function standsAt(row: Row): StandsAt {
     // The service has the lead there, without a name, once the Task it was to wait for is over: done or dropped, and since when, it does not say.
     const ended = wait?.waitingFor.kind === "leader" && wait.waitingFor.id === null, marked = convention?.preconditionMark?.markedAt;
     if (ended && !next.id) return at("试", "held", LEAD, from, { since: null, why: "ended" });
-    // Where nobody needs to try it the service names the role that made it, which is not asked to try its own: it is for who was written down, or nobody was.
-    const who = next.id !== null && (next.id === owner || next.id === holder) ? asked : next.id;
+    // Whom it is said to wait for may be the role that made it, or whoever the lead wrote down on it: it is for who was asked to try it, or nobody was.
+    // A Flow asks for more than one, and says itself whose step it is.
+    const made = next.id !== null && (next.id === owner || next.id === holder), who = flow.length ? made ? asked : next.id : asked ?? (next.kind === "consumer" && !made ? next.id : null);
     // A step of a Flow also says in which Session it is waited for.
     const session = flow.find(each => each.state === "waiting" && each.actorId === who)?.sessionId;
-    return at("试", "try", session ?? who, from, { since: ended ? null : marked ? later(since, marked) : since });
+    return at("试", "try", session ?? who, from, { since: ended ? null : marked ? later(since, marked) : since, ...who !== null && (who !== next.id || !current) && { misnamed: true as const } });
   };
   if (nothing === "merged" || nothing === "stuck") return at("做", "lead", LEAD, null, { since: row.ownSessionLeft!.at, why: nothing });
   switch (phase) {
@@ -133,7 +140,8 @@ export function standsAt(row: Row): StandsAt {
   }
   if (step === "试") {
     const wait = timing.current.stage === "awaiting_acceptance" ? timing.current : tried;
-    return toTry(wait, { kind: "consumer", id: wait?.waitingFor.id ?? asked });
+    const on = wait?.waitingFor;
+    return toTry(wait, on?.id && on.kind !== "consumer" ? { kind: "else", id: on.id } : { kind: "consumer", id: on?.id ?? asked });
   }
   if (step === "上线") return at(step, "close", LEAD, by);
   // Stopped, whoever had it: theirs until it is taken back.
@@ -154,6 +162,7 @@ export function standsAt(row: Row): StandsAt {
 const stepOf = ({ step, begun }: Pick<StandsAt, "step" | "begun">, held: boolean): StepName => begun && held ? "做" : step;
 /** What the page of one Task takes from its row, so that it says the same as the list: nobody has it; it was sent back, also while it is made again. */
 export interface OfRow { unasked: boolean; back: boolean }
+export const nobodyTries = "还没人试";
 /** `stands`: somebody stands still in it. */
 export function rowOf(row: Row, place: Pick<GoalMapTask, "working"> | null, stands: boolean): OfRow {
   const at = standsAt(row);
@@ -188,19 +197,26 @@ export interface Again { at: string; by: string }
 export interface Known {
   /** What the goal map says of each Task. */
   map: ReadonlyMap<string, GoalMapTask>;
-  /** The Tasks a decision or a question for the person is listed for. */
-  carded: ReadonlySet<string>;
+  /** The Tasks a decision or a question for the person is listed for, and since when. */
+  carded: ReadonlyMap<string, string>;
   /** The Tasks who is to try them is at now, and those who has them is at (`atNow`). */
   tried: ReadonlySet<string>;
   made: ReadonlySet<string>;
   /** Whether that Session is known to rest, or to be at another Task. */
   away: (id: string) => boolean;
+  /**
+   * Whether the one of the team who goes by that stands still, at whatever Task. `called`: and is called so by the goal map. `identity`: and signs
+   * with what the map gives of whom it waits for; then the name is not looked at.
+   */
+  stands?: (id: string, called?: string, identity?: string | null) => boolean;
   /** What was written of that Task since then: when it is looked at again. Absent: nobody asks for it yet. */
   again?: (taskId: string, since: string | null) => Again | "reading" | null;
   today: string;
   dayOf: (at: string) => string;
 }
 export interface Item extends Omit<StandsAt, "step" | "waits"> {
+  /** A Session of a person's own has it (`sessionHasIt`): nobody of the team does, whoever's it is by role. */
+  ownSession?: true;
   key: string;
   /** Null: no Task, or it is not known which. */
   taskId: string | null;
@@ -217,6 +233,8 @@ export interface Item extends Omit<StandsAt, "step" | "waits"> {
   /** What it waits for will never come by itself. */
   over: boolean;
   stop?: Stopped;
+  /** Who has it to make stands still, and not in it: why is said where they do (`stop`). */
+  halted?: true;
   /** It would wait too long, and is to be looked at again at a time that has not come. */
   again?: Again;
 }
@@ -238,11 +256,20 @@ export interface Flow {
   /** Handed over, and not used for real yet. */ toUse: number;
 }
 
+/**
+ * Given to nobody and said to be at work while it is being written or made: a Session of a person's own took it without being given it, sent back
+ * and made again included. `working`: what the goal map says of it, which a try under way says as well.
+ */
+export const sessionHasIt = (at: Pick<StandsAt, "unheld" | "step" | "waits">, working: boolean | undefined): boolean =>
+  !!at.unheld && working === true && (at.step === "写清" || at.step === "做") && !["lead", "work", "unsure"].includes(at.waits);
+/** To be made by who has it, who took it or was asked to. What broke off, or came to nothing, says so in its own words. */
+const inHand = ({ step, waits, back }: Pick<StandsAt, "step" | "waits" | "back">): boolean => step === "做" && (["take", "turn", "work", "unsure", "hand", "held"].includes(waits) || waits === "again" && back);
+
 const byAge = (a: { since: string | null }, b: { since: string | null }): number => (a.since ?? "9999").localeCompare(b.since ?? "9999");
 /** To be taken up by somebody: with nobody at it, it waits. The rest was taken up, or nobody can take it up yet. */
 const takenUp: ReadonlySet<Item["waits"]> = new Set(["assign", "take", "hand", "again", "lead", "try", "release", "close", "check", "answer"]);
 /** The half hour counts for it. */
-export const toTakeUp = (item: Item): boolean => !item.stop && !item.going && (item.yours || takenUp.has(item.waits));
+export const toTakeUp = (item: Item): boolean => !item.going && (item.yours || !item.stop && takenUp.has(item.waits));
 
 /** Begun by nobody and given to nobody: it is no handing on yet, and never waits too long. */
 export const unasked = (item: Item): boolean => item.waits === "assign" && item.step === "写清" && !item.begun && !item.yours && !item.going;
@@ -261,16 +288,28 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     // Left to the lead, nobody makes it: the map was read before that, and that the lead speaks about it is no making.
     const made = (at.step === "写清" || at.step === "做") && at.waits !== "lead", told = at.waits === "work" || made && place?.working === true && at.waits !== "unsure" && !(at.by && known.away(at.by));
     const byTurns = !told && (made && known.made.has(id) || at.waits === "try" && known.tried.has(id)), going = told || byTurns;
-    // Given to nobody, and at work: a Session of a person's own took it.
-    const item: Item = { ...at, by: going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, over: !!at.task?.over || at.why === "ended" };
-    if (stop) return { ...item, stop, since: stop.since, going: false };
-    if (known.carded.has(id) || place && forThePerson(place)) {
+    // Given to nobody, and at work: a Session of a person's own took it. Not where the day's Turns have somebody of the team at it.
+    const bySession = told && sessionHasIt(at, place?.working) && !known.made.has(id);
+    const item: Item = { ...at, by: bySession || going && at.waits === "assign" ? null : at.by, key: id, taskId: id, title, yours: false, going, ...byTurns && { byTurns }, ...bySession && { ownSession: true as const }, over: !!at.task?.over || at.why === "ended" };
+    const asked = known.carded.has(id), theirs = asked || !!place && forThePerson(place);
+    // Sent back, and asked of the person: nobody else can move it on, and it is theirs as the rest is. That who has it stands still is said beside their name.
+    if (stop && !(item.back && theirs)) return { ...item, stop, since: stop.since, going: false };
+    if (theirs) {
       // The map counts from when it was handed over: what is to be used is the person's from the day agreed, what is to be tried from when it could be.
-      const since = place && forThePerson(place) ? place.since : null;
-      return { ...item, yours: true, ...known.carded.has(id) && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
+      // It may not have it down as theirs at all: what was sent back is to be made again there, whatever was asked since. Then the card says when that was.
+      const since = (place && forThePerson(place) ? place.since : null) ?? known.carded.get(id) ?? null;
+      return { ...item, ...stop && { stop }, yours: true, ...asked && { asked: true }, going: false, over: item.over && at.why !== "ended", since: at.waits === "use" ? at.dueAt ?? null : at.step === "试" ? later(since, at.since) : since };
     }
-    // Something was asked of somebody else on the way: the phase does not say so, the map does.
-    if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) return { ...item, waits: "answer", by: null, from: at.by, going: false, since: place.since };
+    // Something was asked of somebody else on the way: the phase does not say so, the map does. Asked of the very one that has it and stands still, there
+    // is nobody else to wait for; since when it waits is told as before.
+    // What a Session of one's own has does not stand still with whoever's it is by its role.
+    const halts = (called?: string, identity?: string | null): boolean => !bySession && inHand(at) && !!at.by && !known.made.has(id) && known.stands?.(at.by, called, identity) === true;
+    if (place?.place === "waiting_other" && !place.waitingTaskId && place.waitingOn && !at.person && at.why !== "unsound" && ["work", "turn", "hand", "again", "lead"].includes(at.waits)) {
+      const own = halts(place.waitingOn, place.waitingActorId);
+      return { ...item, waits: "answer", by: own ? at.by : null, from: bySession ? null : at.by, going: false, since: place.since, ...own && { halted: true } };
+    }
+    // Nobody makes what is with one who stands still, whatever the map had them at; it is waited for since when it was.
+    if (halts()) return { ...item, halted: true, going: false };
     // Its day has to be over first; from then on it is counted from when it was to be used.
     return at.waits === "use" ? { ...item, since: at.dueAt ?? null } : item;
   });
@@ -280,7 +319,7 @@ export function flowOf(tasks: ReadonlyArray<{ id: string; title: string; at: Sta
     return { key: stop.id, taskId: stop.taskId ?? null, title: same?.title ?? null, step: same?.step ?? null, waits: "held", since: stop.since, by: null, from: null, back: false, yours: false, going: false, over: false, stop };
   });
   const past = (item: Item): boolean => !!item.since && now - Date.parse(item.since) > longWait;
-  const overdue = (item: Item): boolean => item.stop ? !item.stop.reading && (!item.since || now - Date.parse(item.since) >= longStop)
+  const overdue = (item: Item): boolean => item.stop && !item.yours ? !item.stop.reading && (!item.since || now - Date.parse(item.since) >= longStop)
     : item.over || (item.waits === "use" && !item.yours ? !!item.since && known.dayOf(item.since) < known.today : past(item) && toTakeUp(item) && !unasked(item));
   // Somebody sees to it, and said until when it is left alone. Before it is read what was written, it is not put where it may be taken away from again.
   const late = new Set<Item>(), put = (item: Item): Item => {

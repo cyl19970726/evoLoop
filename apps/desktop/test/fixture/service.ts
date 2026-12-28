@@ -203,7 +203,7 @@ export async function fakeService(port = 0): Promise<FakeService> {
     }
     if (path === "/goal-map" && service.goalMap) { const map = service.goalMap; await service.late.get(path); return answer(200, map); }
     const added = service.routes?.("GET", path, null, url.searchParams);
-    if (added) return answer(added.status, added.body);
+    if (added) { await service.late.get(path); return answer(added.status, added.body); }
     if (path === "") return answer(200, { id, title: id === projectId ? service.title : "另一个项目", createdAt: at });
     if (path === "/decisions-for-me") return answer(200, { observedAt: now(), items: service.decisionsOf.get(id) ?? service.decisions });
     const [, key] = /^\/session-work\/([^/]+)\/timeline$/.exec(path) ?? [], [, operation] = /^\/operations\/(.+)$/.exec(path) ?? [], [, input] = /\/direct-inputs\/(.+)$/.exec(path) ?? [];

@@ -11,7 +11,11 @@ import { SessionPage } from "../pages/session/SessionPage";
 import { SweepTaken } from "../pages/task/Sweep";
 import { TypedKeeper } from "../pages/task/Typed";
 import { useSettleAsks, useSettleKept } from "../pages/task/send";
+import { AbilityPage } from "../pages/team/AbilityPage";
+import { HeardPage } from "../pages/team/HeardPage";
+import type { Part, WorkPart } from "../pages/team/Parts";
 import type { Side } from "../pages/team/Tabs";
+import { SquadsPage } from "../pages/team/SquadsPage";
 import { TeamPage } from "../pages/team/TeamPage";
 import { WorkPage } from "../pages/team/WorkPage";
 import { TodayPage } from "../pages/TodayPage";
@@ -36,17 +40,25 @@ export function Shell({ app, onAdd }: { app: AppView; onAdd: () => void }) {
   const nameOf = (at: Place): string => at.kind === "task" ? "上一个任务" : at.kind === "agent" ? memberAt(at.id)?.name ?? "今天" : at.kind === "new-session" ? "新会话" : at.kind === "session" ? "会话"
     : places.find(item => item.kind === at.kind)!.name;
   // What is opened on one side of the team is still open when one comes back to it from the other.
-  const onSide = useCallback((side: Side) => setPlace(from => ({ kind: "team", ...from.kind === "team" && { ...from.person && { person: from.person }, ...from.task && { task: from.task } }, ...side === "work" && { side } })), []);
-  const onPerson = useCallback((id: string | null) => setPlace(from => ({ kind: "team", ...id && { person: id }, ...from.kind === "team" && from.task && { task: from.task } })), []);
-  const onTeamTask = useCallback((id: string | null) => setPlace(from => ({ kind: "team", side: "work", ...id && { task: id }, ...from.kind === "team" && from.person && { person: from.person } })), []);
+  const inTeam = useCallback((change: Partial<Extract<Place, { kind: "team" }>>) => setPlace(from => ({ ...from.kind === "team" ? from : { kind: "team" }, ...change })), []);
+  const onSide = useCallback((side: Side) => inTeam({ side: side === "work" ? side : undefined }), [inTeam]);
+  const onPart = useCallback((part: Part) => inTeam({ part: part === "today" ? undefined : part }), [inTeam]);
+  const onWorkPart = useCallback((part: WorkPart) => inTeam({ heard: part === "heard" || undefined }), [inTeam]);
+  const onPerson = useCallback((id: string | null) => inTeam({ person: id ?? undefined }), [inTeam]);
+  const onSquad = useCallback((name: string | null) => inTeam({ squad: name ?? undefined }), [inTeam]);
+  const onAbility = useCallback((key: string | null) => inTeam({ ability: key ?? undefined }), [inTeam]);
+  const onTeamTask = useCallback((id: string | null) => inTeam({ task: id ?? undefined }), [inTeam]);
   const onDocs = useCallback((to: DocsAt) => setPlace(from => ({ ...from.kind === "docs" && from, ...to, kind: "docs" })), []);
   const onSchedule = useCallback((to: ScheduleAt) => setPlace({ kind: "schedule", ...to }), []);
   const page = () => {
-    if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} />;
+    if (place.kind === "goals") return <GoalsPage onOpenTask={openTask} onOpenAgent={openAgent} />;
     if (place.kind === "docs") return <DocsPage at={place} onGo={onDocs} onOpenAgent={openAgent} />;
     if (place.kind === "schedule") return <SchedulePage at={place} onGo={onSchedule} onOpenAgent={openAgent} onOpenTask={openTask} />;
-    if (place.kind === "team" && place.side === "work") return <WorkPage task={place.task ?? null} onSide={onSide} onTask={onTeamTask} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
-    if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPerson={onPerson} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
+    if (place.kind === "team" && place.side === "work" && place.heard) return <HeardPage person={place.person ?? null} onSide={onSide} onPart={onWorkPart} onPerson={onPerson} onOpenAgent={openAgent} onToday={() => setPlace({ kind: "today" })} />;
+    if (place.kind === "team" && place.side === "work") return <WorkPage task={place.task ?? null} onSide={onSide} onPart={onWorkPart} onTask={onTeamTask} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
+    if (place.kind === "team" && place.part === "squads") return <SquadsPage person={place.person ?? null} squad={place.squad ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onSquad={onSquad} onOpenAgent={openAgent} onWork={id => inTeam({ side: "work", heard: undefined, task: id })} onToday={() => setPlace({ kind: "today" })} />;
+    if (place.kind === "team" && place.part) return <AbilityPage person={place.person ?? null} ability={place.ability ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onAbility={onAbility} onOpenAgent={openAgent} />;
+    if (place.kind === "team") return <TeamPage person={place.person ?? null} onSide={onSide} onPart={onPart} onPerson={onPerson} onOpenAgent={openAgent} onOpenTask={openTask} onToday={() => setPlace({ kind: "today" })} />;
     if (place.kind === "new-session" && own) return <NewSessionPage onOpenSession={openSession} />;
     if (place.kind === "session" && own) return <SessionPage key={place.id} id={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask} onNew={() => setPlace({ kind: "new-session" })} />;
     if (place.kind === "task") return <TaskPage key={place.id} taskId={place.id} back={{ name: nameOf(place.from), go: () => setPlace(place.from) }} onOpenAgent={openAgent} onOpenTask={openTask}

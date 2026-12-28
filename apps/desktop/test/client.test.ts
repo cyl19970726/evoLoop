@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
 import type { TeamView } from "../src/shared/team";
-import { chatDraftKey } from "../src/shared/bridge";
+import { chatDraftKey, type LinkView } from "../src/shared/bridge";
 import type { GoalMap } from "../src/shared/goal-map";
 import { Store } from "../src/main/store";
 import { goalMap } from "./fixture/goal-map";
@@ -233,6 +233,40 @@ test("the keychain waits for the person: the copy is on screen, the service is a
   assert.equal(again.hasCopy(spaceId), false);
 });
 
+const waitsForKeychain = (link: LinkView) => link.state === "connecting" && !!link.keychain;
+
+test("the keychain has not answered for two seconds: the link says so, and not before; an answer or a refusal ends that", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<TeamView>(first, spaceId, { name: "team" }).until(item => item.freshness === "current");
+  first.stop(); await quiet(from);
+  let answer: (allowed: boolean) => void = () => undefined;
+  const again = client(t, dir, { ...testCipher, decrypt: async data => { if (!await new Promise<boolean>(done => { answer = done; })) throw new Error("refused"); return testCipher.decrypt(data); } });
+  await again.start();
+  const link = seeLink(again, spaceId);
+  await new Promise(done => setTimeout(done, 1_500));
+  assert.ok(!link.all.some(waitsForKeychain), "not said so soon");
+  await link.until(waitsForKeychain);
+  answer(false);
+  await link.until(item => item.state === "stopped");
+  // Asked again, by the person.
+  await again.retry(spaceId);
+  await link.until(waitsForKeychain);
+  answer(true);
+  await link.until(item => item.state === "online");
+});
+
+test("the keychain answers within two seconds: the link never says it was waited for", async t => {
+  const dir = tempDir(t), from = await service(t), first = client(t, dir), spaceId = await signedIn(first, from);
+  await see<TeamView>(first, spaceId, { name: "team" }).until(item => item.freshness === "current");
+  first.stop(); await quiet(from);
+  const again = client(t, dir, { ...testCipher, decrypt: async data => { await new Promise(done => setTimeout(done, 300)); return testCipher.decrypt(data); } });
+  await again.start();
+  const link = seeLink(again, spaceId);
+  await link.until(item => item.state === "online");
+  await new Promise(done => setTimeout(done, 2_200));
+  assert.ok(!link.all.some(waitsForKeychain));
+});
+
 test("an identity that may see less loses what is stored; its drafts stay", async t => {
   const dir = tempDir(t), from = await service(t), app = client(t, dir), spaceId = await signedIn(app, from);
   const team = see<TeamView>(app, spaceId, { name: "team" });
@@ -355,6 +389,9 @@ test("an agent is working from the moment its Turn begins, before the stored sta
   send("running"); await team.until(() => state() === "working");
   send("completed"); await team.until(() => state() === "idle");
   send("running"); await team.until(() => state() === "working");
+  from.send({ kind: "chat.reset", at: "", sessionId: idle.sessionId!, sessionKey: `owned:${idle.sessionId!}`, seatId: null });
+  await team.until(() => state() === "idle", "the engine was lost: no end of the Turn will come");
+  send("running"); await team.until(() => state() === "working");
   from.drop(); await team.until(() => state() === "idle", "the end may have been missed");
 });
 
@@ -368,6 +405,31 @@ test("signing out says whom unsent words are to, and which other projects go wit
   const asked = await app.logout(spaceId, false);
   assert.deepEqual(asked.ok && [asked.value.unsent, asked.value.with], [2, ["开发甲", "开发乙"]]);
   assert.equal(app.view().currentId, spaceId);
+});
+
+const soon = { tuning: { gatherMs: 5, spacingMs: 0, frameMs: 5, saveMs: 5, lookupMs: 20, againMs: 20, calmMs: 0, overAgainMs: 150, link: { firstWaitMs: 20, silenceMs: 2000 } } };
+const mapsAsked = (from: { requests: string[] }) => from.requests.filter(path => path.includes("/goal-map")).length;
+
+test("the day of the map is over with nothing said of it: it is asked for again, and today's is not", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, soon);
+  from.goalMap = goalMap(3, Date.now() - 86_400_000);
+  const spaceId = await signedIn(app, from), map = see<GoalMap>(app, spaceId, { name: "goalMap" });
+  await map.until(item => !!item.data);
+  from.goalMap = goalMap(3, Date.now());
+  await map.until(item => item.data?.today === from.goalMap!.today, "the map of today");
+  await map.until(item => item.freshness === "current");
+  const before = mapsAsked(from);
+  await new Promise(done => setTimeout(done, 400));
+  assert.equal(mapsAsked(from), before);
+});
+
+test("a map the service still counts by the day before, where its clock is behind, is not asked for without end", async t => {
+  const from = await service(t), app = client(t, tempDir(t), testCipher, soon);
+  from.goalMap = goalMap(3, Date.now() - 86_400_000);
+  const spaceId = await signedIn(app, from);
+  await see<GoalMap>(app, spaceId, { name: "goalMap" }).until(item => !!item.data);
+  await new Promise(done => setTimeout(done, 800));
+  assert.ok(mapsAsked(from) >= 3 && mapsAsked(from) <= 7, `asked ${mapsAsked(from)} times`);
 });
 
 test("a request whose time is over on this computer takes the map of goals out of date with it", async t => {

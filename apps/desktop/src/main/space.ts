@@ -1,4 +1,5 @@
 import type { Terminal, TerminalList, TerminalOpenRequest } from "@evoloop/contracts/terminal";
+import { PULL_REQUEST_LIMITS } from "@evoloop/contracts/pull-requests";
 import type { TerminalPush, TerminalRunning } from "../shared/terminal";
 import type { Duplex } from "node:stream";
 import type { DecisionsForMe } from "@evoloop/contracts/decision-requests";
@@ -8,6 +9,7 @@ import { chatDraftKey, type ChatPush, type ChatTarget, type CommandOutcome, type
 import type { GoalMap, GoalMapTask } from "../shared/goal-map";
 import { refKey, type ResourceName, type ResourceRef, type ResourceTypes } from "../shared/resources";
 import { stillWaiting, type TeamView } from "../shared/team";
+import { endOf, writtenZone } from "../shared/day";
 import { settledTasks, sinceStop, stateOfStop, todayCount } from "../shared/waiting";
 import { isLocal } from "../shared/local";
 import { failureOf, projectPath, ServiceError, ShapeError, UnreachableError, type Api, type Picture } from "./api";
@@ -34,7 +36,8 @@ import { affectedBy, sources } from "./resources";
 import { duplexOver } from "./tunnel";
 import { Terminals } from "./terminals";
 import type { Store } from "./store";
-import { teamRule, withSessionState } from "./team";
+import { rereads, teamRule, withSessionState } from "./team";
+import { openWorkRule } from "./today";
 
 /** A resource at least one page is looking at. */
 interface Open {
@@ -84,6 +87,8 @@ export interface SpaceDeps {
   againMs?: number;
   /** How often that is asked for again of which no event says that it changed. */
   untoldMs?: number;
+  /** How long after a session was seen to move its Task's pull requests are asked for once more. */
+  followMs?: number;
   /** The goal map of a project that is not the open one, looked at by no page, is read no more often than this. */
   tallyMs?: number;
   /** How long until the service is asked again about what is over, or has come, by this computer's clock and not yet by the service's. */
@@ -99,12 +104,16 @@ const always: ResourceRef[] = [{ name: "decisions" }, { name: "team" }];
  * What can differ without any event saying so: whether one's own sessions may be opened here is the service's set-up, changed while it is down.
  * Read again after every connection, the first one of a run included. What was read stays until an answer is here.
  */
-const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
+const afresh: ResourceRef[] = [{ name: "ownOptions" }, { name: "ownSessions" }, { name: "zone" }, { name: "health" }, { name: "subscriptions" }, { name: "roleSkills" }, { name: "teamFile" }, { name: "routines" }, { name: "schedules" }];
 /** Changes while the service is up, and no event says so: asked for again now and then, and when the window is seen again. */
-const untold: ResourceRef[] = [{ name: "zone" }, { name: "health" }, { name: "routines" }, { name: "schedules" }];
+const untold: ReadonlySet<ResourceRef["name"]> = new Set(["zone", "health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold"]);
+/** Of these the copy here is not taken for the latest when a page begins to look, whatever it says of itself: the disk fills, a skill is put there or taken away, the team is written anew, and what a seat's engine takes is set, while nobody does. */
+const looks: ReadonlySet<ResourceRef["name"]> = new Set(["health", "subscriptions", "roleSkills", "roleStanding", "teamFile", "routines", "schedules", "taskPullRequests", "taskTold", "seat"]);
 /** What is counted by the day of the project's zone: read again when the zone turns out to be another. */
-const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }];
+const dated: ResourceRef[] = [{ name: "goalMap" }, { name: "milestones" }, { name: "closings" }, { name: "teamDay" }, { name: "subscriptions" }];
 const untoldEveryMs = 300_000;
+/** The service answers with what it read of a pull request for so long, and a moment over. */
+const serviceHoldsMs = PULL_REQUEST_LIMITS.freshMs + 1_000;
 /**
  * Also in every project, as the number is made of it. There is one of it whether a page looks or not, so that opening or leaving a project
  * changes nothing about what is known. Unlooked at, it is read seldom in a project that is not open, and not written to this computer.
@@ -140,7 +149,12 @@ export class Space {
   private readonly operationListeners = new Set<(operations: PendingOperation[]) => void>();
   private expiry: ReturnType<typeof setTimeout> | null = null;
   private day: ReturnType<typeof setTimeout> | null = null;
+  private resting: ReturnType<typeof setTimeout> | null = null;
+  /** Of which member, and for which time the service gave, the list has been asked for again. */
+  private readonly retried = new Set<string>();
   private readonly untoldClock: ReturnType<typeof setInterval>;
+  /** Readings asked for once more in a moment. */
+  private readonly followed = new Set<ReturnType<typeof setTimeout>>();
   private asked: { due: number; at: number; times: number } | null = null;
   private counted: number | null | undefined;
   /** The Tasks counted last (shared/waiting.ts, `settledTasks`). */
@@ -194,8 +208,10 @@ export class Space {
   }
   /** The window can be seen again. */
   now(): void { this.chats.now(); this.readUntold(); }
-  private readUntold(): void { for (const ref of untold) this.refresh(ref); }
+  private readUntold(): void { for (const { ref } of this.open.values()) if (untold.has(ref.name)) this.refresh(ref); }
   start(token: string): void { if (this.authorized) return; this.deps.api.authorize(token); this.authorized = true; this.link.start(); }
+  /** The keychain has not answered yet: said only while there is no token. */
+  waitsForKeychain(): void { if (!this.authorized) this.link.waitsForKeychain(); }
   /** No token could be had. */
   halt(error: Failure): void { this.link.halt(error); }
   /** `deleting`: nothing more is written to the copy. */
@@ -208,7 +224,9 @@ export class Space {
     this.link.stop();
     if (this.expiry) clearTimeout(this.expiry);
     if (this.day) clearTimeout(this.day);
+    if (this.resting) clearTimeout(this.resting);
     clearInterval(this.untoldClock);
+    for (const after of this.followed) clearTimeout(after);
     for (const item of this.open.values()) if (item.timer) clearTimeout(item.timer);
     this.open.clear();
   }
@@ -227,13 +245,17 @@ export class Space {
         // What the event changes here and the position go into one transaction: after a crash the event comes again, or was handled.
         // A copy that cannot be written does not stop the event: it is worked out once more, for what is on screen.
         const touched = store.keep<ResourceRef[] | null>(() => { const refs = this.apply(frame); store.setPosition(frame.seq, frame.at); return refs; }, null) 
-          ?? [...affectedBy(frame).map(item => item.ref), ...frame.kind === "session.state" ? [{ name: "team" } as const] : []];
+          ?? [...affectedBy(frame).map(item => item.ref),
+            ...frame.kind === "session.state" || rereads(this.held<TeamView>("team") ?? undefined, frame, !!this.open.get("team:")?.reading) ? [{ name: "team" } as const] : []];
         for (const ref of touched) this.touched(ref);
         if (frame.kind === "object.changed" && frame.sessionId && ["message", "direct_input", "run"].includes(frame.objectType)) this.chats.touched(frame.sessionId);
         return;
       }
       case "chat.delta": case "chat.item": case "chat.turn": case "chat.reset":
         if (!this.inFront) return;
+        // What was told of this Session is void (the engine was lost or changed, or the service is stopping): the end of the Turn may never be told,
+        // so it is no longer taken to be running on the word of the frames. Where it does go on, the stored state says so.
+        if (frame.kind === "chat.reset" && this.running.delete(frame.sessionId)) { const team = this.open.get("team:"); if (team) this.emit(team); }
         if (frame.kind === "chat.turn" && (frame.turn.state === "running" ? this.running.get(frame.sessionId) !== frame.turn.id : this.running.get(frame.sessionId) === frame.turn.id)) {
           if (frame.turn.state === "running") this.running.set(frame.sessionId, frame.turn.id); else this.running.delete(frame.sessionId);
           const team = this.open.get("team:"); if (team) this.emit(team);
@@ -253,7 +275,7 @@ export class Space {
         const team = this.held<TeamView>("team"), own = this.held<OwnSession[]>("ownSessions"), troubled = !!team?.members.some(member => member.troubles);
         if (troubled) this.patch({ name: "team" }, { ...team, members: withoutTroubles(team!.members) });
         if (own?.some(session => session.troubles)) this.patch({ name: "ownSessions" }, withoutTroubles(own));
-        for (const ref of [...afresh, ...troubled ? [{ name: "team" } as const] : []]) {
+        for (const ref of [...afresh, ...[...this.open.values()].flatMap(({ ref }) => ref.name === "roleStanding" || ref.name === "taskPullRequests" || ref.name === "taskTold" || ref.name === "seat" ? [ref] : []), ...troubled ? [{ name: "team" } as const] : []]) {
           store.keep(() => store.markStale(ref.name, refKey(ref), null), false); this.touched(ref, 0);
         }
         this.heardWrites(frame.writable);
@@ -279,13 +301,15 @@ export class Space {
     for (const { ref, version } of affectedBy(event)) {
       if (store.markStale(ref.name, refKey(ref), version) || this.open.has(keyOf(ref))) touched.push(ref);
     }
+    const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, again = rereads(team, event, !!item?.reading);
     if (event.kind === "session.state") {
-      const item = this.open.get("team:"), team = item?.held?.data as TeamView | undefined, next = team && withSessionState(team, event.sessionId, event.state);
+      const next = team && withSessionState(team, event.sessionId, event.state);
       // With troubles it is read again as well: a reading under way when the Turn ended may have brought them from before.
-      const again = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
-      if (next) { this.patch({ name: "team" }, next); if (again) touched.push({ name: "team" }); }
+      const behind = item?.reading || team?.members.some(member => member.sessionId === event.sessionId && member.troubles);
+      // Kept as out of date until it is read: a client closed before that reads it when it is back.
+      if (next) { this.patch({ name: "team" }, next); if (behind || again) { store.markStale("team", "", null); touched.push({ name: "team" }); } }
       else if (item?.held) { store.markStale("team", "", null); touched.push({ name: "team" }); }
-    }
+    } else if (again) { store.markStale("team", "", null); touched.push({ name: "team" }); }
     return touched;
   }
 
@@ -330,9 +354,8 @@ export class Space {
       found.unsaved = false;
     }
     found.listeners.add(listener);
-    // The disk fills while nobody looks: whoever begins to look has it read, whatever the copy here says of itself.
-    const looks = (ref.name === "health" || ref.name === "routines" || ref.name === "schedules") && found.listeners.size === 1;
-    if (this.mayRead() && (!found.held || found.held.stale || looks || this.link.view.state === "stopped")) this.schedule(found, 0);
+    const begins = looks.has(ref.name) && found.listeners.size === 1;
+    if (this.mayRead() && (!found.held || found.held.stale || begins || this.link.view.state === "stopped")) this.schedule(found, 0);
     listener(this.snapshot(found));
     return () => {
       found.listeners.delete(listener);
@@ -356,8 +379,8 @@ export class Space {
 
   private load(item: Open): void {
     const row = this.deps.store.resource(item.ref.name, refKey(item.ref));
-    // Who is listed in the team is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
-    const old = item.ref.name === "team" && row?.version !== teamRule;
+    // Who is listed in the team, and where the open work stands, is decided here: a list saved by another rule than this version's is read again. So is what was read with something missing.
+    const old = item.ref.name === "team" && row?.version !== teamRule || item.ref.name === "openWork" && row?.version !== openWorkRule;
     item.held = row && resourceFits(item.ref.name, row.body) ? { data: row.body, readAt: row.readAt, stale: row.stale || old || lacks(item.ref, row.body) } : null;
   }
   private redraw(ref: ResourceRef): void { const item = this.open.get(keyOf(ref)); if (item) this.emit(item); }
@@ -412,6 +435,7 @@ export class Space {
       if (ref.name === "zone" && item.held && (item.held.data as ResourceTypes["zone"]).timeZone !== (body as ResourceTypes["zone"]).timeZone) {
         for (const other of dated) { store.keep(() => store.markStale(other.name, refKey(other), null), false); this.touched(other, 0); }
       }
+      if (ref.name === "ownSessions" && item.held) this.follow(item.held.data as OwnSession[], body as OwnSession[]);
       item.unsaved = ref.name === mapRef.name && !item.listeners.size;
       const readAt = item.unsaved ? new Date().toISOString() : store.putResource(ref.name, id, { body, version, stale });
       item.held = { data: body, readAt, stale };
@@ -434,6 +458,23 @@ export class Space {
     // Something came while it was read: sooner than the next try, which may be a minute away.
     if (!failure && item.again) this.schedule(item, item.soon ? 0 : this.deps.gatherMs ?? 100);
     this.emit(item);
+  }
+
+  /**
+   * The list of one's own sessions, which the session page speaks from, hears of a merge by itself; the Task's page reads it apart, and no event
+   * tells it. So when a session is seen to have moved, the reading of its Task is asked for again: at once, and once more after the service has
+   * let go of what it last answered, which it gives again for a while.
+   */
+  private follow(was: OwnSession[], now: OwnSession[]): void {
+    // By session: several may be on one Task, each at a step of its own.
+    const before = new Map(was.map(session => [session.id, session.work?.step]));
+    for (const { id, work } of now) {
+      if (!work?.taskId || !before.has(id) || before.get(id) === work.step) continue;
+      const ref = { name: "taskPullRequests", id: work.taskId } as const;
+      this.touched(ref, 0);
+      const after = setTimeout(() => { this.followed.delete(after); this.refresh(ref); }, this.deps.followMs ?? serviceHoldsMs);
+      this.followed.add(after);
+    }
   }
 
   /** By name only: what came is not written anywhere. */
@@ -494,15 +535,16 @@ export class Space {
     this.tell();
   }
   /**
-   * The day agreed for real use comes with nothing said of it, so the map, which says whom it then waits for, is asked for again. Looked at
-   * whenever what is counted changes, the map among it, and at the day itself.
+   * The day agreed for real use comes with nothing said of it, and so does the next day, by which the map counts how late a thing is: the map is
+   * asked for again. Looked at whenever what is counted changes, the map among it, and at the time itself.
    */
   private comes(): void {
     if (this.day) clearTimeout(this.day);
     this.day = null;
-    const map = this.held<GoalMap>("goalMap");
-    // Those the map could not have counted yet: its own time was before their day.
-    const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []));
+    const map = this.held<GoalMap>("goalMap"), zone = map && Date.parse(map.today) ? writtenZone(map.timeZone) : null;
+    // Those the map could not have counted yet: its own time was before their day. And the end of the day it was counted for.
+    const due = Math.min(...(map?.tasks ?? []).flatMap(task => task.useDueAt && !task.forYou && Date.parse(task.useDueAt) > Date.parse(map!.asOf) ? [Date.parse(task.useDueAt)] : []),
+      ...zone ? [endOf(map!.today, zone).getTime()] : []);
     if (!Number.isFinite(due)) return;
     // At the day; and where the service's clock is behind this one and its map still from before it, again after longer each time, up to a
     // quarter of an hour or so.
@@ -511,6 +553,23 @@ export class Space {
     if (wait > 0) { this.day = setTimeout(() => this.comes(), Math.min(wait, 2 ** 31 - 1)); return; }
     this.asked = { due, at: Date.now(), times: (before?.times ?? 0) + 1 };
     this.touched(mapRef);
+  }
+  /**
+   * The time a model is tried again goes by with nothing said of it where something else holds it back, as a pause for quota does: the list is
+   * asked for a while after, once for each time the service gave.
+   */
+  private retries(): void {
+    if (this.resting) clearTimeout(this.resting);
+    this.resting = null;
+    const now = Date.now(), waits = (this.held<TeamView>("team")?.members ?? []).flatMap(({ id, retryAt }) => {
+      const key = `${id} ${retryAt}`, at = Date.parse(retryAt ?? "") + (this.deps.overAgainMs ?? 15_000);
+      return Number.isFinite(at) && !this.retried.has(key) ? [{ key, at }] : [];
+    });
+    const gone = waits.filter(one => one.at <= now);
+    for (const { key } of gone) this.retried.add(key);
+    // Those still to come are looked at again once this reading has changed what is held.
+    if (gone.length) this.touched({ name: "team" });
+    else if (waits.length) this.resting = setTimeout(() => this.retries(), Math.min(Math.min(...waits.map(one => one.at)) - now, 2 ** 31 - 1));
   }
   /** Counted once for all that changed together, after it has. */
   private tell(): void {
@@ -521,7 +580,7 @@ export class Space {
   private reading<T>(ref: ResourceRef): Snapshot<T> | null { const item = this.open.get(keyOf(ref)); return item ? this.snapshot(item) as Snapshot<T> : null; }
   /** What waits for the person here: the decisions and questions, the Tasks, and the stops to end — the same as the number beside 今天. */
   private number(): void {
-    this.comes();
+    this.comes(); this.retries();
     const decisions = this.reading<DecisionsForMe>({ name: "decisions" });
     if (!decisions) return;
     const map = this.reading<GoalMap>(mapRef);
@@ -655,6 +714,18 @@ export class Space {
         if (cursor === null || html) break;
       }
       return { ok: true, value: { words: html ? "" : words, html, whole: !html && cursor === null } };
+    } catch (error) { return { ok: false, error: failureOf(error) }; }
+  }
+  /** The whole of a skill, without what stands above it for the engine: its name and what it is for are said elsewhere. */
+  async skillWords({ roleId, name, commit, hash }: { roleId: string; name: string; commit: string; hash: string }): Promise<Reply<{ words: string }>> {
+    if (!this.mayRead()) return { ok: false, error: { code: "OFFLINE", message: "现在连不上服务，这份 Skill 没有存在这台电脑上。" } };
+    // The service would hand out any that a version of it had, for handoffs from before. A page asks only for what the role has by the list it shows.
+    const list = this.open.get(keyOf({ name: "roleSkills" }))?.held?.data as ResourceTypes["roleSkills"] | undefined;
+    if (list?.commit !== commit || !list.items.find(item => item.roleId === roleId)?.skills.some(skill => skill.name === name && skill.contentHash === hash))
+      return { ok: false, error: { code: "SKILL_NOT_GIVEN", message: "这个职责现在没有带着这一版 Skill。" } };
+    try {
+      const { body } = await this.deps.api.read<{ body: string }>(projectPath(this.deps.info.projectId, `/roles/${roleId}/skills/${name}?commit=${commit}&hash=${hash}`));
+      return { ok: true, value: { words: body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim() } };
     } catch (error) { return { ok: false, error: failureOf(error) }; }
   }
   /** 文档's search and 看全部: asked of the service each time (main/docs.ts). */

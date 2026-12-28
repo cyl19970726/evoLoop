@@ -5,6 +5,7 @@ import type { SessionLineCommand, SessionLineEntry } from "@evoloop/contracts/se
 import { taskTimingScopeId } from "@evoloop/contracts/task-timing";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
 import { assertImprovementAgreed } from "../improvement-gate.js";
+import { wrongRole } from "../wrong-role.js";
 import { ATTEMPT_SUPERSEDED, cancelQueuedRequest, ENTRY_WITHDRAWN } from "./request.js";
 
 type Effect = { kind: string; entityId: string; version: number };
@@ -59,7 +60,7 @@ export async function applySessionLine(tx: Transaction, principal: Principal, co
     const task = await tx.getTask(command.taskId) ?? fail("NOT_FOUND", "Task was not found");
     if (task.version !== command.expectedTaskVersion) throw new DomainError("VERSION_CONFLICT", "Task changed", task.version);
     if (task.state === "done" || task.state === "cancelled") fail("TASK_NOT_OPEN", "a finished Task cannot wait in a line; reopen it first");
-    if (task.owner !== session.roleId) fail("ROLE_MISMATCH", "Task owner must match the Session's Role");
+    if (task.owner !== session.roleId) throw await wrongRole(tx, task, session.roleId);
     await assertTaskDispatchAvailable(tx, task, command.operationId, command.source === "task_timing" ? "always" : true);
     // One the clock puts in joins the line and stops when its turn comes, which tells the Leader once.
     if (command.source === "leader") await assertImprovementAgreed(tx, task, command.operationId);

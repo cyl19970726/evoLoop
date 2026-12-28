@@ -1,5 +1,6 @@
 /**
- * 文档 (canvas board 44): every document that is not a Task's own words, under the tabs they are read by, and a title search over all of them.
+ * 文档 (canvas board 44): every document that is not a Task's own words, under the tabs they are read by (手册: the ones that are rules), and a
+ * title search over all of them.
  * One opens in place of the list, to be read and to be talked about (Reader.tsx). What is read and how the tabs are made: `shared/docs`, `main/docs.ts`.
  */
 import { useEffect, useState } from "react";
@@ -15,7 +16,7 @@ import { Reader } from "./Reader";
 export interface DocsAt { tab?: DocTab | undefined; doc?: string | undefined; find?: string | undefined; all?: boolean | undefined }
 
 /** How many are drawn as cards before the rest go to rows: a card reads its document. */
-const cards: Record<DocTab, number> = { daily: 6, spec: 12, review: 12, report: 12, talk: 12, other: 12 };
+const cards: Record<DocTab, number> = { daily: 6, spec: 12, review: 12, report: 12, talk: 12, manual: Infinity, other: 12 };
 const earlier = 3;
 
 /** The words typed, handed on a moment after the typing stops: each of them is a search of the service. */
@@ -32,12 +33,12 @@ function useSettled(value: string, ms: number): string {
 function TabBody({ shelf, tab, all, onAll, onOpen }: { shelf: DocShelf; tab: DocTab; all: boolean; onAll: (all: boolean) => void; onOpen: (id: string) => void }) {
   const rows = shelf.tabs[tab], top = rows.slice(0, cards[tab]), rest = rows.slice(cards[tab]);
   const shown: DocRow[] = all && tab !== "report" ? rest : rest.slice(0, earlier);
-  if (tab === "report" && all) return <Found reports onOpen={onOpen} />;
+  if (tab === "report" && all) return <Found reports manual={shelf.tabs.manual} onOpen={onOpen} />;
   return (
     <>
       {tab === "other" && shelf.unkindedUnread && <p role="status">服务版本旧，没写种类的列不出来。</p>}
       {top.length > 0 && <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3.5">
-        {top.map(row => <li key={row.id} className="flex min-w-0 flex-col [&>article]:flex-1"><DocCard row={row} onOpen={() => onOpen(row.id)} /></li>)}
+        {top.map(row => <li key={row.id} className="flex min-w-0 flex-col [&>article]:flex-1"><DocCard row={row} rule={tab === "manual"} onOpen={() => onOpen(row.id)} /></li>)}
       </ul>}
       {shown.length > 0 && <section aria-label="更早的" className="flex flex-col gap-2 pt-1.5">
         <h2 className="font-semibold">更早的</h2>
@@ -85,10 +86,11 @@ export function DocsPage({ at, onGo, onOpenAgent }: { at: DocsAt; onGo: (to: Doc
               {find && <button type="button" aria-label="不找了" onClick={() => onGo({ find: "" })} className="flex size-5 flex-none items-center justify-center rounded hover:bg-selected"><X size={13} aria-hidden="true" /></button>}
             </div>
           </div>
-          {sought ? words && <Found search={words} onOpen={onOpen} />
+          {shelf.manualUnknown && <p role="status" className="text-warning">手册没读到。</p>}
+          {sought ? words && <Found search={words} manual={shelf.tabs.manual} onOpen={onOpen} />
             : tab ? <TabBody key={tab} shelf={shelf} tab={tab} all={!!at.all} onAll={all => onGo({ all })} onOpen={onOpen} />
               // Nothing under any tab is not nothing at all: a document that says no kind is on none of them.
-              : <Found onOpen={onOpen} />}
+              : <Found manual={shelf.tabs.manual} onOpen={onOpen} />}
         </div>
       </div>
     </>

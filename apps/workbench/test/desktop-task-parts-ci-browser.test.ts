@@ -33,6 +33,7 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
   const rows = async (region: any, count = 4) => {
     const list = region.getByRole("region", { name: `这次交了 ${count} 样` });
     await list.getByRole("button", { name: listed[0] }).waitFor({ timeout: 5_000 });
+    assert.equal(await list.getByRole("heading").evaluate((element: Element) => getComputedStyle(element).fontSize), "16px");
     for (const name of listed) assert.equal(await list.getByRole("button", { name }).count(), 1, String(name));
     return list;
   };
@@ -45,7 +46,7 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
     await list.getByRole("button", { name: listed[0]! }).click();
     assert.deepEqual((await sent("external.open")).map(input => input.url), [pull]);
     await list.getByRole("button", { name: listed[3]! }).click();
-    await list.getByRole("alert").getByText("这里只打开 https 的地址，复制到浏览器里开").waitFor({ timeout: 5_000 });
+    await list.getByRole("alert").filter({ hasText: "打不开" }).waitFor({ timeout: 5_000 });
     const copy = list.getByRole("button", { name: "复制地址" });
     assert.equal(await copy.count(), 1);
     await page.evaluate(() => { const set = DataTransfer.prototype.setData; DataTransfer.prototype.setData = function (type: string, value: string) { (window as any).copied = value; set.call(this, type, value); }; });
@@ -62,6 +63,9 @@ test("the Task page: a hand-in of several pieces lists each of them", { skip, ti
     assert.equal(await list.getByRole("button").count() >= 4, true, "the list on the left stays");
     // Each under its own name; a Document's title that is the name is not said again, one that differs is not said at all.
     for (const name of ["#12 订单按月导出", "画稿「导出页画稿」", "链接「试用页」"]) assert.equal(await main.getByRole("region", { name }).count(), 1, name);
+    const request = main.getByRole("region", { name: "#12 订单按月导出" });
+    assert.equal(await request.getByText("开着", { exact: true }).count(), 1, "how it stands, among several as alone");
+    assert.equal(await request.getByText("订单按月导出").count(), 1, "its title once");
     await piece.getByRole("article").getByText("第一步：先停掉定时任务。").waitFor({ timeout: 5_000 });
     assert.equal(await piece.getByRole("heading").count(), 1);
     assert.equal(await main.getByText("导出页三种状态").count(), 0);

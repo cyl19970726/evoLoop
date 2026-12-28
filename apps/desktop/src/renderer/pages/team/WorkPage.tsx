@@ -6,21 +6,23 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import { dayOf, everyMinute, midnightOf, turned } from "../../../shared/day";
-import { LEAD, longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type StepName } from "../../../shared/steps";
+import { longWait, tasksIn, toTakeUp, unasked, type Flow, type Item, type StepName } from "../../../shared/steps";
 import { seenTo } from "../../../shared/team-day";
-import type { TeamMember } from "../../../shared/team";
-import { useSpace, useZone } from "../../data/hooks";
+import { stopWords } from "../../../shared/waiting";
+import { agentIs, triedBy, whoIs, youAre, yourSession, type Who } from "../../../shared/who";
+import { useResource, useSpace, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
 import { counted } from "../goals/look";
 import { Age, NothingYet } from "../ReadState";
-import { knownName } from "../task/side";
 import type { Stop } from "../today/useStops";
 import { notThere, useTrust } from "../trust";
-import { Named, type Who } from "./Face";
-import { againWords, waitedFor, waitedMs, waitWords } from "./handed";
+import { Named } from "./Face";
+import { againWords, sentBack, waitedFor, waitedMs, waitWords } from "./handed";
 import { One } from "./One";
+import { PartsAlone, WorkParts, type WorkPart } from "./Parts";
 import { Tabs, type Side } from "./Tabs";
 import { useColumn } from "./useColumn";
+import { useLeadKnows } from "./useLeadKnows";
 import { asked as shownAtFirst, useFlow } from "./useFlow";
 import { useOfToday } from "./useOfToday";
 
@@ -73,7 +75,7 @@ const Cell = ({ first, children }: { first: boolean; children: ReactNode }) => <
 
 /** How long, against the half hour in which it is to be taken up. */
 function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
-  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, late = long && !item.stop, ink = item.stop && !item.again ? "bg-destructive" : !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
+  const part = (of: number) => `${Math.min(1, of / barMs) * 100}%`, still = item.stop && !item.yours, late = long && !still, ink = still && !item.again ? "bg-destructive" : !long ? "bg-running" : item.yours ? "bg-warning" : "bg-destructive";
   return (
     // The pointer goes through it to the line, which it would lie on top of; the mark keeps its words.
     <span aria-hidden="true" className="pointer-events-none relative block h-[22px]">
@@ -86,8 +88,8 @@ function Bar({ item, ms, long }: { item: Item; ms: number; long: boolean }) {
   );
 }
 
-function Line({ item, title, from, to, words, long, worst, now, seen, opened, brief, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits, or when it is looked at again; that it was not read, where it was not. */ seen: string | null;
-  /** It stands beside the list. */ opened: boolean; /** One does: with less room, what is being done about it is said there alone. */ brief: boolean; onOpen: (() => void) | null; onStop: () => void; onToday: () => void }) {
+function Line({ item, title, from, to, still, words, long, worst, now, seen, opened, brief, onOpen, onStop, onToday }: { item: Item; title: string; from: Who | null; to: Who | null; /** That who has it stands still, and why, where the words are of the work. */ still: string | null; words: string; long: boolean; worst: boolean; now: number; /** What was written of it since it waits, or when it is looked at again; that it was not read, where it was not. */ seen: string | null;
+  /** It stands beside the list. */ opened: boolean; /** One does: with less room, what is being done about it is said there alone. */ brief: boolean; onOpen: (() => void) | null; /** Null: there is nothing about it with the lead. */ onStop: (() => void) | null; onToday: () => void }) {
   const ms = waitedMs(item, long, now), ink = !long ? "" : item.yours ? "text-warning" : "text-destructive";
   return (
     <li className={`relative grid min-h-[50px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-t border-border px-4 py-1.5 first:border-t-0 has-[button:hover]:bg-selected ${opened ? "bg-selected" : ""} @[700px]:grid-cols-[226px_minmax(0,1fr)_44px_132px_96px] @[1000px]:grid-cols-[238px_minmax(0,1fr)_44px_132px_180px_96px_176px]`}>
@@ -97,14 +99,15 @@ function Line({ item, title, from, to, words, long, worst, now, seen, opened, br
       <span className="order-3 col-span-2 flex min-w-0 items-center gap-3 @[700px]:contents">
         <span className="flex min-w-0 items-center gap-2 @[700px]:order-1 @[700px]:grid @[700px]:grid-cols-[minmax(0,1fr)_14px_minmax(0,1fr)]">
           {(from ?? to) && <Named who={(from ?? to)!} />}{from && to && <><ChevronRight size={14} aria-label="交给" className="flex-none text-muted-foreground" /><Named who={to} /></>}
+          {still && <span className="min-w-0 text-destructive @[700px]:col-span-2">{still}</span>}
         </span>
         <span className={`flex-none @[700px]:order-3 ${worst ? "text-destructive" : "text-text-secondary"}`}>{item.step}</span>
-        <span className="min-w-0 truncate text-text-secondary @[700px]:order-4" title={words}>{words}</span>
+        <span className={`line-clamp-2 min-w-0 @[700px]:order-4 ${item.halted || item.stop && !item.yours && !still ? "text-destructive" : words !== sentBack ? "text-text-secondary" : item.going ? "text-running" : "text-destructive"}`} title={words}>{words}</span>
       </span>
       <span className="hidden @[1000px]:order-5 @[1000px]:block">{ms !== null && <Bar item={item} ms={ms} long={long} />}</span>
       <span className={`order-2 whitespace-nowrap text-right tabular-nums @[700px]:order-6 @[700px]:text-left ${ink}`}>{ms !== null && waitedFor(ms)}</span>
-      <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
-        {item.stop && !seen ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
+      <span className={`order-7 col-span-2 min-w-0 @[700px]:col-span-full @[1000px]:col-span-1 ${brief ? "hidden" : item.stop && onStop || item.yours || seen ? "" : "hidden @[1000px]:block"}`}>
+        {onStop && !seen && !item.yours ? <button type="button" onClick={onStop} className="relative flex h-[30px] items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-background">看它怎么处理</button>
           : item.yours ? <button type="button" onClick={onToday} className="relative flex items-center gap-1 rounded-sm text-warning hover:underline">在“今天”等你<ChevronRight size={14} aria-hidden="true" /></button>
           : seen && <span className="block truncate text-text-secondary" title={seen}>{seen}</span>}
       </span>
@@ -126,63 +129,53 @@ function List({ title, items, partial, action, whole, onWhole, children }: { tit
   );
 }
 
-export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToday }: { /** Which Task's column is open. */ task: string | null; onSide: (side: Side) => void; onTask: (taskId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
+export function WorkPage({ task, onSide, onPart, onTask, onOpenAgent, onOpenTask, onToday }: { /** Which Task's column is open. */ task: string | null; onSide: (side: Side) => void; onPart: (part: WorkPart) => void; onTask: (taskId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const { actorId } = useSpace(), zone = useZone();
+  const ownAllowed = useResource("ownOptions").data?.allowed === true;
   const [clock, setClock] = useState(Date.now), [step, setStep] = useState<StepName | null>(null);
   // Kept here: where one that is opened takes the place of the lists, they are drawn anew once it is shut.
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set()), lists = { whole, onWhole: (title: string) => setWhole(before => new Set(before).add(title)) };
   useEffect(() => everyMinute(setClock), []);
-  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, heardOf, calledSo } = useFlow(clock);
+  const { workRead, teamRead, mapRead, stops, work, team, map, now, rest, settled, missing, places, members, lead, flow, follows, offline, dayRead, turns, among, heardOf, awaitedOf, nameOf } = useFlow(clock);
   const { read: closingsRead, day: closings } = useOfToday("closings", clock), closingsOld = useTrust(closingsRead) === "old";
+  const leadKnows = useLeadKnows(stops, lead);
   const listed = [...flow.long, ...flow.fine], all = [...listed, ...flow.rest], late = new Set(flow.long.map(item => item.key));
   const at = step && all.some(item => item.step === step) ? step : null, chosen = at && all.filter(item => item.step === at);
   const shutTask = useCallback(() => onTask(null), [onTask]), { body, beside, shut } = useColumn(task, shutTask);
   const tabs = <Tabs at="work" onGo={onSide} />;
-  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
+  if (!work || !team) return <><PageHead title="团队">{tabs}</PageHead><PartsAlone at="stuck" onGo={onPart} /><NothingYet read={work ? teamRead : workRead} thing="团队" /></>;
 
-  const you: Who = { id: actorId, name: "你", it: "你" }, titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
-  const agent = (member: TeamMember): Who => ({ id: member.id, name: member.name, it: "它" });
-  /** `heard`: how the map calls it, for one that is not in the team. With two seats of one role it is not told which of them it is. */
-  const who = (id: string | null, heard?: string | null): Who | null => {
-    if (id === LEAD) return lead ? agent(lead) : { id, name: "统筹", it: "它" };
-    const called = calledSo(heard);
-    if (!id) return heard ? called ? agent(called) : { id: heard, name: heard, it: "对方" } : null;
-    if (id === actorId) return you;
-    const seats = members.filter(each => each.sessionIds.includes(id)), of = seats.length ? seats : members.filter(each => each.roleId === id);
-    if (of.length === 1) return agent(of[0]!);
-    if (!of.length && called) return agent(called);
-    const name = heard ?? (of.length ? null : knownName(id, actorId, members)) ?? null;
-    return { id, name, it: "对方" };
-  };
+  const you = youAre(actorId), titles = new Map(work.tasks.map(task => [task.id, task.title])), titleOf = (id: string) => titles.get(id) ?? places.get(id)?.title;
+  const who = (id: string | null, heard?: string | null, awaited?: string | null): Who | null => whoIs(among, id, heard, awaited);
   const stopOf = (item: Item): Stop | undefined => stops.find(stop => stop.id === item.stop?.id);
   /** What there is to say of one, in its line and beside the list. */
   const told = (item: Item) => {
     const place = item.taskId ? places.get(item.taskId) : undefined, stop = stopOf(item), done = ["try", "release", "close", "use"].includes(item.waits), long = late.has(item.key);
+    // A Session of one's own is nobody of the team: it is named to whoever can have such Sessions. To anybody else neither it nor who sent the work back is.
+    const session = !stop && !item.yours && !!item.ownSession && item.waits !== "answer";
     // Asked for by name, and the service has it that they cannot do it: it is not theirs.
-    const asked = stop ? agent(stop.member) : item.yours ? you : item.waits === "try" && !item.by ? null : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place));
+    const asked = stop ? agentIs(stop.member) : item.yours ? you : session ? ownAllowed ? { id: yourSession, name: yourSession, it: "它" } : null : item.waits === "try" ? triedBy(among, item, place, heardOf(place, item)) : who(item.by === actorId && place?.place === "waiting_other" ? null : item.by, heardOf(place, item), awaitedOf(place, item));
     // What the person is asked on the way is asked by who has the work.
-    const from = stop ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
-    // Where whoever was asked to try it cannot, the map has the one that made it there, who is not to try their own: then it is for nobody.
-    const to = item.waits === "try" && !stop && !item.yours && asked?.id === from?.id ? null : asked;
+    const from = stop || session && !ownAllowed ? null : who(item.yours && !done ? item.by : item.from, place?.checkedBy?.id === item.from ? place?.checkedBy?.name : null);
     const title = item.title ?? (item.taskId ? titleOf(item.taskId) : undefined) ?? (stop?.taskId === null ? "没在任务上" : stop && !stop.taskId ? "停在哪件还没读到" : "任务名没读到");
-    return { item, title, from: from?.id === to?.id ? null : from, to, long, words: waitWords(item, to, titleOf, long), stop };
+    return { item, title, from: from?.id === asked?.id ? null : from, to: asked, long, still: stop && item.back ? stopWords(stop.cause) : null, words: waitWords(item, asked, titleOf, long), stop };
   };
-  /** What is being done about one that waits too long, or when it is looked at again. Of one that stands still the rest is said beside the list. */
-  const seenOf = (item: Item, long: boolean): string | null => {
-    if (item.again) return zone && [knownName(item.again.by, actorId, members), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
+  /** What is being done about one that waits too long, or when it is looked at again. `toLead`: there is the way to the lead in its place, and the rest is said beside the list. */
+  const seenOf = (item: Item, long: boolean, toLead: boolean): string | null => {
+    if (item.again) return zone && [nameOf(item.again.by), againWords(item.again.at, zone, now, false)].filter(Boolean).join(" ");
     if (!item.taskId || !long || item.yours) return null;
     const read = follows.get(item.taskId);
-    if (!read?.data) return item.stop ? null : "没读";
+    if (!read?.data) return toLead ? null : "没读";
     const seen = seenTo(read.data.followUp, item.since);
     // The service's own note is of what the own Session came to: where it is left to the lead the line says so already, and where somebody else has it since it does not hold.
     if (seen?.noted) return null;
-    return seen?.again && zone ? againWords(seen.again, zone, now, read.freshness === "current") : item.stop ? null : seen?.what ?? null;
+    return seen?.again && zone ? againWords(seen.again, zone, now, read.freshness === "current") : toLead ? null : seen?.what ?? null;
   };
   const line = (item: Item) => {
-    const { stop, ...rest } = told(item), { taskId } = item;
+    const { stop, ...rest } = told(item), { taskId } = item, toLead = !!stop && leadKnows(stop);
     return <Line key={item.key} {...rest} worst={rest.long && flow.steps.some(each => each.worst && each.name === item.step)} now={now} opened={!!taskId && taskId === task} brief={!!task && beside}
-      seen={seenOf(item, rest.long)}
-      onOpen={taskId ? () => taskId === task ? shut() : onTask(taskId) : null} onStop={() => onOpenAgent((lead ?? stop?.member)!.id)} onToday={onToday} />;
+      seen={seenOf(item, rest.long, toLead)}
+      onOpen={taskId ? () => taskId === task ? shut() : onTask(taskId) : null} onStop={toLead ? () => onOpenAgent(lead!.id) : null} onToday={onToday} />;
   };
   const opened = () => {
     const item = all.find(each => each.taskId === task) ?? null, of = item && told(item), place = places.get(task!), dayOld = rest[2]!.trust === "old", readTo = dayRead.readAt ? Date.parse(dayRead.readAt) : now;
@@ -205,6 +198,7 @@ export function WorkPage({ task, onSide, onTask, onOpenAgent, onOpenTask, onToda
         {task && !beside && settled ? opened() : (
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
+              <div className="flex"><WorkParts at="stuck" onGo={onPart} /></div>
               <div>
                 <h2 className="flex h-8 items-center text-[15px] font-semibold">今天的活，停在哪一步</h2>
                 <Steps flow={flow} came={closings && (offline || !closingsOld) ? counted(closings.came, closings.more) : null} used={usedToday === null ? null : counted(usedToday, map!.truncated)} more={work.more} now={now} at={at} red={settled} onStep={setStep} />

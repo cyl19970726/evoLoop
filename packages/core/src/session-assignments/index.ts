@@ -9,6 +9,7 @@ import { canonicalTaskInputJson, taskInputSignature } from "../task-input.js";
 import { assertTaskDispatchAvailable } from "../task-dispatch-guard.js";
 import { assertImprovementAgreed } from "../improvement-gate.js";
 import { takesNewWork } from "../roles/index.js";
+import { wrongRole } from "../wrong-role.js";
 
 type AssignmentTx = Transaction & { sessionAssignments?: SessionAssignmentTransaction };
 export interface SessionAssignmentContext {
@@ -102,7 +103,7 @@ export async function applySessionAssignment({ tx, command, principal, now, squa
     // Ending releases an unconfirmed assignment; assigning the ended Task again would leave it unconfirmed, and told, once more.
     if (task.state === "done" || task.state === "cancelled") fail("TASK_NOT_OPEN", "已结束的任务不能再派；要再做，先 task.reopen。");
     const roleId = await targetRole(tx, command.projectId, command.target);
-    if (task.owner !== roleId) fail("ROLE_MISMATCH", "Task owner must match the target Session role");
+    if (task.owner !== roleId) throw await wrongRole(tx, task, roleId);
     const role = requireRecord(await tx.getRole(roleId), "Role");
     // A first proposal still waiting could always be assigned to; whether it should be is not decided here.
     if (role.state !== "candidate" && !await takesNewWork(role, tx))

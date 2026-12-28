@@ -45,7 +45,7 @@ try {
   service.goalMap = map; service.drop();
   await page.until("没开始"); console.log(`the service is newer: ${await side()}`);
 
-  await wait(300); await service.close(); await page.until("内容截至");
+  await wait(300); await service.close(); await page.until("截至");
   await page.picture(join(out, "5-离线.png"));
   console.log(page.problems.length ? `problems on the page:\n${page.problems.join("\n")}` : "no errors on the page");
 } finally {

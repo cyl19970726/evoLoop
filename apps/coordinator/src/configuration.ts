@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RuntimeSessionSpec } from "@evoloop/contracts/runtime";
 import { delegationTemplateSchema, type DelegationTemplate } from "@evoloop/contracts/division";
-import { hasPermission, type ImprovementSettings, type Principal } from "@evoloop/contracts";
+import { hasPermission, NEW_TASK_METHOD, type ImprovementSettings, type Principal } from "@evoloop/contracts";
 import type { TaskCollaborationPayload } from "@evoloop/contracts/discussions";
+import type { WorkRuleFacts } from "@evoloop/contracts/work-rules";
 import { directInputConfigurationSchema } from "./direct-input/configuration.js";
 import { groupHarnessConfigurationSchema } from "./group-harness/configuration.js";
 import { composeTeams, type TeamComposition } from "./team-composition.js";
@@ -207,10 +208,18 @@ const integrationSchema = z.strictObject({
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
   /**
    * The projects that `evoloop numbers` answers for, and who besides the owner and the Leader may ask (docs/architecture/contracts.md, 改前改后的数). Not listed: as if
-   * there were no such command. An identity that several groups share is not let in by its name here.
+   * there were no such command. An identity that several groups share is not let in by its name here, and /health says so (`numbersReaderProblems`).
    */
   numbers: z.array(z.strictObject({ projectId: z.uuid(), readerActorIds: z.array(z.string().trim().min(1).max(100)).max(20).default([]) })).max(200)
     .refine(values => new Set(values.map(value => value.projectId)).size === values.length, "One entry per project").default([]),
+  /**
+   * Which documents are rules of how a project works (docs/architecture/contracts.md, 规矩当文档存): the page of a kind of work, read from its document once somebody
+   * agreed to a version. Changing what it says does not touch this file. Not listed: the page of the code is read, as before.
+   * `members`: such a page is read by whoever is given work of its kind, so it is for everyone. Names come with what gives a version to some of them only.
+   */
+  workRules: z.array(z.strictObject({ projectId: z.uuid().toLowerCase(), name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).refine(value => value !== NEW_TASK_METHOD, "Not the name of a page"),
+    documentId: z.uuid().toLowerCase(), members: z.literal("all", "Everyone reads such a page: only \"all\" for now").default("all"), /** Who agrees at the least. */ asks: z.enum(["leader", "user"]).default("user") })).max(200)
+    .refine(values => (["name", "documentId"] as const).every(key => new Set(values.map(value => `${value.projectId}:${value[key]}`)).size === values.length), "One entry per page and per document").default([]),
   automaticAcceptance: z.array(z.strictObject({
     projectId: z.uuid(), sessionId: z.uuid(), recipient: z.string().trim().min(1).max(100),
     sender: z.string().trim().min(1).max(100),
@@ -397,19 +406,21 @@ export function improvementSenderProblems(loaded: Pick<Awaited<ReturnType<typeof
   return wrong.length ? [{ section: "improvementTasks", state: "partly", detail: wrong.map(at => `${at}.senderActorId: not in the identity file for this project with task and session`).join("; ") }] : [];
 }
 /**
- * Somebody named for 按词找 whom nobody can be, who may not open a Session, or who may speak for several groups, as a Session whose signer cannot be told may be
- * anybody's: to whoever comes as that name nothing is there, and the answer does not say why. `signers`: who signs in the Session of each group (`GroupSigners`).
+ * Why somebody whose name is written down for a door into a project (按词找, 改前改后的数) gets nothing by it; null: they do. Nobody can be them, or they may speak for
+ * several groups, as a Session whose signer cannot be told may be anybody's. To whoever comes as that name nothing is there, and the answer does not say why.
+ * `lets`: what the door asks of an identity besides its name, `asks` in words. `signs`: who signs in the Session of each group (`GroupSigners`).
  */
+export function whyShutOut(actorId: string, people: readonly Principal[], lets: (person: Principal) => boolean, asks: string, signs: ReadonlyArray<string | null>): string | null {
+  if (!people.some(person => person.actorId === actorId && lets(person))) return `not in the identity file for this project${asks}`;
+  const own = signs.filter(one => one === actorId).length, untold = signs.filter(one => one === null).length;
+  return own + untold > 1 ? `shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs` : null;
+}
+/** Somebody named for 按词找 who cannot use it. */
 export function findReaderProblems(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "groupHarness">, people: readonly Principal[], signers: (projectId: string) => ReadonlyArray<string | null>): SectionProblem[] {
-  const wrong: string[] = [];
-  for (const [at, { projectId, enabled, findReaderActorIds }] of (loaded.groupHarness ?? []).entries()) {
-    const signs = enabled ? signers(projectId) : [], untold = signs.filter(actorId => actorId === null).length;
-    for (const [n, actorId] of findReaderActorIds.entries()) {
-      const own = signs.filter(one => one === actorId).length;
-      if (!people.some(person => person.actorId === actorId && hasPermission(person, projectId, "session"))) wrong.push(`${at}.findReaderActorIds.${n}: not in the identity file for this project with session`);
-      else if (own + untold > 1) wrong.push(`${at}.findReaderActorIds.${n}: shut out, as it may speak for several groups: it signs for ${own}, and for ${untold} nobody can tell who signs`);
-    }
-  }
+  const wrong = (loaded.groupHarness ?? []).flatMap(({ projectId, enabled, findReaderActorIds }, at) => findReaderActorIds.flatMap((actorId, n) => {
+    const why = whyShutOut(actorId, people, person => hasPermission(person, projectId, "session"), " with session", enabled ? signers(projectId) : []);
+    return why ? [`${at}.findReaderActorIds.${n}: ${why}`] : [];
+  }));
   return wrong.length ? [{ section: "groupHarness", state: "partly", detail: wrong.join("; ") }] : [];
 }
 /** What the gate before an 改进任务 asks; null: the project has not turned it on. */
@@ -419,6 +430,13 @@ export function improvementSettings(loaded: Pick<Awaited<ReturnType<typeof loadI
   return { sender: entry.senderActorId && mayWrite(people, projectId, entry.senderActorId) ? entry.senderActorId : null, everyMs: entry.remindEveryMinutes * 60_000, leaderRoleId: loaded.leaderResultNotices?.targets.find(target => target.projectId === projectId)?.receiverRoleId ?? null,
     owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null,
     timeZone: loaded.projectTimeZones.find(zone => zone.projectId.toLowerCase() === projectId.toLowerCase())?.timeZone ?? "Asia/Shanghai" };
+}
+/** Which documents of the project are rules, and who may agree to a version of one (packages/core/src/rule-gate.ts). `people`: asked only where there is one. */
+export async function workRuleFacts(loaded: Pick<Awaited<ReturnType<typeof loadIntegrations>>, "workRules" | "improvementTasks" | "leaderResultNotices" | "projectOwners" | "projectTimeZones">,
+  projectId: string, people: () => Promise<readonly Principal[]>): Promise<WorkRuleFacts> {
+  const rules = loaded.workRules.filter(rule => rule.projectId === projectId.toLowerCase());
+  return rules.length ? { rules, owner: loaded.projectOwners.find(owner => owner.projectId === projectId)?.actorId ?? null, improvement: improvementSettings(loaded, projectId, await people()) }
+    : { rules, owner: null, improvement: null };
 }
 /** Feishu collaboration is granted to this actor in this project. */
 export const hasFeishuActorGrant = (feishu: IntegrationFile["feishu"], projectId: string, actorId: string): boolean =>
@@ -566,7 +584,7 @@ export async function loadIntegrations(path?: string, options: { allowedRoots?: 
     // As configured, without what the owner's own Sessions add: whatever judges or lists the team's configuration reads this.
     team: { runtime: configuration.runtime && { ...configuration.runtime }, sessionMessages: configuration.sessionMessages, directInputs: configuration.directInputs },
     automaticAcceptance: configuration.automaticAcceptance, flowCheckSenders: configuration.flowCheckSenders,
-    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks, numbers: configuration.numbers,
+    messageConnectors: configuration.messageConnectors, leaderResultNotices: configuration.leaderResultNotices, alerts: configuration.alerts, methodResultReviewers: configuration.methodResultReviewers, improvementTasks: configuration.improvementTasks, numbers: configuration.numbers, workRules: configuration.workRules,
     residentQueue: configuration.residentQueue, orchestration: configuration.orchestration,
     repositories: configuration.repositories, feishu: configuration.feishu, knowledge: configuration.knowledge,
     scheduling: configuration.scheduling, staffing: configuration.staffing, groupHarness: configuration.groupHarness, groupHarnessError, teamTaskChannels: configuration.teamTaskChannels, teamGrants: configuration.teamGrants, allowedRuntimeCwds, allowedRuntimeCwd, hasRuntimeGrant,

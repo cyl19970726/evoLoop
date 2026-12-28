@@ -16,7 +16,7 @@ export interface AttentionItem { projectId: string; attentionId: string; session
   lossReason?: string;
   /** Execution loss only: why the system did not get the Session going again by itself (child-loss.ts, childLossWhySql). */
   lossWhy?: string }
-export interface AttentionRecipient { sessionId: string; actorId: string }
+export interface AttentionRecipient { sessionId: string; actorId: string; /** Said to this one alone, before the text. */ note?: string }
 interface AttentionDelivery {
   recipientSessionId: string;
   recipientActorId: string | null;
@@ -44,7 +44,7 @@ export interface SessionAttentionDeps {
   canWrite(): boolean;
   requirementsSessions(projectId: string): Promise<AttentionRecipient[]>;
   /** Who is told when no requirements Session exists, or the reason that nobody is told now. */
-  standIn?(item: AttentionItem): Promise<AttentionRecipient | string>;
+  standIn?(item: AttentionItem): Promise<AttentionRecipient[] | string>;
   post(projectId: string, recipient: AttentionRecipient, content: string, messageId: string, operationId: string): Promise<AttentionPostResult>;
   onError?(error: unknown): void;
   onSkipped?(item: AttentionItem, reason: string): void;
@@ -96,7 +96,7 @@ export class SessionAttentionPump {
       const recipients = item.active ? await this.deps.requirementsSessions(item.projectId) : [];
       if (item.active && !recipients.length) {
         const found = await this.deps.standIn?.(item) ?? "NO_REQUIREMENTS_SESSION: 没有绑定受管会话且可读取该会话的项目需求身份";
-        if (typeof found !== "string") recipients.push(found);
+        if (typeof found !== "string") recipients.push(...found);
         else {
           await store.skipped(item.projectId, item.attentionId, found);
           if (!this.told.has(item.attentionId)) { this.told.add(item.attentionId); this.deps.onSkipped?.(item, found); }
@@ -130,7 +130,7 @@ export class SessionAttentionPump {
           continue;
         }
         if (!this.deps.canWrite() || !await store.claim(identified)) continue;
-        const result = await this.deps.post(item.projectId, recipient, attentionText(item), identified.messageId, identified.operationId)
+        const result = await this.deps.post(item.projectId, recipient, `${recipient.note ?? ""}${attentionText(item)}`, identified.messageId, identified.operationId)
           .catch(error => ({ ok: false as const, reason: `POST_FAILED:${error instanceof Error ? error.message.slice(0, 120) : "unknown"}` }));
         if (result.ok) await store.posted(identified);
         else await store.blocked(identified, result.reason, "definitelyRejected" in result && result.definitelyRejected);

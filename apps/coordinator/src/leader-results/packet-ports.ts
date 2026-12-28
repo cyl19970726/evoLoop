@@ -1,12 +1,18 @@
 import type { Pool } from "pg";
 import { PostgresUnitOfWork } from "@evoloop/adapter-postgres";
-import type { LeaderNoticeCandidate, LeaderNoticePacket, LeaderNoticePacketAttempt } from "@evoloop/contracts/leader-notice-packets";
+import type { LeaderNoticeCandidate, LeaderNoticePacket, LeaderNoticePacketAttempt, SquadRaiseReason, UnsettledSquadNotice } from "@evoloop/contracts/leader-notice-packets";
+import type { Squad } from "@evoloop/contracts/team-spec";
+import { squadNoticeKinds, squadOfPlace, teamNow } from "@evoloop/core/squads";
 import { PgLeaderNoticePackets } from "@evoloop/adapter-postgres/leader-notice-packets";
+import { raiseSquadNotice, squadsLedSince, taskPlaces, unsettledSquadNotices } from "@evoloop/adapter-postgres/squad-notices";
+
+/** A squad whose leader hears of the squad's work first, as the team file says now. */
+export interface LedSquad { squad: Squad; sessionId: string; receiverRoleId: string; receiverActorId: string; /** What happened before is not the leader's. */ since: string }
 
 /** Everything the packet pump reads. Writes go through ordinary commands, so they are journalled and replay safely. */
 export interface LeaderPacketPorts {
-  /** One page of waiting notices (earliest first) and how long the earliest of all has waited; page through to reach items behind stale or unknown ones. */
-  candidates(projectId: string, page?: { limit: number; offset: number }): Promise<{ items: LeaderNoticeCandidate[]; earliestWaitSeconds: number | null }>;
+  /** One page of waiting notices, the earliest first; page through to reach items behind stale or unknown ones. */
+  candidates(projectId: string, page?: { limit: number; offset: number }): Promise<{ items: LeaderNoticeCandidate[] }>;
   /** Open packets of the project; with a Session only that Session's. */
   openPackets(projectId: string, sessionId?: string): Promise<LeaderNoticePacket[]>;
   blockedPackets(projectId: string): Promise<LeaderNoticePacket[]>;
@@ -16,6 +22,13 @@ export interface LeaderPacketPorts {
   packetByMessage(projectId: string, messageId: string): Promise<LeaderNoticePacket | null>;
   leaderState(projectId: string, sessionId: string, exceptMessageId?: string): Promise<{ busy: boolean; humanMessageQueued: boolean; gateOpen: boolean; gateBlocked: boolean }>;
   message(projectId: string, messageId: string): Promise<{ id: string; version: number; state: string; senderActorId: string; nativeTurnId: string | null; processingState: string | null } | null>;
+  /** The squads that have a leader; none: every notice goes to the one recipient, as without squads. */
+  squads(projectId: string): Promise<LedSquad[]>;
+  /** Of these Tasks, the ones whose squad's leader hears of them, with that squad; the coordinator hears of the others. */
+  leadersOf(projectId: string, taskIds: string[]): Promise<Map<string, string>>;
+  /** What a squad's leader has or should get and that is not settled; `from`: the earliest a squad has had a leader, null when none has one. */
+  unsettled(projectId: string, from: string | null): Promise<UnsettledSquadNotice[]>;
+  raise(projectId: string, noticeId: string, squad: string, why: SquadRaiseReason): Promise<void>;
 }
 
 /** The ports on the real database. */
@@ -24,9 +37,27 @@ export function pgLeaderPacketPorts(pool: Pool, uow: PostgresUnitOfWork): Leader
     const client = await pool.connect();
     try { return await fn(new PgLeaderNoticePackets(client, projectId), client); } finally { client.release(); }
   };
-  void uow;
   return {
-    candidates: (projectId, page = { limit: 50, offset: 0 }) => withStore(projectId, async store => ({ items: await store.listLeaderNoticeCandidates(page.limit, page.offset), earliestWaitSeconds: await store.earliestWaitSeconds() })),
+    candidates: (projectId, page = { limit: 50, offset: 0 }) => withStore(projectId, async store => ({ items: await store.listLeaderNoticeCandidates(page.limit, page.offset) })),
+    squads: async projectId => {
+      const team = await uow.read(projectId, teamNow), led = (team?.squads ?? []).filter(s => s.lead !== undefined);
+      if (!team || !led.length) return [];
+      const since = await squadsLedSince(pool, projectId);
+      return led.flatMap(squad => {
+        const lead = team.members.find(m => m.name === squad.lead), at = since.get(squad.name);
+        return lead?.sessionId && at ? [{ squad, sessionId: lead.sessionId, receiverRoleId: lead.roleId, receiverActorId: lead.actorId, since: at }] : [];
+      });
+    },
+    leadersOf: async (projectId, taskIds) => {
+      const team = await uow.read(projectId, teamNow), found = new Map<string, string>();
+      if (team) for (const [taskId, place] of await taskPlaces(pool, projectId, taskIds)) {
+        const of = squadOfPlace(team, place);
+        if (of && !of.own && of.squad.lead !== undefined) found.set(taskId, of.squad.name);
+      }
+      return found;
+    },
+    unsettled: (projectId, from) => unsettledSquadNotices(pool, projectId, squadNoticeKinds, from),
+    raise: async (projectId, noticeId, squad, why) => { await raiseSquadNotice(pool, projectId, { noticeId, squad, why, actorId: null, sessionId: null }); },
     openPackets: (projectId, sessionId) => withStore(projectId, store => store.listOpenLeaderNoticePackets(sessionId)),
     blockedPackets: projectId => withStore(projectId, store => store.listBlockedLeaderNoticePackets()),
     syncMode: (projectId, enabled) => withStore(projectId, async store => { await store.setPacketMode(enabled); if (!enabled) await store.revertUnpackedNotices(); }),

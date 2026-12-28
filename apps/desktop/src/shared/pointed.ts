@@ -5,8 +5,8 @@
  * takes only what `writePointed` would write, to the letter; anything else stays the plain words it is, so nothing a person typed is ever lost.
  */
 export interface Pointed {
-  /** `said`: a sentence of the conversation, or part of one; `where` is when it was said, if known. `doc`: a document, or words marked in it; `where` is which one and which revision. */
-  kind: "preview" | "changes" | "terminal" | "file" | "said" | "doc";
+  /** `said`: a sentence of the conversation, or part of one; `where` is when it was said, if known. `doc`: a document, or words marked in it; `where` is which one and which revision. `goal`: what stands written of a goal; `where` is which one. */
+  kind: "preview" | "changes" | "terminal" | "file" | "said" | "doc" | "goal";
   /** Said on the box and on the message, 60 characters at most: “LoginPage.tsx，第 18–20 行”. */
   label: string;
   /** Exactly where, for the agent: file and lines and which side of a change; address, width and element; which terminal and command. */
@@ -15,10 +15,10 @@ export interface Pointed {
   quote: string;
 }
 
-export const pointedKinds: Record<Pointed["kind"], string> = { preview: "预览", changes: "改动", terminal: "终端", file: "文件", said: "对话", doc: "文档" };
+export const pointedKinds: Record<Pointed["kind"], string> = { preview: "预览", changes: "改动", terminal: "终端", file: "文件", said: "对话", doc: "文档", goal: "目标" };
 export const pointedLimits = { label: 60, quote: 4000 };
 const cut = "\n…（后面的没有带上）";
-const top = /^【指着·(预览|改动|终端|文件|对话|文档)】([^\n]*)$/;
+const top = /^【指着·(预览|改动|终端|文件|对话|文档|目标)】([^\n]*)$/;
 const where = "位置：", quoted = "> ", end = "【指着的到此】";
 const oneLine = (text: string) => text.replace(/\s*\n\s*/g, " ");
 const short = (text: string) => text.length > pointedLimits.label ? `${text.slice(0, pointedLimits.label - 1)}…` : text;

@@ -218,6 +218,11 @@ export function ringAt(thread) {
   let guess = false; const now = ringNow(thread.ring, thread.things, (thing, sure) => { guess = !sure; const at = stands(S.index, thing) ?? thingAt(thread, thing, sure); return at && { x: at.x - board.x, y: at.y - board.y }; }) ?? thread.ring;
   return { ...now, x: now.x + board.x, y: now.y + board.y, guess };
 }
+/** Where words that were begun wait now: they go along with what they are about, as what was said does. Where a thing stood then, an older program did not keep. @param {any} begun @returns {Area | null} */
+export function begunAt({ file, note, section, x, y, ring, said }) {
+  const own = note ?? section, area = own ? S.index.notes[own] && areaOf(own) : file ? S.index.boards[file] : { x: 0, y: 0 }, size = { w: ring?.w ?? 0, h: ring?.h ?? 0 };
+  return area ? !own && said?.length ? ringAt({ file, ring: { x, y, ...size }, things: said.filter((/** @type {any} */ thing) => thing.x !== undefined) }) : { x: area.x + x, y: area.y + y, ...size } : null;
+}
 /** And what of it is still there. @param {Drawn} thread @returns {{ area: Area & { guess?: boolean }, things: Area[] } | null} */
 export function ringOf(thread) { const area = ringAt(thread); return area && { area, things: (thread.things ?? []).flatMap(thing => thingAt(thread, thing) ?? []) }; }
 /** The ring that is spoken of now. @type {null | (() => { area: Area & { guess?: boolean }, things: Area[] } | null)} */ let ringed = null;
@@ -258,10 +263,10 @@ function drawPins() {
   for (const [id, pin] of pinBoxes) if (!here.has(id)) { pin.remove(); pinBoxes.delete(id); }
   // Words begun and left: they wait where they were begun.
   const begun = new Set();
-  if (S.showPins) for (const [key, { file, note, section, x, y, ring }] of S.drafts) {
-    const own = note ?? section, area = own ? S.index.notes[own] && areaOf(own) : file ? S.index.boards[file] : { x: 0, y: 0 };
-    if (!area || (own ? !loose.has(own) : file ? !page.has(file) : false)) continue;
-    const at = toStage(area.x + x + (ring?.w ?? 0), area.y + y);
+  if (S.showPins) for (const [key, place] of S.drafts) {
+    const own = place.note ?? place.section, now = (own ? loose.has(own) : !place.file || page.has(place.file)) && begunAt(place);
+    if (!now) continue;
+    const at = toStage(now.x + now.w, now.y);
     begun.add(key); let pin = begunBoxes.get(key);
     if (!pin) { pin = h("button.pin.begun", { type: "button", title: "写了一半，还没说出去", "aria-label": "写了一半，还没说出去", onclick: () => acts.draft(key) }, "…"); begunBoxes.set(key, pin); pins.append(pin); }
     pin.style.transform = `translate(${at.x - 4}px, ${at.y}px)`;

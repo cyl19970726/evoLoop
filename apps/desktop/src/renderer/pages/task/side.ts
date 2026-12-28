@@ -46,7 +46,8 @@ export const named = (standing: GoalMapTask | null): GoalMapTask | null =>
  * One only, the first that holds. `standing` is the goal map's entry, null when the map is not read or older than the Task: then nothing is said.
  * `asked`: a question or a decision of this Task waits for an answer, and where.
  */
-export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | null, titleOf: (taskId: string) => string | undefined, asked: Asked): Turn | null {
+export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | null, titleOf: (taskId: string) => string | undefined, asked: Asked,
+  /** As `stepsOf` takes it: the bar and this say the same of a try. */ tried?: string | null): Turn | null {
   const { state } = detail.task;
   if (!standing || state === "done" || state === "cancelled" || standing.closed || standing.place === "used" || standing.place === "cancelled") return null;
   // A question waits for me wherever the map has the Task: sent back, it says the turn is somebody else's.
@@ -55,6 +56,7 @@ export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | nul
     const todo = askedOf(detail, me, standing), look = todo === "验收" || todo === null;
     return { who: "你", what: look && detail.proposal?.acceptancePurpose === "opinion" ? "给意见" : todo, mine: true, taskId: null };
   }
+  if (tried !== undefined) return tried ? { who: tried, what: null, mine: false, taskId: null } : null;
   const other = standing.waitingTaskId ? titleOf(standing.waitingTaskId) : undefined;
   if (other) return { who: other, what: null, mine: false, taskId: standing.waitingTaskId };
   // A real use of mine whose day has not come is nobody's turn yet: the step says when and where, and my own name is not waited for.
@@ -66,8 +68,9 @@ export function whoseTurn(detail: Facts, me: string, standing: GoalMapTask | nul
 /** As the sidebar calls it. Null: nobody here answers to it, and an identifier is not written. */
 export function knownName(id: string, me: string, members: ReadonlyArray<Pick<TeamMember, "name" | "roleId" | "sessionIds">>): string | null {
   if (id === me) return "你";
-  const member = members.find(each => each.roleId === id || each.sessionIds.includes(id));
-  if (member) return member.name;
+  // One identity may be several seats': then nobody is named, rather than the wrong one. A Session is one seat's.
+  const sat = members.filter(each => each.sessionIds.includes(id)), answering = sat.length ? sat : members.filter(each => each.roleId === id);
+  if (answering.length) return answering.length === 1 ? answering[0]!.name : null;
   // A schedule writes under an identifier of its own.
   if (id.startsWith("schedule:")) return "日程";
   return identifier.test(id) ? null : id.replace(/^(?:role|agent)-/, "");

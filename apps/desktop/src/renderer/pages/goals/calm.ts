@@ -10,7 +10,7 @@ const toldMs = 2_000;
 /** Without a movement for this long the hand is off; resting on something to press, for this long at most. What moved then takes no press for a moment (mover.ts, TaskList.tsx). */
 export const handMs = 1_500, aimMs = 10_000;
 export const isCalm = (now: number, { movedAt, down, aiming }: { movedAt: number; down: boolean; aiming: boolean }): boolean => !down && now - movedAt >= (aiming ? aimMs : handMs);
-export const sameMap = (a: GoalMap, b: GoalMap): boolean => a === b || JSON.stringify([a.goals, a.stages, a.tasks, a.truncated]) === JSON.stringify([b.goals, b.stages, b.tasks, b.truncated]);
+export const sameMap = (a: GoalMap, b: GoalMap): boolean => a === b || JSON.stringify([a.goals, a.stages, a.tasks, a.truncated, a.today, a.measures]) === JSON.stringify([b.goals, b.stages, b.tasks, b.truncated, b.today, b.measures]);
 
 /** What to show, what to watch, and until when it was so, while newer data waits. */
 export function useCalm(next: GoalMap | null): [shown: GoalMap | null, watch: (region: HTMLElement | null) => (() => void) | undefined, until: string | null] {

@@ -120,7 +120,9 @@ test("waiting for the person and standing still are drawn from when they began",
 
 test("what is being done about a stop is what was written on its Task since it stopped", () => {
   const wrote = { actionTaken: "已让它先清旧的测试库。清完再起。\n细节另写。", nextCheckAt: at("15:00"), publication: null, actorId: "lead", updatedAt: at("12:40") };
-  assert.deepEqual(seenTo(wrote, at("12:36")), { by: "lead", what: "已让它先清旧的测试库", again: at("15:00") });
+  assert.deepEqual(seenTo(wrote, at("12:36")), { by: "lead", what: "已让它先清旧的测试库", again: at("15:00"), whole: wrote.actionTaken });
+  assert.deepEqual(["先清旧的测试库。", "先清旧的测试库", " 先清旧的测试库。\n", "先别放行！等我确认磁盘。", "处理办法：\n1. 先看日志"].map(actionTaken => { const seen = seenTo({ ...wrote, actionTaken }, at("12:36"))!; return [seen.what, seen.whole]; }),
+    [["先清旧的测试库", undefined], ["先清旧的测试库", undefined], ["先清旧的测试库", undefined], ["先别放行！", "先别放行！等我确认磁盘。"], ["处理办法：", "处理办法：\n1. 先看日志"]], "all of it only where the first sentence is not all");
   assert.equal(seenTo({ ...wrote, updatedAt: at("12:30") }, at("12:36")), null, "written before it stopped");
   assert.equal(seenTo(wrote, null), null, "it is not known when it stopped");
   assert.equal(seenTo({ ...wrote, publication: { publishedAt: at("12:39"), publicationRef: "x" } }, at("12:36")), null, "the words are from before the publication");
@@ -181,7 +183,7 @@ test("a day of 700 Turns is read to its end once, and then only what is new", as
 test("the day turned, or is counted in another zone: it is begun anew, and what went on over midnight is taken from the board", async () => {
   const began = at("23:00", 14), board = { projectId, observedAt: at("0:10"), eventSeq: 0, sessions: [{ sessionId: "s1", roleId: "role-1", current: { kind: "run", id: "r", taskId: "t", taskTitle: "跨零点的活", startedAt: began } }] };
   const from = service([], path => path === "/work-board" ? board : path === "/runtime/runs/r" ? { id: "r", state: "running" } : undefined), early = new Date(at("0:10"));
-  const before = { day: "2026-01-14", zone, turns: [{ id: "old", sessionId: "s1", from: at("10:00", 14), to: at("11:00", 14), last: at("11:00", 14), taskId: null, title: null }], owners: {}, after: { task: 9, message: 9 }, whole: true };
+  const before = { day: "2026-01-14", zone, turns: [{ id: "old", sessionId: "s1", from: at("10:00", 14), to: at("11:00", 14), last: at("11:00", 14), taskId: null, title: null }], said: [], owners: {}, after: { task: 9, message: 9 }, whole: true };
   const day = await readTeamDay(from.api, projectId, zone, before, early);
   assert.deepEqual(day.turns.map(turn => [turn.id, turn.title, turn.from]), [["r", "跨零点的活", began]]);
   assert.ok(from.events().every(url => !url.searchParams.has("after")));
@@ -250,4 +252,13 @@ test("a Session that was changed for another keeps its row: by its seat, or by t
 test("a service that refuses is not read as an empty day", async () => {
   const refuse = (status: number) => readTeamDay(service([], path => { if (path === "/work-board/events") throw new ServiceError(status, "X", "x"); return undefined; }).api, projectId, zone, null, now);
   for (const status of [401, 403, 404]) await assert.rejects(refuse(status), (error: ServiceError) => error.status === status);
+});
+
+test("the messages of the day are kept with who sent them, whose Session it was is found out for those as well, and a copy without them is read anew", async () => {
+  const sent = (id: string, time: string, from: string | null, sessionId: string): SchedEvent => ({ ...words(id, time, null)[0]!, kind: "message.queued", at: at(time), from, sessionId, next: "queued" });
+  const from = service([sent("m1", "9:01", "as-1", "s1"), sent("m2", "9:02", "as-2", "s-late"), sent("m3", "9:03", null, "s1")].map((item, n) => ({ ...item, seq: n + 1 }))); seq = 3;
+  const first = await readTeamDay(from.api, projectId, zone, null, now);
+  assert.deepEqual(first.said.map(one => [one.id, one.from, one.sessionId]), [["m1", "as-1", "s1"], ["m2", "as-2", "s-late"]]); assert.equal("s-late" in first.owners, true);
+  from.asked.length = 0; const { said: _, ...old } = first;
+  assert.equal((await readTeamDay(from.api, projectId, zone, old as typeof first, now)).said.length, 2); assert.ok(from.events().every(url => !url.searchParams.has("after")));
 });

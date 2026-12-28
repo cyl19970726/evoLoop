@@ -1,6 +1,6 @@
 // The page: the wall, the bars round it, the keyboard. Everything that is done is done in the other files; here it is put together.
 import { boardsOn, nameOf, numbers, reading } from "../board/format.mjs";
-import { S, commit, emit, flush, load, nothing, on, pageId, redo, refresh, select, shownBoards, shownNotes, take, undo } from "./base/store.mjs";
+import { S, commit, emit, flush, keepHere, load, nothing, on, pageId, redo, refresh, select, shownBoards, shownNotes, take, undo, waited } from "./base/store.mjs";
 import { canGoBack, everything, fit, fitAll, fitBoard, moveTo, seeAll, seen, setCamera, zoomMiddle } from "./wall/camera.mjs";
 import { callIt, elOf, hit, markOf, startFrames, wordsOf } from "./wall/frames.mjs";
 import { startNotes } from "./wall/notes.mjs";
@@ -289,7 +289,7 @@ function asItStood() {
     moveTo(cam); return true;
   } catch { return false; }
 }
-addEventListener("beforeunload", event => { if (S.writing) stopWriting(); if (S.saving) { void flush(); event.preventDefault(); } });
+addEventListener("beforeunload", event => { if (S.writing) stopWriting(); if (S.saving) { void flush(); keepHere(); event.preventDefault(); } });
 
 addEventListener("unhandledrejection", event => { const said = event.reason instanceof Error ? event.reason.message : String(event.reason); if (said && !S.away) toast(said, null, 9000); });
 
@@ -301,7 +301,6 @@ try {
   await load();
   emit("index"); emit("page"); drawBars();
   if (!asItStood() && !goTo(location.hash)) { const many = boardsOn(S.index, S.page).length > 8, first = plain || many ? undefined : S.index.launch?.file; if (first && S.index.boards[first]) fitBoard(first, 0); else { const all = everything(), [top] = reading(S.index, S.page); if (top && !many && innerWidth < 720) fitBoard(top, 0); else if (all) fit(all, { ms: 0 }); else moveTo({ x: innerWidth / 2 - 400, y: innerHeight / 2 - 260, z: 0.8 }); } }
-  if (!plain) takeUp();
   if (piece) { fit(piece, { ms: 0, most: 2 }); if (new URLSearchParams(location.hash.slice(1)).has("ring")) setRing(() => ({ area: piece, things: [] })); }
   const wrong = S.trouble.find(say => !/文件有，位置表里没有/.test(say));
   if (wrong && !plain) toast(wrong, null, 9000);
@@ -315,7 +314,8 @@ try {
     else { S.away = moved = false; clearToast("away"); toast("又连上了"); void refresh().then(async now => { S.threads = now.threads; S.versions = now.versions; emit("side"); emit("said"); await flush(); if (now.moved && !old) { old = true; anew(); } }); }
   });
   stage.focus({ preventScroll: true });
-  /** @type {any} */ (window).canvasReady = allDrawn();
+  // It listens already: what is written meanwhile is not missed. And the page is the person's: what they have begun by then keeps the focus.
+  /** @type {any} */ (window).canvasReady = (async () => { if (!plain) { await waited(); takeUp(); } return allDrawn(); })();
 } catch (error) { app.replaceChildren(h("div.gone", null, `打不开这张画布：${/** @type {Error} */ (error).message}`)); }
 /** Once every board of the page is on the wall, whether by its text or by its script. */
 async function allDrawn() {

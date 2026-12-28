@@ -1,12 +1,13 @@
 import { hasDecisionAuthority, mayAccessSession, type Command, type Principal } from "@evoloop/contracts";
 import { DomainError, type Reader, type Transaction } from "@evoloop/contracts/ports";
 import type { TeamCommand, Handoff, Member } from "@evoloop/contracts/team";
-import { squadsTooEarly } from "@evoloop/contracts/team-spec";
+import { leadersGetNothing, ledSquads } from "@evoloop/contracts/team-spec";
 import type { WorkflowDependencies } from "./index.js";
 import { applySessionLine } from "./session-line/index.js";
 import { assertTaskDispatchAvailable } from "./task-dispatch-guard.js";
 import { assertImprovementAgreed } from "./improvement-gate.js";
 import { takesNewWork } from "./roles/index.js";
+import { wrongRole } from "./wrong-role.js";
 
 function fail(code: string, message: string): never { throw new DomainError(code, message); }
 
@@ -104,8 +105,6 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
   if (c.type === "team.configure") {
     // By number only: a revision a newer version wrote can be replaced from here without being readable here.
     if ((await store.version() ?? 0) !== c.expectedVersion) fail("VERSION_CONFLICT", "Team changed. Read team show.");
-    const early = squadsTooEarly(c.spec);
-    if (early) fail("SQUAD_LEAD_TOO_EARLY", early);
     for (const m of c.spec?.members ?? []) {
       const role = await tx.getRole(m.roleId);
       if (!role || !["trial", "active"].includes(role.state)) fail("ROLE_UNAVAILABLE", "Approve every Role before binding members");
@@ -120,6 +119,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     const version = c.expectedVersion + 1;
     await store.configure({ projectId, version, spec: c.spec, actorId, at, reason: c.reason });
     const notices = c.spec ? await followSeats(tx, { spec: c.spec, version, actorId, at, operationId, reason: c.reason }) : [];
+    if (ledSquads(c.spec).length && !await tx.leaderNoticePackets?.packetsOn()) notices.push(leadersGetNothing(c.spec!.notices!.to));
     const applied = done(projectId, version);
     return notices.length ? { ...applied, result: { ...applied.result, notices } } : applied;
   }
@@ -135,7 +135,7 @@ export async function applyTeam(tx: Transaction, principal: Principal, c: Exclud
     await checkNamedDispatch(tx, principal, projectId, task.id, to, deps);
     if (!open) fail("TASK_NOT_OPEN", "A closed Task cannot be assigned");
     if (task.version !== c.expectedTaskVersion) fail("VERSION_CONFLICT", "Task changed");
-    if (task.owner !== to.roleId) fail("ROLE_MISMATCH", "Create a scoped Task for the recipient Role; keep the original owner");
+    if (task.owner !== to.roleId) throw await wrongRole(tx, task, to.roleId);
     if (active(previous)) fail("TASK_HANDED_OFF", "An active personal handoff already exists");
     const assignments = tx.sessionAssignments ?? fail("CAPABILITY_UNAVAILABLE", "Assignment store unavailable");
     const assignment = await assignments.getTaskSessionAssignment(task.id);

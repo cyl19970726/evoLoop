@@ -303,6 +303,11 @@
       "group": "架构 · 整体"
     },
     {
+      "path": "docs/architecture/subscriptions-today.md",
+      "title": "几家订阅今天用了多少",
+      "group": "架构 · 整体"
+    },
+    {
       "path": "docs/architecture/project-data.md",
       "title": "项目数据",
       "group": "架构 · 对象与数据",

@@ -3,10 +3,10 @@ import { useEffect } from "react";
 import type { Snapshot } from "../../../shared/bridge";
 import { turned } from "../../../shared/day";
 import type { ResourceTypes } from "../../../shared/resources";
-import { ask, useLink, useResource, useSpace, useZone } from "../../data/hooks";
+import { ask, useLink, useListIf, useSpace, useZone } from "../../data/hooks";
 
-export function useOfToday<N extends "teamDay" | "closings">(name: N, clock: number): { read: Snapshot<ResourceTypes[N]>; /** Null: not read, or of another day. */ day: ResourceTypes[N] | null; past: boolean } {
-  const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, read = useResource(name) as Snapshot<ResourceTypes[N]>;
+export function useOfToday<N extends "teamDay" | "closings">(name: N, clock: number, wanted = true): { read: Snapshot<ResourceTypes[N]>; /** Null: not read, or of another day. */ day: ResourceTypes[N] | null; past: boolean } {
+  const { id: spaceId } = useSpace(), zone = useZone(), link = useLink().state, read = useListIf(name, wanted);
   // The day turned, or is counted by another zone now: nothing of it is today's. Asked again when the link comes back, as no event says so. What was
   // read by another zone says that the zone itself may have changed since it was read.
   const past = turned(read.data, clock, zone), rezoned = past && read.data?.zone !== zone;

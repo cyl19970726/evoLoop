@@ -35,7 +35,7 @@ export function useTaskAsks(taskId: string) {
   const [among, region] = useHeld();
   const cards = useCards(items, asks, [], [], releases, among);
   const state: AsksState = items.some(item => !asks.pin(waitingId(item))?.doneAt) ? "asked" : !online ? "offline"
-    : !open || trust === "unknown" ? "unknown" : trust === "old" ? "old" : decisions.freshness === "current" ? "clear" : "checking";
+    : trust === "old" ? "old" : !open || trust === "unknown" ? "unknown" : decisions.freshness === "current" ? "clear" : "checking";
   const ids: ReadonlySet<string> = new Set(items.map(waitingId));
   const shown = cards.layout.large.length + cards.layout.small.length + cards.layout.after.length > 0;
   return { state, shown, ids, cards, region, now, gone: (id: string) => seen(id).line };

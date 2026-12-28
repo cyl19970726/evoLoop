@@ -29,6 +29,8 @@ export interface Shown {
   /** Send was pressed while something was going up: the words go when that is done. */
   armed: boolean;
   trouble: string | null;
+  /** `trouble` is for want of a connection: it is said until there is one. */
+  cut: boolean;
   /** Send was pressed with more on the box than one message takes. It goes by itself once enough are taken off. */
   over: boolean;
 }
@@ -58,6 +60,7 @@ export function markOld(spaceId: string): void {
     const state = (topicValue(topic) as LinkView | undefined)?.state;
     if (state !== "offline" && state !== "stopped") return;
     old.delete(spaceId);
+    HangingBox.askAgain(spaceId);
     leave();
   }, (_, message) => message);
 }
@@ -75,10 +78,15 @@ export class HangingBox {
     return box;
   }
 
+  /** The connection went, and whoever answers next may take pictures: what was turned back for that is no longer crossed. Sending it asks. */
+  static askAgain(spaceId: string): void {
+    for (const box of HangingBox.all.values()) if (box.spaceId === spaceId) box.set({ tiles: box.value.tiles.map(tile => tile.sent && tile.bad?.said === "这个服务收不了图" ? { ...tile, bad: null } : tile) });
+  }
+
   /** The place shown above the box, as it stands now, and how to take it away: what waits for an upload takes this one, not the one there was when
    * send was pressed. */
   above: { pointed: Pointed | null; point(next: Pointed | null): void } | null = null;
-  private value: Shown = { tiles: [], armed: false, trouble: null, over: false };
+  private value: Shown = { tiles: [], armed: false, trouble: null, cut: false, over: false };
   private readonly listeners = new Set<() => void>();
   private going = false;
   /** What to do once nothing is on its way. */
@@ -97,7 +105,7 @@ export class HangingBox {
   }
   private change(id: string, next: Partial<Tile>): void { this.set({ tiles: this.value.tiles.map(tile => tile.id === id ? { ...tile, ...next } : tile) }); }
   private has(id: string): boolean { return this.value.tiles.some(tile => tile.id === id); }
-  say(trouble: string | null): void { if (this.value.trouble !== trouble) this.set({ trouble }); }
+  say(trouble: string | null, cut = false): void { if (this.value.trouble !== trouble || this.value.cut !== cut) this.set({ trouble, cut }); }
   /** One that cannot go holds the words until it is taken off; one that never went on leaves by itself and holds nothing. */
   held(): boolean { return this.value.tiles.some(tile => tile.bad && !tile.bad.passing); }
   /** Whether one message takes all that hangs here; if not, that is said. */
@@ -190,7 +198,7 @@ export class HangingBox {
     const reply = await ask("chat.uploadsTo", { spaceId: this.spaceId, seatId: this.seatId! });
     // Taken back meanwhile, or something is on its way again: whatever ends that comes here.
     if (this.after !== run || this.waiting()) return;
-    if (!reply.ok) this.say(reply.error.message);
+    if (!reply.ok) this.say(reply.error.message, reply.error.code === "OFFLINE");
     const there = reply.ok && this.ready(reply.value.sessionId);
     if (!there && this.waiting()) return;
     this.disarm();

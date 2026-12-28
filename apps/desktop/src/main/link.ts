@@ -44,7 +44,13 @@ export class Link {
 
   constructor(private readonly deps: LinkDeps) {}
 
-  start(): void { this.stopped = false; this.connect(); }
+  start(): void {
+    this.stopped = false;
+    if (this.view.state === "connecting" && this.view.keychain) this.show({ state: "connecting" });
+    this.connect();
+  }
+  /** Not started yet, or stopped for want of a token: the keychain is being asked and is slow to answer. `start` or `halt` ends it. */
+  waitsForKeychain(): void { this.show({ state: "connecting", keychain: true }); }
   stop(): void { this.stopped = true; this.clear(); }
   /** Now, without waiting: the person asked, or the computer woke up. A stream left over from before sleep is not trusted. */
   retry(): void {

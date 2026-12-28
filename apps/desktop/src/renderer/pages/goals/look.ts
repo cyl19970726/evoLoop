@@ -18,14 +18,16 @@ export const legend: ReadonlyArray<readonly [TaskPlace, string]> = [["used", "�
 /**
  * Where one Task stands, in words. Of those handed over some still wait for somebody to use them, and some were closed without a record of it.
  * Where it is the person who is to use it now, that is what is said, everywhere. What nobody is making, with nobody having sent it back, is no 返工.
+ * What was sent back and is not handed over again is 返工, whether somebody makes it again or nobody does; where it waits for somebody, that is said.
  */
-export const placeOf = (task: Pick<GoalMapTask, "place" | "closed" | "forYou" | "again" | "stopped" | "waitingOn">): string =>
-  task.again ? task.stopped ?? undoneWords(task.again, task.waitingOn) : task.place !== "handed_over" ? placeNames[task.place] : task.closed ? "关了，没有真用记录" : task.forYou ? "等你去用" : placeNames.handed_over;
+export const placeOf = (task: Pick<GoalMapTask, "place" | "closed" | "forYou" | "again" | "back" | "stopped" | "waitingOn">): string =>
+  task.back && (task.place === "doing" || task.place === "rework" || task.place === "not_started") ? placeNames.rework : task.again ? task.stopped ?? undoneWords(task.again, task.waitingOn) : task.place !== "handed_over" ? placeNames[task.place] : task.closed ? "关了，没有真用记录" : task.forYou ? "等你去用" : placeNames.handed_over;
 /**
- * Whose colours it is in: nobody is making it, so it is grey as what was not started. Never red for how long: whether it is to be left alone until a time
- * is told in 协作 only. It is counted among those of its own place all the same.
+ * Whose colours it is in: nobody is making it, so it is grey as what was not started; red where somebody stands still in it, as the list of the team has
+ * them. Never red for how long: whether it is to be left alone until a time is told in 协作 only. It is counted among those of its own place all
+ * the same.
  */
-export const colourOf = (task: Pick<GoalMapTask, "place" | "again">): TaskPlace => task.again ? "not_started" : task.place;
+export const colourOf = (task: Pick<GoalMapTask, "place" | "again" | "stopped">): TaskPlace => task.stopped ? "rework" : task.again ? "not_started" : task.place;
 /** How long, as said after where it stands. A handed-over Task's time is since it was handed over, not since it became the person's turn. */
 export const waited = (task: Pick<GoalMapTask, "place" | "forYou">, long: string): string => `${task.place === "handed_over" && task.forYou ? "交了" : "已"} ${long}`;
 /** Not all Tasks were read: what was counted is the least there are. */

@@ -15,7 +15,8 @@ function Day({ day, today, items, across, onOpenTask }: { day: string; today: bo
       </span>
       <ul className="flex min-w-0 flex-1 flex-col gap-1.5">
         {items.map(item => {
-          const inside = <><span className="line-clamp-2 [overflow-wrap:anywhere]">{item.title}</span><span className="text-label text-muted-foreground">{[item.time, datedWords[item.kind]].filter(Boolean).join(" ")}</span></>;
+          // A narrow column: the title has three lines, and the words under it break only between the time and what happens.
+          const inside = <><span className="line-clamp-3 [overflow-wrap:anywhere]">{item.title}</span><span className="flex flex-wrap gap-x-1 text-label text-muted-foreground">{item.time && <span>{item.time}</span>}<span className="whitespace-nowrap">{datedWords[item.kind]}</span></span></>;
           const skin = `flex w-full flex-col rounded-md border-l-2 bg-raised px-2 py-1.5 text-left ${edge[item.kind]}`;
           return <li key={item.id}>{item.taskId
             ? <button type="button" onClick={() => onOpenTask(item.taskId!)} className={`${skin} hover:bg-selected`}>{inside}</button>

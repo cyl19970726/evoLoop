@@ -9,6 +9,9 @@ import type { Zone } from "../../../shared/day";
 import { useSettles } from "../agent/settle";
 import type { CommandOutcome, Reply } from "../../../shared/bridge";
 import { refusalWords } from "../agent/words";
+import { Reading } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
+import { Why } from "../../shell/Why";
 import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
 import type { Current } from "../trust";
@@ -66,7 +69,7 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
   const settles = useSettles();
   // 不好用 is not recorded at once: what was wrong is asked first. The choice is kept as the words are: left and come back to, they are still
   // what was wrong. What a press still lacks is said under the box.
-  const unserved = unservedKey(taskId, deliveryId), [marked, setMarked] = useDraft(unserved), [missing, setMissing] = useState<string | null>(null);
+  const unserved = unservedKey(taskId, deliveryId), [marked, setMarked] = useDraft(unserved), [missing, setMissing] = useState<{ missing: string; inBox?: true } | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const seen = kept ? ownWords(kept.said[1]!) : typed, no = marked !== "" || kept?.said[0] === "bad", locked = busy || kept !== null || taken !== null;
   useStanding(kept && !busy ? kept.operationId : null, "command", standing => {
@@ -96,8 +99,12 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
   const press = (result: "good" | "bad") => {
     if (locked || !online) return;
     const record = recordOf(result, typed, human, no);
-    setMissing("missing" in record ? record.missing : null);
-    if ("missing" in record) return box.current?.focus();
+    setMissing("missing" in record ? record : null);
+    if ("missing" in record) {
+      // Spaces alone would keep the words that are asked for out of sight.
+      if (record.inBox) setTyped("");
+      return box.current?.focus();
+    }
     if (result === "good") setMarked("");
     hold.press([result, record.words]);
   };
@@ -109,6 +116,8 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
   const form = asked && !said && taken === null;
   useOnScreen(form ? [at] : []);
   const action = "flex h-[34px] items-center gap-2 rounded-md px-3.5 text-label font-semibold disabled:cursor-default disabled:opacity-50";
+  // Not to be pressed for want of what is read: the buttons stay, dimmed, and say why to who rests on them.
+  const why = !online ? "现在离线，接上以后再点" : current === "old" && !newer ? "没读到最新的任务，先不能点" : null, dimmed = why ? "cursor-default opacity-50" : "";
   return (
     <div className="flex flex-col gap-3.5">
       {records.length > 0 && (
@@ -116,29 +125,27 @@ export function Use({ newer, handed, situation, taskId, deliveryId, latest, reco
           {records.map(record => <li key={record.id}><UseRecord record={record} name={name} day={day} earlier={record.deliveryId !== latest} /></li>)}
         </ul>
       )}
-      {taken && <p role="status" className="text-label text-text-secondary">{readingBack}</p>}
+      {taken && <Reading what={readingBack} />}
       {handed}
       {form && (
         <form ref={settles} onSubmit={event => event.preventDefault()} className={`flex flex-col gap-2.5 rounded-lg border p-3.5 ${due ? "border-warning" : "border-line-strong"}`}>
-          <h2 className="text-heading [overflow-wrap:anywhere]">{tryWords(plan, { forYou: due }, zone)}</h2>
+          <h2 className="text-body font-semibold [overflow-wrap:anywhere]">{tryWords(plan, { forYou: due }, zone)}</h2>
           {no && <p className="font-semibold">哪里不对？</p>}
           <textarea ref={box} aria-label={no ? "哪里不对" : "用的时候看到了什么"} aria-invalid={!!missing} value={seen} rows={3} maxLength={4000} readOnly={locked || hold.holding}
-            onChange={event => { setMissing(null); setTrouble(null); setTyped(event.target.value); }} placeholder={no ? "" : "看到了什么"}
+            onChange={event => { setMissing(null); setTrouble(null); setTyped(event.target.value); }} placeholder={missing?.inBox ? missing.missing : no ? "" : "看到了什么"}
             className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
-          {missing && <p role="alert" className="text-label text-warning">{missing}</p>}
+          {missing && !missing.inBox && <p role="alert" className="text-label">{missing.missing}</p>}
           <span className="flex gap-2">
-            <button type="button" disabled={locked || !online || !!newer || current === "old" || hold.holding} onClick={() => press("good")} className={`${action} ${no ? "border border-line-strong hover:bg-selected" : "bg-brand text-on-brand"}`}>好用</button>
-            <button type="button" aria-pressed={no} disabled={locked || !online || current === "old" || hold.holding} onClick={askWrong} className={`${action} border ${no ? "border-destructive bg-selected" : "border-line-strong hover:bg-selected"}`}>不好用</button>
-            {no && <button type="button" disabled={locked || !online || !!newer || current === "old" || hold.holding} onClick={() => press("bad")} className={`${action} ml-auto bg-brand text-on-brand`}>让它接着改</button>}
+            <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("good")} className={`${action} ${dimmed} ${no ? "border border-line-strong hover:bg-selected" : "bg-brand text-on-brand"}`}>好用</button></Why>
+            <Why words={why}><button type="button" aria-pressed={no} aria-disabled={!!why || undefined} disabled={!why && (locked || hold.holding)} onClick={() => why || askWrong()} className={`${action} ${dimmed} border ${no ? "border-destructive bg-selected" : "border-line-strong hover:bg-selected"}`}>不好用</button></Why>
+            {no && <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press("bad")} className={`${action} ${dimmed} ml-auto bg-brand text-on-brand`}>让它接着改</button></Why>}
+            {(busy || hold.holding) && <Reading what={hold.holding ? "正在核对最新的" : "正在交"} className="self-center" />}
           </span>
-          {!online && <p role="status" className="text-warning">现在离线，接上以后再点</p>}
-          {(newer || online && current === "old") && <p role="status" className="text-warning">{newer ?? "没读到最新的任务，先不能点"}</p>}
-          {hold.note && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
-          {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
-          {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+          {hold.note && <p role="status" className="text-label">{hold.note}</p>}
+          {!busy && kept && <Reading what={checking} />}
+          {trouble && <NotDone className="text-label">{trouble}</NotDone>}
         </form>
       )}
-      {said && <p role="status" className="font-semibold">好了</p>}
     </div>
   );
 }

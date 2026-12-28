@@ -10,7 +10,7 @@ export type TaskMarks = Readonly<Record<string, PlaceMark>>;
 export interface DeliveryRef { taskId: string; deliveryId: string; taskRevisionId: string }
 
 export const taskCheckKey = (taskId: string): string => `check:${taskId.toLowerCase()}`;
-/** The service of the main process takes drafts of up to 64,000 characters. */
+/** How much is kept of what was said of the places, in one draft: past it the oldest delivery's goes. Far less than a draft may hold. */
 const most = 60_000;
 type Kept = Record<string, Record<string, PlaceMark>>;
 const partOf = ({ deliveryId, taskRevisionId }: DeliveryRef): string => `${deliveryId}:${taskRevisionId}`.toLowerCase();

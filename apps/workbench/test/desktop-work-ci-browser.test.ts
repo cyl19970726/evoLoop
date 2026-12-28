@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
-import { modulePath, skip, uuid, at, read, words, turn, chatOf, open, pages, push, taskId, sessionId, sessionKey } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, at, read, words, turn, chatOf, stood, open, pages, push, taskId, sessionId, sessionKey } from "./desktop-pages-harness";
 import { waitingMap } from "./desktop-task-kit";
 
 const tester = uuid(101), delivery = (n: number) => ({ id: uuid(400 + n), taskId, taskRevisionId: "rev", actorId: uuid(100), createdAt: at(10 * n), technicalResult: "passed", technicalEvidence: "自己跑过一遍", artifactRef: "https://example.test/pull/128", artifactRevision: `${n}`.repeat(40) });
@@ -58,6 +58,7 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     const { page } = await open(t, dist, scene(session({ work: work("fixing", { failures: 2 }), activity: "working" }), detail));
     const panel = await toTab(page, "任务");
     await panel.getByRole("status").filter({ hasText: "在改，第 2 次" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.locator("header").first().evaluate((element: Element) => getComputedStyle(element).paddingLeft), "16px", "as far from the edge as the other tabs are");
     assert.deepEqual(await marks(panel), ["做：完", "试：没过", "上线：还没到", "真用过：还没到"]);
     const rows = panel.getByRole("list", { name: "逐条" }).getByRole("listitem");
     assert.deepEqual((await rows.allInnerTexts()).map((row: string) => row.split("\n").map(line => line.trim()).filter(Boolean)),
@@ -69,6 +70,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     // Stopped for something other than three failures: what was tried is said to be of the delivery before.
     await push(page, "resource:ownSessions", read([session({ work: work("leader", { failures: 2, why: "看了两次，还有没看成的。已经告诉组长。" }), version: 3 })]));
     await panel.getByRole("status").filter({ hasText: "停住了" }).waitFor({ timeout: 5_000 });
+    assert.equal(await panel.getByRole("status").filter({ hasText: "停住了" }).locator("i").evaluate((dot: Element) => getComputedStyle(dot).backgroundColor),
+      await page.evaluate(() => { const probe = document.createElement("i"); probe.style.backgroundColor = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).backgroundColor; probe.remove(); return seen; }), "a red dot, as every stop has");
     assert.deepEqual(await marks(panel), ["做：完", "试：停在这", "上线：还没到", "真用过：还没到"]);
     assert.equal(await panel.getByText("最近一次试出来的").count(), 1);
     await push(page, "resource:ownSessions", read([session({ work: work("checks_running", { why: "PR 又改成草稿了，标成可以看了再接着。" }), version: 4 })]));
@@ -136,15 +139,21 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     await panel.getByRole("button", { name: "看改动" }).waitFor();
   });
 
-  await t.test("the foot says no number of files or lines: what is read here holds what was never pushed", async t => {
-    // Three files went with the pull request and four more are only on this computer. The read of the changes gives all seven alike.
-    const made = scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] }));
+  await t.test("the foot's numbers are the pull request's, never what is read of the branch; not known, not a word", async t => {
+    // Three files went with the pull request and four more are only on this computer. The read of the branch gives all seven alike.
+    const made = scene(session({ work: work("to_merge", { size: { files: 3, added: 24, removed: 9 } }) }), task({ deliveries: [delivery(1)] }));
     made.sceneReads["changes:branch"].files = Array.from({ length: 7 }, (_, n) => ({ path: `src/f${n}.ts`, change: "modified", added: 1, removed: 0, patch: null, patchTruncated: false }));
     const { page } = await open(t, dist, made);
     const panel = await toTab(page, "任务");
-    await panel.getByRole("button", { name: "看改动" }).waitFor({ timeout: 5_000 });
-    await page.waitForTimeout(300);
-    assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
+    await panel.getByText("3 个文件").waitFor({ timeout: 5_000 });
+    assert.match(await panel.innerText(), /\+24\s+−9/);
+    assert.doesNotMatch(await panel.innerText(), /7 个文件/);
+    // Not known yet, and a service that does not say: nothing, and no 0.
+    for (const [version, more] of [[2, { size: null }], [3, {}]] as const) {
+      await push(page, "resource:ownSessions", read([session({ work: work("to_merge", more), version })]));
+      await page.waitForTimeout(300);
+      assert.doesNotMatch(await panel.innerText(), /个文件|\+\d+\s+−\d+/);
+    }
   });
 
   await t.test("tried and nothing says whose turn it is: only that it was tried, in grey, and marked as standing there", async t => {
@@ -251,6 +260,99 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
     assert.equal(await again.getByText("个还没提交").count(), 0);
   });
 
+  await t.test("where the right half's tabs do not all fit, it says on which side there are more", async t => {
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)] })));
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    const list = page.getByRole("tablist", { name: "现场页签" }), right = page.getByRole("button", { name: "右边还有" }), left = page.getByRole("button", { name: "左边还有" });
+    // Whether a tab is wholly inside what is seen of the row.
+    const seen = (name: RegExp) => list.getByRole("tab", { name }).evaluate((tab: Element) => { const box = tab.parentElement!.parentElement!.getBoundingClientRect(), own = tab.getBoundingClientRect(); return own.left >= box.left - 1 && own.right <= box.right + 1; });
+    // Pressed until there is no more on that side.
+    const toEnd = async (button: typeof right) => { for (let pressed = 0; pressed < 6 && await button.count(); pressed++) { await button.click({ timeout: 1_000 }).catch(() => {}); await page.waitForTimeout(150); } };
+    await list.getByRole("tab", { name: /^预览/ }).click();
+    await right.waitFor({ timeout: 5_000 });
+    assert.equal(await left.count(), 0);
+    assert.equal(await seen(/^任务$/), false, "the last tab is out of sight to begin with");
+    await toEnd(right);
+    await left.waitFor({ timeout: 5_000 });
+    assert.equal(await seen(/^任务$/), true);
+    // The one turned to is brought into sight, however far along it is.
+    await toEnd(left);
+    await list.getByRole("tab", { name: "任务" }).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => { const tab = document.querySelector('[role="tab"][aria-selected="true"]')!, box = tab.parentElement!.parentElement!.getBoundingClientRect(); return tab.getBoundingClientRect().right <= box.right + 1; }, undefined, { timeout: 5_000 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await right.waitFor({ state: "detached", timeout: 5_000 });
+    await left.waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await t.test("a tab that grows after one was turned to leaves that one in sight, unless the person has since moved the row by hand", async t => {
+    const own = (files: number) => session({ work: work("to_merge"), changes: { files } });
+    const made = scene(own(2), task({ deliveries: [delivery(1)] }));
+    // A list of what is not committed that was cut short: the number on 改动 is then the service's own count.
+    const reads: Record<string, any> = made.sceneReads, branch = reads["changes:branch"];
+    reads["changes:uncommitted"] = { ...branch, range: "uncommitted", truncated: true };
+    const { page } = await open(t, dist, made);
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("navigation", { name: "我的会话" }).getByRole("button", { name: /登录页修一下/ }).click();
+    const list = page.getByRole("tablist", { name: "现场页签" }), left = page.getByRole("button", { name: "左边还有" });
+    const changes = list.getByRole("tab", { name: /^改动/ }), mine = list.getByRole("tab", { name: "任务" });
+    const scrolled = () => list.evaluate((row: Element) => row.parentElement!.scrollLeft);
+    // Wholly inside what is seen of the row, and not under the button that says there is more.
+    const clear = (tab: typeof mine) => tab.evaluate((each: Element) => { const box = each.getBoundingClientRect(); return [box.left + 3, box.right - 3].every(x => each.contains(document.elementFromPoint(x, box.top + box.height / 2))); });
+    /** What the row does about a change of size is done by the time two frames have been drawn. */
+    const drawn = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    /** More files to be committed: the number on 改动 grows, and every tab after it moves along. */
+    const grow = async (files: number) => {
+      await push(page, "resource:ownSessions", read([{ ...own(files), version: files }]));
+      await changes.filter({ hasText: String(files) }).waitFor({ timeout: 5_000 });
+      await drawn();
+    };
+    const byButton = async () => { for (let pressed = 0; pressed < 6 && await left.count(); pressed++) { await left.click({ timeout: 1_000 }).catch(() => {}); await page.waitForTimeout(150); } };
+    const turnToMine = async () => { await changes.click(); await mine.focus(); await page.keyboard.press("Enter"); await drawn(); };
+    await mine.click();
+    await drawn();
+    assert.equal(await clear(mine), true, "in sight when turned to");
+    await grow(12345);
+    assert.equal(await clear(mine), true, "still in sight after another grew");
+    // Moved by hand, by the button: it stays where it was put.
+    await byButton();
+    assert.equal(await clear(mine), false);
+    await grow(123456);
+    assert.equal(await scrolled(), 0, "not taken back from the button");
+    // Turned to again, it is looked after again.
+    await turnToMine();
+    await grow(12345678);
+    assert.equal(await clear(mine), true, "looked after again once turned to");
+    // The keyboard gone to a tab out of sight: the row goes to it, and stays with it.
+    const first = list.getByRole("tab", { name: /^预览/ });
+    await first.focus();
+    await drawn();
+    assert.equal(await clear(first), true);
+    const there = await scrolled();
+    await grow(123456789);
+    assert.equal(await scrolled(), there, "not taken back from the keyboard");
+    // By the wheel.
+    await turnToMine();
+    await list.hover();
+    await page.mouse.wheel(-2_000, 0);
+    await page.waitForFunction(() => document.querySelector('[role="tablist"][aria-label="现场页签"]')!.parentElement!.scrollLeft === 0, undefined, { timeout: 5_000 });
+    await grow(1234567890);
+    assert.equal(await scrolled(), 0, "not taken back from the wheel");
+    // Where they all fit nothing can be moved: a swipe or the keyboard over the row leaves the tab turned to looked after.
+    await turnToMine();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await drawn();
+    await list.hover();
+    await page.mouse.wheel(30, 5);
+    await changes.focus();
+    await page.setViewportSize({ width: 900, height: 700 });
+    await drawn();
+    assert.equal(await clear(mine), true, "in sight once the window is narrowed");
+  });
+
   await t.test("in the smallest window the words of what is not committed have a place, and the menu keeps its own on one line", async t => {
     const { page } = await open(t, dist, scene(session({ work: work("to_merge"), changes: { files: 2 } }), task({ deliveries: [delivery(1)] })));
     await page.setViewportSize({ width: 760, height: 480 });
@@ -272,7 +374,8 @@ test("the desktop pages: the 任务 tab of a session's pull request", { skip, ti
 
   await t.test("at the smallest window nothing of it is cut off or lies off to the side", async t => {
     const good: Array<[string, string?]> = [["passed", "按钮右边离屏幕 24"], ["passed", "停在键盘上面"]];
-    const { page } = await open(t, dist, scene(session({ work: work("to_merge") }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, good)] })));
+    const size = { files: 128, added: 12_345, removed: 6_789 };
+    const { page } = await open(t, dist, scene(session({ work: work("to_merge", { size }) }), task({ deliveries: [delivery(1)], observations: [looked(1, 1, good)] })));
     await page.setViewportSize({ width: 760, height: 480 });
     const panel = await toTab(page, "任务");
     await panel.getByRole("status").first().waitFor({ timeout: 5_000 });

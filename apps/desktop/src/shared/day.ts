@@ -29,12 +29,18 @@ function ahead(at: number, zone: string): number {
   return Date.UTC(of("year"), of("month") - 1, of("day"), of("hour"), of("minute"), of("second")) - Math.floor(at / 1000) * 1000;
 }
 
-/** The first moment of the day `at` falls on. */
-export function midnightOf(at: At, zone: string): Date {
-  const wall = Date.parse(`${dayOf(at, zone)}T00:00:00Z`);
+/** The first moment of `day` (`YYYY-MM-DD`) in the zone. */
+function startOf(day: string, zone: string): Date {
+  const wall = Date.parse(`${day}T00:00:00Z`);
   // Twice: the offset at the first guess is not the offset at midnight when the clocks changed in between.
   return new Date(wall - ahead(wall - ahead(wall, zone), zone));
 }
+
+/** The first moment of the day `at` falls on. */
+export const midnightOf = (at: At, zone: string): Date => startOf(dayOf(at, zone), zone);
+
+/** The first moment after `day`. */
+export const endOf = (day: string, zone: string): Date => startOf(new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10), zone);
 
 const clock = (at: Date, zone: string) => at.toLocaleTimeString("zh-CN", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const monthDay = (at: Date, zone: string) => at.toLocaleDateString("zh-CN", { timeZone: zone, month: "long", day: "numeric" });

@@ -17,7 +17,7 @@ import { triedOf } from "./tried";
 
 const tones: Record<StepTone, { text: string; dot: string }> = {
   working: { text: "text-running", dot: "bg-running" }, yours: { text: "text-warning", dot: "bg-warning" },
-  done: { text: "text-(--role-green)", dot: "bg-(--role-green)" }, idle: { text: "text-text-secondary", dot: "bg-idle" },
+  done: { text: "text-(--role-green)", dot: "bg-(--role-green)" }, idle: { text: "text-text-secondary", dot: "bg-idle" }, stopped: { text: "text-text-secondary", dot: "bg-destructive" },
 };
 
 function Dot({ mark, label }: { mark: StepMark; label: string }) {
@@ -93,7 +93,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
   return (
     <section aria-label="任务" className="@container flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <header className="border-b border-border px-5 pb-4 pt-3.5">
+        <header className="border-b border-border px-4 pb-4 pt-3.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <div className="flex min-w-0 flex-auto items-baseline gap-3">
               <h2 className="min-w-0 text-body font-semibold wrap-anywhere">
@@ -117,7 +117,7 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
             ))}
           </ol>}
         </header>
-        <div className="px-5 py-3">
+        <div className="px-4 py-3">
           {work.why && <p className="select-text pb-3 text-small">{work.why}</p>}
           {work.step === "asks_owner" && asks.shown && <div className="pb-3">
             <Asks asks={asks} memberOf={sessionId => members.find(each => each.sessionIds.includes(sessionId))} onOpenAgent={memberId => onOpenAgent?.(memberId)} />
@@ -141,14 +141,19 @@ export function Work({ own, work, port, openPreview, toChanges, open, onOpenTask
               ))}
             </ul>
           </>}
-          {/* No count of files or lines: what can be read here is the branch with what is not committed or pushed, not the pull request. 改动 has it. */}
+          {/* The numbers are GitHub's, as the service last heard them. What can be read here of the branch holds what was never pushed and does not
+              stand in for them: not known, nothing is said. */}
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-3 text-small">
             <button type="button" className="flex flex-none items-center gap-1.5 font-semibold hover:underline" onClick={() => open(pr.url)}>PR #{pr.number}<ExternalLink size={12} aria-hidden="true" /></button>
-            <button type="button" className="ml-auto flex-none text-text-secondary hover:text-foreground" onClick={toChanges}>看改动</button>
+            {work.size && <>
+              <span className="flex-none text-text-secondary">{work.size.files} 个文件</span>
+              <span className="ml-auto flex-none font-mono text-label"><span className="text-(--role-green)">+{work.size.added}</span> <span className="text-destructive">−{work.size.removed}</span></span>
+            </>}
+            <button type="button" className={`flex-none text-text-secondary hover:text-foreground ${work.size ? "" : "ml-auto"}`} onClick={toChanges}>看改动</button>
           </p>
         </div>
       </div>
-      {(watch || port !== null || wrong) && <div className="flex flex-none flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
+      {(watch || port !== null || wrong) && <div className="flex flex-none flex-wrap justify-end gap-2 border-t border-border px-4 py-3">
         {watch && <Button variant="secondary" size="compact" onClick={() => onOpenAgent!(member!.id)}>去看它试</Button>}
         {port !== null && <Button variant="secondary" size="compact" onClick={() => openPreview(port)}>打开网页</Button>}
         {wrong && <Button variant="secondary" size="compact" onClick={() => onOpenTask!(work.taskId!)}>我用着不对</Button>}

@@ -107,6 +107,9 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     // Which picture it is can still be seen under the cross; a file that did not go on says its name when pointed at.
     await tray(page).getByRole("img", { name: "图.png" }).waitFor({ timeout: 5_000 });
     assert.equal(await tray(page).locator("li", { hasText: "空的" }).getAttribute("title"), "空.txt");
+    // Two at once: each cross says which file it is, without pointing at it.
+    await tray(page).getByRole("status").filter({ hasText: "空.txt" }).filter({ hasText: "空的" }).waitFor({ timeout: 5_000 });
+    await tray(page).getByRole("status").filter({ hasText: "图.png" }).filter({ hasText: "它看不了图" }).waitFor({ timeout: 5_000 });
     assert.equal(await send(page).isDisabled(), false);
     await tray(page).getByRole("status").filter({ hasText: "空的" }).hover();
     await pass(page, 5_500);
@@ -144,6 +147,22 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await push(page, "chat", { kind: "snapshot", snapshot: read(chat({ outgoing: [message] })) });
   };
 
+  // After a restart the bytes are the service's: where they cannot be had, an empty square would say nothing of what hangs there.
+  await t.test("a picture that cannot be drawn says its file name, on the square and under the pointer", async t => {
+    const kept = JSON.stringify([hanging(1, "发票.png"), hanging(2, "对账单截图.png")].map(item => ({ ...item, uploadedAt: new Date().toISOString() })));
+    const { page } = await open(t, dist, scene({ drafts: { [`media:${box}`]: kept }, media: { [uuid(701)]: png } }));
+    await tray(page).getByRole("img", { name: "发票.png" }).waitFor({ timeout: 5_000 });
+    const nameless = tray(page).locator("li").nth(1);
+    await nameless.getByText("对账单截图.png").waitFor({ timeout: 5_000 });
+    assert.equal(await nameless.getAttribute("title"), "对账单截图.png");
+    assert.equal(await tray(page).locator("li").nth(0).getByText("发票.png").count(), 0, "one that is drawn needs no name on it");
+    // As it is offline: the bytes are asked for again and not given.
+    await page.evaluate("window.fails = { 'chat.media': { code: 'OFFLINE', message: '现在连不上服务。' } }");
+    await toToday(page);
+    await page.getByRole("navigation", { name: "团队" }).getByRole("button", { name: /开发甲/ }).click();
+    await tray(page).locator("li").nth(0).getByText("发票.png").waitFor({ timeout: 5_000 });
+  });
+
   await t.test("a service from before pictures: the paperclip goes, and is back once the connection has been away", async t => {
     const { page } = await open(t, dist, scene());
     await turnedBackWith(page, { code: "INVALID_INPUT", message: "请求里带了这个接口不认识的内容。" });
@@ -153,6 +172,9 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await push(page, "link", { state: "offline" });
     await push(page, "link", { state: "online", chat: true });
     await clip.waitFor({ timeout: 5_000 });
+    // Whoever answers now may take it: it is no longer crossed for that, and the words can be sent.
+    await tray(page).getByRole("status").filter({ hasText: "这个服务收不了图" }).waitFor({ state: "detached", timeout: 5_000 });
+    assert.equal(await send(page).isDisabled(), false);
   });
 
   await t.test("what was turned back hangs on the box even when another upload wrote over the note of it", async t => {
@@ -364,6 +386,19 @@ test("the desktop pages: pictures and files go with words to a seat", { skip, ti
     await page.waitForFunction(() => (window as any).sent.some(([name]: [string]) => name === "chat.send"), undefined, { timeout: 5_000 });
     await page.waitForTimeout(300);
     assert.deepEqual((await sent("chat.send")).map((said: any) => said.attachments.map((one: any) => one.name)), [["新图.png"]]);
+  });
+
+  await t.test("words that waited for an upload, turned back for want of a connection: said until there is one", async t => {
+    const { page, sent } = await waitingForOne(t);
+    await push(page, "link", { state: "connecting" });
+    await page.evaluate(() => { (window as any).fails = { "chat.uploadsTo": { code: "OFFLINE", message: "现在连不上服务，没有发送，草稿还在。" } }; });
+    await through(page, 1);
+    const said = page.getByText("现在连不上服务，没有发送，草稿还在。");
+    await said.waitFor({ timeout: 5_000 });
+    await push(page, "link", { state: "online", chat: true });
+    await said.waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal((await sent("chat.send")).length, 0);
+    assert.equal(await composer(page).inputValue(), "对着看");
   });
 
   await t.test("where the words would go cannot be read: nothing is sent, that is said, and pressed again they go", async t => {

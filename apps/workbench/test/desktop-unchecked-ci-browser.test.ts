@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acceptanceConditions } from "@evoloop/contracts";
 import { renderAcceptance } from "@evoloop/core/live-use";
-import { modulePath, skip, uuid, taskId, sessionId, sessionKey, at, read, words, turn, chatOf, stood, open, pages, push, toToday } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, taskId, sessionId, sessionKey, at, read, words, turn, chatOf, stood, open, pages, push, toToday, openWork } from "./desktop-pages-harness";
 import { waitingMap } from "./desktop-task-kit";
 
 const tester = uuid(101), resource = `resource:task:${taskId}`;
@@ -52,7 +52,8 @@ test("today and the Task's page say one thing of what could not be looked at onc
   // The tab is in yellow as the line is; what no longer stands is in the grey of a column's head, not in green.
   const colour = (found: any): Promise<string> => found.evaluate((element: Element) => getComputedStyle(element).color);
   const yellow = await colour(row.getByText("没看成", { exact: true }));
-  assert.equal(await colour(tab.getByText("验收 1 条没看成", { exact: true })), yellow);
+  await tab.getByText("验收 1 条没看成", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await tab.locator("span[aria-hidden='true']").evaluate((element: Element) => getComputedStyle(element).backgroundColor), yellow, "a yellow dot, the words in the page's own colour");
   const grey = await colour(table.getByRole("columnheader").first());
   assert.equal(await colour(row.getByText("上线前看到", { exact: true })), grey);
   assert.notEqual(grey, yellow);
@@ -119,6 +120,54 @@ test("the Task's page: what waits to be closed says what nobody could look at, a
   assert.equal(await row.getByRole("button").count(), 0, "there is no reason to press for");
 });
 
+test("the Task's page: the box that closes and the tab say one thing of what stands against it: a condition that did not pass, real use that did not serve", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages(), proposal = { consumer: "owner", acceptanceMode: "human_required", completionBoundary: "used", acceptanceItems: items };
+  const passed = looked(2, "owner", "passed", "看到了");
+  // Passed as a whole, and one of its conditions did not.
+  const failed = { ...looked(6, tester, "passed", "x"), conditionReview: { taskRevisionId: "rev", results: [{ number: 1, condition: line, result: "failed", reason: "金额换行了", seen: "金额换行了" }] } };
+  const use = (minute: number, result: "good" | "bad") => ({ id: uuid(900 + minute), taskId, deliveryId: uuid(302), actorId: tester, usedAt: at(minute), where: "正式站", seen: "用了一次", result, createdAt: at(minute) });
+  const made = (observations: unknown[], records: unknown[] = [], more: Record<string, unknown> = {}) => read(detail(observations, { proposal,
+    completion: { boundary: "used", met: true, handedOver: { handedOverAt: at(4) }, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records } }, ...more }));
+  const { page } = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": read(waitingMap()), [resource]: made([passed, failed]), "resource:team": team,
+    "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
+  await toToday(page);
+  await page.getByRole("region", { name: "等你" }).getByText("结算页金额换行", { exact: true }).or(page.getByRole("region", { name: "等你" }).getByText("把导出改对", { exact: true })).first().click();
+  const box = page.getByRole("region", { name: "等你收尾" });
+  const heading = (name: string) => box.getByRole("heading", { name, exact: true }).waitFor({ timeout: 5_000 });
+  const tab = async (name: string) => {
+    const found = page.getByRole("tab", { name, exact: true });
+    await found.waitFor({ timeout: 5_000 });
+    return found;
+  };
+  await heading("验收 1 条没过，等你收尾");
+  await tab("验收 1 条没过");
+
+  // Real use did not serve, as the service reads it then: no longer handed over. The goal map still has it waiting.
+  const bad = use(7, "bad"), sent = { completion: { boundary: "used", met: false, handedOver: null, liveUse: { plan: { by: tester, dueAt: at(50), where: "正式站" }, records: [bad] } } };
+  await push(page, resource, made([passed], [bad], sent));
+  await heading("用了不对，等你收尾");
+
+  // Opened once the map has it being done again: the tab says why it is back.
+  const map = waitingMap(), placed = (place: string) => read({ ...map, tasks: [{ ...map.tasks[0]!, place, forYou: false }] });
+  const again = await open(t, dist, { clock: at(59), chat: chatOf([words("q", "看一下")], [turn()]), resources: {
+    "resource:goalMap": placed("rework"), [resource]: made([passed], [bad], sent), "resource:team": team,
+    // In 正在做 with nobody here to go to, the row opens the Task itself.
+    "resource:openWork": openWork([{ id: taskId, title: "结算页金额换行", owner: uuid(999), state: "in_progress" }]),
+    "resource:me": read({ mayRelease: true, mayMessage: true, mayAccept: true, mayClose: true, identityKind: "human" }) } });
+  await toToday(again.page);
+  await again.page.getByRole("region", { name: "正在做" }).getByText("结算页金额换行", { exact: true }).click();
+  const back = again.page.getByRole("tab", { name: "验收 用了不对", exact: true });
+  await back.waitFor({ timeout: 5_000 });
+  assert.equal(await back.locator(".bg-destructive").count(), 1);
+
+  // Handed in anew: what was said of using the one before is not said of this one.
+  await push(again.page, resource, made([passed], [bad], { ...sent, deliveries: [delivery, { ...delivery, id: uuid(303), createdAt: at(12) }] }));
+  await push(again.page, "resource:goalMap", placed("doing"));
+  await again.page.getByRole("tab", { name: "验收 0/1", exact: true }).waitFor({ timeout: 5_000 });
+});
+
 test("one that could not be looked at comes just as the person presses 关掉: nothing is sent, and the box says so", { skip, timeout: 120_000 }, async t => {
   assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
   const dist = await pages();
@@ -137,9 +186,9 @@ test("one that could not be looked at comes just as the person presses 关掉: n
   await push(page, resource, { ...made([passed]), freshness: "checking" });
   await stood(page);
   await box.getByRole("button", { name: "关掉这件任务" }).click();
-  await box.getByText(/正在核对/).waitFor({ timeout: 5_000 });
+  await box.getByRole("status", { name: "正在核对最新的" }).waitFor({ timeout: 5_000 });
   await push(page, resource, made([passed, looked(6, tester, "notChecked", "手边没有苹果手机")]));
-  await box.getByText("这份交付刚有人交过验收或意见，没有发。看一眼再点。").waitFor({ timeout: 5_000 });
+  await box.getByText("没发：这份交付刚有人交过验收或意见").waitFor({ timeout: 5_000 });
   assert.deepEqual(await sent("command.run"), []);
   await box.getByRole("heading", { name: "1 条没看成，等你收尾" }).waitFor({ timeout: 5_000 });
   await page.getByRole("tab", { name: "验收 1 条没看成", exact: true }).waitFor({ timeout: 5_000 });

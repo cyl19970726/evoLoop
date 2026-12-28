@@ -8,14 +8,14 @@ function Outcome({ item, flowName }: { item: ConsumerObservation; flowName: stri
   const word = "flex flex-none items-center gap-1 font-semibold";
   if (item.result === "used") return <span className={word}><Check size={15} aria-hidden="true" className="text-(--role-green)" />通过</span>;
   if (returns(item, flowName)) return <span className={word}><X size={15} aria-hidden="true" className="text-destructive" />没通过</span>;
-  return <span className={`${word} text-text-secondary`}>{item.reviewVerdict === "owner" ? "交给使用者定" : "没核完，没有退回"}</span>;
+  return <span className={word}>{item.reviewVerdict === "owner" ? "等使用者定" : "没核完"}</span>;
 }
 
 export function Yours({ observations, opinion, flowName }: { observations: NonNullable<TaskDetail["observations"]>; opinion: boolean; flowName: string | null | undefined }) {
   if (!observations.length) return null;
   return (
     <section aria-label="你交过的" className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
-      <h2 className="text-heading">{opinion ? "你给的意见" : "你交的验收"}</h2>
+      <h2 className="text-body font-semibold">{opinion ? "你给的意见" : "你交的验收"}</h2>
       <ul className="flex flex-col gap-2">
         {observations.map(item => (
           <li key={item.id} className="flex items-start gap-2">

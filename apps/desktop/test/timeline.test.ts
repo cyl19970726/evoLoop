@@ -7,7 +7,7 @@ import type { Item } from "../src/shared/steps";
 import type { TeamMember } from "../src/shared/team";
 import type { DayTurn } from "../src/shared/team-day";
 import { longWords } from "../src/renderer/pages/team/handed";
-import { beganAt, checksOf, marksOf, saidOf, type Known } from "../src/renderer/pages/team/timeline";
+import { beganAt, checksOf, marksOf, saidOf, type Known, givenHistory } from "../src/renderer/pages/team/timeline";
 
 /** `11:55` on the day of the tests, in UTC. */
 const at = (time: string, day = 15) => `2026-01-${day}T${time.padStart(5, "0")}:00.000Z`;
@@ -36,6 +36,14 @@ test("from when it was handed over: what the one it waits for was at instead, an
   ]);
 });
 
+test("one the service tries again is not said to have nothing in hand, and when is said on the way over the line", () => {
+  const waiting = { ...tester, retryAt: at("15:00") };
+  const last = (more: Partial<Known> = {}) => marksOf(known({ awaited: waiting, members: [dev, waiting, lead], ...more })).at(-1)!;
+  assert.deepEqual([last().text, last().title], ["独立体验正在接上", "15:00 再试"]);
+  assert.equal(last({ now: Date.parse(at("15:01")) }).title, undefined, "the time has passed");
+  assert.equal(last({ offline: true }).text, "独立体验手上空着，这件还没动静");
+});
+
 test("at nothing any more, and it lies there: since when is said, red once it waits too long", () => {
   const free = { turns: [turn("独立体验", "11:30", "12:48", "t2", "导出"), turn("独立体验", "13:00", "13:05", null)], followUp: { at: at("14:10"), text: "统筹：叫过它一次" } };
   assert.deepEqual(seen(free).slice(2), [["13:05", "独立体验手上空了，这件还没动静", "late"], ["14:10", "统筹：叫过它一次", "quiet"]], "a word said is no work, but until then they were at something");
@@ -59,7 +67,7 @@ test("what is not known is not said: a day not read to its end, a Session not kn
 
 test("sent back: tried before that and made again after it, each by whoever's it was", () => {
   const maker = { ...dev, state: "working" as const }, detail = task({ observations: [saw("failed", "12:40")] });
-  const back = { detail, item: item({ step: "做", waits: "work", by: "s-开发", from: "role-独立体验", back: true, going: true }), awaited: maker, members: [maker, tester, lead], late: false, words: "退回重改" };
+  const back = { detail, item: item({ step: "做", waits: "work", by: "s-开发", from: "role-独立体验", back: true, going: true }), awaited: maker, members: [maker, tester, lead], late: false, words: "返工" };
   assert.deepEqual(seen({ ...back, turns: [turn("开发", "11:00", "11:58", "t1"), turn("独立体验", "12:10", "12:41", "t1"), turn("统筹", "12:45", "12:50", "t1"), turn("开发", "13:00", null, "t1")] }), [
     ["11:55", "开发交了", "done"],
     ["12:10", "独立体验在试这件，到 12:41", "quiet"],
@@ -68,7 +76,7 @@ test("sent back: tried before that and made again after it, each by whoever's it
   ], "its own Turn that was still ending, and a word of the lead's about it, are neither");
   assert.deepEqual(seen({ ...back, item: item({ step: "做", waits: "again", by: "s-开发", from: "role-独立体验", back: true }), awaited: dev, members, turns: [turn("开发", "13:00", "13:20", "t1")] }).slice(2),
     [["13:00", "开发在做这件，到 13:20", "quiet"], ["13:20", "开发停下了，还没交", "quiet"]]);
-  assert.deepEqual(seen({ ...back, day: null }).at(-1), [null, "退回重改", "now"], "at work by the list, and the day was not read");
+  assert.deepEqual(seen({ ...back, day: null }).at(-1), [null, "返工", "now"], "at work by the list, and the day was not read");
 });
 
 test("what was said of it: not looked at is not passed", () => {
@@ -105,8 +113,23 @@ test("given to a person by hand: each step of the last time, and what was said w
 test("what stands still ends with the stop, which is said by the page; what waits for the person is told where", () => {
   assert.deepEqual(seen({ item: item({ step: "做", waits: "held", stop: { id: "x", memberId: dev.id, since: at("12:36") } }), stops: 1, awaited: null }), [["11:55", "开发交了", "done"]]);
   assert.deepEqual(seen({ item: item({ yours: true, going: false }), awaited: null }).at(-1), [null, "在“今天”等你", "yours"]);
+  assert.deepEqual(seen({ item: item({ step: "做", waits: "again", back: true, yours: true, stop: { id: "x", memberId: dev.id, since: at("12:36") } }), stops: 1, awaited: null }).at(-1), [null, "在“今天”等你", "yours"], "who has it stands still, and it is for the person all the same");
   assert.deepEqual(seen({ item: item({ waits: "task", over: true, task: { id: "t9", title: "测试库", over: "cancelled" } }), awaited: null, words: "“测试库”取消了" }).at(-1), [null, "“测试库”取消了", "late"]);
   assert.deepEqual(seen({ item: null, detail: task({ state: "done", closures: [{ id: "c", deliveryId: "d1", actorId: "role-统筹", reason: "", createdAt: at("14:00") }], deliveries: [made({ taskRevisionId: "r0" })] }) }), [["11:55", "开发交了", "done"], ["14:00", "办完了", "done"]], "gone from the list while it was open");
+});
+
+test("who has it stands still at another: that stands over the lines, and is not said again as how it is now", () => {
+  const hand = { step: "做", waits: "turn", back: true, from: "role-独立体验", by: "s-开发" } as const, now = (more: Partial<Item>) => seen({ item: item({ ...hand, ...more }), words: more.halted ? "停住了" : "返工", awaited: dev }).filter(([at]) => at === null);
+  assert.deepEqual([now({}).length, now({ halted: true }).length], [1, 0]);
+});
+
+test("what the service did for a Session of a person's own is not said to be done by the one of the team it signs as", () => {
+  const forThem = "检查过了，服务替自己开的会话交付。", detail = task({ deliveries: [made({ reason: forThem })] });
+  assert.deepEqual([seen({ detail })[0], seen({ detail: task({ deliveries: [made({ reason: "改好了。" })] }) })[0]], [["11:55", "有人交了", "done"], ["11:55", "开发交了", "done"]]);
+  assert.deepEqual(saidOf(detail, [], at("10:00")).map(({ by, words }) => [by, words]), [[null, "修好了，照这样试。"]]);
+  const revisions = (reason: string) => [{ id: "r0", state: "in_progress", actorId: "role-统筹", reason: "", createdAt: at("8:00") }, { id: "r1", state: "cancelled", actorId: "role-统筹", reason, createdAt: at("12:30") }] as unknown as Known["revisions"];
+  const last = (reason: string) => seen({ item: null, detail: task({ state: "cancelled" }), revisions: revisions(reason) }).at(-1);
+  assert.deepEqual([last("PR 没合就关了，服务代办取消。"), last("不做了")], [["12:30", "有人取消了", "quiet"], ["12:30", "统筹取消了", "quiet"]]);
 });
 
 test("six lines at most: what was written down before what somebody was at, the newest of both", () => {
@@ -132,6 +155,8 @@ test("the words they gave with it, in the order they were said", () => {
   const detail = task({ observations: [saw("failed", "12:40"), saw("notUsed", "10:00")], completion: { liveUse: { handedOver: null, plan: null, records: [{ id: "u", deliveryId: "d1", actorId: "me", seen: "用着卡。", result: "bad", createdAt: at("13:00") }] } } });
   assert.deepEqual(saidOf(detail, [], at("11:55")).map(({ by, at, words }) => [by, at.slice(11, 16), words]), [["role-开发", "11:55", "修好了，照这样试。"], ["role-独立体验", "12:40", "点了没反应。"], ["me", "13:00", "用着卡。"]]);
   assert.deepEqual(saidOf(task({ deliveries: [made({ technicalEvidence: "  " })] }), [], at("11:55")), []);
+  assert.deepEqual(saidOf(detail, [], at("11:55"), { by: "as-lead", at: at("12:50"), words: "先看日志。再重跑。" }).map(({ by, words, signed }) => [by, words, signed]).slice(1, 3), [["role-独立体验", "点了没反应。", undefined], ["as-lead", "先看日志。再重跑。", true]], "what was written on it goes among them, by when it was");
+  assert.equal(saidOf(detail, [], at("12:45"), { by: "as-lead", at: at("12:41"), words: "先看日志。再重跑。" })[0]!.words, "先看日志。再重跑。", "it is of the stop, though the work was given out again since");
 });
 
 test("the checks of a pull request: not read is not passed, and those of a later state are not of what was handed in", () => {
@@ -242,7 +267,7 @@ test("a Task that was over and is written as to be done again was opened again, 
   const told = (...states: string[]) => seen({ detail: task({ deliveries: [], state: "todo", revision: { id: "r0", state: "todo", actorId: "role-统筹", reason: "", createdAt: at("8:00") } }), revisions: revisions(...states), item: null, day: null }).map(([, text]) => text);
   assert.deepEqual(told("todo", "in_progress", "done", "todo"), ["统筹写下的", "开工了", "统筹重开了"]);
   assert.deepEqual(told("todo", "cancelled", "todo"), ["统筹写下的", "统筹取消了", "统筹重开了"]);
-  assert.deepEqual(told("todo", "in_progress", "todo"), ["统筹写下的", "开工了", "统筹重开了"], "begun, and put back to where it was not");
+  assert.deepEqual(told("todo", "in_progress", "todo"), ["统筹写下的", "开工了", "统筹退回待办"], "begun, and put back to be done: the words 记录 has for it");
   assert.deepEqual(told("todo", "todo"), ["统筹写下的", "统筹改了任务"]);
 });
 
@@ -250,9 +275,12 @@ test("over the opened one: how long only where it is told since when", () => {
   assert.equal(longWords(item({ going: true }), "正在试", 45 * 60_000, null), "正在试", "that long ago it was handed over, not taken up");
   assert.equal(longWords(item({ going: true, waits: "work" }), "正在做", 45 * 60_000, null), "正在做 45 分钟");
   assert.equal(longWords(item(), "等它试", 45 * 60_000, null), "等了 45 分钟");
+  const stop = { id: "x", memberId: "dev", since: null };
+  assert.deepEqual([longWords(item({ stop }), "停住了", 45 * 60_000, null), longWords(item({ stop, back: true }), "返工", 45 * 60_000, null), longWords(item({ stop, back: true }), "返工", null, null), longWords(item({ waits: "again", back: true }), "返工", 45 * 60_000, null), longWords(item({ waits: "again", back: true }), "返工", null, null), longWords(item({ waits: "work", back: true, going: true }), "返工", 45 * 60_000, null)], ["停了 45 分钟", "返工", "返工", "返工，等了 45 分钟", "返工", "返工 45 分钟"], "sent back, it is to be made again whoever stands still: for how long they do is said in their own line");
   // Somebody at it is told by the Turns of the day: by an old reading of them it is not said any more, as in the lines under it. A Run the list tells.
   const old = { whole: false }, byTurns = { going: true, byTurns: true as const };
   assert.deepEqual([longWords(item(byTurns), "正在试", 45 * 60_000, old), longWords(item({ going: true, waits: "work" }), "正在做", 45 * 60_000, old), longWords(item(), "等它试", 45 * 60_000, old), longWords(item(byTurns), "正在试", null, { whole: true }), longWords(item({ going: true, waits: "assign" }), "正在做", null, old)], ["", "正在做 45 分钟", "等了 45 分钟", "正在试", "正在做"], "the goal map tells it, too");
+  assert.equal(longWords(item({ ...byTurns, waits: "again", back: true }), "返工", 45 * 60_000, old), "返工", "that it was sent back no Turn tells");
 });
 
 test("it was at it, and has handed nothing over: whichever of two clocks was read first, and also in the Turn it handed over in", () => {
@@ -300,4 +328,31 @@ test("by an old reading of the day nobody is said to be at it now", () => {
   assert.deepEqual(seen({ ...of, detail: task({ deliveries: [] }), awaited: null, turns: [], words: "正在做", item: item({ step: "写清", waits: "assign", by: null, going: true }) }).at(-1), [null, "正在做", "now"]);
   // That a Run is under way the list itself tells.
   assert.deepEqual(seen({ ...of, detail: task({ deliveries: [] }), awaited: dev, turns: [], words: "正在做", item: item({ step: "做", waits: "work", by: "s-开发", going: true }) }).at(-1), [null, "正在做", "now"]);
+});
+
+test("what a Session was given and was taken from it, out of every version of that: said when it changes hands, not when it is written anew", () => {
+  const version = (n: number, state: "assigned" | "accepted" | "released", reason = "派给它", seat = "s-开发") => ({ projectId: "p", taskId: "t1", taskRevisionId: "rev", version: n,
+    target: { kind: "owned" as const, sessionId: seat }, recipientActorId: "role-开发", state, ack: null, actorId: "role-统筹", reason, updatedAt: at(`${8 + n}:00`) });
+  const who = (id: string) => ({ "role-统筹": "统筹", "s-开发": "开发", "s-试用": "试用" })[id] ?? "别人";
+  const said = (...versions: Array<ReturnType<typeof version>>) => givenHistory(versions, who).map(line => `${line.by}${line.did}${line.why ? `：${line.why}` : ""}`);
+  // The latest first, as the service gives them.
+  assert.deepEqual(said(version(4, "released", "先做别的"), version(3, "assigned", "Session line: assigned on the started revision (entry e1)"), version(2, "accepted"), version(1, "assigned")),
+    ["统筹交给开发", "开发接了", "统筹收回了：先做别的"]);
+  assert.deepEqual(said(version(1, "assigned"), version(2, "assigned", "改过任务，再发一遍"), version(3, "released", "Returned by the Session: 缺样张; 缺账号"), version(4, "assigned", "派给它", "s-试用")),
+    ["统筹交给开发", "开发退回了：缺样张; 缺账号", "统筹交给试用"]);
+  assert.deepEqual(said(version(1, "assigned"), version(2, "released", "任务已结束")), ["统筹交给开发"], "办完了 says that");
+  assert.deepEqual(said(version(1, "assigned"), version(2, "accepted"), version(3, "accepted")), ["统筹交给开发", "开发接了"], "taken once");
+  assert.deepEqual(said(version(1, "assigned"), version(2, "accepted"), version(3, "assigned"), version(4, "accepted")),
+    ["统筹交给开发", "开发接了", "统筹交给开发", "开发接了"], "taken, then given to them anew: finished, opened again, or sent back to be made again");
+  assert.deepEqual(said(version(1, "assigned"), version(2, "released", "Removed from the Session line: 先做别的")), ["统筹交给开发", "统筹收回了：先做别的"]);
+});
+
+
+test("closing or cancelling lets go of a hand-off by itself: nobody is said to have taken it back", () => {
+  const step = (version: number, state: string, time: string) => ({ taskId: "t1", version, state, at: at(time), note: "做完了", assignedBy: "role-统筹", recipientActorId: "role-开发", actorId: "role-统筹" }) as unknown as NonNullable<Known["handoffs"]>[number];
+  const handoffs = [step(2, "released", "13:00"), step(1, "assigned", "12:00")];
+  const taken = (more: Parameters<typeof known>[0]) => seen({ handoffs, ...more }).map(mark => mark[1] as string).filter(text => text.includes("收回了"));
+  assert.deepEqual(taken({}), ["统筹收回了"]);
+  assert.deepEqual(taken({ detail: task({ closures: [{ id: "c1", createdAt: at("13:00") }] }) }), []);
+  assert.deepEqual(taken({ revisions: [{ id: "r0", state: "cancelled", actorId: "role-统筹", reason: "", createdAt: at("13:00") }] as unknown as Known["revisions"] }), []);
 });

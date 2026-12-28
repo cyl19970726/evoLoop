@@ -2,6 +2,7 @@ import { faultCode } from "./fault-log.js";
 import { closeConnectionsPromptly } from "./prompt-close.js";
 import type { SessionStallVisibility } from "./session-attention/pump.js";
 import type { DecisionRequestView, DecisionRequestsWaitingAt, DecisionRequestsWaitingQuery, DecisionsForMe, SessionStallAttention } from "@evoloop/contracts/decision-requests";
+import type { OutsideTrouble } from "@evoloop/contracts/routine-health";
 import { registerWorkBoardRoutes, type WorkBoardRouteDeps } from "./work-board/routes.js";
 import { registerProjectEventRoutes, type ProjectEventRouteDeps } from "./project-events/routes.js";
 import { registerSceneRoutes } from "./scene/routes.js";
@@ -20,7 +21,7 @@ import { DomainError } from "@evoloop/contracts/ports";
 import { sessionPreparationHints } from "@evoloop/contracts/session-preparation";
 import type { WorkflowService } from "@evoloop/core";
 import { authenticate, authConfigSchema, type AuthConfig } from "./auth.js";
-import { ConfigurationSectionClosed, orWithout, type ConfigurationState } from "./configuration-sections.js";
+import { ConfigurationSectionClosed, configurationUnknown, orWithout, type ConfigurationState } from "./configuration-sections.js";
 import { HUB_IDENTITY_HEADER, type ProjectReading } from "@evoloop/contracts";
 import { isManifestCommand, manifestCommandSchema } from "@evoloop/contracts/manifests";
 import { HubIdentityError, type HubIdentityVerifier } from "./hub/identity.js";
@@ -79,6 +80,8 @@ import type { LeaderWorkIndexReader } from "./work-management/work-index.js";
 import { registerLeaderNoticeRoutes, type LeaderNoticeReader } from "./work-management/leader-notice-routes.js";
 import { registerTaskAttentionRoutes } from "./task-attention/routes.js";
 import { registerNumbersRoute, type NumbersRouteDeps } from "./numbers/routes.js";
+import { registerSquadDayRoute } from "./squad-day/routes.js";
+import type { SquadDayDeps } from "./squad-day/service.js";
 import { NOBODY_FINDS, registerGroupHarnessRoutes, type FindAccess, type GateSettingsOf, type SendGateModeOf } from "./group-harness/routes.js";
 import { registerDecisionAnswerRoutes } from "./group-harness/decision-answers.js";
 import { registerGroupAddRoutes } from "./group-add/routes.js";
@@ -222,6 +225,8 @@ export async function buildServer(options: {
   runtimeGrants?: (projectId: string, actorId: string) => RuntimeGrant[];
   /** Live runtime binding and skills of a Role; absent when this coordinator cannot read them. */
   roleRuntimeView?: (principal: Principal, projectId: string, roleId: string) => Promise<import("@evoloop/contracts/role-skills").RoleRuntimeView>;
+  /** The skills given to each Role, from the files. */
+  teamSkills?: (principal: Principal, projectId: string) => Promise<import("@evoloop/contracts/role-skills").TeamSkillsView>;
   mergeReviewFacts?: (projectId: string, repository: string, pr: number) => ReturnType<typeof import("./merge-review.js").mergeReviewFacts>;
   roleStanding?: (principal: Principal, projectId: string, roleId: string, days: number) => Promise<import("@evoloop/contracts/role-skills").RoleStanding>;
   /** Model choices of one driven runtime; absent provider means the default runtime. */
@@ -236,7 +241,9 @@ export async function buildServer(options: {
     roleActorState?:import("@evoloop/contracts/session-preparation").RoleActorState;roleActorConfiguredId?:string|null;
     skills:Array<{path:string;commit:string;contentHash:string;readSubcommand:string}>}>;
   /** The method skills a Task may name, read at the service's current source commit. */
-  taskMethods?: () => Promise<Array<import("@evoloop/contracts").TaskMethodInfo & { path: string; commit: string; contentHash: string }>>;
+  taskMethods?: (projectId: string) => Promise<import("./task-methods/index.js").TaskMethodReference[]>;
+  /** The rules the project keeps as documents (docs/architecture/contracts.md, 规矩当文档存). */
+  workRules?: (projectId: string) => Promise<import("@evoloop/contracts/work-rules").RuleView[]>;
   readRoleSkill?: (projectId:string,roleId:string,name:string,commit:string,hash:string) =>
     Promise<{path:string;commit:string;contentHash:string;body:string;
       references:Array<{path:string;commit:string;contentHash:string;readSubcommand:string}>}|null>;
@@ -277,6 +284,8 @@ export async function buildServer(options: {
   leaderNotices?: LeaderNoticeReader;
   ownerSessionAttention?: (projectId: string, sessionIds?: readonly string[]) => Promise<SessionStallAttention[]>;
   isSessionAttentionOwner?: (projectId: string, actorId: string) => Promise<boolean>;
+  /** What runs outside the service, matters most and has been wrong for an hour (docs/architecture/outside-schedules.md). */
+  outsideTroubles?: (projectId: string) => Promise<OutsideTrouble[] | undefined>;
   /** 待我决定: what waits for the caller to decide (Role and stage proposals, named questions, decision requests addressed to them). */
   decisionsForMe?: (projectId: string, principal: Principal, canDecide: boolean) => Promise<DecisionsForMe>;
   /** One decision request and what became of its answer (who was told, when, when the Session started the Turn that handles it). Null: not there, or not for this caller. */
@@ -300,6 +309,8 @@ export async function buildServer(options: {
   groupHarnessPool?: Pool;
   /** How often something happened before a change and after it (numbers/). */
   numbers?: NumbersRouteDeps;
+  /** What one day was in each squad (squad-day/). */
+  squadDay?: Omit<SquadDayDeps, "timeZone">;
   /** 群里作答: the group's bound senders and the decision subjects of an identity, for settling an answer given in a group (needs groupHarnessPool). */
   groupAnswers?: Omit<import("./group-harness/decision-answers.js").GroupAnswerDeps, "store">;
   /** One notice to several groups (§5.8 of the harness design): write, read, deliver again. */
@@ -321,6 +332,8 @@ export async function buildServer(options: {
   projectTimeZone?: import("./project-time-zone.js").ProjectTimeZone;
   /** What runs on a timer of the computer (docs/architecture/outside-schedules.md); without it `routine-health` says nothing of it. */
   outsideSchedules?: Pick<import("./outside-schedules/service.js").OutsideSchedules, "read">;
+  /** How much of each subscription was used today (docs/architecture/subscriptions-today.md). */
+  subscriptions?: Pick<import("./subscriptions/service.js").Subscriptions, "read">;
   /** Trying what a Role can do; null when this service drives no runtime. Absent: the routes are not there. */
   capabilityTrials?: CapabilityTrialService | null;
   planningSources?: PlanningSourcesReader;
@@ -675,7 +688,10 @@ export async function buildServer(options: {
     // A list carries no ID for the gate to exchange: questions of a Session somebody else opened are left out here.
     const others = new Set(asked.length ? await ownSessions?.hidden(p.projectId, asked.map(item => item.sessionId), principal.actorId) : []);
     const waiting = asked.filter(item => !others.has(item.sessionId));
-    const withQuestions = waiting.length ? { ...decisions, sessionQuestions: waiting } : decisions;
+    // What waits for the person is given whether or not it can be read who that is, and what is wrong outside: without it, it is not known.
+    const troublesForOwner = async () => principal.identityKind === "human" && await options.isSessionAttentionOwner?.(p.projectId, principal.actorId) ? options.outsideTroubles!(p.projectId) : undefined;
+    const outsideTroubles = options.outsideTroubles ? await troublesForOwner().catch(() => undefined) : undefined;
+    const withQuestions = { ...decisions, ...(waiting.length ? { sessionQuestions: waiting } : {}), ...(outsideTroubles ? { outsideTroubles } : {}) };
     const visibility = await sessionStallVisibility(principal, p.projectId);
     if (visibility && options.ownerSessionAttention) {
       return { ...withQuestions, sessionAttention: await options.ownerSessionAttention(p.projectId, visibility.sessionIds) };
@@ -806,6 +822,11 @@ export async function buildServer(options: {
     if(!options.roleRuntimeView)throw new DomainError("CAPABILITY_UNAVAILABLE","Role runtime view is unavailable");
     return options.roleRuntimeView(who(request.principal),p.projectId,p.roleId.toLowerCase());
   });
+  app.get("/api/projects/:projectId/role-skills", async request => {
+    const { projectId } = z.strictObject({ projectId: z.uuid() }).parse(request.params);
+    if (!options.teamSkills) throw new DomainError("CAPABILITY_UNAVAILABLE", "Role skills are unavailable");
+    return options.teamSkills(who(request.principal), projectId);
+  });
   app.get("/api/projects/:projectId/merge-review", async request => {
     const { projectId } = z.strictObject({ projectId:z.uuid() }).parse(request.params);
     const { repository, pr } = z.strictObject({ repository:z.string().regex(/^[\w.-]+\/[\w.-]+$/), pr:z.coerce.number().int().positive() }).parse(request.query);
@@ -822,10 +843,10 @@ export async function buildServer(options: {
   app.get("/api/projects/:projectId/task-methods", async request => {
     const p=z.strictObject({projectId:z.uuid()}).parse(request.params);
     if(!isProjectMember(who(request.principal),p.projectId))throw new DomainError("FORBIDDEN","Project membership is required");
-    let items;
-    try {items=await options.taskMethods?.()??[];}
-    catch {throw new DomainError("FIXED_SOURCE_UNAVAILABLE","Method skills could not be read from the service source");}
-    return {items};
+    let items,rules;
+    try {items=await options.taskMethods?.(p.projectId)??[];rules=await options.workRules?.(p.projectId)??[];}
+    catch (error) {if(configurationUnknown(error))throw error;throw new DomainError("FIXED_SOURCE_UNAVAILABLE","Method skills could not be read from the service source");}
+    return {items,...(rules.length?{rules}:{})};
   });
   app.get("/api/projects/:projectId/roles/:roleId/skills/:name", async request => {
     const p=z.strictObject({projectId:z.uuid(),roleId:z.uuid(),name:z.string().regex(/^[A-Za-z0-9_-]+$/)}).parse(request.params);
@@ -950,6 +971,10 @@ export async function buildServer(options: {
     // Somebody else's own Session is counted in the totals above, and not listed.
     const hidden = new Set(await ownSessions?.hidden(p.projectId!, overview.sessions.map(session => session.sessionId), principal.actorId));
     return hidden.size ? { ...overview, sessions: overview.sessions.filter(session => !hidden.has(session.sessionId)) } : overview;
+  });
+  app.get("/api/projects/:projectId/subscriptions/today", async request => {
+    if (!options.subscriptions) throw new DomainError("CAPABILITY_UNAVAILABLE", "The subscriptions are not read here");
+    return options.subscriptions.read(who(request.principal), z.uuid().parse(params(request.params).projectId));
   });
   app.get("/api/projects/:projectId/runtime/sessions/:id/recovery", async request => {
     const p=params(request.params), principal=who(request.principal);
@@ -1273,6 +1298,7 @@ export async function buildServer(options: {
   if (options.groupNotices) registerGroupNoticeRoutes(app, options.service, options.groupNotices.store, options.groupNotices.retry);
   if (options.taskOrigins) registerTaskOriginRoutes(app, options.service, options.taskOrigins);
   const ownSessionsOfOthers = async (projectId: string, ids: string[], actorId: string) => await ownSessions?.hidden(projectId, ids, actorId) ?? [];
+  if (options.squadDay) registerSquadDayRoute(app, options.service, { ...options.squadDay, timeZone: async projectId => await options.projectTimeZone?.(projectId) ?? null });
   if (options.numbers) registerNumbersRoute(app, options.service, options.numbers, ownSessionsOfOthers);
   if (options.groupHarnessPool) registerGroupHarnessRoutes(app, options.service, options.groupHarnessPool, undefined, options.groupHarnessSendGate, options.groupHarnessGateSettings,
     { ...options.groupHarnessFind ?? NOBODY_FINDS, ownSessionsOfOthers });

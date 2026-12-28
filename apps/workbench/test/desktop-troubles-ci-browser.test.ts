@@ -2,7 +2,7 @@
 // about it. See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, open, pages, push, pass, toToday } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, open, pages, push, pass, toToday, openWork } from "./desktop-pages-harness";
 
 const circles = { kind: "compacting_in_circles", since: at(1), times: 6, percent: 91, words: "在原地打转：记忆压缩了 6 次，每次压完还占 91%，读几样就又满了。" };
 const unknown = { kind: "model_unknown", since: at(1), model: "example-model", words: "引擎认不出现在用的型号，按默认设置在跑，可能变慢或出错。" };
@@ -127,7 +127,7 @@ function today() {
     basis: null, proposal: { consumer: uuid(101), completionBoundary: "handed_over" }, deliveries: [], observations: [], closures: [], links: [], impacts: [], decisions: [], judgements: [], personalHandoff: null, completion: null });
   const members = (troubles?: unknown[], second = {}) => read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId], ...troubles ? { troubles } : {} }, other(2, "开发乙", "working", second)] });
   const withStopped = (list: { data: { members: unknown[] } }) => read({ members: [...list.data.members, other(3, "独立体验", "blocked")] });
-  const resources = { "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }), "resource:openWork": read({ more: false, tasks: ids.map((id, n) => ({ id, title: titles[n], state: "in_progress", owner: uuid(100), updatedAt: at(1), createdAt: at(1) })) }),
+  const resources = { "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }), "resource:openWork": openWork(ids.map((id, n) => ({ id, title: titles[n], state: "in_progress", owner: uuid(100), updatedAt: at(1), createdAt: at(1) }))),
     "resource:goalMap": read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: ids.map((id, n) => ({ id, title: titles[n], goalId: null, stageId: null, place: places[n], since: at(2), waitingOn: n ? "独立体验" : null,
       waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null })) }),
     ...Object.fromEntries(ids.map((id, n) => [`resource:task:${id}`, detail(n)])),
@@ -233,4 +233,21 @@ test("the desktop pages: today says who goes in circles with those that stand, a
     await row.waitFor({ timeout: 5_000 });
     assert.equal(await row.evaluate((item: Element) => { const edge = item.getBoundingClientRect(); return [...item.querySelectorAll("p,button,[role=meter]")].filter(part => { const at = part.getBoundingClientRect(); return at.right > edge.right + 0.5 || at.width < 20; }).length; }), 0);
   });
+});
+
+test("the desktop pages: an agent the service tries again says 正在接上, and when only on the way over it", { skip, timeout: 120_000 }, async t => {
+  assert.ok(modulePath, "EVOLOOP_BROWSER_TEST_PLAYWRIGHT_MODULE is required when EVOLOOP_BROWSER_TEST_REQUIRED=1");
+  const dist = await pages();
+  const waiting = read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "idle", sessionIds: [sessionId], retryAt: at(20) }] });
+  const { page } = await open(t, dist, { chat: rested(), resources: { "resource:team": waiting }, clock: at(5) });
+  const head = page.getByRole("main").getByRole("button", { name: "正在接上" });
+  await head.waitFor({ timeout: 5_000 });
+  assert.equal((await row(page).innerText()).replace(/\s+/g, " ").trim(), "开发甲 正在接上");
+  assert.deepEqual([await head.getAttribute("title"), await row(page).getAttribute("title")], ["16:20 再试", "16:20 再试"]);
+  assert.equal(await page.getByRole("main").getByText(/再试/).count(), 0, "not written where it is not pointed at");
+  // The time comes and nothing is heard: it is not said any more.
+  await pass(page, 16 * 60_000);
+  await page.getByTitle("16:20 再试").first().waitFor({ state: "detached", timeout: 3_000 });
+  assert.equal(await page.getByTitle("16:20 再试").count(), 0);
+  assert.equal(await head.count(), 1);
 });

@@ -70,7 +70,9 @@ function sorted(map: GoalMap, show: Shown) {
   const shown = map.tasks.filter(task => isShown(task, show));
   return {
     shown: shown.length,
-    rows: byGoal(map).map(({ goal, tasks }) => { const seen = inOrder(tasks.filter(task => isShown(task, show))); return { goal, seen, numbers: numbersOf(tasks), counts: numbersOf(seen).at, lines: longTitle(goal) ? 2 : 1 }; }),
+    rows: byGoal(map).map(({ goal, tasks }) => { const seen = inOrder(tasks.filter(task => isShown(task, show))); return { goal, seen, numbers: numbersOf(tasks), counts: numbersOf(seen).at,
+      // A line more where the number the goal is watched by is said.
+      lines: (longTitle(goal) ? 2 : 1) + (map.measures && goal ? 1 : 0) }; }),
     places: placesInOrder.filter(place => place !== "cancelled" && !(show.onlyOpen && place === "used")).map(place => {
       const here = shown.filter(task => task.place === place);
       return { place, count: here.length, named: place === "not_started" || place === "used" ? [] : longestFirst(place === "handed_over" ? here.filter(task => task.forYou) : here) };

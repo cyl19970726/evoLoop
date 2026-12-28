@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ownSessionIsDoingIt } from "@evoloop/contracts/own-session-store";
 import { leaderWorkTaskFromRow } from "../src/work-index.ts";
 
 const at = (minute: number) => new Date(Date.parse("2026-11-04T06:00:00Z") + minute * 60_000).toISOString();
@@ -223,7 +224,7 @@ test("a merged pull request with nothing handed in that holds is for the lead si
   // What the lead wrote since is said after it, its first sentence and no more; the service's own words are not said twice.
   assert.equal(of([], wrote("我来收。先看一眼", 15))[1], `${says}；跟进里写的：我来收`);
   assert.equal(of([], wrote("长".repeat(500), 15))[1], `${says}；跟进里写的：${"长".repeat(120)}`);
-  for (const words of ["PR 已经合了，任务还没交付好，等组长收。", "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。"]) assert.equal(of([], wrote(words, 15))[1], says, words);
+  for (const words of ["PR 已经合了，任务还没交付好，等组长收。", "做的人是使用者自己开的会话，不用派人：检查过了由服务交付，再派给写明的验收人。", ownSessionIsDoingIt]) assert.equal(of([], wrote(words, 15))[1], says, words);
   // Not known since when: nor is it guessed, and what stands there is said whatever revision it was written on.
   const unknown = { own_merged: { at: null } };
   assert.deepEqual(of([], { ...unknown, ...wrote("先放一放", 5, "rev-1") }), [{ why: "merged", at: null }, `${says}；跟进里写的：先放一放`]);

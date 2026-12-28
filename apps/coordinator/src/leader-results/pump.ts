@@ -10,7 +10,9 @@ import { standingOf } from "@evoloop/core/roles";
 import type { SessionMessageService } from "@evoloop/core/session-messages";
 import { randomUUID } from "node:crypto";
 import type { LeaderNoticeCandidate } from "@evoloop/contracts/leader-notice-packets";
-import type { LeaderPacketPorts } from "./packet-ports.js";
+import { leaderHearsFirst, raiseNow } from "@evoloop/core/squads";
+import { squadLabel } from "@evoloop/contracts/team-spec";
+import type { LeaderPacketPorts, LedSquad } from "./packet-ports.js";
 
 export interface LeaderResultRecipient {
   sessionId: string;
@@ -23,7 +25,7 @@ export interface LeaderResultRecipient {
 export interface LeaderResultNotice {
   projectId: string;
   id: string;
-  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"check_not_started"|"condition_failed_repeatedly"|"rework_not_converging"|"review_needs_owner"|"close_ready"|"check_not_recorded"|"task_question"|"task_blocker"|
+  kind: "task_todo"|"delivery"|"observation"|"observation_used"|"observation_failed"|"line_entry_suspended"|"line_confirmation_returned"|"direct_dispatch_blocked"|"direct_circuit_open"|"schedule_skips_escalated"|"session_repeated_failure"|"check_not_started"|"condition_failed_repeatedly"|"rework_not_converging"|"review_needs_owner"|"close_ready"|"check_not_recorded"|"squad_raised"|"task_question"|"task_blocker"|
     "run_without_submission"|"run_submission_blocked"|"task_attention"|"acceptance_blocked";
   sourceEventId: string;
   sourceSessionId: string | null;
@@ -90,22 +92,42 @@ export interface LeaderResultNoticePumpDeps {
   packets?: LeaderPacketPorts;
   /** The earliest waiting notice must have waited this long (database time) before a packet is built. */
   packetDebounceSeconds?: number;
+  /** Milliseconds; only how long a squad's leader has been out of reach is measured with it. */
+  now?(): number;
 }
 
-const noticeLabel: Record<string,string> = {task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",check_not_started:"流转检查项排队超时没开工",check_not_recorded:"检查席看过这份交付但没登记结论，现在没人在做：问清停在哪，让它登记或另派",condition_failed_repeatedly:"同一条验收判据反复被打回",rework_not_converging:"作者和检查人来回返工没有收敛",review_needs_owner:"架构结论要使用者定，任务等决定",schedule_skips_escalated:"定时任务连续跳过",
+const noticeLabel: Record<LeaderResultNotice["kind"],string> = {squad_raised:"组里报上来的",task_todo:"新 Task 待分诊",delivery:"已记录固定交付",observation:"已记录独立使用观察",observation_used:"独立使用观察：已使用",observation_failed:"独立使用观察：失败或未使用（需要处理）",line_entry_suspended:"Session 队伍项挂起（无法开始）",line_confirmation_returned:"Session 退回了执行确认",direct_dispatch_blocked:"定时直派受阻或等待过久",direct_circuit_open:"定时直派熔断，已退回交 Leader",session_repeated_failure:"Session 连续三次同一原因启动前失败（不可用，需处理原因）",check_not_started:"流转检查项排队超时没开工",check_not_recorded:"检查席看过这份交付但没登记结论，现在没人在做：问清停在哪，让它登记或另派",condition_failed_repeatedly:"同一条验收判据反复被打回",rework_not_converging:"作者和检查人来回返工没有收敛",review_needs_owner:"架构结论要使用者定，任务等决定",schedule_skips_escalated:"定时任务连续跳过",
   close_ready:"关闭条件已全部满足、Task 还开着：核对验收后关闭（发布不在它的边界里，发布后的核验另建 Task）",
   task_question:"Task 接收者提了问题",task_blocker:"Task 接收者报告阻塞",run_without_submission:"终态 Run 没有已签提交",
   run_submission_blocked:"已签提交无法封存",task_attention:"Task 关注项需要 Leader 跟进",acceptance_blocked:"验收交接受阻"};
 /** One packet message carries at most this many bytes (design: 8 KB) and this many items. */
-const PACKET_BYTE_BUDGET = 8192, PACKET_ITEMS = 20, SCAN_PAGE = 50, SCAN_PAGES = 10;
-export function packetContent(projectId:string, packetId:string, items:Array<LeaderNoticeCandidate & {readBefore:boolean}>):string{
-  const head=`Leader 通知包 ${packetId}（${items.length} 项）。每一项是一条历史来源事件，可能已被后续情况取代：先读当前 Task、固定来源和已有安排，再给出下一步决定。`+
+const PACKET_BYTE_BUDGET = 8192, PACKET_ITEMS = 20, SCAN_PAGE = 50, SCAN_PAGES = 10, SCAN_ALL = 5000, OUT_OF_REACH_MS = 10 * 60_000;
+/** It is not known whether this leader can be reached: what is on its way there is left alone. */
+const LEADER_CHECK_FAILED = "LEADER_CHECK_FAILED";
+const span=(from:string,to:string)=>{const minutes=Math.max(0,Math.floor((Date.parse(to)-Date.parse(from))/60_000));
+  return minutes<60?`${minutes} 分钟`:`${Math.floor(minutes/60)} 小时${minutes%60?` ${minutes%60} 分`:""}`;};
+/** What a squad passed up, in a line: which squad, what it was, how long ago, and the leader's last words about it. */
+function raisedLine(item:LeaderNoticeCandidate,squads:readonly LedSquad[]):string{
+  const {squad,why,kind,occurredAt,words}=item.raised!,label=squadLabel(squads.find(s=>s.squad.name===squad)?.squad??{name:squad}).trimEnd();
+  const what={unhandled:"有一件事没人管",raised:"的组长定不了，交上来一件",unreachable:"的组长收不到，压着一件",used:"有一件真用过了"}[why];
+  const said=words===null?"":`；组长${why==="raised"?"说":"上次写的"}：${words.length>300?`${words.slice(0,300)}……（全文在通知包 ${item.raised!.packetId}）`:words}`;
+  return `${label}${what}：${noticeLabel[kind]}，报上来时已过 ${span(occurredAt,item.occurredAt)}；原通知 ${item.sourceEventId}${said}`;
+}
+/** What the Task is called, as a name: on one line, inside its quotes, 40 characters at most. */
+function taskName(title:string):string{
+  const name=[...title.replace(/[\s\p{Cc}]+/gu," ").trim().replace(/“/g,"‘").replace(/”/g,"’")];
+  return `“${name.length>40?`${name.slice(0,39).join("")}…`:name.join("")}”`;
+}
+export function packetContent(projectId:string, packetId:string, items:Array<LeaderNoticeCandidate & {readBefore:boolean}>, squads:readonly LedSquad[]=[], to:LedSquad|null=null):string{
+  const head=to?`${squadLabel(to.squad)}组长通知包 ${packetId}（${items.length} 项），都是你们组任务上的事，先到你这里。每一项是一条历史来源事件，可能已被后续情况取代：先读当前 Task、固定来源和已有安排，再定下一步。`+
+    `\n处理方式：读 get /api/projects/${projectId}/leader-notice-packets/${packetId} 取得每项的版本，再用 command run 提交 leader.notice.handle（packetId=${packetId}、noticeId、expectedVersion、disposition=handled 或 deferred，deferred 要写 notBefore）。你定不了的，提交 leader.notice.raise（packetId、noticeId、expectedVersion、reason），马上到统筹。不处理也不动这件任务，到时候会报给统筹。`
+  :`Leader 通知包 ${packetId}（${items.length} 项）。每一项是一条历史来源事件，可能已被后续情况取代：先读当前 Task、固定来源和已有安排，再给出下一步决定。`+
     `\n处理方式：读 get /api/projects/${projectId}/leader-notice-packets/${packetId} 取得每项的版本，再用 command run 提交 leader.notice.handle（noticeId、expectedVersion、disposition=handled 或 deferred，deferred 要写 notBefore）。读到这包的这一轮正常结束只算“已看到”，用这条命令处置或延后后才算“已处理”。`;
   const mark=(item:{readBefore:boolean})=>item.readBefore?"（上一轮已读到过）":"";
   // Three renderings of one item, richest first: full, a summary line, and the id alone. Every item has at least its id; the "read before" mark is never dropped.
   const forms=items.map((item,index)=>[
-    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] 通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}${item.flowText?`\n   ${item.flowText}`:""}`,
-    `${index+1}. ${item.kind} 通知 ${item.noticeId}${mark(item)} Task ${item.taskId}（摘要，详情读通知）`,
+    `${index+1}. [${item.level==="immediate"?"立即·":""}${noticeLabel[item.kind]??item.kind}] ${taskName(item.taskTitle)}，通知 ${item.noticeId}${mark(item)}\n   Task ${item.taskId}@${item.taskRevisionId}；来源 ${item.sourceRef}；事件 ${item.sourceEventId}，发生于 ${item.occurredAt}；操作者 ${item.sourceActorId??"未核实"}${item.flowText?`\n   ${item.flowText}`:""}${item.raised?`\n   ${raisedLine(item,squads)}`:""}`,
+    `${index+1}. ${item.kind} ${taskName(item.taskTitle)}，通知 ${item.noticeId}${mark(item)} Task ${item.taskId}（摘要，详情读通知）`,
     `${index+1}. 通知 ${item.noticeId}${mark(item)}（仅编号，详情读通知）`]);
   const size=(text:string)=>Buffer.byteLength(text,"utf8")+1;
   const chosen=forms.map(form=>form[2]!);
@@ -142,6 +164,12 @@ function startOfAmbiguity(periods: ReadyPeriod[], from: number): number | null {
 }
 
 type Eligibility={recipient:LeaderResultRecipient;reason:null}|{recipient:null;reason:string;ambiguousSessions?:RuntimeSessionRecord[]};
+/** Whoever notices go to: the coordinator (`squad` null) or one squad's leader. Each has a queue of its own, so nobody waits for another. */
+interface Lane { squad: LedSquad|null; eligibility: Eligibility }
+/** What one lane is due, and what in it went out of date before anybody read it. */
+interface Due { chosen: LeaderNoticeCandidate[]; withdraw: Array<{noticeId:string;reason:string}> }
+type Route=(notices:readonly Pick<LeaderNoticeCandidate,"kind"|"taskId"|"occurredAt">[])=>Promise<Array<string|null>>;
+const nameOf=(squad:LedSquad|null)=>squad?.squad.name??null;
 
 function sameRecipient(a: LeaderResultRecipient, b: LeaderResultRecipient): boolean {
   return a.sessionId===b.sessionId && a.receiverRoleId===b.receiverRoleId &&
@@ -156,6 +184,8 @@ export class LeaderResultNoticePump {
   private reported = new Map<string, string>();
   private cursors=new Map<string,string>();
   private diagnosed=new Set<string>();
+  /** Since when a squad's leader has been out of reach, as this process saw it. */
+  private outOfReach=new Map<string,number>();
   constructor(private readonly deps: LeaderResultNoticePumpDeps) {}
 
   start(): void {
@@ -194,7 +224,10 @@ export class LeaderResultNoticePump {
         if(message.target.kind!=="owned"||message.target.sessionId!==packet.sessionId)return {allowed:false,reason:"PACKET_IDENTITY_CHANGED"};
         const config=await this.deps.configuration();
         if(!config?.enabled)return {allowed:false,reason:"LEADER_NOTICES_DISABLED"};
-        const current=await this.eligibleRecipient(message.projectId,config,await this.deps.principals());
+        const principals=await this.deps.principals();
+        const lead=packet.squad===null?null:(await this.deps.packets!.squads(message.projectId)).find(s=>s.squad.name===packet.squad);
+        const current:Eligibility=lead===undefined?{recipient:null,reason:"SQUAD_LEADER_CHANGED"}
+          :lead?await this.eligibleLeader(message.projectId,config,principals,lead):await this.eligibleRecipient(message.projectId,config,principals);
         if(!current.recipient)return {allowed:false,reason:current.reason};
         if(current.recipient.sessionId!==packet.sessionId)return {allowed:false,reason:"LEADER_TARGET_CHANGED"};
         const state=await this.deps.packets!.leaderState(message.projectId,packet.sessionId,message.id);
@@ -242,6 +275,8 @@ export class LeaderResultNoticePump {
    * Packets (DEC-045 W1). Every open packet of the project is reconciled with what its message did (also after a Leader Session change, a
    * disabled switch or a lost recipient). Stale notices are withdrawn whatever the Leader is doing. When the Leader is idle, no person's
    * message waits, the recovery gate is open and the earliest waiting notice has waited out the debounce, the waiting notices become one packet.
+   * With squads that have a leader the same is done for each leader too, with what is that squad's; what a leader leaves lying, or cannot be given, is
+   * then told to the coordinator in a notice of its own.
    */
   private async packetCycle(projectId: string, config: LeaderResultNoticeConfig | undefined, principals: Principal[]): Promise<void> {
     const ports=this.deps.packets;
@@ -250,31 +285,54 @@ export class LeaderResultNoticePump {
     await ports?.syncMode(projectId,enabled&&config!.packets===true);
     const eligibility:Eligibility=enabled?await this.eligibleRecipient(projectId,config!,principals):{recipient:null,reason:"LEADER_NOTICES_DISABLED"};
     const target=config?.targets.find(value=>value.projectId===projectId);
+    const squads=enabled?await ports?.squads(projectId)??[]:[],route=this.router(projectId,squads);
     if (this.deps.ambiguity) {
-      try { await this.observeAmbiguity(projectId, eligibility, target?.level === "immediate"); }
+      try { await this.observeAmbiguity(projectId, eligibility, target?.level === "immediate", route); }
       catch (error) { this.deps.onError(error); }
     }
     if(!ports)return;
     const service=target?this.sender(principals,projectId,target.senderActorId):null;
+    const lanes:Lane[]=[{squad:null,eligibility}];
+    // A leader who cannot be checked is out of reach like any other; the coordinator and the other leaders go on getting theirs.
+    for(const squad of squads)lanes.push({squad,eligibility:await this.eligibleLeader(projectId,config!,principals,squad)
+      .catch((error):Eligibility=>{this.deps.onError(error);return {recipient:null,reason:LEADER_CHECK_FAILED};})});
+    const gone:Eligibility={recipient:null,reason:enabled?"SQUAD_LEADER_CHANGED":"LEADER_NOTICES_DISABLED"};
     for(const packet of await ports.openPackets(projectId)){
-      try{await this.reconcilePacket(projectId,packet,principals,eligibility,service);}
+      const at=lanes.find(lane=>nameOf(lane.squad)===packet.squad)?.eligibility??gone;
+      if(!at.recipient&&at.reason===LEADER_CHECK_FAILED)continue;
+      try{await this.reconcilePacket(projectId,packet,principals,at,service);}
       catch(error){this.deps.onError(error);}
     }
-    if(!eligibility.recipient||!service)return;
-    const recipient=eligibility.recipient;
-    const scanned = await this.scanCandidates(projectId), withdraw = scanned.withdraw;
-    const chosen = target?.level === "immediate" ? scanned.chosen.filter(item => item.level === "immediate") : scanned.chosen;
+    if(!service)return;
+    const ready=lanes.filter(lane=>lane.eligibility.recipient);
+    if(ready.length){
+      const due=await this.scanCandidates(projectId,route,ready.map(lane=>nameOf(lane.squad)));
+      for(const lane of ready){
+        const {chosen,withdraw}=due.get(nameOf(lane.squad))!;
+        // "Only the immediate ones" is said of the coordinator's share; a leader gets all of the squad's.
+        const wanted=!lane.squad&&target?.level==="immediate"?chosen.filter(item=>item.level==="immediate"):chosen;
+        try{await this.deliver(projectId,lane.squad,lane.eligibility.recipient!,wanted,withdraw,squads,principals,service);}
+        catch(error){this.deps.onError(error);}
+      }
+    }
+    if(enabled)await this.raiseUnsettled(projectId,lanes.slice(1),route);
+  }
+
+  /** What is due in one lane: the stale ones recorded, the others in one packet as soon as that Session can take it. */
+  private async deliver(projectId:string,squad:LedSquad|null,recipient:LeaderResultRecipient,chosen:LeaderNoticeCandidate[],withdraw:Due["withdraw"],
+    squads:LedSquad[],principals:Principal[],service:Principal):Promise<void>{
+    const ports=this.deps.packets!,mine=squad?{squad:squad.squad.name}:{};
     // Stale items are withdrawn (recorded, never read) whether or not a packet can be sent now; each batch is judged again in its transaction.
     for(let at=0;at<withdraw.length&&at<5*PACKET_ITEMS;at+=PACKET_ITEMS){
       const packetId=randomUUID();
       const built=await this.deps.workflow.execute(service,{type:"leader.noticePacket.build",projectId,operationId:randomUUID(),sessionId:recipient.sessionId,
-        packetId,messageId:randomUUID(),messageOperationId:randomUUID(),content:`Leader 通知包 ${packetId}：${Math.min(PACKET_ITEMS,withdraw.length-at)} 项通知已过时，已撤回，未送达。`,
+        packetId,...mine,messageId:randomUUID(),messageOperationId:randomUUID(),content:`Leader 通知包 ${packetId}：${Math.min(PACKET_ITEMS,withdraw.length-at)} 项通知已过时，已撤回，未送达。`,
         recipient:{receiverRoleId:recipient.receiverRoleId,receiverActorId:recipient.receiverActorId,senderActorId:recipient.senderActorId},
         noticeIds:[],debounceSeconds:0,withdraw:withdraw.slice(at,at+PACKET_ITEMS)} as never);
       if(built.status==="rejected"){this.noteBuildRejection(built);break;}
     }
     if(!chosen.length||!this.deps.canStartNative())return;
-    if((await ports.openPackets(projectId)).length)return;
+    if((await ports.openPackets(projectId)).some(packet=>packet.squad===nameOf(squad)))return;
     const state=await ports.leaderState(projectId,recipient.sessionId);
     if(state.busy||state.humanMessageQueued||!state.gateOpen)return;
     // An immediate notice (W5) does not wait out the debounce: the Leader is idle, no person's message waits and the gate is open, so this is the
@@ -283,9 +341,9 @@ export class LeaderResultNoticePump {
     const debounce=immediate?0:this.deps.packetDebounceSeconds??60;
     if(!immediate&&Math.max(...chosen.map(item=>item.waitedSeconds))<debounce)return;
     const packetId=randomUUID(),messageId=randomUUID(),operationId=randomUUID();
-    const content=packetContent(projectId,packetId,chosen);
+    const content=packetContent(projectId,packetId,chosen,squads,squad);
     const built=await this.deps.workflow.execute(service,{type:"leader.noticePacket.build",projectId,operationId:randomUUID(),sessionId:recipient.sessionId,
-      packetId,messageId,messageOperationId:operationId,content,
+      packetId,...mine,messageId,messageOperationId:operationId,content,
       recipient:{receiverRoleId:recipient.receiverRoleId,receiverActorId:recipient.receiverActorId,senderActorId:recipient.senderActorId},
       noticeIds:chosen.map(item=>item.noticeId),debounceSeconds:debounce,withdraw:[]} as never);
     if(built.status==="rejected"){this.noteBuildRejection(built);return;}
@@ -298,24 +356,72 @@ export class LeaderResultNoticePump {
       this.deps.onError(new Error(`leader packet build ${built.code}: ${built.message}`));
   }
 
-  /** Read waiting notices page by page (stale or undecidable ones in front never hide the later ones) until a packet is full. */
-  private async scanCandidates(projectId:string):Promise<{chosen:Array<LeaderNoticeCandidate>;withdraw:Array<{noticeId:string;reason:string}>}>{
-    const chosen:LeaderNoticeCandidate[]=[], withdraw:Array<{noticeId:string;reason:string}>=[];
-    for(let page=0;page<SCAN_PAGES&&chosen.length<PACKET_ITEMS;page++){
-      const { items } = await this.deps.packets!.candidates(projectId,{limit:SCAN_PAGE,offset:page*SCAN_PAGE});
-      for(const item of items){
-        if(chosen.length>=PACKET_ITEMS)break;
+  /**
+   * Read waiting notices page by page (stale or undecidable ones in front never hide the later ones) until every one of these lanes has a full packet.
+   * With squads, what waits for one of them does not use up the pages of the others: all that waits is read at once, and whose it is asked at once.
+   */
+  private async scanCandidates(projectId:string,route:Route|null,lanes:Array<string|null>):Promise<Map<string|null,Due>>{
+    const due=new Map<string|null,Due>(lanes.map(lane=>[lane,{chosen:[],withdraw:[]}]));
+    const size=route?SCAN_ALL:SCAN_PAGE;
+    for(let page=0;page<SCAN_PAGES&&[...due.values()].some(lane=>lane.chosen.length<PACKET_ITEMS);page++){
+      const { items } = await this.deps.packets!.candidates(projectId,{limit:size,offset:page*size}),to=await route?.(items);
+      for(const [at,item] of items.entries()){
+        const lane=due.get(to?.[at]??null);
+        if(!lane||lane.chosen.length>=PACKET_ITEMS)continue;
         const reason=await this.staleReason(projectId,item);
         if(reason==="unknown")continue;
-        if(reason)withdraw.push({noticeId:item.noticeId,reason});else chosen.push(item);
+        if(reason)lane.withdraw.push({noticeId:item.noticeId,reason});else lane.chosen.push(item);
       }
-      if(items.length<SCAN_PAGE)break;
+      if(items.length<size)break;
     }
-    return {chosen,withdraw};
+    return due;
+  }
+
+  /**
+   * Which squad's leader hears of each notice first, or null for the coordinator. None at all without a squad that has a leader. A Task is asked about once,
+   * and not for what happened before there was any leader: a project that never sent its digest notices has a pile of those.
+   */
+  private router(projectId:string,squads:LedSquad[]):Route|null{
+    if(!squads.length)return null;
+    const tasks=new Map<string,string|null>(),first=Math.min(...squads.map(s=>Date.parse(s.since)));
+    return async notices=>{
+      const theirs=notices.map(notice=>leaderHearsFirst(notice.kind)&&Date.parse(notice.occurredAt)>=first);
+      const ask=[...new Set(notices.filter((_,at)=>theirs[at]).map(notice=>notice.taskId))].filter(taskId=>!tasks.has(taskId));
+      if(ask.length){const found=await this.deps.packets!.leadersOf(projectId,ask);for(const taskId of ask)tasks.set(taskId,found.get(taskId)??null);}
+      return notices.map((notice,at)=>{
+        const squad=theirs[at]?squads.find(s=>s.squad.name===tasks.get(notice.taskId)):undefined;
+        return squad&&Date.parse(notice.occurredAt)>=Date.parse(squad.since)?squad.squad.name:null;
+      });
+    };
+  }
+
+  /** Tell the coordinator what a leader left lying too long or cannot be given; the notice itself stays the leader's. */
+  private async raiseUnsettled(projectId:string,leads:Lane[],route:Route|null):Promise<void>{
+    const ports=this.deps.packets!,now=this.deps.now?.()??Date.now(),out=new Set<string>();
+    for(const {squad,eligibility} of leads){
+      const name=nameOf(squad)!,key=`${projectId}:${name}`;
+      if(eligibility.recipient&&(await ports.leaderState(projectId,eligibility.recipient.sessionId)).gateOpen){this.outOfReach.delete(key);continue;}
+      if(!this.outOfReach.has(key))this.outOfReach.set(key,now);
+      if(now-this.outOfReach.get(key)!>=OUT_OF_REACH_MS)out.add(name);
+    }
+    const from=leads.length?leads.map(lane=>lane.squad!.since).reduce((a,b)=>a<b?a:b):null;
+    const open=await ports.unsettled(projectId,from),loose=open.filter(notice=>notice.heldBy===null),to=await route?.(loose);
+    for(const notice of open){
+      const name=notice.heldBy??to?.[loose.indexOf(notice)]??null;
+      if(name===null)continue;
+      const lead=leads.find(lane=>nameOf(lane.squad)===name)?.squad??null;
+      if([lead?.receiverActorId,notice.receiverActorId].some(actor=>actor&&notice.movedBy.includes(actor)))continue;
+      const why=raiseNow(notice,lead?.squad??null,!notice.reached&&out.has(name));
+      if(!why||await this.staleReason(projectId,notice))continue;
+      if(!this.deps.canWrite())return;
+      await ports.raise(projectId,notice.noticeId,name,why);
+    }
   }
 
   /** Why a waiting notice no longer needs to be read ("unknown": decide later), or null when it is still current. */
-  private async staleReason(projectId:string,item:LeaderNoticeCandidate):Promise<string|null|"unknown">{
+  private async staleReason(projectId:string,item:Pick<LeaderNoticeCandidate,"kind"|"noticeId"|"taskId"|"taskRevisionId"|"raised">):Promise<string|null|"unknown">{
+    // "Nobody dealt with it" is not said any more once somebody has. What the leader passed on, or was used, is told all the same.
+    if(item.kind==="squad_raised")return item.raised?.settled&&(item.raised.why==="unhandled"||item.raised.why==="unreachable")?"SQUAD_NOTICE_SETTLED":null;
     if(item.kind==="task_attention"){
       const state=await this.deps.store.attentionSourceCurrent(projectId,item.noticeId);
       return state==="current"?null:state==="expired"?"ATTENTION_SOURCE_EXPIRED":"unknown";
@@ -434,7 +540,24 @@ export class LeaderResultNoticePump {
     if(sessions.length>1)return {recipient:null,reason:"LEADER_SESSION_AMBIGUOUS",ambiguousSessions:sessions};
     if(!sessions.length)return {recipient:null,reason:"LEADER_SESSION_UNAVAILABLE"};
     if(sessions[0]!.id!==target.sessionId)return {recipient:null,reason:"LEADER_SESSION_MISMATCH"};
-    const session=sessions[0]!;
+    return this.reachable(projectId,sessions[0]!,sender,receiver);
+  }
+
+  /** A squad's leader: by the team file as it is now, not by decision authority, which a leader need not have. */
+  private async eligibleLeader(projectId:string,config:LeaderResultNoticeConfig,principals:Principal[],lead:LedSquad):Promise<Eligibility>{
+    const target=config.targets.find(value=>value.projectId===projectId);
+    if(!target)return {recipient:null,reason:"LEADER_TARGET_UNCONFIGURED"};
+    const sender=this.sender(principals,projectId,target.senderActorId);
+    const receiver=principals.find(p=>p.actorId===lead.receiverActorId&&hasPermission(p,projectId,"task"));
+    if(!sender)return {recipient:null,reason:"NOTICE_SENDER_UNAVAILABLE"};
+    if(!receiver)return {recipient:null,reason:"LEADER_RECEIVER_UNAVAILABLE"};
+    const session=(await this.deps.workflow.listRuntimeSessions(sender,projectId)).find(s=>s.id===lead.sessionId);
+    if(!session||session.state!=="ready"||session.roleId!==lead.receiverRoleId||!session.nativeThreadId||!session.nativeSessionId)
+      return {recipient:null,reason:"LEADER_SESSION_UNAVAILABLE"};
+    return this.reachable(projectId,session,sender,receiver);
+  }
+
+  private async reachable(projectId:string,session:RuntimeSessionRecord,sender:Principal,receiver:Principal):Promise<Eligibility>{
     if(!await this.deps.canExecuteSession(session))return {recipient:null,reason:"LEADER_EXECUTION_AUTHORITY_MISSING"};
     if(!await this.deps.hasMessageGrant({projectId,session,senderActorId:sender.actorId,receiverActorId:receiver.actorId}))
       return {recipient:null,reason:"MESSAGE_GRANT_MISSING"};
@@ -446,9 +569,10 @@ export class LeaderResultNoticePump {
     this.enabledSince = null;
     this.intervals.clear();
     this.reported.clear();
+    this.outOfReach.clear();
   }
 
-  private async observeAmbiguity(projectId: string, eligibility: Eligibility, immediateOnly: boolean): Promise<void> {
+  private async observeAmbiguity(projectId: string, eligibility: Eligibility, immediateOnly: boolean, route: Route | null): Promise<void> {
     const watch = this.deps.ambiguity!;
     const sessions = eligibility.recipient ? undefined : eligibility.ambiguousSessions;
     let alert = null;
@@ -481,7 +605,7 @@ export class LeaderResultNoticePump {
       if (now - since >= 5 * 60_000) {
         const legacyWaiting = await watch.legacyWaiting(projectId, immediateOnly);
         const packetWaiting = !legacyWaiting && this.deps.packets &&
-          (await this.scanCandidates(projectId)).chosen.some(item => !immediateOnly || item.level === "immediate");
+          (await this.scanCandidates(projectId, route, [null])).get(null)!.chosen.some(item => !immediateOnly || item.level === "immediate");
         if (legacyWaiting || packetWaiting) alert = {since: new Date(since).toISOString(), sessionIds: ids};
       }
     } else {

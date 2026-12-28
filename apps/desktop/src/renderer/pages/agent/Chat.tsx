@@ -68,12 +68,16 @@ export interface Speaker {
   /** Said by the head while the conversation itself does not know. Null: not known. */
   state: ProjectSessionState | null;
   troubles?: readonly SessionTrouble[] | undefined;
+  /** When the service asks the model again for what it was told. */
+  retryAt?: string | undefined;
 }
 /** What the conversation knows about itself, for the head of the page around it. */
 export interface ChatHead {
   offline: boolean;
-  /** A stop it comes back from by itself. */
+  /** A stop it comes back from by itself, or a wait until the service asks the model again. */
   resuming: boolean;
+  /** When it does. */
+  retryAt?: string | undefined;
   state: ProjectSessionState | null;
   /** It works and gets nowhere. */
   stuck: boolean;
@@ -141,10 +145,11 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   // Only a reading that says no takes the box away: one saved before this was read says nothing.
   const maySpeak = useResource("me").data?.mayMessage !== false;
   const busy = view?.session === "working";
+  const waitsToTry = !offline && !!who.retryAt && (view?.session ?? who.state) === "idle";
   const running = last?.turns.findLast(turn => turn.state === "running") ?? null;
   const { stop: stopping, byYou } = useStop(sessionId, busy, running && { id: running.id, runId: running.origin?.kind === "run" ? running.origin.id : undefined });
   // Stopping needs the right to decide on a Session, and for this one the grant to run it, which only the service knows.
-  const mayDecide = useResource("me").data?.mayRelease === true, refused = useResourceIf("recovery", sessionId).data?.mayInterrupt === false;
+  const mayDecide = useResource("me").data?.mayRelease === true, recovery = useResourceIf("recovery", sessionId).data, refused = recovery?.mayInterrupt === false;
   // One press with two buttons, under the head and in the box: only while the conversation is read, which says what there is to stop.
   const stops = busy && mayDecide && !refused && !offline ? stopping : undefined;
   const stoppedIds = [...byYou].join();
@@ -171,7 +176,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
     const reply = await ask("chat.send", { spaceId, target, content });
     return reply.ok ? null : reply.error;
   }, [spaceId, target, sessionId]);
-  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id));
+  const card = cardOf(hold, failure, !!failure && byYou.has(failure.turn.id), !!recovery?.halted);
   const { go, said, answer } = useGo(card, hold, failure?.turn.id ?? "", [...places.values()], say);
   const [sight, setSight] = useState<Sight>("none"), boxed = !footer && maySpeak;
   const latest: Latest | null = card && { hold, card, go, said, answer, boxed };
@@ -249,7 +254,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
   return (
     <ChatContext.Provider value={actions}><Changed.Provider value={changed}><Standing.Provider value={places}><CardSight.Provider value={setSight}>
     <div className="flex min-h-0 flex-1 flex-col" {...drop}>
-      {head({ offline, resuming: !busy && hold?.state === "resuming", state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
+      {head({ offline, resuming: !busy && (hold?.state === "resuming" || waitsToTry && !waiting), retryAt: waitsToTry && !waiting ? who.retryAt : undefined, state: hold?.state === "words" ? "idle" : view?.session ?? who.state, stuck: circling(now, offline) !== null, asks: waiting, asked: pending[0] ? askedAbout(pending[0]) : "", stopped: blockedOnYou, entries: last?.entries ?? [], turns: last?.turns ?? [] })}
       <Troubles troubles={troublesNow(now, offline)} stop={stops} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         <Trouble chat={chat} />
@@ -263,7 +268,7 @@ export function Chat({ who, target, head, onOpenAgent, onOpenTask, taskHere, abo
                 {view.older === "loading" && <p role="status" className="py-2 text-center text-label text-text-secondary">正在读更早的</p>}
                 {view.older === "paused" && <p className="py-2 text-center"><button type="button" className="rounded-sm text-label text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>接着读更早的</button></p>}
                 {view.older === "failed" && <p className="py-2 text-center text-label text-text-secondary">更早的没有读到。
-                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重试</button></p>}
+                  <button type="button" className="rounded-sm text-foreground hover:underline" onClick={() => void ask("chat.older", { spaceId, target })}>重读</button></p>}
               </>}
               after={(pending.length || outgoing.length) ? <div className={column}>
                 {pending.filter(item => !above?.has(pendingId(item))).map(item => <Question key={pendingId(item)} pending={item} talkTo={item.kind === "decision" && item.item.sessionId === sessionId ? target : undefined} online={link.state === "online"} onAnswered={(question, answer) => answered(item, question, answer)} />)}

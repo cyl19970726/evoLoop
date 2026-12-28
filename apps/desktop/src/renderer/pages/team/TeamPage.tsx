@@ -5,26 +5,31 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, LoaderCircle } from "lucide-react";
-import { stillWaiting, sessionsWaitingForYou, vendorOf, type TeamMember } from "../../../shared/team";
+import { stillWaiting, sessionsWaitingForYou, type TeamMember } from "../../../shared/team";
 import { stopWords } from "../../../shared/waiting";
-import { axisOf, stretchesOf, tasksOf, turnsOfEach, type DayTurn } from "../../../shared/team-day";
+import { axisOf, stretchesOf, tasksOf, turnsOfEach, withPast, type DayTurn } from "../../../shared/team-day";
 import { everyMinute, midnightOf } from "../../../shared/day";
 import { useLink, useResource, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
-import { memberNow, waitingForYou } from "../../shell/state";
+import { memberNow, triesAt, waitingForYou } from "../../shell/state";
+import { useUntil } from "../../shell/useUntil";
 import { Age, NothingYet } from "../ReadState";
 import { waitingInOrder, waitingSession, waitingSince, waitingTitle, type Waiting } from "../today/order";
 import { useForYou } from "../today/useForYou";
 import { useStops, type Stop } from "../today/useStops";
 import { Face } from "./Face";
+import { Parts, type Part } from "./Parts";
 import { Person } from "./Person";
 import { Handing } from "./Handing";
+import { usePlans } from "./Plans";
 import { RunsOn } from "./RunsOn";
 import { StopWords } from "./StopWords";
 import { Tabs, type Side } from "./Tabs";
 import { TodayWork } from "./TodayWork";
 import { useColumn } from "./useColumn";
+import { useLeadKnows } from "./useLeadKnows";
 import { useOfToday } from "./useOfToday";
+import { useVendor } from "./useVendor";
 import { WeekWork } from "./WeekWork";
 import { Bars, Hours, useTrack } from "./Track";
 
@@ -34,12 +39,13 @@ interface Row { member: TeamMember; turns: DayTurn[]; stop: Stop | null; asked: 
 
 /** What it is at now, in the colour of how that goes. Pressed, it opens what is meant. */
 function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAgent, onOpenTask, onToday }: { row: Row; waiting: ReadonlySet<string>; own: ReadonlySet<string>; offline: boolean; onOpenAgent: (id: string) => void; onOpenTask: (id: string) => void; onToday: () => void }) {
-  const { asks, stuck, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline;
+  const { asks, stuck, coming, now, word, dot } = memberNow(member, waiting, own, offline), works = now === "working" && !offline, zone = useZone();
+  useUntil(member.retryAt);
   const words = stop ? stopWords(stop.cause) : asks ? asked ? `等你定：${waitingTitle(asked)}` : "等你" : stuck || !works ? word : at ? at.title ?? (at.taskId ? "在做一个任务" : "在回一句话") : word;
   const task = !stop && !asks && !stuck && works ? at?.taskId : null;
   if (!words) return <span />;
   return (
-    <button type="button" title={words} onClick={() => task ? onOpenTask(task) : asks && !stop ? onToday() : onOpenAgent(member.id)}
+    <button type="button" title={[words, coming && !stop && !asks && triesAt(member.retryAt, zone)].filter(Boolean).join("，")} onClick={() => task ? onOpenTask(task) : asks && !stop ? onToday() : onOpenAgent(member.id)}
       className={`flex min-w-0 items-center gap-[9px] self-center rounded-sm text-left hover:underline ${stop ? "text-destructive" : asks || stuck ? "text-warning" : works ? "" : "text-text-secondary"}`}>
       <span aria-hidden="true" className={`size-[7px] flex-none rounded-full ${dot}`} /><span className="min-w-0 truncate">{words}</span>
     </button>
@@ -47,20 +53,17 @@ function Now({ row: { member, stop, asked, at }, waiting, own, offline, onOpenAg
 }
 
 /** One line for each that stands still, before everything else. */
-function Standing({ stop, members, zone, now, onOpenAgent }: { stop: Stop; members: readonly TeamMember[]; zone: string | null; now: number; onOpenAgent: (id: string) => void }) {
-  const lead = members.find(each => each.lead);
+function Standing({ stop, members, zone, now, onLead }: { stop: Stop; members: readonly TeamMember[]; zone: string | null; now: number; /** Null: there is nothing about it with the lead. */ onLead: (() => void) | null }) {
   return (
     <li className="flex items-center gap-3.5 rounded-lg border border-destructive py-2.5 pl-4 pr-3">
       <span aria-hidden="true" className="size-2 flex-none rounded-full bg-destructive" />
       <p className="min-w-0 flex-1 select-text text-pretty"><StopWords stop={stop} members={members} zone={zone} now={now} /></p>
-      <button type="button" onClick={() => onOpenAgent((lead ?? stop.member).id)} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">
-        看它怎么处理
-      </button>
+      {onLead && <button type="button" onClick={onLead} className="flex h-[30px] flex-none items-center rounded-md border border-line-strong px-3 text-label transition-colors duration-150 hover:bg-selected">看它怎么处理</button>}
     </li>
   );
 }
 
-export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
+export function TeamPage({ person, onSide, onPart, onPerson, onOpenAgent, onOpenTask, onToday }: { /** Whose column is open. */ person: string | null; onSide: (side: Side) => void; onPart: (part: Part) => void; onPerson: (memberId: string | null) => void; onOpenAgent: (memberId: string) => void; onOpenTask: (taskId: string) => void; onToday: () => void }) {
   const zone = useZone(), link = useLink().state, offline = link === "offline" || link === "stopped";
   const teamRead = useResource("team"), decisions = useResource("decisions").data, { stops, own } = useStops();
   const forYou = useForYou();
@@ -71,6 +74,7 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
   const [missed, setMissed] = useState(false), here = !!day, failed = dayRead.freshness === "failed" || dayRead.freshness === "saved";
   useEffect(() => { if (here) setMissed(false); else if (failed) setMissed(true); }, [here, failed]);
   const [track, room, fits] = useTrack();
+  const used = usePlans(clock), vendorFor = useVendor(clock), withTheirs = withPast(teamRead.data?.members ?? [], day?.owners), lead = withTheirs.find(member => member.lead), leadKnows = useLeadKnows(stops, lead);
   const team = teamRead.data, one = team?.members.find(member => member.id === person)?.id ?? null;
   const shut = useCallback(() => onPerson(null), [onPerson]), { body, beside, shut: close } = useColumn(one, shut);
   if (!team) return <><PageHead title="团队"><Tabs at="members" onGo={onSide} /></PageHead><NothingYet read={teamRead} thing="团队" /></>;
@@ -92,7 +96,7 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
   const axis = axisOf(rows.map(row => row.bars), start, now);
 
   const standing = (some: Stop[]) => some.length > 0 && (
-    <ul aria-label="停住的" className="flex flex-col gap-2">{some.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onOpenAgent={onOpenAgent} />)}</ul>
+    <ul aria-label="停住的" className="flex flex-col gap-2">{some.map(stop => <Standing key={stop.id} stop={stop} members={team.members} zone={zone} now={now} onLead={leadKnows(stop) ? () => onOpenAgent(lead!.id) : null} />)}</ul>
   );
   const all = (
     <section aria-label="谁在做什么" className="overflow-hidden rounded-lg border border-line-strong bg-card">
@@ -101,14 +105,14 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
       </div>
       <ul>
         {rows.map(row => {
-          const { member, bars } = row, count = tasksOf(row.turns);
+          const { member, bars } = row, count = tasksOf(row.turns), vendor = vendorFor(member);
           return (
             <li key={member.id} aria-label={member.name} className={`${columns} min-h-12 border-t border-border ${member.id === one ? "bg-selected" : ""}`}>
               <button type="button" data-opens={member.id} aria-expanded={member.id === one} onClick={() => member.id === one ? close() : onPerson(member.id)} className="group flex min-w-0 items-center gap-2.5 py-1 text-left">
                 <Face id={member.id} name={member.name} />
                 <span className="min-w-0 leading-[1.3]">
                   <b className="block truncate font-semibold group-hover:underline">{member.name}</b>
-                  {member.runtime && <span className="block truncate text-caption text-muted-foreground">{vendorOf(member.runtime)}</span>}
+                  {vendor && <span className="block truncate text-caption text-muted-foreground">{vendor}</span>}
                 </span>
               </button>
               <div className={`relative ${day ? "border-r border-text-secondary/55" : ""}`}>{zone && <Bars bars={bars} axis={axis} width={room} fits={fits} zone={zone} offline={offline} now={now} onOpenTask={onOpenTask} />}</div>
@@ -132,9 +136,10 @@ export function TeamPage({ person, onSide, onPerson, onOpenAgent, onOpenTask, on
         {one && !beside ? <Person key={one} id={one} now={now} onClose={close} onOpenAgent={onOpenAgent}>{standing(stops.filter(stop => stop.member.id === one))}<TodayWork id={one} now={now} onOpenTask={onOpenTask} /><WeekWork id={one} now={now} /></Person> : (
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
+              <div className="flex"><Parts at="today" onGo={onPart} /></div>
               {standing(stops)}
               {all}
-              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <><Handing clock={clock} onWork={() => onSide("work")} /><RunsOn now={now} zone={zone} /></>}
+              {one ? <><TodayWork key={one} id={one} now={now} onOpenTask={onOpenTask} /><WeekWork key={`week:${one}`} id={one} now={now} /></> : <><Handing clock={clock} onWork={() => onSide("work")} /><RunsOn now={now} zone={zone} members={withTheirs} used={used} /></>}
             </div>
           </div>
         )}

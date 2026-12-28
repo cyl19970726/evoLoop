@@ -1,9 +1,13 @@
 /** A Task that asks for an opinion has one question and no checklist. */
 import { useRef, useState, type ReactNode } from "react";
+import { LoaderCircle } from "lucide-react";
 import { useDraft, useSpace } from "../../data/hooks";
 import { writeDraft } from "../../data/draft";
 import { useNote } from "../../data/note";
 import { refusalWords } from "../agent/words";
+import { Reading, Spoken } from "../../shell/Reading";
+import { NotDone } from "../../shell/NotDone";
+import { Why } from "../../shell/Why";
 import type { Reply, CommandOutcome } from "../../../shared/bridge";
 import { keptThenSent, newSince, takenFor, wordsKey } from "./kept";
 import { checking, notReceived, readingBack, useKept, useStanding, useTaken } from "./send";
@@ -55,24 +59,25 @@ export function Opinion({ newer, handed, situation, taskId, deliveryId, question
     hold.press(typed.trim());
   };
   useOnScreen(taken || said || waitingFor ? [] : [at]);
+  const why = !online ? "现在离线，接上以后再发" : current === "old" && !newer ? "没读到最新的任务，先不能发" : null;
   return (
     <div className="flex flex-col gap-3">
-      <h2 className="text-heading">请你给意见</h2>
+      <h2 className="text-body font-semibold">{waitingFor && !taken && !said ? `等${waitingFor}后给意见` : "请你给意见"}</h2>
       {handed}
       <p className="select-text">{question.context}</p>
       <p className="select-text font-semibold">{question.question}</p>
-      {taken ? <><p role="status" className="text-text-secondary">{readingBack}</p><p className="select-text whitespace-pre-wrap">{taken.said[0]}</p></>
-        : said ? <p role="status" className="font-semibold">好了</p>
-        : waitingFor ? <p role="status" className="text-warning">等{waitingFor}后才能给意见</p> : <>
+      {taken ? <><Reading what={readingBack} /><p className="select-text whitespace-pre-wrap">{taken.said[0]}</p></>
+        : said || waitingFor ? null : <>
         <textarea ref={box} aria-label="你的意见" aria-invalid={wanted && !words.trim()} value={words} rows={4} maxLength={4000} readOnly={locked || hold.holding} onChange={event => { setWanted(false); setTrouble(null); setTyped(event.target.value); }}
           className="select-text rounded-md border border-line-strong aria-invalid:border-warning bg-transparent px-2.5 py-2 outline-none focus-visible:shadow-[var(--focus-ring)]" />
-        {!online && <p role="status" className="text-warning">现在离线，接上以后再发</p>}
-        {(newer || online && current === "old") && <p role="status" className="text-warning">{newer ?? "没读到最新的任务，先不能发"}</p>}
-        {hold.note && <p role="status" className="text-label text-text-secondary">{hold.note}</p>}
-        <button type="button" disabled={locked || !online || !!newer || current === "old" || hold.holding} onClick={press} className="h-[34px] self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50">发给它</button>
+        {hold.note && <p role="status" className="text-label">{hold.note}</p>}
+        <Why words={why}><button type="button" aria-disabled={!!why || undefined} disabled={!why && (locked || !!newer || hold.holding)} onClick={() => why || press()}
+          className={`flex h-[34px] items-center gap-2 self-start rounded-md bg-brand px-3.5 text-label font-semibold text-on-brand disabled:opacity-50 ${why ? "cursor-default opacity-50" : ""}`}>
+          {(busy || hold.holding) && <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}发给它</button></Why>
       </>}
-      {!busy && kept && <p role="status" className="text-label text-text-secondary">{checking}</p>}
-      {trouble && <p role="alert" className="text-label text-warning">{trouble}</p>}
+      {(busy || hold.holding) && <Spoken what={hold.holding ? "正在核对最新的" : "正在交"} />}
+      {!busy && kept && <Reading what={checking} />}
+      {trouble && <NotDone className="text-label">{trouble}</NotDone>}
     </div>
   );
 }

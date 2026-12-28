@@ -2,13 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
-import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, type Scene, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, sessionKey, taskId, at, read, step, words, turn, chatOf, type Scene, stood, open, pages, gate, stopped, failedChat, push, decided, request, toToday, now, pass, openWork } from "./desktop-pages-harness";
 
 // Today with one stopped agent, and a Task under way that is its.
 const stoppedDay = (recovery: unknown, tasks = [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }]) => ({
   chat: failedChat(), recovery, resources: {
     "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] }),
-    "resource:openWork": read({ tasks, more: false }),
+    "resource:openWork": openWork(tasks),
     "resource:closings": read({ day: "2026-01-01", tasks: [], more: false }),
   }, clock: "2026-01-01T09:00:00Z" });
 
@@ -372,6 +372,9 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
       const { page } = await open(t, dist, stoppedDay(recovery));
       await toToday(page);
       await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+      // Stopped is red on the bar at the top too, not the yellow of what may be going in circles.
+      assert.equal(await page.getByRole("status").filter({ hasText: "1 个停住了" }).locator("span[aria-hidden]").first().evaluate((element: Element) => getComputedStyle(element).color),
+        await page.evaluate(() => { const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const seen = getComputedStyle(probe).color; probe.remove(); return seen; }));
       await page.getByText(said).waitFor({ timeout: 3_000 });
       assert.equal(await page.getByText("没有等你的事").count(), 0);
       assert.equal(await page.getByRole("button", { name: "接着做", exact: true }).count(), 0);
@@ -379,7 +382,7 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     }
   });
 
-  await t.test("today: the number beside 正在做 is what is listed, with how many of them stand and for whom", async t => {
+  await t.test("today: 在做 counts what somebody is on; with one standing among the lines, the heading carries no number", async t => {
     const other = { id: uuid(301), title: "补一条验收", owner: uuid(101), state: "in_progress" };
     const { page } = await open(t, dist, stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } },
       [{ id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, other]));
@@ -387,8 +390,61 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     const doing = page.getByRole("region", { name: "正在做" });
     await doing.getByText("把导出改对").waitFor({ timeout: 3_000 });
     assert.match(await doing.getByRole("button", { name: /把导出改对/ }).innerText(), /开发甲 · 停住了/);
-    assert.match(await doing.getByRole("heading").innerText(), /正在做\s*2 件\s*开发甲停住了，其中 1 件停着/);
-    assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*2/);
+    assert.doesNotMatch(await doing.getByRole("heading").innerText(), /件/);
+    assert.match(await page.getByText("1 个停住了").locator("..").innerText(), /在做\s*1/);
+  });
+
+  // Theirs to go on with and they stand still: that comes before 返工, which the Task's own page and 目标与任务 go on saying.
+  await t.test("today: one that was sent back reads 停住了 once who does it has stopped", async t => {
+    const day = stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } });
+    const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map } });
+    await toToday(page);
+    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await row.getByText("停住了").waitFor({ timeout: 3_000 });
+    assert.match(await row.innerText(), /开发甲 · 停住了/);
+    assert.doesNotMatch(await row.innerText(), /返工/);
+    // And they are listed as stopped.
+    await page.getByText("1 个停住了").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today and 目标与任务: one that was sent back reads 返工 while it is made again too, though the map has it under way", async t => {
+    const map = read({ asOf: at(59), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "doing", working: true, since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    // Its row in the list of open work says it was sent back and not handed over again.
+    const row = { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress", at: { step: "做", waits: "work", since: at(7), by: sessionId, from: null, back: true } };
+    const day = stoppedDay({ gate: gate("open"), hold: null }, [row]);
+    // 正在做 says where it stands once the Task itself has been read.
+    const detail = read({ task: { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null,
+      deliveries: [], observations: [], closures: [], personalHandoff: null });
+    const { page } = await open(t, dist, { ...day, chat: chatOf([], []), resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail,
+      "resource:team": read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "working", sessionIds: [sessionId] }] }) } });
+    await toToday(page);
+    const doing = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await doing.getByText("返工").waitFor({ timeout: 3_000 });
+    assert.doesNotMatch(await doing.innerText(), /在做/);
+    await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /目标与任务/ }).click();
+    const list = page.getByRole("button", { name: "列表", exact: true });
+    await list.or(page.locator("main li button").first()).first().waitFor({ timeout: 5_000 });
+    if (await list.count() && await list.getAttribute("aria-pressed") === "false") await list.click();
+    await page.locator("main li button").filter({ hasText: "把导出改对" }).first().getByText("返工").waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("today: a map read before what was handed over again does not call the Task 返工", async t => {
+    const day = stoppedDay({ gate: gate("blocked"), hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了。", canRelease: false } });
+    const map = read({ asOf: at(10), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false, tasks: [{ id: taskId, title: "把导出改对", goalId: null,
+      stageId: null, place: "rework", since: at(7), waitingOn: null, waitingTaskId: null, owner: uuid(100), forYou: false, closed: false, useDueAt: null, sessionId: null, pullRequest: null }] });
+    // Handed over again after the map was read.
+    const detail = read({ task: { id: taskId, title: "把导出改对", owner: uuid(100), state: "in_progress" }, revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null,
+      deliveries: [{ id: uuid(700), createdAt: at(30), summary: "改好了", technicalResult: "passed" }], observations: [], closures: [], personalHandoff: null });
+    const { page } = await open(t, dist, { ...day, resources: { ...day.resources, "resource:goalMap": map, [`resource:task:${taskId}`]: detail } });
+    await toToday(page);
+    const row = page.getByRole("region", { name: "正在做" }).getByRole("button", { name: /把导出改对/ });
+    await row.getByText("停住了").waitFor({ timeout: 3_000 });
+    await page.waitForFunction((key: string) => (window as any).subscribed.includes(key), `resource:task:${taskId}`, { timeout: 3_000 });
+    await page.waitForTimeout(200);
+    assert.doesNotMatch(await row.innerText(), /返工/);
   });
 
   await t.test("what a release takes up again is what the stopped Turn began with, not the last thing put into it", async t => {
@@ -409,6 +465,20 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     await button.and(page.getByTitle("点了以后让它接着做刚才停下的那件。")).waitFor({ timeout: 3_000 });
     await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "登录页移动端修复" } }));
     await button.and(page.getByTitle("点了以后让它接着做「登录页移动端修复」。")).waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("what stopped was at a Task by the service's own note: only the Task's name is said, not the note with its number", async t => {
+    const note = `任务「订单导出加备注列」（${uuid(300)}）派给你了，派的人：owner。`, origin = { kind: "message", id: uuid(91), taskId: uuid(300), taskRevisionId: null, initiatingActorId: "owner" };
+    const chat = chatOf([{ ...words("q", note), origin }, step(1)], [turn({ state: "failed", failure: { category: "connection_lost", summary: "lost", message: "stream disconnected" } })], { session: "blocked" });
+    const { page } = await open(t, dist, { ...stoppedDay({ ...stopped(true), causeTaskId: uuid(300) }), chat });
+    const button = page.getByRole("button", { name: "接着做", exact: true });
+    await button.and(page.getByTitle("点了以后让它接着做刚才停下的那件。")).waitFor({ timeout: 3_000 });
+    await push(page, `resource:task:${uuid(300)}`, read({ task: { id: uuid(300), title: "订单导出加备注列：按门店分开导出时也带上", owner: uuid(100), state: "in_progress" },
+      revision: { id: "r1", acceptance: "", createdAt: at(1) }, proposal: null, deliveries: [], observations: [], closures: [], personalHandoff: null }));
+    // Whole: a name is not cut where the note was.
+    await button.and(page.getByTitle("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。")).waitFor({ timeout: 3_000 });
+    await toToday(page);
+    await page.getByRole("region", { name: "等你" }).getByText("点了以后让它接着做「订单导出加备注列：按门店分开导出时也带上」。", { exact: true }).waitFor({ timeout: 3_000 });
   });
 
   await t.test("words withdrawn while the agent is stopped leave a line, as they do while it is busy", async t => {
@@ -471,6 +541,29 @@ test("the desktop pages: question cards, words sent, and today's stopped agents"
     // Read again, and it is still at it.
     await push(page, "chat", { kind: "snapshot", snapshot: read(running) });
     await stop.waitFor({ timeout: 3_000 });
+  });
+
+  await t.test("turned back for want of a connection: said until there is one, and nothing goes by itself; turned back for another reason: it stays", async t => {
+    const { page, sent } = await open(t, dist, { chat: chatOf([words("q", "看一下")], [turn()]) });
+    const box = page.getByRole("textbox", { name: "给开发甲发消息" }), cut = "现在连不上服务，没有发送，草稿还在。", other = "这个会话现在接不了。";
+    const refused = (error: object) => page.evaluate((why: object) => { (window as any).fails = { "chat.send": why }; }, error);
+    // Making contact, the keychain perhaps: the box takes words as ever.
+    await push(page, "link", { state: "connecting", keychain: true });
+    await refused({ code: "OFFLINE", message: cut });
+    await box.fill("接上以后我自己发");
+    await box.press("Enter");
+    await page.getByText(cut).waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "online", chat: true });
+    await page.getByText(cut).waitFor({ state: "detached", timeout: 3_000 });
+    assert.equal(await box.inputValue(), "接上以后我自己发");
+    assert.equal((await sent("chat.send")).length, 1, "not sent for them");
+    await push(page, "link", { state: "connecting" });
+    await refused({ code: "SESSION_BUSY", message: other });
+    await box.press("Enter");
+    await page.getByText(other).waitFor({ timeout: 3_000 });
+    await push(page, "link", { state: "online", chat: true });
+    await page.waitForTimeout(150);
+    assert.equal(await page.getByText(other).count(), 1);
   });
 
   await t.test("offline, nothing is said to be going on, and Enter says why nothing was sent", async t => {
@@ -698,7 +791,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const tasks = Array.from({ length: 300 }, (_, n) => ({ id: uuid(1000 + n), title: `事项 ${n + 1}`, state: "in_progress", owner: uuid(100), updatedAt: at(1), createdAt: at(1) }));
     const finished = Array.from({ length: 30 }, (_, n) => ({ ...tasks[n]!, id: uuid(2000 + n), title: `办完 ${n + 1}`, state: "done" }));
     const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
-    const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
+    const { page } = await open(t, dist, { resources: { "resource:openWork": openWork(tasks), "resource:closings": read({ day, tasks: finished, more: false }) } });
     await page.getByRole("navigation", { name: "入口" }).getByRole("button", { name: /今天/ }).click();
     const doing = page.getByRole("region", { name: "正在做" }), done = page.getByRole("region", { name: "今天上线的" });
     await doing.getByRole("button", { name: "还有 292 件" }).click();
@@ -717,7 +810,7 @@ test("the desktop pages: keys in the chat, what could not be read, and what stay
     const task = (n: number, state: string) => ({ id: uuid(3000 + n), title: `重读 ${n + 1}`, state, owner: uuid(100), updatedAt: at(1), createdAt: at(1) });
     const doing = Array.from({ length: 8 }, (_, n) => task(n, "in_progress")), finished = Array.from({ length: 24 }, (_, n) => task(8 + n, "done"));
     const day = await (async () => { const { page } = await open(t, dist, {}); return page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(new Date())); })();
-    const { page } = await open(t, dist, { resources: { "resource:openWork": read({ tasks: doing, more: false }), "resource:closings": read({ day, tasks: finished, more: false }) } });
+    const { page } = await open(t, dist, { resources: { "resource:openWork": openWork(doing), "resource:closings": read({ day, tasks: finished, more: false }) } });
     await toToday(page);
     // Those being done are read, and the done ones shown: whether something of one could not be looked at is only in its own record.
     await page.waitForFunction(() => new Set((window as any).subscribed.filter((key: string) => key.startsWith("resource:task:"))).size === 32, undefined, { timeout: 3_000 });

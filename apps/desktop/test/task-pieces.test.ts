@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headingOf, piecesOf } from "../src/renderer/pages/task/pieces";
+import { headingOf, piecesOf, readOf } from "../src/renderer/pages/task/pieces";
 
 const project = "00000000-0000-4000-8000-000000000001", url = "https://github.com/example/shop/pull/12";
 const doc = (n: number) => ({ artifactRef: `document:00000000-0000-4000-8000-00000000070${n}@00000000-0000-4000-8000-00000000080${n}`,
@@ -22,6 +22,20 @@ test("the pull request goes by its number and title, the others by what the Task
   // A piece named after its kind is not said twice.
   assert.deepEqual(said(pieces), [["PR", "#12 订单按月导出", "#12 订单按月导出"], ["文档", "装法说明", "文档「装法说明」"], ["链接", null, "链接"]]);
   assert.deepEqual(pieces![0]!.pull, { number: 12, url, state: "open" });
+});
+
+test("of a read that failed only what cannot change since is still said of how it stands; of another repository's number nothing", () => {
+  const status = (state: string, stale: boolean) => [{ number: 12, stale, snapshot: { number: 12, url, title: "订单按月导出", state } }] as never;
+  const of = (state: string, stale: boolean) => readOf(status(state, stale), main);
+  assert.deepEqual(of("open", false), { title: "订单按月导出", state: "open" });
+  // It may have been merged, or opened again, since it was last read.
+  assert.deepEqual(of("open", true), { title: "订单按月导出", state: "unread" });
+  assert.deepEqual(of("closed", true), { title: "订单按月导出", state: "unread" });
+  assert.deepEqual(of("merged", true), { title: "订单按月导出", state: "merged" });
+  assert.equal(readOf(status("merged", false), { number: 12, url: "https://github.com/example/other/pull/12" }), null);
+  // Asked after and not had at all is said; not asked after yet is not.
+  assert.deepEqual(readOf([{ number: 12, stale: true, snapshot: null }] as never, main), { title: null, state: "unread" });
+  assert.equal(readOf([], main), null);
 });
 
 test("a title not read, or read of another repository's number, leaves the number", () => {

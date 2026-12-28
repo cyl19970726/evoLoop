@@ -34,6 +34,8 @@ export interface RoleRuntimeViewDeps {
 }
 
 const claudeDir = /(^|\/)\.claude\/skills\//;
+/** Codex reads `.agents/skills`; `.claude/skills` belong to Claude. */
+export const codexReads = (skill: Pick<DiscoveredSkill, "source" | "location">): boolean => skill.source === "evoloop" || !claudeDir.test(skill.location.replace(/^~\//, ""));
 const ownPlugins = new Set(["evoloop", "project", "personal"]);
 
 function fileSkill(skill: DiscoveredSkill, selection: RoleSkillSelection, delivery: (selected: boolean) => RoleRuntimeSkill["delivery"]): RoleRuntimeSkill {
@@ -115,8 +117,8 @@ export async function roleRuntimeView(deps: RoleRuntimeViewDeps, principal: Prin
       mcpServers = listing.mcpServers ?? [];
       if (listing.errors.length) notes.push(`部分列表未读到：${listing.errors.join("、")}`);
     } else {
-      // Without Codex's own list: the `.agents/skills` it reads; `.claude/skills` belong to Claude.
-      skills = discovery.skills.filter(skill => skill.source === "evoloop" || !claudeDir.test(skill.location.replace(/^~\//, "")))
+      // Without Codex's own list.
+      skills = discovery.skills.filter(codexReads)
         .map(skill => fileSkill(skill, selection, selected => !selected ? "none" : skill.source === "evoloop" ? "role_context" : "native"));
     }
   } else {

@@ -1,6 +1,6 @@
 /**
- * 目标与任务 (canvas boards Goals, GoalZoom; the way of docs/frontend/pages/journey.md). One canvas: the whole, and one goal of it at a size that can be read. The same
- * Tasks as a list beside it.
+ * 目标与任务 (canvas boards Goals, GoalZoom, GoalDone; the way of docs/frontend/pages/journey.md). Three to look at: each goal on a line of its stations (走到哪);
+ * one canvas of all the Tasks, the whole and one goal of it at a size that can be read; the same Tasks as a list.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -21,11 +21,14 @@ import { Pop, popRoom } from "./goals/Pop";
 import { Search } from "./goals/Search";
 import { stuck, type Stuck } from "./goals/stuck";
 import { StuckList, stuckWide } from "./goals/StuckList";
+import { namedStates } from "./goals/Road";
+import { roadsOf, stateCounts, type StationState } from "./goals/stations";
+import { RoadView } from "./goals/RoadView";
 import { TaskList } from "./goals/TaskList";
 import { fit, focusOn, toWorld, type Point, type Size, type View } from "./goals/view";
 import { keep, recall, recalled, type Where } from "./goals/where";
 import { Whole } from "./goals/Whole";
-import { Age, NothingYet } from "./ReadState";
+import { Age, AsOf, NothingYet } from "./ReadState";
 
 /** Narrower than this, 卡住的 is opened over the canvas instead of standing beside it: what is left beside it has to hold the whole at `leastWhole`. */
 const besideFrom = 1000;
@@ -76,42 +79,58 @@ function useComeBack(drawn: boolean, find: (taskId: string) => HTMLElement | nul
 }
 
 /** The first time, a few milliseconds go by until it is known where the reader was: nothing is drawn that would then jump. */
-export function GoalsPage({ onOpenTask }: { onOpenTask: (taskId: string) => void }) {
+interface Ways { onOpenTask: (taskId: string) => void; onOpenAgent: (memberId: string) => void }
+export function GoalsPage(ways: Ways) {
   const { id: spaceId } = useSpace(), [first, setFirst] = useState(() => recalled(spaceId));
   useEffect(() => { if (first) return; let left = false; void recall(spaceId).then(where => { if (!left) setFirst(where); }); return () => { left = true; }; }, [first, spaceId]);
-  return first ? <Page first={first} onOpenTask={onOpenTask} /> : null;
+  return first ? <Page first={first} {...ways} /> : null;
 }
-function Page({ first, onOpenTask }: { first: Where; onOpenTask: (taskId: string) => void }) {
+function Page({ first, onOpenTask, onOpenAgent }: { first: Where } & Ways) {
   const { id: spaceId } = useSpace(), zone = useZone(), read = useResource("goalMap"), [calm, region, until] = useCalm(read.data), map = useStands(calm), live = useStands(read.data), mover = useRef<Mover | null>(null), [where, change, write] = useWhere(first, mover);
-  const [find, setFind] = useState<string | null>(null), { list, onlyOpen } = where;
+  const [find, setFind] = useState<string | null>(null), { view, onlyOpen } = where;
+  // A station was pressed with the keyboard: it goes there with the drawing that opens.
+  const arriving = useRef(false);
+  // The state pressed in the head of 走到哪: its stations are lit.
+  const [lit, setLit] = useState<StationState | null>(null);
+  // Before there is a goal there is no station to count.
+  const counts = useMemo(() => view === "road" && map?.goals.length ? stateCounts(roadsOf(map)) : null, [view, map]);
   // Where 卡住的 is opened from in a narrow window: in the head, so it lies over nothing of the canvas.
   const [stuckAt, setStuckAt] = useState<HTMLElement | null>(null);
   const count = map && !map.truncated ? { all: map.tasks.length, open: map.tasks.filter(task => isShown(task, { onlyOpen: true })).length } : null;
-  const found = useMemo(() => { const looked = find?.trim().toLowerCase(); return map && looked ? map.tasks.filter(task => isShown(task, { onlyOpen }) && task.title.toLowerCase().includes(looked)) : null; }, [map, find, onlyOpen]);
+  // 走到哪 has no 只看没落地的 to be seen in its head, so nothing is left out of what is looked for there.
+  const narrowed = onlyOpen && view !== "road";
+  const found = useMemo(() => { const looked = find?.trim().toLowerCase(); return map && looked ? map.tasks.filter(task => isShown(task, { onlyOpen: narrowed }) && task.title.toLowerCase().includes(looked)) : null; }, [map, find, narrowed]);
   const openPage = useCallback((taskId: string) => { if (keyed()) leftBy.set(spaceId, taskId); else leftBy.delete(spaceId); onOpenTask(taskId); }, [spaceId, onOpenTask]);
   // Opened with the keyboard: it goes into the card.
   const byKeys = useRef(false);
-  const openHere = useCallback((task: GoalMapTask) => { byKeys.current = keyed(); change({ list: false, goal: goalOf(map, task), task: task.id, one: null }); }, [map, change]);
-  const toggle = "selected-mark flex h-7 items-center rounded-[5px] px-3 text-label text-text-secondary transition-colors duration-150 hover:text-foreground";
+  const openHere = useCallback((task: GoalMapTask) => { byKeys.current = keyed(); change({ view: "canvas", goal: goalOf(map, task), task: task.id, one: null, station: null }); }, [map, change]);
+  const toStation = useCallback((goalId: string, station: string | null) => { arriving.current = keyed(); change({ view: "canvas", goal: goalId, task: null, one: null, station }); }, [change]);
+  const toGoal = useCallback((goalId: string) => toStation(goalId, null), [toStation]);
+  const toggle = "selected-mark flex h-7 items-center rounded-[5px] px-2 min-[1100px]:px-3 text-label text-text-secondary transition-colors duration-150 hover:text-foreground";
   const chip = "selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label transition-colors duration-150 hover:bg-selected";
   return (
     <div className="appear flex min-h-0 flex-1 flex-col">
       <PageHead title="目标与任务" wraps actions={map && <>
         <span ref={setStuckAt} className="mr-1.5 flex empty:hidden" />
-        <button type="button" aria-pressed={!onlyOpen} onClick={() => change({ onlyOpen: false })} className={chip}>全部{count && <span className="font-normal tabular-nums text-muted-foreground">{count.all}</span>}</button>
-        <button type="button" aria-pressed={onlyOpen} onClick={() => change({ onlyOpen: true })} className={`${chip} ml-1.5`}>只看没落地的{count && <span className="font-normal tabular-nums text-muted-foreground">{count.open}</span>}</button>
-        <span className="ml-1.5"><Search value={find} onValue={setFind} found={list ? null : found ?? []} onTask={task => { setFind(null); openHere(task); }} /></span>
+        {view === "road" ? counts && namedStates.map(([state, name, mark]) => <button key={state} type="button" aria-pressed={lit === state} onClick={() => setLit(before => before === state ? null : state)} className={`${chip} mr-1.5`}>
+          <span aria-hidden="true" className={`size-[7px] flex-none rounded-full border ${mark}`} />{name}<span className="font-normal tabular-nums text-muted-foreground">{counts[state]}</span></button>) : <>
+          <button type="button" aria-pressed={!onlyOpen} onClick={() => change({ onlyOpen: false })} className={chip}>全部{count && <span className="font-normal tabular-nums text-muted-foreground">{count.all}</span>}</button>
+          <button type="button" aria-pressed={onlyOpen} onClick={() => change({ onlyOpen: true })} className={`${chip} ml-1.5`}>只看没落地的{count && <span className="font-normal tabular-nums text-muted-foreground">{count.open}</span>}</button>
+        </>}
+        <span className="ml-1.5"><Search value={find} onValue={setFind} found={view === "list" ? null : found ?? []} onTask={task => { setFind(null); openHere(task); }} /></span>
       </>}>
         {map && <div role="group" aria-label="看法" className="window-still flex flex-none items-center rounded-[7px] border border-line-strong p-[3px]">
-          <button type="button" aria-pressed={!list} onClick={() => change({ list: false })} className={toggle}>画布</button>
-          <button type="button" aria-pressed={list} onClick={() => change({ list: true, only: null })} className={toggle}>列表</button>
+          <button type="button" aria-pressed={view === "road"} onClick={() => change({ view: "road" })} className={toggle}>走到哪</button>
+          <button type="button" aria-pressed={view === "canvas"} onClick={() => change({ view: "canvas" })} className={toggle}>画布</button>
+          <button type="button" aria-pressed={view === "list"} onClick={() => change({ view: "list", only: null })} className={toggle}>列表</button>
         </div>}
-        {until ? <span role="status" className="whitespace-nowrap text-caption text-warning">{zone ? `内容截至 ${readTime(until, zone)}` : "没读到最新的"}</span> : <Age read={read} />}
+        {until ? <AsOf words={zone ? `截至 ${readTime(until, zone)}` : "没读到最新的"} /> : <Age read={read} />}
       </PageHead>
       {!map ? <NothingYet read={read} thing="任务" /> : (
         <div ref={region} className="flex min-h-0 flex-1 flex-col">
-          {list ? <Listed map={map} where={where} change={change} find={find ?? ""} byKeys={byKeys} onOpenTask={openPage} />
-            : <Drawn map={map} live={live ?? map} where={where} change={change} write={write} mover={mover} byKeys={byKeys} found={found} stuckAt={stuckAt} onOpenTask={openPage} onTask={openHere} />}
+          {view === "list" ? <Listed map={map} where={where} change={change} find={find ?? ""} byKeys={byKeys} onOpenTask={openPage} />
+            : view === "road" ? <RoadView map={map} kept={where.road} onRest={road => write({ road })} mover={mover} lit={lit} onGoal={toGoal} onStation={toStation} onOpenAgent={onOpenAgent} />
+            : <Drawn map={map} live={live ?? map} where={where} change={change} write={write} mover={mover} byKeys={byKeys} found={found} stuckAt={stuckAt} arriving={arriving} onOpenTask={openPage} onTask={openHere} />}
         </div>
       )}
     </div>
@@ -138,9 +157,9 @@ function Listed({ map, where, change, find, byKeys, onOpenTask }: { map: GoalMap
   return <TaskList key={where.only ?? "all"} map={map} now={now} onlyOpen={where.onlyOpen} only={where.only} onAll={() => { byKeys.current = keyed(); at.current = 0; change({ only: null, listTop: 0 }); }} byKeys={byKeys} find={find} top={where.listTop} onTop={onTop} onOpen={onOpenTask} />;
 }
 
-function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt, onOpenTask, onTask }: {
+function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt, arriving, onOpenTask, onTask }: {
   map: GoalMap; /** What was read last: the canvas may wait for the hand to rest, the card of one Task does not. */ live: GoalMap;
-  where: Where; change: (part: Partial<Where>) => void; write: (part: Partial<Where>) => void; mover: RefObject<Mover | null>; byKeys: RefObject<boolean>; found: readonly GoalMapTask[] | null; stuckAt: HTMLElement | null; onOpenTask: (taskId: string) => void; onTask: (task: GoalMapTask) => void;
+  where: Where; change: (part: Partial<Where>) => void; write: (part: Partial<Where>) => void; mover: RefObject<Mover | null>; byKeys: RefObject<boolean>; found: readonly GoalMapTask[] | null; stuckAt: HTMLElement | null; arriving: RefObject<boolean>; onOpenTask: (taskId: string) => void; onTask: (task: GoalMapTask) => void;
 }) {
   const now = useMinute(), members = useResource("team").data?.members ?? [], { onlyOpen } = where;
   const [all, setAll] = useState<Size | null>(null), frame = useRef<HTMLDivElement>(null);
@@ -150,7 +169,8 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
     const watching = new ResizeObserver(() => flushSync(look)); watching.observe(element);
     return () => watching.disconnect();
   }, []);
-  const [lit, setLit] = useState<string | null>(null), [open, setOpen] = useState(false), goalByKeys = useRef(false);
+  const [lit, setLit] = useState<string | null>(null), [open, setOpen] = useState(false), goalByKeys = useRef(arriving.current);
+  useEffect(() => { arriving.current = false; }, [arriving]);
   const items = useMemo(() => stuck(map, now), [map, now]);
 
   // Gone, or never there: the whole.
@@ -162,10 +182,11 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   const askedAll = useRef(false), homeAll = useCallback((seen: Size, bounds: Box) => askedAll.current ? fitted(seen, bounds) : homeWhole(seen, bounds), []);
   const whole = useMemo(() => overviewFor(map, { onlyOpen }, shape, width), [map, onlyOpen, shape, width]);
   const one = useMemo(() => goal === undefined ? null : zoomed(map, goal, { onlyOpen }, shape), [map, goal, onlyOpen, shape]), drawn = one ?? whole;
+  const asked = where.station, there = asked ? one?.groups.find(group => group.stage?.id === asked)?.card : undefined;
   const anchors = useMemo(() => anchorsOf(drawn), [drawn]), spots = useMemo(() => spotsOf(drawn), [drawn]), mini = useMemo(() => miniOf(drawn), [drawn]);
 
   const toGoal = useCallback((id: string | null) => {
-    goalByKeys.current = keyed() && !!document.activeElement?.closest(".goal-canvas, [aria-label=卡住的]"); setHover(null); change({ goal: id, one: null, task: null });
+    goalByKeys.current = keyed() && !!document.activeElement?.closest(".goal-canvas, [aria-label=卡住的]"); setHover(null); change({ goal: id, one: null, task: null, station: null });
     // All of it was for that look: coming back shows the whole as at first. Moved by hand since, it is the reader's place and is kept.
     if (askedAll.current) { askedAll.current = false; if (mover.current?.untouched) write({ whole: null }); }
   }, [change, write, mover]);
@@ -173,10 +194,10 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   const leftGoal = useRef<string | null>(null);
   const toWhole = useCallback((fresh: boolean) => {
     if (goal !== undefined && keyed() && document.activeElement?.closest(".goal-canvas")) leftGoal.current = goal ?? "";
-    setHover(null); change({ goal: undefined, task: null, one: null, ...fresh ? { whole: null } : {} });
+    setHover(null); change({ goal: undefined, task: null, one: null, station: null, ...fresh ? { whole: null } : {} });
   }, [change, goal]);
   const press = useCallback((task: GoalMapTask) => { setHover(null); if (goal === undefined || goalOf(map, task) !== goal) onTask(task); else { byKeys.current = keyed(); change({ task: task.id }); } }, [goal, map, change, onTask, byKeys]);
-  const toList = useCallback((only: TaskPlace) => { setHover(null); byKeys.current = keyed(); change({ list: true, only, listTop: 0, task: null }); }, [change, byKeys]);
+  const toList = useCallback((only: TaskPlace) => { setHover(null); byKeys.current = keyed(); change({ view: "list", only, listTop: 0, task: null }); }, [change, byKeys]);
   // What is lit has to be seen: all of the drawing, beside the list where that lies over a narrow canvas.
   const light = (item: Stuck | null) => {
     setLit(item?.id ?? null);
@@ -209,7 +230,7 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   // The page of a Task opened from the card, or from the drawing.
   useComeBack(!!size, taskId => document.querySelector<HTMLElement>("[data-pop] [data-open]") ?? document.querySelector<HTMLElement>(`.goal-canvas [data-task="${taskId}"]`));
   // Only the drawing it opened takes the keyboard with it, not the next one.
-  useEffect(() => { goalByKeys.current = false; byKeys.current = false; });
+  useEffect(() => { if (size) goalByKeys.current = false; byKeys.current = false; });
 
   const [hover, setHover] = useState<{ task: GoalMapTask; x: number; y: number } | null>(null);
   const onHover = useCallback((over: GoalMapTask | null, element: Element | null) => {
@@ -238,18 +259,18 @@ function Drawn({ map, live, where, change, write, mover, byKeys, found, stuckAt,
   return (
     <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
       {size && (
-        <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(one.card) : homeAll} start={kept && restored(kept, size, anchors, chosen, roomFor(popRoom))} onRest={rest} onZoom={onZoom}
+        <Canvas key={`${one ? `goal:${goal}` : "whole"}${onlyOpen ? ":open" : ""}`} size={size} bounds={drawn.bounds} home={one ? homeOne(there ?? one.card) : homeAll} start={kept && restored(kept, size, anchors, chosen, roomFor(popRoom))} onRest={rest} onZoom={onZoom}
           anchors={anchors} spots={spots} mini={mini} lit={!!on} handle={handle}
           onWhole={() => { if (one) toWhole(true); else { askedAll.current = true; mover.current?.home(); } }} small={!one && size.w < miniFrom}
           show={task && box ? { anchor: chosen!, box, right: popRoom } : null}>
-          {one ? <One drawn={one} truncated={map.truncated} now={now} chosen={task?.id ?? null} on={on} onGoal={toGoal} onTask={press} onHere={here} focus={goalByKeys.current} />
-            : <Whole drawn={whole} all={whole.shown} truncated={map.truncated} now={now} on={on} onGoal={toGoal} onTask={press} onList={toList} onHover={onHover} />}
+          {one ? <One map={map} asked={asked} drawn={one} truncated={map.truncated} now={now} chosen={task?.id ?? null} on={on} onGoal={toGoal} onTask={press} onHere={here} focus={goalByKeys.current} />
+            : <Whole map={map} drawn={whole} all={whole.shown} truncated={map.truncated} now={now} on={on} onGoal={toGoal} onTask={press} onList={toList} onHover={onHover} />}
         </Canvas>
       )}
       {hover && <span className="pointer-events-none absolute z-10 max-w-[300px] -translate-x-1/2 -translate-y-full truncate rounded-md border border-line-strong bg-card px-2.5 py-1.5 text-label shadow-md" style={{ left: hover.x, top: hover.y - 6 }}>{hover.task.title}</span>}
       {task && <Pop key={task.id} focus={byKeys.current} task={task} map={live} now={now} members={members} onOpen={() => onOpenTask(task.id)} onTask={onTask} onClose={close} />}
       {goal === undefined && all && (wide || open) && <StuckList items={items} lit={lit} onLight={light} onTask={id => { const found = map.tasks.find(item => item.id === id); if (found) onTask(found); }} onGoal={toGoal} />}
-      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span className="font-normal tabular-nums text-warning">{items.length}</span></button>, stuckAt)}
+      {goal === undefined && all && !wide && stuckAt && createPortal(<button type="button" aria-expanded={open} aria-pressed={open} onClick={() => setOpen(value => !value)} className="selected-mark flex h-[30px] items-center gap-2 whitespace-nowrap rounded-md border border-line-strong px-2.5 text-label hover:bg-selected">卡住的<span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" /><span className="font-normal tabular-nums">{items.length}</span></button>, stuckAt)}
     </div>
   );
 }

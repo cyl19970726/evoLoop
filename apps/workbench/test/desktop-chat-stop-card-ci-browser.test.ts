@@ -2,7 +2,7 @@
 // See desktop-pages-harness.ts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { modulePath, skip, sessionId, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, pass, toToday } from "./desktop-pages-harness";
+import { modulePath, skip, uuid, sessionId, sessionKey, at, read, step, words, turn, chatOf, stood, open, pages, gate, stopped, failedChat, push, pass, toToday } from "./desktop-pages-harness";
 
 const goOn = "接着刚才停下的地方做完。";
 const recoveryKey = `resource:recovery:${sessionId}`;
@@ -33,6 +33,7 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
   await t.test("on the card while its head is in sight, in the box when it is not, never both; nothing is written above the box", async t => {
     const { page, sent } = await open(t, dist, { chat: longChat(), recovery: stopped(true) });
     await card(page).getByRole("heading", { name: "连不上模型" }).waitFor({ timeout: 5_000 });
+    await page.locator("main header").getByRole("button", { name: "停住了：连不上模型" }).waitFor({ timeout: 5_000 });
     await inCard(page);
     assert.deepEqual(await where(page), { all: 1, card: 1, box: 0 });
     assert.equal(await form(page).getByText(/停住|停下了|先排着/).count(), 0, "nothing about the stop by the box");
@@ -110,6 +111,14 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await card(page).getByRole("alert").filter({ hasText: "这里不能发消息。" }).waitFor({ timeout: 5_000 });
   });
 
+  await t.test("somebody else asked for the stop: the card says it was stopped; where nobody did, that it broke off", async t => {
+    for (const [halted, title] of [[true, "这一轮被停掉了"], [false, "这一轮没做完就中断了"]] as const) {
+      const chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" });
+      const { page } = await open(t, dist, { chat, recovery: { gate: { ...gate("blocked"), causeState: "interrupted", failureCategory: null }, halted, causeTaskId: null, hold: null } });
+      await card(page).getByRole("heading", { name: title }).waitFor({ timeout: 5_000 });
+    }
+  });
+
   await t.test("one's own stop: where it stopped, and the button says go on", async t => {
     const chat = chatOf([words("q", "把导出跑过"), step(1)], [turn({ state: "interrupted" })], { session: "blocked" });
     const { page, sent } = await open(t, dist, { chat, recovery: { gate: gate("blocked"), hold: null, onWords: true } });
@@ -144,6 +153,14 @@ test("the desktop pages: the one button of a stop", { skip, timeout: 120_000 }, 
     await card(page).getByRole("heading", { name: "正在接上" }).waitFor({ timeout: 5_000 });
     assert.equal(await goButtons(page).count(), 0);
     assert.equal(await page.getByText(/停住|停下了/).count(), 0, "it is not said to have stopped, on the card or at the head");
+  });
+
+  await t.test("beside its name the sidebar says what the head says: on its way, and no red dot", async t => {
+    const team = read({ members: [{ id: "m1", name: "开发甲", roleId: uuid(100), chat: { sessionKey }, sessionId, state: "blocked", sessionIds: [sessionId] }] });
+    const { page } = await open(t, dist, { chat: failedChat(), recovery: held({ canRelease: false, recovers: true }), resources: { "resource:team": team } });
+    const row = page.getByRole("button", { name: /^开发甲\s*正在接上$/ });
+    await row.waitFor({ timeout: 5_000 });
+    assert.doesNotMatch(await row.locator("span[aria-hidden='true']").first().getAttribute("class") ?? "", /destructive/);
   });
 
   await t.test("why it stands not read yet: only the mark that turns, and after ten seconds why it stopped", async t => {
@@ -214,7 +231,7 @@ test("the desktop pages: the head says since when the service has been gone", { 
   await pass(page, 10_500);
   await page.locator("main header").getByRole("status").filter({ hasText: "离线 16:58" }).waitFor({ timeout: 3_000 });
   assert.equal(await page.getByRole("status").filter({ hasText: "离线 16:58" }).count(), 1, "not said a second time at the bottom left");
-  const retry = page.locator("main header").getByRole("button", { name: "重试" });
+  const retry = page.locator("main header").getByRole("button", { name: "再试" });
   assert.equal(await retry.evaluate((element: Element) => getComputedStyle(element).opacity), "0");
   // The page was opened with the mouse, so focus put there by a script is not the keyboard's: it is walked to, from the status before it.
   await page.locator("main header").getByRole("button", { name: "离线 16:58" }).focus();

@@ -1,6 +1,5 @@
 /** A stopped agent on 今天: the person can set it going right here, or is told why it stands; one that goes in circles can be stopped here. */
 import { useEffect, useRef } from "react";
-import { AlertTriangle } from "lucide-react";
 import type { ChatTarget } from "../../../shared/bridge";
 import type { TeamMember } from "../../../shared/team";
 import { useChat, useResource, useResourceIf } from "../../data/hooks";
@@ -25,7 +24,8 @@ export function useSetGoing(stop: Pick<Stop, "sessionId" | "cause">, target: Cha
   const failed = lastStop(rows);
   const hold = useHold(target, stop.sessionId, true, stoppedWork(rows, failed, view?.older !== "end"), waitingWords(rows, view?.outgoing ?? []));
   // What the card of the stopped Turn is headed with in its chat.
-  const cause = failed ? stoppedWords(failed.turn).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
+  const asked = !!useResourceIf("recovery", stop.sessionId).data?.halted;
+  const cause = failed ? stoppedWords(failed.turn, false, asked).title : stop.cause ?? (view || chat.freshness === "failed" ? "没读到原因" : null);
   // Pressed before the chat is read, nothing would be said to go on with.
   const unread = !view && chat.freshness !== "failed";
   return { cause, hold: hold && unread ? { ...hold, releasing: true } : hold };
@@ -43,7 +43,7 @@ export function StopCard({ stop, chat, slots, onOpenAgent }: { stop: Stop; chat:
   return (
     <section ref={settles} aria-label={`${stop.member.name}停住了`} className="appear flex flex-col gap-3 rounded-lg border border-line-strong p-3.5">
       <h3 className="flex items-center gap-2.5 font-semibold">
-        <AlertTriangle size={14} aria-hidden="true" className="flex-none text-warning" />
+        <span aria-hidden="true" className="size-[7px] flex-none rounded-full bg-destructive" />
         <span><button type="button" className={name} onClick={() => onOpenAgent(stop.member.id)}>{stop.member.name}</button> 停住了{cause && `：${cause}`}</span>
       </h3>
       {hold && <>
@@ -76,7 +76,7 @@ function StuckRow({ stuck: { member, since, words, percent }, onOpenAgent }: { s
       <button type="button" className={`${name} flex-none`} onClick={() => onOpenAgent(member.id)}>{member.name}</button>
       <div className="min-w-0 flex-[1_1_240px] text-label text-text-secondary">
         <p className="select-text text-pretty">{words}</p>
-        {note && <p role="alert" className="text-warning">{note}</p>}
+        {note && <p role="alert" className="flex items-center gap-1.5 text-foreground"><span aria-hidden="true" className="size-1.5 flex-none rounded-full bg-warning" />{note}</p>}
       </div>
       {percent !== undefined && <Memory percent={percent} />}
       <button type="button" className={small} onClick={() => onOpenAgent(member.id)}>去看</button>

@@ -15,9 +15,12 @@ type Missing = { code: string } | null | undefined;
 /** The goal map says it waits for the person, or is for them now. */
 export const forThePerson = (task: Pick<GoalMapTask, "place" | "forYou">): boolean => task.place === "waiting_you" || task.forYou;
 
-/** The Tasks a decision or a question is listed for: each stands there as the card of it. */
-export const carded = (decisions: DecisionsForMe | null | undefined): Set<string> =>
-  new Set((decisions?.items ?? []).flatMap(item => (item.kind === "task_question" || item.kind === "decision_request") && item.taskId ? [item.taskId] : []));
+/** The Tasks a decision or a question is listed for, each with when the first of them was asked: it stands there as the card of it. */
+export function carded(decisions: DecisionsForMe | null | undefined): Map<string, string> {
+  const asked = new Map<string, string>();
+  for (const item of decisions?.items ?? []) if ((item.kind === "task_question" || item.kind === "decision_request") && item.taskId && !(asked.get(item.taskId)! <= item.at)) asked.set(item.taskId, item.at);
+  return asked;
+}
 
 /**
  * The Tasks that wait for the person and are not already on the list: those the goal map says wait for them or are for them now (real use
@@ -76,6 +79,10 @@ export function stopState(code: string | null, causeState: string | null, mayRel
  */
 export const sinceStop = (read: Reading<ResourceTypes["recovery"]> | undefined): ResourceTypes["recovery"] | null =>
   read?.data && (read.freshness === "current" || read.data.gate?.phase === "blocked") ? read.data : null;
+
+/** It comes back by itself, or is doing so: marked by the service while it is held, and plain without a mark in the three phases it is coming back in. */
+export const comingBack = (phase: string | undefined, blocked: boolean, recovers: boolean | undefined): boolean =>
+  blocked && !!recovers || phase === "retrying" || phase === "reworking" || phase === "message_pending";
 
 /** What can be done about a stop, from what is read of it since. Null: not read. */
 export function stateOfStop(known: ResourceTypes["recovery"] | null, mayRelease: boolean | undefined): StopState | null {

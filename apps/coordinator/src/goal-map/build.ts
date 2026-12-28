@@ -80,11 +80,13 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   // Under way, and nobody is at it.
   const nothing = place === "doing" && !atWork ? cameToNothing(task) : null, toLead = nothing === "merged" || nothing === "stuck";
   // The pages call the lead 统筹 and nothing else (docs/frontend/principles.md).
-  const person = (id: string | null, kind: string) => id ? lookup.name(id) : kind === "leader" ? "统筹" : null;
-  let waitingOn: string | null = null;
+  let waitingOn: string | null = null, waitingActorId: string | null = null;
+  // Whoever follows a Task up may have written a Role there.
+  const somebody = (id: string) => { waitingActorId = lookup.role(id) === null ? id : null; return lookup.name(id); };
+  const person = (id: string | null, kind: string) => id ? somebody(id) : kind === "leader" ? "统筹" : null;
   if (place === "used" || place === "cancelled") waitingOn = null;
-  else if (place === "handed_over") waitingOn = !closed && facts.useBy ? lookup.name(facts.useBy) : null;
-  else if (byAsk) waitingOn = lookup.name(facts.ask!.from);
+  else if (place === "handed_over") waitingOn = !closed && facts.useBy ? somebody(facts.useBy) : null;
+  else if (byAsk) waitingOn = somebody(facts.ask!.from);
   else if (waitingTaskId) waitingOn = lookup.title(waitingTaskId);
   // The list still names the role the Task belongs to.
   else if (toLead) waitingOn = person(null, "leader");
@@ -109,7 +111,7 @@ export function goalMapTask(facts: GoalMapTaskFacts, reader: GoalMapReader, look
   const checkedBy = task.delivery?.observationActorId, checker = checkedBy ? lookup.name(checkedBy) : null;
   return {
     id: task.taskId, title: task.title, goalId: task.goal?.goalId ?? null, stageId: task.stage?.stageId ?? null,
-    place, since, waitingOn, waitingTaskId, owner: task.owner ?? null,
+    place, since, waitingOn, waitingActorId, waitingTaskId, owner: task.owner ?? null,
     forYou: place === "waiting_you" || toUse, forYouTo: toUse ? "use" : toAccept ? "accept" : null,
     closed: task.taskState === "done" || task.taskState === "cancelled" || closed,
     useDueAt: place === "handed_over" && !closed ? facts.useDueAt : null,

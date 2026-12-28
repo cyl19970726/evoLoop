@@ -1,4 +1,5 @@
 // A made-up day of twenty agents, for the tests of 团队 and for the pictures of it.
+import { squadDecides, squadUp, teamChannels, type Channel, type Squad } from "@evoloop/contracts/team-spec";
 import { read, uuid } from "./desktop-pages-harness";
 
 /** `9:05` on the day of the tests, by the clock of the project. */
@@ -34,7 +35,8 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
   ];
   const day = { day: "2026-01-01", zone: "Asia/Shanghai", turns, owners: { [uuid(290)]: uuid(107), [uuid(291)]: null }, after: { task: 900, message: 900 }, whole: true };
   return { decisions: [{ kind: "decision_request", id: uuid(500), title: "退款几天到账", detail: "", proposedBy: "B 群助手", at: at("13:50"), taskId: null, options: ["1 天", "3 天"], version: 1, sessionId: of(3) }],
-    resources: { "resource:team": read({ members }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
+    // What one signs with is a word of its own in the team file: neither the Role nor the Session.
+    resources: { "resource:team": read({ members }), "resource:teamFile": read({ sender: null, members: members.map(({ name, roleId, sessionId }, n) => ({ name, roleId, sessionId, actorId: `as-${n}` })), squads: [], lines: null, leadersHear: null }), "resource:teamDay": { ...read(day), readAt: at("14:41") },
       "resource:health": read({ disk: { freeBytes: 9.97 * 1024 ** 3, minimumBytes: 10 * 1024 ** 3 }, backup: { state: "ok", lastGoodAt: at("5:30") } }),
       "resource:goalMap": read({ asOf: at("14:41"), today: "2026-01-01", timeZone: "Asia/Shanghai", goals: [], stages: [], truncated: false,
         tasks: [stands(401, "成员计数修复", "used"), stands(406, "登录页修复", "waiting_other", { waitingOn: "独立体验" }), stands(407, "设置页加搜索", "doing")] }),
@@ -43,7 +45,9 @@ export function aDay({ night = false } = {}): { decisions: unknown[]; resources:
         { provider: "codex", model: "gpt-5.6", results: [tried("run-commands", "has", 0), tried("open-pages", "lacks", 0, "职责没有配浏览器")] },
         { provider: "codex", model: "gpt-5.6", results: [tried("edit-code", "has", -8), tried("see-images", "unsure", -8)] },
         { provider: "claude", model: "claude-opus-5-6", results: [tried("ask-in-turn", "has", 0)] }] }),
-      [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("15:00"), publication: null, actorId: uuid(100), updatedAt: at("12:41") } }),
+      [`resource:roleStanding:${uuid(105)}`]: read({ provider: "codex", model: "gpt-5.6", lacks: [{ capability: "open-pages", until: null }] }),
+      [`resource:taskFollowUp:${uuid(408)}`]: read({ followUp: { actionTaken: "已让它先看布局那条测试。", nextCheckAt: at("15:00"), publication: null, actorId: "as-0", updatedAt: at("12:41") } }),
+      [`resource:taskTold:${uuid(408)}`]: read({ told: [{ sessionId: of(0), at: at("12:36") }] }),
       [`resource:recovery:${of(6)}`]: read({ causeTaskId: uuid(408), gate: { phase: "blocked", version: 3, causeId: uuid(600), causeState: "failed", resumeMessageId: null, blockedSince: at("12:36"), failureCategory: "connection_lost" }, hold: { code: "RECOVERY_BLOCKED", reason: "会话停住了，要放行。", canRelease: true } }) } };
 }
 
@@ -60,7 +64,7 @@ export function itsWork(): ReturnType<typeof aDay> {
     work(415, "发货单换格式", "真用过", "use", "10:00", { by: "小林", dueAt: at("18:00", 3) }),
   ];
   return { ...day, resources: { ...day.resources, "resource:openWork": { ...read({ tasks, more: false }), readAt: at("14:41") }, "resource:closings": read({ day: "2026-01-01", zone: "Asia/Shanghai", tasks: [], came: 15, more: false }),
-    [`resource:taskFollowUp:${uuid(410)}`]: read({ followUp: { actionTaken: "叫过一次，试完登录页就接。", nextCheckAt: null, publication: null, actorId: uuid(100), updatedAt: at("13:20") } }),
+    [`resource:taskFollowUp:${uuid(410)}`]: read({ followUp: { actionTaken: "叫过一次，试完登录页就接。", nextCheckAt: null, publication: null, actorId: "as-0", updatedAt: at("13:20") } }),
     "resource:goalMap": { ...map, data: { ...map.data, tasks: [...map.data.tasks, stands(405, "退款几天到账，怎么答", "waiting_you", { since: at("13:50"), forYou: true }), stands(403, "登录页移动端修复", "waiting_other", { waitingOn: "独立体验" })] } } } };
 }
 /** And all there is of the one that waits longest, for the column beside the list (board 56). */
@@ -75,4 +79,53 @@ export function itsTask(): ReturnType<typeof itsWork> {
     ack: { method: "direct", actorId: recipientActorId, observerActorId: recipientActorId, evidence: "", sourceRef: null, at: at(taken) }, actorId: recipientActorId, reason: "", updatedAt: at(taken) });
   const pull = { number: 12, stale: false, error: null, fetchedAt: at("14:41"), snapshot: { number: 12, title: "修交接报错", url, state: "open", headBranch: "a", baseBranch: "main", headSha: sha, commitCount: 1, checks: [{ name: "单测", status: "success", detailsUrl: null }, { name: "页面", status: "pending", detailsUrl: null }] } };
   return { ...day, resources: { ...day.resources, [`resource:task:${id}`]: read(task), [`resource:taskAssignment:${id}`]: read({ assignment: given(410, 5, "agent-dev", "9:20") }), [`resource:taskAssignment:${uuid(405)}`]: read({ assignment: given(405, 3, "agent-group-b", "12:50") }), [`resource:taskPullRequests:${id}`]: { ...read({ projectId: uuid(1), items: [pull], note: null }), readAt: at("14:41") } } };
+}
+
+/** What eight of them can do (board 64): most were tried, two need what they have not, one names a skill that is not there, and one skill is had by two. */
+export function itsAbilities(): ReturnType<typeof aDay> {
+  const day = aDay(), { members } = (day.resources["resource:team"] as { data: { members: Array<{ roleId: string; runtime: { provider: string; model: string } }> } }).data, eight = members.slice(0, 8), role = (n: number) => uuid(100 + n);
+  const has: Record<number, string[]> = { 0: ["see-images", "run-commands", "ask-in-turn"], 2: ["see-images"], 3: ["see-images"], 4: ["see-images"], 5: ["edit-code", "run-commands", "see-images"], 6: ["edit-code", "run-commands", "see-images"], 7: ["see-images", "open-pages", "run-commands"] };
+  const lacks: Record<number, string[]> = { 5: ["open-pages"], 6: ["open-pages"], 1: ["see-images"] };
+  const carries: Record<number, string[]> = { 0: ["evoloop-workflow"], 1: ["evoloop-workflow"], 2: ["evoloop-workflow", "shop-lookup"], 3: ["evoloop-workflow", "shop-lookup", "shop-refund"], 4: ["evoloop-workflow", "shop-lookup"], 5: ["evoloop-workflow"], 6: ["evoloop-workflow"], 7: ["evoloop-workflow", "seat-browser"] };
+  const said: Record<string, string> = { "evoloop-workflow": "Use the business CLI to take an assignment through its delivery and the next step.", "shop-lookup": "给一个单号，说出这一单现在的状态。用于客人来问的时候。", "shop-refund": "登记一笔退款", "seat-browser": "打开自己在做的页面，亲眼看" };
+  const settings = [{ roleId: role(5), spec: { needs: ["edit-code", "run-commands", "open-pages"] } }, { roleId: role(6), spec: { needs: ["edit-code", "run-commands", "open-pages"] } }, { roleId: role(7), spec: { needs: ["see-images", "open-pages"] } },
+    { roleId: role(4), spec: { skills: ["evoloop-workflow", "shop-lookup", "shop-refund"], needs: ["ask-in-turn"] } }, { roleId: role(1), spec: null }];
+  const skills = eight.map((_, n) => ({ roleId: role(n), skills: (carries[n] ?? []).map(name => ({ name, source: "evoloop", description: said[name], contentHash: "b".repeat(64) })), missing: n === 4 ? ["shop-refund"] : [] }));
+  const each = Object.fromEntries(eight.flatMap(({ runtime }, n) => [
+    [`resource:roleTrials:${role(n)}`, read({ items: [{ ...runtime, results: [...(has[n] ?? []).map(name => tried(name, "has", -7)), ...(lacks[n] ?? []).map(name => tried(name, "lacks", -7, "没有配浏览器"))] }] })],
+    ...lacks[n] ? [[`resource:roleStanding:${role(n)}`, read({ ...runtime, lacks: lacks[n]!.map(capability => ({ capability, until: null })) })] as const] : [],
+  ]));
+  return { ...day, resources: { ...day.resources, "resource:team": read({ members: eight }), "resource:roleSettings": read({ items: settings }), "resource:roleSkills": read({ commit: "a".repeat(40), items: skills }), ...each } };
+}
+
+type Written = Array<{ name: string; title: string; lead: string | null; members: string[] }>;
+/** What the client keeps of the squads and of who may write to whom, by the rules of the contract. */
+const filed = (into: Written, channels: Channel[] = []) => {
+  const squads = into.map(({ lead, ...one }): Squad => ({ ...one, ...lead !== null && { lead } }));
+  return { leadersHear: into.some(one => one.lead !== null) ? true : null, squads: into.map((one, n) => ({ ...one, decides: squadDecides(squads[n]!), up: squadUp(squads[n]!) })),
+    lines: teamChannels({ squads, channels, notices: { to: "统筹", sender: "as-service", level: "all" } }).map(line => "between" in line ? { between: line.between, always: line.within === "project" } : { from: line.from, to: line.to }) };
+};
+/** What eight of them said to each other today (board 83), and what they asked the person. `squads`: whether it is written who belongs together. */
+export function itsTalk({ squads = true } = {}): ReturnType<typeof aDay> {
+  const day = aDay(), { data: all } = day.resources["resource:team"] as { data: { members: Array<{ id: string; name: string; roleId: string; sessionId: string }> } }, members = all.members.slice(0, 8), signs = (n: number) => `as-${n}`, of = (n: number) => uuid(200 + n);
+  let count = 0;
+  const said = (from: string, to: number, time: string) => ({ id: uuid(3000 + ++count), at: at(time), from, sessionId: of(to) }), many = (n: number, from: number, to: number) => Array.from({ length: n }, (_, k) => said(signs(from), to, `9:${String(k % 60).padStart(2, "0")}`));
+  const early = [...many(22, 2, 3), ...many(8, 4, 2), ...many(11, 2, 0), ...many(17, 5, 6), ...many(3, 5, 0), ...many(1, 6, 2), ...many(5, 0, 2), ...many(2, 1, 0), said("as-stranger", 2, "9:10"), said("as-stranger", 5, "9:11"), said("as-service", 5, "9:12"), said("as-me", 0, "9:13")];
+  const last = [said(signs(5), 0, "12:50"), said(signs(7), 5, "13:22"), said(signs(0), 5, "13:30"), said(signs(3), 2, "13:40"), said(signs(2), 0, "14:12")];
+  const words = ["测试库起不来，磁盘满了", "付完款找不到订单在哪，键盘弹出来的时候按钮被挡住了，往下滚也滚不到，要先收起键盘才看得见", "先清旧的测试库，再接着做", "客人要便宜一点，价目表里没有这一档", "客人要便宜 15%，价目表没有这一档"];
+  const { data } = day.resources["resource:teamDay"] as { data: object }, asked = day.decisions[0] as object;
+  return { ...day, resources: { ...day.resources, "resource:team": read({ members }), "resource:teamDay": { ...read({ ...data, said: [...early, ...last] }), readAt: at("14:41") }, "resource:me": read({ mayRelease: true, mayMessage: true, actorId: "as-me" }),
+    "resource:teamFile": read({ sender: "as-service", members: members.map(({ name, roleId, sessionId }, n) => ({ name, roleId, sessionId, actorId: signs(n) })),
+      ...filed(squads ? [{ name: "reception", title: "接待组", lead: "A 群助手", members: ["B 群助手", "C 群助手"] }, { name: "dev", title: "开发组", lead: "开发甲", members: ["开发乙", "独立体验"] }] : []) }),
+    "resource:decisions": read({ observedAt: at("14:41"), items: [{ ...asked, proposedBy: signs(3) }], recentlyExpired: [],
+      recentlyAnswered: [{ id: uuid(501), title: "导出要不要带备注", question: "", state: "answered", proposedBy: signs(5), taskId: null, sessionId: of(5), turnId: null, answer: "带", reason: null, answeredBy: "as-me", at: at("12:30"), askedAt: at("12:10"), expiresAt: null, defaultAnswer: null, expiryNote: null, category: null, delivery: null }] }),
+    ...Object.fromEntries([...early, ...last].map(({ id }, n) => [`resource:messageWords:${id}`, read({ words: words[n - early.length] ?? "早上说的一句" })])) } };
+}
+/** The same day with who belongs together written down (board 42), and the open work of it. `into`: other squads than these three. `channels`: who may write to whom besides. */
+export function itsSquads(into?: Written, channels?: Channel[]): ReturnType<typeof itsTalk> {
+  const talk = itsTalk({ squads: false }), work = itsWork().resources, day = talk.resources["resource:teamDay"] as { data: { said: object[] } }, file = talk.resources["resource:teamFile"] as { data: object };
+  const more = (n: number, from: number, to: number) => Array.from({ length: n }, (_, k) => ({ id: uuid(3500 + from * 20 + k), at: at(`10:${10 + k}`), from: `as-${from}`, sessionId: uuid(200 + to) }));
+  return { ...talk, resources: { ...talk.resources, ...Object.fromEntries(["openWork", "goalMap", "closings"].map(name => [`resource:${name}`, work[`resource:${name}`]])), [`resource:taskFollowUp:${uuid(410)}`]: work[`resource:taskFollowUp:${uuid(410)}`],
+    "resource:teamDay": { ...day, data: { ...day.data, said: [...day.data.said, ...more(6, 2, 5), ...more(3, 7, 2)] } },
+    "resource:teamFile": { ...file, data: { ...file.data, ...filed(into ?? [{ name: "reception", title: "接待组", lead: "A 群助手", members: ["B 群助手", "C 群助手"] }, { name: "dev", title: "开发组", lead: "开发甲", members: ["开发乙"] }, { name: "trial", title: "体验组", lead: null, members: ["独立体验"] }], channels) } } } };
 }

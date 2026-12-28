@@ -9,6 +9,7 @@ import type { SceneProps, SceneTab } from "../session/slot";
 import { shownRange, tabsOf } from "./entry";
 import { Files, type Folds } from "./Files";
 import { Pr } from "./Pr";
+import { Tabstrip } from "./Tabstrip";
 import { workShown } from "../../../shared/work";
 import { PreviewTab } from "./Preview";
 import { TerminalTab } from "./Terminal";
@@ -23,7 +24,7 @@ function mark(view: ReturnType<typeof workShown>): [typeof CircleDot, string] {
   if (view.marks.includes("red")) return [CircleX, "text-destructive"];
   if (view.tone === "yours") return [CircleDot, "text-warning"];
   if (view.tone === "done") return [CircleCheck, "text-(--role-green)"];
-  return view.tone === "idle" ? [CircleDashed, ""] : [CircleDot, "text-running"];
+  return view.tone === "idle" || view.tone === "stopped" ? [CircleDashed, ""] : [CircleDot, "text-running"];
 }
 
 /** What the 任务 tab is opened with. Its body reads the application's data, which this half does not: whoever puts the half there gives it. */
@@ -89,7 +90,7 @@ function Side(props: Props) {
   return (
     <section aria-label="现场" data-session={props.sessionId} className="flex h-full min-h-0 min-w-0 flex-col">
       <div className="window-drag flex h-12 flex-none items-stretch border-b border-border pl-2 pr-2.5">
-        <div role="tablist" aria-label="现场页签" className="window-still flex min-w-0 overflow-x-auto">
+        <Tabstrip label="现场页签" chosen={tab}>
           {tabs.map(key => {
             const [name, Icon] = key === "pr" && work ? ["任务", WorkIcon] as const : names[key];
             return (
@@ -99,14 +100,14 @@ function Side(props: Props) {
               </button>
             );
           })}
-        </div>
+        </Tabstrip>
         <div className="window-still ml-auto flex items-center">
           <IconButton compact label={props.wide ? "缩回右半边" : "放大右半边"} icon={props.wide ? <ArrowDownLeft aria-hidden="true" /> : <ArrowUpRight aria-hidden="true" />} onClick={() => props.onWide(!props.wide)} />
           <IconButton compact label="收起右半边" icon={<X aria-hidden="true" />} onClick={props.close} />
         </div>
       </div>
       <div role="tabpanel" aria-label={tab === "pr" && work ? "任务" : names[tab][0]} className="flex min-h-0 flex-1 flex-col">
-        {none ? <p className="px-4 py-3 text-small text-text-secondary">{none}</p> : <>
+        {none ? <p className="px-4 py-3 text-small">{none}</p> : <>
           {tab === "preview" && <PreviewTab props={props} port={port} setPort={setPort} />}
           {tab === "changes" && <Changes props={props} range={range} picked={wanted} bare={bare} choose={next => { setFromWork(false); setPicked(next); }} read={listed} focus={focus} />}
           {tab === "terminal" && <TerminalTab props={props} port={next => { setPort(next); to("preview"); }} />}

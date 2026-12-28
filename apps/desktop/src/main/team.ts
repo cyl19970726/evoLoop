@@ -4,7 +4,7 @@
  * recorded anywhere: the one that moved last is taken the first time, and kept until it is closed.
  */
 import type { Page } from "@evoloop/contracts";
-import type { ProjectSessionState } from "@evoloop/contracts/project-events";
+import type { ProjectSessionState, StoredProjectEvent } from "@evoloop/contracts/project-events";
 import type { RoleRecord } from "@evoloop/contracts/roles";
 import type { SeatSummary } from "@evoloop/contracts/seats";
 import type { ObservedSession, SessionDirectory, SessionTrouble } from "@evoloop/contracts/session-observation";
@@ -42,7 +42,7 @@ export async function readSeats(api: Api, projectId: string): Promise<SeatSummar
 }
 
 /** Kept beside a saved list. Raise it when who is listed changes, or what is told of each: a list saved by another rule is read again, though the service told of nothing. */
-export const teamRule = 3;
+export const teamRule = 4;
 
 /** `before`: the list as this computer has it, for the Sessions already chosen. */
 export async function readTeam(api: Api, projectId: string, before: TeamView | null = null): Promise<TeamView> {
@@ -77,7 +77,7 @@ export function teamOf(roles: RoleRecord[], sessions: ObservedSession[], board: 
       // With one seat, what the Sessions before still ask is this agent's: it stays on its page after a change of main Session.
       const before = own.length === 1 ? open.map(session => id(session.key)).filter(session => session !== current) : [];
       members.push({ id: seat.seatId, name: seat.name, roleId: role.id, chat: { seatId: seat.seatId }, sessionId: current, state: current ? states.get(current) ?? null : null,
-        sessionIds: [...current ? [current] : [], ...before], ...wrong(seat), ...runs(role, sessions.find(session => id(session.key) === current)) });
+        sessionIds: [...current ? [current] : [], ...before], ...wrong(seat), ...seat.retryAt && { retryAt: seat.retryAt }, ...runs(role, sessions.find(session => id(session.key) === current)) });
     }
     if (own.length) continue;
     // A chat that moved to another Session would take the box and the draft with it: what was chosen stays while it is open.
@@ -98,7 +98,18 @@ export function withSessionState(team: TeamView, sessionId: string, state: Proje
   if (team.members.some(member => member.sessionId === sessionId && member.state === state)) return null;
   return { members: team.members.map(member => {
     if (member.sessionId !== sessionId) return member;
-    const { troubles, ...rest } = member, still = troublesNow({ state, troubles }, false);
+    // When it is tried again was said of how it was: what holds now is read again (`rereads`).
+    const { troubles, retryAt: _, ...rest } = member, still = troublesNow({ state, troubles }, false);
     return { ...rest, state, ...still.length ? { troubles: still } : {} };
   }) };
+}
+
+/**
+ * Whether the list has to be read again for what only a reading tells: when the service tries a Session again. It may say so once the Session rests,
+ * and of one that waits, anything told of what it was asked may have ended that wait. `reading`: a reading is under way, and may bring a wait that has
+ * ended already, of one that is not held to wait.
+ */
+export function rereads(team: TeamView | undefined, event: StoredProjectEvent, reading = false): boolean {
+  if (event.kind === "session.state") return event.state === "idle" && !!team?.members.some(member => member.sessionId === event.sessionId);
+  return event.kind === "object.changed" && event.objectType === "message" && (reading || !!team?.members.some(member => !!member.retryAt && member.sessionId === event.sessionId));
 }

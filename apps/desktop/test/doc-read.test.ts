@@ -5,7 +5,7 @@ import { aboutDocument, sameKind, takenWith, type DocRow, type DocShelf } from "
 import { pointedKinds, readPointed, writePointed } from "../src/shared/pointed";
 
 const row = (id: string, more: Partial<DocRow> = {}): DocRow => ({ id, title: id, kind: "spec", status: "published", revisionId: `r-${id}`, adoptedRevisionId: null, updatedAt: null, reportDay: null, ...more });
-const shelf: DocShelf = { tabs: { daily: [row("d1", { reportDay: "2026-12-22" }), row("d2", { reportDay: "2026-12-21" })], spec: [row("s1")], review: [], report: [], talk: [], other: [] }, more: ["daily"], anyReport: false };
+const shelf: DocShelf = { tabs: { daily: [row("d1", { reportDay: "2026-12-22" }), row("d2", { reportDay: "2026-12-21" })], spec: [row("s1")], review: [], report: [], talk: [], manual: [], other: [] }, more: ["daily"], anyReport: false };
 
 test("beside an opened document stand the ones of its own tab, and nothing where it is on none", () => {
   assert.deepEqual(sameKind(shelf, "d2"), { tab: "daily", name: "日报", rows: shelf.tabs.daily, more: true });

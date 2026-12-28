@@ -88,6 +88,8 @@ export interface BellBook {
   todayKnown: boolean;
   /** Of the days before, that is known from here on: where the log begins. Null: of none. */
   knownFrom: number | null;
+  /** The log could be read. Without it nothing says what was sent. */
+  logRead: boolean;
 }
 /** Tries after which a bell leaves a time alone. */
 const TRIES = 3;
@@ -118,5 +120,5 @@ export async function readBell(bell: Bell, now: number): Promise<BellBook | null
   for (const [day, keys] of Object.entries(state?.digests ?? {})) for (const key of Array.isArray(keys) ? keys : []) if (typeof key === "string") put(day, key, { how: "done", at: null });
   for (const [day, keys] of Object.entries(state?.fails ?? {})) for (const [key, tries] of Object.entries(isObject(keys) ? keys : {}))
     if (typeof tries === "number" && tries >= TRIES) put(day, key.replace(/^digest:/, ""), { how: "given_up", at: null });
-  return { days, today: dayOf(scheduleZoneFormat(bell.timeZone), now), todayKnown: state !== null, knownFrom: first };
+  return { days, today: dayOf(scheduleZoneFormat(bell.timeZone), now), todayKnown: state !== null, knownFrom: first, logRead: log !== null };
 }

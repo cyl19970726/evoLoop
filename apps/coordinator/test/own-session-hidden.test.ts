@@ -5,7 +5,7 @@ import "../../../scripts/test-database-guard.mjs";
 // count or live stream may carry one. Needs `npm run build:packages`.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { as, at, ok, origin, over, owner, projectId, restart, rows, routes, serviceLog, tokens, until, wait } from "./own-session-harness.js";
 
@@ -59,6 +59,17 @@ async function walk(real: Real, state: string): Promise<void> {
   const needs: Record<string, string> = { "/api/projects/:projectId/runtime/usage": `?from=${day(-2)}&to=${day(1)}` };
   const usage = await ok(`/runtime/usage${needs["/api/projects/:projectId/runtime/usage"]}`);
   assert.ok(usage.sessions.some((value: any) => value.sessionId === real.session), "the owner's own Session is in its own list of usage");
+  // The book of a gateway that knows the thread of the own Session; written once, so that what is answered stays the same.
+  if (!existsSync(at("gateway-usage.json"))) {
+    const [{ native_thread_id: thread } = {}] = await rows("SELECT native_thread_id FROM runtime_session WHERE session_id=$1", [real.session]);
+    writeFileSync(at("gateway.jsonl"), `${JSON.stringify({ t: new Date().toISOString(), provider: "codex", req: "codex/a-model", model: "a-model", served: "a-model", in: 40, out: 2, cache_read: 0, cache_write: 0, ms: 0, status: 200, native_session: thread })}\n`);
+    writeFileSync(at("gateway-usage.json"), JSON.stringify({ file: at("gateway.jsonl") }));
+  }
+  const subscriptions = await ok("/subscriptions/today");
+  assert.ok(subscriptions.answeredBy.some((value: any) => value.sessionId === real.session), `the owner is told who answered it: ${JSON.stringify(subscriptions)}`);
+  // This configuration names nobody whom the project belongs to, so nobody is told what the rest of the computer used.
+  const { status, body } = await as(tokens.other)("/subscriptions/today");
+  assert.deepEqual([status, body.providers.map((one: any) => [one.rest, one.inputTokens])], [200, Array.from({ length: 4 }, () => [null, 0])], JSON.stringify(body));
   const roles = (await rows<{ role_id: string }>("SELECT role_id FROM role_definition WHERE project_id=$1", [projectId])).map(r => r.role_id);
   const fill = (url: string, value: (name: string) => string) => url.replace(":projectId", projectId).replace(/:(\w+)/g, (_, name) => encodeURIComponent(value(name)));
   const compare = async (who: (typeof OTHERS)[number], method: string, realPath: string, fakePath: string, sent: string, fake: string, body?: (id: string) => unknown) => {

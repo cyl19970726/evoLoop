@@ -66,8 +66,11 @@ export interface AppView {
 
 /** The connection of one space. */
 export type LinkView =
-  /** Making contact: the application was just opened, or the computer woke up. Saved content is already on screen. */
-  | { state: "connecting" }
+  /**
+   * Making contact: the application was just opened, or the computer woke up. Saved content is already on screen. `keychain`: before any of that,
+   * the system keychain has not answered for two seconds; it may be waiting for the person in a dialog of its own.
+   */
+  | { state: "connecting"; keychain?: true }
   /** `chat` false: this identity gets no streamed text; conversations are read, not streamed. */
   | { state: "online"; chat: boolean }
   /**
@@ -273,6 +276,8 @@ export const requestSchemas = {
   "task.pictures": z.strictObject({ spaceId, taskId: z.uuid() }),
   /** The words of one fixed revision of a Document: what was handed in, as it was then. One page from the start; `whole` false says there is more. Not kept on this computer. */
   "document.words": z.strictObject({ spaceId, documentId: z.uuid(), revisionId: z.uuid() }),
+  /** The whole of an evoLoop skill, at the version `roleSkills` names. */
+  "skill.words": z.strictObject({ spaceId, roleId: z.uuid(), name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), commit: z.string().regex(/^[a-f0-9]{40}$/), hash: z.string().regex(/^[a-f0-9]{64}$/) }),
   /** 文档: a title search over every document, or (`kind`) every report; `cursor` as the last answer gave it (main/docs.ts). */
   "documents.find": z.strictObject({ spaceId, search: z.string().trim().min(1).max(200).optional(), kind: z.literal("report").optional(), cursor: z.string().min(1).max(512).optional() }),
   /** The pictures attached to that revision, as `task.pictures` gives a Task's. */
@@ -363,8 +368,11 @@ export const requestSchemas = {
   "draft.read": z.strictObject({ spaceId, key: draftKey }),
   /** Every draft whose key begins so: for clearing those no page will come back for. */
   "draft.under": z.strictObject({ spaceId, prefix: draftKey }),
-  /** Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. */
-  "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(64_000) }),
+  /**
+   * Send it with every change: here at once, on disk a moment later, also when the application is quit. An empty text removes the draft. Room
+   * for far more than can be sent: no box looks at the answer, and a long paste being cut down has to be there on coming back.
+   */
+  "draft.write": z.strictObject({ spaceId, key: draftKey, text: z.string().max(4_000_000) }),
   /** Where the person is on a page, for when the application is opened again. The page's own words for it, ids and numbers only: it goes with what came from the service, and signing out does not ask about it. */
   /** `id`: which one, for a page there are many of. */
   "place.read": z.strictObject({ spaceId, page: z.enum(["goals", "session", "new-session", "agent", "composer"]), id: z.uuid().optional() }),
@@ -445,6 +453,7 @@ export interface RequestValues {
   "chat.media": { mediaType: ImageType; bytes: Uint8Array };
   "task.pictures": TaskPictures;
   "document.words": { words: string; html: boolean; whole: boolean };
+  "skill.words": { words: string };
   "documents.find": DocFound;
   "document.pictures": TaskPictures;
   /** `state` and `error`: only with `wait`, and only while the message is still on the list. */
