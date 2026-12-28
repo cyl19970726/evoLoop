@@ -5,6 +5,9 @@ import { PULL_REQUEST_FORMAT } from "./pull-request-words.js";
 
 /** The rule of a look-only own Session (docs/architecture/own-sessions.md §4). A request, not a lock. */
 export const LOOK_ONLY_INSTRUCTIONS = "这个会话只看代码：不要改任何文件，也不要提交。";
+/** What an own Session that writes in a repository is told about the services it runs (docs/architecture/own-sessions.md §4). A request, not a lock. */
+export const SERVICE_INSTRUCTIONS = `要给人看的服务，让那条命令一直开着跑，不要放到后台：命令一结束，后台的就没了。开好以后自己打开一次地址，看到页面了再说开好了。
+停服务只停这个目录里自己起的：按端口找到进程号，看清了再停。不用 pkill、killall 按名字停，这台电脑上还跑着别的服务。`;
 
 /**
  * The own Sessions that may still run something, as this process last wrote them. The configuration is composed from it
@@ -67,7 +70,9 @@ export class OwnSessionSnapshot {
    */
   instructionsOf(projectId: string, sessionId: string): string | null {
     const id = `${projectId}/${sessionId}`;
-    return this.lookOnly.has(id) ? LOOK_ONLY_INSTRUCTIONS : this.tried.has(projectId) && this.writing.has(id) ? PULL_REQUEST_FORMAT : null;
+    if (this.lookOnly.has(id)) return LOOK_ONLY_INSTRUCTIONS;
+    if (!this.writing.has(id)) return null;
+    return this.tried.has(projectId) ? `${SERVICE_INSTRUCTIONS}\n\n${PULL_REQUEST_FORMAT}` : SERVICE_INSTRUCTIONS;
   }
   /** Those directories, also while the records cannot be read: a team seat's Session never leads there. */
   directories(): string[] { return [...this.places]; }

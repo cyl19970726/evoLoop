@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { WorkspaceEntry, WorkspaceTurn } from "@evoloop/contracts/session-timeline";
 import type { ChatSegment } from "../src/shared/bridge";
-import { duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
+import { brokeOn, duration, elapsed, groupSummary, messageFailure, rowBuilder, stoppedWords, stopCause, waitReason, withHeld, type Step } from "../src/renderer/pages/agent/rows";
 import { digitKey } from "../src/renderer/pages/agent/keys";
 import { askingSentences, asksToGoOn } from "../src/renderer/pages/agent/words";
+import { lastStop, stoppedWork, waitingWords } from "../src/renderer/pages/agent/stoppedWork";
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
 const common = (id: string, second: number, turnId = "t1") => ({ id, turnId, occurredAt: at(second) });
@@ -220,3 +221,45 @@ test("a reason that asks for a press says only that it stands where there is not
   assert.equal(waitReason("SESSION_BLOCKED", "SESSION_BLOCKED: 会话停住了，要放行。话已经排队。", false), "它停着");
   assert.equal(asksToGoOn("会话停住了：上一轮结果不明，要先核对。"), false);
 });
+
+test("commands run after a question was answered stand under its card, those before it above", () => {
+  const entries = [said("q", 0, "input", "问我"), ran("before", 1), ran("after", 10)];
+  const rows = rowBuilder()([segment(entries)], closed, [{ id: "asked", at: at(5), question: "要哪一句？", answer: "下单送积分" }], false);
+  assert.deepEqual(ids(rows), ["q", "steps:before", "receipt:asked", "steps:after"]);
+});
+
+test("a message the service tries again is drawn once, the later tries under it; words put into a Turn are their own", () => {
+  const message = (turnId: string, second: number) => ({ ...said("message:m1", second, "input", "看一下导出", turnId), origin: { kind: "message", id: "m1" } }) as unknown as WorkspaceEntry;
+  // Put into the second try: the service says it came with the message that began the Turn, under an identity of its own.
+  const put = { ...said("native:put", 12, "input", "快一点", "t2"), origin: { kind: "message", id: "m1" } } as unknown as WorkspaceEntry;
+  const failure = { category: "rate_limited", message: "", summary: "x", httpStatus: null, providerCode: null };
+  const rows = rowBuilder()([segment([message("t1", 1), message("t2", 10), put],
+    [turn("t1", { state: "failed", failure }), turn("t2", { state: "failed", failure })])], closed, [], false);
+  assert.deepEqual(ids(rows), ["message:m1", "failure:t1", "native:put", "failure:t2"]);
+  // What the card of the last stop offers to take up is what the Turn began with, not what was put into it.
+  assert.equal(stoppedWork(rows, lastStop(rows), false)?.words, "看一下导出");
+});
+
+test("the one row of a message tried again stands where the first try had it, and says what the latest says", () => {
+  const message = (turnId: string, second: number, state: string) => ({ ...said("message:m1", second, "input", "看一下导出", turnId), state, origin: { kind: "message", id: "m1" } }) as unknown as WorkspaceEntry;
+  const failure = { category: "rate_limited", message: "", summary: "x", httpStatus: null, providerCode: null };
+  // The first try was read while it waited, and not again since.
+  const rows = rowBuilder()([segment([message("t1", 1, "pending"), message("t2", 10, "completed")],
+    [turn("t1", { state: "failed", failure }), turn("t2")])], closed, [], false);
+  assert.deepEqual(ids(rows), ["message:m1", "failure:t1"]);
+  const [row] = rows;
+  assert.equal(row?.kind === "input" && row.entry.state, "completed");
+  assert.equal(row?.kind === "input" && row.stopped, false);
+  assert.equal(waitingWords(rows, []), 0);
+});
+
+test("why it stands, where the service's record does not say: what its last Turn broke on, as the head of the chat has it", () => {
+  const failure = { category: "authentication_failed", message: "", summary: "x", httpStatus: 401, providerCode: null };
+  // A notice that waits, of no Turn yet, does not hide the Turn that broke.
+  const waiting = { ...said("notice", 9, "input", "新任务"), turnId: null, state: "pending" } as unknown as WorkspaceEntry;
+  assert.equal(brokeOn([segment([said("q", 0, "input", "做"), waiting], [turn("t1", { state: "failed", failure })])]), "模型账号的登录失效了");
+  // It did not break, or nothing is read: nothing is guessed, from an earlier one neither.
+  assert.equal(brokeOn([segment([said("q", 0, "input", "做"), said("next", 3, "input", "再做", "t2")], [turn("t1", { state: "failed", failure }), turn("t2")])]), null);
+  assert.equal(brokeOn([]), null);
+});
+

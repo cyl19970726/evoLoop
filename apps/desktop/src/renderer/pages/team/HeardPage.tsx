@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ChevronRight, LoaderCircle, Users } from "lucide-react";
 import { clockTime, everyMinute, midnightOf } from "../../../shared/day";
-import { heardToday, leftOutWords, type Heard, type HeardRow } from "../../../shared/heard";
+import { hasTeamFile, heardToday, leftOutWords, type Heard, type HeardRow } from "../../../shared/heard";
 import type { TeamMember } from "../../../shared/team";
 import { useListIf, useResource, useResources, useZone } from "../../data/hooks";
 import { PageHead } from "../../shell/PageHead";
@@ -116,11 +116,13 @@ export function HeardPage({ person, onSide, onPart, onPerson, onOpenAgent, onTod
           <div className="min-w-0 flex-1 overflow-y-auto">
             <div className="flex flex-col gap-3.5 px-7 py-4">
               <div className="flex"><WorkParts at="heard" onGo={onPart} /></div>
+              {!hasTeamFile(file) ? <p>这个项目还没有队伍文件，认不出话是谁说的。装了就能看。</p> : <>
               {/* With only the lead speaking there is no line to draw: what it says goes down, and stands among the latest. */}
               {rows.length > 0 && (all.length > 0 || leftOut) ? <div><h2 className="flex h-8 items-center text-[15px] font-semibold">今天的消息停在哪一层</h2><Levels rows={rows} squads={file.squads.length > 0} leftOut={leftOut} asked={!!askedRead.data} nameOf={nameOf} /></div>
                 : leftOut ? <p>今天没算进来的：{leftOut}</p> : !all.length && day.whole && <p>今天还没有谁跟谁说过话。</p>}
               {!askedRead.data && askedRead.freshness !== "checking" && <p role="status">到你的有哪些没读到</p>}
               {all.length > 0 && <Recent all={all.slice(0, latest)} members={members} titleOf={name => file.squads.find(squad => squad.name === name)?.title ?? name} onPerson={onPerson} onOpenAgent={onOpenAgent} onToday={onToday} />}
+              </>}
             </div>
           </div>
         )}

@@ -88,6 +88,13 @@ test("the desktop pages: who belongs together", { skip, timeout: 180_000 }, asyn
     await page.getByRole("textbox", { name: "想怎么分组、谁报给谁" }).waitFor({ timeout: 3_000 }); assert.equal(await page.getByText("没算进来").count(), 0);
   });
 
+  await t.test("no team file is said to be that, and not that they are in no squad yet; with everybody all the same", async t => {
+    const scene = itsSquads([]), file = scene.resources["resource:teamFile"], { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...scene, resources: { ...scene.resources, "resource:teamFile": read({ sender: null, members: [], squads: [], lines: null, leadersHear: null }) } }); await toSquads(page); await squad(page, "还没有队伍文件").waitFor({ timeout: 5_000 });
+    assert.equal(await words(squad(page, "还没有队伍文件")), "还没有队伍文件 看不出谁跟谁一组，装了就能看。 复盘 A 群助手 B 群助手 C 群助手 开发甲 开发乙 独立体验 开发乙停住了：连不上模型，B 群助手在等你"); assert.equal(await page.getByText("还没分组").count(), 0);
+    await push(page, "resource:teamFile", file); await squad(page, "还没分组").waitFor({ timeout: 3_000 }); assert.equal(await page.getByText("队伍文件").count(), 0);
+    await push(page, "resource:teamFile", failed); await page.getByText("没读到", { exact: true }).waitFor({ timeout: 3_000 }); assert.equal(await page.getByText("队伍文件").count(), 0);
+  });
+
   await t.test("what was not read is said to be so: no numbers of a part of the day, and not that there are no squads", async t => {
     const day = itsSquads(), said = day.resources["resource:teamDay"] as { data: object }, { page } = await open(t, dist, { chat: chatOf([], []), clock: now, ...day }); await page.setViewportSize({ width: 1440, height: 900 }); await toSquads(page);
     await squad(page, "接待组").getByText("12 条").waitFor({ timeout: 5_000 });
