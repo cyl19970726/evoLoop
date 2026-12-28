@@ -59,12 +59,12 @@ const lateMs = 10_000;
 
 const short = (words: string) => { const line = words.trim().split("\n")[0]!; return line.length > 24 ? `${line.slice(0, 24)}…` : line; };
 
-/** `at`: the Task it stopped in, and `title` that Task's name once read. */
-function planOf(work: Stopped | null, at: string | null, title: string | undefined, queued: number): string {
+/** `at`: the Task it stopped in, and `task` that Task's name once read. */
+function planOf(work: Stopped | null, at: string | null, task: string | undefined, queued: number): string {
   if (!work) return queued ? `点了以后，排着的 ${queued} 句按顺序送出。` : "点了以后就能接着说话。";
   // At a Task, the Task is what is taken up again, and only its name is said: what the Turn began with may be the service's own note about it,
   // with its number in it.
-  const named = at ? title : work.words && short(work.words), what = named ? `接着做「${named}」` : "接着做刚才停下的那件";
+  const named = at ? task : work.words && short(work.words), what = named ? `接着做「${named}」` : "接着做刚才停下的那件";
   return queued ? `点了以后先送排着的 ${queued} 句，再让它${what}。` : `点了以后让它${what}。`;
 }
 
@@ -74,7 +74,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const read = useResourceIf("recovery", sessionId);
   // Told it is stopped, an older reading that says otherwise is from before the stop.
   const recovery = held ? sinceStop(read) ?? undefined : read.data;
-  const at = recovery?.causeTaskId ?? work?.taskId ?? null, title = useResourceIf("task", at).data?.task.title;
+  const at = recovery?.causeTaskId ?? work?.taskId ?? null, task = useResourceIf("task", at).data?.task.title;
   const gate: SessionRecoveryGate | null = recovery?.gate ?? null, stop = recovery?.hold ?? null;
   const mayRelease = useResource("me").data?.mayRelease;
   const [sent, setSent] = useState<{ cause: string; turn: string | null; releasing: boolean; done: boolean; trouble: string | null; unsure?: string } | null>(null);
@@ -149,7 +149,7 @@ export function useHold(target: ChatTarget, sessionId: string | null, held: bool
   const title = stop ? null : stopTitle(gate?.failureCategory);
   // Where nobody here can press anything, the service's "release it" would ask for what cannot be done.
   const why = state === "resuming" && !blocked || state === "words" || state === "outdated" || state === "unpermitted" ? null : stop?.reason ? serviceWords(stop.code, stop.reason) || null : title ? `${title}，它停着。` : null;
-  const plan = state === "words" ? "" : planOf(work, at, title, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
+  const plan = state === "words" ? "" : planOf(work, at, task, queued), halfDone = work?.halfDone ?? false, releasing = mine?.releasing || !gate || !cause || !sessionId || mayRelease === undefined, trouble = mine?.trouble ?? null;
   const reading: Hold["reading"] = !unread ? "read" : late ? "late" : "reading";
   const closed = stopTitle(gate?.failureCategory), service = stop?.reason && !asksToGoOn(stop.reason) ? serviceWords(stop.code, stop.reason) || null : null, pausedFor = stop?.pausedFor;
   return useMemo(() => state && { state, holds: blocked, reading, cause: closed, service, ...pausedFor && { pausedFor }, why, plan, halfDone, releasing, trouble, release: () => releaseRef.current() },
