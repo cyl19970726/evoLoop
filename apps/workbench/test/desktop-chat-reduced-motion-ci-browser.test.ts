@@ -31,6 +31,8 @@ async function talk(t: TestContext, dist: string) {
   const up = async (): Promise<number> => {
     const before = (await still()).top;
     await page.mouse.wheel(0, -200);
+    // The wheel is answered before the list moves, which on a busy machine can be later than the list takes to count as still.
+    for (let tries = 0; tries < 50 && await list.evaluate((element: Element) => Math.round(element.scrollTop)) === before; tries += 1) await page.waitForTimeout(100);
     return before - (await still()).top;
   };
   return { page, still, up };

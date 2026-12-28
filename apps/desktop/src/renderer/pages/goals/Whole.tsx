@@ -1,7 +1,6 @@
 /** The whole (canvas board Goals): the goals, their Tasks a square each, and where they stand. */
 import { memo, useState, type KeyboardEvent } from "react";
-import { ChartNoAxesColumn } from "lucide-react";
-import { goalTitle, placeNames, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
+import { goalTitle, placeNames, watched, watchedLine, type GoalMap, type GoalMapTask, type TaskPlace } from "../../../shared/goal-map";
 import { since } from "../today/order";
 import { curve, square, type Box, type Numbers, type Overview } from "./layout";
 import { colourOf, counted, mark, noGoal, placeOf, stroke } from "./look";
@@ -60,8 +59,8 @@ function Squares({ squares, on, onTask, onHover }: { squares: Placed; on: Readon
   ))}</>;
 }
 
-export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoal, onTask, onList, onHover }: {
-  drawn: Overview; /** Without a number when not all were read. */ all: number; truncated: boolean; now: number; /** Lit up. */ on: ReadonlySet<string> | null;
+export const Whole = memo(function Whole({ map, drawn, all, truncated, now, on, onGoal, onTask, onList, onHover }: {
+  map: GoalMap; drawn: Overview; /** Without a number when not all were read. */ all: number; truncated: boolean; now: number; /** Lit up. */ on: ReadonlySet<string> | null;
   onGoal: (goalId: string | null) => void; onTask: (task: GoalMapTask) => void; /** All of a place, as a list. */ onList: (place: TaskPlace) => void; onHover: (task: GoalMapTask | null, on: Element | null) => void;
 }) {
   const head = "absolute text-label text-muted-foreground";
@@ -75,14 +74,14 @@ export const Whole = memo(function Whole({ drawn, all, truncated, now, on, onGoa
     <span className={head} style={at(drawn.heads.places)}>停在哪</span>
     <div className="absolute rounded-[10px] border border-line-strong bg-background/60" style={at(drawn.frame)} />
     {drawn.rows.map(({ goal, card: box, tasksBox, squares, shown, numbers }) => {
-      const words = said(numbers, truncated, !!goal), name = goal ? goalTitle(goal) : noGoal;
+      const words = said(numbers, truncated, !!goal), name = goal ? goalTitle(goal) : noGoal, number = goal ? watched(map, goal) : null;
       return (
         <section key={goal?.id ?? ""} aria-label={name}>
           <button type="button" data-goal={goal?.id ?? ""} aria-label={`看这个目标：${name}`} onClick={() => onGoal(goal?.id ?? null)} className={`${card} flex flex-col justify-center gap-[7px] px-3.5 py-2 text-left transition-colors duration-150 hover:border-text-secondary ${goal ? "" : "border-dashed"}`} style={at(box)}>
             <span className="line-clamp-2 flex-none text-[15px] font-semibold leading-[1.4]">{name}</span>
             <Bar numbers={numbers} truncated={truncated} />
-            <span className="flex items-center gap-2 text-label"><span className={`min-w-0 flex-1 truncate ${words.behind ? "text-destructive" : "text-text-secondary"}`}>{words.words}</span>
-              {goal && <span className="flex flex-none items-center gap-1.5 text-muted-foreground"><ChartNoAxesColumn size={14} aria-hidden="true" />还没数</span>}</span>
+            <span className={`truncate text-label ${words.behind ? "text-destructive" : "text-text-secondary"}`}>{words.words}</span>
+            {number && <span title={watchedLine(number)} className="truncate text-label text-muted-foreground">{watchedLine(number)}</span>}
           </button>
           <div className={card} style={at(tasksBox)} />
           {(numbers.all > 0 || truncated) && <span className="absolute text-label text-text-secondary" style={{ left: tasksBox.x + 14, top: (squares[0]?.y ?? tasksBox.y + tasksBox.h / 2 + 18) - 28, width: 160 }}>{counted(shown, truncated)}任务</span>}

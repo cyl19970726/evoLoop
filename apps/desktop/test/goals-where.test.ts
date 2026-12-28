@@ -11,14 +11,14 @@ const now = Date.parse("2026-12-23T08:00:00Z"), all = { onlyOpen: false }, map =
 
 describe("where the reader is", () => {
   it("reads back what was written", () => {
-    const where = { list: true, onlyOpen: true, goal: null, task: "a", whole: { x: 1, y: 2, scale: .5, w: 900, h: 700, on: [{ key: "task:a", x: 3, y: 4 }] }, one: null, listTop: 120, only: "waiting_you" };
+    const where = { view: "list" as const, road: null, station: "s", onlyOpen: true, goal: null, task: "a", whole: { x: 1, y: 2, scale: .5, w: 900, h: 700, on: [{ key: "task:a", x: 3, y: 4 }] }, one: null, listTop: 120, only: "waiting_you" };
     assert.deepEqual(readWhere(JSON.stringify(where)), where);
     assert.equal("goal" in readWhere(JSON.stringify(nowhere)), false);
-    assert.equal(readWhere('{"list":true,"only":"somewhere"}').only, null);
+    assert.equal(readWhere('{"view":"list","only":"somewhere"}').only, null);
   });
   it("takes anything else for nothing", () => {
     for (const text of [null, "", "{", "3", "null"]) assert.deepEqual(readWhere(text), nowhere);
-    assert.deepEqual(readWhere('{"goal":4,"task":{},"whole":{"x":1,"y":2,"scale":0},"one":{"x":"1"},"listTop":-5,"list":"yes"}'), nowhere);
+    assert.deepEqual(readWhere('{"goal":4,"task":{},"whole":{"x":1,"y":2,"scale":0},"one":{"x":"1"},"listTop":-5,"list":"yes","view":"yes","road":{"x":1},"station":3}'), nowhere);
   });
   it("shows the same middle in a window of another size", () => {
     const small = { w: 900, h: 700 }, large = { w: 1600, h: 1000 }, view = { x: -120, y: 40, scale: .8 }, next = viewOf(middleOf(view, small), large);
@@ -50,7 +50,9 @@ describe("new data on the canvas", () => {
     assert.equal(isCalm(100_000, { movedAt: 100_000 - aimMs, down: false, aiming: true }), true);
     assert.equal(isCalm(100_000, { movedAt: -Infinity, down: true, aiming: false }), false);
   });
-  it("knows the same data read again", () => { assert.equal(sameMap(map, goalMap(300, now)), true); assert.equal(sameMap(map, { ...map, tasks: map.tasks.slice(1) }), false); });
+  it("knows the same data read again", () => { assert.equal(sameMap(map, goalMap(300, now)), true);
+    // A day later the days over are others; a newer service says of each goal that no number is registered.
+    assert.equal(sameMap(map, { ...map, today: "2030-01-01" }), false); assert.equal(sameMap(map, { ...map, measures: true }), false); assert.equal(sameMap(map, { ...map, tasks: map.tasks.slice(1) }), false); });
 });
 
 describe("bringing something into sight", () => {

@@ -48,10 +48,13 @@ function Zoom({ mover, onWhole }: { mover: Mover; onWhole: () => void }) {
     </div>
   );
 }
-const Legend = memo(function Legend() {
+/** What a mark means: its key, how it looks, its name. */
+export type Marks = ReadonlyArray<readonly [string, string, string]>;
+const places: Marks = legend.map(([place, name]) => [place, mark[place], name]);
+const Legend = memo(function Legend({ marks }: { marks: Marks }) {
   return (
     <ul aria-label="颜色" className="pointer-events-none absolute bottom-4 left-4 flex h-10 items-center gap-4 rounded-lg border border-line-strong bg-card px-3.5 text-label text-text-secondary">
-      {legend.map(([place, name]) => <li key={place} className="flex items-center gap-2 whitespace-nowrap"><span aria-hidden="true" className={`size-3 flex-none rounded-[2px] border-[1.5px] ${mark[place]}`} />{name}</li>)}
+      {marks.map(([key, look, name]) => <li key={key} className="flex items-center gap-2 whitespace-nowrap"><span aria-hidden="true" className={`size-3 flex-none rounded-[2px] border-[1.5px] ${look}`} />{name}</li>)}
     </ul>
   );
 });
@@ -67,9 +70,11 @@ export interface CanvasProps extends MoverDeps {
   lit: boolean;
   /** No room for the small map: it would lie over much of what there is. */
   small?: boolean;
+  /** What the colours mean, where it is not the places of the Tasks. */
+  legend?: Marks;
 }
 
-export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, lit, small, ...deps }: CanvasProps) {
+export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, lit, small, legend: marks = places, ...deps }: CanvasProps) {
   const [mover] = useState(() => new Mover(deps)), viewport = useRef<HTMLDivElement>(null), layer = useRef<HTMLDivElement>(null), ground = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null), before = useRef(anchors), pressable = useRef(spots);
   const { size, bounds } = deps;
@@ -154,7 +159,7 @@ export function Canvas({ children, anchors, spots, mini, onWhole, show, handle, 
         <div ref={ground} aria-hidden="true" className="goal-ground absolute -inset-[22px]" />
         <div ref={layer} className="absolute left-0 top-0 size-0 origin-top-left">{children}</div>
       </div>
-      {size.w >= 760 && <Legend />}
+      {size.w >= (marks === places ? 760 : 480) && <Legend marks={marks} />}
       {!small && <Mini mover={mover} bounds={bounds} boxes={mini} />}
       <Zoom mover={mover} onWhole={onWhole} />
     </div>
